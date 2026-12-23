@@ -15,6 +15,7 @@ use voxelcraft::world::archaeology::Table;
 use voxelcraft::world::biome::Biome;
 use voxelcraft::world::chunk::{ChunkData, chunk_of};
 use voxelcraft::world::fortress::Feature;
+use voxelcraft::world::relics::Kind;
 use voxelcraft::world::terrain::{Dimension, Generation, Generator};
 use voxelcraft::world::world_type::WorldOptions;
 use voxelcraft::world::{gadgets::BONE_BLOCK, overworld_blocks::BUDDING_AMETHYST};
@@ -110,9 +111,16 @@ fn features_stay() {
     assert!(dungeons.len() > 10, "{} chests in dungeons", dungeons.len());
     assert_eq!(dungeons, of(&on, 6, &dungeon));
     let well = |f: &Feature| matches!(f, Feature::Archaeology(_, Table::DesertWell));
-    let wells = of(&off, 24, &well);
-    assert!(!wells.is_empty(), "sand of desert wells");
-    assert_eq!(wells, of(&on, 24, &well));
+    let found = on.relics.find(&on, Kind::Well, IVec2::new(desert.x, desert.z), 160).expect("a desert well");
+    let sand = |g: &Generator| {
+        let c = chunk_of(found);
+        let around = (-1..=1).flat_map(|x| (-1..=1).flat_map(move |y| (-1..=1).map(move |z| c + IVec3::new(x, y, z))));
+        let mut at: Vec<_> = around.flat_map(|c| g.structure_features(c)).filter(|(_, f)| well(f)).collect();
+        at.sort_by_key(|(p, _)| p.to_array());
+        at.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
+    };
+    assert!(!sand(&off).is_empty(), "sand of a desert well");
+    assert_eq!(sand(&off), sand(&on));
     // Nothing else puts a chest, a spawner or anyone in the land.
     let others = of(&off, 6, &|f| !dungeon(f) && !well(f) && !matches!(f, Feature::Spawner(_)));
     assert_eq!(others, Vec::<IVec3>::new());

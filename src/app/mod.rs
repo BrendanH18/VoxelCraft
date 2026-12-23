@@ -28,6 +28,7 @@ mod crafter;
 mod creative;
 mod credits;
 mod death;
+mod debug_world;
 mod dialogs;
 mod dimension;
 mod distortion;

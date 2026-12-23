@@ -1435,13 +1435,10 @@ stopped, as everywhere, and the command ends there; what it did so far stays.
 `/place` costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and
 `/locate` and `/reload` 40,000,000, most of what an event may use.
 
-**What it can't do**, so that a mistake doesn't end the game:
-
-- look for `ancient_city`, `trail_ruins` or `trial_chambers`, which takes
-  seconds;
-- add an entity or item when the loaded levels have 4,096, a score when the
-  scoreboard has 65,536 or 16,384 holders, or to `/data`'s storage when it
-  holds 250,000 values (16 letters of text count as one more).
+**What it can't do**, so that a mistake doesn't end the game: add an entity or
+item when the loaded levels have 4,096, a score when the scoreboard has 65,536
+or 16,384 holders, or to `/data`'s storage when it holds 250,000 values (16
+letters of text count as one more).
 
 What its commands leave behind, such as a command block or a scheduled
 function, is the game's from then on: it costs the mod nothing and has the

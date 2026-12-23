@@ -38,7 +38,7 @@ use super::{Game, Gpu, Shell, settings, title};
 use crate::Args;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::storage::Storage;
-use crate::world::world_type::WorldOptions;
+use crate::world::world_type::{WorldKind, WorldOptions};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::text::Text;
@@ -596,7 +596,11 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         return None;
     }
     // v1.14 Track 0: a world of a kind this version can't read or make.
-    let new = match existing.is_none().then(|| config.new_world()).transpose() {
+    let made_now = existing.is_none();
+    if made_now {
+        log::info!("No existing world data, creating new world");
+    }
+    let new = match made_now.then(|| config.new_world()).transpose() {
         Ok(new) => new,
         Err(e) => {
             log::error!("Can't create the world \"{level}\": {e}");
@@ -632,6 +636,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         "While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose."
     );
     log::info!("Preparing level \"{level}\"");
+    // `setInitialSpawn` searches for one unless the world is a debug one.
+    if new.as_ref().is_some_and(|n| n.options.kind != WorldKind::Debug) {
+        log::info!("Selecting global world spawn...");
+    }
     let started = Instant::now();
     let data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
@@ -670,8 +678,11 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // `initServer`: `gamemode` is the world's default game mode at every
     // start, and `loadLevel`'s `forceDifficulty` sets `difficulty` past the
     // lock (Hard in Hardcore, which is the world's own).
-    game.default_mode = config.game_mode;
-    game.lan.mode = config.game_mode;
+    // A new debug world has set its own since (`setupDebugLevel`).
+    if !(made_now && game.is_debug_world()) {
+        game.default_mode = config.game_mode;
+        game.lan.mode = config.game_mode;
+    }
     game.difficulty = if game.hardcore { Difficulty::Hard } else { config.difficulty };
     if game.difficulty == Difficulty::Peaceful {
         game.mobs.entities.despawn_hostiles();

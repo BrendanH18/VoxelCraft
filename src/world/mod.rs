@@ -56,6 +56,7 @@ pub mod copper_golem_statue;
 pub mod crafter;
 pub mod creaking;
 pub mod crops;
+pub mod debug_world;
 pub mod deep_dark;
 pub mod diagnostics;
 mod disks;

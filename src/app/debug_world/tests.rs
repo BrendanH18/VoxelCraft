@@ -1,0 +1,134 @@
+//! A debug world from its making to its second opening: what
+//! `MinecraftServer.setInitialSpawn`, `setupDebugLevel` and `createLevels` do
+//! in Java 26.4.1.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use glam::{DVec3, IVec3};
+use voxelcraft::mods::Installed;
+
+use super::*;
+use crate::app::mods::tests::Folder;
+use crate::app::server::tests::test_config;
+use crate::app::startup::WorldData;
+use crate::world::block::Block;
+use crate::world::storage::Storage;
+use crate::world::terrain::Dimension;
+use crate::world::world_type::BonusChest;
+
+const TYPE: [&str; 2] = ["--world-type", "debug_all_block_states"];
+
+fn start(f: &Folder, options: &[&str]) -> Game {
+    let args = [&["--screenshot", "unused.png", "--seed", "42"][..], &TYPE, options].concat();
+    let args = crate::parse_args_from(args.iter().map(|a| a.to_string())).unwrap();
+    let installed = Arc::new(Installed::none());
+    let level = crate::app::read_level(&Storage::new(f.0.join("world")), false).unwrap();
+    let data = WorldData::open(&Storage::new(f.0.join("world")), level, None, &installed).unwrap();
+    Game::start(f.shell(installed, true), &args, &f.0, "world", None, data)
+}
+
+/// Runs the game until the whole entity grid's chunks are loaded.
+fn load_grid(game: &mut Game) {
+    let corners: [f64; 3] = [-8.0, -56.0, -104.0];
+    let centers: Vec<DVec3> = corners.iter().flat_map(|&x| corners.map(|z| DVec3::new(x, 72.0, z))).collect();
+    let until = Instant::now() + Duration::from_secs(60);
+    let loaded = |game: &Game| centers.iter().all(|c| game.world.get_block(c.as_ivec3()).is_some());
+    while !loaded(game) {
+        assert!(Instant::now() < until, "the grid's chunks load");
+        game.world.set_player_centers(&centers);
+        game.world.update_background();
+        game.tick();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    game.tick();
+}
+
+/// Each mob with its place, health and name.
+fn mobs(game: &Game) -> Vec<String> {
+    let mut all: Vec<_> = game
+        .mobs
+        .entities
+        .mobs
+        .iter()
+        .map(|m| format!("{:?} {} {} {} {}", m.kind, m.pos, m.health, m.shown_name(), m.baby))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_debug_world_is_set_up_once_and_frozen_each_time() {
+    let f = Folder::new("debug-world");
+    let mut game = start(&f, &["--bonusChest", "--creative"]);
+    assert_eq!(game.world_spawn, IVec3::new(0, 80, 0));
+    assert_eq!(game.session.player.pos, DVec3::new(0.5, 80.0, 0.5));
+    assert_eq!((game.session.mode, game.default_mode), (GameMode::Spectator, GameMode::Spectator));
+    assert!(game.session.player.flying && game.session.player.noclip && game.allow_commands);
+    assert_eq!((game.difficulty, game.difficulty_locked), (Difficulty::Normal, true));
+    assert_eq!((game.day_time * 24_000.0, game.bonus_chest), (6_000.0, BonusChest::Off));
+    for rule in ["advance_weather", "advance_time", "spawn_wandering_traders", "tnt_explodes"] {
+        assert!(!game.gamerules.bool(rule), "{rule}");
+    }
+    assert!(game.gamerules.bool("spawn_mobs") && game.tick_rate.frozen());
+
+    load_grid(&mut game);
+    let placed = mobs(&game);
+    assert_eq!(placed.len(), 89 + 36, "each kind and each kind's young");
+    assert_eq!(game.world.get_block(IVec3::new(1, 70, 3)), Some(Block::STONE));
+    // Frozen, and then stepped through: nothing moves, falls or joins them.
+    for _ in 0..5 {
+        game.tick();
+    }
+    game.run_console_command("gamerule spawn_mobs false");
+    let step = game.run_console_command("tick step 60");
+    assert!(step.iter().any(|t| t.to_string().contains("Stepping 60")), "{step:?}");
+    for _ in 0..70 {
+        game.tick();
+    }
+    assert_eq!(mobs(&game), placed);
+
+    // A player may change what Java lets them change, and it stays so;
+    // it is frozen again all the same.
+    game.run_console_command("gamerule advance_time true");
+    game.run_console_command("time set 1000");
+    game.run_console_command("tick unfreeze");
+    assert!(!game.tick_rate.frozen());
+    game.run_console_command("tick freeze");
+    game.session.set_mode(GameMode::Creative);
+    game.save();
+    drop(game);
+    let mut game = start(&f, &[]);
+    assert!(game.tick_rate.frozen() && game.gamerules.bool("advance_time"));
+    assert_eq!((game.session.mode, (game.day_time * 24_000.0).round()), (GameMode::Creative, 1_000.0));
+    load_grid(&mut game);
+    assert_eq!(mobs(&game), placed, "none twice, none lost");
+}
+
+/// A server's is the same, with `gamemode` for those who join after its
+/// first start (`DedicatedServer.initServer` sets it before the level).
+#[test]
+fn a_servers_debug_world_starts_in_spectator_mode() {
+    let f = Folder::new("debug-server");
+    let args = crate::parse_args_from(["--server".to_string()]).unwrap();
+    let open = || {
+        let mut config = test_config(&f.0);
+        (config.level_type, config.bonus_chest) = (TYPE[1].into(), true);
+        config.game_mode = GameMode::Creative;
+        config.difficulty = Difficulty::Hard;
+        crate::app::server::open(&args, config).unwrap()
+    };
+    let mut host = open();
+    assert_eq!((host.default_mode, host.lan.mode), (GameMode::Spectator, GameMode::Spectator));
+    // `forceDifficulty` is past the lock.
+    assert_eq!((host.difficulty, host.difficulty_locked), (Difficulty::Hard, true));
+    assert!(host.tick_rate.frozen() && host.bonus_chest == BonusChest::Off);
+    let guest = f.guest(&mut host, "Alex", Arc::new(Installed::none()));
+    assert_eq!((guest.session.mode, guest.session.player.pos), (GameMode::Spectator, DVec3::new(0.5, 80.0, 0.5)));
+    assert_eq!(guest.world.generator.sibling(Dimension::Overworld).find_spawn(), IVec3::new(0, 80, 0));
+    drop(guest);
+    drop(host.lan.host.take());
+    drop(host);
+    let host = open();
+    assert_eq!((host.default_mode, host.tick_rate.frozen()), (GameMode::Creative, true));
+}

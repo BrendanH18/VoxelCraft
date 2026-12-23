@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use glam::IVec3;
 
-use super::{Biome, ChunkData, Climate, ClimateNoise, Dimension, Generation, Generator, SEA_LEVEL};
+use super::{Biome, ChunkData, Climate, ClimateNoise, Column, Dimension, Generation, Generator, SEA_LEVEL};
 use crate::world::world_type::{FlatSettings, StructureSet, WorldKind, WorldOptions};
 
 /// Superflat's sea level (`FlatLevelSource.getSeaLevel`).
@@ -86,24 +86,36 @@ impl Generator {
     /// below it, the only place that chooses an Overworld's biomes: Single
     /// Biome and Superflat answer theirs here.
     pub(in crate::world) fn biome_in(&self, climate: &Climate) -> Biome {
+        if self.is_debug() {
+            return Biome::Plains;
+        }
         crate::world::biome::pick_in(climate, self.generation >= Generation::V5)
     }
 
     /// The cave biome at height `y` of a column with this climate and
     /// surface height, or `None` where the surface's biome holds.
     pub(in crate::world) fn cave_biome_in(&self, climate: &Climate, height: i32, y: i32) -> Option<Biome> {
+        if self.is_debug() {
+            return None;
+        }
         crate::world::deep_dark::cave_biome(self.generation, climate, height, y)
     }
 
     /// Whether [`Generator::cave_biome_in`] can give a biome at height `y`,
     /// whatever the surface's height.
     pub(in crate::world) fn may_hold_cave_biome(&self, climate: &Climate, y: i32) -> bool {
+        if self.is_debug() {
+            return false;
+        }
         crate::world::deep_dark::may_hold_cave_biome(self.generation, climate, y)
     }
 
     /// The cave biome `depth` blocks under the surface, the deep dark aside,
     /// which depends on the height as well.
     pub(in crate::world) fn cave_biome_under(&self, climate: &Climate, depth: i32) -> Option<Biome> {
+        if self.is_debug() {
+            return None;
+        }
         crate::world::biome::cave_for(climate, depth, self.generation)
     }
 
@@ -131,8 +143,25 @@ impl Generator {
         None
     }
 
-    /// Debug Mode's chunk (Track 16).
-    fn debug_chunk(&self, _cpos: IVec3) -> Option<ChunkData> {
-        None
+    /// Whether this is Debug Mode's Overworld, in which nothing is made of
+    /// noise and nothing grows, stands or spawns but its two grids.
+    pub fn is_debug(&self) -> bool {
+        self.options.kind == WorldKind::Debug && self.dimension == Dimension::Overworld
+    }
+
+    /// Debug Mode's chunk.
+    fn debug_chunk(&self, cpos: IVec3) -> Option<ChunkData> {
+        Some(crate::world::debug_world::chunk(cpos))
+    }
+
+    /// A column of Debug Mode (`DebugLevelSource.getBaseColumn`): plains
+    /// without any ground.
+    pub(super) fn debug_column(&self) -> Option<Column> {
+        self.is_debug().then(|| Column {
+            height: self.dimension.min_y() - 1,
+            biome: Biome::Plains,
+            frozen: false,
+            climate: Climate::default(),
+        })
     }
 }

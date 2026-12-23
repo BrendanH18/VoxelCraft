@@ -80,7 +80,7 @@ fn a_new_world_has_one_bonus_chest_for_good() {
     // Opened, emptied and taken away, it stays away.
     let mut game = game;
     game.world.unpack_container_loot(at, None);
-    assert!(game.world.chest(at).unwrap().iter().any(|s| s.is_some()));
+    assert!(game.world.chest(at).unwrap().slots.iter().any(|s| s.is_some()));
     game.world.set_block(at, Block::AIR);
     game.save();
     drop(game);

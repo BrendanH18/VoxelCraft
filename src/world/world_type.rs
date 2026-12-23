@@ -344,7 +344,9 @@ impl WorldOptions {
     /// switch off (`ChunkGeneratorStructureState` is asked for nothing), a
     /// flat Overworld's own choice (`FlatLevelSource.createState`), else all.
     pub fn structure_sets(&self, dimension: Dimension) -> StructureSets {
-        if !self.structures {
+        // `DebugLevelSource.applyBiomeDecoration` builds none of them.
+        let debug = self.kind == WorldKind::Debug && dimension == Dimension::Overworld;
+        if !self.structures || debug {
             return StructureSets::NONE;
         }
         self.flat(dimension).and_then(|f| f.structures).unwrap_or(StructureSets::ALL)

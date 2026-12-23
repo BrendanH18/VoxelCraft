@@ -39,7 +39,8 @@ and CLI mining; milk clears it through the existing effect system.
 Pufferfish inflate near survival players, sting on contact and poison.
 Dolphins swim alongside the nearest sprint-swimming player within 10 blocks
 and give them Dolphin’s Grace, which affects only water movement. Feed a
-dolphin a fish and it leads the way to the nearest ocean ruin or shipwreck.
+dolphin a fish and it leads the way to an ocean ruin or shipwreck, the one
+[Java's search](overworld-structures.md#how-a-search-works) finds first.
 Dolphins fetch and toss loose items in the water, leap from the surface,
 follow boats that players steer, keep away from guardians, and a hit pod
 turns on its attacker. An elder guardian sets a 16-block home where it first

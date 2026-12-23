@@ -267,7 +267,11 @@ world's files stay as they were.
 | --- | --- | --- |
 | `world_type` | The world type, as the Overworld's generator in Java's world presets is written: `{"type":"minecraft:flat","settings":{…}}` for Superflat, with its layers, biome, lakes, features and structures as Java's flat settings have them; `minecraft:noise` with a `biome_source` and `settings` for Large Biomes, Amplified and Single Biome; `{"type":"minecraft:debug"}` for Debug Mode | Default |
 | `generate_structures` | `false` when Generate Structures was off | On |
-| `bonus_chest` | `pending` until the bonus chest stands, then `placed` | None was asked for |
+| `bonus_chest` | `pending` until the bonus chest stands, then `placed`. The chest is placed as the world is made, so `pending` is only on disk if the game ended before its first save was complete. The next start then keeps the chest that reached the disk or places it again in the same spot | None was asked for |
+
+A debug world's mobs have `"exhibit": true` in their records, for Java's
+`NoAI` and `Invulnerable` together. Older versions ignore it, and the mobs
+then move, fall and can be hurt.
 
 Everything is by name, and blocks of mods can be layers. The options hold
 for all of the world's dimensions and never change: chunks nobody has changed

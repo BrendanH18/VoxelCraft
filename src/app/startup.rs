@@ -836,6 +836,7 @@ impl Game {
             game.report_load_damage(&notice);
         }
         game.settle_bonus_chest();
+        game.set_up_debug_world(existing.is_none());
         game
     }
 }

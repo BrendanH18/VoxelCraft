@@ -773,6 +773,9 @@ impl Generator {
                 climate: Climate::default(),
             };
         }
+        if let Some(column) = self.debug_column() {
+            return column;
+        }
         if self.density_terrain() {
             return self.column_v2(x, z);
         }
@@ -1052,6 +1055,9 @@ impl Generator {
     /// Block entities generated structures put in the chunk at `cpos`
     /// (fortress spawners and loot chests).
     pub fn structure_features(&self, cpos: IVec3) -> Vec<(IVec3, super::fortress::Feature)> {
+        if self.is_debug() {
+            return Vec::new();
+        }
         let mut features = match (&self.nether, self.dimension) {
             (Some(n), _) => n.fortresses.features(cpos),
             (None, Dimension::Overworld) => {
@@ -2306,6 +2312,9 @@ impl Generator {
     pub fn find_spawn(&self) -> IVec3 {
         if self.end.is_some() {
             return super::end::SPAWN;
+        }
+        if self.is_debug() {
+            return super::debug_world::SPAWN;
         }
         for r in 0..96 {
             for i in 0..(r * 8).max(1) {

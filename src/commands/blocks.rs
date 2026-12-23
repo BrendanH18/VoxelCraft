@@ -28,6 +28,7 @@ mod states_tests;
 #[cfg(test)]
 mod timing_tests;
 
+pub(crate) use states::java_states;
 pub use states::unkept_defaults;
 use states::{Asked, Refused};
 

@@ -185,7 +185,7 @@ impl Entities {
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
-            m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
+            m.simulation_active = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {
                 v.active = m.simulation_active;
             }

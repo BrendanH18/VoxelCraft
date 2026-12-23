@@ -269,4 +269,23 @@ fn how_long_searches_take() {
         };
         println!("{name}: before {}; after {}; the same region in {same} of 8", line(&before), line(&after));
     }
+    for name in crate::commands::locate::STRUCTURES {
+        let target = Target::from_name(name).unwrap();
+        let dimension = match target.set() {
+            StructureSet::NetherComplexes | StructureSet::NetherFossils => Dimension::Nether,
+            StructureSet::EndCities => Dimension::End,
+            _ => Dimension::Overworld,
+        };
+        let mut all = Vec::new();
+        for seed in [1, 42, 12345, 987_654_321] {
+            for from in [IVec3::new(0, 64, 0), IVec3::new(20_000, 64, -20_000)] {
+                let g = Generator::for_dimension(seed, dimension);
+                let started = Instant::now();
+                let found = find(&g, &[target], from, COMMAND_RADIUS, &|_| false).is_some();
+                all.push((started.elapsed().as_secs_f64() * 1000.0, found));
+            }
+        }
+        let worst = all.iter().map(|a| a.0).fold(0.0, f64::max);
+        println!("{name}: worst {worst:.2} ms, found {} of 8", all.iter().filter(|a| a.1).count());
+    }
 }

@@ -27,6 +27,7 @@ mod bubble_splash;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
+pub mod debug_grid;
 pub mod decor;
 pub mod dispensed;
 pub mod draw_distance;
@@ -1265,7 +1266,10 @@ impl MobWorld for World {
         }
     }
     fn generation_columns(&self, visit: &mut dyn FnMut(glam::IVec2)) {
-        self.visit_spawn_columns(visit);
+        // A debug world's `spawnOriginalMobs` places its own.
+        if !self.generator.is_debug() {
+            self.visit_spawn_columns(visit);
+        }
     }
     fn generation_columns_revision(&self) -> Option<u64> {
         Some(self.spawn_columns_revision())

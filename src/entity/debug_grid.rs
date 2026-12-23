@@ -1,0 +1,130 @@
+//! v1.14 Track 16: the entities of a debug world
+//! (`DebugLevelSource.spawnOriginalMobs`): one of each type on the grid of
+//! [`crate::world::debug_world::entity_grid`], named after its type, which
+//! nothing moves or hurts, and over each that can have young, one of those
+//! which never grows up.
+//!
+//! The types this game keeps no entity of on its own (dropped items,
+//! projectiles, displays, markers, hanging entities, lightning, falling
+//! blocks, the Ender Dragon and what it has no entity for at all) leave their
+//! place empty.
+
+use glam::DVec3;
+
+use super::decor::Decor;
+use super::minecart::CartKind;
+use super::mob::MobKind;
+use super::tnt::{self, PrimedTnt};
+use super::{Entities, portal_travel};
+use crate::inventory::{Stack, StackName};
+use crate::world::debug_world;
+
+/// The types of `AgeableMob`s whose `canBeABaby` holds.
+const HAVE_YOUNG: [&str; 36] = [
+    "armadillo",
+    "axolotl",
+    "bee",
+    "camel",
+    "cat",
+    "chicken",
+    "cow",
+    "dolphin",
+    "donkey",
+    "fox",
+    "glow_squid",
+    "goat",
+    "happy_ghast",
+    "hoglin",
+    "horse",
+    "llama",
+    "mooshroom",
+    "mule",
+    "nautilus",
+    "ocelot",
+    "panda",
+    "pig",
+    "polar_bear",
+    "rabbit",
+    "sheep",
+    "skeleton_horse",
+    "sniffer",
+    "squid",
+    "strider",
+    "sulfur_cube",
+    "trader_llama",
+    "turtle",
+    "villager",
+    "wandering_trader",
+    "wolf",
+    "zombie_horse",
+];
+/// How far over the others the young stand.
+const YOUNG_ABOVE: DVec3 = DVec3::new(0.0, 6.0, 0.0);
+
+/// The boat, raft or minecart of a Java type, whose item has its id, or its
+/// cushion, which is white until it has a colour.
+fn cart(id: &str) -> Option<CartKind> {
+    if id == "cushion" {
+        return Some(CartKind::Cushion { colour: 0 });
+    }
+    let boats = (0..=10).flat_map(|wood| [false, true].map(|chest| CartKind::Boat { wood, chest }));
+    boats
+        .chain([CartKind::Rideable, CartKind::Chest, CartKind::Hopper, CartKind::Tnt])
+        .chain([CartKind::Furnace, CartKind::CommandBlock])
+        .find(|k| crate::content::advanced_tooltip::java_id(&Stack::new(k.item(), 1)) == id)
+}
+
+impl Entities {
+    /// Places the whole grid. A new debug world does this once; from then
+    /// on they are saved and loaded with their chunks as any others.
+    pub fn place_debug_grid(&mut self) {
+        for (id, at) in debug_world::entity_grid() {
+            self.exhibit(id, at);
+        }
+    }
+
+    /// `DebugLevelSource.spawnEntity`. Returns whether the game has it.
+    fn exhibit(&mut self, id: &str, at: DVec3) -> bool {
+        let facing = portal_travel::yaw_of_java(0.0);
+        if let Some(kind) = MobKind::from_name(id) {
+            self.exhibit_mob(kind, at, false);
+            if HAVE_YOUNG.contains(&id) {
+                self.exhibit_mob(kind, at + YOUNG_ABOVE, true);
+            }
+        } else if let Some(kind) = cart(id) {
+            let id = self.spawn_cart(kind, at);
+            if let Some(cart) = self.cart_mut(id) {
+                cart.yaw = facing;
+            }
+        } else {
+            match id {
+                "armor_stand" => {
+                    let mut stand = Decor::dispensed_stand(at.floor().as_ivec3(), 0.0);
+                    (stand.pos, stand.previous_pos) = (at, at);
+                    self.decor.push(stand);
+                }
+                "end_crystal" => drop(self.crystals.spawn(at, None, true, true)),
+                "tnt" => self.tnt.push(PrimedTnt::new(at, DVec3::ZERO, tnt::FUSE)),
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// `DebugLevelSource.addEntity` for a mob.
+    fn exhibit_mob(&mut self, kind: MobKind, at: DVec3, young: bool) {
+        self.spawn(kind, at);
+        let Some(m) = self.mobs.last_mut() else { return };
+        let yaw = portal_travel::yaw_of_java(0.0);
+        (m.yaw, m.body_yaw, m.head_yaw) = (yaw, yaw, yaw);
+        m.name = StackName::new(&m.shown_name()).unwrap_or_default();
+        m.persistent = true;
+        m.exhibit = true;
+        if young {
+            (m.baby, m.age, m.age_locked) = (true, -24_000, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

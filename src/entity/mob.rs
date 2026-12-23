@@ -1425,6 +1425,10 @@ pub struct Mob {
     /// Java 26.3 `AgeableMob.AGE_LOCKED`: a golden dandelion stopped this
     /// baby growing up (v0.16 Track D). Saved.
     pub age_locked: bool,
+    /// v1.14 Track 16: one of a debug world's ([`super::debug_grid`]): Java's
+    /// `NoAi` and `permanentlyInvulnerable`, so it never ticks and no hit
+    /// lands on it. Saved when set.
+    pub exhibit: bool,
     /// v1.0 gap Track 3b: `AgeableMob.forcedAge`, the growth a baby was
     /// forced (fed) through, given back as its age when it comes of age by
     /// feeding (saved when set), and `forcedAgeTimer`, the 40 ticks of
@@ -1910,6 +1914,7 @@ impl Mob {
             persistent: super::mounts::equine(kind) && kind != MobKind::CamelHusk
                 || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay),
             age_locked: false,
+            exhibit: false,
             forced_age: 0,
             forced_age_timer: 0,
             forced_sparkles: 0,
@@ -2424,6 +2429,12 @@ impl Mob {
 
     /// [`Mob::refuses_hit`] without the mods.
     pub(super) fn refuses_hit_itself(&self, amount: f32) -> bool {
+        // `isInvulnerableTo` with `isPermanentlyInvulnerable`: only what
+        // passes any invulnerability lands (`/kill`, the void).
+        let passes = |c: Cause| c.is(crate::simulation::damage::DamageTag::BypassesInvulnerability);
+        if self.exhibit && !self.hit_cause.is_some_and(passes) {
+            return true;
+        }
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
         // charges, and arrows (`AbstractArrow`, tridents too) once its armor
         // is up at half health.
@@ -2502,6 +2513,7 @@ impl Mob {
         // `Warden.ignoreExplosion` while digging or emerging, and
         // `WitherBoss.hurtServer` refusing everything while it charges.
         if !self.alive()
+            || self.exhibit
             || self.warden.as_ref().is_some_and(|s| s.digging_or_emerging())
             || self.wither.as_ref().is_some_and(|s| s.invul > 0)
         {

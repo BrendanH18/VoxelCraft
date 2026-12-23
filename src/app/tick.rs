@@ -235,6 +235,9 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            // `entityManager.tick` runs in a frozen game as well: entities
+            // leave with their chunks and come back with them.
+            self.mobs.entities.sync_chunk_entities(&mut self.world);
             self.tick_particles();
             return;
         }
