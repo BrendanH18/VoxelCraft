@@ -620,8 +620,13 @@ mod tests {
             job: WindowsFinish,
         }
 
+        /// A shell writes the file: were it open here, a process that another
+        /// test starts just then would hold it open too, and Linux doesn't
+        /// run a file somebody can still write to (`ETXTBSY`).
         fn script(path: &Path, body: &str) {
-            std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let text = format!("#!/bin/sh\n{body}\n");
+            let write = ["-c", "printf %s \"$1\" > \"$0\""];
+            assert!(Command::new("sh").args(write).arg(path).arg(text).status().unwrap().success());
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 

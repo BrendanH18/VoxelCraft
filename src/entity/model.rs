@@ -1320,7 +1320,8 @@ pub fn build<'a>(
                 if hidden && !outlined {
                     return;
                 }
-                let mark = hidden.then(|| out.glow_start().in_color(outline));
+                let start = out.glow_start();
+                let mark = hidden.then(|| start.in_color(outline));
                 let xf = |v: Vec3| origin + body * (p.pivot + p.rot * (p.stretch * v)) * scale / 16.0;
                 let frame = BoxFrame::new(&xf, body * p.rot);
                 // `BreezeWindLayer` and `EnergySwirlLayer` take no overlay.
@@ -1330,6 +1331,8 @@ pub fn build<'a>(
                 }
                 if let Some(mark) = mark {
                     out.glow_only(mark);
+                } else if layer.mode != skins::blended::Mode::Mix {
+                    out.unoutlined_since(start);
                 }
             });
         }
