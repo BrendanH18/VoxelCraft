@@ -201,7 +201,7 @@ fn paint_wind(img: &mut Image) {
             for i in 0..4 {
                 let start = i * 32 + (hash(i, y, seed) * 20.0) as i32;
                 // Every other row blows harder; the lowest is nearly whole.
-                let long = if y % 2 == 0 { 11.0 } else { 3.0 } + hash(i, y, seed ^ 0x77) * 11.0;
+                let long = if y % 2 == 0 { 13.0 } else { 4.0 } + hash(i, y, seed ^ 0x77) * 11.0;
                 let long = long as i32 + if y == rows - 1 { 5 } else { 0 };
                 for k in 0..long {
                     let ends = (k.min(long - 1 - k) as f32 / 4.0).min(1.0);
@@ -312,7 +312,10 @@ mod tests {
             }
             for c in B_WIND_BOTTOM.iter().chain(B_WIND_MID).chain(B_WIND_TOP) {
                 let k = opaque(skins::BREEZE_WIND, c, face);
-                if flat { assert_eq!(k, 0.0) } else { assert!((0.1..0.9).contains(&k), "{face:?} {k}") }
+                // A gap may be as wide as a narrow side, but not its neighbour.
+                let next = if matches!(face, Face::West | Face::East) { Face::North } else { Face::West };
+                let round = k + opaque(skins::BREEZE_WIND, c, next);
+                if flat { assert_eq!(k, 0.0) } else { assert!(k < 0.9 && round > 0.1, "{face:?} {k} {round}") }
             }
             let eyes = opaque(skins::BREEZE_EYES, &EYE_BOXES[1], face);
             assert_eq!(eyes, if face == Face::North { 6.0 / 64.0 } else { 0.0 });

@@ -2913,6 +2913,9 @@ mod tests {
                     // body stands above the 0.85 box; the elder's is scaled
                     // 2.35.
                     MobKind::Guardian => 1.0 - 0.85,
+                    // v1.14 Track 11: `WardenModel`'s tendrils stand 25
+                    // pixels above its neck.
+                    MobKind::Warden => 59.0 / 16.0 - kind.shape().height as f32,
                     MobKind::ElderGuardian => 2.35 - kind.shape().height as f32,
                     // `SnifferModel`'s body (and its moss) tops 34 pixels.
                     MobKind::Sniffer => 34.1 / 16.0 - 1.75,
