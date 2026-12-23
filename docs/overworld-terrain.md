@@ -65,7 +65,7 @@ aquifers, ores, trees, structures, spawning, maps and `/locate`.
   Java's 68 biomes can be chosen. A cave biome is at the surface too. A
   biome of the Nether or the End brings its blocks, plants, mobs, fog, music
   and structures to an Overworld that keeps its day, its water and its caves;
-  The Void has bare stone and no features. None of these eleven has the
+  The Void has grass with nothing on it. None of these eleven has the
   Overworld's ravines, ores or strongholds, as Java's lists for them say.
 
 What is different from Java's:
