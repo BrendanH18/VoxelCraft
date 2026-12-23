@@ -284,7 +284,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **23** requires an exact protocol and game-version match (7 since
+Protocol **24** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -307,7 +307,12 @@ in the existing State packet, tag 5, and adds
 (2026-12-21). Protocol 23 (2026-12-22, v1.13) adds the
 [exchange of mods](#mods) on tags 62 and 63 and a mod's messages on tag 64,
 and carries mods' menus and custom mobs in the existing State packet.
-In v1.14 arrows, thrown potions and clouds in the State packet have an optional
+Protocol 24 (2026-12-23, v1.14) ends Welcome with the
+[world's type and options](verification/2026-12-22-v1.14-track-0-world-options.md)
+and measures [latency](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)
+on tag 37. Its State packet has optional fields for what a player is using
+or sees through, for more of a mob's look and for an evoker's fangs.
+Arrows, thrown potions and clouds in the State packet have an optional
 `colour` (three numbers from 0 to 255) when their potion has a colour of its
 own; its effects stay with the host. A guest's own state has an optional
 `cooldowns` (group, seconds left, seconds in all) for what a stack's own

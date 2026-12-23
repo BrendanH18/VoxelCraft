@@ -84,7 +84,12 @@ use glam::IVec3;
 /// tags 62 and 63), a mod's messages (tag 64), a mod's menu in the guest's
 /// state (Track 4) and a custom mob's kind in its look (Track 3), so a
 /// v1.12 peer is refused.
-pub const PROTOCOL: u16 = 23;
+/// 24: v1.14: Welcome ends with the world's type and options (Track 0), tag
+/// 37 measures latency (Track 7), and State's optional fields say what a
+/// player is using, sees through and waits on (Tracks 6, 7 and 9), more of
+/// how a mob looks (Tracks 10 to 12) and an evoker's fangs, so a v1.13 peer
+/// is refused.
+pub const PROTOCOL: u16 = 24;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
