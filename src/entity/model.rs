@@ -1315,7 +1315,8 @@ pub fn build<'a>(
         // v1.0 R2: Invisibility hides the body (`LivingEntityRenderer.
         // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
         // endermen's) draw anyway, as do the armor and held items drawn
-        // after the body.
+        // after the body and (v1.14 Track 12) a wolf's armor and a happy
+        // ghast's harness.
         // v1.2 Track 7: `IllusionerRenderer.isBodyVisible` is always true.
         let invisible =
             m.effects.has(crate::simulation::effects::Effect::Invisibility) && m.kind != MobKind::Illusioner;
@@ -1332,10 +1333,11 @@ pub fn build<'a>(
             // (`EyesLayer`).
             let eyes = std::ptr::eq(p.boxes, mob_skins::ender::ENDERMAN_EYE_BOXES)
                 || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
+            let worn = skins::land_air::worn(p.skin);
             let glow = eyes || m.kind == MobKind::GlowSquid;
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
-                let hidden = invisible && !eyes;
+                let hidden = invisible && !eyes && !worn;
                 if hidden && !outlined {
                     continue;
                 }

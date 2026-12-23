@@ -305,7 +305,7 @@ const RED: Rgb = [196, 60, 52];
 /// them, `l` a lid, `s` a grey brow, `t` a tear, `r` an angry eye.
 const FACES: [[&str; 10]; 7] = [
     // Normal: patches slanting down and out.
-    ["", "", "   bb   bb   ", "  bbb   bbb  ", " bbeb   bebb ", " bb       bb ", "", "", "", ""],
+    ["", "", "   bb   bb   ", "  beb   beb  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Lazy: heavy lids over a slit of the patch.
     ["", "", "   bb   bb   ", "  lll   lll  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Worried: patches falling away outside, brows up in the middle.
@@ -313,8 +313,8 @@ const FACES: [[&str; 10]; 7] = [
         "",
         "    s   s    ",
         "  ss     ss  ",
-        "   bb   bb   ",
-        "  beb   beb  ",
+        "  bbb   bbb  ",
+        " bebb   bbeb ",
         " bbb     bbb ",
         " bb       bb ",
         " b         b ",
@@ -324,9 +324,20 @@ const FACES: [[&str; 10]; 7] = [
     // Playful: round and wide.
     ["", "   bb   bb   ", "  bbbb bbbb  ", "  bebb bbeb  ", "  bbbb bbbb  ", "", "", "", "", ""],
     // Brown: as normal.
-    ["", "", "   bb   bb   ", "  bbb   bbb  ", " bbeb   bebb ", " bb       bb ", "", "", "", ""],
+    ["", "", "   bb   bb   ", "  beb   beb  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Weak: small patches, running eyes.
-    ["", "", "", "  bbb   bbb  ", "  beb   beb  ", " bt       tb ", "  t       t  ", "  t       t  ", "", ""],
+    [
+        "",
+        "",
+        "  bbb   bbb  ",
+        "  beb   beb  ",
+        "  bbb   bbb  ",
+        "  t       t  ",
+        "  t       t  ",
+        "  t       t  ",
+        "",
+        "",
+    ],
     // Aggressive: brows pressed down over the nose.
     ["", " bb       bb ", " bbbb   bbbb ", "  bbbb bbbb  ", "   brb brb   ", "", "", "", "", ""],
 ];
@@ -343,10 +354,10 @@ const MUZZLES: [[&str; 5]; 7] = [
 const CUB_FACES: [[&str; 6]; 7] = [
     ["", " bb bb ", "beb beb", "bb   bb", "", ""],
     ["", " bb bb ", "bll llb", "bb   bb", "", ""],
-    ["  s s  ", " s   s ", " bb bb ", "beb beb", "b     b", ""],
+    ["  s s  ", "sbb bbs", "beb beb", "bb   bb", "b     b", ""],
     [" bb bb ", "bbb bbb", "beb beb", "bb   bb", "", ""],
     ["", " bb bb ", "beb beb", "bb   bb", "", ""],
-    ["", " bb bb ", "beb beb", " t   t ", " t   t ", ""],
+    ["", " bb bb ", "beb beb", "bb   bb", "tt   tt", "t     t"],
     ["b     b", "bbb bbb", " br rb ", " b   b ", "", ""],
 ];
 
@@ -430,4 +441,31 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
     let gene = usize::from(t - if baby { la::PANDA_BABY } else { la::PANDA });
     let bones = if baby { BABY } else { ADULT };
     paint_bones(img, bones, |at| Some(panda_texel(gene, baby, at, &bones[at.bone].boxes[at.cube])));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An eye's shine reads as an eye only with its dark patch round it:
+    /// beside the pale fur, or against the muzzle that covers the face's
+    /// lower middle, it is a notch in the patch.
+    #[test]
+    fn an_eye_s_shine_is_inside_its_patch() {
+        // The columns and first row the muzzle stands in front of.
+        let adult = FACES.iter().map(|f| (&f[..], 3..=9, 5));
+        let cub = CUB_FACES.iter().map(|f| (&f[..], 2..=4, 4));
+        for (which, (art, across, down)) in adult.chain(cub).enumerate() {
+            let at = |col: i32, row: i32| if across.contains(&col) && row >= down { b'#' } else { ink(art, col, row) };
+            for row in 0..art.len() as i32 {
+                for (col, _) in art[row as usize].bytes().enumerate().filter(|(_, c)| *c == b'e') {
+                    let col = col as i32;
+                    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let near = at(col + dx, row + dy);
+                        assert_eq!(near as char, 'b', "face {which}, beside the eye at {col}, {row}");
+                    }
+                }
+            }
+        }
+    }
 }

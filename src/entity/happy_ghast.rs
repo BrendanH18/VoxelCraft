@@ -96,18 +96,32 @@ impl Entities {
     pub(super) fn tick_ghast_ropes(&mut self) {
         use super::leash::Leash;
         // A `--still-mobs` one keeps the ropes its look gave it.
-        if self.still.is_some() || !self.mobs.iter().any(|m| m.happy_ghast.is_some()) {
+        if self.still.is_some() {
             return;
         }
-        let led = self.mobs.iter().filter(|m| m.alive()).map(|m| m.leash);
-        let holders: Vec<u32> = led
-            .chain(self.minecarts.iter().map(|c| c.leash))
-            .filter_map(|l| if let Some(Leash::Mob(uid)) = l { Some(uid) } else { None })
-            .collect();
-        for m in &mut self.mobs {
-            if let Some(h) = &mut m.happy_ghast {
-                h.ropes = holders.contains(&m.uid);
+        let mut any = false;
+        for h in self.mobs.iter_mut().filter_map(|m| m.happy_ghast.as_mut()) {
+            (h.ropes, any) = (false, true);
+        }
+        if !any {
+            return;
+        }
+        // Few leads end at a mob, so each looks its holder up.
+        fn tie(mobs: &mut [Mob], leash: Option<Leash>) {
+            let Some(Leash::Mob(holder)) = leash else { return };
+            let ghast = mobs.iter_mut().find(|m| m.uid == holder).and_then(|m| m.happy_ghast.as_mut());
+            if let Some(h) = ghast {
+                h.ropes = true;
             }
+        }
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].alive() {
+                let leash = self.mobs[i].leash;
+                tie(&mut self.mobs, leash);
+            }
+        }
+        for boat in &self.minecarts {
+            tie(&mut self.mobs, boat.leash);
         }
     }
 }

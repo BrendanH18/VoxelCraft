@@ -744,3 +744,54 @@ fn a_crowd_of_them_is_one_batch_of_skinned_boxes() {
     assert!(mesh.is_empty() && mesh.boxes().is_empty(), "no plain boxes are left");
     assert!(mesh.skinned().len() > kinds.len());
 }
+
+/// The horn a goat has left is on its own side (`hasLeftHorn`,
+/// `hasRightHorn`), for a guest as well.
+#[test]
+fn a_one_horned_goat_shows_the_horn_it_has() {
+    // The left and right horns' places in `GoatModel` and `BabyGoatModel`.
+    for (baby, bones, horns) in [(false, goat::ADULT, [1, 2]), (true, goat::BABY, [7, 6])] {
+        for left in [true, false] {
+            let mut goat = mob(MobKind::Goat, baby, "one_horn");
+            goat.animal.as_mut().unwrap().left_horn = left;
+            let mut guest = mob(MobKind::Goat, baby, "");
+            guest.apply_look(&goat.look());
+            for (m, who) in [(&goat, "host"), (&guest, "guest")] {
+                let p = pose(m, 0.0, 1.0);
+                let shown = horns.map(|i| find(&p, bones[i].boxes).is_some());
+                assert_eq!(shown, [left, !left], "{who}: left, right (baby: {baby})");
+            }
+        }
+    }
+}
+
+/// Invisibility hides the wolf and the ghast, not what they wear:
+/// `WolfArmorLayer`, `SimpleEquipmentLayer` and `RopesLayer` don't ask
+/// (`CatCollarLayer` does, so a cat's collar goes with its coat).
+#[test]
+fn an_unseen_mob_s_armour_and_harness_still_show() {
+    use crate::simulation::effects::Effect;
+    for (kind, look, worn) in [
+        (MobKind::Wolf, "pale:tame:armor_red:low", 7),
+        (MobKind::Wolf, "pale:tame", 0),
+        (MobKind::HappyGhast, "harness_red:ropes", 3),
+        (MobKind::HappyGhast, "", 0),
+        (MobKind::Cat, "tabby:collar_red", 0),
+    ] {
+        let mut m = mob(kind, false, look);
+        let parts = pose(&m, 0.0, 1.0);
+        let boxes = |m: &Mob| {
+            let mut mesh = EntityMesh::default();
+            build(std::slice::from_ref(m), DVec3::NEG_X * 8.0, Vec3::X, 100.0, 1.0, &mut mesh);
+            assert!(mesh.boxes().is_empty());
+            mesh.skinned().to_vec()
+        };
+        let seen = boxes(&m);
+        m.effects.add(Effect::Invisibility, 0, 200);
+        let unseen = boxes(&m);
+        // The worn parts come last, as they are drawn over the mob.
+        let want: usize = parts.data[parts.len() - worn..parts.len()].iter().map(|p| p.boxes.len()).sum();
+        assert_eq!(unseen.len(), want, "{kind:?} {look}");
+        assert_eq!(unseen[..], seen[seen.len() - want..], "{kind:?} {look}");
+    }
+}

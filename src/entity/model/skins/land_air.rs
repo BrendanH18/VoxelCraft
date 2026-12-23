@@ -172,6 +172,13 @@ pub(super) fn coats(kind: MobKind) -> Option<(Tex, Option<Tex>)> {
     })
 }
 
+/// Whether `skin` is all something the mob wears: a harness with its
+/// goggles, the ropes or wolf armour, which show on an invisible mob.
+pub fn worn(skin: Skin) -> bool {
+    let first = skin.0[0];
+    contains(first) && (first == HAPPY_GHAST_ROPES || first >= HARNESS)
+}
+
 /// The layers of `skin` a dye tints (bit i for layer i): the collar over a
 /// cat's coat and the overlay over wolf armour; `None` for any other skin.
 pub fn tint_layers(skin: Skin) -> Option<u8> {

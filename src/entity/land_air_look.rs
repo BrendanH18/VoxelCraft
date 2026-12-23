@@ -44,6 +44,10 @@ pub fn valid(kind: MobKind, spec: &str) -> bool {
 /// kind's.
 pub fn pose(m: &mut Mob, spec: &str) -> Option<f32> {
     let mut yaw = 0.0;
+    // One goat in ten spawns with a single horn; a look says which it has.
+    if let Some(a) = m.animal.as_mut().filter(|_| m.kind == MobKind::Goat) {
+        (a.horns, a.left_horn) = (2, false);
+    }
     for token in spec.split(':') {
         if let Some(t) = turn(token) {
             yaw = t;
@@ -128,7 +132,8 @@ fn set(m: &mut Mob, token: &str) -> bool {
             let Some(a) = &mut m.animal else { return false };
             match token {
                 "ramming" => a.ramming = 1.0,
-                "one_horn" => a.horns = 1,
+                "one_horn" => (a.horns, a.left_horn) = (1, false),
+                "left_horn" => (a.horns, a.left_horn) = (1, true),
                 "no_horns" => a.horns = 0,
                 _ => return false,
             }

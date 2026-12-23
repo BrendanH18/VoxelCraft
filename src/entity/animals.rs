@@ -55,6 +55,9 @@ pub struct State {
     pub(crate) long_jump: Option<Box<long_jump::LongJump>>,
     pub(crate) mid_jump_left: i32,
     pub horns: u8,
+    /// v1.14 Track 12: which horn a one-horned goat has: `hasLeftHorn` with
+    /// `hasRightHorn` gone (saved as `left_horn`, only when set).
+    pub left_horn: bool,
     pub horn_kind: u8,
     pub screaming: bool,
     /// `BreedGoal.partner`: its uid and latest position, kept by
@@ -190,6 +193,7 @@ impl State {
             long_jump: None,
             mid_jump_left: 0,
             horns: 2,
+            left_horn: false,
             horn_kind: 0,
             screaming: false,
             partner: None,
@@ -943,6 +947,10 @@ pub(super) fn save(a: &State) -> Value {
     if let Some(s) = a.sound_variant {
         v["sound_variant"] = json!(s.name());
     }
+    // v1.14 Track 12: written only when set.
+    if a.left_horn {
+        v["left_horn"] = json!(true);
+    }
     // R11c: written only when set.
     if a.more_carrot_ticks > 0 {
         v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
@@ -968,6 +976,7 @@ pub(super) fn load(a: &mut State, v: &Value) {
     a.mouth_time = timer("mouth_time", 30.0);
     a.perched = v["perched"].as_u64().filter(|n| *n < 2).map(|n| n as u8);
     a.horns = v["horns"].as_u64().unwrap_or(2).min(2) as u8;
+    a.left_horn = a.horns == 1 && v["left_horn"] == true;
     a.horn_kind = v["horn_kind"].as_u64().unwrap_or(0).min(7) as u8;
     a.screaming = v["screaming"].as_bool().unwrap_or(false);
     a.ram_cooldown = v["ram_cooldown"].as_f64().filter(|f| f.is_finite()).unwrap_or(30.0).clamp(0.0, 300.0) as f32;
@@ -1214,10 +1223,22 @@ impl State {
         self.jump_cooldown = long_jump::cooldown_seconds(rng);
         self.ram_cooldown = ram::cooldown_seconds(rng, false);
     }
+
+    /// `Goat.dropHorn`: either horn while it has both, then the other.
+    fn lose_horn(&mut self, rng: &mut Rng) {
+        self.left_horn = self.horns == 2 && rng.chance(0.5);
+        self.horns = self.horns.saturating_sub(1);
+    }
 }
 
 pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     super::armadillo::fresh(m, rng);
+    // v1.14 Track 12: `Goat.finalizeSpawn` takes one horn or the other off
+    // one grown goat in ten, here by a roll of its own so the shared
+    // stream is unchanged.
+    let seed = m.pos.x.to_bits().rotate_left(29) ^ m.pos.z.to_bits() ^ u64::from(m.yaw.to_bits()) ^ 0x60A7;
+    let mut horn = Rng::new(seed);
+    let loses_one = m.kind == MobKind::Goat && !m.is_baby() && horn.next_f32() < 0.1;
     let Some(a) = m.animal.as_mut() else { return };
     a.variant = if m.kind == MobKind::Parrot {
         rng.next_int(5) as u8
@@ -1230,6 +1251,9 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
         a.init_goat_cooldowns(rng);
         a.screaming = rng.chance(0.02);
         a.horn_kind = rng.next_int(4) as u8 + if a.screaming { 4 } else { 0 };
+        if loses_one {
+            a.lose_horn(&mut horn);
+        }
     }
 }
 impl Mob {

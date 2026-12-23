@@ -244,7 +244,7 @@ impl Entities {
             let m = &mut self.mobs[i];
             let a = m.animal.as_mut().unwrap();
             if a.horns > 0 {
-                a.horns -= 1;
+                a.lose_horn(&mut self.rng);
                 events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::GoatHornBreak), pos: m.pos });
                 let horn = Item(Item::GOAT_HORN.0 + u16::from(a.horn_kind));
                 let mut draw = |lo, hi| f64::from(self.rng.range(lo, hi)) * 20.0;

@@ -120,9 +120,9 @@ pub(in crate::entity::model) fn goat(m: &Mob, baby: bool) -> Parts {
     } else if baby {
         r.x_rot(head, PI / 8.0);
     }
-    let horns = a.map_or(2, |a| a.horns);
-    r.shown[right] = horns >= 1;
-    r.shown[left] = horns >= 2;
+    let (horns, one_left) = a.map_or((2, false), |a| (a.horns, a.left_horn));
+    r.shown[right] = horns == 2 || horns == 1 && !one_left;
+    r.shown[left] = horns == 2 || horns == 1 && one_left;
     let mut p = r.parts();
     p.skin_all(skins::Skin::one(if baby { la::GOAT_BABY } else { la::GOAT }));
     p
