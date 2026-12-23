@@ -101,3 +101,29 @@ fn a_mod_s_marked_horse_wears_its_armour() {
     assert!(plain.iter().any(|s| s[1] != NO_ORIGIN), "armour over the coat");
     assert_eq!(armour(3), plain);
 }
+
+/// `WolfRenderer.getModelTint` darkens the wet wolf's own model.
+/// `WolfCollarLayer` and `WolfArmorLayer` draw theirs in their own colours.
+#[test]
+fn a_wet_wolf_s_collar_and_armour_stay_as_bright() {
+    let mut m = mob(MobKind::Wolf);
+    m.animal.as_mut().unwrap().owner = Some(PlayerId::HOST);
+    let dyed = crate::entity::wolf_armor::dye(one(Item::WOLF_ARMOR), &[crate::color::DyeColor::Orange]);
+    m.wolf_armor.as_mut().unwrap().armor = Some(dyed.unwrap());
+    let dry = mesh(&m);
+    m.animal.as_mut().unwrap().wet = true;
+    let wet = mesh(&m);
+    assert_eq!(dry.skinned().len(), wet.skinned().len());
+    let (mut coat, mut over) = (0, 0);
+    for (d, w) in dry.skinned().iter().zip(wet.skinned()) {
+        let t = (0..skins::COUNT as skins::Tex).find(|&t| origin(t) == d.skins[0]).unwrap();
+        if matches!(skins::layer(t), skins::Layer::Coat { .. }) {
+            assert_eq!((d.color[..3].to_vec(), w.color[..3].to_vec()), (vec![255; 3], vec![191; 3]));
+            coat += 1;
+        } else {
+            assert_eq!(d.color, w.color, "{}", skins::java_path(t));
+            over += 1;
+        }
+    }
+    assert!(coat > 8 && over > 8, "{coat} {over}");
+}

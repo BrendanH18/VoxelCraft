@@ -1134,6 +1134,10 @@ pub fn build<'a>(
             // Java's `eyes` pipeline has no overlay: they stay as they are
             // while the rest turns red.
             let light = if glows { [light[0], 0, 0, 255] } else { light };
+            // v1.14: `getModelTint` is the wolf's own model's. Its collar
+            // and armour are layers with their own colours.
+            let coat = p.skin.textures().next().is_none_or(|t| matches!(skins::layer(t), skins::Layer::Coat { .. }));
+            let tint = if m.kind == MobKind::Wolf && !coat { (FIRE, 0.0) } else { tint };
             for (ci, c) in p.boxes.iter().enumerate() {
                 let hidden = invisible && !eyes && !worn;
                 if hidden && !outlined {
