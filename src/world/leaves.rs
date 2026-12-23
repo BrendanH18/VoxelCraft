@@ -27,10 +27,11 @@
 use std::collections::VecDeque;
 
 use glam::IVec3;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::World;
 use super::block::{Block, StateSet};
+use super::chunk::chunk_of;
 use super::growth_states::{Leaf, leaf, with_leaf};
 use super::redstone_order::flags;
 use crate::datapack::game_tags::{BlockTag, block_or};
@@ -242,6 +243,25 @@ impl World {
     /// isn't stored.
     pub fn finish_leaves(&mut self) {
         while let Some(key) = self.leaves.order.pop_front() {
+            self.settle_leaves(key);
+        }
+    }
+
+    /// The changes whose leaves, or those leaves' logs, may be in `leaving`,
+    /// chunks about to unload: what waits doesn't go with them.
+    pub(super) fn finish_leaves_in(&mut self, leaving: &FxHashSet<IVec3>) {
+        if self.leaves.order.is_empty() {
+            return;
+        }
+        let near = |key: &IVec3| {
+            let low = chunk_of((*key << GROUP_BITS) - MARGIN);
+            let high = chunk_of((*key << GROUP_BITS) + (1 << GROUP_BITS) - 1 + MARGIN);
+            (low.x..=high.x)
+                .any(|x| (low.y..=high.y).any(|y| (low.z..=high.z).any(|z| leaving.contains(&IVec3::new(x, y, z)))))
+        };
+        let (settled, waiting): (Vec<_>, Vec<_>) = self.leaves.order.drain(..).partition(near);
+        self.leaves.order = waiting.into();
+        for key in settled {
             self.settle_leaves(key);
         }
     }

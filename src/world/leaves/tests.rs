@@ -351,3 +351,51 @@ fn a_tree_that_lost_its_logs_keeps_no_leaf() {
     }
     assert!(left.is_empty(), "{left:?}");
 }
+
+/// A change whose leaves wait (a frozen game's, or one of the tick in which
+/// the player left) is settled before the chunk of the change, or of the
+/// leaves, goes. In Java their scheduled ticks are saved with the chunk.
+#[test]
+fn leaves_waiting_as_their_chunk_unloads_are_cut_off() {
+    use crate::world::region::RegionStore;
+    use glam::IVec2;
+    let ground = 64;
+    let (near, far) = (IVec2::ZERO, IVec2::X);
+    // The log on one side of the chunks' border, two leaves on the other.
+    let log = IVec3::new(31, 80, 10);
+    for gone in [near, far] {
+        for stored in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "voxelcraft-leaves-unload-{}-{}-{stored}",
+                std::process::id(),
+                gone.x
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut w = World::new_headless(Arc::new(Generator::new(5)), Default::default(), 2);
+            if stored {
+                w.attach_regions(RegionStore::open(&dir, true).unwrap().0, Some(Default::default()), 0, true);
+            }
+            for c in [near, far] {
+                w.load_test_column(c, ground);
+            }
+            w.set_block(log, Block::LOG);
+            (1..=2).for_each(|x| _ = w.set_block(log + IVec3::X * x, Block::LEAVES));
+            w.tick_leaves();
+            // Far away another change waits, which the unloading leaves be.
+            let other = IVec3::new(1, 80, 30) - IVec3::X * 64;
+            w.load_test_column(IVec2::new(-2, 0), ground);
+            w.set_block(other, Block::LOG);
+            w.set_block(other, Block::AIR);
+            w.set_block(log, Block::AIR);
+            w.unload_test_column(gone);
+            assert_eq!(w.leaves.len(), 1, "only the far one still waits");
+            w.load_test_column(gone, ground);
+            assert_eq!(w.get_block(log), Some(Block::AIR));
+            for x in 1..=2 {
+                assert_eq!(kind(&w, log + IVec3::X * x), Some(Leaf::CutOff), "{gone} {stored} {x}");
+            }
+            drop(w);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
