@@ -98,7 +98,7 @@ pub(super) fn flower(frame: Mat4, light: ([u8; 4], u8), out: &mut EntityMesh) {
         * Mat4::from_scale(Vec3::splat(0.5))
         * Mat4::from_rotation_x(-FRAC_PI_2)
         * Mat4::from_translation(Vec3::splat(-0.5));
-    push_block(Block::POPPY, frame * layer, light, out);
+    push_block(Block::POPPY, frame * layer, light, Overlay::None, out);
 }
 
 // ---------------------------------------------------------- the snow golem
@@ -142,10 +142,10 @@ pub(in crate::entity::model) fn snow_golem(m: &Mob) -> Parts {
 }
 
 /// `SnowGolemHeadLayer`: the carved pumpkin over the head, five eighths of
-/// a block across, its face the golem's. `frame` is the head's
-/// ([`java_frame`]).
+/// a block across, its face the golem's, and red with it when it is hurt.
+/// `frame` is the head's ([`java_frame`]).
 pub(super) fn pumpkin(frame: Mat4, light: ([u8; 4], u8), out: &mut EntityMesh) {
-    push_block(Block::CARVED_PUMPKIN.with_facing(Facing::North), frame * pumpkin_layer(), light, out);
+    push_block(Block::CARVED_PUMPKIN.with_facing(Facing::North), frame * pumpkin_layer(), light, hurt(light.0), out);
 }
 
 fn pumpkin_layer() -> Mat4 {
@@ -477,7 +477,7 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_model, assert_painted, assert_turn, held_at, mesh, opaque};
+    use super::super::tests::{assert_model, assert_painted, assert_turn, mesh, opaque, placed_at};
     use super::*;
     use crate::entity::model::skins::Face;
     use crate::simulation::effects::Effect;
@@ -643,12 +643,12 @@ mod tests {
     #[test]
     fn an_iron_golem_holds_its_poppy_out() {
         let mut m = mob(MobKind::IronGolem);
-        assert!(mesh(&m).held_items().is_empty());
+        assert!(mesh(&m).placed_blocks().is_empty());
         m.set_offer_flower_tick(300);
         let out = mesh(&m);
-        let [poppy] = out.held_items() else { panic!("one poppy") };
-        assert_eq!(poppy.block, Some(Block::POPPY));
-        let (foot, top) = (held_at(poppy, Vec3::new(0.5, 0.0, 0.5)), held_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
+        let [poppy] = out.placed_blocks() else { panic!("one poppy") };
+        assert_eq!(poppy.block, Block::POPPY);
+        let (foot, top) = (placed_at(poppy, Vec3::new(0.5, 0.0, 0.5)), placed_at(poppy, Vec3::new(0.5, 1.0, 0.5)));
         assert!((foot.distance(top) - 8.0).abs() < 1e-3);
         // The fist is 27.5 pixels down the arm, 11 to the golem's right.
         let p = iron_golem(&m);
@@ -681,35 +681,40 @@ mod tests {
     }
 
     /// `SnowGolemHeadLayer`: a carved pumpkin ten pixels across over the
-    /// head with its face forward, until shears take it; an invisible
-    /// golem's shows only as an outline, and only when it glows.
+    /// head with its face forward, until shears take it, red when the golem
+    /// is hurt; an invisible golem's shows only as an outline, and only when
+    /// it glows.
     #[test]
     fn a_snow_golem_wears_its_pumpkin_until_sheared() {
         let mut m = mob(MobKind::SnowGolem);
         let out = mesh(&m);
-        let [pumpkin] = out.held_items() else { panic!("one pumpkin") };
-        assert_eq!(pumpkin.block, Some(Block::CARVED_PUMPKIN.with_facing(Facing::North)));
-        let mid = held_at(pumpkin, Vec3::splat(0.5));
+        let [pumpkin] = out.placed_blocks() else { panic!("one pumpkin") };
+        assert_eq!(pumpkin.block, Block::CARVED_PUMPKIN.with_facing(Facing::North));
+        let mid = placed_at(pumpkin, Vec3::splat(0.5));
         assert!(mid.distance(Vec3::new(0.0, 25.5, 0.0)) < 1e-3, "{mid}");
         // The face of a pumpkin looking north is its z = 0 side.
-        let face = held_at(pumpkin, Vec3::new(0.5, 0.5, 0.0));
+        let face = placed_at(pumpkin, Vec3::new(0.5, 0.5, 0.0));
         assert!(face.distance(Vec3::new(5.0, 25.5, 0.0)) < 1e-3, "{face}");
-        let top = held_at(pumpkin, Vec3::new(0.5, 1.0, 0.5));
+        let top = placed_at(pumpkin, Vec3::new(0.5, 1.0, 0.5));
         assert!(top.distance(Vec3::new(0.0, 30.5, 0.0)) < 1e-3, "{top}");
         assert!(out.glow_boxes().is_empty());
+        assert_eq!(pumpkin.overlay, Overlay::None);
+        m.hurt = crate::entity::mob::HURT_TIME;
+        assert_eq!(mesh(&m).placed_blocks()[0].overlay, Overlay::Hurt);
+        m.hurt = 0.0;
         m.effects.add(Effect::Glowing, 0, 100);
         let out = mesh(&m);
-        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (1, 1));
+        assert_eq!((out.placed_blocks().len(), out.glow_boxes().len()), (1, 1));
         assert_eq!(out.glow_skinned().len(), out.skinned().len());
         m.effects.add(Effect::Invisibility, 0, 100);
         let out = mesh(&m);
-        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (0, 1));
+        assert_eq!((out.placed_blocks().len(), out.glow_boxes().len()), (0, 1));
         m.sheared = true;
         let out = mesh(&m);
-        assert_eq!((out.held_items().len(), out.glow_boxes().len()), (0, 0));
+        assert_eq!((out.placed_blocks().len(), out.glow_boxes().len()), (0, 0));
         assert!(out.skinned().is_empty() && !out.glow_skinned().is_empty());
         let mut hidden = mob(MobKind::SnowGolem);
         hidden.effects.add(Effect::Invisibility, 0, 100);
-        assert!(mesh(&hidden).held_items().is_empty());
+        assert!(mesh(&hidden).placed_blocks().is_empty());
     }
 }

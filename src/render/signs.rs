@@ -33,13 +33,13 @@ const OUTLINE_RANGE: f64 = 16.0;
 #[derive(Clone, Debug)]
 pub struct SignModel {
     pub cell: IVec3,
-    faces: Vec<voxelcraft::mesh::JavaItemFace>,
+    pub(super) faces: Vec<voxelcraft::mesh::JavaItemFace>,
     pub sky_light: f32,
     pub block_light: f32,
 }
 
 /// The body of `sign`: its block model's baked faces.
-fn faces(sign: Sign) -> Vec<voxelcraft::mesh::JavaItemFace> {
+pub(super) fn faces(sign: Sign) -> Vec<voxelcraft::mesh::JavaItemFace> {
     use voxelcraft::mesh::SignRow;
     let row = match sign.mount {
         Mount::Standing { rotation } => SignRow::Standing(rotation),

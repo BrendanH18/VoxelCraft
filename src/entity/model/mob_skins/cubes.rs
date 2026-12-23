@@ -121,14 +121,14 @@ pub(in crate::entity::model) fn head(m: &Mob) -> Option<crate::inventory::Stack>
 }
 
 /// The block it holds (`SulfurCubeInnerLayer`: about the cube's middle,
-/// half size in a small one), as an item model.
+/// half size in a small one): white as its fuse flashes, else red with the
+/// cube when it is hurt.
 pub(in crate::entity::model) fn sulfur_block(
     m: &Mob,
     posed: &Parts,
-    origin: Vec3,
-    body: Quat,
-    scale: f32,
-    light: (f32, f32),
+    (origin, body, scale): (Vec3, Quat, f32),
+    light: ([u8; 4], u8),
+    alpha: f32,
     out: &mut EntityMesh,
 ) {
     use glam::Mat4;
@@ -142,16 +142,8 @@ pub(in crate::entity::model) fn sulfur_block(
         * Mat4::from_mat3(cube.stretch)
         * Mat4::from_scale(Vec3::splat(16.0 * half))
         * Mat4::from_translation(Vec3::new(-0.5, -0.518, -0.5));
-    out.push_held(HeldItemModel {
-        stack: crate::inventory::Stack::new(block, 1),
-        transform,
-        sky_light: light.0,
-        block_light: light.1,
-        block: Some(block),
-        icon: None,
-        tint: None,
-        view: BLOCK_VIEW,
-    });
+    let overlay = if fuse_flash(m, alpha) > 0.0 { Overlay::White(1.0) } else { hurt(light.0) };
+    push_block(block, transform, light, overlay, out);
 }
 
 /// Where `CustomHeadLayer` puts a sulfur cube's skull, and the scale of its
@@ -179,20 +171,6 @@ pub(super) fn shell(m: &Mob, posed: &Parts, draw: &mut dyn FnMut(&Part, &Blend))
         _ => (SULFUR_SHELL, skins::SULFUR_CUBE_OUTER),
     };
     draw(&Part { boxes, ..*first }, &Blend::new(tex, Mode::Mix));
-}
-
-/// The white flash over a block the cube holds, which the item model pass
-/// can't tint: the lit fuse is TNT's, a whole block.
-pub(super) fn block_flash(m: &Mob, posed: &Parts, alpha: f32, draw: &mut dyn FnMut(&Part, &Blend)) {
-    let flash = fuse_flash(m, alpha);
-    let Some(first) = posed.first().filter(|_| flash > 0.0 && m.sulfur_has_block()) else { return };
-    let (boxes, tex) = if m.size == 1 {
-        (SMALL_BODY, skins::SULFUR_CUBE_INNER_SMALL)
-    } else {
-        (SULFUR_BODY, skins::SULFUR_CUBE_INNER)
-    };
-    let color = [255, 255, 255, (flash * 255.0) as u8];
-    draw(&Part { boxes, ..*first }, &Blend { color, flash: 1.0, grow: 0.05, ..Blend::new(tex, Mode::Over) });
 }
 
 // ---------------------------------------------------------------- art
@@ -427,11 +405,35 @@ mod tests {
         assert_eq!(full.len(), 1);
         assert!(full[0].boxes.is_empty() && full[0].pivot == bare[0].pivot);
         let mut out = EntityMesh::default();
-        sulfur_block(&m, &full, Vec3::ZERO, Quat::IDENTITY, 2.0, (1.0, 0.0), &mut out);
-        let t = out.held_items()[0].transform;
+        let place = (Vec3::ZERO, Quat::IDENTITY, 2.0);
+        sulfur_block(&m, &full, place, ([255, 255, 0, 0], 0), 1.0, &mut out);
+        let t = out.placed_blocks()[0].transform;
         let (lo, hi) = (t.transform_point3(Vec3::ZERO), t.transform_point3(Vec3::ONE));
         assert!((hi.x - lo.x - 0.999).abs() < 1e-3, "a whole block: {lo} {hi}");
         assert!((hi.y + lo.y) / 2.0 > 0.5 && lo.y > 0.0, "inside the shell: {lo} {hi}");
+    }
+
+    /// `SulfurCubeInnerLayer`'s overlay: the block goes red with a hurt cube
+    /// and white as its fuse flashes, all of it and nothing over it.
+    #[test]
+    fn a_sulfur_cube_s_block_flashes_with_it() {
+        let mut m = Mob::new(MobKind::SulfurCube, DVec3::ZERO, 0.0);
+        m.set_sulfur_size(2);
+        let tnt = crate::inventory::Stack::new(crate::world::block::Block::TNT, 1);
+        m.equipment.set(crate::entity::equipment::Slot::Body, Some(tnt));
+        let seen = |m: &Mob| {
+            let out = super::super::tests::mesh(m);
+            let [block] = out.placed_blocks() else { panic!("one block") };
+            (block.overlay, out.translucent().len())
+        };
+        let (calm, shell) = seen(&m);
+        assert_eq!(calm, Overlay::None);
+        m.hurt = crate::entity::mob::HURT_TIME;
+        assert_eq!(seen(&m), (Overlay::Hurt, shell));
+        for (fuse, overlay) in [(9, Overlay::Hurt), (10, Overlay::White(1.0)), (14, Overlay::White(1.0))] {
+            m.sulfur_cube.as_mut().unwrap().fuse = fuse;
+            assert_eq!(seen(&m), (overlay, shell), "{fuse}");
+        }
     }
 
     /// `MagmaCubeModel.setupAnim`: stretched, the top slice rises

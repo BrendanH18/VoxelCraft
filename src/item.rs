@@ -646,7 +646,7 @@ static ANIMAL_ITEMS: [ItemInfo; 21] = [
         name: "rabbit stew",
         kind: ItemKind::Food { hunger: 10, saturation: saturation_by_modifier(10, 0.6) },
         max_stack: 1,
-        sprite: Sprite::Lump([161, 109, 62]),
+        sprite: Sprite::Bowl(Some([186, 104, 44])),
     },
     food("cookie", 2, 0.1, Sprite::Lump([190, 128, 61])),
     item("goat horn ponder", Sprite::Horn),
@@ -1339,7 +1339,7 @@ impl Item {
                 name: "beetroot soup",
                 kind: ItemKind::Food { hunger: 6, saturation: saturation_by_modifier(6, 0.6) },
                 max_stack: 1,
-                sprite: Sprite::Lump([152, 34, 54]),
+                sprite: Sprite::Bowl(Some([152, 34, 54])),
             };
         }
         // v1.1 Track 7: a stack shows its potion's colour
@@ -2735,8 +2735,16 @@ impl Item {
         if let Some(layer) = crate::content::grass_items::flat_layer(self) {
             return Some(layer);
         }
-        self.block().map(|b| b.info().tex[0]).or_else(|| self.icon_layer())
+        self.block().map(|b| flat_block(b).info().tex[0]).or_else(|| self.icon_layer())
     }
+}
+
+/// The block whose sprite a flat block item shows: of a tall plant, its
+/// upper half, where the flowers are (Java's `item/peony` shows
+/// `block/peony_top`).
+pub(crate) fn flat_block(block: Block) -> Block {
+    use crate::world::{overworld_blocks::DOUBLE_PLANTS, sniffer_plants::PITCHER_PLANT};
+    if DOUBLE_PLANTS.contains(&block) || block == PITCHER_PLANT { Block(block.0 + 1) } else { block }
 }
 
 /// v1.0 gap track 6b: whether a stack draws translucent held, dropped or
@@ -2995,6 +3003,22 @@ mod tests {
         // Icons stay addressable by the UI's and models' 16-bit layers.
         assert!(tex::ITEM_BASE as u32 + icon_count() + animated_icons() + 32 <= u16::MAX as u32);
         assert_eq!(Item::from(Block::STONE).icon_layer(), None);
+    }
+
+    /// Java's tall plants show their upper half as items, and a soup is a
+    /// bowl of it.
+    #[test]
+    fn tall_plants_show_their_flowers_and_soups_their_bowls() {
+        use crate::world::{overworld_blocks::DOUBLE_PLANTS, sniffer_plants::PITCHER_PLANT};
+        for lower in DOUBLE_PLANTS.into_iter().chain([PITCHER_PLANT]) {
+            let layer = Item::from_block(lower).flat_layer().unwrap();
+            // Tall grass and the large fern have a layer in the items' green.
+            let art = crate::content::grass_items::source(layer).unwrap_or(layer);
+            assert_eq!(art, Block(lower.0 + 1).info().tex[0], "{}", lower.name());
+        }
+        for stew in [Item::MUSHROOM_STEW, Item::RABBIT_STEW, Item::BEETROOT_SOUP] {
+            assert!(matches!(stew.info().sprite, Sprite::Bowl(Some(_))), "{}", stew.name());
+        }
     }
 
     /// v1.1 Track 7 (UX-03c): a drawn bow and a loading crossbow show

@@ -313,6 +313,20 @@ fn a_falling_block_keeps_its_front() {
     assert_eq!(item("gallery:kiln").block().unwrap().item_facing().info().tex[5], front);
 }
 
+/// v1.14: a mod's cube has no boxes of its own, and drew nothing while it
+/// fell, was pushed or stood in a minecart.
+#[test]
+fn a_mods_cube_is_whole_on_the_move() {
+    use voxelcraft::world::shape::{Box16, placed_boxes};
+    gallery();
+    let _turn = turn();
+    let boxes = |id: &str| placed_boxes(content::find_state(id).unwrap()).as_slice().to_vec();
+    for id in ["gallery:kiln", "gallery:tideglass", "gallery:signpost"] {
+        assert_eq!(boxes(id), [Box16::FULL], "{id}");
+    }
+    assert_eq!(boxes("gallery:gauge"), [Box16 { min: [2, 0, 2], max: [14, 14, 14] }]);
+}
+
 #[test]
 fn an_item_model_of_a_mods_is_its_items() {
     let _turn = {

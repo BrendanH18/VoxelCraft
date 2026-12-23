@@ -3441,7 +3441,12 @@ impl Game {
         self.hand.update(
             dt as f32,
             self.held_item(),
-            self.session.item_swap_scale(self.body.actions.selected, 1.0),
+            // The item review shows each one raised, however slow it is.
+            if self.item_review.is_some() {
+                1.0
+            } else {
+                self.session.item_swap_scale(self.body.actions.selected, 1.0)
+            },
             self.session.player.hands_busy,
         );
         // v1.8 Track 3: what a pack's item model properties read this frame.
@@ -4022,7 +4027,7 @@ impl Game {
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
             .chain(self.pot_wobble_models(alpha))
-            .chain(self.decor_models(camera, view))
+            .chain(self.decor_models(camera, view, through))
             .collect()
     }
 }

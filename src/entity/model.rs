@@ -182,13 +182,6 @@ pub struct HeldItemModel {
     pub view: crate::resource_pack::models::View,
 }
 
-/// v1.8 Track 3: the view of a block drawn as a block (an enderman's, a
-/// minecart's): no item definition is asked.
-pub const BLOCK_VIEW: crate::resource_pack::models::View = crate::resource_pack::models::View::new(
-    crate::resource_pack::models::DisplayContext::None,
-    crate::resource_pack::models::Holder::None,
-);
-
 /// v1.14 Track 19: a block an entity shows (a minecart's, a mooshroom's
 /// mushrooms), drawn as the state it is (`render::block_model`), with a
 /// resource pack's model where it has one: Java's `submitMovingBlock` and
@@ -1498,7 +1491,7 @@ pub fn build<'a>(
                 let t = worn_head::Transforms::SULFUR_CUBE;
                 worn_head::draw(out, pivot, Quat::IDENTITY, stack, origin, body, scale * s, lit, t);
             } else {
-                mob_skins::cubes::sulfur_block(m, &posed, origin, body, scale, lit, out);
+                mob_skins::cubes::sulfur_block(m, &posed, (origin, body, scale), (light, torch), alpha as f32, out);
             }
         }
         // v1.0 second gap round R12d: `CarriedBlockLayer`.
@@ -1697,16 +1690,7 @@ fn carried_block(
         * Mat4::from_translation(Vec3::new(0.25, 0.1875, 0.25))
         * Mat4::from_scale(Vec3::new(-0.5, -0.5, 0.5))
         * Mat4::from_rotation_y(90f32.to_radians());
-    out.push_held(HeldItemModel {
-        stack: crate::inventory::Stack::new(block, 1),
-        transform: root * layer,
-        sky_light: f32::from(light.0[0]) / 255.0,
-        block_light: f32::from(light.1) / 255.0,
-        block: Some(block),
-        icon: None,
-        tint: None,
-        view: BLOCK_VIEW,
-    });
+    mob_skins::push_block(block, root * layer, light, Overlay::None, out);
 }
 
 /// Appends one cuboid; `tint` blends its colour toward a colour by an amount.

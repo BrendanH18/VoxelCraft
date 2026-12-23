@@ -123,7 +123,9 @@ fn lantern(block: Block) -> Tile {
         let body = (5..=10).contains(&x) && (6..=12).contains(&y);
         let cap = (6..=9).contains(&x) && (4..=5).contains(&y);
         if body || cap {
-            let p = texel(side, x, y + 3);
+            // The block's art lies as Java's does: the body's side at (0, 2)
+            // to (5, 8) and the cap's at (1, 0) to (4, 1).
+            let p = texel(side, x - 5, y - 4);
             return if p[3] >= 128 { p } else { tint(dark, 1.0) };
         }
         // The handle: a loop over the cap.
@@ -518,6 +520,21 @@ mod tests {
         for i in 0..table::ITEMS.len() as u16 {
             let solid = (0..256).filter(|&p| pixel(i, p % 16, p / 16)[3] > 0).count();
             assert!(solid >= 12, "{:?} draws {solid} pixels", table::java_id(i));
+        }
+    }
+
+    /// A lantern's sprite shows the side of the placed lantern: its cage round
+    /// a lit flame, in the flame's own colour.
+    #[test]
+    fn a_lantern_s_sprite_shows_its_flame() {
+        let sprite = |id: &str| (0..table::ITEMS.len() as u16).find(|&i| table::java_id(i) == Some(id)).unwrap();
+        for (id, bright) in
+            [("lantern", 0), ("soul_lantern", 2), ("copper_lantern", 1), ("waxed_oxidized_copper_lantern", 1)]
+        {
+            let flame = pixel(sprite(id), 7, 9);
+            assert!(flame[bright] >= 220 && flame[bright] == *flame[..3].iter().max().unwrap(), "{id}: {flame:?}");
+            let cage = pixel(sprite(id), 5, 9);
+            assert!(cage[bright] < flame[bright], "{id}: {cage:?} round {flame:?}");
         }
     }
 }

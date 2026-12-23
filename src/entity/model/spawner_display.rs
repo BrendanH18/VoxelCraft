@@ -104,11 +104,11 @@ pub fn build_spawner_displays(
         let from = out.translucent_mut().len();
         out.translucent_mut().extend(scratch.translucent().iter().copied().map(place));
         skins::blended::face_camera(&mut out.translucent_mut()[from..]);
-        // Blocks that are part of a mob (a snow golem's pumpkin). What it
-        // holds comes with spawning (`finalizeSpawn`), which a display
-        // entity never went through.
-        for h in scratch.held_items().iter().filter(|h| h.block.is_some()) {
-            out.push_held(HeldItemModel { transform: to_cell * h.transform, ..*h });
+        // Blocks that are part of a mob (a snow golem's pumpkin, a
+        // mooshroom's mushrooms). What it holds comes with spawning
+        // (`finalizeSpawn`), which a display entity never went through.
+        for b in scratch.placed_blocks() {
+            out.push_block(PlacedBlock { transform: to_cell * b.transform, ..*b });
         }
     }
 }
@@ -229,8 +229,16 @@ mod tests {
                 assert!(away.abs().max_element() < 1.6, "{kind:?}: {away} from the cage's middle");
             }
         }
-        w.set_spawner(p, MobKind::SnowGolem);
-        assert_eq!(draw(&w, camera).held_items().len(), 1, "with its pumpkin on");
+        for (kind, blocks) in [(MobKind::SnowGolem, 1), (MobKind::Mooshroom, 3)] {
+            w.set_spawner(p, kind);
+            let mesh = draw(&w, camera);
+            assert_eq!(mesh.placed_blocks().len(), blocks, "{kind:?} with its pumpkin or mushrooms on");
+            for b in mesh.placed_blocks() {
+                let away =
+                    b.transform.transform_point3(Vec3::splat(0.5)) - (Vec3::new(8.5, 64.5, 8.5) - camera.as_vec3());
+                assert!(away.abs().max_element() < 0.6, "{kind:?}: {away} from the cage's middle");
+            }
+        }
         // It turns: ten degrees a unit of `spin`.
         w.set_spawner(p, MobKind::Creeper);
         let still = draw(&w, camera).skinned()[0];

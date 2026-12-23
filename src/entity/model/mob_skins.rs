@@ -407,11 +407,7 @@ pub(super) fn blended_layers(
     draw: &mut dyn FnMut(&Part, &skins::blended::Blend),
 ) {
     match m.kind {
-        MobKind::Slime => cubes::shell(m, posed, draw),
-        MobKind::SulfurCube => {
-            cubes::block_flash(m, posed, alpha, draw);
-            cubes::shell(m, posed, draw);
-        }
+        MobKind::Slime | MobKind::SulfurCube => cubes::shell(m, posed, draw),
         MobKind::Breeze => breeze::wind(m, time, alpha, draw),
         MobKind::Warden => warden::glow(m, posed, time, alpha, draw),
         MobKind::Wither => wither::armor(m, posed, time, draw),
@@ -604,24 +600,29 @@ pub(super) fn in_hand(hand: glam::Mat4) -> glam::Mat4 {
         * Mat4::from_translation(Vec3::new(1.0, 2.0, -10.0) / 16.0)
 }
 
-/// v1.14 Track 10: a block carried as a block (a golem's pumpkin, poppy or
-/// rod decoration), drawn with the frame's other held items in one draw.
+/// v1.14 Track 10: a block a mob shows as a block (a golem's pumpkin, poppy
+/// or rod decoration, what a sulfur cube or an enderman holds): Java's
+/// `BlockModelRenderState`, as a mooshroom's mushrooms are.
 pub(super) fn push_block(
     block: crate::world::block::Block,
     transform: glam::Mat4,
     light: ([u8; 4], u8),
+    overlay: Overlay,
     out: &mut EntityMesh,
 ) {
-    out.push_held(HeldItemModel {
-        stack: crate::inventory::Stack::new(block, 1),
+    out.push_block(PlacedBlock {
+        block,
         transform,
         sky_light: f32::from(light.0[0]) / 255.0,
         block_light: f32::from(light.1) / 255.0,
-        block: Some(block),
-        icon: None,
-        tint: None,
-        view: BLOCK_VIEW,
+        overlay,
     });
+}
+
+/// The red a block takes from a mob lit as `light` that is hurt
+/// (`getOverlayCoords(state, 0)`).
+pub(super) fn hurt(light: [u8; 4]) -> Overlay {
+    if light[2] > 0 { Overlay::Hurt } else { Overlay::None }
 }
 
 /// v1.14 Track 10: the kinds whose mesh `LayerDefinitions` scales by the
@@ -785,7 +786,16 @@ pub(super) mod tests {
     /// Where a held item's own point `p` lies, in pixels from the mob's
     /// feet: ahead of it, up, and to its left.
     pub fn held_at(item: &HeldItemModel, p: Vec3) -> Vec3 {
-        let v = (item.transform.transform_point3(p) - Vec3::X * 8.0) * 16.0;
+        in_pixels(item.transform, p)
+    }
+
+    /// [`held_at`] for a block it shows.
+    pub fn placed_at(block: &PlacedBlock, p: Vec3) -> Vec3 {
+        in_pixels(block.transform, p)
+    }
+
+    fn in_pixels(at: glam::Mat4, p: Vec3) -> Vec3 {
+        let v = (at.transform_point3(p) - Vec3::X * 8.0) * 16.0;
         Vec3::new(v.x, v.y, -v.z)
     }
 

@@ -1177,13 +1177,15 @@ impl<W: BlockSource + ?Sized> BlockSource for Wrapped<'_, W> {
 /// block light (a glow frame's item is fully lit).
 /// Only frames [`build`] draws for this view count, so an item never
 /// floats where its frame's backing isn't drawn (Java renders the item as
-/// part of the frame entity).
+/// part of the frame entity), nor in the frame the view is `through`.
 pub fn framed_items<'a>(
     decor: &'a [Decor],
+    through: Option<super::targets::Key>,
     camera: DVec3,
     view: &'a super::draw_distance::DrawDistance,
 ) -> impl Iterator<Item = (DVec3, Quat, Stack, f32, f32)> + 'a {
-    decor.iter().filter_map(move |d| {
+    let shown = decor.iter().enumerate().filter(move |&(i, _)| through != Some(super::targets::Key::Decor(i)));
+    shown.filter_map(move |(_, d)| {
         let stack = d.item?;
         let Kind::Frame { glow } = d.kind else { return None };
         if !drawn(d, camera, view, 1.0) {
