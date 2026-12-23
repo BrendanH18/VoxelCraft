@@ -1427,15 +1427,15 @@ impl ChunkVeins {
         &self.veins[start as usize..self.ends[order] as usize]
     }
 
-    /// The veins that fill the cell at `p`, in Java's order.
-    fn at_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
+    /// The veins of the slab `p` is in, in Java's order.
+    fn near_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
         usize::try_from((p.y - WORLD_MIN_Y) >> 4)
             .ok()
             .and_then(|slab| self.slabs.get(slab))
             .into_iter()
             .flatten()
             .map(|&i| &self.veins[i as usize])
-            .filter(move |v| v.placed[0] && v.fills(p))
+            .filter(|v| v.placed[0])
     }
 
     /// The block at `p` once this chunk's veins have run over `here`, the
@@ -1444,11 +1444,16 @@ impl ChunkVeins {
     /// unless the discard roll asks for the air check and `air_beside`
     /// (any neighbour air before the ores) says it is exposed.
     pub(crate) fn at(&self, p: IVec3, here: Block, mut air_beside: impl FnMut() -> bool) -> Block {
+        // No vein fills open space, which is most of what a cave's features
+        // look at.
+        if here == Block::AIR || here.is_fluid() {
+            return here;
+        }
         let mut block = here;
         let mut exposed = None;
-        for v in self.at_cell(p) {
+        for v in self.near_cell(p) {
             let Some(placed) = target(v.feature, block, p.y, self.generation) else { continue };
-            if v.skips_air_check(p) || !*exposed.get_or_insert_with(&mut air_beside) {
+            if v.fills(p) && (v.skips_air_check(p) || !*exposed.get_or_insert_with(&mut air_beside)) {
                 block = placed;
             }
         }
