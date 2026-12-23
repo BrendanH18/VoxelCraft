@@ -653,9 +653,10 @@ fn creative_players_keep_their_use_remainders_off() {
 }
 
 /// Every item against its Java 26.4.1 defaults (the data generator's item
-/// reports): the colour of its name, its shimmer, stack size and durability.
+/// reports): the colour of its name, its shimmer, stack size, durability,
+/// enchantability, what can't destroy it and the armour slot it goes in.
 #[test]
-fn items_have_javas_rarity_glint_stack_size_and_durability() {
+fn items_have_javas_defaults() {
     use std::collections::HashMap;
     let text = include_str!("fixtures/java/26.4.1/default_components.json");
     let defaults: serde_json::Value = serde_json::from_str(text).unwrap();
@@ -663,12 +664,27 @@ fn items_have_javas_rarity_glint_stack_size_and_durability() {
         let mut found = HashMap::new();
         for group in defaults["components"][component].as_array().unwrap() {
             for item in group["items"].as_array().unwrap() {
-                found.insert(item.as_str().unwrap().to_owned(), group["value"].to_string());
+                let value = match group["value"]["slot"].as_str() {
+                    // Horses', happy ghasts' and shields' slots aren't armour.
+                    Some("body" | "saddle" | "offhand") => "none".to_owned(),
+                    Some(slot) => slot.to_owned(),
+                    None => group["value"].to_string(),
+                };
+                found.insert(item.as_str().unwrap().to_owned(), value);
             }
         }
         found
     };
-    let all = [of("rarity"), of("enchantment_glint_override"), of("max_stack_size"), of("max_damage")];
+    let kinds = [
+        ("rarity", "\"common\""),
+        ("enchantment_glint_override", "false"),
+        ("max_stack_size", "64"),
+        ("max_damage", "none"),
+        ("enchantable", "none"),
+        ("damage_resistant", "none"),
+        ("equippable", "none"),
+    ];
+    let all = kinds.map(|(component, none)| (of(component), none));
     // Every item by its Java id, and those with several numbers here.
     let names = &voxelcraft::java_registry::registry_names()["items"];
     let known = names.as_object().unwrap().iter().filter_map(|(id, english)| {
@@ -696,9 +712,19 @@ fn items_have_javas_rarity_glint_stack_size_and_durability() {
             stack.has_foil().to_string(),
             stack.max().to_string(),
             stack.durability().map_or("none".into(), |n| n.to_string()),
+            match stack.enchantability() {
+                0 => "none".into(),
+                n => format!("{{\"value\":{n}}}"),
+            },
+            match (item.fire_resistant(), item.explosion_proof()) {
+                (true, _) => "{\"types\":\"#minecraft:is_fire\"}".into(),
+                (_, true) => "{\"types\":\"#minecraft:is_explosion\"}".into(),
+                _ => "none".into(),
+            },
+            stack.wear_slot().map_or("none", |p| ["head", "chest", "legs", "feet"][p as usize]).into(),
         ];
-        for ((java, ours), none) in all.iter().zip(ours).zip(["\"common\"", "false", "64", "none"]) {
-            let java = java.get(&id).map_or(none, String::as_str);
+        for ((java, none), ours) in all.iter().zip(ours) {
+            let java = java.get(&id).map_or(*none, String::as_str);
             if java != ours {
                 wrong.push(format!("{id}: {ours}, Java {java}"));
             }
