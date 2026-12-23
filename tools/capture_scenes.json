@@ -11257,8 +11257,8 @@
     "goat,3,152,18",
     "goat,1,152,18,side",
     "goat,-1,152,18,ramming:side",
-    "goat,-3,152,18,one_horn:angle",
-    "goat,-5,152,18,left_horn:angle"
+    "goat,-3,152,18,one_horn",
+    "goat,-5,152,18,left_horn"
    ],
    "args": ["--still-mobs"]
   },

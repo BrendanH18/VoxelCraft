@@ -305,7 +305,7 @@ const RED: Rgb = [196, 60, 52];
 /// them, `l` a lid, `s` a grey brow, `t` a tear, `r` an angry eye.
 const FACES: [[&str; 10]; 7] = [
     // Normal: patches slanting down and out.
-    ["", "", "   bb   bb   ", "  beb   beb  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
+    ["", "", "  bbb   bbb  ", " bbeb   bebb ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Lazy: heavy lids over a slit of the patch.
     ["", "", "   bb   bb   ", "  lll   lll  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Worried: patches falling away outside, brows up in the middle.
@@ -313,7 +313,7 @@ const FACES: [[&str; 10]; 7] = [
         "",
         "    s   s    ",
         "  ss     ss  ",
-        "  bbb   bbb  ",
+        " bbbb   bbbb ",
         " bebb   bbeb ",
         " bbb     bbb ",
         " bb       bb ",
@@ -324,7 +324,7 @@ const FACES: [[&str; 10]; 7] = [
     // Playful: round and wide.
     ["", "   bb   bb   ", "  bbbb bbbb  ", "  bebb bbeb  ", "  bbbb bbbb  ", "", "", "", "", ""],
     // Brown: as normal.
-    ["", "", "   bb   bb   ", "  beb   beb  ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
+    ["", "", "  bbb   bbb  ", " bbeb   bebb ", " bbbb   bbbb ", " bb       bb ", "", "", "", ""],
     // Weak: small patches, running eyes.
     [
         "",
@@ -449,7 +449,8 @@ mod tests {
 
     /// An eye's shine reads as an eye only with its dark patch round it:
     /// beside the pale fur, or against the muzzle that covers the face's
-    /// lower middle, it is a notch in the patch.
+    /// lower middle, it is a notch in the patch. The grown panda's face has
+    /// room for the patch at the shine's corners too.
     #[test]
     fn an_eye_s_shine_is_inside_its_patch() {
         // The columns and first row the muzzle stands in front of.
@@ -463,6 +464,10 @@ mod tests {
                     for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                         let near = at(col + dx, row + dy);
                         assert_eq!(near as char, 'b', "face {which}, beside the eye at {col}, {row}");
+                    }
+                    for (dx, dy) in [(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                        let bare = at(col + dx, row + dy) == b' ';
+                        assert!(which >= FACES.len() || !bare, "face {which}, the eye's corner at {col}, {row}");
                     }
                 }
             }
