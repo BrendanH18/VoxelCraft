@@ -270,7 +270,6 @@ fn a_lead_holds_a_jockeys_chicken_only_while_it_is_on() {
         let mut e = Entities::new(3);
         e.spawn(MobKind::Chicken, DVec3::new(0.5, 1.0, 0.5));
         e.mobs[0].baby = false;
-        e.mobs[0].become_jockey_chicken();
         e
     };
     let away = |e: &mut Entities| {
@@ -280,20 +279,32 @@ fn a_lead_holds_a_jockeys_chicken_only_while_it_is_on() {
         }
         e.mobs.len()
     };
-    let mut e = alone();
-    let lead = crate::inventory::Stack::new(Item::LEAD, 1);
-    assert_eq!(e.use_lead_or_name(0, Some(lead), PlayerId::HOST, false), Some(true));
-    assert!(e.use_fence_knot(PlayerId::HOST, post));
-    assert_eq!(away(&mut e), 1, "tied up, it stays");
-    let mut back = Entities::new(8);
-    back.load_nether_mobs(&e.nether_mobs_to_string());
-    assert_eq!(away(&mut back), 1, "also after a reload");
-    for mut e in [e, back] {
-        assert!(e.shear_leashes(0, Some(PlayerId::HOST)));
-        assert_eq!(away(&mut e), 0, "let go, it leaves");
+    let tie = |e: &mut Entities| {
+        let lead = crate::inventory::Stack::new(Item::LEAD, 1);
+        assert_eq!(e.use_lead_or_name(0, Some(lead), PlayerId::HOST, false), Some(true));
+        assert!(e.use_fence_knot(PlayerId::HOST, post));
+    };
+    for tied_first in [false, true] {
+        let mut e = alone();
+        if tied_first {
+            tie(&mut e);
+        }
+        e.mobs[0].become_jockey_chicken();
+        if !tied_first {
+            tie(&mut e);
+        }
+        assert_eq!(away(&mut e), 1, "tied up, it stays");
+        let mut back = Entities::new(8);
+        back.load_nether_mobs(&e.nether_mobs_to_string());
+        assert_eq!(away(&mut back), 1, "also after a reload");
+        for mut e in [e, back] {
+            assert!(e.shear_leashes(0, Some(PlayerId::HOST)));
+            assert_eq!(away(&mut e), 0, "let go, it leaves");
+        }
     }
 
     let mut e = alone();
+    e.mobs[0].become_jockey_chicken();
     let seeds = crate::inventory::Stack::new(Item::WHEAT_SEEDS, 1);
     assert_eq!(e.use_animal(0, Some(seeds), PlayerId::HOST), Some(true));
     assert_eq!(away(&mut e), 0, "feeding it doesn't keep it");
