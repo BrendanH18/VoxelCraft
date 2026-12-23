@@ -15,6 +15,7 @@ use crate::content::fish_variant::{Pattern, SalmonSize, Tropical};
 use crate::entity::{Mob, MobKind, Rng};
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::nbt::{Compound, Tag};
 
 /// `GlowSquid.hurtServer`: `setDarkTicks(100)`.
 pub(in crate::entity) const DARK_TICKS: u8 = 100;
@@ -132,6 +133,118 @@ fn dye_from_id(v: &Value) -> Option<DyeColor> {
     DyeColor::ALL.into_iter().find(|c| dye_id(*c) == name)
 }
 
+// ------------------------------------------------------- commands, captures
+
+/// `FrogVariants`' names by the frog's number.
+const FROGS: [&str; 3] = ["temperate", "cold", "warm"];
+
+fn frog_climate(name: &str) -> Option<u8> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    FROGS.iter().position(|v| *v == name).map(|v| v as u8)
+}
+
+/// Java's saved keys for a water mob's looks (`addAdditionalSaveData`), as
+/// `/data` shows them and `/summon` takes them.
+pub(crate) fn nbt(m: &Mob, out: &mut Compound) {
+    if m.kind == MobKind::Turtle {
+        out.put("has_egg", Tag::bool(m.has_egg()));
+    }
+    // `VariantUtils.writeVariant`.
+    if let Some(frog) = &m.frog {
+        out.put("variant", Tag::string(format!("minecraft:{}", FROGS[usize::from(frog.variant.min(2))])));
+    }
+    let Some(a) = &m.aquatic else { return };
+    match m.kind {
+        MobKind::Salmon => out.put("type", Tag::string(a.salmon_size().name())),
+        MobKind::TropicalFish => out.put("Variant", Tag::Int(a.tropical_fish().packed())),
+        MobKind::Axolotl => out.put("Variant", Tag::Int(i32::from(a.variant))),
+        MobKind::Pufferfish => out.put("PuffState", Tag::Int(i32::from(a.puff))),
+        MobKind::GlowSquid => out.put("DarkTicksRemaining", Tag::Int(i32::from(a.dark))),
+        _ => None,
+    };
+}
+
+/// Takes [`nbt`]'s keys that differ between `old` and `new`
+/// (`readAdditionalSaveData`, a missing key its default).
+pub(crate) fn apply_nbt(m: &mut Mob, old: &Compound, new: &Compound) {
+    let changed = |key: &str| old.get(key) != new.get(key);
+    let number = |key: &str, most: i32| new.int(key).unwrap_or(0).clamp(0, most) as u8;
+    if m.kind == MobKind::Turtle && changed("has_egg") {
+        let laying = m.laying_egg();
+        m.show_eggs(new.boolean("has_egg").unwrap_or(false), laying);
+    }
+    if let Some(frog) = m.frog.as_mut().filter(|_| changed("variant"))
+        && let Some(v) = new.string("variant").and_then(frog_climate)
+    {
+        // (One Java has no such variant of leaves the frog as it was.)
+        frog.variant = v;
+    }
+    let kind = m.kind;
+    let Some(a) = &mut m.aquatic else { return };
+    match kind {
+        MobKind::Salmon if changed("type") => {
+            a.salmon = Some(new.string("type").and_then(SalmonSize::from_name).unwrap_or_default());
+        }
+        MobKind::TropicalFish if changed("Variant") => {
+            a.tropical = Some(new.int("Variant").map_or_else(Tropical::default, Tropical::from_packed));
+        }
+        // `Axolotl.Variant.LEGACY_CODEC`: an id past the last is the first.
+        MobKind::Axolotl if changed("Variant") => {
+            a.variant = new.int("Variant").filter(|v| (0..5).contains(v)).unwrap_or(0) as u8;
+        }
+        MobKind::Pufferfish if changed("PuffState") => a.puff = number("PuffState", 2),
+        MobKind::GlowSquid if changed("DarkTicksRemaining") => a.dark = number("DarkTicksRemaining", 255),
+        _ => {}
+    }
+}
+
+/// Dresses a water mob for a capture (`--spawn kind,x,y,z,look`): a
+/// salmon's size, a tropical fish's `pattern:body:pattern colour`, an
+/// axolotl's colour or `dead`, a `puffed` or `half` pufferfish, a `dark`
+/// glow squid, a turtle with an `egg`, a frog's climate. Whether `look` is one of `m`'s.
+pub fn dress(m: &mut Mob, look: &str) -> bool {
+    if m.kind == MobKind::Turtle && look == "egg" {
+        m.show_eggs(true, false);
+        return true;
+    }
+    if let Some(frog) = &mut m.frog
+        && let Some(v) = frog_climate(look)
+    {
+        frog.variant = v;
+        return true;
+    }
+    let kind = m.kind;
+    let Some(a) = &mut m.aquatic else { return false };
+    match (kind, look) {
+        (MobKind::Salmon, size) => match SalmonSize::from_name(size) {
+            Some(size) => a.salmon = Some(size),
+            None => return false,
+        },
+        (MobKind::TropicalFish, fish) => {
+            let mut words = fish.split(':');
+            let dye = |of: Option<&str>| of.map_or(Some(DyeColor::White), |w| dye_from_id(&json!(w)));
+            let (Some(pattern), Some(base), Some(pattern_color)) =
+                (words.next().and_then(Pattern::from_name), dye(words.next()), dye(words.next()))
+            else {
+                return false;
+            };
+            a.tropical = Some(Tropical { pattern, base, pattern_color });
+        }
+        (MobKind::Axolotl, "dead") => a.play_dead = 60.0,
+        (MobKind::Axolotl, colour) => {
+            match ["lucy", "wild", "gold", "cyan", "blue"].iter().position(|n| *n == colour) {
+                Some(v) => a.variant = v as u8,
+                None => return false,
+            }
+        }
+        (MobKind::Pufferfish, "half") => a.puff = 1,
+        (MobKind::Pufferfish, "puffed") => a.puff = 2,
+        (MobKind::GlowSquid, "dark") => a.dark = DARK_TICKS,
+        _ => return false,
+    }
+    true
+}
+
 // ----------------------------------------------------------------- LAN
 
 /// Adds what guests draw to the `aquatic` part of the look: only the keys
@@ -247,6 +360,58 @@ pub fn bucket_lines(stack: &Stack) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `/data get` and `/summon` read and write Java's keys, and a value
+    /// past what the mob can be takes the one Java's codecs take.
+    #[test]
+    fn commands_read_and_write_java_s_keys() {
+        let read = |m: &Mob| {
+            let mut out = Compound::new();
+            nbt(m, &mut out);
+            out
+        };
+        let set = |m: &mut Mob, key: &str, value: Option<Tag>| {
+            let old = read(m);
+            let mut new = old.clone();
+            match value {
+                Some(v) => new.put(key, v),
+                None => new.remove(key),
+            };
+            apply_nbt(m, &old, &new);
+        };
+        let mut m = Mob::new(MobKind::TropicalFish, DVec3::ZERO, 0.0);
+        // `TropicalFish.packVariant`: small body, sunstreak, magenta, cyan.
+        set(&mut m, "Variant", Some(Tag::Int(0x0902_0100)));
+        let fish = m.aquatic.as_ref().unwrap().tropical_fish();
+        assert_eq!(
+            (fish.pattern, fish.base, fish.pattern_color),
+            (Pattern::Sunstreak, DyeColor::Magenta, DyeColor::Cyan)
+        );
+        assert_eq!(read(&m).int("Variant"), Some(0x0902_0100));
+        let mut m = Mob::new(MobKind::Salmon, DVec3::ZERO, 0.0);
+        assert_eq!(read(&m).string("type"), Some("medium"));
+        set(&mut m, "type", Some(Tag::string("large")));
+        assert_eq!(m.aquatic.as_ref().unwrap().salmon_size(), SalmonSize::Large);
+        set(&mut m, "type", None);
+        assert_eq!(m.aquatic.as_ref().unwrap().salmon_size(), SalmonSize::Medium);
+        let mut m = Mob::new(MobKind::Axolotl, DVec3::ZERO, 0.0);
+        set(&mut m, "Variant", Some(Tag::Int(4)));
+        assert_eq!(m.aquatic.as_ref().unwrap().variant, 4);
+        set(&mut m, "Variant", Some(Tag::Int(99)));
+        assert_eq!(m.aquatic.as_ref().unwrap().variant, 0);
+        let mut m = Mob::new(MobKind::Pufferfish, DVec3::ZERO, 0.0);
+        set(&mut m, "PuffState", Some(Tag::Int(7)));
+        assert_eq!(m.aquatic.as_ref().unwrap().puff, 2);
+        let mut m = Mob::new(MobKind::Turtle, DVec3::ZERO, 0.0);
+        set(&mut m, "has_egg", Some(Tag::bool(true)));
+        assert!(m.has_egg());
+        let mut m = Mob::new(MobKind::Frog, DVec3::ZERO, 0.0);
+        assert_eq!(read(&m).string("variant"), Some("minecraft:temperate"));
+        set(&mut m, "variant", Some(Tag::string("minecraft:cold")));
+        assert_eq!(read(&m).string("variant"), Some("minecraft:cold"));
+        set(&mut m, "variant", Some(Tag::string("minecraft:blue")));
+        assert_eq!(read(&m).string("variant"), Some("minecraft:cold"));
+    }
     use crate::entity::Entities;
     use crate::entity::nether::{load_mob, save_mob};
     use glam::DVec3;

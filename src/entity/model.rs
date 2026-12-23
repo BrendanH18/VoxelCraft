@@ -777,6 +777,8 @@ mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod water_mobs;
+#[cfg(test)]
+mod water_tests;
 mod wither;
 mod wolf;
 pub(crate) mod worn_head;
@@ -2760,6 +2762,10 @@ mod tests {
                 // v1.0 gap Track 7c: the phantom's wing tips beat on their
                 // bases' angle again, reaching further below.
                 || kind == MobKind::Phantom && (-0.4..0.0).contains(&lo.y)
+                // v1.14 Track 13: `SquidRenderer` turns a squid about its
+                // middle and sets its 18-pixel tentacles 20.2 pixels under
+                // its feet.
+                || matches!(kind, MobKind::Squid | MobKind::GlowSquid) && (lo.y + 20.2 / 16.0).abs() < 1e-3
                 // and Java's rabbit's front paws dip a fraction of a pixel
                 // below its feet.
                 || kind == MobKind::Rabbit && (-0.01..0.0).contains(&lo.y)
@@ -2819,6 +2825,8 @@ mod tests {
                     // v1.14 Track 13: `TropicalFishLargeModel`'s top fin
                     // stands 12 pixels up, the small one's 8.
                     MobKind::TropicalFish => 0.75 - kind.shape().height as f32,
+                    // and `SquidRenderer`'s body tops 12.8 pixels.
+                    MobKind::Squid | MobKind::GlowSquid => 0.8 - kind.shape().height as f32,
                     // v1.0 second gap round R6: `GuardianModel`'s 16-pixel
                     // body stands above the 0.85 box; the elder's is scaled
                     // 2.35.

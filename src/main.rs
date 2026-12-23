@@ -437,7 +437,13 @@ voxelcraft [options]
                     or an item in the other field); chicken|cow|pig,x,y,z,
                     cold|warm sets a farm animal's climate variant;
                     wolf,x,y,z[,baby],variant[:tame|:angry] a wolf's coat
-                    (pale, woods, rusty, ...) and the host's tame or an angry wolf
+                    (pale, woods, rusty, ...) and the host's tame or an angry wolf;
+                    salmon,x,y,z,small|medium|large a salmon's size,
+                    tropical_fish,x,y,z,pattern[:body[:pattern colour]] a
+                    tropical fish's variety (kob:orange:white), axolotl,x,y,z
+                    [,baby],lucy|wild|gold|cyan|blue|dead its colour or its
+                    playing dead, pufferfish,x,y,z,half|puffed, glow_squid,
+                    x,y,z,dark and turtle,x,y,z,egg
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
@@ -1044,7 +1050,13 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // v1.12 Track 4: `kind,x,y,z[,baby],look`, a horse's,
                 // donkey's, mule's, undead horse's or llama's coat,
                 // markings, saddle, chest, armor or carpet.
-                let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
+                // v1.14 Track 13: `kind,x,y,z[,baby],look`, a fish's,
+                // axolotl's, glow squid's or turtle's.
+                let water_look = |p: &str| {
+                    let mut m = entity::Mob::new(kind, glam::DVec3::ZERO, 0.0);
+                    entity::aquatic::variant::dress(&mut m, p)
+                };
+                let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some() || water_look(p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).

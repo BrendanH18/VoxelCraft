@@ -367,6 +367,12 @@ impl Game {
             {
                 look.apply(mount);
             }
+            // v1.14 Track 13: a water mob's look, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                entity::aquatic::variant::dress(mob, spec);
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")
