@@ -4129,6 +4129,9 @@ pub(crate) fn shadow_casters(
 }
 
 #[cfg(test)]
+mod standing_tests;
+
+#[cfg(test)]
 mod pause_tests {
     use super::*;
     use crate::simulation::FixedClock;

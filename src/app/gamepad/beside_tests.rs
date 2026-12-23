@@ -87,7 +87,7 @@ fn a_guest_of_a_host_that_spectates_in_the_rock_stands_on_top_of_it() {
     assert_eq!(at, game.session.player.pos.with_y(160.0));
     // In a hole one block high the host crawls, and so does whoever joins.
     game.world.set_block(game.session.player.pos.floor().as_ivec3(), Block::AIR);
-    assert_eq!(game.beside_host(), game.session.player.pos);
+    assert_eq!(game.beside_host(GameMode::Survival), game.session.player.pos);
     drop((guest, game));
     let _ = std::fs::remove_dir_all(dir);
 }

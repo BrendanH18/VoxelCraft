@@ -1733,6 +1733,15 @@ impl World {
             .all(|&(dx, dz)| self.column_loaded(target.x + dx, target.z + dz))
     }
 
+    /// Loads there and then what [`World::ground_loaded`] asks for.
+    pub fn load_ground_now(&mut self, target: IVec3, r: i32) {
+        for (dx, dz) in [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)] {
+            if !self.column_loaded(target.x + dx, target.z + dz) {
+                self.load_column_now(target + IVec3::new(dx, 0, dz));
+            }
+        }
+    }
+
     pub fn is_loaded(&self, block: IVec3) -> bool {
         !self.contains_y(block.y) || self.chunks.contains_key(&chunk_of(block))
     }

@@ -814,11 +814,13 @@ impl Agent {
                 if !self.session.vitals.is_dead() {
                     return Err("player is alive".into());
                 }
+                // The game finds the place itself, by its own world spawn and
+                // game mode (`Game::respawn_from_screen`).
                 let personal = self.session.personal_spawn(world);
                 let at = personal
                     .position
                     .unwrap_or_else(|| world.generator.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
-                self.session.respawn(at, personal.yaw, self.keep_inventory);
+                self.respawn_at(at, personal.yaw);
             }
             Command::Observe(_) | Command::Help | Command::XpQuery | Command::Say(_) | Command::Recipes(..) => {}
             _ => return Err("command requires host console".into()),
@@ -826,22 +828,10 @@ impl Agent {
         Ok(())
     }
 
-    /// v1.1 Track 1 (PLY-03c): [`Command::Respawn`] once the ground it reads
-    /// has loaded, the host's rule (`PlayerSession::respawn_ground`): the
-    /// spawn bed and the cells round it, so the stand-up search never counts
-    /// an unloaded neighbour as solid, nor a bed in an unloaded chunk as
-    /// missing. Until then the dead player is held at the bed, which streams
-    /// the ground in round it, and this returns false; the adapter asks again
-    /// each tick.
-    pub fn respawn_when_loaded(&mut self, world: &mut World, entities: &mut Entities) -> Result<bool, String> {
-        if !self.session.vitals.is_dead() {
-            return Err("player is alive".into());
-        }
-        if self.hold_for_respawn_ground(world) {
-            return Ok(false);
-        }
-        self.execute(Command::Respawn, world, entities, &[])?;
-        Ok(true)
+    /// Back to life at `at`, facing `yaw`.
+    pub fn respawn_at(&mut self, at: DVec3, yaw: f32) {
+        self.session.respawn(at, yaw, self.keep_inventory);
+        self.previous_pos = at;
     }
 
     /// v1.2 Track 5 (PLY-03c): whether a respawn must still wait for the
@@ -2662,6 +2652,13 @@ mod tests {
         }
         world.set_block(bed, Block::BED_FOOT);
         world.set_block(bed + IVec3::X, Block::BED_HEAD);
+        let mut respawn = |agent: &mut Agent, world: &mut World| {
+            let ready = !agent.hold_for_respawn_ground(world);
+            if ready {
+                agent.execute(Command::Respawn, world, &mut entities, &[]).unwrap();
+            }
+            ready
+        };
         let mut agent = Agent::new(DVec3::new(8.5, 150.0, 8.5));
         agent.spawn_bed = Some(bed);
         assert!(world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
@@ -2671,23 +2668,22 @@ mod tests {
         world.unload_test_column(west);
         assert!(!world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(!respawn(&mut agent, &mut world));
         assert!(agent.vitals.is_dead(), "still waiting");
         assert_eq!(agent.player.pos, bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), "held at the bed");
         assert_eq!(agent.previous_pos, agent.player.pos);
         world.load_test_column(west, 148);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
         assert!(!agent.vitals.is_dead());
         assert_eq!(agent.player.pos, beside, "beside the head (north), as when loaded");
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Err("player is alive".into()));
 
         // The bed's own column is out: the bed isn't forgotten as missing.
         world.unload_test_column(home);
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(!respawn(&mut agent, &mut world));
         assert_eq!(agent.spawn_bed, Some(bed), "the bed is kept while it loads");
         world.load_test_column(home, 148);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
         assert_eq!(agent.player.pos, beside);
         assert_eq!(agent.spawn_bed, Some(bed));
 
@@ -2695,7 +2691,7 @@ mod tests {
         agent.spawn_bed = None;
         world.unload_test_column(west);
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
     }
 
     /// v1.2 Track 5 (PLY-03c): the hold controller seats' and LAN guests'

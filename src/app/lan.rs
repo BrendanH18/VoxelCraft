@@ -1461,12 +1461,7 @@ impl Game {
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
-                            let start = if self.has_host() {
-                                self.beside_host()
-                            } else {
-                                self.world_spawn_point(self.lan.mode)
-                            };
-                            let mut a = Agent::new(start);
+                            let mut a = Agent::new(self.newcomer_place(self.lan.mode));
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
