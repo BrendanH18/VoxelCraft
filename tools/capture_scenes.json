@@ -11239,7 +11239,7 @@
   {
    "name": "mobs-still-goats",
    "group": "mobs",
-   "description": "v1.14 Track 12: two kids and a sheep for scale; behind them a goat from the front, the side, with its head down to ram, and with one horn; pinned with --still-mobs, on screen left to right",
+   "description": "v1.14 Track 12: two kids and a sheep for scale; behind them a goat from the front, the side, with its head down to ram, with only its right horn and with only its left; pinned with --still-mobs, on screen left to right",
    "pose": [0.18, 150.86, 13.19, 90, -15],
    "hud": false,
    "render_distance": 4,
@@ -11257,7 +11257,8 @@
     "goat,3,152,18",
     "goat,1,152,18,side",
     "goat,-1,152,18,ramming:side",
-    "goat,-3,152,18,one_horn:angle"
+    "goat,-3,152,18,one_horn:angle",
+    "goat,-5,152,18,left_horn:angle"
    ],
    "args": ["--still-mobs"]
   },
@@ -11551,6 +11552,91 @@
     "happy_ghast,1,159,29,harness_yellow"
    ],
    "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-behind",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from behind at sunset: a cat, a red fox, an armadillo, a parrot, an armored wolf and a kid; behind them a goat with only its left horn, a panda, a polar bear and a sniffer; over them a bee, an allay, a bat and a ghastling; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 152.9, 10.6, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.48,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 10, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,calico:collar_blue:back",
+    "fox,3,151,15,red:back",
+    "armadillo,1,151,15,back",
+    "parrot,-1,151,15,red_blue:back",
+    "wolf,-3,151,15,black:tame:armor_yellow:high:back",
+    "goat,-5,151,15,baby,back",
+    "goat,5,152,19,left_horn:back",
+    "panda,2,152,19,back",
+    "polar_bear,-1,152,19,back",
+    "sniffer,-4,152,19,back",
+    "bee,5,154,17,back",
+    "allay,2,154,17,back",
+    "bat,-1,154,17,flying:back",
+    "happy_ghast,-4,154,17,baby,back"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-far",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from above and some twelve blocks off at midmorning, each turned a little: a siamese cat, a snow fox, an armadillo, a green parrot, an armored wolf and an ocelot; behind them a goat, a brown panda, a polar bear and a sniffer; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 157.5, 4.5, 90, -28],
+   "hud": false,
+   "render_distance": 5,
+   "wait": 2.0,
+   "time": 0.12,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,siamese:collar_green:angle",
+    "fox,3,151,15,snow:side",
+    "armadillo,1,151,15,angle",
+    "parrot,-1,151,15,green:angle",
+    "wolf,-3,151,15,tame:armor:side",
+    "ocelot,-5,151,15,left",
+    "goat,5,151,19,angle",
+    "panda,2,151,19,brown:left",
+    "polar_bear,-1,151,19,side",
+    "sniffer,-5,151,19,angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-unseen-gear",
+   "group": "mobs",
+   "description": "v1.14 Track 12: what an invisible mob still shows: the dyed and the cracked armor of two wolves, beside a goat that can be seen, and the red harness and goggles of a happy ghast over them; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 152.0, 11.0, 90, 4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "wolf,2,151,15,pale:tame:armor_blue:side",
+    "wolf,0,151,15,pale:tame:armor:high:angle",
+    "goat,-2,151,15,angle",
+    "happy_ghast,0,155,20,harness_red"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command", "/effect give @e[type=wolf] invisibility infinite 0 true",
+    "--command", "/effect give @e[type=happy_ghast] invisibility infinite 0 true"
+   ]
   },
   {
    "name": "r11f-felines",
