@@ -63,10 +63,12 @@ fn the_noise_types_are_played_saved_and_reopened() {
         let options = (**game.world.generator.options()).clone();
         assert_eq!(options.kind, parse_type(text).unwrap());
         let (feet, before) = land(&mut game);
-        // On the ground, with room to stand.
+        // On dry land, with room to stand. As in a Default world, a tree may
+        // have grown where the player starts.
         let at = [-1, 0, 1].map(|y| game.world.get_block(feet + IVec3::Y * y).unwrap());
         let names = at.map(Block::name);
-        assert!(at[0].is_solid() && !at[1].is_solid() && !at[2].is_solid(), "{text}: {names:?} at {feet}");
+        let room = |b: Block| !b.is_solid() && !b.is_fluid() || b.is_log() || b.is_leaves();
+        assert!(at[0].is_solid() && room(at[1]) && room(at[2]), "{text}: {names:?} at {feet}");
 
         // `LocateCommand` finds the world's one biome where it stands, and
         // no other.

@@ -606,7 +606,9 @@ A world the run creates can be of another type: `--world-type <id>` takes
 Java's preset ids (`large_biomes`, `amplified`, `flat`,
 `single_biome_surface`, `debug_all_block_states`), with a flat preset or its
 shared text after `=` (`flat=redstone_ready`, `flat=bedrock,3*dirt,grass_block;plains`)
-or the biome (`single_biome_surface=desert`). `--no-structures` turns Generate
+or the biome, one of the Nether's, the End's or `the_void` too
+(`single_biome_surface=desert`; [what the types look
+like](overworld-terrain.md#world-types-v114)). `--no-structures` turns Generate
 Structures off and `--bonusChest` asks for a bonus chest. Like `--seed`, they
 don't change a world that is there. A server takes its type from
 [`server.properties`](lan.md#serverproperties).

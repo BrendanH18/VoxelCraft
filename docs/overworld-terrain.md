@@ -39,6 +39,38 @@ lists what each changed); generation 8 (v1.1) places each Java chunk's
 cave features over that chunk's ores
 ([v1.1 Track 6](verification/2026-12-01-v1.1-redstone-generation.md)).
 
+## World types (v1.14)
+
+Three types change the climate of an Overworld or the shape it gives. The
+Nether and the End are the same in all of them, and a Default world is made
+as before, block for block. Each works with every rule above: caves,
+aquifers, ores, trees, structures, spawning, maps and `/locate`.
+
+- **Large Biomes** reads temperature, humidity, continentalness and erosion
+  four times as wide. Weirdness keeps its size, so rivers and the ridges of
+  mountains are as in a Default world, and there are more of them in each
+  biome. The land is stretched with its biomes: seas and continents are four
+  times as wide too.
+- **Amplified** doubles what rises above y 63.5, and jagged peaks' jags with
+  it, and lets the 3D noise move the surface up to nine times as far as in
+  Java's Default world. Land reaches the top of the world. About a quarter of
+  it hangs over open air, in ledges, arches and pieces that float.
+  `world::climate::amplified` has Java's factor splines and its 3D noise,
+  whose octaves break off at level heights: those are the flat undersides.
+  Heights from y 225 up are eased, because this game's mountains are taller
+  than Java's splines and the top of the world would cut them flat.
+- **Single Biome** has one biome at every place and height. The land keeps a
+  Default world's shape, seas and rivers included; the surface, the sea
+  floor, features, mobs, sky, music and structures are the biome's. All of
+  Java's 68 biomes can be chosen. A cave biome is at the surface too. A
+  biome of the Nether or the End brings its blocks, plants, mobs, fog, music
+  and structures to an Overworld that keeps its day, its water and its caves;
+  The Void has bare stone and no features. None of these eleven has the
+  Overworld's ravines, ores or strongholds, as Java's lists for them say.
+
+What is different from Java's:
+[the record](verification/2026-12-22-v1.14-track-15-noise-world-types.md#differences-from-java).
+
 ## Shape
 
 `world::climate` builds a base surface height from the same parameters,
