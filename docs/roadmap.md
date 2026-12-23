@@ -4468,7 +4468,9 @@ Second wave, on track 0:
 14. **Superflat**: layers, presets, structures, features and lakes.
     Implemented, unverified (2026-12-22,
     [record](verification/2026-12-22-v1.14-track-14-superflat.md)).
-15. **Large Biomes, Amplified and Single Biome.**
+15. **Large Biomes, Amplified and Single Biome.** Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-15-noise-world-types.md)).
 16. **Structures switch, Bonus Chest, server settings and Debug Mode**, and
     `/locate` searching outwards. Implemented, unverified (2026-12-22,
     [record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md)).
