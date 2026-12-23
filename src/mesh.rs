@@ -1067,6 +1067,18 @@ const WORD_DETAIL_LAYER_BIT_12: u32 = 31;
 /// fluid surface's flag (its AO bits holding its drop) in bit 96.
 const WORD3_SHIFT: u32 = 64;
 const FLUID: u128 = 1 << 96;
+/// A fluid's face against something see-through, such as the sea under ice:
+/// it stays a quad of one cell, above the fluid data of the merge key.
+const FLUID_TOUCHES: u128 = 1 << 105;
+
+/// Whether a face against `n` is seen through `n`'s own blended faces.
+/// Those are sorted cell by cell. A patch of four by four cells has one
+/// centre, which is nearer the camera than the cells over its far part, so
+/// it was drawn after them and covered them.
+fn blends_over_fluid(n: Block) -> bool {
+    n.fluid().is_none()
+        && (n.kind() == RenderKind::Translucent || material::Coverage::shaped(n) as usize == TRANSLUCENT)
+}
 
 /// What face culling and water surfaces see: waterlogged blocks are water
 /// (their own model is added separately), except a waterlogged cube that
@@ -1881,6 +1893,11 @@ fn mesh_region(
                                 FLUID
                             } else {
                                 0
+                            }
+                            | if fluid && kind as usize == TRANSLUCENT && blends_over_fluid(n) {
+                                FLUID_TOUCHES
+                            } else {
+                                0
                             };
                         present[vv] |= 1 << uu;
                     }
@@ -1897,13 +1914,14 @@ fn mesh_region(
                     // Low blocks never merge: the shader only lowers a
                     // quad's upper edge. Bound the span sorted by one
                     // translucent centre. Keep glass at cell resolution,
-                    // and retain small patches on broad fluid surfaces.
+                    // with the fluid it touches, and retain small patches
+                    // on broad fluid surfaces.
                     let low = (key >> DROP_SHIFT) & 31 != 0;
                     let kind = ((key >> KIND_SHIFT) & 3) as usize;
                     let limit = if low {
                         1
                     } else if kind == TRANSLUCENT {
-                        if key & FLUID != 0 { 4 } else { 1 }
+                        if key & FLUID != 0 && key & FLUID_TOUCHES == 0 { 4 } else { 1 }
                     } else {
                         CHUNK_SIZE
                     };
@@ -2919,8 +2937,43 @@ mod tests {
     /// joined the hashed chunk, and torches, petals and leaf litter take
     /// Java's models (before: `0x894b_ddf4_9f0d_ae6c` over 127,232 quads).
     /// Its Track 7 made frosted ice solid, which moved no quad (before:
-    /// `0xd021_2815_3121_ca42`).
-    const NO_PACK_MESH: (u64, usize) = (0xe284_c271_a950_8228, 127_356);
+    /// `0xd021_2815_3121_ca42`), and water that touches ice or glass is
+    /// drawn by the cell, 4 quads more (before: `0xe284_c271_a950_8228`
+    /// over 127,356 quads).
+    const NO_PACK_MESH: (u64, usize) = (0x7707_5408_c13a_0f18, 127_360);
+
+    /// The sea is drawn in patches of four by four cells, but cell by cell
+    /// under ice and against glass, which are sorted by the cell. The top of
+    /// a patch covered the ice over its far part: dark bands lay on frozen
+    /// seas, one every four blocks.
+    #[test]
+    fn water_under_ice_is_drawn_by_the_cell() {
+        let sizes = |over: Block| {
+            let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+            let mut world = crate::world::lighting::flat_test_world(columns, -64);
+            for (x, z) in (0..8).flat_map(|x| (0..8).map(move |z| (x, z))) {
+                world.edit(glam::IVec3::new(8 + x, 69, 8 + z), Block::STONE, false);
+                world.edit(glam::IVec3::new(8 + x, 70, 8 + z), Block::WATER, false);
+                world.edit(glam::IVec3::new(8 + x, 71, 8 + z), over, false);
+            }
+            let m = build(&world.mesh_input(glam::IVec3::new(0, 2, 0)), &mut Region::default());
+            let mut sizes: Vec<_> = m
+                .quads
+                .iter()
+                .filter(|q| {
+                    let layer = (q[1] & 255) | (q[1] >> 21 & 15) << 8;
+                    q[1] & DETAIL == 0 && layer == u32::from(tex::WATER) && q[0] >> 18 & 7 == 2
+                })
+                .map(|q| ((q[0] >> 21 & 31) + 1, (q[0] >> 26 & 31) + 1))
+                .collect();
+            sizes.sort_unstable();
+            sizes
+        };
+        assert_eq!(sizes(Block::AIR), [(4, 4); 4]);
+        for over in [Block::ICE, Block(638)] {
+            assert_eq!(sizes(over), [(1, 1); 64], "{over:?}");
+        }
+    }
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
