@@ -920,7 +920,7 @@ impl System {
 
     pub fn entities(&mut self, world: &World, entities: &Entities, centers: &[DVec3], setting: Setting) {
         let near = |pos: DVec3| centers.iter().any(|&center| pos.distance_squared(center) <= 32.0 * 32.0);
-        self.bodies(world, entities, near, setting);
+        self.bodies(world, entities, centers, setting);
         for mob in &entities.mobs {
             if !near(mob.pos) || !mob.alive() {
                 continue;

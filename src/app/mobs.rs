@@ -2204,6 +2204,12 @@ impl Game {
         // walls about to go still shield them, then break the blocks and set
         // the fires, which a blast that leaves the blocks has too.
         let cells = find(&mut self.world, blast.destroys_blocks || fire);
+        // v1.14 Track 8: a blast that leaves the blocks throws out as much.
+        let reached = match cells.is_empty() {
+            true => self.world.foresee(|w| find(w, true).len()),
+            false => cells.len(),
+        };
+        self.mobs.entities.particles.push(crate::particles::blast(center, power, reached));
         // v1.0 gap Track 8f: whoever was behind the blast (TNT's owner, a
         // ghast) is the attacker of every mob and player it hurts.
         let flags = (credit_player, blast.destroys_blocks);

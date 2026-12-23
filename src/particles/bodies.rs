@@ -30,15 +30,25 @@ pub fn sparkle(pos: DVec3, shape: Shape) -> Request {
     Request::Burst(b)
 }
 
-/// `Entity.spawnSprintParticle`: a crumb of the block under `pos` kicked
-/// up behind something `width` wide moving at `movement` a tick, `dice`
-/// its two draws.
-pub fn sprint_dust(world: &World, pos: DVec3, width: f64, movement: DVec3, dice: [f64; 2]) -> Option<Request> {
-    // `getOnPosLegacy`: 0.2 below the feet.
-    let cell = (pos - DVec3::Y * 0.2).floor().as_ivec3();
+/// `Entity.spawnSprintParticle`: a crumb of the block in `cell`
+/// (`getOnPosLegacy`: 0.2 below the feet), which holds up something at `pos`
+/// that is `width` wide, kicked up behind it as it moves at `movement` a
+/// tick; `dice` its two draws.
+pub fn sprint_dust(
+    world: &World,
+    cell: IVec3,
+    pos: DVec3,
+    width: f64,
+    movement: DVec3,
+    dice: [f64; 2],
+) -> Option<Request> {
     let block = world.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid())?;
-    let x = pos.x + (dice[0] - 0.5) * width;
-    let z = pos.z + (dice[1] - 0.5) * width;
+    // From the block's own top where the feet are past its side.
+    let along = |at: f64, die: f64, side: i32| {
+        let at = (at.floor() as i32, at + (die - 0.5) * width);
+        if at.0 == side { at.1 } else { at.1.clamp(f64::from(side), f64::from(side) + 1.0) }
+    };
+    let (x, z) = (along(pos.x, dice[0], cell.x), along(pos.z, dice[1], cell.z));
     let vel = DVec3::new(movement.x * -4.0, 1.5, movement.z * -4.0);
     Some(Request::Sprint { pos: DVec3::new(x, pos.y + 0.1, z), vel, cell, block })
 }
@@ -97,17 +107,22 @@ pub fn damage_hearts(middle: DVec3, dealt: f32) -> Option<Request> {
 }
 
 impl System {
-    /// The trails and motes of `entities` `near` a view.
-    pub(super) fn bodies(
-        &mut self,
-        world: &World,
-        entities: &Entities,
-        near: impl Fn(DVec3) -> bool,
-        setting: Setting,
-    ) {
-        // Only dragons' breath and explosions show on Minimal.
+    /// The trails and motes of `entities` within 32 blocks of `centers`, or
+    /// 128 for the types seen from there.
+    pub(super) fn bodies(&mut self, world: &World, entities: &Entities, centers: &[DVec3], setting: Setting) {
+        let within = |pos: DVec3, range: f64| centers.iter().any(|c| pos.distance_squared(*c) <= range * range);
+        let near = |pos: DVec3| within(pos, 32.0);
+        // Only dragons' breath, explosions and glow squid show on Minimal.
         self.dragons(entities, &near, setting);
         self.potion_clouds(entities, &near, setting);
+        // `GlowSquid.aiStep`: `getRandomX(0.6)`.
+        let squid = |m: &&Mob| m.kind == MobKind::GlowSquid && m.alive() && within(m.pos, 128.0);
+        for m in entities.mobs.iter().filter(squid) {
+            let shape = m.shape();
+            let r = random_vec(&mut self.rng) * 2.0 - DVec3::new(1.0, 0.0, 1.0);
+            let reach = shape.half_width * 2.0 * 0.6;
+            self.add(Kind::Glow, m.pos + r * DVec3::new(reach, shape.height * 0.5, reach), DVec3::ZERO, setting);
+        }
         if setting == Setting::Minimal {
             return;
         }
@@ -221,13 +236,19 @@ impl System {
         let wild = entities.wild_dragons.dragons.iter().map(|w| (&w.dragon, None));
         let mut flaming = false;
         for (d, podium) in fight.chain(wild) {
-            // Its explosions are seen from any distance.
-            if d.death_ticks > 0 {
+            // Its explosions are seen from any distance: great ones now and
+            // then as it flies back beaten and as it goes at last
+            // (`DragonDeathPhase.doClientTick`, `tickDeath`), and one a tick
+            // in between.
+            let dying = d.death_ticks > 0;
+            if dying || d.phase == Phase::Dying {
                 let mut round = || (random_vec(&mut self.rng) - DVec3::splat(0.5)) * DVec3::new(8.0, 4.0, 8.0);
                 let (one, big) = (round(), round());
                 let centre = d.pos + DVec3::Y * 2.0;
-                self.burst(Burst::new(Kind::Explosion, centre + one, 1), setting);
-                if d.death_ticks % 10 == 1 || (180..=200).contains(&d.death_ticks) {
+                if dying {
+                    self.burst(Burst::new(Kind::Explosion, centre + one, 1), setting);
+                }
+                if if dying { (180..=200).contains(&d.death_ticks) } else { self.game_time.is_multiple_of(10) } {
                     self.explosion(centre + big);
                 }
                 continue;
@@ -295,7 +316,9 @@ impl System {
     pub fn player_motes(&mut self, world: &World, player: &Player, movement: DVec3, setting: Setting) {
         self.wading(world, player.pos, player.collision_shape().height, movement, setting);
         let wet = |b: Block| b.holds_water() || b.is_lava();
+        // `LocalPlayer.canSpawnSprintParticle`, and `RemotePlayer`'s.
         if !player.sprinting
+            || player.flying
             || player.crouching
             || player.vehicle.is_some()
             || world.get_block(player.pos.floor().as_ivec3()).is_none_or(wet)
@@ -303,7 +326,8 @@ impl System {
             return;
         }
         let dice = [self.unit(), self.unit()];
-        if let Some(dust) = sprint_dust(world, player.pos, HALF_WIDTH * 2.0, movement, dice) {
+        let under = player.on_pos(world, 0.2);
+        if let Some(dust) = sprint_dust(world, under, player.pos, HALF_WIDTH * 2.0, movement, dice) {
             self.request(dust, setting, world);
         }
     }
@@ -365,6 +389,34 @@ impl System {
         }
     }
 
+    /// [`sprint_dust`] behind a mob.
+    fn kick(&mut self, world: &World, m: &Mob, movement: DVec3, setting: Setting) {
+        let under = (m.pos - DVec3::Y * 0.2).floor().as_ivec3();
+        let dice = [self.unit(), self.unit()];
+        if let Some(dust) = sprint_dust(world, under, m.pos, m.shape().half_width * 2.0, movement, dice) {
+            self.request(dust, setting, world);
+        }
+    }
+
+    /// `Breeze.jumpTrailStartedTick`: how many ticks breeze `uid` has been in
+    /// the air, this one with them.
+    fn leaping(&mut self, uid: u32) -> u8 {
+        match self.leaps.iter_mut().find(|l| l.0 == uid) {
+            Some(leap) => {
+                leap.1 = leap.1.saturating_add(1);
+                leap.1
+            }
+            None => {
+                // One gone in mid-leap is never landed.
+                if self.leaps.len() >= 64 {
+                    self.leaps.remove(0);
+                }
+                self.leaps.push((uid, 1));
+                1
+            }
+        }
+    }
+
     /// The client tick of one mob.
     fn mob_motes(&mut self, world: &World, m: &Mob, setting: Setting) {
         let shape = m.shape();
@@ -381,12 +433,6 @@ impl System {
             at(0.0).filter(|&b| b != Block::AIR).or_else(|| at(1.0e-5)).unwrap_or(Block::AIR)
         };
         match m.kind {
-            // `GlowSquid.aiStep`: `getRandomX(0.6)`.
-            MobKind::GlowSquid => {
-                let r = random_vec(&mut self.rng) * 2.0 - DVec3::new(1.0, 0.0, 1.0);
-                let at = m.pos + r * DVec3::new(width * 0.6, height * 0.5, width * 0.6);
-                self.add(Kind::Glow, at, DVec3::ZERO, setting);
-            }
             // `Phantom.tick`: from both wing tips, up and down with them.
             MobKind::Phantom => {
                 let ticks = f64::from((m.uid % 4096) * 3 + m.tick_count % 4096);
@@ -441,9 +487,14 @@ impl System {
             }
             // `IronGolem.canSpawnSprintParticle`: one step in five.
             MobKind::IronGolem if movement.with_y(0.0).length_squared() > 2.5e-7 && self.rng.next_int(5) == 0 => {
-                let dice = [self.unit(), self.unit()];
-                if let Some(dust) = sprint_dust(world, m.pos, width, movement, dice) {
-                    self.request(dust, setting, world);
+                self.kick(world, m, movement, setting);
+            }
+            // `Entity.canSpawnSprintParticle`: the only mobs that ever
+            // sprint, besides a hopping rabbit.
+            MobKind::Cat | MobKind::Ocelot if m.feline_pose() == (false, true) => {
+                let wet = |b: Block| b.holds_water() || b.is_lava();
+                if !world.get_block(m.pos.floor().as_ivec3()).is_none_or(wet) {
+                    self.kick(world, m, movement, setting);
                 }
             }
             // `Witch.handleEntityEvent(15)`, which `aiStep` sends one tick in
@@ -459,14 +510,18 @@ impl System {
             }
             MobKind::Wither => self.wither(m, setting),
             // `Breeze.tick`: a crumb of the ground at its foot, twenty as it
-            // slides and three as it leaps off it.
+            // slides and three over the first five ticks of a leap.
             MobKind::Breeze => {
                 use crate::entity::breeze::Pose;
                 let pose = m.breeze.as_ref().map_or(Pose::Standing, |s| s.pose);
                 match pose {
                     Pose::Sliding => self.crumbs(m.pos, ground(), 20, setting),
+                    Pose::LongJumping if self.leaping(m.uid) > 5 => {}
                     Pose::LongJumping => self.crumbs(m.pos + movement + DVec3::Y * 0.1, ground(), 3, setting),
-                    _ => self.crumbs(m.pos, ground(), 1, setting),
+                    _ => {
+                        self.leaps.retain(|l| l.0 != m.uid);
+                        self.crumbs(m.pos, ground(), 1, setting);
+                    }
                 }
             }
             // `Warden.clientDiggingParticles`: over the first four and a half

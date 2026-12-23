@@ -345,7 +345,7 @@ impl Renderer {
                     if p.emissive {
                         1.0
                     } else {
-                        (world.block_light(pos.floor().as_ivec3()) as f32 / 15.0 + p.style.block_light(t)).min(1.0)
+                        (world.block_light(pos.floor().as_ivec3()) as f32 / 15.0 + p.block_light(t)).min(1.0)
                     },
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },

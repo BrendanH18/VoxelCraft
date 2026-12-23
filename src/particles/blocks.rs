@@ -251,7 +251,7 @@ impl System {
                     let (x, z) = (near(), near());
                     let p = cell + IVec3::new(x, -(self.rng.next_int(10) as i32), z);
                     let pos = p.as_dvec3() + super::types::random_vec(&mut self.rng);
-                    if self.pool.spores < SPORE_LIMIT && !world.get_block(p).is_none_or(full_block) {
+                    if self.pool.spores < SPORE_LIMIT && !crate::physics::full_collision(world, p) {
                         self.add(Kind::SporeAir, pos, DVec3::ZERO, setting);
                     }
                 }
@@ -482,13 +482,20 @@ impl System {
                 continue;
             }
             // The rest make ordinary particles, seen from 32 blocks and
-            // never on Minimal.
+            // never on Minimal, but for a vault's threads.
+            let vault = trial::vault(b);
+            if let Some((facing, state, _)) = vault
+                && self.game_time.is_multiple_of(20)
+                && state != trial::VaultState::Inactive
+            {
+                self.vault_connections(p, facing, centers, setting);
+            }
             if setting == Setting::Minimal || !near(p, 33.0) {
                 continue;
             }
             if let Some((state, ominous)) = trial::spawner(b) {
                 self.trial_spawner(p, state, ominous, setting);
-            } else if let Some((facing, state, ominous)) = trial::vault(b) {
+            } else if let Some((_, state, ominous)) = vault {
                 // `VaultSharedData.hasDisplayItem`; a guest isn't told, but
                 // every vault that is awake shows one.
                 let display = if world.is_remote() {
@@ -496,7 +503,7 @@ impl System {
                 } else {
                     world.trial_vault(p).is_some_and(|v| v.display.is_some())
                 };
-                self.vault(p, facing, state, ominous, display, centers, setting);
+                self.vault(p, ominous, display, setting);
             } else if near(p, SPAWNER_RANGE) {
                 let pos = p.as_dvec3() + super::types::random_vec(&mut self.rng);
                 self.add(Kind::Smoke, pos, DVec3::ZERO, setting);
@@ -572,20 +579,7 @@ impl System {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn vault(
-        &mut self,
-        p: IVec3,
-        facing: crate::world::block::Facing,
-        state: trial::VaultState,
-        ominous: bool,
-        display: bool,
-        centers: &[DVec3],
-        setting: Setting,
-    ) {
-        if self.game_time.is_multiple_of(20) && state != trial::VaultState::Inactive {
-            self.vault_connections(p, facing, centers, setting);
-        }
+    fn vault(&mut self, p: IVec3, ominous: bool, display: bool, setting: Setting) {
         if self.rng.chance(0.5) {
             let pos = self.inside_vault(p);
             self.add(Kind::Smoke, pos, DVec3::ZERO, setting);

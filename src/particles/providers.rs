@@ -336,17 +336,25 @@ pub(super) fn own(rng: &mut Rng, p: &mut Particle, kind: Kind, given: DVec3) {
             p.motion = Motion::Own(Own::Drop { gravity: 0.005 });
             p.lifetime = (64.0 / rng.range(0.1, 0.9)) as u16;
         }
-        // The falling and landed drops `/particle` can start with.
-        Kind::FallingWater | Kind::FallingLava | Kind::FallingHoney | Kind::FallingNectar => {
+        // The falling and landed drops `/particle` can start with. The first
+        // three leave what a drip that has let go does, so they go on as one.
+        Kind::FallingWater | Kind::FallingLava | Kind::FallingHoney => {
             let (color, gravity) = match kind {
-                Kind::FallingWater => ([0.2, 0.3, 1.0], 0.06),
-                Kind::FallingLava => ([1.0, 0.285_714_3, 0.083_333_336], 0.06),
-                Kind::FallingHoney => ([0.582, 0.448, 0.082], 0.01),
-                _ => ([0.92, 0.782, 0.72], 0.007),
+                Kind::FallingWater => ([0.2, 0.3, 1.0], 1.5),
+                Kind::FallingLava => ([1.0, 0.285_714_3, 0.083_333_336], 1.5),
+                _ => ([0.582, 0.448, 0.082], 0.25),
             };
             hanging(p, 1, color);
-            p.motion = Motion::Own(Own::Drop { gravity });
-            p.lifetime = life(rng, if kind == Kind::FallingNectar { 16.0 } else { 64.0 });
+            p.style = if kind == Kind::FallingWater { Kind::WaterDrip } else { Kind::LavaDrip };
+            p.honey = kind == Kind::FallingHoney;
+            p.gravity = gravity;
+            p.lifetime = life(rng, 64.0);
+            p.landing_lifetime = life(rng, 16.0);
+        }
+        Kind::FallingNectar => {
+            hanging(p, 1, [0.92, 0.782, 0.72]);
+            p.motion = Motion::Own(Own::Drop { gravity: 0.007 });
+            p.lifetime = life(rng, 16.0);
         }
         Kind::LandingLava | Kind::LandingHoney => {
             let honey = kind == Kind::LandingHoney;
@@ -507,6 +515,7 @@ pub(super) fn own(rng: &mut Rng, p: &mut Particle, kind: Kind, given: DVec3) {
         // `RisingParticle` half as big again.
         Kind::SculkSoul => {
             rising(rng, p, given);
+            p.physics = true;
             p.texture = Texture::Sprite(Kind::Soul.sprite());
             p.size *= 1.5;
         }
@@ -793,7 +802,8 @@ impl Kind {
             | Kind::OminousSpawning
             | Kind::ObsidianTear
             | Kind::FallingTear
-            | Kind::LandingTear => 1.0,
+            | Kind::LandingTear
+            | Kind::LandingLava => 1.0,
             // `FireflyParticle.getLightCoords`.
             Kind::Firefly => fade(t, 0.1, 0.3),
             _ => 0.0,
@@ -817,4 +827,16 @@ impl Kind {
 /// `FireflyParticle.tick`'s alpha.
 pub(super) fn firefly_alpha(t: f32) -> f32 {
     fade(t, 0.3, 0.5)
+}
+
+impl Particle {
+    /// How much light, 0 to 1, it is seen by besides its place's, `t` of the
+    /// way through its life: a drop of lava's in full
+    /// (`DripParticle.isGlowing`), whichever drip it is part of.
+    pub fn block_light(&self, t: f32) -> f32 {
+        match self.style {
+            Kind::LavaDrip if !self.honey && !self.nectar => 1.0,
+            style => style.block_light(t),
+        }
+    }
 }

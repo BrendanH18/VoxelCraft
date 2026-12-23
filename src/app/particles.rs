@@ -190,3 +190,43 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::server::tests::open_test_server;
+    use glam::{DVec3, IVec2};
+    use voxelcraft::particles::Event;
+    use voxelcraft::simulation::damage::Cause;
+
+    /// `ServerLevel.explode`: every blast tells how many cells it reached,
+    /// as many whether or not it may break them.
+    #[test]
+    fn every_blast_tells_what_it_throws_out() {
+        let (mut game, dir) = open_test_server("blast-particles");
+        game.world.load_test_column(IVec2::ZERO, 60);
+        let centre = DVec3::new(8.5, 75.5, 8.5);
+        for griefing in ["true", "false"] {
+            game.run_console_command(&format!("gamerule mob_griefing {griefing}"));
+            for wither in [false, true] {
+                game.mobs.entities.particles.drain().for_each(drop);
+                if wither {
+                    game.wither_explode(centre, 3.0, false, None);
+                } else {
+                    game.explode(centre, 3.0, Cause::CREEPER, false);
+                }
+                let asked: Vec<Request> = game.mobs.entities.particles.drain().collect();
+                let thrown = asked.iter().find_map(|r| match r {
+                    Request::Event { pos, event: Event::Blast, data } if *pos == centre => Some(data & 0xffff),
+                    _ => None,
+                });
+                // A ball of air three to four blocks across each way.
+                assert!(thrown.is_some_and(|cells| (150..600).contains(&cells)), "{griefing} {wither}: {thrown:?}");
+                let large = asked.iter().any(|r| matches!(r, Request::Explosion { large: true, .. }));
+                assert_eq!(large, griefing == "true", "`isSmall`");
+            }
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

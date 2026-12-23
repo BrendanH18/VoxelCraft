@@ -112,6 +112,9 @@ pub enum Event {
     /// `OminousItemSpawner.addParticles`: one to three wisps flying in. A
     /// guest isn't sent the item, so the host says so four times a second.
     OminousItem,
+    /// `ClientExplosionTracker.track`: what a blast throws out, `data`
+    /// [`super::blast()`]'s.
+    Blast,
 }
 
 /// [`Event::Leaf`]'s data: which leaf (cherry, pale oak, red, orange and
@@ -121,7 +124,7 @@ pub fn leaf_data(which: u8, tint: u32) -> u32 {
 }
 
 impl Event {
-    pub const ALL: [Event; 41] = [
+    pub const ALL: [Event; 42] = [
         Event::Sparks,
         Event::SparksAlong,
         Event::WaxOn,
@@ -163,6 +166,7 @@ impl Event {
         Event::Goo,
         Event::Eyeblossom,
         Event::OminousItem,
+        Event::Blast,
     ];
 
     /// How far off it is seen: 128 blocks where Java's particle types
@@ -179,7 +183,9 @@ impl Event {
             | Event::TrialDetectOminous
             | Event::TrialOminous
             | Event::CampfireDowse
-            | Event::Geyser => 128.0,
+            | Event::Geyser
+            | Event::Cobweb
+            | Event::OminousItem => 128.0,
             _ => 32.0,
         }
     }
@@ -393,6 +399,7 @@ impl System {
             Event::GasCloud => self.vent(pos, None),
             Event::Leaf => self.leaf(pos, (data >> 24) as usize, data & 0xff_ffff),
             Event::Goo => self.goo(pos),
+            Event::Blast => self.track_blast(pos, data),
             Event::OminousItem => {
                 for _ in 0..1 + self.rng.next_int(3) {
                     let from = (self.nudge(1.0) - self.nudge(1.0)) * 0.4;

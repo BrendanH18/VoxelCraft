@@ -10,6 +10,7 @@ use crate::physics::{BlockSource, Collider};
 use crate::world::block::Block;
 
 mod ambient;
+mod blast;
 mod blocks;
 mod bodies;
 mod events;
@@ -23,6 +24,7 @@ pub mod sheet;
 mod track8_tests;
 mod types;
 mod vents;
+pub use blast::{blast, explosion};
 pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sparkle, sprint_dust};
 pub use events::{Event, evaporation, leaf_data, side_data};
 pub use firework::Spark;
@@ -246,6 +248,7 @@ impl Particle {
                 // 0.01) in its falling colour.
                 self.gravity = if self.honey { 0.25 } else { 1.5 };
                 self.friction = 0.98;
+                self.texture = Texture::Cell(sheet::Set::Drip, 1);
                 if self.honey {
                     self.color = [0.582, 0.448, 0.082, 1.0];
                 } else if self.style == Kind::LavaDrip {
@@ -269,7 +272,8 @@ impl Particle {
                 if self.style == Kind::LavaDrip && !self.honey {
                     self.color = [1.0, 16.0 / (self.age as f32 + 16.0), 4.0 / (self.age as f32 + 8.0), 1.0];
                 }
-                self.velocity.y -= 0.0012;
+                // `HoneyHangProvider`: honey a hundredth as heavy.
+                self.velocity.y -= if self.honey { 1.2e-5 } else { 0.0012 };
             }
             Motion::Portal => {
                 self.pos = self.origin + self.velocity * (1.0 + t - 2.0 * t * t) + DVec3::Y * (1.0 - t);
@@ -367,6 +371,7 @@ impl Particle {
                 }
                 if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
                     self.motion = Motion::Stationary;
+                    self.texture = Texture::Cell(sheet::Set::Drip, 2);
                     self.age = 0;
                     self.lifetime = self.landing_lifetime;
                     self.landed = self.dripstone || self.honey;

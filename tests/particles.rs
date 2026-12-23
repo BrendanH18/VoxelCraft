@@ -13,6 +13,7 @@ use voxelcraft::entity::{Entities, MobKind, PlayerId};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::{Item, Tier, ToolKind};
 use voxelcraft::particles::{Detail, Event, Kind, Particle, Request, Setting, System};
+use voxelcraft::player::MoveInput;
 use voxelcraft::rules::GameRules;
 use voxelcraft::session::PlayerSession;
 use voxelcraft::session::interact::UseContext;
@@ -685,6 +686,35 @@ fn a_sprinting_player_kicks_up_the_ground() {
     assert_eq!(none.pool.iter().count(), 0);
 }
 
+/// `Entity.spawnSprintParticle`: of the block that holds a player up
+/// (`mainSupportingBlockPos`), also over its edge, and within its sides;
+/// `LocalPlayer.canSpawnSprintParticle`: not in creative flight.
+#[test]
+fn a_sprint_along_an_edge_kicks_up_the_block_that_holds() {
+    let mut g = Game::new();
+    g.put(IVec3::NEG_Y, "grass_block");
+    let player = &mut g.player.player;
+    player.pos = P.as_dvec3() + DVec3::new(1.2, 0.05, 0.5);
+    for _ in 0..5 {
+        player.tick(MoveInput::default(), &g.world);
+    }
+    assert!(player.on_ground && player.pos.x.floor() as i32 == P.x + 1, "{}", player.pos);
+    player.sprinting = true;
+    let mut system = System::new(2);
+    for _ in 0..40 {
+        system.player_motes(&g.world, player, DVec3::Z * 0.28, Setting::All);
+    }
+    let dust: Vec<Particle> = system.pool.iter().copied().collect();
+    assert_eq!(dust.len(), 40);
+    for p in &dust {
+        assert!((P.x as f64..=P.x as f64 + 1.0).contains(&p.origin.x), "{}", p.origin);
+    }
+    system.clear();
+    player.flying = true;
+    system.player_motes(&g.world, player, DVec3::Z * 0.28, Setting::All);
+    assert_eq!(system.pool.iter().count(), 0);
+}
+
 /// `RedStoneOreBlock.stepOn`, `PowderSnowBlock.entityInside` and
 /// `Entity.sendBubbleColumnParticles` under and round a player.
 #[test]
@@ -982,4 +1012,29 @@ fn a_flood_of_requests_stays_inside_the_pool() {
     }));
     let back = Request::from_json(&dust.to_json().unwrap()).unwrap();
     assert!(matches!(back, Request::Burst(b) if matches!(b.detail, Some(Detail::Dust { scale: 4.0, .. }))));
+}
+
+/// `SporeBlossomBlock.animateTick`: no mote starts in a cell whose
+/// collision fills it (`isCollisionShapeFullBlock`), which glass and leaves
+/// do as stone does.
+#[test]
+fn spores_drift_in_the_open_not_inside_glass() {
+    for (full, name) in [("glass", "glass"), ("oak_leaves[persistent=true]", "leaves"), ("ice", "ice")] {
+        let mut g = Game::new();
+        g.put(IVec3::ZERO, full);
+        let block = g.world.get_block(P).unwrap();
+        let mut g = Game::with(ChunkData::Uniform(block));
+        // Leaves don't hold one up.
+        g.put(IVec3::Y, "stone");
+        g.put(IVec3::ZERO, "spore_blossom");
+        g.put(IVec3::NEG_Y, "air");
+        // The rest of the cube round it is in the empty chunks beside.
+        let inside = |p: &Particle| p.origin.x >= 0.0 && p.origin.z >= 0.0;
+        let motes = of(&animated(&g, IVec3::ZERO, 200, Setting::All), Kind::SporeAir);
+        assert!(motes.iter().filter(|p| !inside(p)).count() > 100, "{name}: {}", motes.len());
+        for p in motes.iter().filter(|p| inside(p)) {
+            let cell = (p.origin.floor().as_ivec3() - P).with_y(0);
+            assert_eq!(cell, IVec3::ZERO, "{name}: {}", p.origin);
+        }
+    }
 }

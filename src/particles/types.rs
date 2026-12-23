@@ -496,6 +496,11 @@ pub struct System {
     gusts: VecDeque<GustSeed>,
     /// v1.14 Track 8: potent sulfur's gas clouds and geysers.
     pub(super) vents: VecDeque<super::vents::Vent>,
+    /// v1.14 Track 8: explosions since the last tick.
+    pub(super) blasts: Vec<super::blast::Blast>,
+    /// v1.14 Track 8: the breezes in the middle of a leap, and for how many
+    /// ticks.
+    pub(super) leaps: Vec<(u32, u8)>,
     tracking: VecDeque<Tracking>,
     /// v0.16 Track B: firework bursts in progress.
     pub(super) fireworks: VecDeque<super::firework::Starter>,
@@ -550,6 +555,8 @@ impl System {
             explosions: VecDeque::with_capacity(256),
             gusts: VecDeque::with_capacity(64),
             vents: VecDeque::with_capacity(super::vents::VENTS),
+            blasts: Vec::new(),
+            leaps: Vec::new(),
             tracking: VecDeque::with_capacity(256),
             fireworks: VecDeque::with_capacity(64),
             gas_sounds: Vec::new(),
@@ -569,6 +576,7 @@ impl System {
         self.explosions.clear();
         self.gusts.clear();
         self.vents.clear();
+        self.blasts.clear();
         self.tracking.clear();
         self.fireworks.clear();
     }
@@ -925,6 +933,7 @@ impl System {
             }
         }
         self.tick_vents(world, setting);
+        self.tick_blasts(world, setting);
         // Lava pops emit their own smoke; collect into a bounded stack scratch
         // so spawning cannot invalidate iteration or allocate each tick.
         let mut smoke = [(DVec3::ZERO, DVec3::ZERO); 256];
@@ -1001,7 +1010,8 @@ impl System {
                 p.lifetime = (6.0 / rng.range(0.6, 1.4)) as u16;
             }
             Kind::Flame | Kind::SoulFlame | Kind::Soul => {
-                p.physics = false;
+                // `FlameParticle.move`: only flames pass through blocks.
+                p.physics = kind == Kind::Soul;
                 p.friction = 0.96;
                 p.velocity = p.velocity * 0.01 + velocity;
                 p.pos += (random_vec(rng) - random_vec(rng)) * 0.05;
@@ -1028,6 +1038,7 @@ impl System {
                 // Hang for 40 ticks (gravity 0.06 * 0.02, then *0.02 friction),
                 // fall with gravity 0.06, and sit as the landing particle.
                 p.motion = Motion::DripHang;
+                p.texture = Texture::Cell(super::sheet::Set::Drip, 0);
                 p.velocity = DVec3::ZERO;
                 p.friction = 0.0196;
                 p.lifetime = 40;
@@ -1088,7 +1099,8 @@ impl System {
                 p.emissive = true;
                 let c = rng.range(0.4, 1.0);
                 p.color = [c, c, c, 1.0];
-                p.size = 2.0;
+                // `HugeExplosionParticle` reads its motion as how far to shrink.
+                p.size = 2.0 * (1.0 - velocity.x as f32 * 0.5);
                 p.lifetime = 6 + (rng.next_f32() * 4.0) as u16;
             }
             Kind::Portal => {

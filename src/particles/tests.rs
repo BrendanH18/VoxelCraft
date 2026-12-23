@@ -311,3 +311,309 @@ fn cells_with_nothing_to_give_make_nothing() {
         assert_eq!(system.pool.iter().count(), 0, "{b:?}");
     }
 }
+
+/// `DripParticle.isGlowing`, set by the lava and tear providers only: what
+/// hangs, falls or lies of them is lit as a full light would, honey's,
+/// nectar's and water's by where they are.
+#[test]
+fn molten_drips_glow_and_the_others_do_not() {
+    let mut system = System::new(4);
+    let mut lit = |kind: Kind| system.make(kind, HERE, DVec3::ZERO).block_light(0.5);
+    for kind in [Kind::LavaDrip, Kind::FallingLava, Kind::LandingLava, Kind::ObsidianTear, Kind::LandingTear] {
+        assert_eq!(lit(kind), 1.0, "{kind:?}");
+    }
+    let dull = [Kind::DrippingWater, Kind::FallingWater, Kind::DrippingHoney, Kind::FallingHoney, Kind::LandingHoney];
+    for kind in dull.into_iter().chain([Kind::FallingNectar, Kind::SporeFall]) {
+        assert_eq!(lit(kind), 0.0, "{kind:?}");
+    }
+    let w = world();
+    system.request(Request::Nectar { pos: HERE }, Setting::All, &w);
+    assert_eq!(system.pool.iter().next().unwrap().block_light(0.5), 0.0, "a bee's");
+}
+
+/// `ParticleTypes.GLOW` and `VAULT_CONNECTION` are made whatever the
+/// setting and from past 32 blocks (`overrideLimiter`); the rest of what the
+/// same mobs and blocks give off isn't.
+#[test]
+fn types_that_ignore_the_setting_show_on_minimal_and_far_off() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let made = |e: &Entities, w: &World, from: DVec3, setting: Setting| {
+        let mut system = System::new(6);
+        for _ in 0..20 {
+            system.entities(w, e, &[from], setting);
+        }
+        system.pool.iter().copied().collect::<Vec<_>>()
+    };
+    e.spawn(MobKind::GlowSquid, HERE);
+    let far = HERE + DVec3::X * 60.0;
+    for (from, setting) in [(HERE, Setting::Minimal), (far, Setting::All), (far, Setting::Minimal)] {
+        assert_eq!(count(&made(&e, &w, from, setting), Kind::Glow), 20, "{from} {setting:?}");
+    }
+    assert!(made(&e, &w, HERE + DVec3::X * 140.0, Setting::All).is_empty());
+    e.mobs.clear();
+    e.spawn(MobKind::Wither, HERE);
+    assert!(made(&e, &w, HERE, Setting::Minimal).is_empty());
+    assert!(made(&e, &w, far, Setting::All).is_empty());
+    // A vault with someone it is open for at hand.
+    let cell = HERE.floor().as_ivec3() + IVec3::X * 2;
+    use crate::world::{block::Facing, trial};
+    w.set_block(cell, trial::vault_block(Facing::West, trial::VaultState::Active, false));
+    let mut system = System::new(6);
+    for _ in 0..60 {
+        system.tick(&w, Setting::Minimal);
+        system.block_entities(&w, &[HERE], Setting::Minimal);
+    }
+    let styles: Vec<Kind> = system.pool.iter().map(|p| p.style).collect();
+    assert!(!styles.is_empty() && styles.iter().all(|&k| k == Kind::VaultConnection), "{styles:?}");
+}
+
+/// Level events whose particles ignore the 32-block limit are asked for
+/// from as far.
+#[test]
+fn events_of_far_types_are_seen_from_afar() {
+    for event in [Event::Cobweb, Event::OminousItem, Event::WaxOn, Event::Geyser] {
+        assert_eq!(event.range(), 128.0, "{event:?}");
+    }
+    for event in [Event::Dispense, Event::Smash, Event::LeverOn] {
+        assert_eq!(event.range(), 32.0, "{event:?}");
+    }
+}
+
+/// `DragonDeathPhase.doClientTick`: an `EXPLOSION_EMITTER` every ten ticks
+/// while a beaten dragon, its health held at 1, flies back to die.
+#[test]
+fn a_beaten_dragon_explodes_all_the_way_to_the_podium() {
+    let w = world();
+    let mut e = Entities::new(1);
+    let made = |e: &Entities| {
+        let mut system = System::new(6);
+        let mut out = 0;
+        for tick in 0..60 {
+            if tick < 50 {
+                system.entities(&w, e, &[HERE], Setting::All);
+            }
+            system.tick(&w, Setting::All);
+            out += system.pool.iter().filter(|p| p.style == Kind::Explosion && p.age == 0).count();
+        }
+        out
+    };
+    let dragon = |phase: u8| format!(r#"[{{"pos": [8.5, 150.0, 8.5], "yaw": 0.0, "health": 1.0, "phase": {phase}}}]"#);
+    // Six a tick for the eight ticks each of the five lasts.
+    e.wild_dragons = crate::entity::dragon::Wild::load(&dragon(9));
+    assert_eq!(e.wild_dragons.dragons.len(), 1);
+    assert_eq!(made(&e), 5 * 48);
+    e.wild_dragons = crate::entity::dragon::Wild::load(&dragon(0));
+    assert_eq!(made(&e), 0);
+}
+
+/// `Breeze.emitJumpTrailParticles`: three crumbs a tick over the first five
+/// ticks of a leap only, and again for the next.
+#[test]
+fn a_breeze_leaves_crumbs_as_it_leaps_off() {
+    use crate::entity::breeze::Pose;
+    let mut w = world();
+    w.set_block(HERE.floor().as_ivec3() - IVec3::Y, Block::STONE);
+    let mut e = Entities::new(1);
+    e.spawn(MobKind::Breeze, HERE);
+    let mut system = System::new(6);
+    let mut leap = |e: &mut Entities, pose: Pose, ticks: usize| {
+        e.mobs[0].breeze.as_mut().unwrap().pose = pose;
+        for _ in 0..ticks {
+            system.entities(&w, e, &[HERE], Setting::All);
+        }
+        let made = system.pool.iter().count();
+        system.clear();
+        made
+    };
+    assert_eq!(leap(&mut e, Pose::LongJumping, 3), 9);
+    assert_eq!(leap(&mut e, Pose::LongJumping, 30), 6);
+    assert_eq!(leap(&mut e, Pose::Standing, 1), 1);
+    assert_eq!(leap(&mut e, Pose::LongJumping, 30), 15);
+}
+
+/// `Entity.canSpawnSprintParticle` with `Cat.isSprinting`: cats and
+/// ocelots on the run throw up the ground like anyone.
+#[test]
+fn a_running_cat_kicks_up_the_ground() {
+    let mut w = world();
+    w.set_block(HERE.floor().as_ivec3() - IVec3::Y, Block::STONE);
+    for kind in [MobKind::Ocelot, MobKind::Cat] {
+        for running in [true, false] {
+            let mut e = Entities::new(1);
+            e.spawn(kind, HERE);
+            e.mobs[0].previous_pos = HERE - DVec3::X * 0.2;
+            // As a guest is told.
+            e.mobs[0].apply_lan_look(&serde_json::json!({"look": {"feline": {"sprint": running}}}));
+            assert_eq!(motes(&w, &e, 20).len(), if running { 20 } else { 0 }, "{kind:?}");
+        }
+    }
+}
+
+/// `HoneyHangProvider` and `ObsidianTearHangProvider`: a hundredth of the
+/// weight of hanging water, so they hold still for their hundred ticks.
+#[test]
+fn honey_and_tears_hang_without_sinking() {
+    let w = world();
+    let mut system = System::new(4);
+    for (kind, ticks, most, least) in [
+        (Kind::DrippingWater, 40, 0.05, 0.04),
+        (Kind::LavaDrip, 40, 0.05, 0.04),
+        (Kind::DrippingHoney, 100, 0.0015, 0.001),
+        (Kind::ObsidianTear, 100, 0.0015, 0.001),
+    ] {
+        let mut p = system.make(kind, HERE, DVec3::ZERO);
+        assert_eq!(p.lifetime, ticks);
+        for _ in 0..ticks {
+            assert!(p.tick(&w));
+        }
+        let sunk = HERE.y - p.pos.y;
+        assert!((least..most).contains(&sunk), "{kind:?}: {sunk}");
+    }
+}
+
+/// `drip_hang`, `drip_fall` and `drip_land`: water, lava, honey and tears
+/// have a sprite for each part of the way down.
+#[test]
+fn a_drip_changes_shape_as_it_lets_go_and_lands() {
+    let mut w = world();
+    w.set_block(HERE.floor().as_ivec3() - IVec3::Y, Block::STONE);
+    let mut system = System::new(4);
+    for (kind, parts) in [
+        (Kind::DrippingWater, 2),
+        (Kind::WaterDrip, 2),
+        (Kind::LavaDrip, 3),
+        (Kind::DrippingHoney, 3),
+        (Kind::ObsidianTear, 3),
+    ] {
+        let mut p = system.make(kind, HERE + DVec3::Y * 0.5, DVec3::ZERO);
+        let mut seen = vec![p.texture];
+        while p.tick(&w) {
+            if seen.last() != Some(&p.texture) {
+                seen.push(p.texture);
+            }
+        }
+        let want: Vec<Texture> = (0..parts).map(|n| Texture::Cell(sheet::Set::Drip, n)).collect();
+        assert_eq!(seen, want, "{kind:?}");
+    }
+}
+
+/// `WakeParticle.tick`: `sprites.get(life % 4, 4)` of four sprites, `life`
+/// counted from 60 as it was before the tick: the last is never shown.
+#[test]
+fn a_fishs_wake_goes_through_three_sprites() {
+    let w = world();
+    let mut p = System::new(4).make(Kind::Fishing, HERE, DVec3::ZERO);
+    p.lifetime = 12;
+    p.age = 0;
+    let mut shown = Vec::new();
+    for _ in 0..9 {
+        assert!(p.tick(&w));
+        let Texture::Cell(sheet::Set::Splash, cell) = p.texture else { panic!("{:?}", p.texture) };
+        shown.push(cell);
+    }
+    assert_eq!(shown, [0, 0, 1, 2, 0, 0, 1, 2, 0]);
+}
+
+/// Only `FlameParticle` moves through blocks (`FlameParticle.move`); the
+/// souls, which rise the same way, are held by a ceiling.
+#[test]
+fn souls_stop_under_a_ceiling_and_flames_do_not() {
+    let mut w = world();
+    let cell = HERE.floor().as_ivec3();
+    w.set_block(cell + IVec3::Y, Block::STONE);
+    let mut system = System::new(4);
+    for (kind, held) in [(Kind::Soul, true), (Kind::SculkSoul, true), (Kind::Flame, false), (Kind::SoulFlame, false)] {
+        let mut p = system.make(kind, HERE + DVec3::Y * 0.3, DVec3::Y * 0.2);
+        p.lifetime = 60;
+        for _ in 0..12 {
+            p.tick(&w);
+        }
+        assert_eq!(p.pos.y < f64::from(cell.y + 1), held, "{kind:?}: {}", p.pos);
+    }
+}
+
+/// `FallAndLandParticle`: `falling_water`, `falling_lava` and
+/// `falling_honey` leave a splash or a drop lying where they land.
+#[test]
+fn falling_drops_leave_something_where_they_land() {
+    use crate::event_cues::Cue;
+    let mut w = world();
+    w.set_block(HERE.floor().as_ivec3() - IVec3::Y, Block::STONE);
+    for (kind, ticks, sound) in [
+        (Kind::FallingWater, 60, None),
+        (Kind::FallingLava, 60, None),
+        (Kind::FallingHoney, 60, Some(Cue::BeehiveDrip)),
+    ] {
+        let mut system = System::new(4);
+        let mut p = system.make(kind, HERE + DVec3::Y, DVec3::ZERO);
+        p.lifetime = 60;
+        system.pool.spawn(p);
+        let (mut left, mut heard) = (false, Vec::new());
+        for _ in 0..ticks {
+            system.tick(&w, Setting::All);
+            left |= match kind {
+                Kind::FallingWater => system.pool.iter().any(|p| p.style == Kind::Splash),
+                _ => system.pool.iter().any(|p| p.motion == Motion::Stationary && p.pos.y < HERE.y + 0.01),
+            };
+            heard.extend(system.block_sounds.drain(..).map(|s| s.cue));
+        }
+        assert!(left, "{kind:?}");
+        assert_eq!(heard, Vec::from_iter(sound), "{kind:?}");
+        assert!(system.drip_sounds.is_empty());
+    }
+}
+
+/// `ServerExplosion.isSmall` and `HugeExplosionParticle`, whose size the
+/// explosion packet halves; and `ClientExplosionTracker`: a puff or a
+/// smoke for each cell the blast reached, 512 a tick for all of them, out
+/// from the middle and only in air, with every particle shown.
+#[test]
+fn a_blast_throws_out_smoke_and_puffs() {
+    let mut w = world();
+    let cell = HERE.floor().as_ivec3();
+    for x in 0..32 {
+        for z in 0..32 {
+            for y in 1..=4 {
+                w.set_block(IVec3::new(x, cell.y - y, z), Block::STONE);
+            }
+        }
+    }
+    let thrown = |blasts: &[(DVec3, f32, usize)], setting: Setting| {
+        let mut system = System::new(4);
+        for &(centre, radius, cells) in blasts {
+            system.request(super::blast(centre, radius, cells), setting, &w);
+        }
+        system.tick(&w, setting);
+        let first: Vec<Particle> = system.pool.iter().copied().collect();
+        system.clear();
+        system.tick(&w, setting);
+        assert_eq!(system.pool.iter().count(), 0, "once");
+        first
+    };
+    let high = HERE + DVec3::Y * 4.0;
+    let out = thrown(&[(high, 3.0, 300)], Setting::All);
+    assert_eq!(out.len(), 300);
+    let (puffs, smoke) = (count(&out, Kind::Poof), count(&out, Kind::Smoke));
+    assert!(puffs + smoke == 300 && (110..190).contains(&puffs), "{puffs} {smoke}");
+    for p in &out {
+        let from = p.origin - high;
+        // `scaling`: puffs start within half the radius.
+        let reach = if p.style == Kind::Poof { 1.5 } else { 3.0 };
+        assert!(from.length() <= reach + 0.2, "{:?} {from}", p.style);
+        assert!(p.velocity.length() > 0.2, "{}", p.velocity);
+    }
+    let apart = out.iter().filter(|p| (p.origin - high).dot(p.velocity) > 0.0).count();
+    assert!(apart > 285, "outward: {apart}");
+    assert_eq!(thrown(&[(high, 3.0, 400), (high, 3.0, 9_000)], Setting::All).len(), 512);
+    // Half of a blast on the floor has none to start in.
+    let floor = thrown(&[(HERE, 3.0, 400)], Setting::All);
+    assert!((150..260).contains(&floor.len()), "{}", floor.len());
+    for setting in [Setting::Decreased, Setting::Minimal] {
+        assert!(thrown(&[(high, 3.0, 300)], setting).is_empty(), "{setting:?}");
+    }
+    let mut system = System::new(4);
+    system.request(super::explosion(HERE, false), Setting::Minimal, &w);
+    let small: Vec<f32> = system.pool.iter().filter(|p| p.style == Kind::Explosion).map(|p| p.size).collect();
+    assert_eq!(small, [1.0]);
+}

@@ -80,10 +80,10 @@ impl Own {
                 let (x, z) = (sway(), sway());
                 p.velocity += DVec3::new(x, -3.0e-6, z);
             }
-            // `DripHangParticle`: a hundredth of the usual 0.06, and all but
-            // a fiftieth of the speed lost.
+            // `ObsidianTearHangProvider`: a hundredth of a hanging drip's
+            // fiftieth of 0.06, and all but a fiftieth of the speed lost.
             Own::Tear { phase: 0 } => {
-                p.velocity.y -= 0.0006;
+                p.velocity.y -= 1.2e-5;
                 p.pos += p.velocity;
                 p.velocity *= 0.02 * 0.98;
                 return Step::Moved(true);
@@ -146,10 +146,11 @@ impl Own {
                 p.lifetime = p.landing_lifetime;
             }
             Own::Drop { .. } => return !p.on_ground,
-            // `sprites.get((60 - remaining) % 4, 4)`.
+            // `sprites.get(life % 4, 4)` of four sprites, `life` 60 less what
+            // was left before this tick.
             Own::Wake => {
-                let left = p.lifetime.saturating_sub(p.age);
-                p.texture = Texture::Cell(Set::Splash, ((60 + 4 - left % 4) % 4) as u8);
+                let left = (p.lifetime + 1).saturating_sub(p.age);
+                p.texture = Texture::Cell(Set::Splash, ((4 - left % 4) % 4 * 3 / 4) as u8);
             }
             Own::Snowflake => p.velocity *= DVec3::new(0.95, 0.9, 0.95),
             Own::Swell { from } => {
