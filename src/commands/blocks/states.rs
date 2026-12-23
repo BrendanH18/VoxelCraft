@@ -194,6 +194,17 @@ pub(super) fn build() -> (States, Vec<String>) {
             }
         }
     }
+    // v1.14: a natural leaf stands for every distance of Java's but 7, and
+    // shows the one it has at most, so what is read of it doesn't name the
+    // leaf that is about to decay (a leaf's default in Java).
+    for i in (0..out.by_state.len()).filter(|&i| is_natural_leaf(Block(i as u16))) {
+        let Some(shown) = out.shown(Block(i as u16)) else { continue };
+        let definition = out.definition(shown.block);
+        let Some(p) = definition.find("distance") else { continue };
+        let Some(digit) = definition.properties[p].values.iter().position(|v| *v == NATURAL_DISTANCE) else { continue };
+        let state = definition.with_digit(shown.state, p, digit as u16);
+        out.by_state[i] = Shown { state, kept: shown.kept | 1 << p, ..shown };
+    }
     let names = crate::java_registry::registry_names()["blocks"].as_object();
     for (id, &i) in &out.by_id {
         let block = &out.blocks[usize::from(i)];
@@ -208,6 +219,14 @@ pub(super) fn build() -> (States, Vec<String>) {
             default.or_else(|| (0..definition.states).find_map(of).map(Block)).unwrap_or(UNKNOWN);
     }
     (out, wrong)
+}
+
+/// The `distance` a natural leaf shows where nobody works it out: the
+/// farthest from a log that doesn't decay.
+const NATURAL_DISTANCE: &str = "6";
+
+pub(super) fn is_natural_leaf(b: Block) -> bool {
+    world::growth_states::leaf(b) == Some(world::growth_states::Leaf::Natural)
 }
 
 /// Stands for a Java block the game doesn't have.
@@ -650,7 +669,8 @@ fn wood(b: Block, d: Block) -> Option<Vec<Pair>> {
         return Some(vec![("age", number(age)), ("leaves", leaves), ("stage", number(stage))]);
     }
     // v1.14 Track 2: how far a leaf is from a log is known only of one that is
-    // too far (`growth_states::Leaf`).
+    // too far (`growth_states::Leaf`). `build` gives the natural ones a
+    // distance to show.
     if let Some(kind) = world::growth_states::leaf(b) {
         use world::growth_states::Leaf;
         return Some(match kind {

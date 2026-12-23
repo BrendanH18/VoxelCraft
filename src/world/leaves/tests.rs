@@ -260,7 +260,7 @@ fn commands_place_and_name_every_kind_of_leaf() {
     let named = |text: &str| blocks::BlockArg::parse(&mut Reader::new(text, &[])).unwrap_or_else(|e| panic!("{e:?}")).0;
     for (asked, kind, kept) in [
         ("oak_leaves", Leaf::CutOff, "distance=7,persistent=false,waterlogged=false"),
-        ("oak_leaves[distance=3]", Leaf::Natural, "persistent=false,waterlogged=false"),
+        ("oak_leaves[distance=3]", Leaf::Natural, "distance=6,persistent=false,waterlogged=false"),
         ("cherry_leaves[persistent=true]", Leaf::Persistent, "persistent=true,waterlogged=false"),
         ("cherry_leaves[persistent=true,distance=2]", Leaf::Persistent, "persistent=true,waterlogged=false"),
         ("mangrove_leaves[persistent=true,waterlogged=true]", Leaf::Persistent, "persistent=true,waterlogged=true"),

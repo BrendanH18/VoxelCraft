@@ -629,8 +629,12 @@ Worked out from beside are the sides of fences, glass panes, bars, walls,
 redstone dust, tripwire and chorus plants, `in_wall` of a fence gate, and
 `facing`, `open` and `hinge` of a door's upper half.
 
-Leaves have `persistent`, and `distance` only at 7: too far from a log and
-about to decay. `oak_leaves[distance=3]` is a leaf that isn't.
+Leaves have `persistent` and `distance`. The game keeps only whether a leaf is
+too far from a log, which is 7. Any other leaf that nobody placed says 6,
+however near its log is, so that what is read of it puts the same leaf back. One
+with `persistent` has no `distance`. In a block to set, `oak_leaves[distance=3]`
+is a leaf that stays, and one without `distance` is at 7, Java's default: it
+decays unless it reaches a log.
 
 A property the block doesn't have in Java is an error, and so is a value it
 never has. So is one that the game has no state for, of a property it does
@@ -2196,9 +2200,11 @@ and the log says so once.
 A mod may have 64 keys. They are in Options → Controls → Key Binds under the
 mod's name, after the game's own, and are rebound and reset like those. A key
 that another binding uses is marked on both, even when both are on their defaults,
-and pressing it does both. "Reset Keys" resets the keys of the mods that are
-there. A changed key is saved in `options.txt` as `key_<mod_id>:<id>=<key>` and
-stays there while the mod is away; 1,024 are kept at most.
+and pressing it does both. The game's debug keys don't count: they take a key
+only while F3 is held, and the mod doesn't get that press. "Reset Keys" resets
+the keys of the mods that are there. A changed key is saved in `options.txt` as
+`key_<mod_id>:<id>=<key>` and stays there while the mod is away; 1,024 are kept
+at most.
 
 `key.pressed` is sent when a player presses the key while playing, and
 `key.released` when they let go. Nothing is sent while a screen, the chat or the
