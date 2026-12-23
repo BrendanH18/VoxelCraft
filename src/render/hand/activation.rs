@@ -1,7 +1,8 @@
-//! v1.14 Track 7: the item spinning up over the view when a totem of
-//! undying saves the player (`ScreenEffectRenderer
-//! .renderItemActivationAnimation`): out of the depths to just before the
-//! eye and back, two and a half turns each way, at full brightness.
+//! v1.14 Track 7: the item spinning up over the view when it saves the
+//! player, a totem of undying or any other stack with `death_protection`
+//! (`ScreenEffectRenderer.renderItemActivationAnimation`): out of the depths
+//! to just before the eye and back, two and a half turns each way, at full
+//! brightness.
 
 use std::f32::consts::PI;
 
@@ -11,7 +12,7 @@ use super::{SpriteMasks, extrude, rot_x, rot_y, rot_z, translate};
 use crate::render::block_model::{BlockVertex, GLINT};
 use voxelcraft::content::{item_display, item_models};
 use voxelcraft::inventory::Stack;
-use voxelcraft::resource_pack::models::{DisplayContext, Holder, Kind, View, enter, item_kind};
+use voxelcraft::resource_pack::models::{DisplayContext, Holder, View, enter};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Activation {
@@ -62,13 +63,15 @@ pub(super) fn build(a: &Activation, to_world: Mat4, aspect: f32, masks: &mut Spr
         for q in &mesh.quads {
             quad(m, q.corners, q.uv, q.layer, q.tint.unwrap_or([255; 4]));
         }
+    } else if let Some(block) = crate::item::model_block(&a.stack) {
+        let m = pose * item_display::Context::Fixed.matrix(&item_display::drawn(&a.stack));
+        for q in crate::render::ui::block_item_quads(block) {
+            quad(m, q.corners, q.uv, q.layer, q.tint.unwrap_or([255; 4]));
+        }
     } else if let Some(layer) = crate::item::stack_flat_layer(&a.stack) {
         let t = item_display::drawn(&a.stack).transform(item_display::Context::Fixed);
         let m = pose * t.matrix() * translate(-0.5, -0.5, -0.5 / 16.0);
-        let tint = match item_kind(&a.stack) {
-            Kind::Own => [255; 4],
-            _ => voxelcraft::inventory::components::dye_tint_bytes(a.stack),
-        };
+        let tint = voxelcraft::inventory::components::dye_tint_bytes(a.stack);
         extrude(masks.get(layer), |c, uv| quad(m, c, uv, layer, tint));
     }
     out
@@ -109,5 +112,27 @@ mod tests {
         assert!(!totem.0.is_empty() && totem.0.iter().all(|v| v.light[0] == 1.0 && v.light[2] == 1.0));
         // Straight ahead of a view along +x.
         assert!(totem.0.iter().all(|v| v.pos[0] > 0.2), "in front of the eye");
+    }
+
+    /// Any stack can have `death_protection`: a flat item, a block and one
+    /// with a model of its own each show as they do in an item frame.
+    #[test]
+    fn every_kind_of_item_can_spin() {
+        use crate::world::block::Block;
+        let quads = |stack: Stack| {
+            let a = Activation { stack, ..at(0.5) };
+            build(&a, Mat4::IDENTITY, 1.5, &mut SpriteMasks::default()).len() / 6
+        };
+        for (item, least) in [
+            (Item::from_block(Block::STONE), 6),
+            (Item::from_block(Block::CHEST), 6),
+            (Item::from_block(Block::STONE_STAIRS), 7),
+            (Item::from_block(Block::TORCH), 7),
+            (Item::STICK, 7),
+            (Item::SHIELD, 7),
+        ] {
+            let quads = quads(Stack::new(item, 1));
+            assert!(quads >= least, "{item:?}: {quads}");
+        }
     }
 }

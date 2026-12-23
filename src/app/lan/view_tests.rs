@@ -42,6 +42,19 @@ fn what_a_guest_had_before_it_joined_doesnt_arrive_again() {
     guest.tick_views();
     assert_eq!(popping(&guest), [0]);
     assert!(guest.view.activation.is_some());
+
+    // What saves them spins up, though it has left the hand by then.
+    let stick = voxelcraft::agent::item_argument::parse("stick[death_protection={}]").unwrap();
+    session(&mut host).inventory.offhand = Some(stick);
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    let s = session(&mut host);
+    s.vitals.damage(100.0, "was slain by a zombie", false);
+    assert!(s.totem_saves(0) && s.inventory.offhand.is_none());
+    settle(&mut host, &mut guest);
+    assert_eq!(guest.session.inventory.offhand, None);
+    guest.tick_views();
+    assert_eq!(guest.view.activation.unwrap().stack, stick);
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

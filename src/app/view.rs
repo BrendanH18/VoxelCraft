@@ -32,6 +32,9 @@ pub(super) struct View {
     pub activation: Option<Activation>,
     /// `totems_used` last tick, once there was one.
     totems: Option<u32>,
+    /// What would have saved the player last tick, which is gone from the
+    /// hand by the time `totems_used` counts it.
+    guard: Option<Stack>,
     portal_cooldown: u8,
 }
 
@@ -61,8 +64,9 @@ impl View {
         }
         let used = session.vitals.totems_used;
         if self.totems.replace(used).is_some_and(|before| used > before) {
-            self.activation = Some(Activation::totem());
+            self.activation = Some(Activation::of(self.guard));
         }
+        self.guard = guard(session, selected);
     }
 
     /// This frame's hands: with the field of view they are drawn in, and the
@@ -239,7 +243,8 @@ impl Pops {
 }
 
 /// `ScreenEffectRenderer.displayItemActivation`: an item spinning up over
-/// the view for 40 ticks (a totem of undying that saved this player).
+/// the view for 40 ticks (what saved this player: a totem of undying, or
+/// anything with a `death_protection` of its own).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Activation {
     pub stack: Stack,
@@ -248,14 +253,23 @@ pub(super) struct Activation {
     pub off: [f32; 2],
 }
 
+/// `ClientPacketListener.findTotem`: the stack in hand that would save the
+/// player, the main hand's first, as [`PlayerSession::totem_saves`] takes it.
+fn guard(session: &PlayerSession, selected: usize) -> Option<Stack> {
+    let hands = [session.inventory.get(selected), session.inventory.offhand];
+    hands.into_iter().flatten().find(|s| s.death_protection().is_some())
+}
+
 impl Activation {
     pub const TICKS: u32 = 40;
 
-    fn totem() -> Self {
+    /// `stack` starting to spin, or a totem where it isn't known.
+    fn of(stack: Option<Stack>) -> Self {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut rng = voxelcraft::entity::Rng::new(now.map_or(0, |d| d.as_nanos() as u64));
         let mut roll = || rng.next_f32() * 2.0 - 1.0;
-        Self { stack: Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1), ticks: Self::TICKS, off: [roll(), roll()] }
+        let stack = stack.unwrap_or(Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1));
+        Self { stack, ticks: Self::TICKS, off: [roll(), roll()] }
     }
 
     /// How it is drawn `alpha` of the way through the tick.
@@ -421,5 +435,33 @@ mod tests {
         assert_eq!(view.activation.unwrap().draw(1.0).progress, 1.0);
         view.tick(&session, 0, true, false, o);
         assert!(view.activation.is_none());
+    }
+
+    /// `ClientPacketListener.findTotem`: what spins up is the stack that
+    /// saved the player, the main hand's before the off-hand's.
+    #[test]
+    fn whatever_saved_the_player_spins_up() {
+        use voxelcraft::simulation::damage::Cause;
+        let own = |text: &str| voxelcraft::agent::item_argument::parse(text).unwrap();
+        let (stick, totem) = (own("stick[death_protection={}]"), Stack::new(Item::TOTEM_OF_UNDYING, 1));
+        for (main, off, shown) in [
+            (Some(stick), Some(totem), stick),
+            (Some(Stack { count: 3, ..stick }), None, stick),
+            (named(Item::BREAD, 1), Some(stick), stick),
+            (Some(own("totem_of_undying[!death_protection]")), Some(stick), stick),
+            (None, Some(totem), totem),
+        ] {
+            let mut agent = voxelcraft::agent::Agent::new(glam::DVec3::ZERO);
+            (agent.session.inventory.slots[0], agent.session.inventory.offhand) = (main, off);
+            let o = Options { fov_effects: 1.0, notification_time: 1.0 };
+            let mut view = View::default();
+            view.tick(&agent.session, 0, true, false, o);
+            let mut entities = voxelcraft::entity::Entities::new(1);
+            agent.hurt(100.0, Cause::mob("was slain by a zombie"), glam::DVec3::ZERO, &mut entities);
+            assert!(!agent.session.vitals.is_dead());
+            view.tick(&agent.session, 0, true, false, o);
+            let spun = view.activation.expect("it spins").stack;
+            assert_eq!(Stack { count: 1, ..spun }, shown, "{main:?} {off:?}");
+        }
     }
 }
