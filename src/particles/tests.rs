@@ -100,7 +100,7 @@ fn mobs_give_off_their_own_motes() {
     let mut w = world();
     let ground = HERE.floor().as_ivec3() - IVec3::Y;
     w.set_block(ground, Block::STONE);
-    let mut alone = |kind: MobKind| {
+    let alone = |kind: MobKind| {
         let mut e = Entities::new(1);
         e.spawn(kind, HERE);
         e.mobs[0].previous_pos = HERE;
@@ -137,6 +137,52 @@ fn mobs_give_off_their_own_motes() {
     assert!(motes(&w, &warden, 1).is_empty());
     dig(&mut warden, STANDING, 5);
     assert!(motes(&w, &warden, 1).is_empty());
+}
+
+/// `LivingEntity.tickEffects`: one tick in four a particle within the body,
+/// thrown at (1, 1, 1): the coloured swirl, or the effect's own
+/// (`MobEffect`'s `ParticleOptions` constructor): infested, slime, cobweb,
+/// small gust, and the two omens.
+#[test]
+fn effects_with_a_particle_of_their_own_show_it() {
+    use crate::item::Item;
+    use crate::simulation::effects::{Effect, Effects};
+    let crumb = |item: Item| item.icon_layer().map_or(Texture::Block(Block::COBWEB), Texture::Item);
+    let slime = crumb(Item::SLIME_BALL);
+    let web = crumb(Item::from_block(Block::COBWEB));
+    for (effect, kind, texture) in [
+        (Effect::Speed, Some(Kind::Effect), None),
+        (Effect::Infested, Some(Kind::Infested), None),
+        (Effect::WindCharged, Some(Kind::SmallGust), None),
+        (Effect::RaidOmen, Some(Kind::RaidOmen), None),
+        (Effect::TrialOmen, Some(Kind::TrialOmen), None),
+        (Effect::Oozing, None, Some(slime)),
+        (Effect::Weaving, None, Some(web)),
+    ] {
+        let mut effects = Effects::default();
+        effects.add(effect, 0, 20_000);
+        let mut system = System::new(4);
+        let mut seen = Vec::new();
+        for _ in 0..2000 {
+            system.effects(HERE, &effects, Setting::All);
+            seen.extend(system.pool.iter().copied());
+            system.clear();
+        }
+        assert!((420..580).contains(&seen.len()), "{effect:?}: {} in 2000 ticks", seen.len());
+        for p in &seen {
+            let off = p.pos - HERE;
+            assert!(off.x.abs() <= 0.3 && off.z.abs() <= 0.3 && (0.0..=1.8).contains(&off.y), "{effect:?} {off}");
+            assert!(kind.is_none_or(|k| p.style == k), "{effect:?} {:?}", p.style);
+            assert!(texture.is_none_or(|t| p.texture == t), "{effect:?}");
+        }
+        // Given a motion, a swirl spreads at its full speed; a crumb keeps
+        // all of a particle's own (`SlimeProvider`), not an item's tenth.
+        let quick = seen.iter().map(|p| p.velocity.with_y(0.0).length()).sum::<f64>() / seen.len() as f64;
+        match effect {
+            Effect::WindCharged => assert_eq!(quick, 0.0),
+            _ => assert!((0.04..0.2).contains(&quick), "{effect:?} {quick}"),
+        }
+    }
 }
 
 /// The order guests are sent, and every event through their wire form.

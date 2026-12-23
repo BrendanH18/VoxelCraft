@@ -1166,7 +1166,7 @@ fn fill(r: &mut Reader) -> Parse<Cmd> {
 fn particle(r: &mut Reader) -> Parse<Cmd> {
     r.space()?;
     let start = r.at;
-    r.suggest(start, super::display::PARTICLES);
+    r.suggest(start, super::display::PARTICLES.into_iter().chain(super::display::OPTIONS));
     let id = r.id()?.to_string();
     let particle = super::display::particle(r, start, &id)?;
     let mut out = (super::reader::HERE, DVec3::ZERO, 0.0, 0, false, None);

@@ -185,6 +185,24 @@ pub(super) fn pixel(set: Set, n: usize, x: usize, y: usize) -> Pixel {
             let bright = if rim { 1.0 - (r + ripple - ring).abs() / thick } else { 0.35 };
             Some(blend([22.0, 122.0, 146.0], [214.0, 255.0, 250.0], bright))
         }
+        Set::Nautilus => art(SHELL[y], x, |c| match c {
+            b'w' => [240, 226, 202, 255],
+            b'o' => [204, 128, 88, 255],
+            _ => [146, 82, 70, 255],
+        }),
+        // A round glow, clear at its rim.
+        Set::Flash => {
+            let near = 1.0 - r / 16.0;
+            (near > 0.0).then(|| [255, 255, 255, (near.powf(1.4) * 255.0) as u8])
+        }
+        // A star drawing in its points.
+        Set::Spark => {
+            let reach = [4.0, 3.9, 2.9, 2.8, 1.9, 1.8, 0.9, 0.8][n];
+            let (ax, ay) = (dx.abs(), dy.abs());
+            let ray = (ax < 1.0 && ay < reach) || (ay < 1.0 && ax < reach);
+            let slant = n.is_multiple_of(2) && ax == ay && ax < reach * 0.7;
+            (ray || slant).then(|| grey(255.0 - r * 18.0))
+        }
     }
 }
 
@@ -241,6 +259,10 @@ const HORN: [&str; 8] =
 /// A masked face.
 const SKULL: [&str; 8] =
     ["..-oo-..", ".-owwo-.", "-owwwwo-", "-w-ww-w-", "-ow--wo-", ".-owwo-.", "..-ow-..", "...--..."];
+
+/// A coiled shell.
+const SHELL: [&str; 8] =
+    ["..oooo..", ".owwowo.", "owo--owo", "ow-ww-oo", "oo-w-ow-", ".ow-owo-", "..oooow.", "........"];
 
 /// A drop's crown, falling back.
 const SPLASH: [[&str; 8]; 4] = [

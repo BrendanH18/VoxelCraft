@@ -21,8 +21,8 @@ pub mod sheet;
 #[path = "tests.rs"]
 mod track8_tests;
 mod types;
-pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sprint_dust};
-pub use events::{Event, side_data};
+pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sparkle, sprint_dust};
+pub use events::{Event, evaporation, side_data};
 pub use firework::Spark;
 pub use motions::{Facing, Own};
 pub use providers::{DUST_SCALE, Detail, REDSTONE, SCULK, wire_color};
@@ -61,7 +61,7 @@ impl Setting {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Texture {
     /// The renderer resolves the block's particle icon, independently of mesh packing.
     Block(Block),

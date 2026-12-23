@@ -2294,6 +2294,7 @@ impl Entities {
                 m.baby = m.age < 0;
                 consume = true;
             }
+            let grew = consume && growth > 0;
             let max = max_temper(kind);
             if m.health < max_health || !s.tame && s.temper < max {
                 m.health = (m.health + heal).min(max_health);
@@ -2310,6 +2311,10 @@ impl Entities {
             // food did something.
             let source = super::warden::mob_source(m);
             self.sculk.post(m.pos, crate::world::vibration::GameEvent::Eat, source, None);
+            // v1.14 Track 8: with a sparkle over a foal it makes older.
+            if grew {
+                self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
+            }
             // R16b: and plays `getEatingSound` (1, `1 ± 0.2`).
             let eat = match kind {
                 MobKind::Horse if m.baby => Some(crate::event_cues::Cue::BabyHorseEat),
@@ -2922,6 +2927,12 @@ mod tests {
         assert!(e.use_mount(DVec3::new(5., 140.5, 3.), DVec3::Z, 5., PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(e.mobs[0].health, 9.);
         assert_eq!(e.mobs[0].age, -22800);
+        // v1.14 Track 8: `AbstractHorse.handleEating`'s one sparkle.
+        let sparkle = |r: crate::particles::Request| {
+            matches!(r, crate::particles::Request::Burst(b)
+                if (b.kind, b.count) == (crate::particles::Kind::HappyVillager, 1))
+        };
+        assert_eq!(e.particles.drain().filter(|r| sparkle(*r)).count(), 1);
         assert_eq!(e.mobs[0].mount.as_ref().unwrap().temper, 5);
         assert_eq!(e.mount_for_player(PlayerId::HOST), None);
         assert_eq!(inv.get(0).unwrap().count, 1);

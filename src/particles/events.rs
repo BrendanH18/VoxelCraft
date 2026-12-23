@@ -8,13 +8,21 @@ use glam::{DVec3, IVec3};
 
 use super::blocks::{SIDES, full_block, vault_flame};
 use super::types::random_vec;
-use super::{BlockOption, Burst, Detail, Kind, Setting, System, Texture};
+use super::{BlockOption, Burst, Detail, Kind, Request, Setting, System, Texture};
 use crate::world::World;
 
 /// The most pieces a smash throws up (Java's level event says 750).
 const SMASH_LIMIT: u32 = 750;
 /// Across, not up.
 const FLAT: DVec3 = DVec3::new(1.0, 0.0, 1.0);
+
+/// `BucketItem.emptyContents` where water evaporates: eight puffs anywhere in
+/// `cell`, which don't move.
+pub fn evaporation(cell: IVec3) -> Request {
+    let mut b = Burst::new(Kind::LargeSmoke, cell.as_dvec3() + DVec3::splat(0.5), 8);
+    b.spread = DVec3::splat(0.5);
+    Request::Burst(b)
+}
 
 /// What happened at a block. The order is what LAN guests are sent, so
 /// append only.
@@ -48,7 +56,7 @@ pub enum Event {
     /// 3015 and 3016: `data` 1 when ominous.
     VaultActivate,
     VaultDeactivate,
-    /// 1501: lava turned to stone, or water poured into the Nether.
+    /// 1501: lava turned to stone by water, or burning what it flows into.
     Extinguish,
     /// 1502.
     TorchBurnout,
@@ -318,7 +326,7 @@ impl System {
                     match event {
                         Event::MagmaLand => self.add(Kind::Flame, at, still, setting),
                         _ if !self.accept(setting, false, false) => {}
-                        Event::SlimeLand => self.item_particle(at, still, crate::item::Item::SLIME_BALL),
+                        Event::SlimeLand => self.fling(at, crate::item::Item::SLIME_BALL),
                         _ => self.goo(at),
                     }
                 }
@@ -369,7 +377,7 @@ impl System {
     /// `SULFUR_CUBE_GOO`: a crumb as an item's, of the cube's yellow slime.
     fn goo(&mut self, pos: DVec3) {
         let texture = Texture::Cell(super::sheet::Set::Generic, 0);
-        self.crumb(pos, DVec3::ZERO, texture, [0.86, 0.78, 0.3, 1.0]);
+        self.crumb(pos, None, texture, [0.86, 0.78, 0.3, 1.0]);
     }
 
     /// Anywhere within `reach` of `centre` along each axis.

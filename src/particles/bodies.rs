@@ -22,6 +22,14 @@ pub fn about_body(kind: Kind, pos: DVec3, shape: Shape, count: u16, up: f64) -> 
     Request::Burst(b)
 }
 
+/// The still `HAPPY_VILLAGER` over a young animal that food makes older:
+/// `getRandomX(1)`, `getRandomY() + 0.5`, `getRandomZ(1)`.
+pub fn sparkle(pos: DVec3, shape: Shape) -> Request {
+    let Request::Burst(mut b) = about_body(Kind::HappyVillager, pos, shape, 1, 0.5) else { unreachable!() };
+    b.velocity_spread = DVec3::ZERO;
+    Request::Burst(b)
+}
+
 /// `Entity.spawnSprintParticle`: a crumb of the block under `pos` kicked
 /// up behind something `width` wide moving at `movement` a tick, `dice`
 /// its two draws.

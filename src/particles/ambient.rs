@@ -805,8 +805,6 @@ impl System {
 
     /// [`Self::effects`] for an entity `half_width` wide each way and
     /// `height` tall (`getRandomX(0.5)`, `getRandomY()`, `getRandomZ(0.5)`).
-    /// v1.9 Track 3: Freezing's particle is Java 26.4's `freezing`
-    /// (`FreezingParticle`), not the coloured swirl.
     pub fn effects_within(&mut self, pos: DVec3, half_width: f64, height: f64, effects: &Effects, setting: Setting) {
         let count = effects.with_particles().count() as u32;
         let bound = if effects.has(crate::simulation::effects::Effect::Invisibility) { 15 } else { 4 };
@@ -815,11 +813,31 @@ impl System {
             return;
         }
         let pick = effects.with_particles().nth(self.rng.next_int(count) as usize).expect("index below count");
-        let freezing = pick.effect == crate::simulation::effects::Effect::Freezing;
-        let mut b =
-            Burst::new(if freezing { Kind::Freezing } else { Kind::Effect }, pos + DVec3::Y * (height / 2.0), 1);
-        b.spread = DVec3::new(half_width, height / 2.0, half_width);
-        if !freezing {
+        let mut within = random_vec(&mut self.rng) * 2.0 - DVec3::ONE;
+        within *= DVec3::new(half_width, height / 2.0, half_width);
+        let at = pos + DVec3::Y * (height / 2.0) + within;
+        // v1.14 Track 8: the effects that name a particle of their own
+        // (`MobEffect`'s `ParticleOptions` constructor).
+        use crate::item::Item;
+        use crate::simulation::effects::Effect;
+        let kind = match pick.effect {
+            Effect::Freezing => Kind::Freezing,
+            Effect::Infested => Kind::Infested,
+            Effect::WindCharged => Kind::SmallGust,
+            Effect::RaidOmen => Kind::RaidOmen,
+            Effect::TrialOmen => Kind::TrialOmen,
+            Effect::Oozing | Effect::Weaving => {
+                let item =
+                    if pick.effect == Effect::Oozing { Item::SLIME_BALL } else { Item::from_block(Block::COBWEB) };
+                if self.accept(setting, false, false) {
+                    self.fling(at, item);
+                }
+                return;
+            }
+            _ => Kind::Effect,
+        };
+        let mut b = Burst::one(kind, at, DVec3::ONE);
+        if kind == Kind::Effect {
             b.color = Some(pick.particle_colour().map(|c| c as f32 / 255.0));
         }
         self.burst(b, setting);

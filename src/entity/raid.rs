@@ -2281,6 +2281,13 @@ impl Entities {
                 }
                 continue;
             };
+            // v1.14 Track 8: `Villager.customServerAiStep`: one tick in 100
+            // of an undecided raid it sweats (entity event 42).
+            if !raid.is_over() && self.rng.next_int(100) == 0 {
+                let m = &self.mobs[i];
+                let sweat = crate::particles::about_body(crate::particles::Kind::Splash, m.pos, m.shape(), 5, 1.0);
+                self.particles.push(sweat);
+            }
             let left = alive.iter().find(|a| a.0 == raid.id).map_or(0, |a| a.1);
             let pre_raid = !raid.first_wave_spawned() || raid.between_waves(left);
             let (victory, over, stopped) = (raid.is_victory(), raid.is_over(), raid.is_stopped());

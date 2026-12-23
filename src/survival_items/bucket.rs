@@ -292,6 +292,7 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
         };
     }
     if water && world.generator.dimension == Dimension::Nether {
+        world.particles.push(crate::particles::evaporation(at));
         return Some(Effect::Evaporated { at });
     }
     if water && waterlog::liquid_container(old) {

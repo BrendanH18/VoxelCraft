@@ -310,10 +310,10 @@ impl World {
                 // R16c: level event 1501 (`LiquidBlock.fizz`, `LavaFluid.fizz`):
                 // lava hardening by water, or water under lava turning to
                 // stone, `LAVA_EXTINGUISH` (0.5, `2.6 + (r - r) × 0.8`).
-                if matches!(b, Block::OBSIDIAN | Block::COBBLESTONE | Block::STONE)
+                if matches!(b, Block::OBSIDIAN | Block::COBBLESTONE | Block::STONE | Block::BASALT)
                     && (old.fluid() == Some(Fluid::Lava) || old.is_water())
                 {
-                    self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
+                    self.fizz(p);
                 }
                 self.update_sponges(p);
                 // `FlowingFluid.spreadTo` into a block: lava's
@@ -323,7 +323,7 @@ impl World {
                 // drops only) and `block_destroy`.
                 if b.is_fluid() && old != Block::AIR && !old.is_fluid() {
                     if b.fluid() == Some(Fluid::Lava) {
-                        self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
+                        self.fizz(p);
                     }
                     self.spill_block(p, old);
                     self.post_destroyed(p, old);
@@ -385,6 +385,12 @@ impl World {
         }
         let level = b.fluid_level()? + 1;
         (level <= fluid.max_level()).then_some(level)
+    }
+
+    /// v1.14 Track 8: level event 1501 at `p`, smoke and all.
+    fn fizz(&mut self, p: IVec3) {
+        self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
+        self.particles.push(crate::particles::Request::event(p, crate::particles::Event::Extinguish, 0));
     }
 
     fn fluid_step(&self, p: IVec3, fluid: Fluid, changes: &mut FxHashMap<IVec3, Block>) {

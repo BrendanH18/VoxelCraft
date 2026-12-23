@@ -50,12 +50,19 @@ pub enum Set {
     Vibration,
     /// `sonic_boom_0` to `_15`, in eight steps.
     SonicBoom,
+    /// `flash`: a rocket's glow as it bursts.
+    Flash,
+    /// `spark_7` to `spark_0` (a rocket's) and `glitter_7` to `glitter_0`
+    /// (an end rod's): a star going out.
+    Spark,
+    /// `nautilus`.
+    Nautilus,
 }
 
 /// Pixels across a layer of the sprite array.
 pub const LAYER_SIZE: usize = 32;
 /// The sheet's own layers, in the order the sets fill them.
-pub const LAYERS: usize = 20;
+pub const LAYERS: usize = 24;
 
 /// Which layer of the sprite array sheet layer `i` is: the eight after the
 /// last older sprite, then the ones the falling leaves leave free.
@@ -64,12 +71,13 @@ pub const fn array_layer(i: usize) -> usize {
         0..=7 => 248 + i,
         8..=11 => 172 + i - 8,
         12..=15 => 188 + i - 12,
-        _ => 204 + i - 16,
+        16..=19 => 204 + i - 16,
+        _ => 220 + i - 20,
     }
 }
 
 impl Set {
-    pub const ALL: [Set; 22] = [
+    pub const ALL: [Set; 25] = [
         Set::Generic,
         Set::Glow,
         Set::Firefly,
@@ -92,6 +100,9 @@ impl Set {
         Set::Shriek,
         Set::Vibration,
         Set::SonicBoom,
+        Set::Flash,
+        Set::Spark,
+        Set::Nautilus,
     ];
 
     /// The set's first sheet layer, its first cell there, its sprites and
@@ -110,6 +121,7 @@ impl Set {
             Set::Infested => (1, 10, 1, 8),
             Set::RaidOmen => (1, 11, 1, 8),
             Set::TrialOmen => (1, 12, 1, 8),
+            Set::Nautilus => (1, 13, 1, 8),
             Set::Spell => (2, 0, 8, 8),
             Set::Splash => (2, 8, 4, 8),
             Set::BigSmoke => (3, 0, 12, 16),
@@ -119,7 +131,9 @@ impl Set {
             Set::BubblePop => (9, 0, 5, 16),
             Set::Shriek => (10, 1, 1, 16),
             Set::Vibration => (10, 2, 1, 16),
+            Set::Flash => (11, 0, 1, 32),
             Set::SonicBoom => (12, 0, 8, 32),
+            Set::Spark => (20, 0, 8, 8),
         }
     }
 

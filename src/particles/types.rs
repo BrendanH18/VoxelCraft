@@ -1,5 +1,6 @@
 //! Java particle providers and bounded multi-tick emitters.
 
+use super::sheet::Set;
 use super::{Motion, Particle, Pool, Request, Setting, Texture};
 use crate::entity::Rng;
 use crate::world::{World, block::Block};
@@ -335,13 +336,6 @@ impl Kind {
             Self::CrimsonSpore | Self::WarpedSpore | Self::Ash | Self::WhiteAsh => 13,
             Self::SoulFlame => 14,
             Self::Note => 15,
-            // v0.16 Track B: sparks reuse the crit star, the flash the effect swirl.
-            Self::FireworkSpark => 2,
-            Self::FireworkFlash => 9,
-            // A white glint on the critical-hit sprite.
-            Self::EndRod => 2,
-            // The enchanting glyphs' flight, tinted sea-blue.
-            Self::Nautilus => 6,
             // R14: an original animated soul wisp.
             Self::Soul => 19,
             Self::HappyVillager => 16,
@@ -1102,6 +1096,7 @@ impl System {
             }
             Kind::Nautilus => {
                 // `FlyTowardsPositionParticle`, like the glyphs.
+                p.texture = Texture::Sheet(Set::Nautilus);
                 p.motion = Motion::Glyph;
                 p.physics = false;
                 p.velocity = velocity;
@@ -1109,7 +1104,7 @@ impl System {
                 p.previous = p.pos;
                 p.size = 0.1 * rng.range(0.2, 0.7);
                 let c = rng.range(0.4, 1.0);
-                p.color = [c * 0.35, c * 0.85, c * 0.9, 1.0];
+                p.color = [c * 0.9, c * 0.9, c, 1.0];
                 p.lifetime = 30 + (rng.next_f32() * 10.0) as u16;
             }
             Kind::Glyph => {
@@ -1137,6 +1132,7 @@ impl System {
             // keeps the velocity it is given).
             Kind::FireworkSpark => return super::firework::trail_spark(rng, pos, velocity),
             Kind::FireworkFlash => {
+                p.texture = Texture::Sheet(Set::Flash);
                 p.motion = Motion::Stationary;
                 p.physics = false;
                 p.emissive = true;
@@ -1155,6 +1151,7 @@ impl System {
             Kind::EndRod => {
                 // `EndRodParticle`: the given velocity, gravity 0.0125,
                 // friction 0.91, 60–71 ticks, three-quarter size, white.
+                p.texture = Texture::Sheet(Set::Spark);
                 p.physics = false;
                 p.friction = 0.91;
                 p.gravity = 0.0125;
@@ -1391,23 +1388,28 @@ impl System {
     /// item's sprite (`uo`, `vo` up to 3 of 4); block items show their
     /// block's particle texture.
     pub(super) fn item_particle(&mut self, pos: DVec3, vel: DVec3, item: crate::item::Item) {
-        let texture = match item.icon_layer() {
-            Some(layer) => Texture::Item(layer),
-            None => match item.block() {
-                Some(b) if b != Block::AIR => Texture::Block(b),
-                _ => return,
-            },
-        };
-        self.crumb(pos, vel, texture, [1.0; 4]);
+        if let Some(texture) = picture(item) {
+            self.crumb(pos, Some(vel), texture, [1.0; 4]);
+        }
     }
 
-    /// `BreakingItemParticle` of `texture`, in `color`.
-    pub(super) fn crumb(&mut self, pos: DVec3, vel: DVec3, texture: Texture, color: [f32; 4]) {
+    /// `BreakingItemParticle.SlimeProvider` and `CobwebProvider`: a crumb of
+    /// `item` that flies off its own way.
+    pub(super) fn fling(&mut self, pos: DVec3, item: crate::item::Item) {
+        if let Some(texture) = picture(item) {
+            self.crumb(pos, None, texture, [1.0; 4]);
+        }
+    }
+
+    /// `BreakingItemParticle` of `texture`, in `color`: a tenth of a
+    /// particle's own motion and `vel`, or all of its own.
+    pub(super) fn crumb(&mut self, pos: DVec3, vel: Option<DVec3>, texture: Texture, color: [f32; 4]) {
         let mut p = Particle::new(pos, texture);
         p.color = color;
         p.gravity = 1.0;
         p.size = 0.05 * self.rng.range(1.0, 2.0);
-        p.velocity = java_velocity(&mut self.rng, DVec3::ZERO) * 0.1 + vel;
+        let own = java_velocity(&mut self.rng, DVec3::ZERO);
+        p.velocity = vel.map_or(own, |vel| own * 0.1 + vel);
         p.lifetime = (4.0 / self.rng.range(0.1, 1.0)) as u16;
         let u = self.rng.next_f32() * 3.0 / 4.0;
         let v = self.rng.next_f32() * 3.0 / 4.0;
@@ -1500,6 +1502,15 @@ pub(super) fn java_velocity(rng: &mut Rng, supplied: DVec3) -> DVec3 {
 pub(super) fn gaussian(rng: &mut Rng) -> f64 {
     let radius = (-2.0 * (1.0 - rng.next_f32() as f64).ln()).sqrt();
     radius * (std::f64::consts::TAU * rng.next_f32() as f64).cos()
+}
+
+/// The picture crumbs of `item` are cut from: its icon, or the block it is
+/// drawn from.
+fn picture(item: crate::item::Item) -> Option<Texture> {
+    match item.icon_layer() {
+        Some(layer) => Some(Texture::Item(layer)),
+        None => item.block().filter(|&b| b != Block::AIR).map(Texture::Block),
+    }
 }
 
 #[cfg(test)]

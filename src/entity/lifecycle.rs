@@ -632,6 +632,11 @@ impl Entities {
         } else {
             self.crystal_time = 0.0;
         }
+        // v1.14 Track 8: level event 2006 where a dragon's fireball burst.
+        let fight = self.fight.iter_mut().flat_map(|f| &mut f.clouds);
+        for cell in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
+            self.particles.push(Request::event(cell, Event::DragonBreath, 0));
+        }
         self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
         self.dragon_strikes(&mut events);

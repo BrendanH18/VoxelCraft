@@ -2,10 +2,11 @@
 //! that bursts a rocket's stars over two ticks each in their shapes
 //! (small and large balls, star, creeper face, burst), the `SparkParticle`s
 //! with their fade colour, trail and twinkle, and the `OverlayParticle`
-//! flash. Sparks are drawn with an existing sprite in their colours.
+//! flash.
 
 use glam::DVec3;
 
+use super::sheet::Set;
 use super::{Kind, Particle, System, Texture};
 use crate::content::fireworks::{Explosion, Shape};
 use crate::entity::Rng;
@@ -83,7 +84,7 @@ fn spark(
     trail: bool,
     twinkle: bool,
 ) -> Particle {
-    let mut p = Particle::new(pos, Texture::Sprite(Kind::FireworkSpark.sprite()));
+    let mut p = Particle::new(pos, Texture::Sheet(Set::Spark));
     p.style = Kind::FireworkSpark;
     p.velocity = vel;
     p.friction = 0.91;
@@ -196,7 +197,7 @@ impl System {
             }
         }
         // The `FLASH` overlay in the first colour.
-        let mut flash = Particle::new(s.pos, Texture::Sprite(Kind::FireworkFlash.sprite()));
+        let mut flash = Particle::new(s.pos, Texture::Sheet(Set::Flash));
         flash.style = Kind::FireworkFlash;
         flash.physics = false;
         flash.emissive = true;

@@ -535,6 +535,7 @@ impl PlayerSession {
                         return Err("placement intersects a player or occupied partner cell");
                     }
                     if block.is_water() && world.generator.dimension == Dimension::Nether {
+                        world.particles.push(crate::particles::evaporation(at));
                         return Ok(Outcome::WaterEvaporated { player: self.id, cell: at });
                     }
                     (at, block, partner, Kind::Block)

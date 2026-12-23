@@ -263,3 +263,24 @@ fn a_dragon_fireball_over_the_top_plus_thirty_is_gone() {
         assert_eq!(fight.fireballs.len(), usize::from(kept), "at y {y}");
     }
 }
+
+/// v1.14 Track 8: `DragonFireball.onHit`'s level event 2006 in the block it
+/// burst in, once, the cloud it leaves staying where that is.
+#[test]
+fn a_bursting_fireball_throws_breath_about() {
+    use crate::particles::{Event, Request};
+    let mut e = Entities::new(1);
+    let from = DVec3::new(0.5, 12.0, 0.5);
+    e.wild_dragons.fireballs.push(DragonFireball::new(from, DVec3::NEG_Y));
+    let world = Grid::flat(10);
+    let mut bursts = Vec::new();
+    for _ in 0..40 {
+        e.update(0.05, &world, &ctx());
+        bursts.extend(e.particles.drain().filter_map(|r| match r {
+            Request::Event { pos, event: Event::DragonBreath, .. } => Some(pos.floor()),
+            _ => None,
+        }));
+    }
+    assert!(e.wild_dragons.fireballs.is_empty() && e.wild_dragons.clouds.len() == 1);
+    assert_eq!(bursts, [DVec3::new(0.0, 10.0, 0.0)]);
+}

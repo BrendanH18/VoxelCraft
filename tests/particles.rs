@@ -39,9 +39,17 @@ impl Game {
 
     /// A world whose sky chunk was saved as `chunk`.
     fn with(chunk: ChunkData) -> Self {
+        Self::generated(Generator::new(1), chunk)
+    }
+
+    fn nether() -> Self {
+        Self::generated(Generator::for_dimension(1, Dimension::Nether), ChunkData::Uniform(Block::AIR))
+    }
+
+    fn generated(generator: Generator, chunk: ChunkData) -> Self {
         let mut saved = rustc_hash::FxHashMap::default();
         saved.insert(IVec3::new(0, 4, 0), Arc::new(chunk));
-        let mut world = World::new_headless(Arc::new(Generator::new(1)), saved, 2);
+        let mut world = World::new_headless(Arc::new(generator), saved, 2);
         let loaded = |world: &World| {
             [-1, 0, 1].iter().all(|x| [-1, 0, 1].iter().all(|z| world.is_loaded(IVec3::new(x * 16, 150, z * 16))))
         };
@@ -60,8 +68,9 @@ impl Game {
     fn run(&mut self, line: &str) -> Vec<String> {
         let players = vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut self.player }];
         let (world, entities) = (&mut self.world, &mut self.entities);
-        let levels = vec![LevelRef { dimension: Dimension::Overworld, world, entities }];
-        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let dimension = world.generator.dimension;
+        let levels = vec![LevelRef { dimension, world, entities }];
+        let mut server = Server::new(players, dimension, levels, &self.rules, 7);
         server.run(0, PermissionLevel::Owners, line).errors
     }
 
@@ -705,6 +714,9 @@ fn the_particle_command_takes_dusts_options() {
     );
     assert_eq!(turning[0].style, Kind::DustTransition);
     assert!(turning[0].fade_to.is_some_and(|to| to[1] > 0.4 && to[0] < 0.01));
+    // `ColorParticleOption`: 0xAARRGGBB.
+    let motes = sent(&mut g, "particle entity_effect{color:-16711936} 8.5 151 8.5 0 0 0 0 1");
+    assert_eq!((motes[0].style, motes[0].color), (Kind::Effect, [0.0, 1.0, 0.0, 1.0]));
     for (name, kind) in [
         ("electric_spark", Kind::ElectricSpark),
         ("wax_on", Kind::WaxOn),
@@ -721,6 +733,90 @@ fn the_particle_command_takes_dusts_options() {
         let seen = sent(&mut g, &format!("particle {name} 8.5 151 8.5 0 0 0 0 2"));
         assert_eq!(seen.iter().map(|p| p.style).collect::<Vec<_>>(), [kind; 2], "{name}");
     }
+}
+
+/// `LiquidBlock.shouldSpreadLiquid`: lava that water reaches turns to stone
+/// with level event 1501, eight large puffs over it; and so it does to what
+/// it burns away.
+#[test]
+fn lava_and_water_hiss_as_they_meet() {
+    let mut g = Game::new();
+    for x in -1..=2 {
+        for (y, z) in [(-1, 0), (0, -1), (0, 1)] {
+            g.put(IVec3::new(x, y, z), "stone");
+        }
+    }
+    g.put(IVec3::NEG_X, "stone");
+    g.put(IVec3::X * 2, "stone");
+    g.put(IVec3::ZERO, "lava");
+    g.asked();
+    g.put(IVec3::X, "water");
+    for _ in 0..40 {
+        g.world.tick_fluids(0.05);
+    }
+    assert_eq!(g.world.get_block(P), Some(Block::OBSIDIAN));
+    let asked = g.asked();
+    let hiss: Vec<Request> =
+        asked.into_iter().filter(|r| matches!(r, Request::Event { event: Event::Extinguish, .. })).collect();
+    assert_eq!(hiss.len(), 1);
+    let smoke = made(&g, &hiss, Setting::All);
+    assert_eq!(smoke.len(), 8);
+    assert!(smoke.iter().all(|p| p.style == Kind::LargeSmoke && (p.pos.y - 151.2).abs() < 1e-6));
+}
+
+/// Where water evaporates: a bucket of it goes up in eight puffs in the
+/// cell it was poured at (`BucketItem.emptyContents`), and a wet sponge
+/// dries with eight clouds over it (level event 2009).
+#[test]
+fn water_steams_away_in_the_nether() {
+    let mut g = Game::nether();
+    g.put(IVec3::ZERO, "stone");
+    g.use_on(P.as_dvec3() + DVec3::new(0.5, 0.5, 0.0), Some(Stack::new(Item::WATER_BUCKET, 1)));
+    assert_eq!(g.player.inventory.slots[0].map(|s| s.item), Some(Item::BUCKET), "poured");
+    let asked = g.asked();
+    let puffs = of(&made(&g, &asked, Setting::All), Kind::LargeSmoke);
+    assert_eq!(puffs.len(), 8);
+    let cell = (P - IVec3::Z).as_dvec3();
+    assert!(puffs.iter().all(|p| (p.pos - cell).min_element() >= 0.0 && (p.pos - cell).max_element() <= 1.0));
+    g.put(IVec3::Y, "wet_sponge");
+    assert_eq!(g.world.get_block(P + IVec3::Y).map(|b| b == voxelcraft::world::overworld_blocks::SPONGE), Some(true));
+    assert_eq!(g.events(), [(Event::SpongeDries, 0)]);
+    let clouds = made(&g, &[Request::event(P + IVec3::Y, Event::SpongeDries, 0)], Setting::All);
+    assert_eq!(of(&clouds, Kind::Cloud).len(), 8);
+}
+
+/// `EnderEyeItem.useOn` of a frame: level event 1503, sixteen wisps out of
+/// the socket.
+#[test]
+fn an_eye_smokes_as_it_fills_its_frame() {
+    let mut g = Game::new();
+    g.put(IVec3::ZERO, "end_portal_frame");
+    g.use_on(P.as_dvec3() + DVec3::new(0.5, 0.5, 0.0), Some(Stack::new(Item::EYE_OF_ENDER, 1)));
+    assert_eq!(g.events(), [(Event::FrameFill, 0)]);
+    let smoke = made(&g, &[Request::event(P, Event::FrameFill, 0)], Setting::All);
+    assert_eq!(smoke.len(), 16);
+    let within = |v: f64| (5.0 / 16.0..=11.0 / 16.0).contains(&v);
+    let corner = P.as_dvec3();
+    assert!(smoke.iter().all(|p| p.style == Kind::Smoke
+        && within(p.origin.x - corner.x)
+        && within(p.origin.z - corner.z)
+        && (p.origin.y - corner.y - 0.8125).abs() < 1e-6));
+}
+
+/// `ArmorStand.showBreakingParticles`: ten crumbs of oak planks from two
+/// thirds up it, at the second blow and not the first.
+#[test]
+fn a_broken_armor_stand_crumbles_to_oak() {
+    let mut g = Game::new();
+    g.put(IVec3::NEG_Y, "stone");
+    g.ok("summon armor_stand 8.5 150 8.5");
+    let eye = FEET + DVec3::Y;
+    assert!(g.entities.hurt_decor(eye, DVec3::Z, 5.0, false).is_some(), "it wobbles");
+    assert!(g.asked().is_empty());
+    assert!(g.entities.hurt_decor(eye, DVec3::Z, 5.0, false).is_some(), "it breaks");
+    let asked = g.asked();
+    let [Request::Blocks { pos, block: Block::PLANKS, count: 10, .. }] = asked[..] else { panic!("{asked:?}") };
+    assert!((pos - DVec3::new(8.5, 150.0 + 1.975 * 2.0 / 3.0, 8.5)).length() < 1e-6);
 }
 
 /// The pool stays at its size whatever is asked of it, and the same request

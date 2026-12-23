@@ -104,8 +104,15 @@ fn feeding_bucket_payload_and_species_state_survive_restart() {
     let mut e = Entities::new(4);
     e.spawn(MobKind::Tadpole, DVec3::new(3.5, 65.0, 3.5));
     assert!(!e.feed_tadpole(0, Item::WHEAT, &w));
+    assert!(e.particles.is_empty());
     assert!(e.feed_tadpole(0, Item::SLIME_BALL, &w));
     assert_eq!(e.mobs[0].frog.as_ref().unwrap().age, 2400);
+    // v1.14 Track 8: `Tadpole.feed`'s one `HAPPY_VILLAGER`.
+    let sparkle = e.particles.drain().map(|r| match r {
+        crate::particles::Request::Burst(b) => (b.kind, b.count),
+        r => panic!("{r:?}"),
+    });
+    assert_eq!(sparkle.collect::<Vec<_>>(), [(crate::particles::Kind::HappyVillager, 1)]);
     e.mobs[0].frog.as_mut().unwrap().age = 12345;
     e.mobs[0].frog.as_mut().unwrap().age_locked = true;
     assert!(!e.feed_tadpole(0, Item::SLIME_BALL, &w));

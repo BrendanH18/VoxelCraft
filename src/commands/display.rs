@@ -240,9 +240,17 @@ pub const PARTICLES: [&str; 118] = [
     "block_crumble",
 ];
 
-/// Particle types that need options ([`detailed`]).
-const OPTIONS: [&str; 7] =
-    ["dust", "dust_color_transition", "sculk_charge", "shriek", "tinted_leaves", "trail", "vibration"];
+/// The other particle types, most of which need options ([`detailed`]).
+pub const OPTIONS: [&str; 8] = [
+    "dust_color_transition",
+    "entity_effect",
+    "instant_effect",
+    "sculk_charge",
+    "shriek",
+    "tinted_leaves",
+    "trail",
+    "vibration",
+];
 
 fn kind(id: &str) -> Option<Kind> {
     Some(match id {
@@ -414,6 +422,19 @@ fn detailed(id: &str, options: Option<&Value>) -> Option<Result<Particle, String
                 let kind = if id == "effect" { Kind::Effect } else { Kind::InstantEffect };
                 let [r, g, b] = get("color").map(colour).transpose()?.unwrap_or([1.0; 3]);
                 Particle::Detailed(kind, Detail::Power(power()), Some([r, g, b, 1.0]))
+            }
+            // `ColorParticleOption`: 0xAARRGGBB, or four shares of 1.
+            "entity_effect" => {
+                let color = need("color")?;
+                let color = match (color.as_i64(), color.as_array().map(Vec::as_slice)) {
+                    (Some(argb), _) => [16, 8, 0, 24].map(|shift| (argb >> shift & 0xff) as f32 / 255.0),
+                    (None, Some([r, g, b, a])) => match [r, g, b, a].map(Value::as_f64) {
+                        [Some(r), Some(g), Some(b), Some(a)] => [r, g, b, a].map(|c| c.clamp(0.0, 1.0) as f32),
+                        _ => return Err("Not a number".into()),
+                    },
+                    _ => return Err(format!("Not a color: {color}")),
+                };
+                Particle::Detailed(Kind::Effect, Detail::Power(1.0), Some(color))
             }
             "dragon_breath" if options.is_some() => {
                 Particle::Detailed(Kind::DragonBreath, Detail::Power(power()), None)

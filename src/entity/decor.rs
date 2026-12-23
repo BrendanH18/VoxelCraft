@@ -663,6 +663,18 @@ impl Entities {
                 (at, Effect::Wobbled)
             }
             kind => {
+                // v1.14 Track 8: `ArmorStand.showBreakingParticles`: crumbs of
+                // oak from two thirds up it, a small one's and all.
+                if kind == Kind::Stand {
+                    let (width, height) = (0.5, 1.975);
+                    self.particles.push(crate::particles::Request::Blocks {
+                        pos: self.decor[i].pos + DVec3::Y * height * 2.0 / 3.0,
+                        block: crate::world::block::Block::PLANKS,
+                        count: 10,
+                        spread: DVec3::new(width, height, width) / 4.0,
+                        speed: 0.05,
+                    });
+                }
                 self.break_decor(i, drops, drops);
                 (at, Effect::Broken(kind))
             }

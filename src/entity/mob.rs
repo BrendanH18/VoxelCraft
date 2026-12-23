@@ -1433,6 +1433,10 @@ pub struct Mob {
     pub(crate) forced_age_timer: u8,
     /// Forced-growth particles due since the last particle pass.
     pub(crate) forced_sparkles: u8,
+    /// v1.14 Track 8: `AgeableMob.ageLockParticleTimer`: ticks left of the
+    /// particles a golden dandelion starts, in which it takes no other. Not
+    /// saved, as in Java.
+    pub(crate) age_lock_ticks: u8,
     /// v1.14 Track 8: whole blocks past its safe fall of a landing whose
     /// dust hasn't been thrown up yet. Not saved.
     pub(crate) landing_power: u16,
@@ -1916,6 +1920,7 @@ impl Mob {
             forced_age: 0,
             forced_age_timer: 0,
             forced_sparkles: 0,
+            age_lock_ticks: 0,
             landing_power: 0,
             size: 1,
             baby: false,

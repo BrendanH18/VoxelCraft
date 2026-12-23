@@ -302,6 +302,9 @@ pub struct BreathCloud {
     /// `victims`: each player (by id) and mob (`1 << 32 | uid`) dosed, and
     /// the tick it may be dosed again (v1.0 second gap round R12b).
     victims: Vec<(u64, u32)>,
+    /// v1.14 Track 8: the block the fireball that left it burst in, until
+    /// that is shown.
+    pub(super) burst: Option<IVec3>,
 }
 
 /// `AreaEffectCloud.waitTime`'s default, which neither of the dragon's
@@ -3054,7 +3057,8 @@ impl DragonFireball {
                     .filter(|p| p.distance_squared(self.pos) < 16.0)
                     .min_by(|a, b| a.distance_squared(self.pos).total_cmp(&b.distance_squared(self.pos)));
                 let at = near.unwrap_or(self.pos);
-                clouds.push(BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0));
+                let burst = Some(self.pos.floor().as_ivec3());
+                clouds.push(BreathCloud { burst, ..BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0) });
                 return false;
             }
             self.pos = next;
@@ -3070,7 +3074,7 @@ impl DragonFireball {
 
 impl BreathCloud {
     pub(super) fn new(pos: DVec3, radius: f32, grow: f32, duration: u32, damage: f32) -> Self {
-        Self { pos, radius, grow, age: 0, duration, damage, victims: Vec::new() }
+        Self { pos, radius, grow, age: 0, duration, damage, victims: Vec::new(), burst: None }
     }
 
     /// Whether this tick doses what stands in it (`tickCount % 5 == 0`
