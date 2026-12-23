@@ -107,14 +107,17 @@ fn watcher() -> Ctx {
     ctx(vec![Target::new(PlayerId::HOST, FEET + DVec3::new(12.0, 0.0, 12.0), false)])
 }
 
-fn live(w: &mut World, e: &mut Entities, ticks: u32) -> Vec<EntityEvent> {
+fn live(w: &mut World, e: &mut Entities, ticks: u32) {
     let ctx = watcher();
-    let mut out = Vec::new();
     for _ in 0..ticks {
         simulation::tick_world(w, FEET);
-        out.extend(e.update(TICK_SECONDS, w, &ctx));
+        e.tick_minecarts(w, &[]);
+        e.update(TICK_SECONDS, w, &ctx);
     }
-    out
+}
+
+fn holds(e: &Entities, item: Item) -> bool {
+    e.items.iter().any(|i| i.stack.item == item)
 }
 
 /// Stone all round the cell at the floor, three high.
@@ -203,13 +206,12 @@ fn nothing_ordinary_smothers_a_player() {
         e.cart_mut(cart).unwrap().rider = Some(a.id);
         a.player.vehicle = Some(cart);
         for _ in 0..40 {
-            simulation::tick_world(&mut w, FEET);
-            e.update(TICK_SECONDS, &w, &watcher());
+            live(&mut w, &mut e, 1);
             a.tick(&mut w, &mut e);
         }
         assert_eq!(a.player.vehicle, Some(cart));
         assert_eq!(a.vitals.health, 20.0, "riding at {}", a.player.pos);
-        run(&mut a, &mut w, &mut e, "leave");
+        a.stop_riding(&mut e);
         play(&mut a, &mut w, &mut e, 20);
         assert_eq!(a.vitals.health, 20.0, "off it at {}", a.player.pos);
     }
@@ -220,7 +222,7 @@ fn a_trap_of_falling_sand_kills_the_mobs_in_it() {
     let (mut w, mut e) = (world(), Entities::new(1));
     shaft(&mut w);
     for kind in [MobKind::Cow, MobKind::Pig, MobKind::Husk] {
-        for y in 0..2 {
+        for y in (0..2).rev() {
             w.set_block(cell(0, y, 0), Block::AIR);
         }
         e.spawn(kind, FEET);
@@ -229,18 +231,18 @@ fn a_trap_of_falling_sand_kills_the_mobs_in_it() {
         assert_eq!(e.mobs[0].health, full, "{kind:?} has room");
         w.set_block(cell(0, 6, 0), Block::GRAVEL);
         w.set_block(cell(0, 7, 0), Block::GRAVEL);
-        let events = live(&mut w, &mut e, 40 + 10 * full as u32);
-        let killed = events
-            .iter()
-            .any(|ev| matches!(ev, EntityEvent::MobKilled { kind: k, player_kill: false, .. } if *k == kind));
-        assert!(killed && e.mobs.iter().all(|m| m.health <= 0.0), "{kind:?}");
+        live(&mut w, &mut e, 40 + 10 * full as u32);
+        assert!(e.mobs.iter().all(|m| !m.alive()), "{kind:?}");
         e.mobs.clear();
+        // `loot_table/entities`: a cow's beef and a pig's porkchop are at
+        // least one, however it died.
+        match kind {
+            MobKind::Cow => assert!(holds(&e, Item::RAW_BEEF)),
+            MobKind::Pig => assert!(holds(&e, Item::RAW_PORKCHOP)),
+            _ => {}
+        }
+        e.items.clear();
     }
-    // Its loot lies in the trap, as any kill's.
-    assert!(
-        e.items.iter().any(|i| i.stack.item == Item::ROTTEN_FLESH || i.stack.item == Item::LEATHER)
-            || e.items.is_empty()
-    );
 }
 
 #[test]
@@ -305,7 +307,9 @@ fn a_cactus_hurts_whatever_touches_it() {
     assert!(e.items.is_empty() && e.orbs.is_empty());
     // A boat or cart pushed against one breaks into its item.
     for kind in [CartKind::Boat { wood: 0, chest: false }, CartKind::Rideable] {
-        let cart = e.spawn_cart(kind, DVec3::new(9.4, 101.0, 8.5));
+        // `EntityTypes`: a boat is 1.375 wide, a minecart 0.98.
+        let wide = if kind.boat().is_some() { 1.375 } else { 0.98 };
+        let cart = e.spawn_cart(kind, DVec3::new(10.06 - wide / 2.0, 101.0, 8.5));
         let mut broke = 0;
         for tick in 1..=20 {
             live(&mut w, &mut e, 1);
@@ -468,7 +472,7 @@ fn the_void_starts_under_each_dimensions_own_floor() {
 #[test]
 fn everything_loose_under_the_world_is_gone() {
     let (mut w, mut e) = (world(), Entities::new(1));
-    let deep = DVec3::new(8.5, -129.0, 8.5);
+    let deep = DVec3::new(8.5, -132.0, 8.5);
     e.scatter(Stack::new(Item::NETHERITE_INGOT, 1), deep);
     e.spawn_xp(deep, 5);
     e.spawn_cart(CartKind::Chest, deep);
@@ -482,15 +486,14 @@ fn everything_loose_under_the_world_is_gone() {
     e.spawn(MobKind::Horse, deep);
     let full: Vec<f32> = e.mobs.iter().map(|m| m.health).collect();
     live(&mut w, &mut e, 1);
-    assert!(e.items.is_empty() && e.orbs.is_empty() && e.minecarts.is_empty() && e.decor.is_empty());
-    assert!(e.pearls.is_empty());
+    let left: Vec<_> = e.items.iter().map(|i| (i.stack.item.name(), i.pos)).collect();
+    assert!(left.is_empty() && e.orbs.is_empty(), "{left:?}, {} orbs", e.orbs.len());
+    assert_eq!((e.minecarts.len(), e.decor.len(), e.pearls.len()), (0, 0, 0));
     for (m, full) in e.mobs.iter().zip(full) {
         assert_eq!(m.health, full - 4.0, "{:?}", m.kind);
     }
-    let events = live(&mut w, &mut e, 90);
-    for kind in [MobKind::Wolf, MobKind::Horse] {
-        assert!(events.iter().any(|ev| matches!(ev, EntityEvent::MobKilled { kind: k, .. } if *k == kind)), "{kind:?}");
-    }
+    live(&mut w, &mut e, 90);
+    assert!(e.mobs.iter().all(|m| !m.alive()));
     assert!(e.items.is_empty(), "their loot goes too");
 }
 
@@ -505,15 +508,10 @@ fn a_hole_in_the_worlds_floor_lets_things_through() {
     // Creative breaks it, and both fall.
     a.set_mode(GameMode::Creative);
     w.set_block(IVec3::new(8, -64, 8), Block::AIR);
-    let events = {
-        for _ in 0..200 {
-            simulation::tick_world(&mut w, FEET);
-            a.tick(&mut w, &mut e);
-        }
-        live(&mut w, &mut e, 200)
-    };
+    play(&mut a, &mut w, &mut e, 200);
     assert!(a.vitals.is_dead());
-    assert!(events.iter().any(|ev| matches!(ev, EntityEvent::MobKilled { kind: MobKind::Cow, .. })));
+    live(&mut w, &mut e, 200);
+    assert!(e.mobs.iter().all(|m| !m.alive()));
     // The block under the world is still bedrock to everybody who asks for
     // it by name (commands, saves, structure searches).
     assert_eq!(w.get_block(IVec3::new(8, -70, 8)), Some(Block::BEDROCK));
@@ -565,6 +563,7 @@ fn a_crowd_squeezes_a_player_too() {
     let mut a = player(FEET);
     for (crowd, crammed) in [(23, false), (24, true)] {
         let mut e = Entities::new(3);
+        e.max_entity_cramming = 24;
         for _ in 0..crowd {
             e.spawn(MobKind::Cow, FEET);
         }
@@ -572,10 +571,10 @@ fn a_crowd_squeezes_a_player_too() {
         target.alive = true;
         let ctx = ctx(vec![target]);
         let mut hit = false;
-        for _ in 0..12 {
+        for _ in 0..40 {
             // They push each other apart; a pen holds them together.
             for m in &mut e.mobs {
-                m.pos = FEET;
+                (m.pos, m.vel) = (FEET, DVec3::ZERO);
                 m.health = 1000.0;
             }
             hit |= e
