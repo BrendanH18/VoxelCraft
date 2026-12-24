@@ -906,6 +906,35 @@ fn end_room(f: &Folder, fight: bool) {
 }
 
 #[test]
+fn losing_the_departure_region_store_keeps_another_players_running_view() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use crate::particles::{Particle, Texture};
+    let f = Folder::new("legacy-portal-view");
+    let mut game = open(&f, &["--dimension", "nether"], false, Arc::new(Installed::none()));
+    game.virtual_pad("play");
+    game.place_capture_pad(Dimension::End);
+    let end = game.level_index(Dimension::End).unwrap();
+    game.stream_viewed_levels();
+    game.with_level(end, |g| {
+        assert!(!g.world.is_background());
+        g.world.take_mesh_reset();
+        g.particles.pool.spawn(Particle::new(AT, Texture::Sprite(3)));
+    });
+    game.world = game.world.level_source().open(Dimension::Nether, Default::default(), 2);
+    let dir = storage_for(&game.storage, Dimension::Nether).dir().join(crate::world::region::REGION_DIR);
+    if dir.is_dir() {
+        fs::remove_dir_all(dir).unwrap();
+    }
+    assert!(!game.keeps_levels());
+    assert!(game.switch_dimension(Dimension::End, Arrival::Command { pos: AT }));
+    assert!(game.level_index(Dimension::Nether).is_none());
+    assert!(!game.world.take_mesh_reset());
+    assert!(game.particles.pool.iter().any(|p| p.texture == Texture::Sprite(3)));
+}
+
+#[test]
 fn a_legacy_departure_keeps_the_new_border_for_the_return_portal() {
     if !crate::app::isolated_pack_test() {
         return;

@@ -777,7 +777,8 @@ impl Game {
         // world, or one whose region files couldn't open) the level left
         // goes, as before.
         let from = self.dimension;
-        if let Some(i) = self.level_index(to) {
+        let promoted = self.level_index(to);
+        if let Some(i) = promoted {
             log::info!("travelling to the {}, which runs in the background", to.name());
             let mut level = self.levels.remove(i);
             self.swap_level(&mut level);
@@ -835,15 +836,19 @@ impl Game {
             }
         }
         self.sync_listeners();
-        if keep {
-            // Other eyes can still be using both levels' resident terrain.
-            if let Some(renderer) = self.renderer.get_mut() {
+        if let Some(renderer) = self.renderer.get_mut() {
+            // A controller may already be looking at the destination or
+            // a third level even if the level we left lacks region storage.
+            // sync_viewed_meshes retires just the stores no longer in use.
+            if keep || promoted.is_some() || self.levels.iter().any(|l| !l.world.is_background()) {
                 renderer.leave_dimension();
-            }
-        } else {
-            if let Some(renderer) = self.renderer.get_mut() {
+            } else {
                 renderer.clear_world();
             }
+        }
+        // Both swap_level and swap_presentation already put the right
+        // effects in place. Only a fresh load can still have the old ones.
+        if !keep && promoted.is_none() {
             self.particles.clear();
             self.mobs.sign_text = Default::default();
             self.mobs.table_books = Default::default();

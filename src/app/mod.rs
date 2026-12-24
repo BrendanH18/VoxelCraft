@@ -3683,7 +3683,7 @@ impl Game {
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
-                let mut models = self.block_models(frozen, camera, &draw, through);
+                let mut models = self.block_models(frozen, camera, dial, &draw, through);
                 crate::render::signs::shelf_items(&self.world, camera, &mut models);
                 crate::render::campfires::cooking_items(&self.world, camera, &mut models);
                 crate::render::brushable::emerging_items(&self.world, camera, crate::render::signs::RANGE, &mut models);
@@ -3886,6 +3886,7 @@ impl Game {
         &self,
         alpha: f64,
         camera: glam::DVec3,
+        dial: crate::item::Dial,
         view: &voxelcraft::entity::draw_distance::DrawDistance,
         through: Option<Key>,
     ) -> Vec<crate::render::BlockModel> {
@@ -3977,7 +3978,7 @@ impl Game {
                 mesh: None,
                 transform: None,
             }))
-            .chain(self.item_models(alpha, camera, through))
+            .chain(self.item_models(alpha, camera, dial, through))
             .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))

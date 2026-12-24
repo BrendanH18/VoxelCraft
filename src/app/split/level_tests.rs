@@ -166,6 +166,43 @@ fn rain_wets_the_overworld_when_only_the_controller_can_see_it() {
 }
 
 #[test]
+fn a_dropped_compass_uses_the_viewers_distance_and_last_death_in_each_level() {
+    use crate::inventory::Stack;
+    use crate::item::Item;
+
+    desktop("split-level-items", |g, seat| {
+        let pos = DVec3::new(108.5, 65., 8.5);
+        let stack = Stack::new(Item::RECOVERY_COMPASS, 1);
+        let check = |g: &mut Game| {
+            let host = g.session.player.pos;
+            g.session.player.yaw = 0.;
+            g.session.last_death = Some((glam::IVec3::new(8, 65, 32), g.dimension));
+            let player = &mut g.agents.players.get_mut(seat).unwrap().agent.session;
+            player.player.pos = pos;
+            player.player.yaw = 0.;
+            player.last_death = Some((glam::IVec3::new(128, 65, 8), g.dimension));
+            g.mobs.entities.pop_item_at(stack, pos);
+            g.mobs.entities.pop_item_at(Stack::new(Item::BREAD, 1), host);
+            let first = g.dial_of(&g.session.player);
+            let second = g.dial_of(&g.agents.players[seat].agent.player);
+            let expected = stack.item.dial_layer(second);
+            assert_ne!(expected, stack.item.dial_layer(first));
+            let visible = g.item_models(1., pos, second, None);
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].icon, expected);
+            assert!(g.item_models(1., pos, second, Some(crate::entity::targets::Key::Item(0))).is_empty());
+            let here = g.item_models(1., host, first, None);
+            assert_eq!(here.len(), 1);
+            assert_eq!(here[0].icon, crate::item::stack_flat_layer(&Stack::new(Item::BREAD, 1)));
+        };
+        check(g);
+        g.place_capture_pad(Dimension::End);
+        let end = g.level_index(Dimension::End).unwrap();
+        g.with_level(end, check);
+    });
+}
+
+#[test]
 fn the_host_joins_an_already_viewed_level_without_restarting_its_presentation() {
     use crate::app::dimension::Arrival;
     desktop("split-level-promote", |g, seat| {

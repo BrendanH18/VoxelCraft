@@ -811,7 +811,7 @@ impl Game {
         let through = super::spectator::watched(&a.session, &self.world, &self.mobs.entities)
             .filter(|_| bot.camera.first_person());
         let frozen = self.frozen_alpha(scene.alpha);
-        let models = self.block_models(frozen, camera, &draw, through);
+        let models = self.block_models(frozen, camera, dial, &draw, through);
         let spectates = a.session.mode == super::GameMode::Spectator;
         let highlight = a
             .target(&self.world)

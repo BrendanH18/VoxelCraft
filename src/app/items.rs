@@ -217,10 +217,16 @@ impl Game {
     /// Spinning, bobbing models for nearby dropped items: a small cube for
     /// blocks, a flat icon for everything else, with extra copies for
     /// bigger stacks.
-    pub(super) fn item_models(&self, alpha: f64, camera: DVec3, through: Option<Key>) -> Vec<BlockModel> {
+    pub(super) fn item_models(
+        &self,
+        alpha: f64,
+        camera: DVec3,
+        dial: crate::item::Dial,
+        through: Option<Key>,
+    ) -> Vec<BlockModel> {
         let mut out = Vec::new();
         for (i, item) in self.mobs.entities.items.iter().enumerate() {
-            let far = item.pos.distance_squared(self.session.player.pos) > DRAW_DIST * DRAW_DIST;
+            let far = item.pos.distance_squared(camera) > DRAW_DIST * DRAW_DIST;
             if far || through == Some(Key::Item(i)) {
                 continue;
             }
@@ -229,7 +235,7 @@ impl Game {
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
             let light = pos + DVec3::Y * 0.25;
             let start = out.len();
-            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, light, &mut out);
+            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, dial, light, &mut out);
             if let Some(rgb) = self.model_outline(item.map_data, item.uuid) {
                 for model in &mut out[start..] {
                     model.outline = Some(rgb);
@@ -241,16 +247,16 @@ impl Game {
         let spin = (self.started.elapsed().as_secs_f64() * 200.0).to_radians().rem_euclid(std::f64::consts::TAU) as f32;
         for (p, stack) in self.world.vault_displays() {
             let pos = p.as_dvec3() + DVec3::new(0.5, 0.4, 0.5);
-            if pos.distance_squared(self.session.player.pos) <= DRAW_DIST * DRAW_DIST {
+            if pos.distance_squared(camera) <= DRAW_DIST * DRAW_DIST {
                 // Lit as the vault's block is (`lightCoords`): from the open
                 // cell above, not the vault's own solid cell.
                 let light = p.as_dvec3() + DVec3::new(0.5, 1.5, 0.5);
-                self.dropped_models(stack, pos, spin, 0.0, camera, light, &mut out);
+                self.dropped_models(stack, pos, spin, 0.0, camera, dial, light, &mut out);
             }
         }
         // v1.0 gap track 6: `--item-review`'s staged item, at rest.
         if let Some((stack, pos, spin)) = self.item_review_drop() {
-            self.dropped_models(stack, pos, spin, 0.0, camera, pos + DVec3::Y * 0.25, &mut out);
+            self.dropped_models(stack, pos, spin, 0.0, camera, dial, pos + DVec3::Y * 0.25, &mut out);
         }
         out
     }
@@ -267,6 +273,7 @@ impl Game {
         spin: f32,
         bob: f64,
         camera: DVec3,
+        dial: crate::item::Dial,
         light: DVec3,
         out: &mut Vec<BlockModel>,
     ) {
@@ -283,8 +290,7 @@ impl Game {
         let block = crate::item::model_block(&stack);
         let icon = match block {
             Some(_) => None,
-            None => crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
-                .or_else(|| crate::item::stack_flat_layer(&stack)),
+            None => crate::item::own_dial_layer(&stack, dial).or_else(|| crate::item::stack_flat_layer(&stack)),
         };
         let size = if block.is_some() { 1.0 } else { 0.5 };
         // v1.0 gap track 6d: a block item through its whole `ground`
