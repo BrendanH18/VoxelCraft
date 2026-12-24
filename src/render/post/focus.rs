@@ -30,7 +30,7 @@ pub(super) struct Focus {
     focus: wgpu::RenderPipeline,
     gather: wgpu::RenderPipeline,
     merge: wgpu::RenderPipeline,
-    views: Vec<View>,
+    views: Vec<Option<View>>,
 }
 
 impl Focus {
@@ -57,8 +57,8 @@ impl Focus {
     }
 
     /// Drop the view-sized images and keep the pipelines.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) {
@@ -69,14 +69,11 @@ impl Focus {
             states: [0, 1].map(|_| stage.kit.image("focus", [1, 1], FORMAT)),
             last: 0,
         };
-        if stage.slot >= self.views.len() {
-            self.views.resize_with(stage.slot + 1, make);
-        } else if self.views[stage.slot].size != size {
+        let view = super::view_images(&mut self.views, stage.slot, |_| true, make);
+        if view.size != size {
             // A new size keeps the focus.
-            let view = &mut self.views[stage.slot];
             (view.blur, view.size) = (stage.kit.image("focus blur", size, FORMAT), size);
         }
-        let view = &mut self.views[stage.slot];
         let next = 1 - view.last;
         let (last, now) = (&view.states[view.last], &view.states[next]);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);

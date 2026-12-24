@@ -201,8 +201,8 @@ impl Clouds {
     }
 
     /// Drop the view-sized images and keep the pipelines.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     /// March this view's clouds, and hand back what lays them over it.

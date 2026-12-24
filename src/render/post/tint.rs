@@ -34,8 +34,8 @@ impl Tint {
     }
 
     /// Drop the view-sized images and keep the pipelines.
-    pub fn release(&mut self) {
-        self.groups.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.groups);
     }
 
     /// The view's tint map in group 1, as both of fullscreen.wgsl's images.

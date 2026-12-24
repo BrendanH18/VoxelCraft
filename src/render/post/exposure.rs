@@ -205,7 +205,7 @@ struct View {
 pub(super) struct Exposure {
     measure: wgpu::RenderPipeline,
     adapt: wgpu::RenderPipeline,
-    views: Vec<View>,
+    views: Vec<Option<View>>,
 }
 
 impl Exposure {
@@ -218,21 +218,23 @@ impl Exposure {
     }
 
     /// Drop the images; the next view starts at the exposure it wants.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     /// Measures the view and eases its exposure; returns the 2 x 1 image
     /// the resolve reads it from (`exposure_now` in exposure.wgsl).
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) -> &wgpu::TextureView {
-        while self.views.len() <= stage.slot {
-            self.views.push(View {
+        let view = super::view_images(
+            &mut self.views,
+            stage.slot,
+            |_| true,
+            || View {
                 cells: stage.kit.image("exposure cells", CELLS, FORMAT),
                 states: [0, 1].map(|_| stage.kit.image("exposure", [2, 1], FORMAT)),
                 last: 0,
-            });
-        }
-        let view = &mut self.views[stage.slot];
+            },
+        );
         let next = 1 - view.last;
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         for (pipeline, images, target) in [

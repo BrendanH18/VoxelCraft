@@ -23,7 +23,7 @@ struct View {
 
 pub(super) struct Lens {
     seen: wgpu::RenderPipeline,
-    views: Vec<View>,
+    views: Vec<Option<View>>,
 }
 
 impl Lens {
@@ -32,17 +32,19 @@ impl Lens {
     }
 
     /// Drop the images; the next view starts from what it sees.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     /// How much of the sun or moon the view sees, for the resolve: a 1 x 1
     /// image.
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) -> &wgpu::TextureView {
-        while self.views.len() <= stage.slot {
-            self.views.push(View { states: [0, 1].map(|_| stage.kit.image("lens flare", [1, 1], FORMAT)), last: 0 });
-        }
-        let view = &mut self.views[stage.slot];
+        let view = super::view_images(
+            &mut self.views,
+            stage.slot,
+            |_| true,
+            || View { states: [0, 1].map(|_| stage.kit.image("lens flare", [1, 1], FORMAT)), last: 0 },
+        );
         let next = 1 - view.last;
         let images = stage.kit.bind(stage.color, &view.states[view.last]);
         let mut pass =

@@ -47,8 +47,8 @@ impl Occlusion {
         }
     }
 
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) {

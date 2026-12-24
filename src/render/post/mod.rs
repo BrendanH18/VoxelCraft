@@ -387,6 +387,28 @@ fn view_images<T>(
     view.get_or_insert_with(make)
 }
 
+/// A panel can replace a single camera between two live ones. Closing
+/// split screens removes the trailing slots, and leaving a world removes
+/// them all. Neither operation moves another camera's images or history.
+#[derive(Clone, Copy)]
+enum ClosedViews {
+    Slot(usize),
+    From(usize),
+}
+
+impl ClosedViews {
+    fn release<T: Default>(self, views: &mut Vec<T>) {
+        match self {
+            Self::Slot(slot) => {
+                if let Some(view) = views.get_mut(slot) {
+                    *view = T::default();
+                }
+            }
+            Self::From(count) => views.truncate(count),
+        }
+    }
+}
+
 pub(super) struct Post {
     kit: Kit,
     views: Vec<Option<Images>>,
@@ -444,23 +466,57 @@ impl Post {
 
     /// Drop the full-size images and keep the compiled stages.
     pub fn release(&mut self) {
-        if !self.views.is_empty() {
-            self.views.clear();
-            self.occlusion.release();
-            self.contact.release();
-            self.tint.release();
-            self.reflections.release();
-            self.clouds.release();
-            self.shafts.release();
-            self.mist.release();
-            self.haze.release();
-            self.temporal.release();
-            self.focus.release();
-            self.motion.release();
-            self.bloom.release();
-            self.exposure.release();
-            self.lens.release();
+        self.retain_views(0);
+    }
+
+    pub fn retain_views(&mut self, count: usize) {
+        if self.views.len() > count {
+            self.release_views(ClosedViews::From(count));
         }
+    }
+
+    pub fn change_level(&mut self, slot: usize, next: Option<Effects>) {
+        let closed = ClosedViews::Slot(slot);
+        let Some(effects) = next else {
+            self.release_views(closed);
+            return;
+        };
+        // The old sun atlas is gone. Keep size-matched render targets
+        // for the new level. Only active camera shaders see the cut, so
+        // discard the histories of any that will miss it.
+        self.tint.release(closed);
+        if !effects.eye_adaptation {
+            self.exposure.release(closed);
+        }
+        if !effects.lens_flare {
+            self.lens.release(closed);
+        }
+        if effects.depth_of_field == Quality::Off {
+            self.focus.release(closed);
+        }
+    }
+
+    fn release_views(&mut self, closed: ClosedViews) {
+        closed.release(&mut self.views);
+        self.occlusion.release(closed);
+        self.contact.release(closed);
+        self.tint.release(closed);
+        self.reflections.release(closed);
+        self.clouds.release(closed);
+        self.shafts.release(closed);
+        self.mist.release(closed);
+        self.haze.release(closed);
+        self.temporal.release(closed);
+        self.focus.release(closed);
+        self.motion.release(closed);
+        self.bloom.release(closed);
+        self.exposure.release(closed);
+        self.lens.release(closed);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn target(&self, slot: usize) -> Option<&wgpu::TextureView> {
+        Some(&self.views.get(slot)?.as_ref()?.color)
     }
 
     fn images(&mut self, slot: usize, size: [u32; 2]) -> Images {
@@ -512,7 +568,7 @@ impl Renderer {
                 .clone()
         } else {
             if let Some(edges) = &mut self.edges {
-                edges.release();
+                edges.reset(slot);
             }
             images.color.clone()
         };
@@ -652,6 +708,12 @@ mod tests {
         super::view_images(&mut views, 2, |&size| size == 200, || panic!("valid images should be reused"));
         super::view_images(&mut views, 0, |&size| size == 90, || 90);
         assert_eq!(views, [Some(90), Some(300), Some(200)]);
+        super::ClosedViews::Slot(1).release(&mut views);
+        assert_eq!(views, [Some(90), None, Some(200)]);
+        super::ClosedViews::From(1).release(&mut views);
+        assert_eq!(views, [Some(90)]);
+        super::ClosedViews::From(0).release(&mut views);
+        assert!(views.is_empty());
     }
 
     /// Every stage's shader against the globals and images it is given.

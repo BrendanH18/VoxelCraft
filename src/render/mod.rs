@@ -1570,7 +1570,7 @@ impl Renderer {
         if !self.panorama.loaded() {
             return false;
         }
-        let Some(mut frame) = self.begin_frame() else { return false };
+        let Some(frame) = self.begin_frame() else { return false };
         self.panorama.prepare(&self.queue, view, self.size());
         let blurred = view.blur > 0;
         if ui.len() > self.ui_capacity {
@@ -1653,7 +1653,8 @@ impl Renderer {
             Phase::Menu,
         );
         self.last_submission = self.queue.submit([encoder.finish(&mut self.stats, Some((0, 0)))]);
-        frame.views += 1;
+        // The panorama counts in the stats but uses no world slot. Retire
+        // the temporary sky's images once the panorama takes its place.
         self.stats.views = 1;
         self.stats.ui_vertices = ui.len();
         self.end_frame(frame);
@@ -2046,24 +2047,43 @@ impl Renderer {
         }
     }
 
+    /// Drop closed cameras' resources together. A new save (or LAN world)
+    /// can open on the same level, with the same camera, on the next frame.
+    fn retain_views(&mut self, count: usize) {
+        self.view_levels.truncate(count);
+        self.blends.truncate(count);
+        self.hue.retain_views(count);
+        self.lights.retain_views(count);
+        if let Some(post) = &mut self.post {
+            post.retain_views(count);
+        }
+        if let Some(edges) = &mut self.edges {
+            edges.retain_views(count);
+        }
+        if count == 0 {
+            // These bindings also own the last view's textures.
+            self.views.set_scene(&self.device, None);
+            self.views.set_hue(&self.device, None);
+            self.clouds.volume = None;
+            self.clear_sun();
+            self.clear_water();
+        } else {
+            self.sun.retain_views(count);
+            self.finish_water(count);
+        }
+    }
+
     /// Forgets every chunk mesh, entity and weather sheet (leaving a world).
     pub fn clear_world(&mut self) {
         self.other_terrain.clear();
-        self.view_levels.clear();
+        self.retain_views(0);
         self.terrain.dimension = Dimension::Overworld;
         self.terrain.columns = Default::default();
         self.terrain.meshes.clear();
         self.visible.clear();
-        self.blends.clear();
-        if let Some(edges) = &mut self.edges {
-            edges.release();
-        }
         self.portrait = None;
         self.terrain.arena.clear();
         self.set_entities(&Default::default(), None);
-        self.clear_sun();
-        self.clear_water();
-        self.hue.retain_views(0);
         self.set_weather(&[]);
         self.leave_dimension();
     }
@@ -2184,7 +2204,8 @@ impl Renderer {
 
     /// Per-eye histories must not follow a camera to another dimension,
     /// even if its coordinates (and the loaded chunks' versions) match.
-    fn view_level(&mut self, slot: usize, level: Option<Dimension>) -> bool {
+    fn view_level(&mut self, slot: usize, camera: Option<&FrameParams>) -> bool {
+        let level = camera.map(|p| p.dimension);
         if self.view_levels.len() <= slot {
             self.view_levels.resize(slot + 1, None);
         }
@@ -2196,6 +2217,14 @@ impl Renderer {
         self.reset_water(slot);
         self.hue.reset(slot);
         self.lights.reset(slot);
+        if let Some(post) = &mut self.post {
+            post.change_level(slot, camera.map(|p| p.effects));
+        }
+        if level.is_none()
+            && let Some(edges) = &mut self.edges
+        {
+            edges.reset(slot);
+        }
         if let Some(order) = self.blends.get_mut(slot) {
             *order = Default::default();
         }
@@ -2248,7 +2277,7 @@ impl Renderer {
     ) {
         debug_assert_eq!(slot == 0, frame.views == 0);
         self.select_terrain(p.dimension);
-        let changed = self.view_level(slot, Some(p.dimension));
+        let changed = self.view_level(slot, Some(p));
         let view = &frame.view;
         // Enhanced draws an HDR image of the view first (`post`).
         let effects = p.enhanced_graphics && self.effects_supported;
@@ -2597,14 +2626,10 @@ impl Renderer {
 
     /// Saves a requested screenshot and presents the frame.
     pub fn end_frame(&mut self, frame: Frame) {
-        self.view_levels.truncate(frame.views);
-        self.blends.truncate(frame.views);
-        self.sun.retain_views(frame.views);
-        self.finish_water(frame.views);
+        self.retain_views(frame.views);
         if let Some(seen) = &mut self.spectator_view {
             seen.end_frame();
         }
-        self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
         (self.stats.chunk_uploads, self.stats.growth_bytes) = self.take_terrain_traffic();

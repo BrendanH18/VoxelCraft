@@ -151,8 +151,8 @@ impl Haze {
         Self { lit: None, unlit: None, none: kit.bind(&black, &black), black, views: Vec::new() }
     }
 
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>, mode: Mode, shining: bool) {

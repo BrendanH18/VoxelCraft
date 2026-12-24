@@ -152,12 +152,10 @@ struct View {
     images: Option<Images>,
     /// The frame that last wrote the history.
     written: Option<u64>,
-    /// This frame's serial, from [`Temporal::frame`].
+    /// This frame's serial, from [`View::frame`].
     serial: u64,
-    /// Whether this frame is jittered and blended over the frames, and
-    /// whether it blends into the history, from [`Temporal::frame`].
+    /// Whether this frame is jittered and blended over the frames.
     smoothing: bool,
-    keep: bool,
     /// Frames since the history started, for the jitter.
     frame: u32,
     /// Whether motion blur has anything to do this frame.
@@ -177,8 +175,8 @@ impl Temporal {
 
     /// Drop the view-sized images and what the views remember, and keep the
     /// pipelines.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     /// Whether motion blur has anything to do in `slot`'s view this frame.
@@ -186,23 +184,20 @@ impl Temporal {
         self.views.get(slot).is_some_and(|v| v.moving)
     }
 
+    fn view(&mut self, slot: usize) -> &mut View {
+        if self.views.len() <= slot {
+            self.views.resize_with(slot + 1, View::default);
+        }
+        &mut self.views[slot]
+    }
+}
+
+impl View {
     /// This frame's uniforms for an Enhanced view, before anything draws:
     /// the jitter, last frame's view-projection, the drawn size and the
     /// extra slots. With every T1 effect off and Render Scale at 100 % only
     /// `prev_view_proj` and the extra slots change, which nothing reads.
-    fn frame(
-        &mut self,
-        slot: usize,
-        serial: u64,
-        p: &FrameParams,
-        camera: &view::Camera,
-        vp: Viewport,
-        globals: &mut Globals,
-    ) {
-        if self.views.len() <= slot {
-            self.views.resize_with(slot + 1, View::default);
-        }
-        let v = &mut self.views[slot];
+    fn frame(&mut self, serial: u64, p: &FrameParams, camera: &view::Camera, vp: Viewport, globals: &mut Globals) {
         let e = p.effects;
         let full = [vp.width, vp.height];
         let drawn = drawn(p.render_scale, full);
@@ -210,8 +205,11 @@ impl Temporal {
         let sizes = [full, drawn];
         let now = Instant::now();
         let matrix = camera.matrix;
-        let past = v.past.filter(|past| {
-            past.serial + 1 == serial
+        // The slot can change worlds without changing its dimension,
+        // size or pose. Honour the same cut as the camera shaders.
+        let past = self.past.filter(|past| {
+            globals.look[3] <= 0.5
+                && past.serial + 1 == serial
                 && past.dimension == p.dimension
                 && past.sizes == sizes
                 && past.camera.distance(p.camera) < CUT
@@ -223,16 +221,16 @@ impl Temporal {
         globals.prev_view_proj = previous.to_cols_array_2d();
 
         let smoothing = e.temporal != Quality::Off && p.blur == 0;
-        v.smoothing = smoothing;
-        v.keep = smoothing && past.is_some() && v.written.is_some_and(|w| w + 1 == serial);
-        if !v.keep {
-            v.frame = 0;
+        self.smoothing = smoothing;
+        let keep = smoothing && past.is_some() && self.written.is_some_and(|w| w + 1 == serial);
+        if !keep {
+            self.frame = 0;
         }
-        v.serial = serial;
+        self.serial = serial;
         let mut slots = [[0.0; 4]; 2];
         if smoothing {
-            let [x, y] = jitter(v.frame, phases(scale));
-            v.frame = v.frame.wrapping_add(1);
+            let [x, y] = jitter(self.frame, phases(scale));
+            self.frame = self.frame.wrapping_add(1);
             // A world point at drawn pixel q shows at q - offset, so the
             // pixel's middle sees what lies `offset` from it.
             let ndc = [-2.0 * x / drawn[0] as f32, 2.0 * y / drawn[1] as f32];
@@ -240,7 +238,7 @@ impl Temporal {
             globals.view_proj = jittered.to_cols_array_2d();
             globals.inv_view_proj = jittered.inverse().to_cols_array_2d();
             let [still, moving, sharpness] = weights(e.temporal, scale);
-            slots[0] = [ndc[0], ndc[1], f32::from(!v.keep), sharpness];
+            slots[0] = [ndc[0], ndc[1], f32::from(!keep), sharpness];
             slots[1][..2].copy_from_slice(&[still, moving]);
         } else if drawn != full {
             slots[0][3] = upscale_sharpness(scale);
@@ -251,7 +249,7 @@ impl Temporal {
             globals.effects[3] = 2.0 * (0.5 * p.fov_y).tan() / drawn[1] as f32;
         }
 
-        v.moving = false;
+        self.moving = false;
         if e.motion_blur != Quality::Off
             && !p.look.temporal.paused
             && p.blur == 0
@@ -260,16 +258,18 @@ impl Temporal {
             let seconds = now.duration_since(past.when).as_secs_f32().max(1e-4);
             let share = (SHUTTER / seconds).min(1.0);
             let longest = streak(e.motion_blur) * full[1] as f32 / 1080.0;
-            v.moving = moved(matrix, previous, share, full).min(longest) >= 0.5;
-            if v.moving {
+            self.moving = moved(matrix, previous, share, full).min(longest) >= 0.5;
+            if self.moving {
                 slots[1][2] = share;
                 slots[1][3] = longest;
             }
         }
         *globals.extra_slots(EXTRA_TEMPORAL) = slots;
-        v.past = Some(Past { serial, matrix, camera: p.camera, dimension: p.dimension, sizes, when: now });
+        self.past = Some(Past { serial, matrix, camera: p.camera, dimension: p.dimension, sizes, when: now });
     }
+}
 
+impl Temporal {
     /// Brings the view's world to its full size and blends it over the
     /// frames. Returns the image the rest of the frame draws into and the
     /// depth image for the hands: the world's own, if neither is needed.
@@ -280,9 +280,7 @@ impl Temporal {
         world: &super::Images,
         full: [u32; 2],
     ) -> (wgpu::TextureView, wgpu::TextureView) {
-        if self.views.len() <= stage.slot {
-            self.views.resize_with(stage.slot + 1, View::default);
-        }
+        // The view was prepared by `temporal_inputs` before drawing.
         let v = &mut self.views[stage.slot];
         let (smoothing, drawn) = (v.smoothing, stage.size);
         if !smoothing && drawn == full {
@@ -377,7 +375,7 @@ fn moved(now: Mat4, before: Mat4, share: f32, [width, height]: [u32; 2]) -> f32 
 }
 
 impl Renderer {
-    /// T1's part of an Enhanced view's uniforms ([`Temporal::frame`]), after
+    /// T1's part of an Enhanced view's uniforms ([`View::frame`]), after
     /// `post::inputs` and before anything is drawn. `camera` is the view's
     /// own, without the jitter, as the frustum, billboards and the water's
     /// mirror use it.
@@ -391,13 +389,53 @@ impl Renderer {
     ) {
         let post =
             self.post.get_or_insert_with(|| super::Post::new(&self.device, self.views.layout(), self.frame_format));
-        post.temporal.frame(slot, self.frame_serial, p, camera, vp, globals);
+        post.temporal.view(slot).frame(self.frame_serial, p, camera, vp, globals);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_camera_cut_restarts_the_jitter_and_reprojection_even_in_the_same_level() {
+        use bytemuck::Zeroable;
+
+        let vp = Viewport::full((192, 108));
+        let mut view = View::default();
+        let mut frame = |serial, p: &FrameParams, changed| {
+            let mut globals = Globals::zeroed();
+            globals.look[3] = f32::from(changed);
+            let camera = view::Camera::new(p, vp);
+            view.frame(serial, p, &camera, vp, &mut globals);
+            // A draw with smoothing on writes this frame's history.
+            view.written = Some(serial);
+            globals
+        };
+        let mut p = crate::render::surface_tests::scene();
+        p.effects.temporal = Quality::Medium;
+        p.effects.motion_blur = Quality::Medium;
+        let first = frame(1, &p, true);
+        let next = frame(2, &p, false);
+        assert_eq!(first.extra[EXTRA_TEMPORAL][2], 1.0);
+        assert_eq!(next.extra[EXTRA_TEMPORAL][2], 0.0);
+        assert_ne!(next.view_proj, first.view_proj);
+
+        // A LAN reset can replace the world at exactly the same pose.
+        let reset = frame(3, &p, true);
+        assert_eq!(reset.extra[EXTRA_TEMPORAL], first.extra[EXTRA_TEMPORAL]);
+        assert_eq!(reset.view_proj, first.view_proj);
+        assert_eq!(frame(4, &p, false).view_proj, next.view_proj);
+
+        // A nearby destination still must not blur from the old camera.
+        p.camera.x += 0.5;
+        let cut = frame(5, &p, true);
+        assert_eq!(cut.prev_view_proj, view::Camera::new(&p, vp).matrix.to_cols_array_2d());
+        assert_eq!(&cut.extra[EXTRA_TEMPORAL + 1][2..], &[0.0; 2]);
+        p.dimension = Dimension::Nether;
+        assert_eq!(frame(6, &p, false).extra[EXTRA_TEMPORAL], first.extra[EXTRA_TEMPORAL]);
+    }
 
     #[test]
     fn render_scale_draws_a_share_of_the_view() {

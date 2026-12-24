@@ -1297,6 +1297,136 @@ fn independent_levels(r: &mut Renderer) {
     r.clear_world();
 }
 
+/// Keep the same rectangles so a resize cannot hide a stale history or
+/// force a surviving view to replace its targets.
+fn view_lifetimes(r: &mut Renderer) {
+    r.clear_world();
+    let rects = Viewport::split(r.size(), 3, false);
+    let mut p = scene();
+    p.edge_smoothing = true;
+    p.effects.depth_of_field = Quality::Medium;
+    p.effects.lens_flare = true;
+    p.clouds = Some(clouds::CloudParams {
+        mode: voxelcraft::atmosphere::Clouds::Fancy,
+        range: 8,
+        ticks: 0.0,
+        height: voxelcraft::atmosphere::CLOUD_HEIGHT,
+    });
+    let draw = |r: &mut Renderer, slots: &[(usize, Option<&FrameParams>)]| {
+        let mut frame = r.begin_frame().unwrap();
+        for &(slot, params) in slots {
+            if let Some(params) = params {
+                r.draw_view_at(&mut frame, slot, params, rects[slot], None);
+            } else {
+                r.draw_panel(&mut frame, slot, rects[slot], &[]);
+            }
+        }
+        r.end_frame(frame);
+    };
+    let targets = |r: &Renderer, slot| {
+        let color = r.post.as_ref().unwrap().target(slot);
+        let edges = r.edges.as_ref().unwrap().target(slot);
+        assert_eq!(color.is_some(), edges.is_some());
+        assert_eq!(color.is_some(), r.lights.remembers_view(slot));
+        color.cloned().zip(edges.cloned())
+    };
+    let live = Some(&p);
+    draw(r, &[(0, live), (2, live), (1, live)]);
+    let host = targets(r, 0).unwrap();
+    let last = targets(r, 2).unwrap();
+    assert!(targets(r, 1).is_some());
+    draw(r, &[(0, live), (2, live), (1, None)]);
+    assert!(targets(r, 1).is_none());
+    assert_eq!(targets(r, 2).unwrap(), last);
+    let mut temporal = scene();
+    temporal.effects.temporal = Quality::Medium;
+    draw(r, &[(0, live), (1, Some(&temporal))]);
+    assert!(targets(r, 2).is_none());
+    assert!(r.post.as_ref().unwrap().target(1).is_some());
+    assert!(r.edges.as_ref().unwrap().target(1).is_none());
+    assert_eq!(targets(r, 0).unwrap(), host);
+    draw(r, &[(0, live)]);
+    assert!(targets(r, 1).is_none());
+    assert_eq!(targets(r, 0).unwrap(), host);
+    assert!(r.clouds.volume.is_some());
+    r.clear_world();
+    assert!(targets(r, 0).is_none());
+    assert!(r.clouds.volume.is_none());
+    // Releasing the scene copies also unbinds them. Unbinding a second
+    // time must leave the fallback group alone.
+    let fallback = r.views.scene.clone();
+    r.views.set_scene(&r.device, None);
+    assert_eq!(r.views.scene, fallback);
+
+    // The temporary sky uses a world slot. The title panorama does not.
+    assert!(r.render(&p));
+    assert!(targets(r, 0).is_some());
+    r.set_panorama(&panorama::Faces { size: 1, levels: vec![vec![255; 6 * 4]] });
+    assert!(r.render_title(panorama::View { spin: 0.0, blur: 0 }, &[]));
+    assert_eq!(r.stats.views, 1);
+    assert!(targets(r, 0).is_none());
+}
+
+fn temporal_world_cuts(r: &mut Renderer) {
+    r.clear_world();
+    // The very next frame can be another save with the same custom
+    // definition, or a replacement LAN world with the same camera.
+    let custom = custom_sky("overworld", 315.0, "full_moon").dimension;
+    let mut p = scene();
+    p.effects = Effects::all(Quality::Off);
+    p.effects.temporal = Quality::Medium;
+    p.sun_shadows = Quality::Off;
+    p.render_scale = 0.75;
+    p.view_effect = Mat4::from_rotation_z(0.31);
+    for level in [Dimension::Overworld, custom] {
+        p.dimension = level;
+        r.select_terrain(level);
+        r.upload_mesh(IVec3::ZERO, glass());
+        let fresh = capture(r, &p);
+        assert!(capture(r, &p) != fresh, "the second sample must contribute");
+        r.clear_world();
+        r.select_terrain(level);
+        r.upload_mesh(IVec3::ZERO, glass());
+        assert!(capture(r, &p) == fresh, "the old {level:?} history survived a world reset");
+        // Travel at the same coordinates can reuse the images. The
+        // frame on return must still be a first sample.
+        let target = r.post.as_ref().unwrap().target(0).unwrap().clone();
+        p.dimension = Dimension::Nether;
+        let _ = capture(r, &p);
+        p.dimension = level;
+        assert!(capture(r, &p) == fresh, "the Nether's history reached {level:?}");
+        assert_eq!(r.post.as_ref().unwrap().target(0), Some(&target));
+        r.clear_world();
+    }
+
+    // Both levels use the Overworld sky. Exposure cannot distinguish
+    // them from the sky code or camera coordinates. It must start fresh
+    // even when turned off on the first frame after the switch.
+    let sample = |r: &mut Renderer, level, light, adapt| {
+        let mut p = scene();
+        p.dimension = level;
+        p.time = 10.0; // A zero clock always resets the camera shaders.
+        p.zenith_color = [light; 3];
+        p.fog_color = [light; 3];
+        p.sky_color = [f64::from(light); 3];
+        p.effects = Effects::all(Quality::Off);
+        p.effects.eye_adaptation = adapt;
+        p.sun_shadows = Quality::Off;
+        capture(r, &p)
+    };
+    let fresh = sample(r, custom, 0.005, true);
+    for level in [custom, Dimension::Overworld] {
+        r.clear_world();
+        let _ = sample(r, level, 0.5, true);
+        let dark = sample(r, custom, 0.005, true);
+        assert_eq!(dark == fresh, level != custom, "exposure from {level:?}");
+    }
+    let _ = sample(r, Dimension::Overworld, 0.5, true);
+    let _ = sample(r, custom, 0.005, false);
+    assert!(sample(r, custom, 0.005, true) == fresh, "exposure missed the cut while disabled");
+    r.clear_world();
+}
+
 fn restore_and_split(r: &mut Renderer) {
     let mut p = scene();
     let mut ui = ui::Ui::with_scale(192., 108., 1.);
@@ -1537,12 +1667,17 @@ fn window_and_reduced_device() {
             assert_eq!(Some(r.device.limits().max_texture_array_layers), limit);
         }
         eprintln!(
-            "Testing {} layers, shadows {}, UI {:?}, timer {}",
+            "Testing {} layers, shadows {}, effects {}, UI {:?}, timer {}",
             r.device.limits().max_texture_array_layers,
             r.sun_supported,
+            r.effects_supported,
             r.ui_format,
             r.gpu_timestamps()
         );
+        if r.effects_supported {
+            view_lifetimes(&mut r);
+            temporal_world_cuts(&mut r);
+        }
         custom_sky_pixels(&mut r);
         custom_light_pixels(&mut r);
         custom_model_light_pixels(&mut r);
