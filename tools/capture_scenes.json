@@ -21056,6 +21056,24 @@
    ]
   },
   {
+   "name": "moonrise-ring",
+   "group": "pack-levels",
+   "description": "The High Meadow mod's observatory. The fixed moon should be framed by the copper ring even at noon in the Overworld.",
+   "dimension": "high_meadow:observatory",
+   "pose": [1.5, 64, 8.5, 0, 19.43],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--mods-dir",
+    "examples/mods",
+    "--allow-commands",
+    "--command",
+    "/function high_meadow:build"
+   ]
+  },
+  {
    "name": "display-gallery",
    "group": "map-displays",
    "description": "A lit state, a glowing item and a rotated block over a stone floor. The text faces the camera. A marker and interaction box share the central pedestal.",
