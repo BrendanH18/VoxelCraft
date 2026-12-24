@@ -211,7 +211,7 @@ pub fn is_spawn_egg(item: Item) -> bool {
     egg_of(item).is_some() || item == ENDER_DRAGON || crate::mods::mobs::eggs::of(item).is_some()
 }
 
-/// The spawn egg for `kind`, if Java has one (the illusioner has none).
+/// The spawn egg for `kind`, if Java has one.
 pub fn egg(kind: MobKind) -> Option<Item> {
     if kind == MobKind::Frostbite {
         return Some(FROSTBITE);
@@ -263,7 +263,8 @@ mod tests {
             assert_eq!(item.max_stack(), 64);
             assert_eq!(Item::from_name(e.name), Some(item));
         }
-        assert_eq!(egg(MobKind::Illusioner), None);
+        let eggless: Vec<_> = MobKind::ALL.into_iter().filter(|&k| egg(k).is_none()).collect();
+        assert_eq!(eggless, [MobKind::Illusioner, MobKind::Giant]);
         assert_eq!(mob(Item(ITEM_END)), None);
         // v1.9 Track 4: the frostbite's egg sits outside `EGGS`.
         assert_eq!(mob(FROSTBITE), Some(MobKind::Frostbite));
@@ -273,6 +274,5 @@ mod tests {
         assert_eq!(Item::from_name("frostbite spawn egg"), Some(FROSTBITE));
         assert!(is_spawn_egg(FROSTBITE) && all().any(|i| i == FROSTBITE));
         assert!(EGGS.iter().all(|e| e.kind != MobKind::Frostbite));
-        assert_eq!(EGGS.len() + 2, MobKind::ALL.len(), "every mob but the illusioner has an egg");
     }
 }

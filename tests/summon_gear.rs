@@ -47,12 +47,18 @@ impl Game {
     }
 
     fn run(&mut self, line: &str) -> Reply {
+        self.command(line, false)
+    }
+
+    fn command(&mut self, line: &str, peaceful: bool) -> Reply {
         let players =
             self.players.iter_mut().map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session });
         let players = players.collect();
         let levels =
             vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
-        Server::new(players, Dimension::Overworld, levels, &self.rules, 7).run(0, PermissionLevel::Owners, line)
+        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        server.peaceful = peaceful;
+        server.run(0, PermissionLevel::Owners, line)
     }
 
     /// The feedback of a command that works.
@@ -81,6 +87,66 @@ fn cubes_load_size_before_health_and_keep_damage_when_resized() {
         g.ok(&format!("summon {kind} ~ ~ ~ {{Size:3,Health:13f}}"));
         assert_eq!((g.last().size, g.last().health), (4, 13.));
     }
+}
+
+#[test]
+fn giant_summons_use_the_mob_registry_and_select_the_full_box() {
+    use voxelcraft::commands::suggestions_with;
+    for root in ["/summon gi", "/execute summon gi", "/summon minecraft:gi", "/kill @e[type=gi"] {
+        let (at, names) = suggestions_with(root, &[], &Default::default(), PermissionLevel::Owners, false).unwrap();
+        assert!(names.iter().any(|name| format!("{}{name}", &root[..at]) == format!("{root}ant")));
+    }
+    let mut g = Game::new();
+    for line in ["summon giant", "execute summon giant run say hello"] {
+        assert_eq!(g.command(line, true).errors, ["Monsters cannot be summoned in Peaceful difficulty"]);
+    }
+    assert!(g.entities.mobs.is_empty());
+    assert_eq!(g.ok("summon minecraft:giant"), "Summoned new Giant");
+    let m = g.last();
+    assert_eq!((m.kind, m.pos, m.health), (MobKind::Giant, FEET, 100.0));
+    assert!(!m.persistent && !m.is_baby() && m.equipment.is_empty());
+    assert_eq!(m.yaw, std::f32::consts::FRAC_PI_2);
+    assert!((m.eye_position().y - FEET.y - 10.44).abs() < 1e-6);
+    for (id, value) in [
+        ("max_health", "100.0"),
+        ("movement_speed", "0.5"),
+        ("attack_damage", "50.0"),
+        ("camera_distance", "16.0"),
+        ("follow_range", "16.0"),
+    ] {
+        let got = g.ok(&format!("attribute @e[type=minecraft:giant,limit=1] {id} base get"));
+        assert!(got.ends_with(&format!(" is {value}")), "{got}");
+    }
+    // The selector clips the far corner at head height, well above its feet.
+    g.ok("tag @e[type=giant,x=10,y=161,z=10,dx=0,dy=0,dz=0] add tall");
+    assert!(g.last().tags.has("tall"));
+    assert!(!g.run("tag @e[type=giant,x=10,y=162,z=10,dx=0,dy=0,dz=0] add above").errors.is_empty());
+    g.ok("execute positioned 2 151 3 summon giant run tag @s add second");
+    assert_eq!(g.last().pos, DVec3::new(2.5, 151.0, 3.5));
+    assert!(g.last().tags.has("second") && !g.entities.mobs[0].tags.has("second"));
+}
+
+#[test]
+fn giant_nbt_keeps_its_equipment_and_facing_without_zombie_age() {
+    let mut g = Game::new();
+    g.ok(concat!(
+        "summon giant ~ ~ ~ {Pos:[1d,2d,3d],Rotation:[45f,15f],Age:-100,IsBaby:1b,Health:83f,",
+        r#"CustomName:"Atlas",PersistenceRequired:1b,Tags:["guard"],"#,
+        r#"equipment:{mainhand:{id:"minecraft:bow"},offhand:{id:"minecraft:apple"}}}"#,
+    ));
+    let m = g.last();
+    assert_eq!((m.pos, m.health, m.shown_name()), (FEET, 83.0, "Atlas".into()));
+    assert!(m.persistent && !m.is_baby());
+    assert_eq!(m.equipment.get(Slot::MainHand).unwrap().item, Item::BOW);
+    assert_eq!(m.equipment.get(Slot::OffHand).unwrap().item, Item::APPLE);
+    assert_eq!(m.yaw, 135_f32.to_radians());
+    assert_eq!((m.body_yaw, m.head_yaw, m.head_pitch), (m.yaw, 0.0, -15_f32.to_radians()));
+    assert_eq!(m.render_pose(0.0)[..3], m.pose_values()[..3]);
+    g.ok("tp @e[type=minecraft:giant,name=Atlas,tag=guard] 4 151 4 -45 0");
+    let m = g.last();
+    assert_eq!(m.yaw, std::f32::consts::FRAC_PI_4);
+    assert_eq!((m.body_yaw, m.head_yaw, m.head_pitch), (m.yaw, 0.0, 0.0));
+    assert_eq!(m.render_pose(0.0)[..3], m.pose_values()[..3]);
 }
 
 /// Coats, horns, strength, gear and age are rolled by the spawn: with NBT

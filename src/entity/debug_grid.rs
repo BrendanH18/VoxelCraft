@@ -125,9 +125,10 @@ impl Entities {
     fn exhibit_mob(&mut self, kind: MobKind, at: DVec3, young: bool) {
         self.spawn(kind, at);
         let Some(m) = self.mobs.last_mut() else { return };
+        // Rebuild with the exhibit's facing so the head faces straight
+        // ahead too (head_yaw is relative to the body).
+        m.yaw = portal_travel::yaw_of_java(0.0);
         m.unfinalize();
-        let yaw = portal_travel::yaw_of_java(0.0);
-        (m.yaw, m.body_yaw, m.head_yaw) = (yaw, yaw, yaw);
         m.name = StackName::new(&m.shown_name()).unwrap_or_default();
         m.persistent = true;
         m.exhibit = true;

@@ -138,10 +138,9 @@ fn registry() -> impl Iterator<Item = &'static str> {
         .flat_map(str::split_whitespace)
 }
 
-// EntityTypes.noSummon excludes players and fishing hooks. The giant
-// still has to land on this branch before its entry can be exercised.
+// EntityTypes.noSummon excludes players and fishing hooks.
 fn summonable() -> impl Iterator<Item = &'static str> {
-    registry().filter(|id| !matches!(*id, "player" | "fishing_bobber" | "giant"))
+    registry().filter(|id| !matches!(*id, "player" | "fishing_bobber"))
 }
 
 #[test]

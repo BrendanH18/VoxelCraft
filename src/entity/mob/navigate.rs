@@ -514,7 +514,8 @@ impl Mob {
         let cost = ambient + (1.0 - ambient) * curve - 0.5;
         if guardian_water {
             10.0 + cost
-        } else if animal {
+        } else if animal || self.kind == MobKind::Giant {
+            // Giant.getWalkTargetValue returns the light cost directly.
             cost
         } else {
             -cost

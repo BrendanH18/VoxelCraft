@@ -150,6 +150,7 @@ fn costume(kind: MobKind, baby: bool) -> (Tex, Option<Tex>) {
         MobKind::Drowned => (s::DROWNED + small, Some(s::DROWNED_OUTER_LAYER + small)),
         MobKind::Frostbite => (s::FROSTBITE + small, (!baby).then_some(s::FROSTBITE_OUTER_LAYER)),
         MobKind::Zombie => (s::ZOMBIE + small, None),
+        MobKind::Giant => (s::ZOMBIE, None),
         _ => unreachable!(),
     }
 }
@@ -410,6 +411,7 @@ mod tests {
     fn outerwear_follows_walk_and_swim_without_overwriting_the_base() {
         for kind in [
             MobKind::Zombie,
+            MobKind::Giant,
             MobKind::Husk,
             MobKind::Drowned,
             MobKind::Frostbite,

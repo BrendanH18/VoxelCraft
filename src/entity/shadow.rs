@@ -114,6 +114,7 @@ pub fn base_radius(kind: MobKind) -> f32 {
         ElderGuardian => 1.2,
         Ghast => 1.5,
         HappyGhast => 2.0,
+        Giant => 3.0,
     }
 }
 

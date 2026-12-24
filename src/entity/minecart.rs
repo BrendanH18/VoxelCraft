@@ -71,6 +71,7 @@ pub fn riding_offset(kind: super::MobKind) -> f64 {
     match kind {
         K::Allay | K::Vex => 0.04f32 as f64,
         K::Ghast | K::HappyGhast => 0.5,
+        K::Giant => -3.75,
         K::Phantom => -0.125,
         K::WitherSkeleton => -0.875,
         K::Evoker | K::Illusioner | K::Pillager | K::Vindicator => -0.6f32 as f64,

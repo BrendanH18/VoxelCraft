@@ -19,6 +19,8 @@ use crate::world::terrain::Dimension;
 use crate::world::world_type::BonusChest;
 
 const TYPE: [&str; 2] = ["--world-type", "debug_all_block_states"];
+// One adult per mob kind, plus the 36 kinds that exhibit young.
+const GRID_MOBS: usize = MobKind::ALL.len() + 36;
 
 fn start(f: &Folder, options: &[&str]) -> Game {
     let args = [&["--screenshot", "unused.png", "--seed", "42"][..], &TYPE, options].concat();
@@ -89,7 +91,7 @@ fn a_debug_world_is_set_up_once_and_frozen_each_time() {
     assert_eq!(parked.len(), 29 + 1);
     load_grid(&mut game);
     let placed = mobs(&game);
-    assert_eq!(placed.len(), 89 + 36, "each kind and each kind's young");
+    assert_eq!(placed.len(), GRID_MOBS, "each kind and each kind's young");
     // Known apart, for a guest of a frozen game too: LAN packets go by number.
     let numbers: std::collections::BTreeSet<_> = game.mobs.entities.mobs.iter().map(|m| m.uid).collect();
     assert!(numbers.len() == placed.len() && !numbers.contains(&0), "{numbers:?}");
@@ -132,7 +134,7 @@ fn what_nobody_went_near_is_there_the_next_time_and_can_be_killed() {
     let f = Folder::new("debug-world-far");
     let mut game = start(&f, &[]);
     let (placed, parked) = (mobs(&game), vehicles(&game));
-    assert_eq!(placed.len(), 89 + 36);
+    assert_eq!(placed.len(), GRID_MOBS);
     for _ in 0..3 {
         game.tick();
     }
@@ -228,11 +230,13 @@ fn a_peaceful_server_has_the_whole_grid_until_time_runs() {
     let mut host = crate::app::server::open(&args, config).unwrap();
     load_grid(&mut host);
     host.tick();
-    assert_eq!((host.difficulty, mobs(&host).len()), (Difficulty::Peaceful, 89 + 36));
+    assert_eq!((host.difficulty, mobs(&host).len()), (Difficulty::Peaceful, GRID_MOBS));
+    assert_eq!(host.mobs.entities.count(MobKind::Giant), 1);
     host.run_console_command("tick unfreeze");
     host.tick();
     let kinds: Vec<_> = host.mobs.entities.mobs.iter().map(|m| m.kind).collect();
     assert!(kinds.contains(&MobKind::Cow) && !kinds.contains(&MobKind::Creeper), "{kinds:?}");
+    assert!(!kinds.contains(&MobKind::Giant));
 }
 
 /// Open to LAN starts at a debug world's Spectator, and its button comes

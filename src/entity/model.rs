@@ -628,7 +628,7 @@ pub fn default_pattern(kind: MobKind) -> Option<Pattern> {
     use MobKind::*;
     use Pattern::*;
     Some(match kind {
-        Pig | Cow | Sheep | Chicken | Zombie | Husk | Drowned | Frostbite | Skeleton | Stray | Bogged
+        Pig | Cow | Sheep | Chicken | Zombie | Giant | Husk | Drowned | Frostbite | Skeleton | Stray | Bogged
         | WitherSkeleton | Creeper | Spider | CaveSpider | Enderman | Wolf | Villager | ZombieVillager => return None,
         // Woven clothes and robes.
         Witch | Pillager | Vindicator | Evoker | Illusioner | WanderingTrader => Cloth,
@@ -912,13 +912,15 @@ pub(super) fn head_x(m: &Mob) -> f32 {
 /// and `animateZombieArms` leaves that arm be.
 pub(super) fn zombie_limbs(m: &Mob, time: f32, empty_hand: bool) -> Humanoid {
     let mut h = Humanoid::walk(m, 1.0);
-    let trident = m.ai == Ai::Chase && m.holds_trident();
+    // GiantZombieModel.isAggressive always returns false, even when steered.
+    let aggressive = m.kind != MobKind::Giant && m.ai == Ai::Chase;
+    let trident = aggressive && m.holds_trident();
     if trident {
         h.right_arm = Limb { x: h.right_arm.x * 0.5 - PI, ..Limb::default() };
     }
     h.attack(m.swing.anim, head_x(m));
     let raised = !m.is_baby() || empty_hand;
-    let (x, y) = motion::zombie_arms(m.ai == Ai::Chase, raised, m.swing.anim);
+    let (x, y) = motion::zombie_arms(aggressive, raised, m.swing.anim);
     if !trident {
         h.right_arm = Limb { x, y: if raised { -y } else { y }, z: 0.0 };
     }
@@ -1018,6 +1020,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         | MobKind::Skeleton
         | MobKind::WitherSkeleton
         | MobKind::Zombie
+        | MobKind::Giant
         | MobKind::Husk
         | MobKind::Drowned
         | MobKind::Frostbite => mob_skins::undead::pose(m, time, alpha, false),
@@ -1124,7 +1127,7 @@ pub fn build<'a>(
         let pos = m.previous_pos.lerp(m.pos, alpha) + image;
         let rel = (pos - camera).as_vec3();
         let center = rel + Vec3::Y * m.selection_shape().height as f32 * 0.5;
-        let radius = if m.polar_bear.is_some() {
+        let radius = if m.polar_bear.is_some() || m.kind == MobKind::Giant {
             (m.selection_shape().height as f32 * 0.5 + m.shape().half_width as f32).max(1.5)
         } else {
             1.5
@@ -1230,6 +1233,9 @@ pub fn build<'a>(
                 m.size as f32
             } else if m.kind == MobKind::WitherSkeleton {
                 1.2
+            } else if m.kind == MobKind::Giant {
+                // LayerDefinitions scales the humanoid and its armor together.
+                6.0
             } else if m.kind == MobKind::Wither {
                 2.0 * super::wither::model_scale(m)
             } else if m.kind == MobKind::Phantom {
@@ -1440,6 +1446,7 @@ pub fn build<'a>(
         // v1.2 Track 6: wither skeletons too (`AbstractSkeletonRenderer` is a
         // `HumanoidMobRenderer` with its armor and head layers).
         if m.kind.is_zombie()
+            || m.kind == MobKind::Giant
             || m.kind.is_bow_skeleton()
             || m.kind == MobKind::WitherSkeleton
             || m.kind == MobKind::Piglin
@@ -1461,7 +1468,11 @@ pub fn build<'a>(
             // v1.1 Track 5 + v1.3 Track 1 (PRO-06): `CustomHeadLayer` draws a
             // worn head or skull on both adults and babies (`HumanoidMobRenderer`,
             // piglins' and zombie villagers' own transforms).
-            if let Some(stack) = worn_head::worn_item(m.equipment.get(crate::entity::equipment::Slot::Head).copied()) {
+            // GiantMobRenderer adds just the armor and hand layers.
+            if m.kind != MobKind::Giant
+                && let Some(stack) =
+                    worn_head::worn_item(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            {
                 let head = if m.is_baby() {
                     let p = posed[5];
                     (p.pivot, p.rot)
@@ -1502,11 +1513,13 @@ pub fn build<'a>(
                 draw_held(out, &grip, (stack, drawn_back(m, &stack)), origin, body, scale, (light, torch), false, left);
             }
         }
-        // v1.12 Track 3: `ItemInHandLayer`'s left hand, the gold a piglin
-        // admires (held in its off hand).
-        if m.kind == MobKind::Piglin
-            && let Some(stack) = m.nether.as_ref().and_then(|n| n.offhand)
-        {
+        // ItemInHandLayer's left hand, including the gold a piglin admires.
+        let offhand = match m.kind {
+            MobKind::Piglin => m.nether.as_ref().and_then(|n| n.offhand),
+            MobKind::Giant => m.equipment.get(crate::entity::equipment::Slot::OffHand).copied(),
+            _ => None,
+        };
+        if let Some(stack) = offhand {
             let baby = m.is_baby() && babies::has_model(m.kind);
             let k = if baby { babies::BODY_ARMOR } else { 1.0 };
             let arm = Part { pivot: posed[off].pivot / k, ..posed[off] };
@@ -1625,7 +1638,7 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
     let shown = match m.kind {
         // v1.0 gap Track 7e: the zombie villager is a humanoid too
         // (`HumanoidMobRenderer`'s `ItemInHandLayer`).
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite | MobKind::ZombieVillager => true,
+        k if k.is_zombie() || k == MobKind::Giant => true,
         k if k.is_bow_skeleton() || k == MobKind::WitherSkeleton => true,
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner => {
             mob_skins::illagers::shows_item(m)
@@ -2408,6 +2421,8 @@ mod tests {
                     MobKind::Chicken => 15.0 / 16.0 - kind.shape().height as f32,
                     // The crossed mushrooms stand three pixels above the skull.
                     MobKind::Bogged => 35.0 / 16.0 - kind.shape().height as f32,
+                    // The humanoid's half-pixel hat grows with the giant.
+                    MobKind::Giant => 0.5 * 6.0 / 16.0,
                     MobKind::Rabbit => 0.55,
                     // v1.0 gap Track 7d: Java's nautilus shell stands 18
                     // pixels, its rider's seat, above its 0.95 box.

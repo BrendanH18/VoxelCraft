@@ -1729,7 +1729,9 @@ impl Game {
                             let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
                             let gain = base * mob_volume(kind, baby);
                             let source = source.unwrap_or(voice(kind).source());
-                            self.audio.play_in(source, Sound::Mob(v, call), Some(pos), gain, (pitch, pitch));
+                            // Giant inherits Monster's generic hit for both hurt and death.
+                            let sound = if kind == MobKind::Giant { Sound::Hit } else { Sound::Mob(v, call) };
+                            self.audio.play_in(source, sound, Some(pos), gain, (pitch, pitch));
                             continue;
                         }
                         MobSound::Scream => (Sound::Scream, 1.0),
@@ -2114,7 +2116,8 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Tadpole => Voice::Tadpole,
         MobKind::Sheep => Voice::Sheep,
         MobKind::Chicken => Voice::Chicken,
-        MobKind::Zombie => Voice::Zombie,
+        // Giant uses just the hostile category, with no zombie calls.
+        MobKind::Zombie | MobKind::Giant => Voice::Zombie,
         MobKind::Husk => Voice::Husk,
         MobKind::Drowned => Voice::Drowned,
         MobKind::ZombieVillager => Voice::ZombieVillager,

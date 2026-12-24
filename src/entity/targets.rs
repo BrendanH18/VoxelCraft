@@ -122,6 +122,9 @@ pub(crate) fn next_watch() -> u32 {
 /// the body. A NoAI mob has no look tick to reconcile the two later.
 fn face_mob(m: &mut Mob, yaw: f32, pitch: f32) {
     (m.yaw, m.body_yaw, m.head_yaw, m.head_pitch) = (yaw, yaw, 0.0, pitch);
+    // A summon or teleport can arrive while the world is frozen.
+    m.previous_pose[..3].copy_from_slice(&[yaw, 0.0, pitch]);
+    m.look = Default::default();
     m.look.head = crate::knockback::java_yaw_degrees(yaw);
     m.look.pitch = -pitch.to_degrees();
 }

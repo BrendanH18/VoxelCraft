@@ -2507,7 +2507,8 @@ impl Entities {
     }
 
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
-        let yaw = self.rng.range(0.0, TAU);
+        // The command-only giant keeps Entity.load's default Rotation.
+        let yaw = if kind == MobKind::Giant { portal_travel::yaw_of_java(0.0) } else { self.rng.range(0.0, TAU) };
         self.spawn_facing(kind, pos, yaw);
     }
 
@@ -5866,6 +5867,116 @@ mod tests {
     }
 
     #[test]
+    fn giant_is_a_monster_without_zombie_traits_or_goals() {
+        let kind = MobKind::Giant;
+        assert_eq!((MobKind::Frostbite.lan_index(), kind.lan_index(), kind as usize), (88, 89, 89));
+        assert_eq!(MobKind::from_lan_index(89), Some(kind));
+        assert!(kind.is_hostile() && kind.despawns_in_peaceful());
+        assert!(!kind.is_zombie() && !kind.burns_in_sun());
+        assert_ne!(kind.creature(), crate::enchant::Creature::Undead);
+        assert!([Dimension::Overworld, Dimension::Nether, Dimension::End].into_iter().all(|d| !kind.spawns_in(d)));
+        assert_eq!((mob::goals::movement_speed(kind), kind.melee().0), (0.5, 50.0));
+        assert_eq!(minecart::riding_offset(kind), -3.75);
+
+        let world = Grid::flat(10);
+        let at = DVec3::new(0.0, 10.0, 0.0);
+        let c = ctx(at + DVec3::X * 2.5);
+        let mut e = Entities::new(3);
+        e.spawn(kind, at);
+        let yaw = e.mobs[0].yaw;
+        let zombie = Mob::new(MobKind::Zombie, at, yaw);
+        assert_eq!(e.mobs[0].walk_value(&world, &c, at.as_ivec3()), -zombie.walk_value(&world, &c, at.as_ivec3()));
+        assert!(e.monsters_prevent_rest(PlayerId::HOST, (at + DVec3::Y * 11.0, at + DVec3::splat(12.0))));
+        // In melee range in daylight. Even a player hit only knocks it back.
+        for tick in 0..600 {
+            if tick == 300 {
+                assert_eq!(e.melee(0, -DVec3::X, None, 0.0, false, None), None);
+                assert!(e.mobs[0].vel.x < 0.0);
+            }
+            let events = e.update(0.05, &world, &c);
+            assert!(!events.iter().any(|ev| matches!(
+                ev,
+                EntityEvent::PlayerHit { .. } | EntityEvent::Sound { sound: MobSound::Ambient(_), .. }
+            )));
+            let m = &e.mobs[0];
+            assert!(m.hostile_target().is_none() && !m.burning);
+            assert!((m.yaw - yaw).abs() < 1e-5 && m.head_yaw.abs() < 1e-5);
+            if tick < 300 {
+                assert_eq!(m.pos, at);
+            }
+        }
+        assert!(e.mobs[0].pos.x < 0.0 && e.mobs[0].on_ground);
+        assert_eq!(e.mobs[0].health, 99.0);
+        assert_eq!(e.melee(0, DVec3::X, None, 100.0, false, None), Some(kind));
+        assert!(e.items.is_empty());
+        assert_eq!(e.orbs.iter().map(|o| o.value * o.count).sum::<u32>(), 5);
+    }
+
+    #[test]
+    fn giant_falls_and_collides_all_the_way_to_its_head() {
+        let mut world = Grid::flat(10);
+        let mut e = Entities::new(4);
+        let at = DVec3::new(0.0, 10.0, 0.0);
+        let c = ctx(at - DVec3::X * 6.0);
+        e.spawn(MobKind::Giant, at + DVec3::Y * 9.0);
+        for _ in 0..40 {
+            e.update(0.05, &world, &c);
+        }
+        assert!(e.mobs[0].on_ground && e.mobs[0].health < 100.0);
+        assert_eq!(e.mobs[0].pos, at);
+        let ray = |h| e.raycast(c.players[0].pos + DVec3::Y * h, DVec3::X, 10.0);
+        let (i, distance) = ray(11.99).unwrap();
+        assert_eq!(i, 0);
+        assert!((distance - 4.2).abs() < 1e-6);
+        assert!(ray(12.01).is_none());
+        world.set(IVec3::new(2, 21, 0), Block::STONE);
+        e.mobs[0].vel.x = 10.0;
+        e.update(0.05, &world, &c);
+        assert!((e.mobs[0].pos.x - 0.2).abs() < 1e-5);
+        assert_eq!(e.mobs[0].vel.x, 0.0);
+    }
+
+    #[test]
+    fn giant_despawn_counts_bright_ticks_and_respects_persistence() {
+        let mut e = Entities::new(5);
+        let world = Grid::flat(10);
+        let at = DVec3::Y * 10.0;
+        e.spawn(MobKind::Giant, at);
+        let mut c = ctx(at + DVec3::X * 40.0);
+        e.update(0.05, &world, &c);
+        assert_eq!(raid::no_action_time(&e.mobs[0]), 3);
+        c.spawn_light = crate::simulation::lighting::SpawnLight::NIGHT;
+        e.update(0.05, &world, &c);
+        assert_eq!(raid::no_action_time(&e.mobs[0]), 4);
+        e.spawn(MobKind::Giant, at + DVec3::Z * 6.0);
+        e.mobs[1].persistent = true;
+        e.update(0.05, &world, &ctx(at + DVec3::X * 129.0));
+        assert_eq!(e.mobs.len(), 1);
+        assert!(e.mobs[0].persistent);
+    }
+
+    #[test]
+    fn giant_sinks_without_a_float_goal() {
+        let mut water = Grid::flat(0);
+        for x in -2..=2 {
+            for z in -2..=2 {
+                for y in 0..20 {
+                    water.set(IVec3::new(x, y, z), Block::WATER);
+                }
+            }
+        }
+        let mut e = Entities::new(5);
+        e.spawn(MobKind::Giant, DVec3::Y * 6.0);
+        let c = ctx(DVec3::new(8., 6., 0.));
+        for _ in 0..40 {
+            e.update(0.05, &water, &c);
+        }
+        let m = &e.mobs[0];
+        assert!(m.in_water && m.pos.y < 6.0 && m.vel.y < 0.0);
+        assert_eq!(mob_steps::swim(m.kind, false, false, None), Some(mob_steps::StepCue::HostileSwim));
+    }
+
+    #[test]
     fn mob_falls_and_lands() {
         let world = Grid::flat(10);
         let mut e = Entities::new(3);
@@ -7155,6 +7266,7 @@ mod tests {
         let world = Caged(Grid::flat(10), vec![(cell, MobKind::Blaze)]);
         let mut e = Entities::new(17);
         e.spawn(MobKind::Zombie, DVec3::new(2.5, 11.0, 0.5));
+        e.spawn(MobKind::Giant, DVec3::new(6.5, 11.0, 0.5));
         e.spawn(MobKind::Cow, DVec3::new(3.5, 11.0, 0.5));
         let c = ctx(DVec3::new(10.5, 10.0, 0.5));
         for _ in 0..40 {

@@ -284,6 +284,8 @@ pub enum MobKind {
     /// and freezes what it hits. Saved as `frostbite` (see
     /// `entity::frostbite`).
     Frostbite,
+    /// Command-only monster with a sixfold zombie model and no goals.
+    Giant,
 }
 
 impl MobKind {
@@ -320,7 +322,7 @@ impl MobKind {
     pub fn from_lan_index(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
     }
-    pub const ALL: [MobKind; 89] = [
+    pub const ALL: [MobKind; 90] = [
         MobKind::Pig,
         MobKind::Cow,
         MobKind::Sheep,
@@ -410,6 +412,7 @@ impl MobKind {
         MobKind::Shulker,
         MobKind::SulfurCube,
         MobKind::Frostbite,
+        MobKind::Giant,
     ];
 
     /// Lowercase mob name used by commands and saved spawner entries.
@@ -504,6 +507,7 @@ impl MobKind {
             MobKind::Shulker => "shulker",
             MobKind::SulfurCube => "sulfur_cube",
             MobKind::Frostbite => "frostbite",
+            MobKind::Giant => "giant",
         }
     }
 
@@ -516,6 +520,7 @@ impl MobKind {
     /// Collision box dimensions for movement and spawn-space checks.
     pub fn shape(self) -> Shape {
         match self {
+            MobKind::Giant => Shape::new(1.8, 12.0),
             MobKind::Sniffer => Shape::new(0.95, 1.75),
             MobKind::Warden => Shape::new(0.45, 2.9),
             // `EntityType.BREEZE`: 0.6 x 1.77.
@@ -637,7 +642,7 @@ impl MobKind {
             MobKind::Allay => 20.0,
             MobKind::CopperGolem => 12.0,
             MobKind::Creaking => 1.0,
-            MobKind::IronGolem => 100.0,
+            MobKind::IronGolem | MobKind::Giant => 100.0,
             MobKind::SnowGolem => 4.0,
             MobKind::TraderLlama => 30.0,
             MobKind::Spider | MobKind::Bogged => 16.0,
@@ -731,6 +736,7 @@ impl MobKind {
                 | MobKind::Shulker
                 | MobKind::SulfurCube
                 | MobKind::Frostbite
+                | MobKind::Giant
         )
     }
 
@@ -798,6 +804,8 @@ impl MobKind {
             MobKind::Endermite => false,
             // Only End city and ship markers and duplication make them.
             MobKind::Shulker => false,
+            // Command only. No biome spawns giants.
+            MobKind::Giant => false,
             // No biome lists illagers: raids, patrols and mansions bring them
             // (later v0.15 tracks), vexes come only from evokers and
             // illusioners only from commands.
@@ -1120,6 +1128,7 @@ impl MobKind {
             MobKind::Drowned => (3.0, Cause::mob("was slain by a drowned")),
             // v1.9 Track 4: `Zombie.createAttributes`' 3.
             MobKind::Frostbite => (3.0, Cause::mob("was slain by a frostbite")),
+            MobKind::Giant => (50.0, Cause::mob("was slain by a giant")),
             MobKind::Silverfish => (1.0, Cause::mob("was slain by a silverfish")),
             MobKind::Endermite => (super::endermite::ATTACK_DAMAGE, Cause::mob("was slain by an endermite")),
             MobKind::PolarBear => (6.0, Cause::mob("was slain by a polar bear")),
@@ -1184,7 +1193,7 @@ impl MobKind {
             // `entities/happy_ghast` has no pools. A nautilus's shell is rolled in `drops`.
             MobKind::CamelHusk => &[(Item::ROTTEN_FLESH, 2, 3)],
             MobKind::ZombieNautilus => &[(Item::ROTTEN_FLESH, 0, 3)],
-            MobKind::HappyGhast | MobKind::Nautilus => &[],
+            MobKind::HappyGhast | MobKind::Nautilus | MobKind::Giant => &[],
             MobKind::Creeper => &[(Item::GUNPOWDER, 0, 2)],
             MobKind::Spider | MobKind::CaveSpider => &[(Item::STRING, 0, 2), (Item::SPIDER_EYE, -1, 1)],
             MobKind::ZombifiedPiglin => &[(Item::ROTTEN_FLESH, 0, 1), (Item::GOLD_NUGGET, 0, 1)],
@@ -3244,6 +3253,10 @@ impl Mob {
         let dtf = dt as f32;
         if !self.no_ai() {
             self.idle += dtf;
+            // Monster.updateNoActionTime adds two more ticks in bright light.
+            if self.kind == MobKind::Giant && self.light_magic_value(world, ctx) > 0.5 {
+                self.idle += 2.0 * dtf;
+            }
         }
         // R13b: a hit's player source never outlives its hit.
         self.hit_player = None;
@@ -3377,7 +3390,7 @@ impl Mob {
             // v1.0 final Track F4: Java's iron golem has no ambient call,
             // and a turtle calls only as an adult on land
             // (`Turtle.getAmbientSound`).
-            && self.kind != MobKind::IronGolem
+            && !matches!(self.kind, MobKind::IronGolem | MobKind::Giant)
             && (self.kind != MobKind::Turtle || (!self.is_baby() && self.on_ground && !self.in_water))
             && self
                 .sniffer
@@ -4013,6 +4026,11 @@ impl Mob {
         // v1.13 Track 3: a mod's intent takes the place of its own goals.
         if self.steered() {
             return self.follow_intent(dt, world, ctx, rng, events);
+        }
+        // Giant inherits Mob's empty registerGoals. It still travels under
+        // gravity, pushes and knockback like any other ground mob.
+        if self.kind == MobKind::Giant {
+            return (None, 0.0);
         }
         if self.creaking.is_some() {
             return self.creaking_think(world, ctx, rng, events);

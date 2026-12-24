@@ -133,6 +133,7 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Bogged => (BOGGED, None),
         K::Parched => (PARCHED, None),
         K::Zombie => (ZOMBIE, Some(ZOMBIE_BABY)),
+        K::Giant => (ZOMBIE, None),
         K::Husk => (HUSK, Some(HUSK_BABY)),
         K::Drowned => (DROWNED, Some(DROWNED_BABY)),
         K::Frostbite => (FROSTBITE, Some(FROSTBITE_BABY)),
