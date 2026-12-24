@@ -394,7 +394,8 @@ fn the_end_checks_every_passenger_then_returns_the_boat_to_world_spawn() {
     });
     c.resolve_player_trips();
     let id = check_seats(&c, &party);
-    assert_eq!(c.mobs.entities.cart(id).unwrap().pos, c.spawn_top());
+    let landing = c.spawn_top();
+    assert_eq!(c.mobs.entities.cart(id).unwrap().pos, landing);
     assert_eq!(c.session().spawn_anchor, Some(EXIT));
 }
 
