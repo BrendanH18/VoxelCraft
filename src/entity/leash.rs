@@ -929,6 +929,9 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     if let Some(pitch) = v["pitch"].as_f64() {
         let limit = std::f64::consts::FRAC_PI_2;
         m.head_pitch = pitch.clamp(-limit, limit) as f32;
+        // No earlier pose exists on load. A frozen mob may be drawn
+        // repeatedly before it takes a single simulation step.
+        m.previous_pose[2] = m.head_pitch;
     }
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();

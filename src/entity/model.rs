@@ -1126,15 +1126,15 @@ pub fn build<'a>(
         }
         let pos = m.previous_pos.lerp(m.pos, alpha) + image;
         let rel = (pos - camera).as_vec3();
-        let center = rel + Vec3::Y * m.selection_shape().height as f32 * 0.5;
+        let shape = m.selection_shape();
+        let center = rel + Vec3::Y * shape.height as f32 * 0.5;
         let radius = if m.polar_bear.is_some() || m.kind == MobKind::Giant {
-            (m.selection_shape().height as f32 * 0.5 + m.shape().half_width as f32).max(1.5)
+            (shape.height as f32 * 0.5 + shape.half_width as f32).max(1.5)
         } else {
             1.5
         };
-        let shape = m.shape();
         // Keep Java's tracking, distance and fog limits for both passes.
-        if !view.mob(m.kind, pos, pos - camera, shape.half_width, shape.height, radius) || view.fogged(center, radius) {
+        if !view.mob(m.kind, pos, pos - camera, shape.half_width, shape.height, radius) {
             continue;
         }
         let name = if out.names_hidden { None } else { labels::mob_name(m, rel, out.picked_mob == Some(m.uid)) };

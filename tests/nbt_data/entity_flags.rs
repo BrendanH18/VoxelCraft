@@ -96,6 +96,7 @@ fn reload_and_data_edits_cover_all_existing_command_entity_lists() {
             assert!((body.to_degrees() - 132.).abs() < 0.001, "{kind:?}");
             assert_eq!(head, 0., "{kind:?} has a body-relative head turn");
             assert!((pitch.to_degrees() + 25.).abs() < 0.001, "{kind:?}");
+            assert_eq!(m.render_pose(0.)[..3], [body, head, pitch], "first frame for {kind:?}");
         }
     };
     frozen(&g);
