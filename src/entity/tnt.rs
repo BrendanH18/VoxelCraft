@@ -46,6 +46,7 @@ pub struct PrimedTnt {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
@@ -70,6 +71,7 @@ impl PrimedTnt {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -90,6 +92,7 @@ impl PrimedTnt {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -100,7 +103,7 @@ impl PrimedTnt {
     /// `explosion_power` and `owner`).
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "fuse": self.fuse,
@@ -113,7 +116,9 @@ impl PrimedTnt {
             "uuid": super::holder::save(self.uuid),
             // v1.12 Track 6: Java's `Tags`, once it has any.
             "tags": super::tags::save(self.tags),
-        })
+        });
+        self.map_data.write(&mut v);
+        v
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -132,6 +137,7 @@ impl PrimedTnt {
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
             tags: super::tags::saved(v),
+            map_data: super::flags::MapData::read(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
             honey_sliding: false,
@@ -165,7 +171,9 @@ impl PrimedTnt {
             }
             return false;
         }
-        self.vel.y -= GRAVITY * dt;
+        if !self.map_data.has(super::flags::Flag::NoGravity) {
+            self.vel.y -= GRAVITY * dt;
+        }
         let mut delta = self.vel * dt;
         // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
         let (min, max) = SHAPE.aabb(self.pos);

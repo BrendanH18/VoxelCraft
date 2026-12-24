@@ -195,13 +195,13 @@ impl StackName {
         styled.or_else(|| words.as_str().and_then(Self::new)).unwrap_or_default()
     }
 
-    fn to_hex(self) -> String {
+    pub(crate) fn to_hex(self) -> String {
         let styled = self.text().filter(|t| t.is_styled()).map(|t| format!("{STYLED_MARK}{}", crate::text::encode(&t)));
         let text = styled.as_deref().or(self.as_str()).unwrap_or("");
         hex_text(text)
     }
 
-    fn from_hex(text: &str) -> Option<Self> {
+    pub(crate) fn from_hex(text: &str) -> Option<Self> {
         let decoded = read_hex_text(text, STYLED_NAME_MAX)?;
         let text = decoded.as_str();
         match text.strip_prefix(STYLED_MARK) {

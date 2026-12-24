@@ -279,6 +279,7 @@ impl Entities {
             if !m.alive() {
                 continue;
             }
+            let start = events.len();
             match m.kind {
                 MobKind::Wolf => {
                     // Its armor's crack or break.
@@ -357,6 +358,7 @@ impl Entities {
                 }
                 _ => {}
             }
+            m.filter_sounds(events, start);
         }
     }
 
@@ -375,7 +377,7 @@ impl Entities {
         if scared.is_empty() {
             return;
         }
-        for m in self.mobs.iter().filter(|m| m.kind == MobKind::Cat && m.alive()) {
+        for m in self.mobs.iter().filter(|m| m.kind == MobKind::Cat && m.alive() && !m.silent()) {
             if scared.iter().any(|p| (m.pos - *p).abs().max_element() < 16.0)
                 && let Some(cue) = m.pet_cue(PetCall::Hiss)
             {
@@ -401,7 +403,7 @@ impl Entities {
     /// sniffer's, armadillo's, nautiluses' and the sulfur cube's own; the
     /// other animals eat silently in Java.
     pub(crate) fn eating_sound(&mut self, index: usize) {
-        let Some(m) = self.mobs.get(index) else { return };
+        let Some(m) = self.mobs.get(index).filter(|m| !m.silent()) else { return };
         let Some(cue) = eating_cue(m) else { return };
         let pos = m.pos + DVec3::Y * (m.shape().height * 0.8);
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos });

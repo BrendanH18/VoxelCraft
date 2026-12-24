@@ -465,6 +465,7 @@ pub fn shelf_items(world: &World, camera: DVec3, out: &mut Vec<BlockModel>) {
                 * Mat4::from_translation(Vec3::new(0.0, -(low + high) / 2.0, 0.0))
                 * local;
             out.push(BlockModel {
+                outline: None,
                 loose: None,
                 patterns: None,
                 lid: None,

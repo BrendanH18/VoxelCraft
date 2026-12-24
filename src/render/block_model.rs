@@ -14,6 +14,8 @@ use crate::world::shape;
 /// A block drawn outside the chunk meshes.
 #[derive(Clone, Copy, Debug)]
 pub struct BlockModel {
+    /// The owning entity's outline, including its team colour.
+    pub outline: Option<[u8; 3]>,
     /// World position of the minimum corner.
     pub min: DVec3,
     /// Edge length in blocks.
@@ -111,6 +113,7 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
     let tint =
         tint.or_else(|| crate::inventory::components::icon_tint(&stack)).map_or([255; 4], |[r, g, b]| [r, g, b, 255]);
     BlockModel {
+        outline: None,
         loose: None,
         min: DVec3::ZERO,
         size: 1.0,
@@ -163,6 +166,7 @@ pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
         translucent: b.block.item_translucent(),
         mesh: None,
         transform: Some(b.transform),
+        outline: None,
         // Java draws them with no place in the world (`BlockModelResolver`):
         // the first variant, in the colours of no biome.
         loose: Some(voxelcraft::resource_pack::models::Loose {
@@ -182,6 +186,7 @@ pub const GLINT: u32 = 1 << 31;
 pub(super) struct ModelVertices {
     pub(super) opaque: Vec<BlockVertex>,
     pub(super) translucent: Vec<BlockVertex>,
+    outline: Vec<BlockVertex>,
 }
 
 #[repr(C)]
@@ -256,10 +261,16 @@ pub(super) fn vertices(
     ticks: f64,
     masks: &mut super::hand::SpriteMasks,
 ) -> ModelVertices {
-    let mut all = ModelVertices { opaque: Vec::with_capacity(models.len() * 36), translucent: Vec::new() };
+    let mut all = ModelVertices { opaque: Vec::with_capacity(models.len() * 36), ..Default::default() };
     for m in models {
         let start = all.opaque.len();
         model_vertices(&mut all.opaque, m, camera, ticks, masks);
+        if let Some(rgb) = m.outline {
+            // Use the model's own triangles, UVs and alpha cutouts. The
+            // unlit mask has the light attribute free for its exact RGB.
+            let light = rgb.map(|c| f32::from(c) / 255.0);
+            all.outline.extend(all.opaque[start..].iter().map(|v| BlockVertex { light, ..*v }));
+        }
         if m.glint {
             all.opaque[start..].iter_mut().for_each(|v| v.layer |= GLINT);
         }
@@ -744,6 +755,8 @@ impl super::pipelines::Retarget for BlockModelPass {
 }
 
 pub(super) struct BlockModelPass {
+    mask: wgpu::RenderPipeline,
+    outline: std::ops::Range<u32>,
     caster: wgpu::RenderPipeline,
     caster_runs: super::sun::Runs,
     pipelines: Pipelines,
@@ -778,6 +791,14 @@ impl BlockModelPass {
             attributes: &VERTEX_ATTRIBUTES,
         };
         let caster = super::sun::pipeline(device, layout, &shader, "vs_main", &vertices, true);
+        let mask = super::entity::EntityPass::mask_pipeline(
+            device,
+            layout,
+            &shader,
+            "model outlines",
+            "vs_main",
+            vertices.clone(),
+        );
         let layout = layout.clone();
         let pipeline = move |device: &wgpu::Device, format, label, entry_point, translucent: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -820,6 +841,8 @@ impl BlockModelPass {
         };
         let capacity = 36 * 16;
         Self {
+            mask,
+            outline: 0..0,
             pipelines: make(device, format),
             make: Box::new(make),
             caster_runs: Default::default(),
@@ -866,10 +889,11 @@ impl BlockModelPass {
         ticks: f64,
         sun: Option<&super::sun::Projection>,
     ) {
-        let ModelVertices { opaque: mut verts, mut translucent } =
+        let ModelVertices { opaque: mut verts, mut translucent, mut outline } =
             vertices(models, camera, ticks, &mut self.sprite_masks);
         // v1.0 gap track 6c: items in third-person and mob hands.
         let more = vertices(held, camera, ticks, &mut self.sprite_masks);
+        outline.extend(more.outline);
         verts.extend(more.opaque);
         translucent.extend(more.translucent);
         super::signs::vertices(signs, camera, &mut verts);
@@ -894,12 +918,27 @@ impl BlockModelPass {
         verts.extend(hand_translucent);
         self.world = 0..world;
         self.hands = [world..held, blended..verts.len() as u32];
+        let start = verts.len() as u32;
+        verts.extend(outline);
+        self.outline = start..verts.len() as u32;
         if verts.len() > self.capacity {
             self.capacity = verts.len().next_power_of_two();
             self.buffer = Self::create_buffer(device, self.capacity);
         }
         if !verts.is_empty() {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&verts));
+        }
+    }
+
+    pub(super) fn glowing(&self) -> bool {
+        !self.outline.is_empty()
+    }
+
+    pub(super) fn draw_mask(&self, pass: &mut super::submission::Pass<'_>) {
+        if self.glowing() {
+            pass.set_pipeline(&self.mask);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            pass.draw(self.outline.clone(), 0..1);
         }
     }
 
@@ -1018,6 +1057,7 @@ mod tests {
     #[test]
     fn cubes_and_plants_get_their_triangles() {
         let at = |block| BlockModel {
+            outline: None,
             loose: None,
             patterns: None,
             lid: None,
@@ -1039,6 +1079,14 @@ mod tests {
         let icon = BlockModel { icon: Some(crate::world::block::tex::ITEM_BASE), yaw: 1.0, ..at(Block::AIR) };
         let mut masks = super::super::hand::SpriteMasks::default();
         let v = vertices(&[at(Block::SAND), at(Block::POPPY), icon], DVec3::new(10.0, 64.0, 5.0), 0.0, &mut masks);
+        assert!(v.outline.is_empty());
+        let marked = BlockModel { outline: Some([0, 255, 0]), ..icon };
+        let mask = vertices(&[at(Block::SAND), marked], marked.min, 0.0, &mut masks).outline;
+        assert_eq!(mask.len(), v.opaque.len() - 48);
+        for (m, shown) in mask.iter().zip(&v.opaque[48..]) {
+            assert_eq!((m.pos, m.uv, m.layer), (shown.pos, shown.uv, shown.layer));
+            assert_eq!(m.light, [0., 1., 0.]);
+        }
         let v = v.opaque;
         // v1.0 gap track 6b: the icon is extruded, its two faces and edges.
         assert!(v.len() > 36 + 12 + 12, "{}", v.len());
@@ -1090,6 +1138,7 @@ mod tests {
     #[test]
     fn glinting_and_translucent_items_are_flagged_and_set_apart() {
         let item = |translucent, glint| BlockModel {
+            outline: None,
             loose: None,
             patterns: None,
             lid: None,
@@ -1123,6 +1172,7 @@ mod tests {
         use crate::world::block::Facing;
         use voxelcraft::world::{slab_stair_states as ss, turned_blocks};
         let model = |block, moving: bool| BlockModel {
+            outline: None,
             loose: moving.then_some(voxelcraft::resource_pack::models::Loose { seed: [0; 3], biome: [0xFF_FFFF; 4] }),
             patterns: None,
             lid: None,
@@ -1219,6 +1269,7 @@ mod tests {
         let mut masks = super::super::hand::SpriteMasks::default();
         for stack in [banner, shield] {
             let m = BlockModel {
+                outline: None,
                 loose: None,
                 min: DVec3::ZERO,
                 size: 1.0,
@@ -1282,6 +1333,7 @@ mod tests {
             println!("{what:>22}: {:7.1} us, {count} vertices", best * 1e6);
         }
         let dropped = |i: i32| BlockModel {
+            outline: None,
             loose: None,
             min: DVec3::new(f64::from(i % 25) - 12.0, 0.0, -6.0),
             size: 0.5,

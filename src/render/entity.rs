@@ -386,7 +386,7 @@ impl EntityPass {
     }
 
     /// A Glowing mask pipeline (no depth, no culling) for `entry_point`.
-    fn mask_pipeline(
+    pub(super) fn mask_pipeline(
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
         shader: &wgpu::ShaderModule,
@@ -607,6 +607,9 @@ impl Renderer {
         self.held_models.clear();
         self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
         self.held_models.extend(mesh.placed_blocks().iter().map(super::block_model::placed_model));
+        for (index, rgb) in mesh.model_outlines() {
+            self.held_models[index].outline = Some(rgb);
+        }
         let e = &mut self.entities;
         e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();

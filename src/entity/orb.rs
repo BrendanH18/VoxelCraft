@@ -32,6 +32,7 @@ pub const MERGE_ID_MODULUS: u32 = 40;
 pub struct XpOrb {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
@@ -80,6 +81,7 @@ impl XpOrb {
         let phase = rng.range(0.0, std::f32::consts::TAU);
         Self {
             tags: Default::default(),
+            map_data: Default::default(),
             uuid: Default::default(),
             portal_cooldown: 0,
             value,
@@ -119,6 +121,15 @@ impl XpOrb {
     /// truncated); returns false once the orb, with every orb merged into
     /// it, is gone.
     pub fn hurt(&mut self, amount: f32) -> bool {
+        if self.map_data.has(super::flags::Flag::Invulnerable) {
+            return true;
+        }
+        self.hurt_after_check(amount)
+    }
+
+    /// The command path already checked the damage source, including
+    /// bypass damage and attacks by Creative players.
+    pub(super) fn hurt_after_check(&mut self, amount: f32) -> bool {
         self.health = (self.health as f32 - amount) as i32;
         self.health > 0
     }
@@ -141,7 +152,10 @@ impl XpOrb {
     ) -> bool {
         self.age += dt as f32;
         self.ticks = self.ticks.wrapping_add(1);
-        if self.age >= LIFETIME || physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()) {
+        if self.age >= LIFETIME
+            || !self.map_data.has(super::flags::Flag::Invulnerable)
+                && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire())
+        {
             return false;
         }
         let ticks = dt * 20.0;
@@ -151,7 +165,7 @@ impl XpOrb {
             let drag = 0.99f64.powf(ticks);
             self.vel.x *= drag;
             self.vel.z *= drag;
-        } else {
+        } else if !self.map_data.has(super::flags::Flag::NoGravity) {
             self.vel.y -= GRAVITY * dt;
         }
         if physics::overlaps_solid(world, self.pos, SHAPE) {
@@ -219,13 +233,18 @@ impl XpOrb {
         let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        let flags = self.map_data.field();
         let digits = super::saved_motion::age_precision(self.age);
-        format!("{:.3},{:.3},{:.3},{:.digits$},{},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, self.value, self.count)
+        format!(
+            "{:.3},{:.3},{:.3},{:.digits$},{},{}{tail}{cooldown}{flags}",
+            p.x, p.y, p.z, self.age, self.value, self.count
+        )
     }
 
     /// Restores a stationary orb, rejecting nonfinite positions and empty counts.
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
         let mut f: Vec<&str> = text.split(',').collect();
+        let data = super::flags::MapData::take_field(&mut f);
         let cooldown = super::portal_travel::take_cooldown_field(&mut f).unwrap_or(0);
         let (&[x, y, z, age, value, count], health) = (&f[..f.len().min(6)], f.get(6)) else { return None };
         if f.len() > 8 {
@@ -234,6 +253,7 @@ impl XpOrb {
         let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
         // A command can create a zero-value orb (`ExperienceOrb`'s default).
         let mut orb = Self::new(value.parse().ok()?, DVec3::new(num(x)?, num(y)?, num(z)?), rng);
+        orb.map_data = data;
         orb.vel = DVec3::ZERO;
         orb.age = num(age)?.clamp(f64::from(i16::MIN) / 20., f64::from(i16::MAX) / 20.) as f32;
         orb.count = count.parse().ok().filter(|&c| c > 0)?;

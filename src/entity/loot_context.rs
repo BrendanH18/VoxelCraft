@@ -175,6 +175,12 @@ impl Mob {
                 -f64::from(self.head_pitch).to_degrees(),
             ],
             bounds: Some(self.aabb()),
+            mob_flags: Some(crate::loot_data::MobFlagView {
+                flags: self.saved_flags(),
+                portal_cooldown: self.portal_cooldown,
+                can_pick_up_loot: self.can_pick_up_loot,
+                persistent: self.persistent,
+            }),
             flags: Flags {
                 on_ground: self.on_ground,
                 on_fire: self.burning,

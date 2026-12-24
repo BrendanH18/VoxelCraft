@@ -158,7 +158,7 @@ impl Game {
             .map_or(reach, |d| d.min(reach));
         if let Some((i, _)) = self.mobs.entities.raycast(eye, dir, wall) {
             let m = &self.mobs.entities.mobs[i];
-            if m.effects.has(Effect::Invisibility) {
+            if m.invisible() {
                 return None;
             }
             let kind = m

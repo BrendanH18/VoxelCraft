@@ -157,8 +157,6 @@ enum Op {
 
 /// `Rabbit.createAttributes`: `MOVEMENT_SPEED` 0.3.
 const MOVEMENT_SPEED: f64 = 0.3;
-/// `Attributes.GRAVITY`.
-const GRAVITY: f64 = 0.08;
 
 impl Hop {
     /// `MoveControl.setWantedPosition` with `RabbitMoveControl`'s
@@ -328,19 +326,14 @@ impl Mob {
         // `travel`.
         let input = DVec3::new(0.0, 0.0, h.zza);
         let falling = dm.y <= 0.0;
-        let gravity =
-            if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) { 0.01 } else { GRAVITY };
+        let gravity = self.effective_gravity(*dm);
         if liquid {
             let from_y = self.pos.y;
             move_relative(dm, f64::from(0.02_f32), input, self.yrot());
             self.java_move(w, dm, self.step_height());
             if in_water {
                 *dm *= f64::from(0.8_f32);
-                if !(falling && (dm.y - 0.005).abs() >= 0.003 && (dm.y - gravity / 16.0).abs() < 0.003) {
-                    dm.y -= gravity / 16.0;
-                } else {
-                    dm.y = -0.003;
-                }
+                *dm = super::ground::fluid_falling_adjusted(gravity, falling, *dm);
             } else {
                 *dm *= 0.5;
                 dm.y -= gravity / 4.0;

@@ -277,6 +277,7 @@ impl Entities {
             if !self.mobs[i].simulation_active || !self.mobs[i].alive() || self.mobs[i].panda.is_none() {
                 continue;
             }
+            let start = events.len();
             let mut s = self.mobs[i].panda.take().unwrap();
             s.scared = s.variant() == Gene::Worried && self.thundering;
             if self.mobs[i].in_water {
@@ -290,26 +291,26 @@ impl Entities {
                     s.sitting = false;
                 }
             }
-            let target = s
-                .target
-                .and_then(|a| match a.foe {
-                    Foe::Player(id) => ctx
-                        .players
-                        .iter()
-                        .find(|p| {
-                            p.id == id
-                                && p.alive
-                                && p.targetable
-                                && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
-                        })
-                        .map(|p| Aim { foe: a.foe, pos: p.pos, shape: p.shape, eye: p.eye_height() }),
-                    Foe::Mob(id) => self
-                        .mobs
-                        .iter()
-                        .find(|m| m.uid == id && m.alive() && m.simulation_active)
-                        .map(|m| Aim { foe: a.foe, pos: m.pos, shape: m.shape(), eye: m.eye_height() }),
-                })
-                .filter(|a| a.pos.distance_squared(self.mobs[i].pos) <= 256.0);
+            let target =
+                s.target
+                    .and_then(|a| match a.foe {
+                        Foe::Player(id) => ctx
+                            .players
+                            .iter()
+                            .find(|p| {
+                                p.id == id
+                                    && p.alive
+                                    && p.targetable
+                                    && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
+                            })
+                            .map(|p| Aim { foe: a.foe, pos: p.pos, shape: p.shape, eye: p.eye_height() }),
+                        Foe::Mob(id) => self
+                            .mobs
+                            .iter()
+                            .find(|m| m.uid == id && m.alive() && m.ticking())
+                            .map(|m| Aim { foe: a.foe, pos: m.pos, shape: m.shape(), eye: m.eye_height() }),
+                    })
+                    .filter(|a| a.pos.distance_squared(self.mobs[i].pos) <= 256.0);
             s.target = if s.did_bite || s.got_bamboo { None } else { target };
             if s.target.is_none() {
                 s.got_bamboo = false;
@@ -441,6 +442,7 @@ impl Entities {
                     m.animal.as_mut().unwrap().mouth = Some(self.items.swap_remove(j).stack);
                 }
             }
+            self.mobs[i].filter_sounds(events, start);
             self.mobs[i].panda = Some(s);
         }
         for (index, pos, shape) in sneezes {

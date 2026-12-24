@@ -599,15 +599,7 @@ fn a_pumpkin_or_skull_on_an_armor_stand_sits_on_its_head() {
         stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(item, 1));
         let feet = Vec3::new(3.0, -1.0, 7.0);
         let mut mesh = EntityMesh::default();
-        crate::entity::model::decorations::armor_stand(
-            feet,
-            90.0,
-            9.0,
-            &stand.armor,
-            stand.settings(),
-            ([255; 4], 0),
-            &mut mesh,
-        );
+        crate::entity::model::decorations::armor_stand(feet, &stand, 9.0, ([255; 4], 0), &mut mesh);
         let [worn] = mesh.held_items() else { panic!("one worn model, not {}", mesh.held_items().len()) };
         let at = |x, y, z| (worn.transform.transform_point3(Vec3::new(x, y, z)) - feet) * 16.0;
         let (a, b) = (at(0.0, 0.0, 0.0), at(1.0, top, 1.0));
@@ -627,15 +619,7 @@ fn a_stand_shows_the_material_a_stacks_own_equippable_names() {
         let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
         stand.armor[ArmorPiece::Chestplate as usize] = stack;
         let mut mesh = EntityMesh::flat();
-        crate::entity::model::decorations::armor_stand(
-            Vec3::ZERO,
-            0.0,
-            9.0,
-            &stand.armor,
-            stand.settings(),
-            ([255; 4], 0),
-            &mut mesh,
-        );
+        crate::entity::model::decorations::armor_stand(Vec3::ZERO, &stand, 9.0, ([255; 4], 0), &mut mesh);
         assert!(mesh.held_items().is_empty());
         mesh.iter().map(|v| (v.pos.map(f32::to_bits), v.color)).collect::<Vec<_>>()
     };

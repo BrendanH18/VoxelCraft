@@ -216,7 +216,7 @@ impl Game {
         near: &dyn Fn(DVec3) -> bool,
         wanted: &mut Vec<Instance>,
     ) {
-        for m in entities.mobs.iter().filter(|m| m.alive() && near(m.pos)) {
+        for m in entities.mobs.iter().filter(|m| m.alive() && !m.silent() && near(m.pos)) {
             let owner = u64::from(m.uid);
             match m.kind {
                 MobKind::Bee => {
@@ -258,7 +258,11 @@ impl Game {
                 _ => {}
             }
         }
-        for c in entities.minecarts.iter().filter(|c| c.kind.is_minecart() && near(c.pos)) {
+        for c in entities
+            .minecarts
+            .iter()
+            .filter(|c| c.kind.is_minecart() && !c.map_data.has(voxelcraft::entity::flags::Flag::Silent) && near(c.pos))
+        {
             let volume = crate::entity::minecart::rolling_volume(c.vel.with_y(0.0).length() / 20.0);
             let sound = Sound::Minecart(crate::entity::minecart::Cue::Rolling);
             wanted.push(Instance::looping(level, Kind::Minecart, u64::from(c.id), sound, c.pos, volume, 1.0));
@@ -320,7 +324,10 @@ pub(super) fn own_sound_instances(own: Own<'_>, elytra: &mut ElytraSound, wanted
         inst
     };
     if let Some(id) = player.vehicle {
-        if let Some(cart) = entities.cart(id).filter(|c| c.kind.is_minecart()) {
+        if let Some(cart) = entities
+            .cart(id)
+            .filter(|c| c.kind.is_minecart() && !c.map_data.has(voxelcraft::entity::flags::Flag::Silent))
+        {
             let speed = cart.vel.with_y(0.0).length() / 20.0;
             let under = player.head_in_water(world);
             for (kind, cue, underwater) in [
@@ -331,7 +338,7 @@ pub(super) fn own_sound_instances(own: Own<'_>, elytra: &mut ElytraSound, wanted
                 let inst = Instance::looping(level, kind, u64::from(id), Sound::Minecart(cue), cart.pos, volume, 1.0);
                 wanted.push(none(inst));
             }
-        } else if let Some(m) = entities.mount(id) {
+        } else if let Some(m) = entities.mount(id).filter(|m| !m.silent()) {
             let riding = match m.kind {
                 MobKind::HappyGhast => Some((C::HappyGhastRiding, false)),
                 MobKind::Nautilus | MobKind::ZombieNautilus => Some((C::NautilusRiding, true)),

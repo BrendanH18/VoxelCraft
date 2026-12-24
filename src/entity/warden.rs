@@ -702,9 +702,10 @@ impl Entities {
                 break;
             }
             let m = &self.mobs[i];
-            if m.warden.is_none() || !m.alive() || !w.is_entity_ticking(m.pos.floor().as_ivec3()) {
+            if m.warden.is_none() || !m.alive() || m.no_ai() || !w.is_entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
+            let start = self.pending_sounds.len();
             let mut s = self.mobs[i].warden.take().unwrap();
             s.team = self.mobs[i].team;
             self.warden_settle_hurts(i, &mut s, ctx);
@@ -721,6 +722,7 @@ impl Entities {
                     break;
                 }
             }
+            self.mobs[i].filter_sounds(&mut self.pending_sounds, start);
             if removed {
                 // `Digging.stop`: discarded, without loot or experience.
                 self.mobs.swap_remove(i);

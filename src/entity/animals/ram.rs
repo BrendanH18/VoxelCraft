@@ -86,7 +86,7 @@ impl Entities {
         let mut visit = |j: usize| {
             let m = &self.mobs[j];
             if !m.alive()
-                || !m.simulation_active
+                || !m.ticking()
                 || matches!(m.kind, MobKind::Goat | MobKind::Ghast)
                 || goat.allied_to_mob(ctx, m)
             {

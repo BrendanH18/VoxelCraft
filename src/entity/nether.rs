@@ -713,7 +713,7 @@ impl Entities {
             return;
         }
         let mut fallen = Vec::new();
-        for m in self.mobs.iter().filter(|m| m.simulation_active) {
+        for m in self.mobs.iter().filter(|m| m.ticking()) {
             if m.alive() {
                 self.nether_view.push(Seen::from(m));
             } else {
@@ -724,7 +724,7 @@ impl Entities {
         let allow_pickup = self.villager_griefing;
         let mut hunts = Vec::new();
         for m in mobs.iter_mut() {
-            if m.nether.is_none() || !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
+            if m.nether.is_none() || !m.alive() || m.no_ai() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
             let n = m.nether.as_mut().unwrap();
@@ -1459,6 +1459,10 @@ impl Entities {
                 (m.persistent
                     // v1.4 Track 5: a tagged mob keeps its tags.
                     || !m.tags.is_empty()
+                    || !m.flags.is_empty()
+                    || m.name.as_str().is_some()
+                    || m.can_pick_up_loot
+                    || m.portal_cooldown > 0
                     || m.lightning_charged
                     || m.ignited
                     || m.kind.never_distance_despawns()
@@ -2382,8 +2386,8 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if let Some(s) = &m.illager {
         v["illager"] = s.save();
     }
-    if m.can_pick_up_loot {
-        v["can_pick_up_loot"] = true.into();
+    if m.can_pick_up_loot || m.kind == MobKind::PiglinBrute {
+        v["can_pick_up_loot"] = m.can_pick_up_loot.into();
     }
     if let Some(s) = &m.happy_ghast {
         v["happy_ghast"] = s.save();
@@ -2463,7 +2467,6 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         return None;
     }
     let mut m = Mob::new(kind, pos, v["yaw"].as_f64().unwrap_or(0.0) as f32);
-    m.persistent = v["persistence_required"].as_bool().unwrap_or(true);
     // v1.0 second gap round R3: `Motion`, blocks a tick (absent: at rest).
     if let Some(motion) = v["motion"]
         .as_array()
@@ -2478,6 +2481,8 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     // v1.2 Track 3: `OnGround` (absent: standing).
     m.on_ground = v["on_ground"].as_bool().unwrap_or(true);
     super::leash::load(&mut m, &v["identity"]);
+    // A name tag sets persistence, a CustomName in command data needn't.
+    m.persistent = v["persistence_required"].as_bool().unwrap_or(true);
     m.uid =
         v["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|u| *u < super::mounts::MOB_VEHICLE).unwrap_or(0);
     m.riding = v["riding"].as_u64().and_then(|u| u32::try_from(u).ok());

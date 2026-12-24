@@ -118,6 +118,14 @@ pub(crate) fn next_watch() -> u32 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Command rotations are absolute. `Mob`'s drawn head is relative to
+/// the body. A NoAI mob has no look tick to reconcile the two later.
+fn face_mob(m: &mut Mob, yaw: f32, pitch: f32) {
+    (m.yaw, m.body_yaw, m.head_yaw, m.head_pitch) = (yaw, yaw, 0.0, pitch);
+    m.look.head = crate::knockback::java_yaw_degrees(yaw);
+    m.look.pitch = -pitch.to_degrees();
+}
+
 impl Entities {
     /// What to follow `key`'s entity by, when it keeps no UUID; `falling` is
     /// the world's falling blocks.
@@ -163,10 +171,15 @@ impl Entities {
 
     /// The long-lived entity lists, mobs first.
     pub fn targets(&self) -> impl Iterator<Item = Key> + '_ {
+        (0..self.mobs.len()).map(Key::Mob).chain(self.other_targets())
+    }
+
+    /// A snapshot of the other list lengths, so the renderer can borrow
+    /// its mesh while reading the corresponding entities.
+    pub(super) fn other_targets(&self) -> impl Iterator<Item = Key> + use<> {
         let list = |n: usize, key: fn(usize) -> Key| (0..n).map(key);
         let dragon = self.fight.as_ref().is_some_and(|f| f.dragon.is_some());
-        list(self.mobs.len(), Key::Mob)
-            .chain(list(self.items.len(), Key::Item))
+        list(self.items.len(), Key::Item)
             .chain(list(self.orbs.len(), Key::Orb))
             .chain(list(self.minecarts.len(), Key::Cart))
             .chain(list(self.decor.len(), Key::Decor))
@@ -293,6 +306,9 @@ impl Entities {
 
     /// `Entity.getName`: the custom name, else the type's (an item's own).
     pub fn target_name(&self, key: Key) -> String {
+        if let Some(name) = self.target_map_data(key).and_then(|(data, _)| data.name.as_str()) {
+            return name.to_owned();
+        }
         match key {
             Key::Mob(i) => {
                 let Some(m) = self.mobs.get(i) else { return String::new() };
@@ -378,7 +394,7 @@ impl Entities {
                 (m.pos, m.previous_pos) = (pos, pos);
                 m.vel.y = 0.0;
                 if let (Some(yaw), Some(pitch)) = (yaw, pitch) {
-                    (m.yaw, m.head_yaw, m.head_pitch) = (yaw, yaw, pitch);
+                    face_mob(m, yaw, pitch);
                 }
             }
             Key::Item(i) => {
@@ -457,8 +473,7 @@ impl Entities {
         match key {
             Key::Mob(i) => {
                 if let Some(m) = self.mobs.get_mut(i) {
-                    (m.yaw, m.head_yaw) = (yaw, yaw);
-                    m.head_pitch = -(rotation[1] as f32).to_radians();
+                    face_mob(m, yaw, -(rotation[1] as f32).to_radians());
                 }
             }
             Key::Item(i) => self.items.get_mut(i).into_iter().for_each(|e| e.yaw = yaw),

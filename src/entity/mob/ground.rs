@@ -724,8 +724,10 @@ impl Mob {
 
     /// `LivingEntity.getEffectiveGravity`: Slow Falling caps a fall's
     /// gravity at 0.01.
-    fn effective_gravity(&self, dm: DVec3) -> f64 {
-        if dm.y <= 0.0 && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
+    pub(super) fn effective_gravity(&self, dm: DVec3) -> f64 {
+        if self.no_gravity() {
+            0.0
+        } else if dm.y <= 0.0 && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
             GRAVITY.min(0.01)
         } else {
             GRAVITY
@@ -948,7 +950,7 @@ impl Mob {
 }
 
 /// `LivingEntity.getFluidFallingAdjustedMovement`.
-fn fluid_falling_adjusted(gravity: f64, falling: bool, movement: DVec3) -> DVec3 {
+pub(super) fn fluid_falling_adjusted(gravity: f64, falling: bool, movement: DVec3) -> DVec3 {
     if gravity == 0.0 {
         return movement;
     }

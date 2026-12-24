@@ -828,6 +828,12 @@ impl Mob {
 }
 pub(super) fn save(m: &Mob) -> Value {
     let mut v = json!({"name":m.name.as_str(),"leash":save_leash(m.leash)});
+    m.flags.write(&mut v);
+    // Both mob save formats already keep the heading. For a stationary
+    // map prop the vertical rotation must survive the reload as well.
+    if m.no_ai() && m.head_pitch != 0.0 {
+        v["pitch"] = m.head_pitch.into();
+    }
     // v1.12 Track 6: a name tag's styles beside its words.
     if let Some(styled) = m.name.styled_json() {
         v["name_text"] = styled;
@@ -909,6 +915,11 @@ pub(in crate::entity) fn leash_from_code(code: &str) -> Option<Leash> {
     }
 }
 pub(super) fn load(m: &mut Mob, v: &Value) {
+    m.flags = super::flags::Flags::read(v);
+    if let Some(pitch) = v["pitch"].as_f64() {
+        let limit = std::f64::consts::FRAC_PI_2;
+        m.head_pitch = pitch.clamp(-limit, limit) as f32;
+    }
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =

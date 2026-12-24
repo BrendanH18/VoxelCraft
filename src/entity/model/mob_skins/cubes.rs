@@ -96,7 +96,7 @@ fn sulfur_scale(m: &Mob, invisible: bool, alpha: f32) -> ([f32; 3], f32) {
 }
 
 pub(in crate::entity::model) fn sulfur_cube(m: &Mob, alpha: f32) -> Parts {
-    let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+    let invisible = m.invisible();
     let (small, (s, middle)) = (m.size == 1, sulfur_scale(m, invisible, alpha));
     let mut r = Rig::new(if small { SMALL_BONES } else { SULFUR_BONES });
     r.scale[MODEL_ROOT] = s;

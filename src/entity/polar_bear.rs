@@ -349,7 +349,7 @@ impl Entities {
                 shape: p.shape,
                 eye: p.eye_height(),
             }),
-            Foe::Mob(id) => self.mobs.iter().find(|m| m.uid == id && m.alive() && m.simulation_active).map(|m| Aim {
+            Foe::Mob(id) => self.mobs.iter().find(|m| m.uid == id && m.alive() && m.ticking()).map(|m| Aim {
                 foe,
                 pos: m.pos,
                 shape: m.shape(),

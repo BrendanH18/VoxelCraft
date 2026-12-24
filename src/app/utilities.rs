@@ -109,7 +109,8 @@ impl Game {
             voxelcraft::world::maps::has_map_id(s) && s.map_id.is_some_and(|id| maps.maps.contains_key(&id))
         };
         decor::framed_items(&self.mobs.entities.decor, through, camera, view).filter(move |f| !shows_map(&f.2)).map(
-            move |(centre, orient, stack, sky, torch)| {
+            move |(centre, orient, stack, sky, torch, frame)| {
+                let outline = self.model_outline(frame.map_data, frame.uuid);
                 // v1.8 Track 3: a resource pack's model for a framed stack
                 // (`ItemFrameRenderer`: `fixed`, held by the frame).
                 use voxelcraft::resource_pack::models as pack;
@@ -123,6 +124,7 @@ impl Game {
                 // more.
                 if voxelcraft::content::item_models::has_mesh_for(&stack) {
                     return crate::render::BlockModel {
+                        outline,
                         loose: None,
                         patterns: None,
                         lid: None,
@@ -158,6 +160,7 @@ impl Game {
                         * glam::Mat4::from_scale(glam::Vec3::splat(0.5))
                         * local;
                     return crate::render::BlockModel {
+                        outline,
                         loose: None,
                         patterns: None,
                         lid: None,
@@ -181,6 +184,7 @@ impl Game {
                 let icon = crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
                     .or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
+                    outline,
                     loose: None,
                     patterns: None,
                     lid: None,

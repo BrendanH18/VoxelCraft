@@ -643,8 +643,10 @@ impl Entities {
                     a.sleeping = false;
                 }
                 let at = m.pos + DVec3::Y * (m.shape().height * 0.8);
-                self.pending_sounds
-                    .push(super::EntityEvent::Sound { sound: super::MobSound::Fox(Cue::Aggro), pos: at });
+                if !m.silent() {
+                    self.pending_sounds
+                        .push(super::EntityEvent::Sound { sound: super::MobSound::Fox(Cue::Aggro), pos: at });
+                }
             }
         }
     }

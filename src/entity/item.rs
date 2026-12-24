@@ -25,6 +25,7 @@ const MERGE_DIST: f64 = 0.75;
 pub struct ItemEntity {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
@@ -88,6 +89,7 @@ impl ItemEntity {
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
         Self {
             tags: Default::default(),
+            map_data: Default::default(),
             uuid: Default::default(),
             portal_cooldown: 0,
             stack,
@@ -130,6 +132,15 @@ impl ItemEntity {
     /// points, truncated); returns false once it is gone. The caller asks
     /// first whether the stack is hurt by it at all (`ItemStack::hurt_by`).
     pub fn hurt(&mut self, amount: f32) -> bool {
+        if self.map_data.has(super::flags::Flag::Invulnerable) {
+            return true;
+        }
+        self.hurt_after_check(amount)
+    }
+
+    /// The command path already checked the damage source, including
+    /// bypass damage and attacks by Creative players.
+    pub(super) fn hurt_after_check(&mut self, amount: f32) -> bool {
         self.health = (self.health as f32 - amount) as i32;
         self.health > 0
     }
@@ -153,7 +164,8 @@ impl ItemEntity {
         // v1.14 Track 3: `Entity.checkBelowWorld` discards it.
         if self.age >= LIFETIME
             || physics::below_world(world, self.pos)
-            || (self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
+            || (!self.map_data.has(super::flags::Flag::Invulnerable)
+                && self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
                 && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()))
         {
             return false;
@@ -170,7 +182,9 @@ impl ItemEntity {
             self.vel.x *= drag;
             self.vel.z *= drag;
         } else {
-            self.vel.y -= GRAVITY * dt;
+            if !self.map_data.has(super::flags::Flag::NoGravity) {
+                self.vel.y -= GRAVITY * dt;
+            }
             // Air drag: Minecraft's 0.98 per tick.
             self.vel *= 0.98f64.powf(dt * 20.0);
         }
@@ -260,8 +274,9 @@ impl ItemEntity {
         };
         let owner = self.owner.map_or(String::new(), |o| format!(",{OWNER_KEY}{}", o.0));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        let flags = self.map_data.field();
         format!(
-            "{:.3},{:.3},{:.3},{:.*},{}{tail}{delay}{by}{owner}{cooldown}",
+            "{:.3},{:.3},{:.3},{:.*},{}{tail}{delay}{by}{owner}{cooldown}{flags}",
             p.x,
             p.y,
             p.z,
@@ -271,8 +286,14 @@ impl ItemEntity {
         )
     }
 
+    pub fn serialize_for_lan(&self) -> String {
+        self.map_data.for_guest(self.uuid, self.serialize())
+    }
+
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
+        let uuid = super::flags::MapData::take_outline(&mut fields);
+        let data = super::flags::MapData::take_field(&mut fields);
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
         let owner = match fields.last().and_then(|f| f.strip_prefix(OWNER_KEY)) {
             Some(id) => {
@@ -306,6 +327,8 @@ impl ItemEntity {
         let age = num()? as f32;
         let stack = stack_from_str(f.next()?)??;
         let mut item = Self::new(stack, pos, DVec3::ZERO, delay, rng);
+        item.map_data = data;
+        item.uuid = uuid;
         item.age = age;
         item.portal_cooldown = cooldown;
         item.owner = owner;

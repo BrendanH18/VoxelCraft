@@ -3564,6 +3564,8 @@ impl Game {
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
         let pointed = self.pointed_interaction(&self.session, None);
         self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
+        let players = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        self.mobs.entities.set_name_view(&self.world, &self.session, players, self.show_hud);
         let viewports = self.viewports();
         // Use the same projection for pre-pose visibility and the final draw,
         // including panorama faces and camera distortions.
@@ -3988,6 +3990,7 @@ impl Game {
             .enumerate()
             .filter(|&(i, _)| through != Some(Key::Passing(Passing::Falling(i))))
             .map(|(_, f)| crate::render::BlockModel {
+                outline: None,
                 loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,
@@ -4010,6 +4013,7 @@ impl Game {
                 |(_, t)| {
                     let (overlay, s) = t.drawn(alpha as f32);
                     crate::render::BlockModel {
+                        outline: self.model_outline(t.map_data, t.uuid),
                         loose: loose(t.pos.floor().as_ivec3(), t.pos),
                         patterns: None,
                         lid: None,
@@ -4032,6 +4036,7 @@ impl Game {
                 },
             ))
             .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+                outline: None,
                 loose: loose(cell, min),
                 patterns: None,
                 lid: None,

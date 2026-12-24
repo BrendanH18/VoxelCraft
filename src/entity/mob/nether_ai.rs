@@ -600,7 +600,9 @@ impl Mob {
         let (hit, landed) = if let Some(s) = surface.filter(|_| standing) {
             // Fall onto the stable shape through the ordinary collision, so a
             // shore block under part of the box holds it up first.
-            self.vel.y = self.vel.y.min(0.0) - super::GRAVITY * dt;
+            if !self.no_gravity() {
+                self.vel.y = self.vel.y.min(0.0) - super::GRAVITY * dt;
+            }
             let mut delta = self.vel * dt;
             delta.y = delta.y.max(s - self.pos.y);
             // On the stable shape it steps like ground: a shore whose top is

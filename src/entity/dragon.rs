@@ -152,6 +152,8 @@ pub struct Dragon {
     /// v1.12 Track 6: its command tags (`/tag`), saved in the fight's
     /// `;tags` section.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
+    pub(super) portal_cooldown: u16,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -624,6 +626,12 @@ impl Fight {
         }
         // v1.10 Track 6: the dragon's score holder UUID.
         if let Some(d) = fight.dragon.as_mut() {
+            d.portal_cooldown = sections.iter().find_map(|s| s.strip_prefix("pc=")?.parse().ok()).unwrap_or_default();
+            d.map_data = sections
+                .iter()
+                .find_map(|s| s.strip_prefix("map="))
+                .map(super::flags::MapData::decode)
+                .unwrap_or_default();
             d.uuid = sections
                 .iter()
                 .find_map(|s| s.strip_prefix("uuid ").and_then(super::holder::Uuid::parse))
@@ -677,6 +685,14 @@ impl Fight {
         // older builds skip the section).
         if let Some(d) = self.dragon.as_ref().filter(|d| !d.tags.is_empty()) {
             out += &format!(";tags {}", d.tags.serialize());
+        }
+        if let Some(d) = &self.dragon {
+            if let Some(field) = d.map_data.field().strip_prefix(',') {
+                out += &format!(";{field}");
+            }
+            if d.portal_cooldown > 0 {
+                out += &format!(";pc={}", d.portal_cooldown);
+            }
         }
         let saved = self.respawn.as_ref().map(|r| {
             let at: Vec<DVec3> = r.crystals.iter().filter_map(|&id| crystals.get(id)).map(|c| c.pos).collect();
@@ -920,7 +936,7 @@ impl Fight {
         };
         if dragon.healer == Some(d.id) {
             dragon.healer = None;
-            dragon.hurt_by(Part::Head, 10.0, true);
+            dragon.hurt_by(Part::Head, 10.0, !dragon.map_data.has(super::flags::Flag::Invulnerable));
         }
         // `DragonHoldingPatternPhase.onCrystalDestroyed`: only a player the
         // dragon `canAttack` (not in creative or spectator, not dead).
@@ -1258,11 +1274,13 @@ fn phase_from_code(code: u64) -> Phase {
 /// What a LAN client needs to draw one dragon.
 fn dragon_replica_json(d: &Dragon) -> serde_json::Value {
     let v3 = |p: DVec3| [p.x, p.y, p.z];
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "pos": v3(d.pos), "prev": v3(d.previous_pos), "yaw": d.yaw, "prev_yaw": d.previous_yaw,
         "health": d.health, "phase": phase_code(d.phase), "flap": d.flap, "prev_flap": d.previous_flap,
         "hurt": d.hurt, "death": d.death_ticks, "healer": d.healer,
-    })
+    });
+    d.map_data.write_look(d.uuid, &mut v);
+    v
 }
 
 fn replica_v3(a: &serde_json::Value) -> Option<DVec3> {
@@ -1284,6 +1302,8 @@ fn new_dragon_replica(d: &serde_json::Value) -> Dragon {
 /// has no position.
 fn apply_dragon_replica(dragon: &mut Dragon, d: &serde_json::Value) -> bool {
     let Some(pos) = replica_v3(&d["pos"]) else { return false };
+    dragon.map_data = super::flags::MapData::read(d);
+    dragon.uuid = super::holder::saved(d);
     dragon.pos = pos;
     dragon.previous_pos = replica_v3(&d["prev"]).unwrap_or(pos);
     dragon.yaw = d["yaw"].as_f64().unwrap_or(0.0) as f32;
@@ -1636,7 +1656,7 @@ impl Targets<'_> {
         match hit {
             Hit::Crystal(id) => {
                 let other = blow.blame.map_or(CrystalBlow::Other, CrystalBlow::Mob);
-                let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: false });
+                let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: blow.creative });
                 self.crystals.hit(id, blow)
             }
             Hit::Dragon(_) | Hit::Wild(..) => {
@@ -1665,6 +1685,7 @@ fn part_damage(part: Part, damage: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blow {
     pub damage: f32,
+    pub creative: bool,
     /// `source.getEntity() instanceof Player`: only a player's hits (and
     /// explosions) take health; anyone else's land and do nothing.
     pub player: bool,
@@ -1691,7 +1712,17 @@ pub struct Blow {
 
 impl Blow {
     const fn new(damage: f32, player: bool, cause: &'static str) -> Self {
-        Self { damage, player, explosion: false, perch_proof: false, fire: false, blame: None, by: None, cause }
+        Self {
+            damage,
+            player,
+            creative: false,
+            explosion: false,
+            perch_proof: false,
+            fire: false,
+            blame: None,
+            by: None,
+            cause,
+        }
     }
 
     /// The same blow with damage type `cause`.
@@ -1868,6 +1899,8 @@ impl Dragon {
         let mut d = Self {
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
+            portal_cooldown: 0,
             pos,
             previous_pos: pos,
             vel: DVec3::ZERO,
@@ -2024,7 +2057,11 @@ impl Dragon {
     /// not whether it took health: only a player's hits and explosions do.
     /// Nothing lands on a dying dragon or through its fire immunity.
     pub(super) fn hurt(&mut self, part: Part, blow: Blow) -> bool {
-        if blow.fire || self.phase == Phase::Dying || self.health <= 0.0 {
+        if self.map_data.has(super::flags::Flag::Invulnerable) && !blow.creative
+            || blow.fire
+            || self.phase == Phase::Dying
+            || self.health <= 0.0
+        {
             return false;
         }
         let damage = if blow.perch_proof && self.phase.deflects_arrows() { 0.0 } else { blow.damage };
@@ -2119,7 +2156,9 @@ impl Dragon {
     /// v1.2 Track 7: `hurtServer` plays it as the hit lands, so the update
     /// that made the hit sounds it ([`super::Entities::dragon_cries`]).
     pub(super) fn take_cry(&mut self, events: &mut Vec<EntityEvent>) {
-        if let Some((cue, pitch)) = self.cry.take() {
+        if let Some((cue, pitch)) = self.cry.take()
+            && !self.map_data.has(super::flags::Flag::Silent)
+        {
             let sound = MobSound::EventWith(cue, 5000, (pitch * 1000.0) as u16);
             events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
@@ -2136,13 +2175,17 @@ impl Dragon {
         crystals: &Crystals,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
+        self.portal_cooldown = self.portal_cooldown.saturating_sub(1);
         // R16c: a hit's cry since the last update (a player's blow between
         // ticks), at `getSoundVolume`'s 5.
         self.take_cry(events);
         // `processFlappingMovement` first (`isFlapping`): a flap sounds as
         // the last tick's wing beat took its cosine up through -0.3,
         // perched or not.
-        if self.previous_flap.cos_turns() <= -0.3 && self.flap.cos_turns() >= -0.3 {
+        if !self.map_data.has(super::flags::Flag::Silent)
+            && self.previous_flap.cos_turns() <= -0.3
+            && self.flap.cos_turns() >= -0.3
+        {
             events.push(EntityEvent::Sound { sound: MobSound::DragonFlap, pos: self.pos });
         }
         self.previous_pos = self.pos;
@@ -2166,19 +2209,24 @@ impl Dragon {
                 let pitch = self.voice_pitch();
                 let sound =
                     MobSound::EventWith(crate::event_cues::Cue::EnderDragonAmbient, 5000, (pitch * 1000.0) as u16);
-                events.push(EntityEvent::Sound { sound, pos: self.pos });
+                if !self.map_data.has(super::flags::Flag::Silent) {
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
+                }
             }
         }
         // `isDeadOrDying`: `tickDeath` runs and `aiStep` does nothing else.
         if self.health <= 0.0 {
             return self.tick_death(arena, events);
         }
+        self.heal(crystals);
+        if self.map_data.has(super::flags::Flag::NoAi) {
+            self.flap = 0.5;
+            return true;
+        }
         self.phase_ticks += 1;
         // `EnderDragon.aiStep` from here, in its order: `checkCrystals`,
         // the wing beat, the yaw wrapped and recorded with the height, the
         // phase, the flight, the parts, then `checkWalls`.
-        self.heal(crystals);
-
         // Wing beats: slower the faster it flies, quicker while climbing,
         // half as quick in a wall (`inWall`), a steady 0.1 perched.
         let flap = 0.2 / (self.vel.with_y(0.0).length() as f32 * 10.0 + 1.0) * 2f64.powf(self.vel.y) as f32;
@@ -2195,7 +2243,9 @@ impl Dragon {
         if !self.phase.sitting() {
             if self.growl == 0 {
                 self.growl = 200 + (rng.next_f32() * 200.0) as u32;
-                events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
+                if !self.map_data.has(super::flags::Flag::Silent) {
+                    events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
+                }
             } else {
                 self.growl -= 1;
             }
@@ -2207,7 +2257,7 @@ impl Dragon {
         self.think(arena, world, ctx, events);
         // `DragonSittingAttackingPhase.doClientTick`: the roar is a growl
         // every tick of the phase.
-        if self.phase == Phase::SittingAttacking {
+        if self.phase == Phase::SittingAttacking && !self.map_data.has(super::flags::Flag::Silent) {
             events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
         }
         self.fly();
@@ -2302,7 +2352,9 @@ impl Dragon {
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
                         arena.fireballs.push(DragonFireball::new(from, dir).owned_by(arena.body));
-                        events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
+                        if !self.map_data.has(super::flags::Flag::Silent) {
+                            events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
+                        }
                         self.set_phase(Phase::HoldingPattern);
                     }
                 } else {
@@ -2361,7 +2413,9 @@ impl Dragon {
                     }
                     at.y = at.y.floor() + 1.0;
                     arena.clouds.push(BreathCloud::new(at, 5.0, 0.0, 200, 3.0));
-                    events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: at });
+                    if !self.map_data.has(super::flags::Flag::Silent) {
+                        events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: at });
+                    }
                 }
             }
             // `DragonSittingScanningPhase`: a player within 20 (and 10

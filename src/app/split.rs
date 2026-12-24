@@ -663,6 +663,10 @@ impl Game {
             self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
             let pointed = self.pointed_interaction(&a.session, Some(name));
             self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
+            let host = self.host_here().then_some(&self.session);
+            let players = self.agents.players.iter().filter(|(n, b)| *n != name && b.active);
+            let sessions = host.into_iter().chain(players.map(|(_, b)| &b.agent.session));
+            self.mobs.entities.set_name_view(&self.world, &a.session, sessions, self.show_hud);
             let view_effect = voxelcraft::camera::view_effect(
                 &a.player,
                 &a.vitals,

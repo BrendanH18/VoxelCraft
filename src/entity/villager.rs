@@ -1277,7 +1277,9 @@ impl Entities {
             (true, false) => m.voice_cue(crate::event_cues::Cue::WanderingTraderNo),
         };
         let pos = m.pos;
-        self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+        if !m.silent() {
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+        }
     }
 
     /// R16c: `AbstractVillager.notifyTrade`'s reset of the ambient time.
@@ -1306,7 +1308,9 @@ impl Entities {
         v.unhappy = UNHAPPY_TICKS;
         // v1.0 gap Track 8f: `setUnhappy` says no.
         let pos = m.pos;
-        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(true), pos });
+        if !m.silent() {
+            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(true), pos });
+        }
         true
     }
 
@@ -1321,7 +1325,9 @@ impl Entities {
             m.villager.as_mut().unwrap().unhappy = UNHAPPY_TICKS;
             // v1.0 gap Track 8f: `setUnhappy` says no.
             let (pos, baby) = (m.pos, m.age < 0);
-            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(baby), pos });
+            if !m.silent() {
+                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::VillagerNo(baby), pos });
+            }
         }
     }
 
@@ -1588,7 +1594,7 @@ impl Entities {
                 .nearest(&self.mobs, pos, 15.0, |o| {
                     let d2 = o.pos.distance_squared(pos);
                     super::illager::villager_fear(o.kind).is_some_and(|d| d2 <= d * d)
-                        && (!o.effects.has(crate::simulation::effects::Effect::Invisibility) || d2 <= 4.0)
+                        && (!o.invisible() || d2 <= 4.0)
                         && super::mob::line_of_sight(world, eye, o.look_eye())
                 })
                 .map(|j| (self.mobs[j].uid, self.mobs[j].pos));
@@ -1597,7 +1603,7 @@ impl Entities {
             let hostile = threat;
             let threat = threat.map(|t| t.1);
             let m = &mut self.mobs[i];
-            if !m.alive() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
+            if !m.alive() || m.no_ai() || !world.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
             // R13b: the bed sensor's path capabilities.
@@ -1734,6 +1740,18 @@ impl Entities {
         self.life_tick(world);
     }
     pub fn villagers_to_string(&self) -> String {
+        // Villagers, golems and trader llamas have their own save path.
+        fn identity(m: &Mob) -> Value {
+            let mut data = super::leash::save(m);
+            data["persistence_required"] = m.persistent.into();
+            if m.can_pick_up_loot {
+                data["can_pick_up_loot"] = true.into();
+            }
+            if m.portal_cooldown != 0 {
+                data["portal_cooldown"] = m.portal_cooldown.into();
+            }
+            data
+        }
         let mobs: Vec<Value> = self
             .mobs
             .iter()
@@ -1742,7 +1760,7 @@ impl Entities {
             .filter_map(|m| match m.kind {
                 MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama => {
                     let mut saved = json!({
-                    "identity":super::leash::save(m), "kind": m.kind.name(), "p": m.pos.to_array(), "yaw": m.yaw,
+                    "identity":identity(m), "kind": m.kind.name(), "p": m.pos.to_array(), "yaw": m.yaw,
                     "health": m.health, "effects":m.effects.serialize(), "built": m.built, "anger": if m.kind == MobKind::IronGolem { m.provoked } else { m.player_hit_left }, "anger_player":m.angry_player.map(|p|p.0), "trader": m.trader.as_ref().map(|t|t.save()),
                     });
                     // Angry at every player (`universal_anger`); written only when set.
@@ -1782,7 +1800,7 @@ impl Entities {
                 }
                 MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader => {
                     let v = m.villager.as_ref()?;
-                    let mut saved = json!({"identity":super::leash::save(m),"trader":m.trader.as_ref().map(|t|t.save()),"kind":m.kind.name(),"id":v.id,"seed":v.seed,"p":m.pos.to_array(),"yaw":m.yaw,
+                    let mut saved = json!({"identity":identity(m),"trader":m.trader.as_ref().map(|t|t.save()),"kind":m.kind.name(),"id":v.id,"seed":v.seed,"p":m.pos.to_array(),"yaw":m.yaw,
                     "health":m.health,"effects":m.effects.serialize(),"age":m.age,"built":m.built,"profession":v.profession as u8,"level":v.level,"xp":v.xp,
                     "job":v.job.map(|p|p.to_array()),"home":v.home.map(|p|p.to_array()),
                     "offers":v.offers.map(|o|o.map(Offer::save)),"day":v.restock_day,"restocks":v.restocks,
@@ -2027,7 +2045,11 @@ impl Entities {
             };
             if let Some(mut m) = load() {
                 m.effects = crate::simulation::effects::Effects::deserialize(a["effects"].as_str().unwrap_or(""));
-                super::leash::load(&mut m, &a["identity"]);
+                let identity = &a["identity"];
+                super::leash::load(&mut m, identity);
+                m.persistent = identity["persistence_required"].as_bool().unwrap_or(m.persistent);
+                m.can_pick_up_loot = identity["can_pick_up_loot"].as_bool().unwrap_or(m.can_pick_up_loot);
+                m.portal_cooldown = super::portal_travel::saved_cooldown(&identity["portal_cooldown"]);
                 super::debug_grid::load(&mut m, a);
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));

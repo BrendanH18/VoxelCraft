@@ -162,14 +162,21 @@ fn push<T>(list: &mut Vec<T>, entity: T, key: fn(usize) -> Passing) -> Key {
 impl Entities {
     /// `/damage` uses the same health, frame drops, rocking and queued
     /// crystal blasts as a physical hit.
-    pub(crate) fn damage_object(&mut self, key: Key, amount: f32, cause: Cause, creative: bool) -> Damage {
+    pub(crate) fn damage_object(&mut self, key: Key, amount: f32, cause: Cause) -> Damage {
         use super::decor::Effect;
         use super::trident::Owner;
+        let creative = cause.creative_player;
+        if !creative
+            && !cause.is(DamageTag::BypassesInvulnerability)
+            && self.target_map_data(key).is_some_and(|(d, _)| d.has(super::flags::Flag::Invulnerable))
+        {
+            return Damage::Ignored;
+        }
         let result = |alive| if alive { Damage::Applied } else { Damage::Remove };
         let blast = cause.is(DamageTag::IsExplosion);
         match key {
-            Key::Item(i) if self.items[i].stack.hurt_by(cause.kind) => result(self.items[i].hurt(amount)),
-            Key::Orb(i) => result(self.orbs[i].hurt(amount)),
+            Key::Item(i) if self.items[i].stack.hurt_by(cause.kind) => result(self.items[i].hurt_after_check(amount)),
+            Key::Orb(i) => result(self.orbs[i].hurt_after_check(amount)),
             Key::Decor(i) => match self.damage_decor(i, creative, amount, cause) {
                 Effect::Refused => Damage::Ignored,
                 Effect::Broken(_) => Damage::Remove,
@@ -197,6 +204,7 @@ impl Entities {
                 let player = super::saved_projectiles::player_of(cause.by);
                 let mut blow = if player.is_some() { Blow::melee(amount) } else { Blow::mob(amount) };
                 blow.explosion = blast;
+                blow.creative = creative;
                 let mut targets =
                     Targets { fight: self.fight.as_mut(), wild: &mut self.wild_dragons, crystals: &mut self.crystals };
                 if targets.strike(hit, blow.of(cause.kind.id()), player) { Damage::Applied } else { Damage::Ignored }

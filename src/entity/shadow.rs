@@ -191,9 +191,7 @@ pub fn player(pos: DVec3) -> Caster {
 /// drawn and not invisible.
 pub fn mob_casters(mobs: &[Mob], camera: DVec3, alpha: f64, out: &mut Vec<Caster>) {
     for m in mobs {
-        if m.trader.as_ref().is_some_and(|t| t.invisible)
-            || m.effects.has(crate::simulation::effects::Effect::Invisibility)
-        {
+        if m.trader.as_ref().is_some_and(|t| t.invisible) || m.invisible() {
             continue;
         }
         let pos = m.previous_pos.lerp(m.pos, alpha);

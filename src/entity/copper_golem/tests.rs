@@ -87,6 +87,29 @@ fn legacy_indices_attributes_and_no_natural_spawn() {
     assert_eq!(m.kind.nav_caps(0.49, 0.98).max_path_length, 48.);
 }
 #[test]
+fn no_ai_leaves_cargo_in_hand_and_releases_the_chest() {
+    use crate::entity::flags::Flag;
+    let mut w = world();
+    let mut e = Entities::new(9);
+    let dest = IVec3::new(2, 64, 2);
+    chest(&mut w, dest, double_chest::Kind::Plain);
+    golem(&mut e, DVec3::new(1.5, 64., 2.5));
+    let held = Stack::new(Item::COPPER_INGOT, 7);
+    e.mobs[0].copper_golem.as_mut().unwrap().cargo = Some(held);
+    step(&mut e, &mut w, 12);
+    assert_eq!(e.mobs[0].copper_golem.as_ref().unwrap().opened_chest, Some(dest));
+    e.mobs[0].flags.set(Flag::NoAi, true);
+    step(&mut e, &mut w, 61);
+    assert_eq!(e.mobs[0].copper_golem.as_ref().unwrap().opened_chest, None);
+    assert_eq!(cargo(&e), Some(held));
+    assert!(w.chest_slot(dest, 0).is_none());
+    e.mobs[0].flags.set(Flag::NoAi, false);
+    e.mobs[0].flags.set(Flag::Silent, true);
+    step(&mut e, &mut w, 61);
+    assert_eq!(cargo(&e), None);
+    assert_eq!(w.chest_slot(dest, 0), Some(held));
+}
+#[test]
 fn simulation_moves_sixteen_from_copper_to_empty_then_matching_chest() {
     let mut w = world();
     let mut e = Entities::new(9);

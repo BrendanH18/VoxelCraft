@@ -55,6 +55,9 @@ impl Entities {
                     }
                 }
             }
+            if m.no_ai() {
+                continue;
+            }
             let Some(a) = m.animal.as_mut() else { continue };
             // R10: `EatBlockGoal` starts in the sheep's goal selector
             // (`mob::registered`); its meal runs here.
@@ -97,7 +100,9 @@ impl Entities {
             if m.kind == MobKind::Goat {
                 // v1.13 Track 3: a goat a mod steers doesn't ram.
                 if !m.steered() {
+                    let start = events.len();
                     self.tick_goat_ram(i, dt, w, ctx, events);
+                    self.mobs[i].filter_sounds(events, start);
                 }
                 let m = &mut self.mobs[i];
                 let a = m.animal.as_mut().unwrap();

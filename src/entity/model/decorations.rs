@@ -345,29 +345,37 @@ fn posed(settings: &Settings) -> Posed {
     Posed { body, plate: Still::new(&r, skins::ARMOR_STAND, Mat4::IDENTITY), turned }
 }
 
-/// `ArmorStandRenderer`: a stand with its feet at `rel`, facing `yaw`
-/// (Java's degrees), `since` ticks after it was last hit.
+/// `ArmorStandRenderer`: a stand with its feet at `rel`, `since` ticks
+/// after it was last hit.
 pub(in crate::entity) fn armor_stand(
     rel: Vec3,
-    yaw: f32,
+    stand: &crate::entity::decor::Decor,
     since: f32,
-    armor: &[Option<crate::inventory::Stack>; 4],
-    settings: &Settings,
     light: Light,
     out: &mut EntityMesh,
 ) {
+    use crate::entity::flags::Flag;
+    let (flags, yaw, armor) = (stand.map_data.flags, stand.yaw, &stand.armor);
     // `setupRotations`: a hit rocks it three degrees over five ticks.
     let rocked = if since < 5.0 { (since / 1.5 * PI).sin() * 3.0 } else { 0.0 };
     let rot = Quat::from_rotation_y((rocked - yaw).to_radians());
+    let settings = stand.settings();
+    let uuid = stand.uuid;
     let scale = if settings.small { 0.5 } else { 1.0 };
     let at = |rot| Mat4::from_scale_rotation_translation(Vec3::splat(scale / 16.0), rot, rel);
     let custom = (settings.show_arms || settings.joints != REST).then(|| posed(settings));
     let stand = custom.as_ref().unwrap_or(&STAND);
-    stand.body.push(out, at(rot), light);
-    if !settings.no_plate {
-        // The plate lies square to the world.
-        let square = Quat::from_rotation_y(rocked.to_radians());
-        stand.plate.push(out, at(square), light);
+    if !flags.has(Flag::Invisible) || flags.has(Flag::Glowing) {
+        let mark = out.glow_start().in_color(out.outline_of(uuid));
+        stand.body.push(out, at(rot), light);
+        if !settings.no_plate {
+            // The plate lies square to the world.
+            let square = Quat::from_rotation_y(rocked.to_radians());
+            stand.plate.push(out, at(square), light);
+        }
+        if flags.has(Flag::Invisible) {
+            out.glow_only(mark);
+        }
     }
     let mut limbs = dressed(stand.turned);
     for (limb, degrees) in limbs.iter_mut().zip(settings.joints).take(2) {

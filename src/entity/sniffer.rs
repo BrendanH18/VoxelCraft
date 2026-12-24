@@ -325,10 +325,12 @@ impl Entities {
         for i in 0..self.mobs.len() {
             if self.mobs[i].sniffer.is_none()
                 || !self.mobs[i].alive()
+                || self.mobs[i].no_ai()
                 || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3())
             {
                 continue;
             }
+            let start = self.pending_sounds.len();
             let mut s = self.mobs[i].sniffer.take().unwrap();
             s.carry += dt.clamp(0.0, 0.25) * 20.;
             let ticks = s.carry.floor() as u16;
@@ -517,6 +519,7 @@ impl Entities {
                 self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Sniffer(cue), pos: m.pos });
             }
             m.sniffer = Some(s);
+            m.filter_sounds(&mut self.pending_sounds, start);
         }
     }
 }

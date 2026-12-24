@@ -578,7 +578,7 @@ impl PlayerSession {
                 sweep_ratio: None,
             };
             let at = entities.mobs[i].pos + DVec3::Y * 0.5;
-            entities.player_melee(i, hit);
+            entities.player_melee_as(i, hit, self.mode.is_creative());
             self.reset_attack_strength();
             spin.ticks = 0;
             self.player.vel *= -0.2;

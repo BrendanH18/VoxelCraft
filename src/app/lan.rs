@@ -3355,7 +3355,7 @@ impl Game {
                 .iter()
                 .filter(|m| m.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(256)
-                .map(|m| m.serialize())
+                .map(|m| m.serialize_for_lan())
                 .collect::<Vec<_>>()
                 .join(";");
             let arrows: Vec<_> = self
@@ -5230,8 +5230,8 @@ impl Game {
                     owner: attacker_id,
                     ratio,
                 };
-                self.mobs.entities.player_sweep(target_box, None, sweep);
                 let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
+                self.mobs.entities.player_sweep_as(target_box, None, sweep, creative);
                 self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
             }
             // `doSweepAttack`'s `sweep_attack` particle one block ahead of

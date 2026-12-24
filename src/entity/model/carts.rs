@@ -134,13 +134,14 @@ pub(in crate::entity) fn build_minecarts(
         let rel = (pos - camera).as_vec3();
         let rot = Quat::from_rotation_y(FRAC_PI_2 - cart.yaw);
         // v1.14 Track 13: boats, rafts and cushions.
-        if boats::build(cart, rel, rot, camera, alpha as f32, out) {
-            continue;
+        let mark = out.glow_start().in_color(out.outline_of(cart.uuid));
+        if !boats::build(cart, rel, rot, camera, alpha as f32, out) {
+            let at = frame(cart, pos, rel, alpha as f32);
+            let flip = Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+            CART.push(out, at * flip, boats::world_light(cart));
+            cargo(cart, at, alpha as f32, out);
         }
-        let at = frame(cart, pos, rel, alpha as f32);
-        let flip = Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        CART.push(out, at * flip, boats::world_light(cart));
-        cargo(cart, at, alpha as f32, out);
+        out.glow_end(mark, cart.map_data.has(crate::entity::flags::Flag::Glowing));
     }
 }
 

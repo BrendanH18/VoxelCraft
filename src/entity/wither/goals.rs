@@ -43,7 +43,7 @@ impl Entities {
         if m.hostile_target() == Some(foe) {
             return;
         }
-        let target = self.mobs.iter().find(|t| t.uid == uid && t.simulation_active && t.alive());
+        let target = self.mobs.iter().find(|t| t.uid == uid && t.ticking() && t.alive());
         let view = target.map(|t| (foe, View { pos: t.pos, eye: t.eye_height(), shape: t.shape(), alive: true }));
         self.mobs[i].wither_state().ranged_target = view;
     }

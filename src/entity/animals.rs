@@ -869,6 +869,9 @@ impl Entities {
                 a.hearts = 0.5;
                 self.animal_hearts(i);
             }
+            if self.mobs[i].no_ai() {
+                continue;
+            }
             let courting = self.mobs[i].breeding();
             let m = &self.mobs[i];
             let mate = |b: &Mob| {
@@ -1490,9 +1493,10 @@ impl Entities {
             if !self.mobs[i].alive() || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
-            if self.mobs[i].animal.is_none() {
+            if self.mobs[i].animal.is_none() || self.mobs[i].no_ai() {
                 continue;
             }
+            let start = events.len();
             // R16b: `Parrot.aiStep`: one tick in 400, `imitateNearbyMobs`: one
             // time in two, a random mob it knows within its box grown by 20
             // (`MOB_SOUND_MAP`), from the parrot's own sound stream.
@@ -1607,6 +1611,7 @@ impl Entities {
             if ate_chorus {
                 self.fox_chorus_teleport(i, w, events);
             }
+            self.mobs[i].filter_sounds(events, start);
         }
         self.items.retain(|i| i.stack.count > 0);
     }

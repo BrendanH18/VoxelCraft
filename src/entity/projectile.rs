@@ -101,6 +101,7 @@ pub struct Arrow {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.14 Track 19: `AbstractArrow.shakeTime`: the ticks it still shivers
     /// after hitting a block, during which nobody can pick it up. Saved as
     /// Java's `shake`, written only while it runs.
@@ -168,6 +169,7 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             shake: 0.0,
             previous_dir: Vec3::ZERO,
             portal_cooldown: 0,
@@ -243,6 +245,7 @@ impl Arrow {
             // v1.12 Track 6: Java's `Tags`, once it has any.
             "tags": super::tags::save(self.tags),
         });
+        self.map_data.write(&mut v);
         super::brew::save(self.own, &mut v);
         if self.shake > 0.0 {
             v["shake"] = (self.shake.ceil() as u8).into();
@@ -261,7 +264,9 @@ impl Arrow {
     /// The hit sound at `pos` (`playSound(soundEvent, 1, 1.2 / (r × 0.2 +
     /// 0.9))`, the arrow's `NEUTRAL`).
     fn hit_sound(&self, pos: DVec3, events: &mut Vec<EntityEvent>) {
-        events.push(EntityEvent::Sound { sound: super::MobSound::Event(self.hit_cue()), pos });
+        if !self.map_data.has(super::flags::Flag::Silent) {
+            events.push(EntityEvent::Sound { sound: super::MobSound::Event(self.hit_cue()), pos });
+        }
     }
 
     /// A saved or replicated custom effect, `[id, amplifier, ticks]`.
@@ -290,6 +295,7 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
             tags: super::tags::saved(v),
+            map_data: super::flags::MapData::read(v),
             shake: v["shake"].as_u64().map_or(0.0, |n| (n as f32).min(SHAKE_TICKS)),
             previous_dir: Vec3::ZERO,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
@@ -339,6 +345,7 @@ impl Arrow {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             shake: 0.0,
             previous_dir: Vec3::ZERO,
             portal_cooldown: 0,
@@ -485,7 +492,9 @@ impl Arrow {
         }
         // `AbstractArrow.tick`: the look eases toward the motion before it moves.
         self.turn_toward_motion();
-        self.vel.y -= GRAVITY * dt;
+        if !self.map_data.has(super::flags::Flag::NoGravity) {
+            self.vel.y -= GRAVITY * dt;
+        }
         let delta = self.vel * dt;
         let start = self.pos;
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
@@ -595,7 +604,8 @@ impl Arrow {
                         let shooter = self
                             .shooter
                             .and_then(|uid| mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| m.kind));
-                        let blow = super::dragon::Blow::arrow(damage, by.is_some()).blamed_on(shooter);
+                        let mut blow = super::dragon::Blow::arrow(damage, by.is_some()).blamed_on(shooter);
+                        blow.creative = arrow_cause(by, ctx).creative_player;
                         // v1.0 gap Track 8: a perched dragon's scales set the
                         // arrow alight for a second (`igniteForSeconds(1)`).
                         let scorched = boss.scorches(hit, blow);
@@ -676,7 +686,8 @@ impl Arrow {
                                 }
                                 (None, by) => mob.expect_hit("arrow", by.map(crate::entity::trident::Owner::Player)),
                             }
-                            if refuses_arrow(mob, damage) {
+                            let cause = arrow_cause(self.owner, ctx);
+                            if refuses_arrow(mob, damage, cause) {
                                 self.pos = from;
                                 return self.bounce(rng, events);
                             }
@@ -730,8 +741,12 @@ impl Arrow {
                                 damage: "arrow",
                                 weapon: None,
                             });
-                            let killed =
-                                mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
+                            let killed = mob.damage_projectile_from(
+                                damage,
+                                &[crate::knockback::Push::projectile(motion)],
+                                rng,
+                                cause,
+                            );
                             if !killed {
                                 self.effects_on_mob(mob, rng);
                             }
@@ -1068,14 +1083,21 @@ pub(super) fn dodges_projectiles(mob: &Mob) -> bool {
 /// `AbstractArrow` (an arrow or a trident): `Shulker.hurtServer` shut,
 /// `WitherBoss.hurtServer` charging or armored, and the rest of
 /// [`Mob::refuses_hit`], read with the arrow's damage type.
-pub(super) fn refuses_arrow(mob: &mut Mob, amount: f32) -> bool {
+pub(super) fn refuses_arrow(mob: &mut Mob, amount: f32, source: crate::simulation::damage::Cause) -> bool {
     if mob.shulker.as_ref().is_some_and(|s| s.closed()) {
         return true;
     }
-    let cause = mob.hit_cause.replace(crate::simulation::damage::Cause::ARROW);
+    let cause = mob.hit_cause.replace(source);
     let refused = mob.refuses_hit(amount);
     mob.hit_cause = cause;
     refused
+}
+
+pub(super) fn arrow_cause(owner: Option<super::PlayerId>, ctx: &super::Ctx) -> crate::simulation::damage::Cause {
+    use crate::simulation::damage::Cause;
+    let creative_player =
+        owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.invulnerable && !p.spectator));
+    Cause { creative_player, ..Cause::ARROW }
 }
 
 pub(super) fn lights(b: crate::world::block::Block) -> bool {

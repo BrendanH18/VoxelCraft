@@ -55,6 +55,7 @@ pub mod equipment;
 pub mod eye;
 pub mod fireball;
 pub mod firework;
+pub mod flags;
 #[cfg(test)]
 mod flat_worlds;
 pub mod fox;
@@ -2714,7 +2715,7 @@ impl Entities {
         let mut killed = Vec::new();
         let mut hurt = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if !m.alive() || m.pos.distance(center) > f64::from(power) * 2.0 {
+            if !m.alive() || m.flags.has(flags::Flag::Invulnerable) || m.pos.distance(center) > f64::from(power) * 2.0 {
                 continue;
             }
             let (min, max) = m.aabb();
@@ -2732,7 +2733,10 @@ impl Entities {
             // knockback resistance scales the push.
             let push = match m.sulfur_physics() {
                 Some(p) => {
-                    if p.explosion.is_some() && m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng) {
+                    if p.explosion.is_some()
+                        && m.prime_sulfur_cube(true, self.tnt_explodes, &mut self.rng)
+                        && !m.silent()
+                    {
                         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: m.pos });
                     }
                     push * (1.0 - p.explosion_knockback_resistance)
@@ -2827,7 +2831,10 @@ impl Entities {
                 // v0.16 Track C: the Nether star's `damage_resistant`
                 // (v1.14 Track 6: or the stack's own) spares it the damage,
                 // not the push.
-                Some((_, push)) if !item.stack.hurt_by(crate::simulation::damage::DamageType::Explosion) => {
+                Some((_, push))
+                    if item.map_data.has(flags::Flag::Invulnerable)
+                        || !item.stack.hurt_by(crate::simulation::damage::DamageType::Explosion) =>
+                {
                     item.vel += push;
                     true
                 }
@@ -3669,7 +3676,7 @@ impl Entities {
             // Players and carts can only add their own numbers: most mobs
             // are ruled out without looking at them.
             let others = (ctx.players.len() + self.minecarts.len()) as i64;
-            if !m.alive() || !m.simulation_active || m.kind == MobKind::Bat || crowd + others < i64::from(max) {
+            if !m.alive() || !m.ticking() || m.kind == MobKind::Bat || crowd + others < i64::from(max) {
                 continue;
             }
             let (min, max_corner) = m.aabb();
@@ -3894,15 +3901,7 @@ impl Entities {
             decor::build(&self.decor[run], maps, camera, forward, &view, alpha, &mut self.mesh);
         }
         model::displays::build(&self.displays, watched, &scene, &mut self.mesh);
-        // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
-        // over its 0.5 by 1.975 box.
-        for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
-            let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
-            let shape = d.living_shape();
-            let size = (shape.half_width as f32 * 2.0, shape.height as f32);
-            let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
-            model::flame(&mut self.mesh, rel, size, forward, sky, time);
-        }
+        self.map_visuals(&scene, watched);
         model::crystals::build_crystals(&self.crystals, watched, camera, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
             dragon_model::build_fight(fight, &self.crystals, watched, &scene, &mut self.mesh);
@@ -4104,7 +4103,11 @@ impl Entities {
             dragon::Hit::Crystal(id) => self.crystals.hit(id, crystal::Blow::Player { id: by, creative }),
             _ => {
                 let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
-                dragon::Targets { fight, wild, crystals }.strike(hit, dragon::Blow::melee(damage), Some(by))
+                dragon::Targets { fight, wild, crystals }.strike(
+                    hit,
+                    dragon::Blow { creative, ..dragon::Blow::melee(damage) },
+                    Some(by),
+                )
             }
         }
     }
@@ -4542,6 +4545,30 @@ impl Entities {
     /// cooldown, a charging Wither, an allay hit by its own player), which
     /// plays `entity.player.attack.nodamage` instead of the attack sounds.
     pub fn player_melee_landed(&mut self, index: usize, hit: PlayerMelee) -> (Option<MobKind>, bool) {
+        self.player_melee_as(index, hit, false)
+    }
+
+    pub(crate) fn player_melee_as(
+        &mut self,
+        index: usize,
+        hit: PlayerMelee,
+        creative: bool,
+    ) -> (Option<MobKind>, bool) {
+        let Some(m) = self.mobs.get_mut(index) else { return (None, false) };
+        if m.flags.has(flags::Flag::Invulnerable) && !creative {
+            return (None, false);
+        }
+        if creative {
+            m.hit_cause = Some(flags::creative_attack(hit.owner));
+        }
+        let result = self.melee_hit(index, hit, creative);
+        if creative {
+            self.mobs[index].hit_cause = None;
+        }
+        result
+    }
+
+    fn melee_hit(&mut self, index: usize, hit: PlayerMelee, creative: bool) -> (Option<MobKind>, bool) {
         use crate::enchant::Enchantment;
         let PlayerMelee {
             held,
@@ -4653,10 +4680,11 @@ impl Entities {
         // `doSweepAttack` runs only after a hit `hurtOrSimulate` took.
         if sweep && sword && landed {
             let target_box = self.mobs[index].aabb();
-            self.player_sweep(
+            self.player_sweep_as(
                 target_box,
                 Some(index),
                 PlayerSweep { held, base, strength, origin, yaw, owner, ratio: sweep_ratio },
+                creative,
             );
         }
         (killed, landed)
@@ -4671,6 +4699,17 @@ impl Entities {
     /// sweep's 0.4 push along the attacker's facing; Fire Aspect and the
     /// other post-attack effects follow only a hit the mob took.
     pub fn player_sweep(&mut self, target_box: (DVec3, DVec3), exclude: Option<usize>, sweep: PlayerSweep) {
+        self.player_sweep_as(target_box, exclude, sweep, false);
+    }
+
+    /// A player sweep with the attacker's Creative damage exemption.
+    pub fn player_sweep_as(
+        &mut self,
+        target_box: (DVec3, DVec3),
+        exclude: Option<usize>,
+        sweep: PlayerSweep,
+        creative: bool,
+    ) {
         use crate::enchant::Enchantment;
         use crate::knockback::{Push, SWEEP_RANGE_SQR, SWEEP_STRENGTH, in_sweep_box, sweep_damage};
         let PlayerSweep { held, base, strength, origin, yaw, owner, ratio } = sweep;
@@ -4681,6 +4720,7 @@ impl Entities {
             .filter(|&i| {
                 let m = &self.mobs[i];
                 Some(i) != exclude
+                    && (creative || !m.flags.has(flags::Flag::Invulnerable))
                     && m.allay.as_ref().is_none_or(|s| s.player != Some(owner))
                     && m.alive()
                     && in_sweep_box(target_box, m.aabb())
@@ -4693,7 +4733,11 @@ impl Entities {
                 Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
                 None => sweep_damage(base, level, bonus, strength),
             };
+            if creative {
+                self.mobs[i].hit_cause = Some(flags::creative_attack(owner));
+            }
             if self.mobs[i].refused_by_mods(damage, "player_attack", Some(trident::Owner::Player(owner))) {
+                self.mobs[i].hit_cause = None;
                 continue;
             }
             if fire > 0.0 && !self.mobs[i].refuses_hit_itself(damage) {
@@ -4703,6 +4747,9 @@ impl Entities {
             let pushes = [Some(Push::hurt(origin, self.mobs[i].pos)), Some(Push::facing(SWEEP_STRENGTH, yaw))];
             let old_health = self.mobs[i].health;
             let killed = self.hurt_by_player(i, damage, &pushes, owner);
+            if creative {
+                self.mobs[i].hit_cause = None;
+            }
             // The sweep hurts with the player's damage source, so swept mobs
             // retaliate and remember it like the main target.
             if self.mobs[i].health < old_health {

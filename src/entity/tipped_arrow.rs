@@ -121,6 +121,7 @@ impl Arrow {
             "colour": colour,
             "fire": self.burning(),
         });
+        self.map_data.write_look(self.uuid, &mut v);
         // v1.14 Track 19: the ticks one in a block still shivers.
         if self.is_stuck() {
             v["stuck"] = (self.shake.ceil() as u8).into();
@@ -134,6 +135,8 @@ impl Arrow {
     pub fn from_replica(v: &serde_json::Value, point: fn(&serde_json::Value) -> Option<DVec3>) -> Option<Self> {
         let (pos, dir) = (point(&v["pos"])?, point(&v["dir"])?);
         let mut arrow = Self::shot(pos - dir * 0.3, dir, 0.0, false);
+        arrow.map_data = super::flags::MapData::read(v);
+        arrow.uuid = super::holder::saved(v);
         arrow.pos = pos;
         arrow.previous_pos = point(&v["previous"]).unwrap_or(pos);
         arrow.from_player = v["player"] == true;

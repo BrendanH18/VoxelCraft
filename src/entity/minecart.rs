@@ -6,6 +6,7 @@
 
 use glam::{DVec3, IVec3};
 
+use super::flags::Flag;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource, Shape};
@@ -216,6 +217,7 @@ impl CartKind {
 pub struct Minecart {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
@@ -349,6 +351,7 @@ impl Minecart {
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             tags: Default::default(),
+            map_data: Default::default(),
             uuid: Default::default(),
             portal_cooldown: 0,
             sky_light: 1.0,
@@ -502,6 +505,9 @@ impl Minecart {
     /// `VehicleEntity.hurtServer`: a hit for `damage` adds ten times it,
     /// and past 40 the vehicle breaks. Creative breaks it at once.
     pub fn hurt_by(&mut self, creative: bool, damage: f32) -> Option<Item> {
+        if !creative && self.map_data.has(Flag::Invulnerable) {
+            return None;
+        }
         // `BlockAttachedEntity.hurtServer`: any hit breaks a cushion.
         if creative || self.kind.cushion().is_some() {
             return Some(self.kind.item());
@@ -566,6 +572,7 @@ impl Minecart {
         }
         if self.kind == CartKind::Tnt
             && self.fuse.is_none()
+            && !self.map_data.has(Flag::Invulnerable)
             && physics::touches_block(world, self.pos, SHAPE, |b| b.is_fire() || b.is_lava())
         {
             // Java `MinecartTNT.destroy`: the fuse becomes `nextInt(20) + nextInt(20)`.
@@ -580,7 +587,9 @@ impl Minecart {
         // `isInWater` counts a waterlogged block's water too, so a cart on a
         // wet rail is in water.
         let in_water = physics::touches_block(world, self.pos, SHAPE, Block::holds_water);
-        self.vel.y -= if in_water { WATER_GRAVITY } else { GRAVITY };
+        if !self.map_data.has(Flag::NoGravity) {
+            self.vel.y -= if in_water { WATER_GRAVITY } else { GRAVITY };
+        }
         let on_rail = rail_cell(world, self.pos);
         if let Some((cell, block)) = on_rail {
             self.fall_distance = 0.0;
@@ -931,7 +940,7 @@ impl Minecart {
     /// minecart's command and output (guests get those only in the edit
     /// screen's data), so a long command can't crowd the snapshot.
     pub fn serialize_for_lan(&self) -> String {
-        self.serialize_with(false)
+        self.map_data.for_guest(self.uuid, self.serialize_with(false))
     }
 
     fn serialize_with(&self, command_block: bool) -> String {
@@ -955,6 +964,7 @@ impl Minecart {
         };
         // v1.14 Track 19: a guest is sent it beside the record.
         let display = if command_block { self.display_field() } else { String::new() };
+        let flags = self.map_data.field();
         let cage = self.cage.as_deref().map_or_else(String::new, |c| c.field());
         let blast = if self.kind == CartKind::Tnt && (self.explosion_power != 4. || self.explosion_speed_factor != 1.) {
             format!(",{},{}", self.explosion_power, self.explosion_speed_factor)
@@ -962,7 +972,7 @@ impl Minecart {
             String::new()
         };
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cage}{blast}{command}{display}{cooldown}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cage}{blast}{command}{display}{cooldown}{flags}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -983,6 +993,8 @@ impl Minecart {
 
     pub fn deserialize(text: &str) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
+        let uuid = super::flags::MapData::take_outline(&mut fields);
+        let data = super::flags::MapData::take_field(&mut fields);
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
         let display = look::take_display_field(&mut fields);
         let command = take_command_field(&mut fields);
@@ -1043,6 +1055,8 @@ impl Minecart {
         if parts.next().is_some() {
             return None;
         }
+        cart.map_data = data;
+        cart.uuid = uuid;
         cart.portal_cooldown = cooldown;
         if kind == CartKind::CommandBlock {
             cart.command_block = command.unwrap_or_default();
@@ -1405,6 +1419,9 @@ impl super::Entities {
     /// times it to the vehicle's damage).
     pub fn hurt_cart_by(&mut self, eye: DVec3, dir: DVec3, reach: f64, creative: bool, damage: f32) -> bool {
         let Some(i) = self.cart_ray(eye, dir, reach) else { return false };
+        if !creative && self.minecarts[i].map_data.has(Flag::Invulnerable) {
+            return false;
+        }
         if !creative
             && self.minecarts[i].kind == CartKind::Tnt
             && self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01
@@ -1464,6 +1481,9 @@ impl super::Entities {
     ) {
         let Some(i) = self.minecarts.iter().position(|c| c.id == id) else { return };
         let cart = &mut self.minecarts[i];
+        if !creative && cart.map_data.has(Flag::Invulnerable) {
+            return;
+        }
         if cart.kind == CartKind::Tnt && burning && arrow {
             // `explode(source, projectile speed²)`: the blast grows with the arrow's speed.
             if self.tnt_explodes {
@@ -1524,8 +1544,10 @@ impl super::Entities {
                 spread: size / 4.0,
                 speed: 0.05,
             });
-            let sound = super::MobSound::CushionBroken(colour);
-            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+            if !cart.map_data.has(Flag::Silent) {
+                let sound = super::MobSound::CushionBroken(colour);
+                self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+            }
         }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
         let lead = cart.leash.take().map(|_| cart.pos);
@@ -1917,7 +1939,9 @@ impl super::Entities {
                 self.minecarts[i].fuse = Some(fuse as u16);
             }
             let cart = &self.minecarts[i];
-            if let Some(water) = cart.boat.stroke {
+            if let Some(water) = cart.boat.stroke
+                && !cart.map_data.has(Flag::Silent)
+            {
                 self.pending_sounds
                     .push(super::EntityEvent::Sound { sound: super::MobSound::BoatPaddle(water), pos: cart.pos });
             }
@@ -1929,7 +1953,9 @@ impl super::Entities {
                 if self.rng.next_int(100) == 0 {
                     let cart = &self.minecarts[i];
                     let (pos, rider) = (cart.pos, cart.rider);
-                    self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    if !cart.map_data.has(Flag::Silent) {
+                        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    }
                     // v1.0 R15b: with it, one `SPLASH` at (x + r, y + 0.7, z + r).
                     let at = pos + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
                     self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
@@ -2144,12 +2170,13 @@ impl super::Entities {
                 let ridden =
                     boat && (c.rider.is_some() || self.mobs.iter().any(|m| m.riding == Some(c.id) && m.alive()));
                 let top = super::water_splash::splash_top(&*world, c.pos, width, height);
-                splashes.push((c.pos, width, c.pos - c.previous_pos, top, ridden, c.rider));
+                let movement = if ridden { DVec3::ZERO } else { c.pos - c.previous_pos };
+                let volume =
+                    if c.map_data.has(Flag::Silent) { 0.0 } else { super::water_splash::splash_speed(movement, 0.2) };
+                splashes.push((c.pos, width, movement, top, volume, c.rider));
             }
         }
-        for (pos, width, movement, top, ridden, rider) in splashes {
-            let (movement, volume) =
-                if ridden { (DVec3::ZERO, 0.0) } else { (movement, super::water_splash::splash_speed(movement, 0.2)) };
+        for (pos, width, movement, top, volume, rider) in splashes {
             let mut sounds = Vec::new();
             self.water_splash(pos, width, movement, top, volume, false, &mut sounds);
             self.pending_sounds.extend(sounds);
@@ -2172,6 +2199,7 @@ impl super::Entities {
             // a vehicle (`VehicleEntity.hurtServer`).
             let (min, max) = self.minecarts[i].aabb();
             let pricked = !held
+                && !self.minecarts[i].map_data.has(Flag::Invulnerable)
                 && self.minecarts[i].kind.cushion().is_none()
                 && !void
                 && crate::world::hazards::touching(world, min, max).cactus;
@@ -2232,6 +2260,10 @@ impl super::Entities {
         let mut i = 0;
         while i < self.minecarts.len() {
             let cart = &mut self.minecarts[i];
+            if cart.map_data.has(Flag::Invulnerable) {
+                i += 1;
+                continue;
+            }
             let in_reach = cart.pos.distance(center) <= f64::from(power) * 2.0;
             let exposure = if in_reach {
                 let (min, max) = cart.aabb();

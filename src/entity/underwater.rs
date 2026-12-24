@@ -57,7 +57,7 @@ impl Entities {
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
             let Some(vehicle) = m.riding else { continue };
-            if !m.alive() || !m.simulation_active || !m.fluid_contact(world, false).eye_in_water {
+            if !m.alive() || !m.ticking() || !m.fluid_contact(world, false).eye_in_water {
                 continue;
             }
             if world.block(m.look_eye().floor().as_ivec3()).is_some_and(crate::world::bubble::is_column) {

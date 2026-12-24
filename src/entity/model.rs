@@ -145,6 +145,9 @@ pub struct EntityMesh {
     glow_verts: Vec<EntityVertex>,
     glow_boxes: Vec<BoxInstance>,
     glow_skinned: Vec<skins::SkinnedBox>,
+    // Indices into the two model lists, before the renderer joins them.
+    glow_held: Vec<(usize, [u8; 3])>,
+    glow_blocks: Vec<(usize, [u8; 3])>,
     /// v1.14: what was drawn since the last entity and has no outline
     /// ([`Self::unoutlined_since`]): where each starts and ends.
     unoutlined: Vec<[GlowMark; 2]>,
@@ -163,6 +166,10 @@ pub struct EntityMesh {
     /// v1.6 Track 5: the outline colour (`Entity.getTeamColor`) of the
     /// entities on a coloured team, by UUID; kept across frames.
     outline_colors: Vec<(super::holder::Uuid, [u8; 3])>,
+    /// Per-view HUD and crosshair, set before building the mesh.
+    names_hidden: bool,
+    picked: Option<super::targets::Key>,
+    picked_mob: Option<u32>,
 }
 
 /// v1.6 Track 5: the outline of an entity on no team, or on one without a
@@ -241,6 +248,8 @@ pub struct GlowMark {
     translucent: usize,
     boxes: usize,
     skinned: usize,
+    held: usize,
+    blocks: usize,
     rgb: [u8; 3],
 }
 
@@ -275,6 +284,8 @@ impl EntityMesh {
         self.glow_verts.clear();
         self.glow_boxes.clear();
         self.glow_skinned.clear();
+        self.glow_held.clear();
+        self.glow_blocks.clear();
         self.unoutlined.clear();
         self.held.clear();
         self.blocks.clear();
@@ -314,6 +325,12 @@ impl EntityMesh {
         &self.held
     }
 
+    /// Models in renderer order (held items, then placed blocks) that go
+    /// into the outline buffer along with their owner.
+    pub fn model_outlines(&self) -> impl Iterator<Item = (usize, [u8; 3])> + '_ {
+        self.glow_held.iter().copied().chain(self.glow_blocks.iter().map(|&(i, rgb)| (self.held.len() + i, rgb)))
+    }
+
     /// Marks where the next entity's geometry starts.
     pub fn glow_start(&self) -> GlowMark {
         GlowMark {
@@ -321,6 +338,8 @@ impl EntityMesh {
             translucent: self.translucent.len(),
             boxes: self.boxes.len(),
             skinned: self.skinned.len(),
+            held: self.held.len(),
+            blocks: self.blocks.len(),
             rgb: WHITE_OUTLINE,
         }
     }
@@ -376,6 +395,8 @@ impl EntityMesh {
     pub fn glow_end(&mut self, mark: GlowMark, glowing: bool) {
         let mut without = std::mem::take(&mut self.unoutlined);
         if glowing {
+            self.glow_held.extend((mark.held..self.held.len()).map(|i| (i, mark.rgb)));
+            self.glow_blocks.extend((mark.blocks..self.blocks.len()).map(|i| (i, mark.rgb)));
             let lengths = self.glow_lengths();
             let mut from = mark;
             for &[start, end] in without.iter().filter(|s| s[0].total() >= mark.total()) {
@@ -1059,7 +1080,7 @@ pub fn build<'a>(
     // v1.2 Track 7 (UX-02): an invisible illusioner is drawn as its four
     // images (`IllusionerRenderer.submit`), every other mob once.
     for (m, image) in mobs.iter().flat_map(|m| illusioner_images(m, alpha).into_iter().flatten().map(move |o| (m, o))) {
-        if m.trader.as_ref().is_some_and(|t| t.invisible) {
+        if m.trader.as_ref().is_some_and(|t| t.invisible) && !m.glowing() {
             continue;
         }
         let pos = m.previous_pos.lerp(m.pos, alpha) + image;
@@ -1075,6 +1096,7 @@ pub fn build<'a>(
         if !view.mob(m.kind, pos, pos - camera, shape.half_width, shape.height, radius) || view.fogged(center, radius) {
             continue;
         }
+        let name = if out.names_hidden { None } else { labels::mob_name(m, rel, out.picked_mob == Some(m.uid)) };
         let visibility = if let Some(classify) = visible {
             // Room for a toppling body, swinging limbs and held objects.
             // Phantom wings span almost three blocks before size scaling.
@@ -1083,7 +1105,7 @@ pub fn build<'a>(
                 reach = reach.max(2. * (1. + f32::from(phantom.size) * 0.15) + 1.);
             }
             let (mut lo, mut hi) = (center - Vec3::splat(reach), center + Vec3::splat(reach));
-            labels::include_bounds(m, camera, rel, &mut lo, &mut hi);
+            labels::include_bounds(m, camera, rel, name.as_ref(), &mut lo, &mut hi);
             if let Some((start, end)) = aquatic::beam_segment(m, alpha) {
                 // It is drawn on a block past its end.
                 let radius = Vec3::splat(1.3);
@@ -1150,6 +1172,7 @@ pub fn build<'a>(
         // `AllayRenderer` light them at block light 15
         // (`getBlockLightLevel`), and `EntityRenderer` what burns.
         let torch = if m.burning
+            || m.flags.has(super::flags::Flag::HasVisualFire)
             || matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube | MobKind::Vex | MobKind::Wither | MobKind::Allay)
         {
             255
@@ -1218,7 +1241,7 @@ pub fn build<'a>(
         } else {
             (FIRE, 0.0)
         };
-        labels::attachments(m, camera, forward, rel, (alpha, torch), out);
+        labels::attachments(m, camera, forward, rel, (alpha, torch), name.as_ref(), out);
         aquatic::beam(m, camera, alpha as f32, out);
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
@@ -1232,11 +1255,11 @@ pub fn build<'a>(
         // after the body and (v1.14 Track 12) a wolf's armor and a happy
         // ghast's harness.
         // v1.2 Track 7: `IllusionerRenderer.isBodyVisible` is always true.
-        let invisible =
-            m.effects.has(crate::simulation::effects::Effect::Invisibility) && m.kind != MobKind::Illusioner;
+        let invisible = m.flags.has(super::flags::Flag::Invisible)
+            || (m.invisible() || m.trader.as_ref().is_some_and(|t| t.invisible)) && m.kind != MobKind::Illusioner;
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
-        let outlined = visibility == PoseVisibility::Camera && m.effects.glowing() && m.alive();
+        let outlined = visibility == PoseVisibility::Camera && m.glowing() && m.alive();
         let (first_box, first_skinned) = (out.boxes.len(), out.skinned.len());
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
@@ -1423,20 +1446,22 @@ pub fn build<'a>(
                 worn_head::draw(out, head.0, head.1, stack, origin, body, scale, lit, t);
             }
         }
+        let left = m.flags.has(super::flags::Flag::LeftHanded);
+        let (main, off) = if left { (3, 4) } else { (4, 3) };
         if let Some(stack) = held_stack(m) {
             if m.is_baby() && babies::has_model(m.kind) {
                 // A baby's hand holds the item at Java's baby scale.
                 let k = babies::BODY_ARMOR;
-                let arm = Part { pivot: posed[4].pivot / k, ..posed[4] };
-                draw_held(out, &arm, (stack, None), origin, body, scale * k, (light, torch), true);
+                let arm = Part { pivot: posed[main].pivot / k, ..posed[main] };
+                draw_held(out, &arm, (stack, None), origin, body, scale * k, (light, torch), true, left);
             } else {
-                let mut grip = posed[4];
+                let mut grip = posed[main];
                 if m.kind.is_bow_skeleton() || m.kind == MobKind::WitherSkeleton {
                     // SkeletonModel.translateToHand shifts the thin arm
                     // one pixel toward the torso before the arm turns.
-                    grip.pivot.x += 1.;
+                    grip.pivot.x += if left { -1. } else { 1. };
                 }
-                draw_held(out, &grip, (stack, drawn_back(m, &stack)), origin, body, scale, (light, torch), false);
+                draw_held(out, &grip, (stack, drawn_back(m, &stack)), origin, body, scale, (light, torch), false, left);
             }
         }
         // v1.12 Track 3: `ItemInHandLayer`'s left hand, the gold a piglin
@@ -1446,8 +1471,8 @@ pub fn build<'a>(
         {
             let baby = m.is_baby() && babies::has_model(m.kind);
             let k = if baby { babies::BODY_ARMOR } else { 1.0 };
-            let arm = Part { pivot: posed[3].pivot / k, ..posed[3] };
-            draw_off_held(out, &arm, stack, origin, body, scale * k, (light, torch), baby);
+            let arm = Part { pivot: posed[off].pivot / k, ..posed[off] };
+            draw_held(out, &arm, (stack, None), origin, body, scale * k, (light, torch), baby, !left);
         }
         // R13b: `IllagerRenderer`'s `CustomHeadLayer`: a banner on the head
         // (a captain's ominous banner).
@@ -1534,7 +1559,7 @@ pub fn build<'a>(
         passive::mushrooms(m, &posed, place, (light, torch), (invisible, outlined.then_some(outline)), out);
         // v1.0 gap Track 8d: `displayFireAnimation` submits Java's flame
         // over the mob's box (it replaces rising cubes and an orange tint).
-        if m.burning {
+        if m.burning || m.flags.has(super::flags::Flag::HasVisualFire) {
             let sky = (m.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             flame::flame(out, rel, (shape.half_width as f32 * 2.0, shape.height as f32), forward, sky, time);
         }
@@ -1611,42 +1636,22 @@ fn draw_held(
     scale: f32,
     light: ([u8; 4], u8),
     baby: bool,
+    left: bool,
 ) {
-    let hand = super::player_model::third_person_hand(arm.pivot, arm.rot, origin, body, scale, baby);
-    let light = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
-    // v1.8 Track 3: a mob's right hand, for a resource pack's item models.
-    let view = crate::resource_pack::models::View::new(
-        crate::resource_pack::models::DisplayContext::ThirdPersonRightHand,
-        crate::resource_pack::models::Holder::Living,
-    );
-    out.push_held(super::player_model::held_item(stack, hand, light, None, icon, None, view));
-}
-
-/// v1.12 Track 3: `ItemInHandLayer`'s left grip on `arm`: the right
-/// grip's offset with its x mirrored (-1, 2, -10 sixteenths; a baby's
-/// has none) and the left hand's display transform.
-#[allow(clippy::too_many_arguments)]
-fn draw_off_held(
-    out: &mut EntityMesh,
-    arm: &Part,
-    stack: crate::inventory::Stack,
-    origin: Vec3,
-    body: Quat,
-    scale: f32,
-    light: ([u8; 4], u8),
-    baby: bool,
-) {
-    let shift = if baby { Vec3::ZERO } else { Vec3::new(-2.0, 0.0, 0.0) / 16.0 };
+    // Mirror the grip and the item display transform together.
+    let shift = if baby || !left { Vec3::ZERO } else { Vec3::new(-2.0, 0.0, 0.0) / 16.0 };
     let hand = super::player_model::third_person_hand(arm.pivot, arm.rot, origin, body, scale, baby)
         * glam::Mat4::from_translation(shift);
     let light = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
     let view = crate::resource_pack::models::View::new(
-        crate::resource_pack::models::DisplayContext::hand(false, true),
+        crate::resource_pack::models::DisplayContext::hand(false, left),
         crate::resource_pack::models::Holder::Living,
     );
-    let mut model = super::player_model::held_item(stack, hand, light, None, None, None, view);
-    let _view = crate::resource_pack::models::enter(view);
-    model.transform = hand * super::player_model::hand_display(&crate::content::item_display::held(&stack), true);
+    let mut model = super::player_model::held_item(stack, hand, light, None, icon, None, view);
+    if left {
+        let _view = crate::resource_pack::models::enter(view);
+        model.transform = hand * super::player_model::hand_display(&crate::content::item_display::held(&stack), true);
+    }
     out.push_held(model);
 }
 

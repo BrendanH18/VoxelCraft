@@ -53,6 +53,10 @@ impl Entities {
     /// arrows and vehicles (which have their own snapshots).
     pub fn replica_extras(&self, center: DVec3, radius: f64) -> Value {
         let near = |p: DVec3| p.distance_squared(center) < radius * radius;
+        let with_flags = |data: super::flags::MapData, uuid, mut row: Value| {
+            data.write_look(uuid, &mut row);
+            row
+        };
         const MAX: usize = 128;
         let mut extras = json!({
             "pearls": self.pearls.iter().filter(|p| near(p.pos)).take(MAX).map(|p| aged(p.pos, p.previous_pos, p.ticks())).collect::<Vec<_>>(),
@@ -74,9 +78,9 @@ impl Entities {
             // v1.14 Track 10: the evoker's fangs.
             "fangs": self.fangs.iter().filter(|f| near(f.pos)).filter_map(super::illager::Fang::look).take(MAX).collect::<Vec<_>>(),
             "orbs": self.orbs.iter().filter(|o| near(o.pos)).take(MAX)
-                .map(|o| json!({"at": pair(o.pos, o.previous_pos), "value": o.value, "count": o.count, "phase": o.phase, "age": o.age})).collect::<Vec<_>>(),
+                .map(|o| with_flags(o.map_data, o.uuid, json!({"at": pair(o.pos, o.previous_pos), "value": o.value, "count": o.count, "phase": o.phase, "age": o.age}))).collect::<Vec<_>>(),
             "tnt": self.tnt.iter().filter(|t| near(t.pos)).take(MAX)
-                .map(|t| json!({"at": pair(t.pos, t.previous_pos), "fuse": t.fuse, "block": crate::mods::content::saved::block_text(t.block)})).collect::<Vec<_>>(),
+                .map(|t| with_flags(t.map_data, t.uuid, json!({"at": pair(t.pos, t.previous_pos), "fuse": t.fuse, "block": crate::mods::content::saved::block_text(t.block)}))).collect::<Vec<_>>(),
             "lightning": self.lightning.iter().filter(|b| near(b.pos)).take(MAX).map(|b| json!([b.pos.to_array(),b.seed,b.life])).collect::<Vec<_>>(),
             "fight": self.fight.as_ref().map(|f| f.replica_json()),
             // v0.16 Track B: firework rockets in flight.
@@ -97,6 +101,7 @@ impl Entities {
         }
         // And which way a trident in flight pointed a tick ago.
         for (i, t) in self.tridents.iter().filter(|t| near(t.pos)).take(MAX).enumerate() {
+            t.map_data.write_look(t.uuid, &mut extras["tridents"][i]);
             if !t.in_ground && t.previous_dir != glam::Vec3::ZERO {
                 extras["tridents"][i]["turned"] = json!(t.previous_dir.to_array());
             }
@@ -205,6 +210,8 @@ impl Entities {
                 };
                 let dir = way(&e["dir"])?;
                 let mut t = super::trident::Trident::replica(p, q, dir.normalize_or(glam::Vec3::Z), e["foil"] == true);
+                t.map_data = super::flags::MapData::read(e);
+                t.uuid = super::holder::saved(e);
                 t.in_ground = e["stuck"] == true;
                 t.previous_dir = way(&e["turned"]).map(|d| d.normalize_or_zero()).unwrap_or_default();
                 t.fire = if e["fire"] == true { 1 } else { 0 };
@@ -280,8 +287,9 @@ impl Entities {
                 let (pos, previous_pos) = unpair(&e["at"])?;
                 let age = e["age"].as_f64().unwrap_or(0.0) as f32;
                 Some(XpOrb {
+                    map_data: super::flags::MapData::read(e),
                     tags: Default::default(),
-                    uuid: Default::default(),
+                    uuid: super::holder::saved(e),
                     portal_cooldown: 0,
                     value: e["value"].as_u64()?.min(2477) as u32,
                     count: e["count"].as_u64().unwrap_or(1).clamp(1, 64) as u32,
@@ -307,6 +315,8 @@ impl Entities {
                 if let Some(block) = e["block"].as_str().and_then(crate::mods::content::saved::block_from_text) {
                     t.block = block;
                 }
+                t.map_data = super::flags::MapData::read(e);
+                t.uuid = super::holder::saved(e);
                 Some(t)
             })
             .collect();

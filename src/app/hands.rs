@@ -165,7 +165,7 @@ impl Actor<'_> {
 
     /// Melee through the shared session transaction. Returns whether something was hit.
     fn attack(&mut self) -> bool {
-        use voxelcraft::session::combat::{Outcome, Target as Hit};
+        use voxelcraft::session::combat::Outcome;
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
         let result = self.session.attack_in(slot, self.world, self.entities, self.sprinting);
@@ -197,8 +197,7 @@ impl Actor<'_> {
         {
             return true;
         }
-        let Ok(Outcome::Hit { target, at, tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result
-        else {
+        let Ok(Outcome::Hit { tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result else {
             return false;
         };
         if let Some(target_box) = sweep_box {
@@ -216,13 +215,6 @@ impl Actor<'_> {
         }
         if sprint_cancelled {
             self.requests.push(Request::StopSprint);
-        }
-        // v1.0 second gap round R3: the attack's own sounds (`Player.attack`:
-        // knockback, strong, weak, crit, sweep or no damage) come from the
-        // shared session with the entity sounds, for every player; the
-        // target's hurt cry is its own. Only a decoration's feedback is here.
-        if let Hit::Decor(Some(effect)) = target {
-            super::utilities::decor_feedback(self.audio, at, effect);
         }
         if let Some(item) = tool_broken {
             self.tool_broke(item);
@@ -842,7 +834,11 @@ impl Actor<'_> {
                 super::utilities::feedback(audio, cell, effect);
                 self.requests.push(Request::Open(done.used));
             }
-            Used::Decor { at, effect } => super::utilities::decor_feedback(audio, at, effect),
+            // Existing decorations send their own sounds through the entity
+            // update, which knows whether the interacted entity is Silent.
+            Used::Decor { at, effect: effect @ crate::entity::decor::Effect::Placed(_) } => {
+                super::utilities::decor_feedback(audio, at, effect);
+            }
             // `EndCrystalItem` plays no sound (only `ENTITY_PLACE`).
             Used::CrystalPlaced { .. } => {}
             Used::Placed(placement) => {

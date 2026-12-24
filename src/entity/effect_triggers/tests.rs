@@ -444,7 +444,10 @@ fn a_glowing_mobs_name_lead_and_flames_have_no_outline() {
         model::build(&[m], DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
         drawn_and_outlined(&mesh)
     };
-    let named = |m: &mut Mob| m.name = crate::inventory::StackName::new("Toast").unwrap();
+    let named = |m: &mut Mob| {
+        m.name = crate::inventory::StackName::new("Toast").unwrap();
+        m.flags.set(crate::entity::flags::Flag::CustomNameVisible, true);
+    };
     let leashed = |m: &mut Mob| m.leash_pos = Some(m.pos + DVec3::new(0.0, 1.0, 3.0));
     let charged = |m: &mut Mob| m.lightning_charged = true;
     let beaming = |m: &mut Mob| {

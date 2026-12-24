@@ -389,6 +389,32 @@ fn commanded_arrow_hits_a_mob_with_its_base_damage_after_reload() {
 }
 
 #[test]
+fn summoned_objects_keep_their_flags_alongside_pose_and_equipment() {
+    let mut g = Game::new();
+    g.ok("summon armor_stand ~ ~ ~ {Small:1b,Pose:{RightArm:[-90f,0f,0f]},Silent:1b,Invisible:1b,Glowing:1b,PortalCooldown:21,equipment:{head:{id:'minecraft:diamond_helmet'}}}");
+    g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:bread'},Invulnerable:1b}");
+    g.ok("summon oak_boat ~ ~ ~ {Invulnerable:1b}");
+    g.ok("summon experience_orb ~ ~ ~ {Value:6s,Invulnerable:1b}");
+    g.ok("summon ender_dragon ~ ~ ~ {NoAI:1b,Silent:1b,Invulnerable:1b}");
+    g.reload();
+    for flag in ["Silent", "Small", "Glowing", "Invisible"] {
+        g.check("armor_stand", flag, "1b");
+    }
+    g.check("armor_stand", "PortalCooldown", "21");
+    g.check("armor_stand", "Pose.RightArm[0]", "-90.0f");
+    g.check("armor_stand", "equipment.head.id", "\"minecraft:diamond_helmet\"");
+    g.check("ender_dragon", "NoAI", "1b");
+    g.check("ender_dragon", "Silent", "1b");
+    for id in ["item", "oak_boat", "experience_orb", "ender_dragon"] {
+        g.check(id, "Invulnerable", "1b");
+        g.err(&format!("damage @e[type={id},limit=1] 10"));
+    }
+    g.ok("data remove entity @e[type=oak_boat,limit=1] Invulnerable");
+    g.ok("damage @e[type=oak_boat,limit=1] 10");
+    assert!(g.entities.minecarts.is_empty());
+}
+
+#[test]
 fn damage_respects_health_and_immunity_and_removes_multiple_targets_safely() {
     let mut g = Game::new();
     g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:bread'},Health:3s}");

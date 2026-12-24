@@ -186,7 +186,11 @@ impl Entities {
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
-            m.simulation_active = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
+            // Server AI and the level's goal passes stop together. A NoAI
+            // mob in a ticking chunk still gets its base tick below.
+            let ticking = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
+            m.simulation_active = ticking && !m.no_ai();
+            m.no_ai_tick = ticking && !m.simulation_active;
             if let Some(v) = &mut m.villager {
                 v.active = m.simulation_active;
             }
@@ -340,7 +344,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            if !m.simulation_active
+            if !m.ticking()
                 // v1.14 Track 16: a debug world's mobs only die.
                 && !(m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3()) && m.tick_exhibit(dt as f32))
             {
@@ -393,11 +397,12 @@ impl Entities {
                 || m.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                 || !resident
                     && (near.is_some_and(|d| d > far * far) || idle_out && self.rng.chance(dt as f32 * 20.0 / 800.0));
+            let m = &mut self.mobs[i];
             if near.is_some_and(|d| d < calm * calm) {
-                self.mobs[i].idle = 0.0;
+                m.idle = 0.0;
             }
-            if let Some(v) = &mut self.mobs[i].villager {
-                v.active = true;
+            if let Some(v) = &mut m.villager {
+                v.active = m.simulation_active;
             }
             let m = &self.mobs[i];
             if gone {
@@ -577,7 +582,9 @@ impl Entities {
             // v1.2 Track 7: a splash into water's bubbles and splashes.
             if let Some((movement, sound)) = self.mobs[i].splash.take() {
                 let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
-                events.push(EntityEvent::Sound { sound, pos });
+                if !self.mobs[i].silent() {
+                    events.push(EntityEvent::Sound { sound, pos });
+                }
                 let (min, max) = shape.aabb(pos);
                 let top = crate::player::fluid::splash_top(world, min, max, pos);
                 self.splash_particles(pos, shape.half_width * 2.0, movement, top);
@@ -638,10 +645,11 @@ impl Entities {
             }
         }
         for m in &mut self.mobs {
+            let silent = m.silent();
             if let Some(s) = &mut m.frog {
                 let sounds = std::mem::take(&mut s.sounds);
                 for sound in super::frog::FrogSound::ALL {
-                    if sounds & (1 << sound as u8) != 0 {
+                    if !silent && sounds & (1 << sound as u8) != 0 {
                         events.push(EntityEvent::Sound { sound: MobSound::FrogAction(sound), pos: m.pos });
                     }
                 }

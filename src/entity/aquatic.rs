@@ -582,10 +582,10 @@ impl Entities {
         }
         if self.nether_view.is_empty() {
             self.nether_view
-                .extend(self.mobs.iter().filter(|m| m.simulation_active && m.alive()).map(super::nether::Seen::from));
+                .extend(self.mobs.iter().filter(|m| m.ticking() && m.alive()).map(super::nether::Seen::from));
         }
         for m in &mut self.mobs {
-            if !w.entity_ticking(m.pos.floor().as_ivec3()) {
+            if m.no_ai() || !w.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
             let Some(a) = &mut m.aquatic else { continue };

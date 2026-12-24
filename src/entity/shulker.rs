@@ -488,6 +488,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             if self.mobs[i].shulker.is_some() && self.mobs[i].alive() && self.mobs[i].simulation_active {
+                let start = events.len();
                 let s = self.mobs[i].shulker.as_mut().unwrap();
                 s.carry += dt.max(0.0);
                 let ticks = ((s.carry + 1e-9) / TICK).floor();
@@ -495,6 +496,7 @@ impl Entities {
                 for _ in 0..ticks as u32 {
                     self.shulker_tick(i, world, ctx, events);
                 }
+                self.mobs[i].filter_sounds(events, start);
             }
             i += 1;
         }
@@ -977,7 +979,9 @@ fn teleport<W: MobWorld + ?Sized>(
         // `setTarget(null)`; its goals stop on their next update.
         s.peek = 0;
         m.set_hostile_target(None);
-        events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
+        if !m.silent() {
+            events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
+        }
         return true;
     }
     false

@@ -1855,10 +1855,12 @@ impl Entities {
             self.sculk.shot(mouth, crate::world::vibration::EventSource::mob(m.uid));
             // R16c: `Llama.spit`'s `LLAMA_SPIT` (1, `1 ± 0.2`) at the llama.
             let at = m.pos;
-            self.pending_sounds.push(super::EntityEvent::Sound {
-                sound: super::MobSound::Event(crate::event_cues::Cue::LlamaSpit),
-                pos: at,
-            });
+            if !m.silent() {
+                self.pending_sounds.push(super::EntityEvent::Sound {
+                    sound: super::MobSound::Event(crate::event_cues::Cue::LlamaSpit),
+                    pos: at,
+                });
+            }
             let m = &mut self.mobs[i];
             m.attack_cooldown = 2.0;
             m.attack_anim = 0.3;
@@ -2256,6 +2258,7 @@ impl Entities {
             return used;
         }
         let m = &mut self.mobs[i];
+        let start = self.pending_sounds.len();
         let by_merchant = m.led_by_trader();
         let s = m.mount.as_mut().unwrap();
         let mut consume = false;
@@ -2392,6 +2395,7 @@ impl Entities {
         if consume && !creative {
             inventory.take_one(selected);
         }
+        m.filter_sounds(&mut self.pending_sounds, start);
         m.keep();
         true
     }

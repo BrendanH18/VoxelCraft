@@ -8,11 +8,12 @@
 //!
 //! - every entity: `Pos`, `Motion`, `Rotation`, `Tags` and the `UUID` when
 //!   assigned;
-//! - mobs, dropped items and orbs, besides: `OnGround`, `Invulnerable`,
-//!   `PortalCooldown`;
+//! - command targets: `Invulnerable`, `Silent`, `NoGravity`, `Glowing`,
+//!   `HasVisualFire`, `CustomName`, `CustomNameVisible`, `PortalCooldown`,
+//!   plus mob, frame and stand flags (see [`flags`]);
 //! - mobs (`LivingEntity`, `Mob`): `Health`, `HurtTime`, `DeathTime`,
 //!   `AbsorptionAmount`, `active_effects`, `equipment`, `FallFlying`,
-//!   `CanPickUpLoot`, `PersistenceRequired`, `LeftHanded`, `CustomName`;
+//!   `CanPickUpLoot`, `PersistenceRequired`, `LeftHanded`, `NoAI`, `Invisible`;
 //!   `Age`, `ForcedAge` and `AgeLocked` for animals and villagers; `IsBaby`
 //!   for zombies and piglins; `Sheared` and `Color` for sheep; `powered`,
 //!   `Fuse`, `ExplosionRadius` and `ignited` for creepers; `Size` for slimes
@@ -33,10 +34,14 @@
 //!
 //! [`Server::set_entity_data`] is `Entity.load` for the keys that map onto
 //! the game's state: everything above but players (Java refuses them) and
-//! read-only fields such as `UUID`, `HurtTime`, `DeathTime`, `FallFlying`,
-//! `LeftHanded` and `PortalCooldown`. A removed key takes Java's default
-//! where `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
+//! the read-only `HurtTime`, `DeathTime` and `FallFlying`. Only changed keys
+//! are applied, and a key that went missing takes Java's default where Java's
+//! `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
 //! equipment, full health).
+
+mod flags;
+
+pub(crate) use flags::write_mob_flags;
 
 use glam::DVec3;
 
@@ -278,11 +283,6 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
     out.put("FallFlying", Tag::bool(false));
     out.put("CanPickUpLoot", Tag::bool(m.can_pick_up_loot));
     out.put("PersistenceRequired", Tag::bool(m.persistent));
-    out.put("LeftHanded", Tag::bool(false));
-    // v1.12 Track 6: a component, with the name's styles.
-    if let Some(name) = m.name.text() {
-        out.put("CustomName", crate::text::to_tag(&name));
-    }
     if ageable(m.kind) {
         out.put("Age", Tag::Int(m.age));
         out.put("ForcedAge", Tag::Int(m.forced_age));
@@ -352,14 +352,6 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     }
     if changed(old, new, "PersistenceRequired") {
         m.persistent = new.boolean("PersistenceRequired").unwrap_or(false);
-    }
-    if changed(old, new, "CustomName") {
-        // v1.12 Track 6: `ComponentSerialization.CODEC`, styles kept.
-        m.name = new
-            .get("CustomName")
-            .and_then(crate::text::from_tag)
-            .and_then(|t| StackName::styled(&t))
-            .unwrap_or_default();
     }
     if ageable(m.kind) {
         if changed(old, new, "Age") {
@@ -445,23 +437,22 @@ impl Server<'_> {
             Target::Player(i) => self.player_data(i, &mut out),
             Target::Entity(l, key) => {
                 let entities = &*self.levels[l].entities;
-                let common = |out: &mut Compound, vel: DVec3, on_ground: bool, portal: u16| {
+                flags::write(entities, key, &mut out);
+                let common = |out: &mut Compound, vel: DVec3, on_ground: bool| {
                     out.put("Motion", Tag::doubles((vel / 20.0).to_array()));
                     out.put("Rotation", yaw_pitch(at.rotation));
                     out.put("OnGround", Tag::bool(on_ground));
-                    out.put("Invulnerable", Tag::bool(false));
-                    out.put("PortalCooldown", Tag::Int(i32::from(portal)));
                 };
                 match key {
                     Key::Display(i) => return entities.displays[i].tag(false),
                     Key::Mob(i) => {
                         let m = &entities.mobs[i];
-                        common(&mut out, m.vel, m.on_ground, m.portal_cooldown);
+                        common(&mut out, m.vel, m.on_ground);
                         mob_tag(m, &mut out);
                     }
                     Key::Item(i) => {
                         let e = &entities.items[i];
-                        common(&mut out, e.vel, false, e.portal_cooldown);
+                        common(&mut out, e.vel, false);
                         out.put("Health", Tag::Short(e.health as i16));
                         out.put("Age", Tag::Short((e.age * 20.0).round() as i16));
                         let delay =
@@ -471,7 +462,7 @@ impl Server<'_> {
                     }
                     Key::Orb(i) => {
                         let e = &entities.orbs[i];
-                        common(&mut out, e.vel, false, e.portal_cooldown);
+                        common(&mut out, e.vel, false);
                         out.put("Health", Tag::Short(e.health as i16));
                         out.put("Age", Tag::Short((e.age * 20.0).round() as i16));
                         out.put("Value", Tag::Short(e.value.min(32767) as i16));
@@ -479,13 +470,13 @@ impl Server<'_> {
                     }
                     Key::Cart(i) => {
                         let e = &entities.minecarts[i];
-                        common(&mut out, e.vel * 20.0, e.on_ground, e.portal_cooldown);
+                        common(&mut out, e.vel * 20.0, e.on_ground);
                         super::carts::cart_tag(e, &mut out);
                         super::objects::vehicle_tag(e, &mut out);
                     }
                     _ => {
                         let vel = entities.target_velocity(key).unwrap_or_default();
-                        common(&mut out, vel * 20., false, 0);
+                        common(&mut out, vel * 20., false);
                         super::objects::object_tag(&self.levels[l], key, &mut out);
                     }
                 }
@@ -580,6 +571,7 @@ impl Server<'_> {
             None
         };
         self.apply_references(l, key, old, new);
+        flags::apply(self.levels[l].entities, key, old, new);
         if changed(old, new, "Tags") {
             let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {
                 Tag::String(s) => Some(s.as_str()),

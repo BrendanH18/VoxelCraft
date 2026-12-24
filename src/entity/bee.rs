@@ -234,7 +234,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            if m.bee.is_none() {
+            if m.bee.is_none() || m.no_ai() {
                 i += 1;
                 continue;
             }
@@ -297,6 +297,9 @@ impl Entities {
     pub fn confirm_bee_sting(&mut self, uid: u32, hurt: bool) {
         if hurt && let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive() && m.bee.is_some()) {
             m.bee_stung();
+            if m.silent() {
+                return;
+            }
             let pos = m.pos;
             self.pending_sounds
                 .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::BeeSting), pos });

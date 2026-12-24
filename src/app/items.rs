@@ -204,6 +204,16 @@ impl Game {
         voxelcraft::session::storage::toss_cursor(&mut self.session, &mut self.mobs.entities, one)
     }
 
+    /// The free-standing model pass shares the entity outline mask.
+    pub(super) fn model_outline(
+        &self,
+        data: crate::entity::flags::MapData,
+        uuid: crate::entity::holder::Uuid,
+    ) -> Option<[u8; 3]> {
+        data.has(crate::entity::flags::Flag::Glowing)
+            .then(|| if uuid.is_some() { self.scoreboard.outline_rgb(&uuid.to_string()) } else { [255; 3] })
+    }
+
     /// Spinning, bobbing models for nearby dropped items: a small cube for
     /// blocks, a flat icon for everything else, with extra copies for
     /// bigger stacks.
@@ -218,7 +228,13 @@ impl Game {
             // `ItemEntityRenderer`: `sin(ageInTicks / 10 + bobOffs) * 0.1 + 0.1`.
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
             let light = pos + DVec3::Y * 0.25;
+            let start = out.len();
             self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, light, &mut out);
+            if let Some(rgb) = self.model_outline(item.map_data, item.uuid) {
+                for model in &mut out[start..] {
+                    model.outline = Some(rgb);
+                }
+            }
         }
         // R14 (PRO-07): `VaultRenderer`: the display item at (0.5, 0.4, 0.5)
         // of the vault, turning 10 degrees a tick (`VaultClientData`).
@@ -304,6 +320,7 @@ impl Game {
                 glam::Mat4::from_translation((min - camera).as_vec3()) * glam::Mat4::from_rotation_y(-spin) * local
             });
             out.push(BlockModel {
+                outline: None,
                 loose: None,
                 patterns: None,
                 lid: None,

@@ -33,11 +33,17 @@ pub(super) struct Mover {
     pub width: f64,
     pub height: f64,
     pub item: bool,
+    silent: bool,
 }
 
 impl Mover {
     fn new(previous: DVec3, pos: DVec3, width: f64, height: f64) -> Self {
-        Self { previous, pos, width, height, item: false }
+        Self { previous, pos, width, height, item: false, silent: false }
+    }
+
+    fn flags(mut self, data: &flags::MapData) -> Self {
+        self.silent = data.has(flags::Flag::Silent);
+        self
     }
 }
 
@@ -70,8 +76,8 @@ impl Entities {
         // `EntityType` sizes: arrows and tridents 0.5, thrown items,
         // bobbers and firework rockets 0.25, small fireballs, wither skulls
         // and wind charges 0.3125, a ghast's fireball 1, primed TNT 0.98.
-        movers.extend(self.arrows.iter().map(|a| Mover::new(a.previous_pos, a.pos, 0.5, 0.5)));
-        movers.extend(self.tridents.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.5, 0.5)));
+        movers.extend(self.arrows.iter().map(|a| Mover::new(a.previous_pos, a.pos, 0.5, 0.5).flags(&a.map_data)));
+        movers.extend(self.tridents.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.5, 0.5).flags(&t.map_data)));
         movers.extend(self.pearls.iter().map(|p| Mover::new(p.previous_pos, p.pos, 0.25, 0.25)));
         movers.extend(self.potions.iter().map(|p| Mover::new(p.previous_pos, p.pos, 0.25, 0.25)));
         movers.extend(self.thrown.iter().map(|t| {
@@ -85,11 +91,15 @@ impl Entities {
             Mover::new(f.previous_pos, f.pos, size, size)
         }));
         movers.extend(self.wither_skulls.iter().map(|k| Mover::new(k.previous_pos, k.pos, 0.3125, 0.3125)));
-        movers.extend(self.tnt.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.98, 0.98)));
+        movers.extend(self.tnt.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.98, 0.98).flags(&t.map_data)));
         // v1.12 Track 7: `FireworkRocketEntity.tick` takes `Projectile.tick`'s
         // `baseTick`, a glider's rocket too.
         movers.extend(self.fireworks.iter().map(|r| Mover::new(r.previous_pos, r.pos, 0.25, 0.25)));
-        movers.extend(self.items.iter().map(|i| Mover { item: true, ..Mover::new(i.previous_pos, i.pos, 0.25, 0.25) }));
+        movers.extend(
+            self.items
+                .iter()
+                .map(|i| Mover { item: true, ..Mover::new(i.previous_pos, i.pos, 0.25, 0.25).flags(&i.map_data) }),
+        );
         for m in movers {
             if m.pos == m.previous {
                 continue;
@@ -97,7 +107,8 @@ impl Entities {
             if !in_water(world, m.previous, m.width, m.height) && in_water(world, m.pos, m.width, m.height) {
                 let movement = m.pos - m.previous;
                 let top = splash_top(world, m.pos, m.width, m.height);
-                self.water_splash(m.pos, m.width, movement, top, splash_speed(movement, 0.2), m.item, events);
+                let volume = if m.silent { 0.0 } else { splash_speed(movement, 0.2) };
+                self.water_splash(m.pos, m.width, movement, top, volume, m.item, events);
                 self.sculk.post(
                     m.pos,
                     crate::world::vibration::GameEvent::Splash,
@@ -152,6 +163,20 @@ mod tests {
             }
         }
         g
+    }
+
+    #[test]
+    fn silent_splash_still_posts_the_game_event_and_emits_particles() {
+        let mut e = Entities::new(2);
+        let mut tnt = tnt::PrimedTnt::new(DVec3::Y * 2.0, -DVec3::Y, 2.);
+        tnt.previous_pos = DVec3::Y * 4.;
+        tnt.map_data.flags.set(flags::Flag::Silent, true);
+        e.tnt.push(tnt);
+        let mut events = Vec::new();
+        e.non_mob_splashes(&pool(), &mut events);
+        assert!(events.is_empty());
+        assert!(e.sculk.events.iter().any(|(_, event, ..)| *event == GameEvent::Splash));
+        assert!(e.particles.drain().any(|r| matches!(r, crate::particles::Request::Burst(_))));
     }
 
     /// An item and primed TNT dropped into water each splash once as they

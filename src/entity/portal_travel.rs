@@ -926,6 +926,9 @@ impl Entities {
         for c in std::mem::take(&mut scratch.crystals.list) {
             let id = self.crystals.spawn(c.pos + delta, c.beam, c.show_bottom, c.invulnerable);
             if let Some(n) = self.crystals.get_mut(id) {
+                n.map_data = c.map_data;
+                n.tags = c.tags;
+                n.uuid = c.uuid;
                 n.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
             }
         }

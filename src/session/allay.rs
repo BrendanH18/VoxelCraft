@@ -42,7 +42,9 @@ impl PlayerSession {
         } else {
             return None;
         };
-        entities.allay_sound(pos, sound);
+        if !entities.mobs[i].silent() {
+            entities.allay_sound(pos, sound);
+        }
         Some(Used::Mob)
     }
 }

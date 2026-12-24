@@ -217,7 +217,7 @@ impl Mob {
         };
         self.on_ground = hit.on_ground;
         self.blocked = hit.horizontal;
-        dm.y -= 0.08;
+        dm.y -= self.effective_gravity(dm);
         if hit.on_ground || self.in_water {
             dm.x *= 0.10000000149011612;
             dm.z *= 0.10000000149011612;

@@ -105,6 +105,7 @@ pub struct Trident {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
@@ -127,6 +128,7 @@ impl Trident {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,
@@ -267,7 +269,7 @@ impl Trident {
                     let to = eye - self.pos;
                     self.pos.y += to.y * 0.015 * f64::from(loyalty);
                     self.vel = self.vel * 0.95 + to.normalize_or_zero() * (0.05 * f64::from(loyalty));
-                    if self.returning == 0 {
+                    if self.returning == 0 && !self.map_data.has(super::flags::Flag::Silent) {
                         events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentReturn), pos: self.pos });
                     }
                     self.returning += 1;
@@ -355,7 +357,7 @@ impl Trident {
         if !in_water {
             self.vel *= tr::AIR_DRAG;
         }
-        if physics && !self.in_ground {
+        if physics && !self.in_ground && !self.map_data.has(super::flags::Flag::NoGravity) {
             self.vel.y -= tr::GRAVITY;
         }
         // `Entity.baseTick` (in flight only) burns the fire down.
@@ -541,7 +543,8 @@ impl Trident {
                     return;
                 }
                 mob.expect_hit("trident", self.owner);
-                let hurt = if super::projectile::refuses_arrow(mob, damage) {
+                let cause = super::projectile::arrow_cause(owner_player, tick.ctx);
+                let hurt = if super::projectile::refuses_arrow(mob, damage, cause) {
                     false
                 } else {
                     let before = mob.health;
@@ -565,7 +568,8 @@ impl Trident {
                             weapon: None,
                         });
                     }
-                    let killed = mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
+                    let killed =
+                        mob.damage_projectile_from(damage, &[crate::knockback::Push::projectile(motion)], rng, cause);
                     let hurt = killed || mob.health < before;
                     if hurt {
                         events.push(EntityEvent::MobShot {
@@ -619,7 +623,8 @@ impl Trident {
             // happens, it bounces back below (`projectileReceivesSideEffectsOnHit`).
             // Channeling never strikes: the End has no thunder.
             Hit::Boss(hit) => {
-                let blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some()).of("trident");
+                let mut blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some()).of("trident");
+                blow.creative = super::projectile::arrow_cause(owner_player, tick.ctx).creative_player;
                 // v1.0 gap Track 8b: a perched dragon's scales set it alight
                 // for a second (`igniteForSeconds(1)`: it's an `AbstractArrow`).
                 if boss.scorches(hit, blow) {
@@ -634,7 +639,9 @@ impl Trident {
         }
         // `projectileReceivesSideEffectsOnHit`: the hit sound and a reversed
         // bounce (`deflect(REVERSE, .., (0.02, 0.2, 0.02))`), turned about.
-        events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHit), pos: self.pos });
+        if !self.map_data.has(super::flags::Flag::Silent) {
+            events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHit), pos: self.pos });
+        }
         self.vel *= DVec3::new(-0.01, -0.1, -0.01);
         self.turn_back(rng);
     }
@@ -690,7 +697,9 @@ impl Trident {
         let sign = DVec3::select(self.vel.cmpeq(DVec3::ZERO), DVec3::ZERO, sign);
         self.pos -= sign * f64::from(0.05f32);
         self.vel = DVec3::ZERO;
-        events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHitGround), pos: self.pos });
+        if !self.map_data.has(super::flags::Flag::Silent) {
+            events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHitGround), pos: self.pos });
+        }
         self.in_ground = true;
         self.shake = tr::SHAKE_TICKS;
     }
@@ -763,6 +772,7 @@ impl Trident {
             v["uuid"] = self.uuid.to_string().into();
         }
         // v1.12 Track 6: Java's `Tags`, once it has any.
+        self.map_data.write(&mut v);
         if !self.tags.is_empty() {
             v["tags"] = self.tags.serialize().into();
         }
@@ -842,6 +852,7 @@ impl Trident {
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
         t.uuid = super::holder::saved(v);
         t.tags = super::tags::saved(v);
+        t.map_data = super::flags::MapData::read(v);
         Some(t)
     }
 

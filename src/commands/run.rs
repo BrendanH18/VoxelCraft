@@ -925,12 +925,13 @@ impl Server<'_> {
                 if !self.exists(t) {
                     return false;
                 }
+                let creative = matches!(cause.by, Some(Owner::Player(id))
+                    if self.players.iter().any(|p| p.session.id == id && p.session.mode.is_creative()));
+                let cause = Cause { creative_player: creative || cause.creative_player, ..cause };
                 if matches!(k, Key::Mob(_)) {
                     return self.levels[l].entities.hurt_target(k, amount, cause);
                 }
-                let creative = matches!(cause.by, Some(Owner::Player(id))
-                    if self.players.iter().any(|p| p.session.id == id && p.session.mode.is_creative()));
-                let result = self.levels[l].entities.damage_object(k, amount, cause, creative);
+                let result = self.levels[l].entities.damage_object(k, amount, cause);
                 if result == Damage::Remove {
                     self.removed.insert((l, k));
                 }

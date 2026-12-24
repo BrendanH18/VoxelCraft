@@ -2321,7 +2321,7 @@ impl Renderer {
         }
         // v0.15 Track D: glowing entities into the outline mask, only on
         // frames that have one.
-        let glowing = self.entities.glowing();
+        let glowing = self.entities.glowing() || self.block_models.glowing();
         // The HDR image holds just this view, from 0, 0, at Render Scale's size.
         let local = if effects { post::temporal::drawn_viewport(p, vp) } else { vp };
         if glowing {
@@ -2352,6 +2352,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.views.world.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
             self.entities.draw_mask(&mut pass);
+            self.block_models.draw_mask(&mut pass);
         }
         // v0.18 Track 2: with a blurring menu open, the world and HUD go to
         // the blur's scene target, and the menu is drawn after the blur.

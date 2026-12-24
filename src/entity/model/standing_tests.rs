@@ -404,15 +404,9 @@ fn a_stand_is_java_s_and_wears_what_it_is_given() {
     use crate::item::{ArmorMaterial, ArmorPiece, Item};
     let draw = |yaw: f32, since: f32, armor: [Option<Stack>; 4]| {
         let mut out = EntityMesh::default();
-        decorations::armor_stand(
-            Vec3::new(0.0, 0.0, -3.0),
-            yaw,
-            since,
-            &armor,
-            &Default::default(),
-            ([255, 0, 0, 0], 0),
-            &mut out,
-        );
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, yaw);
+        stand.armor = armor;
+        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), &stand, since, ([255, 0, 0, 0], 0), &mut out);
         out
     };
     let bare = draw(30.0, 9.0, [None; 4]);
@@ -607,15 +601,9 @@ fn a_stand_s_arms_are_hidden() {
     use crate::item::{ArmorMaterial, ArmorPiece, Item};
     let draw = |armor: [Option<Stack>; 4]| {
         let mut out = EntityMesh::default();
-        decorations::armor_stand(
-            Vec3::new(0.0, 0.0, -3.0),
-            0.0,
-            9.0,
-            &armor,
-            &Default::default(),
-            ([255, 0, 0, 0], 0),
-            &mut out,
-        );
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
+        stand.armor = armor;
+        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), &stand, 9.0, ([255, 0, 0, 0], 0), &mut out);
         out
     };
     let bare = draw([None; 4]);

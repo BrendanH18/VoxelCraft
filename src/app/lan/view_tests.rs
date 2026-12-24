@@ -71,6 +71,66 @@ fn what_a_guest_had_before_it_joined_doesnt_arrive_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A live guest must see both setting and clearing the flags, including
+/// the UUID that joins a non-mob outline to its scoreboard team.
+#[test]
+fn a_guest_sees_entity_flags_change_on_the_host() {
+    use voxelcraft::entity::{
+        MobKind,
+        flags::Flag,
+        minecart::{CartKind, Minecart},
+    };
+    let (dir, mut host, mut guest) = pair("map-flags");
+    let at = session(&mut host).player.pos + DVec3::X * 4.;
+    let e = &mut host.mobs.entities;
+    e.mobs.clear();
+    e.items.clear();
+    e.minecarts.clear();
+    e.spawn(MobKind::Pig, at);
+    e.ensure_mob_ids();
+    e.scatter(Stack::new(Item::DIAMOND, 1), at + DVec3::X);
+    e.minecarts.push(Minecart::new(1, CartKind::Rideable, at + DVec3::Z));
+    for line in [
+        "data merge entity @e[type=pig,limit=1] {NoAI:true,Invisible:true,Silent:true,Glowing:true}",
+        r#"data merge entity @e[type=item,limit=1] {NoGravity:true,CustomName:"Loot",CustomNameVisible:true}"#,
+        "data merge entity @e[type=minecart,limit=1] {Glowing:true}",
+        "team add guides",
+        "team modify guides color aqua",
+        "team join guides @e[type=minecart]",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    let pig = &e.mobs[0];
+    assert!(pig.no_ai() && pig.invisible() && pig.silent() && pig.glowing());
+    let item = e.items[0].map_data;
+    assert!(item.has(Flag::NoGravity) && item.has(Flag::CustomNameVisible));
+    assert_eq!(item.name.as_str(), Some("Loot"));
+    let cart = &e.minecarts[0];
+    assert!(cart.map_data.has(Flag::Glowing) && cart.uuid.is_some());
+    assert_eq!(cart.uuid, host.mobs.entities.minecarts[0].uuid);
+    assert_eq!(guest.scoreboard.outline_rgb(&cart.uuid.to_string()), [85, 255, 255]);
+    for line in [
+        "data merge entity @e[type=pig,limit=1] {NoAI:false,Invisible:false,Silent:false,Glowing:false}",
+        "data remove entity @e[type=minecart,limit=1] Glowing",
+        "data remove entity @e[type=item,limit=1] CustomName",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    assert!(e.mobs[0].flags.is_empty());
+    assert!(!e.minecarts[0].map_data.has(Flag::Glowing));
+    assert_eq!(e.items[0].map_data.name.as_str(), None);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Minecraft.startUseItem`: the hand that raises a shield doesn't swing,
 /// whichever it is; a block the main hand places does.
 #[test]

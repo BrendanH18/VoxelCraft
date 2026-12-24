@@ -161,6 +161,13 @@ fn fs_shadow(in: VsOut) {
     if model_texel(in).a < 0.5 { discard; }
 }
 
+// The mask copy carries the owning entity's team RGB in light.
+@fragment
+fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    if model_texel(in).a < 0.5 { discard; }
+    return vec4<f32>(in.light, 1.0);
+}
+
 fn shade_fragment(in: VsOut) -> Shaded {
     let area_normal = cross(dpdx(in.rel), dpdy(in.rel));
     let length_sq = dot(area_normal, area_normal);

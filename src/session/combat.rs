@@ -775,7 +775,7 @@ impl PlayerSession {
                 };
                 // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
                 // (the hurt cooldown and other refusals say no).
-                (killed, landed) = entities.player_melee_landed(i, hit);
+                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative());
                 living_hit = true;
                 swept = landed && sweep;
                 let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
@@ -811,7 +811,7 @@ impl PlayerSession {
                     owner: self.id,
                     ratio: self.sweep_ratio(stack),
                 };
-                entities.player_sweep(target_box, None, sweep);
+                entities.player_sweep_as(target_box, None, sweep, self.mode.is_creative());
             }
         }
         // Swept armor stands (`ArmorStand.hurtServer`), round any target.

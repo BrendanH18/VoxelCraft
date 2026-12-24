@@ -505,6 +505,7 @@ impl Entities {
             if self.mobs[i].copper_golem.is_none() || !world.is_entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
+            let start = self.pending_sounds.len();
             let mut s = self.mobs[i].copper_golem.take().unwrap();
             if let Some(p) = s.opened_chest {
                 let count = open_counts.entry(world.chest_halves(p).0).or_default();
@@ -526,6 +527,16 @@ impl Entities {
                     &mut self.rng,
                 );
                 s.spin_on();
+                if m.no_ai() {
+                    // Selection records a visit before transfer. Release
+                    // the chest but allow a retry when AI starts again.
+                    if let Some(t) = s.target {
+                        s.visited.retain(|p| *p != t.pos);
+                        m.stop_navigation();
+                    }
+                    s.interrupt();
+                    continue;
+                }
                 if s.pose != 0 {
                     // `setupAnimationStates` forgets the next spin while the
                     // golem reaches into a chest.
@@ -702,6 +713,7 @@ impl Entities {
             if let Some(p) = s.opened_chest {
                 *open_counts.entry(world.chest_halves(p).0).or_default() += 1;
             }
+            self.mobs[i].filter_sounds(&mut self.pending_sounds, start);
             self.mobs[i].copper_golem = Some(s);
         }
         let open: Vec<_> = self

@@ -108,6 +108,7 @@ impl Game {
             let block = self.world.get_block(cell)?;
             let centre = cell.as_dvec3() + DVec3::splat(0.5);
             Some(crate::render::BlockModel {
+                outline: None,
                 loose: None,
                 min: cell.as_dvec3(),
                 size: 1.0,
@@ -138,6 +139,7 @@ impl Game {
             let block = self.world.get_block(cell)?;
             let centre = cell.as_dvec3() + DVec3::splat(0.5);
             Some(crate::render::BlockModel {
+                outline: None,
                 loose: None,
                 min: cell.as_dvec3(),
                 size: 1.0,
@@ -166,6 +168,7 @@ impl Game {
             let block = self.world.get_block(cell)?;
             let centre = cell.as_dvec3() + DVec3::splat(0.5);
             Some(crate::render::BlockModel {
+                outline: None,
                 loose: None,
                 min: cell.as_dvec3(),
                 size: 1.0,

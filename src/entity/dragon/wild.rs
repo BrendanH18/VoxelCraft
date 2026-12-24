@@ -207,7 +207,7 @@ impl Wild {
             .iter()
             .map(|w| {
                 let d = &w.dragon;
-                serde_json::json!({
+                let mut v = serde_json::json!({
                     "pos": [d.pos.x, d.pos.y, d.pos.z],
                     "yaw": d.yaw,
                     "health": d.health,
@@ -216,7 +216,9 @@ impl Wild {
                     "phase": super::phase_code(d.phase),
                     "death": d.death_ticks,
                     "sitting_damage": d.sitting_damage,
-                })
+                });
+                d.map_data.write(&mut v);
+                v
             })
             .collect();
         serde_json::Value::Array(list).to_string()
@@ -243,6 +245,7 @@ impl Wild {
             let d = &mut wild.dragons.iter_mut().find(|w| w.id == id).unwrap().dragon;
             d.tags = crate::entity::tags::saved(v);
             d.uuid = crate::entity::holder::saved(v);
+            d.map_data = crate::entity::flags::MapData::read(v);
             d.health = v["health"].as_f64().unwrap_or(f64::from(super::MAX_HEALTH)).clamp(0.0, 200.0) as f32;
             d.sitting_damage = v["sitting_damage"].as_f64().unwrap_or(0.0).max(0.0) as f32;
             d.phase = match super::phase_from_code(v["phase"].as_u64().unwrap_or(10)) {

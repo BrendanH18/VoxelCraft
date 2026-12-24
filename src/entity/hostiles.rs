@@ -93,8 +93,8 @@ impl Mob {
     /// check, which the skeleton's tracker gained too) the clock runs.
     /// Returns the kind it converted from.
     pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) -> Option<MobKind> {
-        // `ConversionTracker.tick`: alive (mobs have no `NoAI` here).
-        if !self.alive() {
+        // `ConversionTracker.tick` only counts for a live mob with AI.
+        if !self.alive() || self.no_ai() {
             return None;
         }
         let (to, cue) = super::frostbite::freezing_conversion(self.kind)?;

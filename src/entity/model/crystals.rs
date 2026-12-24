@@ -27,7 +27,9 @@ pub fn build_crystals(crystals: &Crystals, through: Option<Key>, camera: DVec3, 
         // spin turns once in 120 ticks and the bob in 10 pi.
         let age = (f64::from(c.age) + alpha) as f32;
         let light = light_of(c);
+        let mark = out.glow_start().in_color(out.outline_of(c.uuid));
         crystal(rel, age, c.show_bottom, light, out);
+        out.glow_end(mark, c.map_data.has(crate::entity::flags::Flag::Glowing));
         if let Some(target) = c.beam {
             let to = (target.as_dvec3() + DVec3::splat(0.5) - c.pos).as_vec3();
             beam(rel + to, Vec3::Y * bob(age) - to, age, light, out);

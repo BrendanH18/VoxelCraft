@@ -252,7 +252,12 @@ pub fn build_arrows(arrows: &[Arrow], scene: &Scene<'_>, out: &mut EntityMesh) {
         let sunk = a.sunk();
         // In the tick it hit, it came from the air.
         let was = if a.previous_pos == a.pos { sunk } else { DVec3::ZERO };
-        let one = Flier { previous: a.previous_pos - was, pos: a.pos - sunk, ticks: 2, burning: a.burning() };
+        let one = Flier {
+            previous: a.previous_pos - was,
+            pos: a.pos - sunk,
+            ticks: 2,
+            burning: a.burning() || a.map_data.has(crate::entity::flags::Flag::HasVisualFire),
+        };
         let Some(at) = scene.place(&one, &ARROW, out) else { continue };
         let sheet = if a.spectral {
             art::ARROW_SPECTRAL
@@ -264,7 +269,9 @@ pub fn build_arrows(arrows: &[Arrow], scene: &Scene<'_>, out: &mut EntityMesh) {
         let turn = along(a.facing(scene.alpha as f32));
         let shake = a.shake - scene.alpha as f32;
         let turn = if shake > 0.0 { turn * Mat3::from_rotation_z(shiver(shake)) } else { turn };
+        let mark = out.glow_start().in_color(out.outline_of(a.uuid));
         arrow(out, sheet, at.rel, turn, 1.0 / 16.0, at.light);
+        out.glow_end(mark, a.map_data.has(crate::entity::flags::Flag::Glowing));
     }
 }
 
@@ -283,16 +290,23 @@ static TRIDENT_MODEL: [Cuboid; 5] = [
 /// trident does. It doesn't shiver as an arrow does.
 pub fn build_tridents(tridents: &[trident::Trident], scene: &Scene<'_>, out: &mut EntityMesh) {
     for t in tridents {
-        let one = Flier { previous: t.previous_pos, pos: t.pos, ticks: 2, burning: t.burning() };
+        let one = Flier {
+            previous: t.previous_pos,
+            pos: t.pos,
+            ticks: 2,
+            burning: t.burning() || t.map_data.has(crate::entity::flags::Flag::HasVisualFire),
+        };
         let Some(at) = scene.place(&one, &TRIDENT, out) else { continue };
         let turn = along(t.facing(scene.alpha as f32));
         // `Axis.ZP.rotationDegrees(xRot + 90)`.
         let turn = Mat3::from_cols(turn.y_axis, -turn.x_axis, turn.z_axis) * HALF_TURN;
         let frame = frame(turn, at.rel, 1.0 / 16.0);
         let glint = if t.foil() { skins::GLINT } else { 0 };
+        let mark = out.glow_start().in_color(out.outline_of(t.uuid));
         for c in &TRIDENT_MODEL {
             textured(out, c, art::TRIDENT, &frame, at.light, glint);
         }
+        out.glow_end(mark, t.map_data.has(crate::entity::flags::Flag::Glowing));
     }
 }
 
@@ -520,7 +534,12 @@ pub fn orb_colour(age: f32) -> [u8; 3] {
 pub fn build_orbs(orbs: &[XpOrb], scene: &Scene<'_>, out: &mut EntityMesh) {
     let facing = scene.facing();
     for o in orbs {
-        let one = Flier { previous: o.previous_pos, pos: o.pos, ticks: 2, burning: false };
+        let one = Flier {
+            previous: o.previous_pos,
+            pos: o.pos,
+            ticks: 2,
+            burning: o.map_data.has(crate::entity::flags::Flag::HasVisualFire),
+        };
         let Some(at) = scene.place(&one, &ORB, out) else { continue };
         let icon = experience::orb_icon(o.value) as usize;
         let cell = Picture {
@@ -534,7 +553,9 @@ pub fn build_orbs(orbs: &[XpOrb], scene: &Scene<'_>, out: &mut EntityMesh) {
         let torch = at.light.1.saturating_add(7 * 17);
         let torch = [torch, blended::BLENDED_MATERIAL, blended::Mode::Mix as u8, 0];
         let quad = picture(&cell, &facing, at.rel + Vec3::Y * 0.1, at.light.0, [r, g, b, ORB_ALPHA], torch);
+        let mark = out.glow_start().in_color(out.outline_of(o.uuid));
         out.translucent_mut().extend(quad);
+        out.glow_end(mark, o.map_data.has(crate::entity::flags::Flag::Glowing));
     }
 }
 

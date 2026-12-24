@@ -277,7 +277,7 @@ impl Minecart {
 
     /// `floatBoat`.
     fn float_boat<W: BlockSource + ?Sized>(&mut self, world: &W, player: bool) {
-        let mut vspeed = -GRAVITY;
+        let mut vspeed = if self.map_data.has(crate::entity::flags::Flag::NoGravity) { 0.0 } else { -GRAVITY };
         let mut buoyancy = 0.0;
         let b = self.boat;
         if b.old_status == Status::InAir && b.status != Status::InAir && b.status != Status::OnLand {

@@ -107,7 +107,7 @@ fn entity_hitboxes(
         match key {
             Key::Mob(i) => {
                 let m = &e.mobs[i];
-                if m.effects.has(Effect::Invisibility) || m.trader.as_ref().is_some_and(|t| t.invisible) {
+                if m.invisible() || m.trader.as_ref().is_some_and(|t| t.invisible) {
                     continue;
                 }
                 shape.look =

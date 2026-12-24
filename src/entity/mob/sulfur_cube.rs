@@ -65,6 +65,7 @@ impl Mob {
 
     fn sulfur_tick<W: BlockSource + ?Sized>(&mut self, world: &W, p: &cube::Physics) {
         let mut dm = self.vel / crate::knockback::TICK_RATE;
+        let gravity = if self.no_gravity() { 0.0 } else { GRAVITY };
         let ticks = self.sulfur_cube.as_mut().map_or(0, |s| {
             s.ticks = s.ticks.wrapping_add(1);
             s.ticks
@@ -79,15 +80,10 @@ impl Mob {
             if water {
                 dm *= 0.8;
                 // `getFluidFallingAdjustedMovement`.
-                let g = GRAVITY / 16.0;
-                dm.y = if falling && (dm.y - 0.005).abs() >= 0.003 && (dm.y - g).abs() < 0.003 {
-                    -0.003
-                } else {
-                    dm.y - g
-                };
+                dm = super::ground::fluid_falling_adjusted(gravity, falling, dm);
             } else {
                 dm *= 0.5;
-                dm.y -= GRAVITY / 4.0;
+                dm.y -= gravity / 4.0;
             }
             // `SulfurCube.travelInFluid`: a buoyant block bobs up.
             if p.buoyant {
@@ -106,7 +102,7 @@ impl Mob {
             if let Some(level) = self.effects.get(crate::simulation::effects::Effect::Levitation).map(|a| a.amplifier) {
                 dm.y += (0.05 * f64::from(level + 1) - dm.y) * 0.2;
             } else {
-                dm.y -= GRAVITY;
+                dm.y -= gravity;
             }
             let horizontal = f64::from(friction * air_drag);
             // `omnidirectionalAirMover`: vertical drag is the air drag too.
@@ -158,14 +154,15 @@ impl Mob {
             out.z = -before.z * restitution;
         }
         if y_col {
+            let gravity = if self.no_gravity() { 0.0 } else { GRAVITY };
             if below_hit {
                 let block = world.block(super::super::item::below_pos(self.pos));
                 restitution =
-                    if -before.y <= GRAVITY { 0.0 } else { restitution.max(crate::player::bounciness(block)) };
+                    if -before.y <= gravity { 0.0 } else { restitution.max(crate::player::bounciness(block)) };
             }
             let (compensation, drag) = if restitution > 0.0 {
                 let portion = moved.y / before.y;
-                (portion * GRAVITY, 1.0 + portion * (f64::from(air_drag) - 1.0))
+                (portion * gravity, 1.0 + portion * (f64::from(air_drag) - 1.0))
             } else {
                 (0.0, 1.0)
             };

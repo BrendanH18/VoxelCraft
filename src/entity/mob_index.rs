@@ -27,7 +27,9 @@ fn row_of(y: i32, z: i32) -> usize {
 
 impl MobIndex {
     pub fn rebuild(&mut self, mobs: &[Mob]) {
-        self.rebuild_where(mobs, |m| m.simulation_active && m.alive() && m.villager.as_ref().is_none_or(|v| v.active));
+        self.rebuild_where(mobs, |m| {
+            m.ticking() && m.alive() && (m.no_ai_tick || m.villager.as_ref().is_none_or(|v| v.active))
+        });
     }
     fn rebuild_where(&mut self, mobs: &[Mob], keep: impl Fn(&Mob) -> bool) {
         self.heads.clear();
@@ -201,8 +203,8 @@ impl Separation {
         let mut widest = 0.0f64;
         for m in mobs.iter() {
             let shape = m.shape();
-            let asleep = m.villager.as_ref().is_some_and(|v| !v.active || v.sleeping);
-            let pushes = m.simulation_active && m.alive() && m.kind != super::MobKind::Bat;
+            let asleep = m.villager.as_ref().is_some_and(|v| !v.active && !m.no_ai_tick || v.sleeping);
+            let pushes = m.ticking() && m.alive() && m.kind != super::MobKind::Bat;
             // `Entity.push`: `!isVehicle()`. A mob's own rider would push it
             // along otherwise.
             let vehicle = m.mount.as_ref().is_some_and(|s| s.rider.is_some())
