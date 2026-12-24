@@ -303,6 +303,44 @@ fn entities_use_relative_positions_and_a_new_identity_and_respect_both_switches(
 }
 
 #[test]
+fn displays_and_triggers_copy_to_a_fresh_identity_in_their_saved_pose() {
+    use voxelcraft::entity::display::Kind;
+    let mut g = Game::new("display-entities");
+    for (id, data) in [
+        ("marker", "{data:{stage:17}}"),
+        ("interaction", "{width:1.25f,response:true}"),
+        ("block_display", "{block_state:{id:\"minecraft:diamond_block\"}}"),
+        ("item_display", "{item:{id:\"minecraft:apple\"}}"),
+        (
+            "text_display",
+            "{Tags:[label],text:\"Lantern\",interpolation_duration:20,transformation:{translation:[0f,1f,0f]}}",
+        ),
+    ] {
+        let cmd = format!("summon {id} 9.5 80.5 8.5 {data}");
+        let reply = g.server().run(0, OP, &cmd);
+        assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    }
+    g.edit(Action::Save, Entity { ignore_entities: false, ..save() });
+    g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
+    let to = P + IVec3::Z * 5;
+    g.place(to);
+    let d = &g.entities.displays;
+    assert_eq!(d.len(), 10);
+    for (original, copy) in d[..5].iter().zip(&d[5..]) {
+        assert_eq!(copy.kind(), original.kind());
+        assert_ne!(copy.uuid, original.uuid);
+        assert_eq!(copy.pos, to.as_dvec3() + 0.5);
+    }
+    assert_eq!(d[5].kind(), Kind::Marker);
+    assert!(d[6].interaction().unwrap().response);
+    assert_eq!(d[8].slot(), Some(Some(Stack::new(Item::APPLE, 1))));
+    assert!(d[9].tags.has("label"));
+    assert_eq!(d[9].display().unwrap().at(0.).transformation.translation, glam::Vec3::Y);
+    let result = g.server().run(0, OP, "data get entity @e[type=marker,x=8,y=80,z=13,distance=..1,limit=1] data.stage");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
 fn capture_restores_entities_from_chunks_it_has_just_loaded() {
     let mut g = Game::new("stored-entity");
     let (store, _) = RegionStore::open(g.root.join("region"), true).unwrap();

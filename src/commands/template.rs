@@ -618,6 +618,12 @@ impl Server<'_> {
         };
         let yaw = turned + mirrored - yaw;
         data.put("Rotation", Tag::floats(&[yaw, pitch]));
+        if let crate::entity::targets::Key::Display(i) = key {
+            // Use the new UUID and transformed origin from spawn. A placed
+            // display starts at its saved pose, even with interpolation.
+            self.apply_display(level, i, &data, true);
+            return;
+        }
         let t = Target::Entity(level, key);
         let old = self.entity_data(t);
         let mut new = old.clone();

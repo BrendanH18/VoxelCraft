@@ -182,7 +182,7 @@ pub(super) fn capture(server: &Server<'_>, level: usize, key: Key, origin: IVec3
                 id = custom.to_owned();
             }
         }
-        Key::Item(_) | Key::Orb(_) => {}
+        Key::Item(_) | Key::Orb(_) | Key::Display(_) => {}
         Key::Cart(i) => save_cart(&all.minecarts[i], &mut out),
         Key::Decor(i) => {
             let decoration = &all.decor[i];
@@ -251,6 +251,9 @@ fn vehicle(id: &str, data: &Compound) -> Option<CartKind> {
 pub(super) fn spawn(entities: &mut Entities, at: DVec3, id: &str, data: &Compound, cmd: &TemplateCmd) -> Option<Key> {
     if !at.is_finite() || at.abs().max_element() >= 30_000_000.0 {
         return None;
+    }
+    if let Some(kind) = crate::entity::display::Kind::from_id(id) {
+        return Some(entities.spawn_display(kind, at));
     }
     if let Some(mob) = Summoned::from_id(id) {
         entities.spawn(mob.kind, at);
