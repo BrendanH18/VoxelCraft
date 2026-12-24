@@ -520,6 +520,32 @@ impl Server<'_> {
         Ok(1)
     }
 
+    /// StructureTemplate.placeInWorld draws once per randomizable
+    /// container, even when the template saved explicit inventory slots.
+    /// JigsawPlacement supplies the level's own random source.
+    fn load_template_block_data(
+        &mut self,
+        level: usize,
+        p: IVec3,
+        block: Block,
+        nbt: &Compound,
+        random: Option<&mut JavaRandom>,
+    ) {
+        if crate::world::chest::is_chest(block) || crate::world::utilities::decorated_pot_of(block).is_some() {
+            let seed = match random {
+                Some(rng) => rng.next_long(),
+                None => self.levels[level].world.roll() as i64,
+            };
+            if nbt.contains("LootTable") {
+                let mut data = nbt.clone();
+                data.put("LootTableSeed", Tag::Long(seed));
+                self.load_block_data(level, p, &data);
+                return;
+            }
+        }
+        self.load_block_data(level, p, nbt);
+    }
+
     /// `StructureTemplate.placeInWorld` with `PlaceCommand`'s settings.
     fn put_template(&mut self, level: usize, origin: IVec3, t: &Template, cmd: &TemplateCmd) -> bool {
         self.put_with(level, origin, t, cmd, i64::from(cmd.seed), false)
@@ -549,6 +575,9 @@ impl Server<'_> {
         if (blocks.is_empty() && t.entities.is_empty()) || t.size.min_element() < 1 {
             return false;
         }
+        // PlaceCommand and StructureBlockEntity use a separate source for
+        // the loot seeds. Palette and integrity draws must not advance it.
+        let mut loot = create_random(seed);
         let mut placed = Vec::new();
         for info in blocks {
             // `BlockRotProcessor`: a block stays when its draw is within the
@@ -576,7 +605,7 @@ impl Server<'_> {
             if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {
                 placed.push((p, old));
                 if let Some(nbt) = &info.nbt {
-                    self.load_block_data(level, p, nbt);
+                    self.load_template_block_data(level, p, block, nbt, Some(&mut loot));
                 }
             }
         }

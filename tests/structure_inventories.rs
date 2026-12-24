@@ -270,6 +270,29 @@ fn a_working_furnace_replaces_an_identical_one_without_spilling_items_or_xp() {
 }
 
 #[test]
+fn placement_gives_each_pending_table_a_seed_without_changing_the_saved_template() {
+    use voxelcraft::enchant::JavaRandom;
+    let mut g = Game::new("placement-seeds");
+    g.ok("setblock 5 80 4 chest{Items:[{Slot:0b,id:'minecraft:apple'}]}");
+    g.ok("setblock 6 80 4 barrel{LootTable:'minecraft:chests/village/village_cartographer',LootTableSeed:42L}");
+    g.ok("setblock 7 80 4 dispenser{LootTable:'minecraft:chests/village/village_cartographer',LootTableSeed:43L}");
+    let size = IVec3::new(3, 1, 1);
+    g.save(size);
+    for seed in [2718, 101, 2718] {
+        g.ok(&format!("place template test:inventory 5 80 8 none none 1 {seed}"));
+        let mut rng = JavaRandom::new(seed);
+        // A chest with filled slots uses the first draw too.
+        rng.next_long();
+        for x in [1, 2] {
+            let pending = g.world.container_loot(DST + IVec3::X * x).unwrap();
+            assert_eq!(pending.seed, rng.next_long());
+            assert_eq!(g.world.container_loot(SRC + IVec3::X * x).unwrap().seed, 41 + i64::from(x));
+        }
+    }
+    assert!(g.world.loot_sequences.sequences.is_empty() && g.world.drops.is_empty());
+}
+
+#[test]
 fn chest_slots_remain_physical_and_loot_stays_pending_beside_machine_state() {
     let mut g = Game::new("chests");
     let cases = [

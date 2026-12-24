@@ -233,7 +233,7 @@ impl Server<'_> {
             if put(world, p, state, data.is_some(), layer.waterlog)
                 && let Some(data) = data
             {
-                self.load_block_data(level, p, data);
+                self.load_template_block_data(level, p, state, data, None);
             }
         }
         let cmd = TemplateCmd {

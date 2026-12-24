@@ -235,7 +235,7 @@ const SECTIONS: [IVec3; 8] = [
 ];
 
 impl World {
-    pub(super) fn roll(&mut self) -> u64 {
+    pub(crate) fn roll(&mut self) -> u64 {
         splitmix64(&mut self.rng)
     }
 
