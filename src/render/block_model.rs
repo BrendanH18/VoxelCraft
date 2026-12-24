@@ -1211,7 +1211,7 @@ mod tests {
         let mut draw = |m| vertices(&[m], DVec3::ZERO, 0., &mut masks).opaque;
         let faces = draw(moving);
         assert_eq!(faces.len(), 36);
-        for (face, quad) in faces.chunks_exact(6).enumerate() {
+        for (face, quad) in faces.as_chunks::<6>().0.iter().enumerate() {
             let layer = u32::from(crate::world::block::tex::STONE) | ((face as u32 + 1) << 16);
             assert!(quad.iter().all(|v| v.layer == layer && v.light[1] == FACE_SHADE[face]));
         }

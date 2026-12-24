@@ -556,7 +556,7 @@ mod tests {
                     assert!(!ink.is_empty());
                     assert!(shadow.iter().all(|v| v.color == [63, 63, 63, 255]));
                     assert!(ink.iter().all(|v| v.color == [255; 4]));
-                    for tri in group.chunks_exact(3) {
+                    for tri in group.as_chunks::<3>().0 {
                         let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_array(tri[i].pos));
                         assert!((b - a).cross(c - a).dot(forward) < 0., "triangle still faces this camera");
                     }
@@ -591,7 +591,7 @@ mod tests {
         let pass = &mesh.names()[1];
         assert_eq!(pass.len(), 4 * 6);
         assert!(pass[..6].iter().all(|v| v.pos[2] == -1.));
-        let colors: Vec<_> = pass[6..].chunks_exact(6).map(|quad| quad[0].color).collect();
+        let colors: Vec<_> = pass[6..].as_chunks::<6>().0.iter().map(|quad| quad[0].color).collect();
         assert_eq!(colors, [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
     }
 

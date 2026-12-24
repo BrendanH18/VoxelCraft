@@ -570,7 +570,7 @@ mod tests {
             let hanging = matches!(mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
             let layer = voxelcraft::content::big_art::sign_layer(Kind::Cherry as u8, hanging);
             assert!(!v.is_empty() && v.iter().all(|p| p.layer as u16 == layer), "{mount:?}");
-            for (face, quad) in model.faces.iter().zip(v.chunks_exact(6)) {
+            for (face, quad) in model.faces.iter().zip(v.as_chunks::<6>().0) {
                 assert!(quad.iter().all(|p| p.layer >> 16 == face.shade as u32 + 1), "{mount:?}");
             }
             // A turned body may reach past its cell only by the standing

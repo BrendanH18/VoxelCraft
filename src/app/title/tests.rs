@@ -1129,7 +1129,13 @@ fn optimize_world_draws_the_custom_share_after_the_built_in_levels() {
     let mut ui = Ui::with_scale(320.0, 240.0, 1.0);
     screen.draw(&host, &mut ui, (320.0, 240.0), 0.0);
     let bar = |colour| {
-        let q = ui.verts.chunks_exact(6).find(|q| q[0].layer == SOLID && q[0].color == style::argb(colour)).unwrap();
+        let q = ui
+            .verts
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .find(|q| q[0].layer == SOLID && q[0].color == style::argb(colour))
+            .unwrap();
         [q[0].pos[0], q[1].pos[0]].map(|x| ((x + 1.0) * 160.0).round() as usize)
     };
     assert_eq!(bar(optimize::dimension_colour(Dimension::Overworld)), [10, 52]);
