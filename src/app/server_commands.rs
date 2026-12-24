@@ -153,7 +153,12 @@ impl Game {
                 return None;
             }
             let slot = vacant.next()?;
-            let loaded = slot.insert(Box::new(loader.open(&self.storage, &self.overworld_props, dimension)));
+            let loaded = slot.insert(Box::new(loader.open(
+                &self.storage,
+                &self.overworld_props,
+                &self.agents.offline,
+                dimension,
+            )));
             let level = &mut loaded.0;
             Some(LevelRef { dimension, world: &mut level.world, entities: &mut level.entities })
         };

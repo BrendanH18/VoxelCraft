@@ -333,7 +333,7 @@ impl Server<'_> {
         if id == FISHING {
             let level = self.level_of(source.dimension).unwrap_or(active);
             let p = roll.origin.floor().as_ivec3();
-            let jungle = self.levels[level].dimension == crate::world::terrain::Dimension::Overworld
+            let jungle = self.levels[level].world.generator.shape == crate::world::terrain::Dimension::Overworld
                 && self.levels[level].world.biome_at(p).is_jungle();
             let world = &mut *self.levels[active].world;
             let seed = world.generator.seed;

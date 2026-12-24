@@ -398,9 +398,24 @@ impl Game {
     /// only what their tickets reach. Whether every one was written.
     fn save_background_levels(&mut self, seed: u64) -> bool {
         let mut saved = true;
+        let writable = self.settings_path.is_some() || self.server.is_some() || self.world.writes_records();
         for i in 0..self.levels.len() {
             let result = self.with_level(i, |g| {
                 if !g.world.writes_records() {
+                    // Like the foreground save, never claim success when
+                    // a level with region storage failed to open. Otherwise
+                    // edits, tickets and even border changes can disappear.
+                    if writable
+                        && (matches!(g.dimension, Dimension::Custom(_))
+                            || may_hold_regions(
+                                &dimension::storage_for(&g.storage, g.dimension).dir().join(REGION_DIR),
+                            ))
+                    {
+                        return Err(std::io::Error::other(format!(
+                            "the region files for {} couldn't be opened, so its changes were not saved",
+                            g.dimension.name()
+                        )));
+                    }
                     return Ok(None);
                 }
                 let stored = g.mobs.entities.take_stored_batches(&mut g.world);

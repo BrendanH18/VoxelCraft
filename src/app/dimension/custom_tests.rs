@@ -180,6 +180,60 @@ fn the_launch_argument_uses_only_the_selected_world_and_mods() {
 }
 
 #[test]
+fn command_conditions_prepare_the_source_and_a_travellers_destination() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("command-sources");
+    workshop(&f);
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    let room = Dimension::from_id(ROOM).unwrap();
+    game.with_command_server(None, |server, _| {
+        let mut source = server.mod_source(None, AT.as_ivec3());
+        source.dimension = room;
+        assert!(server.level_of(room).is_none());
+        let ran = server.run_for_mod(&source, "execute unless loaded 0 64 0", 10_000_000);
+        assert!(ran.errors.is_empty(), "{:?}", ran.errors);
+        assert!(server.level_of(room).is_some(), "the mod starts in the unopened room");
+    })
+    .unwrap();
+    let i = game.level_index(room).unwrap();
+    assert!(!game.levels[i].world.is_loaded(AT.as_ivec3()));
+    // A player between levels is already in the server's player list.
+    // The terminal test has no nested command to do the opening for it.
+    game.with_command_server(None, |server, runner| {
+        server.player_levels[runner] = (Dimension::Nether, false);
+        assert!(server.level_of(Dimension::Nether).is_none());
+        let reply = server.run(runner, PermissionLevel::Owners, "execute in overworld at @s unless loaded 0 64 0");
+        assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+        assert!(server.level_of(Dimension::Nether).is_some());
+    })
+    .unwrap();
+    assert!(game.level_index(Dimension::Nether).is_some());
+    assert_eq!(game.dimension, Dimension::Overworld);
+}
+
+#[test]
+fn an_unwritable_background_level_reports_a_failed_save() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("unwritable-room");
+    workshop(&f);
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    let room = Dimension::from_id(ROOM).unwrap();
+    let path = storage_for(&game.storage, room).dir().join(crate::world::region::REGION_DIR);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, b"unrelated file").unwrap();
+    run(&mut game, &format!("execute in {ROOM} run worldborder set 1024"));
+    assert!(!game.levels[game.level_index(room).unwrap()].world.writes_records());
+    game.save();
+    assert!(game.save_error.as_deref().is_some_and(|e| e.contains(ROOM)), "{:?}", game.save_error);
+    assert_eq!(fs::read(&path).unwrap(), b"unrelated file");
+    assert!(!path.parent().unwrap().join("level.txt").exists());
+}
+
+#[test]
 fn a_servers_load_function_can_prepare_an_unvisited_room() {
     if !crate::app::isolated_pack_test() {
         return;

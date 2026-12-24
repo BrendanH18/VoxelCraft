@@ -430,6 +430,9 @@ impl Server<'_> {
         steps: &[Step],
         run: Option<&Cmd>,
     ) -> Result<i32, String> {
+        // A mod asking for a result calls this path directly, without
+        // passing through execute() first.
+        self.prepare_level(source.dimension);
         // v1.5 Track 3: each source's `store` targets, earliest first.
         // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
         // execute …` goes on with the same chain (`BuildContexts`): its
@@ -586,8 +589,12 @@ impl Server<'_> {
             Step::At(who) => {
                 let found = self.optional(who, s)?;
                 let there = |t: Target| {
+                    // A traveller may be on the server's player list
+                    // before anyone has visited their destination.
+                    let dimension = self.dimension_of(t);
+                    self.prepare_level(dimension);
                     let p = self.placement(t);
-                    Source { pos: p.pos, rotation: p.rotation, dimension: self.dimension_of(t), ..*s }
+                    Source { pos: p.pos, rotation: p.rotation, dimension, ..*s }
                 };
                 Ok(found.into_iter().map(there).collect())
             }

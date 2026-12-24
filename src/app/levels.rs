@@ -89,6 +89,7 @@ impl Level {
 /// already holds both.
 pub(super) struct Loader {
     source: crate::world::LevelSource,
+    riders: Vec<(crate::entity::PlayerId, Dimension)>,
     mods: voxelcraft::mods::Mods,
     render_distance: i32,
     simulation_distance: i32,
@@ -99,6 +100,7 @@ impl Loader {
     pub(super) fn new(game: &Game) -> Self {
         Self {
             source: game.world.level_source(),
+            riders: game.living_riders(),
             mods: game.mods.server.clone(),
             render_distance: game.settings.render_distance,
             simulation_distance: game.settings.simulation_distance,
@@ -112,6 +114,7 @@ impl Loader {
         &self,
         root: &crate::world::storage::Storage,
         overworld: &std::collections::BTreeMap<String, String>,
+        offline: &std::collections::BTreeMap<String, serde_json::Value>,
         d: Dimension,
     ) -> (Level, Option<String>) {
         let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
@@ -122,6 +125,7 @@ impl Loader {
         let mut entities = crate::entity::Entities::new(world.generator.seed);
         let mut tickets = Tickets::default();
         dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
+        dimension::reconcile_rides(&mut entities, d, &self.riders, offline, None);
         let level = Level::new(d, world, entities, tickets, EmptyTime::default());
         log::info!("the {} runs in the background", d.name());
         (level, notice.into_iter().chain(regions).reduce(|a, b| format!("{a} {b}")))
@@ -212,6 +216,9 @@ impl Game {
             // every level and player is back in place.
             self.apply_data_pack_reload();
             self.refresh_away_ids();
+            for notice in std::mem::take(&mut self.across.load_notices) {
+                self.report_load_damage(&notice);
+            }
         }
         r
     }
@@ -238,15 +245,18 @@ impl Game {
         if let Some(i) = self.level_index(d) {
             return i;
         }
-        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, d))
+        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, &self.agents.offline, d))
     }
 
     pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
         let i = self.levels.len();
         self.levels.push(level);
-        self.with_level(i, |g| g.restore_rides(false));
         if let Some(notice) = notice {
-            self.report_load_damage(&notice);
+            if self.unattended {
+                self.across.load_notices.push(notice);
+            } else {
+                self.report_load_damage(&notice);
+            }
         }
         i
     }

@@ -542,53 +542,71 @@ pub(super) fn restore_contents(
     }
 }
 
+/// The save belongs to the vehicle's level. Park offline riders and
+/// detach obsolete seats before a command can select or edit a vehicle.
+/// Only an actual host login may restore a host seat.
+pub(super) fn reconcile_rides(
+    entities: &mut crate::entity::Entities,
+    d: Dimension,
+    profiles: &[(crate::entity::PlayerId, Dimension)],
+    offline: &BTreeMap<String, serde_json::Value>,
+    mut host: Option<&mut Option<u32>>,
+) {
+    use crate::entity::PlayerId;
+    let seats = entities.saved_player_seats();
+    if seats.is_empty() {
+        return;
+    }
+    let mut returning: std::collections::BTreeSet<_> = offline
+        .values()
+        .filter(|p| p["dimension"] == d.name() && p["health"].as_f64().unwrap_or(20.0) > 0.0)
+        .filter_map(super::agents::profile_id)
+        .chain(profiles.iter().filter_map(|&(id, at)| (at == d).then_some(id)))
+        .collect();
+    let mut guests = Vec::new();
+    for (player, vehicle) in seats {
+        if player == PlayerId::HOST
+            && let Some(seat) = host.take()
+        {
+            *seat = Some(vehicle);
+        } else if returning.remove(&player) {
+            guests.push((player, vehicle));
+        } else {
+            entities.leave_vehicle(player, vehicle);
+        }
+    }
+    // An obsolete second seat must not make a sole rider look like
+    // one of two returning players, regardless of the boarding order.
+    for (player, vehicle) in guests {
+        entities.park_vehicle(player, vehicle);
+    }
+}
+
 impl Game {
-    /// The save belongs to the vehicle's level. Only a living player
-    /// saved in this level can still own a seat. In particular, travelling
-    /// back to a previously unloaded level is not a host login.
-    pub(super) fn restore_rides(&mut self, resume_host: bool) {
-        use crate::entity::PlayerId;
-        let seats = self.mobs.entities.saved_player_seats();
-        if seats.is_empty() {
-            return;
-        }
-        let d = self.dimension;
-        let mut returning: std::collections::BTreeSet<_> = self
-            .agents
-            .offline
+    /// A returning guest may have left the offline list while opening
+    /// this level. Inactive controller profiles stay in memory.
+    pub(super) fn living_riders(&self) -> Vec<(crate::entity::PlayerId, Dimension)> {
+        let host = self.host_dimension_now();
+        self.agents
+            .players
             .values()
-            .filter(|p| p["dimension"] == d.name() && p["health"].as_f64().unwrap_or(20.0) > 0.0)
-            .filter_map(super::agents::profile_id)
-            .collect();
-        // A returning guest may already have left the offline list while
-        // opening this level. Inactive controller profiles stay in memory.
-        for (_, b) in self.all_profiles() {
-            if !b.agent.session.vitals.is_dead()
-                && !b.follows_host
-                && b.dimension.unwrap_or(self.host_dimension_now()) == d
-            {
-                returning.insert(b.id);
-            }
-        }
-        let mut guests = Vec::new();
-        for (player, vehicle) in seats {
-            if player == PlayerId::HOST
-                && resume_host
-                && !self.session.vitals.is_dead()
-                && self.session.player.vehicle.is_none()
-            {
-                self.session.player.vehicle = Some(vehicle);
-            } else if returning.remove(&player) {
-                guests.push((player, vehicle));
-            } else {
-                self.mobs.entities.leave_vehicle(player, vehicle);
-            }
-        }
-        // An obsolete second seat must not make a sole rider look like
-        // one of two returning players, regardless of the boarding order.
-        for (player, vehicle) in guests {
-            self.mobs.entities.park_vehicle(player, vehicle);
-        }
+            .chain(self.levels.iter().chain(&self.across.held).flat_map(|l| l.players.values()))
+            .chain(self.player_trips.iter().map(|trip| &trip.bot))
+            .filter(|b| !b.agent.session.vitals.is_dead() && !b.follows_host)
+            .map(|b| (b.id, b.dimension.unwrap_or(host)))
+            .collect()
+    }
+
+    pub(super) fn restore_rides(&mut self, resume_host: bool) {
+        let riders = self.living_riders();
+        let resume = resume_host && !self.session.vitals.is_dead() && self.session.player.vehicle.is_none();
+        reconcile_rides(
+            &mut self.mobs.entities,
+            self.dimension,
+            &riders,
+            &self.agents.offline,
+            resume.then_some(&mut self.session.player.vehicle),
+        );
     }
 
     /// Tells the player what a damaged save lost (v1.0 Track 1): the whole

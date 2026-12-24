@@ -37,6 +37,9 @@ pub(super) struct Across {
     /// The levels [`Game::with_level`] holds aside while another is swapped
     /// in (the host's first), with their players.
     pub held: Vec<Level>,
+    /// A command can open a save during a background tick. Notify the
+    /// host when their own level and UI are back in place.
+    pub load_notices: Vec<String>,
     /// Command effects for players' screens and for players of other
     /// levels, from a level swapped in: applied at the top level.
     pub deferred: Vec<Output>,
