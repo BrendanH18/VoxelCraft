@@ -185,6 +185,7 @@ impl Game {
                 // Controller players keep their views until they leave.
                 let pads = &self.pads;
                 self.split.follow.retain(|n| pads.seated(n));
+                self.sync_listeners();
                 Ok("Split-screen off".into())
             }
             "side" | "stacked" => {
@@ -194,6 +195,7 @@ impl Game {
             name => {
                 if let Some(i) = self.split.follow.iter().position(|n| n == name) {
                     self.split.follow.remove(i);
+                    self.sync_listeners();
                     return Ok(format!("Stopped following {name}"));
                 }
                 if !self.agents.players.contains_key(name) {
@@ -203,6 +205,7 @@ impl Game {
                     return Err(format!("at most {} extra views", MAX_VIEWS - 1));
                 }
                 self.split.follow.push(name.to_string());
+                self.sync_listeners();
                 Ok(format!("Following {name} in split-screen"))
             }
         }

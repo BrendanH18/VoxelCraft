@@ -506,6 +506,13 @@ mod tests {
         game.split.follow.push("Ada".into());
         game.sync_listeners();
         assert!(game.audio.listens_to(from) && game.audio.listens_to(other));
+        game.split_command("Ada").unwrap();
+        assert!(!game.audio.listens_to(other));
+        game.split.follow.push("Ada".into());
+        game.sync_listeners();
+        game.split_command("off").unwrap();
+        assert!(!game.audio.listens_to(other));
+        game.split.follow.push("Ada".into());
         assert!(game.switch_dimension(to, Arrival::Command { pos }));
         assert!(!game.audio.listens_to(from));
         assert!(game.audio.listens_to(to) && game.audio.listens_to(other));
@@ -538,7 +545,7 @@ mod tests {
         let (from, to) = (game.dimension, Dimension::Nether);
         let i = game.open_level(to);
         game.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
-        game.levels[i].tap = Some(Vec::new());
+        assert!(game.levels[i].tap.is_none());
         game.agents.insert("Lin".into(), Agent::new(pos));
         let lin = game.agents.players.get_mut("Lin").unwrap();
         lin.lan_guest = true;

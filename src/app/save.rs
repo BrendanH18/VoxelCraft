@@ -405,22 +405,17 @@ impl Game {
     /// only what their tickets reach. Whether every one was written.
     fn save_background_levels(&mut self, seed: u64) -> bool {
         let mut saved = true;
-        let writable = self.settings_path.is_some() || self.server.is_some() || self.world.writes_records();
+        let writable = self.writable_levels();
         for i in 0..self.levels.len() {
             let result = self.with_level(i, |g| {
                 if let Some(error) = dimension::blocked_folder(&g.storage, g.dimension) {
                     return Err(std::io::Error::other(error));
                 }
                 if !g.world.writes_records() {
-                    // Like the foreground save, never claim success when
-                    // a level with region storage failed to open. Otherwise
-                    // edits, tickets and even border changes can disappear.
-                    if writable
-                        && (matches!(g.dimension, Dimension::Custom(_))
-                            || may_hold_regions(
-                                &dimension::storage_for(&g.storage, g.dimension).dir().join(REGION_DIR),
-                            ))
-                    {
+                    // Background levels have no legacy chunks.bin fallback.
+                    // Even a failure to create the very first region folder
+                    // would lose edits, tickets and border changes.
+                    if writable {
                         return Err(std::io::Error::other(format!(
                             "the region files for {} couldn't be opened, so its changes were not saved",
                             g.dimension.name()
@@ -512,6 +507,28 @@ mod release_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_background_level_without_a_region_store_cannot_report_a_clean_save() {
+        use super::Dimension;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("background-without-store");
+        let d = Dimension::Nether;
+        let i = game.open_level(d);
+        let level = &mut game.levels[i];
+        // Simulate a failure to create the region directory on a first visit,
+        // independent of whether the test user has elevated permissions.
+        level.world = game.world.level_source().open(d, Default::default(), 2);
+        level.world.set_background(true);
+        level.world.border.set_size(100.0);
+        let region = super::dimension::storage_for(&game.storage, d).dir().join(super::REGION_DIR);
+        if region.is_dir() {
+            std::fs::remove_dir_all(&region).unwrap();
+        }
+        game.save();
+        assert!(game.save_error.as_deref().is_some_and(|e| e.contains(d.name())), "{:?}", game.save_error);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// R15d (ENV-05): the End's clock goes through the level file as the
     /// save writes it and the load reads it, and the End's flashes after
     /// the reload are those the clock would have shown without one; a

@@ -726,6 +726,10 @@ impl Game {
                 self.settle_crystal_hits();
             }
             self.overworld_props = self.dimension_props();
+        } else if self.dimension == Dimension::Nether && !keep {
+            // A legacy world drops the level. Keep the new border for the
+            // return portal, just as we do when opening a save.
+            self.unopened_nether_border = self.world.border.clone();
         }
         // v1.0 final F11: the level left stays loaded and runs in the
         // background, as Java's does; one already running there becomes

@@ -104,9 +104,7 @@ impl Loader {
             mods: game.mods.server.clone(),
             render_distance: game.settings.render_distance,
             simulation_distance: game.settings.simulation_distance,
-            // The dedicated server's main world is writable before Game::server
-            // is installed. Scripted runs stay read-only.
-            writable: game.settings_path.is_some() || game.world.writes_records(),
+            writable: game.writable_levels(),
         }
     }
 
@@ -237,6 +235,12 @@ impl Game {
     /// LAN client's world is the host's.
     pub(super) fn runs_levels(&self) -> bool {
         self.lan.client.is_none()
+    }
+
+    /// The server can open background levels before Game::server is
+    /// installed. Scripted runs stay read-only.
+    pub(super) fn writable_levels(&self) -> bool {
+        self.settings_path.is_some() || self.server.is_some() || self.world.writes_records()
     }
 
     /// Loads dimension `d` from its save as a background level (nothing of

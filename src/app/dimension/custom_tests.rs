@@ -383,6 +383,29 @@ fn a_servers_load_function_can_prepare_an_unvisited_room() {
 }
 
 #[test]
+fn a_legacy_departure_keeps_the_new_border_for_the_return_portal() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("legacy-portal-border");
+    let nether = Dimension::Nether;
+    let mut game = open(&f, &["--dimension", "nether"], false, Arc::new(Installed::none()));
+    // A legacy world whose region directory couldn't be created still
+    // saves chunks.bin. Returning must use its latest border.
+    game.world = game.world.level_source().open(nether, Default::default(), 2);
+    let region = storage_for(&game.storage, nether).dir().join(crate::world::region::REGION_DIR);
+    if region.is_dir() {
+        fs::remove_dir_all(&region).unwrap();
+    }
+    assert!(!game.keeps_levels());
+    game.world.border.set_size(100.0);
+    assert!(game.switch_dimension(Dimension::Overworld, Arrival::Command { pos: AT }));
+    assert!(game.level_index(nether).is_none());
+    let target = game.portal_target(nether, DVec3::new(8192.0, 64.0, -8192.0));
+    assert_eq!(target, IVec3::new(49, 64, -50));
+}
+
+#[test]
 fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
     if !crate::app::isolated_pack_test() {
         return;

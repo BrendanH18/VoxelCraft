@@ -422,6 +422,11 @@ impl Game {
         bot.portal.arrived();
         bot.screen_respawn = route == TripRoute::Respawn && bot.agent.session.vitals.is_dead();
         let name = trip.name;
+        // The first guest can arrive and play sounds before the network
+        // has ever sent a snapshot for this level.
+        if bot.lan_guest && bot.active {
+            self.audio.tap.get_or_insert_with(Vec::new);
+        }
         self.agents.players.insert(name.clone(), bot);
         if route == TripRoute::Home {
             let (at, yaw, missing) = match at_anchor {
