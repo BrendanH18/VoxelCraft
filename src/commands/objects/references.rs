@@ -13,11 +13,7 @@ fn uuid_tag(id: Uuid) -> Tag {
 fn uuid(tag: &Tag) -> Option<Uuid> {
     match tag {
         Tag::String(s) => Uuid::parse(s),
-        Tag::IntArray(a) if a.len() == 4 => {
-            let u = Uuid(a.iter().fold(0, |v, &n| (v << 32) | u128::from(n as u32)));
-            u.is_some().then_some(u)
-        }
-        _ => None,
+        _ => crate::entity::display::uuid(tag).filter(|id| id.is_some()),
     }
 }
 
@@ -32,6 +28,23 @@ fn origin_field(key: Key) -> &'static str {
 impl Server<'_> {
     fn player_uuid(&self, i: usize) -> Option<Uuid> {
         Uuid::parse(&crate::commands::offline_uuid(&self.players[i].name))
+    }
+
+    /// Only /summon can choose a new identity. Reject duplicates before
+    /// inserting anything, including a falling block held by the world.
+    pub(in crate::commands) fn summon_uuid(&self, nbt: Option<&Compound>) -> Result<Option<Uuid>, String> {
+        let id = nbt.and_then(|n| n.get("UUID")).and_then(uuid);
+        if let Some(id) = id
+            && (self.levels.iter().any(|level| level.find_uuid(id).is_some())
+                || self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| p.session.profile_uuid == id || self.player_uuid(i) == Some(id)))
+        {
+            return Err("Unable to summon entity due to duplicate UUIDs".into());
+        }
+        Ok(id)
     }
 
     fn actor_uuid(&self, l: usize, actor: Owner) -> Option<Uuid> {

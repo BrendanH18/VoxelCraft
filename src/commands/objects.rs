@@ -47,6 +47,7 @@ impl Server<'_> {
         nbt: Option<&Compound>,
     ) -> Result<Target, String> {
         self.summonable_at(level, pos)?;
+        let uuid = self.summon_uuid(nbt)?;
         // Validate mandatory payloads before appending to any list. An
         // empty item would otherwise be discarded on the first tick.
         let stack = match kind {
@@ -57,6 +58,9 @@ impl Server<'_> {
         let state = if kind == Object::Falling { nbt.map(falling_state).transpose()? } else { None };
         let l = &mut self.levels[level];
         let key = l.entities.spawn_object(l.world, kind, pos, stack, state)?;
+        if let Some(id) = uuid {
+            *l.target_uuid_mut(key).expect("the new object") = id;
+        }
         let target = Target::Entity(level, key);
         if let Some(nbt) = nbt {
             let old = self.entity_data(target);

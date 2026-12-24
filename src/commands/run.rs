@@ -1179,6 +1179,7 @@ impl Server<'_> {
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<(String, Option<Target>), String> {
         self.summonable_at(level, pos)?;
+        let uuid = self.summon_uuid(nbt)?;
         let l = &mut self.levels[level];
         Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
@@ -1196,6 +1197,9 @@ impl Server<'_> {
                     l.entities.dress_last(def);
                 }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
+                if let Some(id) = uuid {
+                    *l.target_uuid_mut(key).expect("the new mob") = id;
+                }
                 if nbt.is_none() {
                     let idx = l.entities.mobs.len() - 1;
                     l.entities.finalize_biome_variant(&*l.world, idx, pos.floor().as_ivec3());
@@ -1220,6 +1224,9 @@ impl Server<'_> {
                 // `getDisplayName`) and `Silent` (no thunder) show.
                 let name = nbt.and_then(|n| n.text("CustomName"));
                 if let Some(bolt) = l.entities.lightning.last_mut() {
+                    if let Some(id) = uuid {
+                        bolt.identity.uuid = id;
+                    }
                     bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
                     if let Some(tags) = nbt.and_then(|n| n.list("Tags")) {
                         bolt.identity.tags = crate::entity::tags::Tags::of(tags.iter().filter_map(|tag| match tag {

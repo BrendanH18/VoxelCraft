@@ -6,7 +6,7 @@ use glam::DVec3;
 use super::reader::Position;
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
-use crate::entity::display::{self, Body, Kind, Picture};
+use crate::entity::display::{Body, Kind, Picture};
 use crate::entity::targets::Key;
 use crate::nbt::{Compound, Tag};
 
@@ -36,13 +36,7 @@ impl Server<'_> {
     ) -> Result<Target, String> {
         let l = self.source_level(source)?;
         self.summonable_at(l, pos)?;
-        let id = nbt.and_then(|n| n.get("UUID")).and_then(display::uuid).filter(|u| u.is_some());
-        if let Some(id) = id
-            && (self.levels.iter().any(|level| level.entities.find_uuid(id).is_some())
-                || self.players.iter().any(|p| p.session.profile_uuid == id))
-        {
-            return Err("Unable to summon entity due to duplicate UUIDs".into());
-        }
+        let id = self.summon_uuid(nbt)?;
         let entities = &mut *self.levels[l].entities;
         let i = entities.displays.len();
         let key = entities.spawn_display(kind, pos);

@@ -319,6 +319,36 @@ fn projectile_motion_payloads_and_tags_round_trip_through_live_data_and_saves() 
 }
 
 #[test]
+fn supplied_uuids_share_one_namespace_and_only_summoning_can_set_them() {
+    let mut g = Game::new();
+    for (i, id) in ["falling_block", "armor_stand", "cow", "minecart", "snowball", "marker", "lightning_bolt"]
+        .into_iter()
+        .enumerate()
+    {
+        let i = i + 1;
+        let uuid = format!("00000001-0000-0002-0000-00030000000{i}");
+        g.ok(&format!("summon {id} ~ ~ ~ {{UUID:[I;1,2,3,{i}]}}"));
+        g.ok(&format!("tag {uuid} add placed"));
+        for other in ["pig", "glow_item_frame", "chest_minecart", "text_display", "falling_block"] {
+            let err = g.err(&format!("summon {other} ~ ~ ~ {{UUID:[I;1,2,3,{i}]}}"));
+            assert!(err.contains("duplicate UUIDs"), "{err}");
+        }
+    }
+    assert_eq!(g.world.falling_blocks().len(), 1);
+    assert_eq!(g.entities.displays.len(), 1);
+    assert_eq!(g.entities.mobs.len(), 1);
+    assert_eq!(g.entities.decor.len(), 1);
+    assert_eq!(g.entities.minecarts.len(), 1);
+    let cow = "00000001-0000-0002-0000-000300000003";
+    g.ok(&format!("data merge entity {cow} {{UUID:[I;9,8,7,6],Silent:1b}}"));
+    g.reload();
+    for i in 1..=5 {
+        g.ok(&format!("tag 00000001-0000-0002-0000-00030000000{i} remove placed"));
+    }
+    assert!(g.ok(&format!("data get entity {cow} Silent")).ends_with(": 1b"));
+}
+
+#[test]
 fn owner_references_drive_execute_on_origin_and_survive_reloading() {
     use voxelcraft::entity::trident::Owner;
     let mut g = Game::new();

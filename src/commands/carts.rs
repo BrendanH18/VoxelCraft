@@ -173,6 +173,7 @@ impl Server<'_> {
         let level = self.source_level(source)?;
         let pos = pos.resolve(&self.at(source));
         self.summonable_at(level, pos)?;
+        let uuid = self.summon_uuid(nbt)?;
         if kind == CartKind::Spawner
             && let Some(nbt) = nbt
         {
@@ -181,6 +182,9 @@ impl Server<'_> {
         let entities = &mut *self.levels[level].entities;
         entities.spawn_cart(kind, pos);
         let key = Key::Cart(entities.minecarts.len() - 1);
+        if let Some(id) = uuid {
+            *entities.target_uuid_mut(key).expect("the new cart") = id;
+        }
         // The NBT loads over the new cart, which stays where it was summoned.
         if let Some(nbt) = nbt {
             let mut nbt = nbt.clone();
