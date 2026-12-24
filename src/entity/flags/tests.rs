@@ -140,6 +140,8 @@ fn no_gravity_keeps_motion_drag_and_fuses_live() {
     e.minecarts.push(Minecart::new(1, CartKind::Rideable, AT + DVec3::Z * 8.0));
     e.arrows.push(Arrow::shot(AT + DVec3::Z * 3.0, DVec3::X, 0.5, true));
     e.decor.push(Decor::dispensed_stand(IVec3::new(4, 8, 0), 0.0));
+    // ArmorStand.hasPhysics disables travel itself under NoGravity.
+    e.decor[0].vel = DVec3::Y * 0.5;
     for key in e.other_targets() {
         e.set_target_map_data(key, data, 0);
     }

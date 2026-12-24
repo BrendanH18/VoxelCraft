@@ -268,10 +268,15 @@ impl Crystals {
         if c.invulnerable && !matches!(blow, Blow::Player { creative: true, .. }) {
             return false;
         }
+        self.hit_after_check(id, blow);
+        true
+    }
+
+    /// Physical hits and commands have separate source checks.
+    pub(super) fn hit_after_check(&mut self, id: u32, blow: Blow) {
         if !self.pending.iter().any(|&(i, _)| i == id) {
             self.pending.push((id, blow));
         }
-        true
     }
 
     /// A blast of `power` at `center`: Java hurts every entity within

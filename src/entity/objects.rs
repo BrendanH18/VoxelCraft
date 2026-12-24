@@ -30,6 +30,8 @@ pub(crate) enum Damage {
     Ignored,
     Applied,
     Remove,
+    /// ArmorStand.hurtServer kills the entity but returns false.
+    Killed,
 }
 
 impl Identity {
@@ -179,6 +181,9 @@ impl Entities {
             Key::Orb(i) => result(self.orbs[i].hurt_after_check(amount)),
             Key::Decor(i) => match self.damage_decor(i, creative, amount, cause) {
                 Effect::Refused => Damage::Ignored,
+                Effect::Broken(super::decor::Kind::Stand) if cause.is(DamageTag::BypassesInvulnerability) => {
+                    Damage::Killed
+                }
                 Effect::Broken(_) => Damage::Remove,
                 _ => Damage::Applied,
             },
@@ -193,7 +198,8 @@ impl Entities {
                     }
                     None => Blow::Other,
                 };
-                if self.crystals.hit(self.crystals.list[i].id, hit) { Damage::Applied } else { Damage::Ignored }
+                self.crystals.hit_after_check(self.crystals.list[i].id, hit);
+                Damage::Applied
             }
             Key::Dragon | Key::Passing(Passing::Dragon(_)) => {
                 use super::dragon::{Blow, Hit, Part, Targets};

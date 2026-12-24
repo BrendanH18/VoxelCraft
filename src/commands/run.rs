@@ -932,10 +932,10 @@ impl Server<'_> {
                     return self.levels[l].entities.hurt_target(k, amount, cause);
                 }
                 let result = self.levels[l].entities.damage_object(k, amount, cause);
-                if result == Damage::Remove {
+                if matches!(result, Damage::Remove | Damage::Killed) {
                     self.removed.insert((l, k));
                 }
-                return result != Damage::Ignored;
+                return matches!(result, Damage::Applied | Damage::Remove);
             }
             Target::Player(i) => i,
         };

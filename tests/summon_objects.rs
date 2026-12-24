@@ -445,6 +445,26 @@ fn summoned_objects_keep_their_flags_alongside_pose_and_equipment() {
 }
 
 #[test]
+fn bypass_damage_reaches_fixed_protected_and_marker_entities() {
+    for cause in ["generic_kill", "out_of_world"] {
+        let mut g = Game::new();
+        g.ok("summon minecart ~ ~ ~ {Invulnerable:1b}");
+        g.ok("summon item_frame ~ ~ ~ {Invulnerable:1b,Fixed:1b,Item:{id:'minecraft:apple'}}");
+        g.ok("summon armor_stand ~ ~ ~ {Invisible:1b,Marker:1b,Invulnerable:1b}");
+        g.ok("summon end_crystal ~ ~ ~ {Invulnerable:1b}");
+        g.ok("summon ender_dragon ~ ~ ~ {Invulnerable:1b}");
+        for id in ["minecart", "item_frame", "end_crystal", "ender_dragon"] {
+            g.err(&format!("damage @e[type={id},limit=1] 5"));
+            g.ok(&format!("damage @e[type={id},limit=1] 5 {cause}"));
+        }
+        // Java's ArmorStand.hurtServer removes it and returns false.
+        g.err(&format!("damage @e[type=armor_stand,limit=1] 5 {cause}"));
+        assert!(g.entities.minecarts.is_empty() && g.entities.decor.is_empty());
+        assert!(g.tick().iter().any(|e| matches!(e, EntityEvent::Explosion { .. })));
+    }
+}
+
+#[test]
 fn damage_respects_health_and_immunity_and_removes_multiple_targets_safely() {
     let mut g = Game::new();
     g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:bread'},Health:3s}");

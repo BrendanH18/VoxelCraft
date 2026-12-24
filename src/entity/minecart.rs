@@ -508,6 +508,10 @@ impl Minecart {
         if !creative && self.map_data.has(Flag::Invulnerable) {
             return None;
         }
+        self.hurt_after_check(creative, damage)
+    }
+
+    fn hurt_after_check(&mut self, creative: bool, damage: f32) -> Option<Item> {
         // `BlockAttachedEntity.hurtServer`: any hit breaks a cushion.
         if creative || self.kind.cushion().is_some() {
             return Some(self.kind.item());
@@ -1501,7 +1505,7 @@ impl super::Entities {
     /// here and leave removal to the caller so command selectors stay valid.
     pub(super) fn damage_cart(&mut self, i: usize, damage: f32, burning: bool, creative: bool) -> bool {
         let cart = &mut self.minecarts[i];
-        let broken = cart.hurt_by(creative, damage).is_some() || cart.kind == CartKind::Tnt && burning;
+        let broken = cart.hurt_after_check(creative, damage).is_some() || cart.kind == CartKind::Tnt && burning;
         // `MinecartTNT.destroy`: a moving TNT cart, or one a burning
         // projectile broke, is primed with a fuse of `nextInt(20) +
         // nextInt(20)` instead of dropping.

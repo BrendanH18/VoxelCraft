@@ -2057,7 +2057,10 @@ impl Dragon {
     /// not whether it took health: only a player's hits and explosions do.
     /// Nothing lands on a dying dragon or through its fire immunity.
     pub(super) fn hurt(&mut self, part: Part, blow: Blow) -> bool {
-        if self.map_data.has(super::flags::Flag::Invulnerable) && !blow.creative
+        use crate::simulation::damage::{DamageTag, DamageType};
+        if self.map_data.has(super::flags::Flag::Invulnerable)
+            && !blow.creative
+            && !DamageType::from_id(blow.cause).is_some_and(|kind| kind.is(DamageTag::BypassesInvulnerability))
             || blow.fire
             || self.phase == Phase::Dying
             || self.health <= 0.0

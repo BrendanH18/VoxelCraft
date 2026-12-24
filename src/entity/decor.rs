@@ -21,7 +21,7 @@ use super::{
 use crate::inventory::{Inventory, Stack, stack_from_str, stack_to_string};
 use crate::item::{ArmorMaterial, ArmorPiece, Item};
 use crate::physics::{self, BlockSource, Shape};
-use crate::simulation::damage::{Cause, DamageTag, DamageType};
+use crate::simulation::damage::{Cause, DamageTag};
 use crate::world::block::Block;
 
 pub(crate) mod settings;
@@ -774,10 +774,13 @@ impl Entities {
         let drops = !creative && rule;
         let d = &mut self.decor[i];
         let blast = cause.is(DamageTag::IsExplosion);
-        if cause.kind == DamageType::OutOfWorld {
+        let bypass = cause.is(DamageTag::BypassesInvulnerability);
+        if bypass && d.kind == Kind::Stand {
+            // ArmorStand.hurtServer kills even invisible marker stands
+            // without dropping the stand or its equipment.
             return Effect::Broken(d.kind);
         }
-        if d.refuses_hit(creative) || d.settings().marker || d.settings().fixed && !creative {
+        if !bypass && (d.refuses_hit(creative) || d.settings().marker || d.settings().fixed && !creative) {
             return Effect::Refused;
         }
         match d.kind {
@@ -786,7 +789,7 @@ impl Entities {
                     return Effect::HurtMannequin;
                 }
             }
-            Kind::Frame { glow } if d.item.is_some() && !blast => {
+            Kind::Frame { glow } if d.item.is_some() && !d.settings().fixed && !blast => {
                 self.pop_frame(i, drops);
                 return Effect::ItemRemoved { glow };
             }
@@ -1000,7 +1003,9 @@ impl Entities {
             }
             // `LivingEntity.travel`: gravity 0.08 and drag 0.98 a tick.
             let shape = d.living_shape();
-            let still = d.settings().immovable || d.settings().marker;
+            let still = d.settings().immovable
+                || d.settings().marker
+                || d.kind == Kind::Stand && d.map_data.has(Flag::NoGravity);
             let mut vel = if still { DVec3::ZERO } else { d.vel };
             if !still && !d.map_data.has(Flag::NoGravity) {
                 vel.y = (vel.y - 0.08) * 0.98;
