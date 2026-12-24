@@ -646,7 +646,7 @@ impl Game {
             return self.lan.remote_cracks.clone();
         }
         // v1.10 Track 1: the host's own only in the host's level.
-        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_here()).collect();
+        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_present()).collect();
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
             let body = self
                 .pad_view(name)
@@ -2379,7 +2379,7 @@ impl Game {
                 let name = peer.profile.as_deref().unwrap();
                 // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
                 // v1.12 Track 1: nor is a host in another level.
-                let host: Vec<DVec3> = self.host_here().then_some(self.session.player.pos).into_iter().collect();
+                let host: Vec<DVec3> = self.host_present().then_some(self.session.player.pos).into_iter().collect();
                 self.agents.players.get_mut(name).unwrap().agent.execute_with_rules(
                     parsed,
                     &self.gamerules,
@@ -2909,7 +2909,7 @@ impl Game {
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
-        let host_here = self.credits.is_none() && self.host_here();
+        let host_here = self.host_present();
         // v1.0 R17c: each player's outer layers and main arm go along
         // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
         // `DATA_PLAYER_MAIN_HAND`).
@@ -4720,7 +4720,7 @@ impl Game {
             Roper::new(b.id, &s.player, b.agent.previous_pos.lerp(s.player.pos, alpha), b.look.1, own)
                 .burning(s.vitals.burning())
         });
-        self.host_here().then_some(own).into_iter().chain(others).collect()
+        self.host_present().then_some(own).into_iter().chain(others).collect()
     }
 
     pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
@@ -4734,7 +4734,7 @@ impl Game {
     /// remains in Game while a different level is swapped in or the
     /// credits are rolling, but their body cannot be hit there.
     fn combat_players(&self) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
-        let host = (self.host_here() && self.credits.is_none()).then_some((PlayerRef::Host, &self.session));
+        let host = self.host_present().then_some((PlayerRef::Host, &self.session));
         let agents = self
             .agents
             .players

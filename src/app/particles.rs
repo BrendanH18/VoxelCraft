@@ -53,14 +53,14 @@ impl Game {
             return;
         }
         let agents = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
-        let seen = self.host_here().then_some(&self.session).into_iter().chain(agents);
+        let seen = self.host_present().then_some(&self.session).into_iter().chain(agents);
         let seen = seen.filter(|s| s.mode != voxelcraft::rules::GameMode::Spectator).map(|s| s.player.pos);
         self.mobs.table_books.tick(&self.world, &seen.collect::<Vec<_>>());
     }
 
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
-        let host = self.host_here();
+        let host = self.host_present();
         self.particles.thundering = self.dimension.can_have_weather() && self.weather.is_thundering();
         self.particles.day_ticks = (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32;
         self.particles.tick(&self.world, setting);

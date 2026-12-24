@@ -1423,7 +1423,7 @@ impl Game {
         let id = bot.id;
         // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
         // v1.12 Track 1: nor is a host in another level.
-        let host = self.host_here().then_some(self.session.player.pos);
+        let host = self.host_present().then_some(self.session.player.pos);
         let others: Vec<glam::DVec3> = host
             .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))

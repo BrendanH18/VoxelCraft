@@ -708,9 +708,81 @@ impl Game {
         self.feed_item_scene();
     }
 
+    /// Everyone else visible from this camera. Read each held recovery
+    /// compass from its owner's session while sharing the level's dials.
+    pub(super) fn other_avatars<'a>(
+        &self,
+        viewer: Option<&str>,
+        host: &'a PlayerSession,
+        agents: &'a super::agents::Agents,
+        dial: crate::item::Dial,
+        alpha: f64,
+    ) -> Vec<super::Avatar<'a>> {
+        let (name, mode) = match viewer {
+            Some(name) => (name, agents.players[name].agent.session.mode),
+            None => (self.lan.profile.as_str(), host.mode),
+        };
+        let pose = |s: &PlayerSession| crate::item::Dial {
+            death: s.last_death,
+            ..dial.at(s.player.yaw, s.player.pos.x, s.player.pos.z)
+        };
+        let mut others = Vec::new();
+        let shows = |s: &PlayerSession| s.vitals.visible() && super::spectator::shows_to(s, mode);
+        if viewer.is_some() && self.host_present() && shows(host) {
+            others.push((
+                &host.player,
+                self.rendered_eye - (host.player.eye() - host.player.pos),
+                crate::entity::model::PlayerAppearance {
+                    ghost: host.mode == super::GameMode::Spectator,
+                    model_parts: self.settings.model_parts,
+                    left_handed: self.settings.left_handed,
+                    shoulders: host.shoulders.variants,
+                    skin: self.skins.local_ref,
+                    // v1.6 Track 5: the outline in the team's colour.
+                    outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
+                    ..Self::stamp_look(
+                        pose(host),
+                        self.hand.appearance(
+                            &host.vitals,
+                            alpha,
+                            host.inventory.armor,
+                            host.inventory.get(self.body.actions.selected),
+                            host.inventory.offhand,
+                        ),
+                    )
+                },
+                self.name_tag(name, &self.lan.profile),
+            ));
+        }
+        for (other, b) in &agents.players {
+            if Some(other.as_str()) != viewer && b.active && shows(&b.agent.session) {
+                others.push((
+                    &b.agent.session.player,
+                    b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
+                    crate::entity::model::PlayerAppearance {
+                        // v1.6 Track 5: the outline in the team's colour.
+                        outline: Some(self.scoreboard.outline_rgb(other)),
+                        ghost: b.agent.session.mode == super::GameMode::Spectator,
+                        ..b.dress(Self::stamp_look(
+                            pose(&b.agent.session),
+                            b.hand.appearance(
+                                &b.agent.session.vitals,
+                                alpha,
+                                b.agent.session.inventory.armor,
+                                b.agent.session.inventory.get(b.agent.selected),
+                                b.agent.session.inventory.offhand,
+                            ),
+                        ))
+                    },
+                    self.name_tag(name, other),
+                ));
+            }
+        }
+        others
+    }
+
     fn draw_follower(&mut self, frame: &mut Frame, scene: &Scene, slot: usize, name: &str, vp: Viewport) {
         self.mobs.entities.frozen = !self.tick_rate.runs_normally();
-        let host_feet = self.rendered_eye - (self.session.player.eye() - self.session.player.pos);
         let bot = &self.agents.players[name];
         let a = &bot.agent;
         self.feed_player_items(&a.session, a.selected, name, bot.look.1);
@@ -742,70 +814,11 @@ impl Game {
         let look = super::screen_effects::Eye { camera, forward, fov, hud_fov, time: scene.time, alpha };
         bot.view.eye.set(Some(look));
         let ui = self.follower_ui(name, bot, (vp.width, vp.height), scene.now);
-        // Only players of this level can be visible here.
-        let mut others: Vec<(
-            &crate::player::Player,
-            DVec3,
-            crate::entity::model::PlayerAppearance,
-            Option<super::scoreboard::NameTag>,
-        )> = Vec::new();
-        let shows = |s: &voxelcraft::session::PlayerSession| {
-            s.vitals.visible() && super::spectator::shows_to(s, a.session.mode)
-        };
-        if self.host_here() && shows(&self.session) {
-            others.push((
-                &self.session.player,
-                host_feet,
-                crate::entity::model::PlayerAppearance {
-                    ghost: self.session.mode == super::GameMode::Spectator,
-                    model_parts: self.settings.model_parts,
-                    left_handed: self.settings.left_handed,
-                    shoulders: self.session.shoulders.variants,
-                    skin: self.skins.local_ref,
-                    // v1.6 Track 5: the outline in the team's colour.
-                    outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
-                    ..Self::stamp_look(
-                        self.dial_of(&self.session.player),
-                        self.hand.appearance(
-                            &self.session.vitals,
-                            scene.alpha,
-                            self.session.inventory.armor,
-                            self.session.inventory.get(self.body.actions.selected),
-                            self.session.inventory.offhand,
-                        ),
-                    )
-                },
-                self.name_tag(name, &self.lan.profile),
-            ));
-        }
-        for (other, b) in &self.agents.players {
-            if other != name && b.active && shows(&b.agent.session) {
-                others.push((
-                    &b.agent.session.player,
-                    b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
-                    crate::entity::model::PlayerAppearance {
-                        // v1.6 Track 5: the outline in the team's colour.
-                        outline: Some(self.scoreboard.outline_rgb(other)),
-                        ghost: b.agent.session.mode == super::GameMode::Spectator,
-                        ..b.dress(Self::stamp_look(
-                            self.dial_of(&b.agent.session.player),
-                            b.hand.appearance(
-                                &b.agent.session.vitals,
-                                scene.alpha,
-                                b.agent.session.inventory.armor,
-                                b.agent.session.inventory.get(b.agent.selected),
-                                b.agent.session.inventory.offhand,
-                            ),
-                        ))
-                    },
-                    self.name_tag(name, other),
-                ));
-            }
-        }
+        let others = self.other_avatars(Some(name), &self.session, &self.agents, dial, scene.alpha);
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
         let pointed = self.pointed_interaction(&a.session, Some(name));
         self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
-        let host = self.host_here().then_some(&self.session);
+        let host = self.host_present().then_some(&self.session);
         let players = self.agents.players.iter().filter(|(n, b)| *n != name && b.active);
         let sessions = host.into_iter().chain(players.map(|(_, b)| &b.agent.session));
         self.mobs.entities.set_name_view(&self.world, &a.session, sessions, self.show_hud);

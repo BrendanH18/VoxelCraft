@@ -384,7 +384,7 @@ impl Game {
     /// The entity or player `session`'s crosshair is on; `me` is `None`
     /// for the keyboard player.
     fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
-        let host = (self.host_here() && me.is_some()).then_some(&self.session);
+        let host = (self.host_present() && me.is_some()).then_some(&self.session);
         let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
         let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
         let selected =

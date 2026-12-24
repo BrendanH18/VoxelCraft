@@ -48,7 +48,7 @@ impl Game {
         let own = self.own_id();
         let tip = |owner: PlayerId| {
             let angler = if owner == own {
-                if !self.host_here() {
+                if !self.host_present() {
                     return None;
                 }
                 let (session, selected) = (&self.session, self.body.actions.selected);

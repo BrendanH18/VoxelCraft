@@ -105,7 +105,7 @@ impl Game {
         let mut players: Vec<(PlayerId, &str, &voxelcraft::session::PlayerSession)> = Vec::new();
         // v1.11 Track 0: a dedicated server's absent host neither sees nor
         // shows a waypoint.
-        if self.host_here() {
+        if self.host_present() {
             players.push((voxelcraft::entity::PlayerId::HOST, self.lan.profile.as_str(), &self.session));
         }
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
@@ -300,7 +300,7 @@ impl Game {
     /// The entities this computer has, for a `Position` waypoint's point:
     /// a player's or mob's block and eye.
     fn waypoint_entity(&self, id: Uuid) -> Option<(IVec3, DVec3)> {
-        let host = self.host_here().then_some((self.lan.profile.as_str(), &self.session.player));
+        let host = self.host_present().then_some((self.lan.profile.as_str(), &self.session.player));
         let mut players = host.into_iter().chain(
             self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (n.as_str(), &b.agent.session.player)),
         );

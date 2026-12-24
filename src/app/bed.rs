@@ -277,13 +277,13 @@ impl Game {
     /// The host if they are in the level swapped in (not watching the End
     /// credits, which take a player out of it), and the players with them.
     fn level_sessions(&self) -> impl Iterator<Item = &PlayerSession> {
-        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        let host = self.host_present().then_some(&self.session);
         host.into_iter().chain(self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session))
     }
 
     /// [`Game::level_sessions`], to change, with the level's world.
     pub(super) fn level_sessions_mut(&mut self) -> (impl Iterator<Item = &mut PlayerSession>, &crate::world::World) {
-        let host = (self.host_here() && self.credits.is_none()).then_some(&mut self.session);
+        let host = self.host_present().then_some(&mut self.session);
         let others = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
         (host.into_iter().chain(others), &self.world)
     }
@@ -328,7 +328,7 @@ impl Game {
         let percentage = self.gamerules.int("players_sleeping_percentage");
         let mut status = self.sleepers.get(&self.dimension).copied().unwrap_or_default();
         let mut deep = 0;
-        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        let host = self.host_present().then_some(&self.session);
         // Java counts every player of the level but its spectators; a dead
         // one leaves it. An unplugged controller can't reach a bed, so it
         // doesn't hold up the night (this game's own rule).
@@ -419,7 +419,7 @@ impl Game {
 
     /// An overlay message for every player of the level swapped in.
     fn tell_level(&mut self, line: &str) {
-        if self.host_here() && self.credits.is_none() {
+        if self.host_present() {
             self.show_popup(line);
         }
         for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {

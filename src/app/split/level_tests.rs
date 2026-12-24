@@ -205,6 +205,35 @@ fn the_host_joins_an_already_viewed_level_without_restarting_its_presentation() 
 }
 
 #[test]
+fn the_host_leaves_other_views_and_locators_while_reading_the_credits() {
+    use crate::app::{dimension::Arrival, lan::PlayerRef};
+    desktop("split-level-credits", |g, seat| {
+        let pos = g.session.player.pos;
+        g.place_capture_pad(Dimension::End);
+        let i = g.level_index(Dimension::End).unwrap();
+        g.levels[i].world.load_test_column(IVec2::ZERO, 64);
+        assert!(g.switch_dimension(Dimension::End, Arrival::Command { pos }));
+        let check = |g: &mut Game, present: bool| {
+            assert!(g.host_here());
+            g.tick_waypoints();
+            let avatars = g.other_avatars(Some(seat), &g.session, &g.agents, Default::default(), 1.);
+            assert_eq!(avatars.len(), usize::from(present));
+            if let Some(avatar) = avatars.first() {
+                assert!(std::ptr::eq(avatar.0, &g.session.player));
+            }
+            let ropes = g.ropers(&PlayerRef::Agent(seat.to_owned()), true, 1.);
+            assert_eq!(ropes.len(), 1 + usize::from(present));
+            assert_eq!(g.locator.seats[seat].get(player_uuid("Host")).is_some(), present);
+        };
+        check(g, true);
+        g.credits = Some(0.);
+        check(g, false);
+        g.credits = None;
+        check(g, true);
+    });
+}
+
+#[test]
 fn locator_connections_are_local_even_when_two_players_travel_together() {
     desktop("split-level-waypoints", |g, seat| {
         add_agent(g, Dimension::Overworld);

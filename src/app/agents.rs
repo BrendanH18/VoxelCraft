@@ -817,7 +817,7 @@ impl Game {
                 Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
                 _ => {
                     let mut others = self.agents.positions();
-                    if self.host_here() {
+                    if self.host_present() {
                         others.push(self.session.player.pos);
                     }
                     // Review S6: the rules as they are now, not as of the

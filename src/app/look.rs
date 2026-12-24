@@ -275,7 +275,7 @@ fn lights(game: &Game, params: &FrameParams, player: &PlayerSession) -> look::Li
             }
         };
         let mut people: Vec<(&PlayerSession, DVec3, usize, bool)> = Vec::with_capacity(1 + game.agents.players.len());
-        if game.host_here() {
+        if game.host_present() {
             people.push((&game.session, game.rendered_eye, game.body.actions.selected, game.settings.left_handed));
         }
         for b in game.agents.players.values().filter(|b| b.active) {

@@ -750,6 +750,12 @@ impl Game {
         self.has_host() && !self.unattended
     }
 
+    /// Host body visible to the level. During the End credits the host's
+    /// own tick continues, but the player has already left the world.
+    pub(super) fn host_present(&self) -> bool {
+        self.host_here() && self.credits.is_none()
+    }
+
     /// v1.11 Track 2: whether `/stop` has run.
     pub(super) fn server_stopping(&self) -> bool {
         self.server.as_ref().is_some_and(|s| s.stopping)

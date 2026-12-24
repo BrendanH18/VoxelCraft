@@ -3208,7 +3208,7 @@ impl Game {
         &self,
         viewer: &voxelcraft::session::PlayerSession,
     ) -> Option<voxelcraft::spectating::PlayerCover> {
-        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        let host = self.host_present().then_some(&self.session);
         let others = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
         self.mobs.entities.interaction_cover(viewer, host.into_iter().chain(others))
     }
@@ -3469,38 +3469,7 @@ impl Game {
         self.update_skins();
         let through = self.hide_seen_through();
         let dial = self.dial_of(&self.session.player);
-        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active && b.agent.session.vitals.visible())
-            .filter(|(_, b)| spectator::shows_to(&b.agent.session, self.session.mode))
-            .map(|(name, b)| {
-                let pose =
-                    dial.at(b.agent.session.player.yaw, b.agent.session.player.pos.x, b.agent.session.player.pos.z);
-                (
-                    &b.agent.session.player,
-                    b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    crate::entity::model::PlayerAppearance {
-                        // v1.6 Track 5: the outline in the team's colour.
-                        outline: Some(self.scoreboard.outline_rgb(name)),
-                        ghost: b.agent.session.mode == GameMode::Spectator,
-                        ..b.dress(Self::stamp_look(
-                            pose,
-                            b.hand.appearance(
-                                &b.agent.session.vitals,
-                                alpha,
-                                b.agent.session.inventory.armor,
-                                b.agent.session.inventory.get(b.agent.selected),
-                                b.agent.session.inventory.offhand,
-                            ),
-                        ))
-                    },
-                    // v1.5 Track 2: as the host's team sees theirs.
-                    self.name_tag(&self.lan.profile, name),
-                )
-            })
-            .collect();
+        let others = self.other_avatars(None, &self.session, &self.agents, dial, alpha);
         benchmark::mark(&mut self.benchmark, 2);
         let draw = atmosphere
             .draw_distance(self.session.player.pos, self.world.render_distance())
@@ -4011,11 +3980,13 @@ impl Game {
     }
 }
 
+type Avatar<'a> = (&'a Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>);
+
 /// Adds player models (feet at the given interpolated positions) within
 /// fog range of `camera`.
 fn push_avatars(
     world: &World,
-    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)],
+    players: &[Avatar<'_>],
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
