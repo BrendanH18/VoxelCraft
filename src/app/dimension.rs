@@ -526,6 +526,13 @@ pub(super) fn restore_contents(
     // Ids saved after the level file in region records are reserved
     // first (see `Entities::recover_ids`).
     entities.recover_ids(world);
+    // The fight's dragon must be present when fireballs resolve their
+    // owner UUIDs. Its pillar crystals still wait for the saved entity list.
+    entities.fight = world
+        .generator
+        .end()
+        .filter(|_| world.generator.dimension.has_ender_dragon_fight())
+        .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
     entities.load_props(props);
     entities.sample_cushion_lights(world);
     if let Some(t) = props.get("stored_index") {
@@ -534,11 +541,6 @@ pub(super) fn restore_contents(
     if let Some(t) = props.get("entity_ids") {
         entities.load_entity_ids(t);
     }
-    entities.fight = world
-        .generator
-        .end()
-        .filter(|_| world.generator.dimension.has_ender_dragon_fight())
-        .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
     // v0.16 Track G: older saves kept the pillar crystals in the fight.
     if let Some(fight) = &mut entities.fight {
         fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
@@ -1645,6 +1647,41 @@ mod tests {
         for key in props.keys() {
             assert!(DIMENSION_KEYS.contains(&key.as_str()), "{key} would be dropped on reload");
         }
+    }
+
+    #[test]
+    fn a_reloaded_fight_only_protects_its_own_fireballs() {
+        use serde_json::json;
+
+        let boss = "00000001-0000-0002-0000-000300000004";
+        let missing = "00000001-0000-0002-0000-000300000005";
+        // Three shots at the boss's body. The owner column (0 for the
+        // fight) can be missing or stale. The last shot has already left
+        // its shooter, so it must burst even with the right UUID.
+        let shots = json!([
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, false, null, {"origin_uuid": boss}],
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, false, 0, {"origin_uuid": missing}],
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, true, 0, {"origin_uuid": boss}]
+        ]);
+        let props =
+            [("dragon".into(), format!("1,0,200,-,0,0;uuid {boss}")), ("dragon_fireballs".into(), shots.to_string())]
+                .into_iter()
+                .collect();
+        let mut world = World::new_remote(Arc::new(Generator::for_dimension(5, Dimension::End)), 2);
+        let mut entities = crate::entity::Entities::new(5);
+        restore_contents(&mut world, &mut entities, &mut Default::default(), &props, &voxelcraft::mods::Mods::none());
+        let ctx = crate::entity::Ctx {
+            players: Vec::new(),
+            daylight: 0.,
+            spawn_light: voxelcraft::simulation::lighting::SpawnLight::NIGHT,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::End,
+        };
+        entities.update(0.05, &world, &ctx);
+        let balls = &entities.wild_dragons.fireballs;
+        assert_eq!(balls.len(), 1);
+        assert_eq!(balls[0].save()[13]["origin_uuid"], boss);
     }
 
     /// Review fix S3: keys written only when there is something to write

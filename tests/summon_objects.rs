@@ -794,6 +794,57 @@ fn damage_respects_health_and_immunity_and_removes_multiple_targets_safely() {
 }
 
 #[test]
+fn dragon_fireballs_follow_their_shooter_when_a_reload_reuses_another_dragons_number() {
+    use voxelcraft::entity::passing::Passing;
+
+    let mut g = Game::new();
+    g.ok("summon ender_dragon 25 150 8 {UUID:[I;1,2,3,4],NoAI:1b}");
+    g.ok("summon ender_dragon 8 150 8 {UUID:[I;5,6,7,8],NoAI:1b}");
+    // Both shots are inside the second dragon. Only its own should pass through.
+    g.ok("summon dragon_fireball 8 151 8 {Owner:[I;1,2,3,4],Tags:[other]}");
+    g.ok("summon dragon_fireball 8 151 8 {Owner:[I;5,6,7,8],Tags:[own]}");
+    g.reload();
+    g.entities.remove_targets(vec![Key::Passing(Passing::Dragon(0))]);
+    g.reload();
+    g.tick();
+    assert_eq!(g.entities.wild_dragons.fireballs.len(), 1);
+    g.check("dragon_fireball", "Tags[0]", "\"own\"");
+    assert!(
+        g.ok("execute as @e[type=dragon_fireball] on origin if entity @s[type=ender_dragon]")
+            .starts_with("Test passed")
+    );
+}
+
+#[test]
+fn dragon_fireballs_can_cross_a_portal_before_or_after_their_owner_is_summoned() {
+    let mut from = Game::new();
+    let dragon = "summon ender_dragon 8 150 8 {UUID:[I;1,2,3,4],NoAI:1b}";
+    from.ok(dragon);
+    from.ok("summon dragon_fireball 8 151 8 {Owner:[I;1,2,3,4]}");
+    from.world.set_block(IVec3::new(8, 151, 8), Block::NETHER_PORTAL);
+    let (gone, _) = from.entities.portal_departures(&from.world, true, &mut Default::default());
+    assert_eq!(gone.len(), 1);
+    assert_eq!(from.entities.wild_dragons.dragons.len(), 1);
+    for owner_first in [true, false] {
+        let mut to = Game::new();
+        // An unrelated resident has the source dragon's number.
+        to.ok("summon ender_dragon 25 150 8 {NoAI:1b}");
+        if owner_first {
+            to.ok(dragon);
+        }
+        to.entities.arrive(&gone[0].batch, DVec3::new(8., 151., 8.), None, 0., false);
+        if !owner_first {
+            assert!(to.entities.wild_dragons.fireballs[0].save()[12].is_null());
+            to.reload();
+            to.ok(dragon);
+        }
+        to.check("dragon_fireball", "PortalCooldown", "300");
+        to.tick();
+        assert_eq!(to.entities.wild_dragons.fireballs.len(), 1, "owner first: {owner_first}");
+    }
+}
+
+#[test]
 fn vehicles_items_crystals_and_decorations_keep_their_contents() {
     let mut g = Game::new();
     g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:diamond',count:4},PickupDelay:40s,Age:13s,Health:20s}");
@@ -804,7 +855,7 @@ fn vehicles_items_crystals_and_decorations_keep_their_contents() {
     g.ok("summon painting ~ ~ ~ {variant:'minecraft:kebab',facing:1b}");
     g.ok("summon cushion ~ ~ ~ {color:'light_blue'}");
     g.ok("summon bamboo_chest_raft ~ ~ ~ {Items:[{Slot:26b,id:'minecraft:bread',count:3}]}");
-    g.ok("summon ender_dragon ~ ~ ~ {Health:120f,DragonPhase:4,Tags:[free]}");
+    g.ok("summon ender_dragon ~ ~ ~ {Health:120f,DragonPhase:4,Tags:[free],PortalCooldown:31}");
     g.reload();
     assert_eq!(g.entities.items[0].stack.count, 4);
     g.check("item", "PickupDelay", "40s");
@@ -827,6 +878,7 @@ fn vehicles_items_crystals_and_decorations_keep_their_contents() {
     g.check("ender_dragon", "Health", "120.0f");
     g.check("ender_dragon", "DragonPhase", "4");
     g.check("ender_dragon", "Tags[0]", "\"free\"");
+    g.check("ender_dragon", "PortalCooldown", "31");
 }
 
 #[test]

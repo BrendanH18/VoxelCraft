@@ -326,6 +326,7 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
         world.load_fluid_ticks(v);
     }
     entities.recover_ids(world);
+    entities.fight = world.generator.end().map(|end| crate::entity::dragon::Fight::load(end, get("dragon")));
     entities.load_props(props);
     if let Some(v) = get("stored_index") {
         entities.load_stored_index(v);
@@ -333,7 +334,6 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     if let Some(v) = get("entity_ids") {
         entities.load_entity_ids(v);
     }
-    entities.fight = world.generator.end().map(|end| crate::entity::dragon::Fight::load(end, get("dragon")));
     if let Some(fight) = &mut entities.fight {
         fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
     }

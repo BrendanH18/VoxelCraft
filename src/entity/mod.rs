@@ -3618,7 +3618,11 @@ impl Entities {
         if let Some(Ok(serde_json::Value::Array(list))) =
             props.get(portal_travel::DRAGON_FIREBALLS_KEY).map(|t| serde_json::from_str::<serde_json::Value>(t))
         {
-            self.wild_dragons.fireballs.extend(list.iter().filter_map(dragon::DragonFireball::load));
+            let wild = &mut self.wild_dragons;
+            wild.fireballs.extend(
+                list.iter()
+                    .filter_map(|v| dragon::DragonFireball::load_in_level(v, self.fight.as_mut(), &mut wild.dragons)),
+            );
         }
         self.load_projectiles(props);
         self.refresh_mob_references();

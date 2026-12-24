@@ -1895,6 +1895,15 @@ fn nearest_player(ctx: &Ctx, at: DVec3) -> Option<Target> {
 }
 
 impl Dragon {
+    /// Persist the shooter with its fireballs, including shots upgraded
+    /// from an older level's numeric owner.
+    fn shooter_uuid(&mut self) -> super::holder::Uuid {
+        if !self.uuid.is_some() {
+            self.uuid = super::holder::new_uuid();
+        }
+        self.uuid
+    }
+
     fn new(pos: DVec3) -> Self {
         let mut d = Self {
             uuid: Default::default(),
@@ -2354,11 +2363,8 @@ impl Dragon {
                         // with its top.
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
-                        if !self.uuid.is_some() {
-                            self.uuid = super::holder::new_uuid();
-                        }
                         let mut ball = DragonFireball::new(from, dir).owned_by(arena.body);
-                        ball.identity.origin_uuid = self.uuid;
+                        ball.identity.origin_uuid = self.shooter_uuid();
                         arena.fireballs.push(ball);
                         if !self.map_data.has(super::flags::Flag::Silent) {
                             events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
@@ -2971,7 +2977,7 @@ impl DragonFireball {
     }
 
     /// The fight slot and wild dragon ids, like mob uids, only name
-    /// entities in one level. Recheck the UUID on arrival or NBT edit.
+    /// entities in one level. Recheck the UUID on reload, arrival or NBT edit.
     pub(super) fn bind_owner(&mut self, fight: Option<&Fight>, dragons: &[WildDragon]) {
         let id = self.identity.origin_uuid;
         self.owner = if !id.is_some() {
@@ -3060,7 +3066,37 @@ impl DragonFireball {
         ])
     }
 
-    /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
+    /// Wild ids are allocated afresh when loading a level. As in Java
+    /// 26.4.1's `Projectile.readAdditionalSaveData`, the UUID identifies
+    /// the owner even if its dragon is absent.
+    /// Upgrade a legacy number once, while its dragon is still present.
+    /// A portal batch carries no dragons, so a foreign number is dropped.
+    pub(super) fn load_in_level(
+        v: &serde_json::Value,
+        fight: Option<&mut Fight>,
+        dragons: &mut [WildDragon],
+    ) -> Option<Self> {
+        let mut f = Self::load(v)?;
+        if f.identity.origin_uuid.is_some() {
+            f.bind_owner(fight.as_deref(), dragons);
+        } else if let Some(owner) = f.owner {
+            let shooter = match owner {
+                Hit::Dragon(_) => fight.and_then(|fight| fight.dragon.as_mut()),
+                Hit::Wild(id, _) => dragons.iter_mut().find(|w| w.id == id).map(|w| &mut w.dragon),
+                Hit::Crystal(_) => None,
+            };
+            if let Some(d) = shooter {
+                f.identity.origin_uuid = d.shooter_uuid();
+            } else {
+                f.owner = None;
+            }
+        }
+        Some(f)
+    }
+
+    /// Decode a row without assuming its level. Only rows predating UUID
+    /// references can supply a numeric owner. Even a malformed reference
+    /// must not silently fall back to a different dragon.
     pub fn load(v: &serde_json::Value) -> Option<Self> {
         let a = v.as_array()?;
         let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
@@ -3072,11 +3108,13 @@ impl DragonFireball {
         f.left_owner = a.get(11).and_then(serde_json::Value::as_bool).unwrap_or(false);
         f.identity = super::objects::Identity::load(&v[13]);
         f.acceleration = n(14).unwrap_or(0.1).clamp(-10., 10.);
-        f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
-            Some(0) => Some(Hit::Dragon(Part::Body)),
-            Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
-            None => None,
-        };
+        if v[13].get("origin_uuid").is_none() {
+            f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
+                Some(0) => Some(Hit::Dragon(Part::Body)),
+                Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
+                None => None,
+            };
+        }
         Some(f)
     }
 

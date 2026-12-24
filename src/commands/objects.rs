@@ -60,6 +60,9 @@ impl Server<'_> {
         let key = l.entities.spawn_object(l.world, kind, pos, stack, state)?;
         if let Some(id) = uuid {
             *l.target_uuid_mut(key).expect("the new object") = id;
+            if let Key::Passing(Passing::Dragon(i)) = key {
+                l.entities.wild_dragons.bind_summoned_dragon(i);
+            }
         }
         let target = Target::Entity(level, key);
         if let Some(nbt) = nbt {
