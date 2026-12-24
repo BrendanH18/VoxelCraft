@@ -1430,23 +1430,26 @@ impl Game {
         body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
         let protected_spawn = self.spawn_protection_for(name);
+        let cover = self.interaction_cover(session);
         let bot = self.agents.players.get_mut(name)?;
-        let mut actor = super::hands::Actor {
-            session: &mut bot.agent.session,
-            body: &mut *body,
-            hand: &mut bot.hand,
-            world: &mut self.world,
-            entities: &mut self.mobs.entities,
-            audio: &mut self.audio,
-            gamerules: &self.gamerules,
-            sneaking,
-            sprinting,
-            others: &others,
-            requests: Vec::new(),
-            protected_spawn,
-        };
-        let result = f(&mut actor);
-        let requests = std::mem::take(&mut actor.requests);
+        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+            let mut actor = super::hands::Actor {
+                session: &mut bot.agent.session,
+                body: &mut *body,
+                hand: &mut bot.hand,
+                world: &mut self.world,
+                entities,
+                audio: &mut self.audio,
+                gamerules: &self.gamerules,
+                sneaking,
+                sprinting,
+                others: &others,
+                requests: Vec::new(),
+                protected_spawn,
+            };
+            let result = f(&mut actor);
+            (result, actor.requests)
+        });
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
         if bot.agent.session.has_sign_click() {

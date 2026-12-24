@@ -822,13 +822,10 @@ impl Game {
                     }
                     // Review S6: the rules as they are now, not as of the
                     // profile's last tick (a restored profile has had none).
-                    let result = bot.agent.execute_with_rules(
-                        command,
-                        &self.gamerules,
-                        &mut self.world,
-                        &mut self.mobs.entities,
-                        &others,
-                    );
+                    let cover = self.interaction_cover(&bot.agent.session);
+                    let result = self.mobs.entities.with_interaction_cover(cover, |entities| {
+                        bot.agent.execute_with_rules(command, &self.gamerules, &mut self.world, entities, &others)
+                    });
                     if let Some(cell) = bot.agent.placed_structure.take() {
                         self.world.structure_author(cell, &req.player);
                     }

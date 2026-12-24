@@ -3193,27 +3193,41 @@ impl Game {
         self.with_hands(|hands| hands.server_destroy());
     }
 
+    /// Covers are computed before borrowing the viewer mutably, using
+    /// only people currently standing in this level.
+    fn interaction_cover(
+        &self,
+        viewer: &voxelcraft::session::PlayerSession,
+    ) -> Option<voxelcraft::spectating::PlayerCover> {
+        let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
+        let others = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        self.mobs.entities.interaction_cover(viewer, host.into_iter().chain(others))
+    }
+
     /// Runs `f` on the acting player's hands and resolves what it requests.
     fn with_hands<R>(&mut self, f: impl FnOnce(&mut hands::Actor) -> R) -> R {
         let sneaking = self.sneak_building();
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
-        let mut actor = hands::Actor {
-            session: &mut self.session,
-            body: &mut self.body,
-            hand: &mut self.hand,
-            world: &mut self.world,
-            entities: &mut self.mobs.entities,
-            audio: &mut self.audio,
-            gamerules: &self.gamerules,
-            sneaking,
-            sprinting,
-            others: &others,
-            requests: Vec::new(),
-            protected_spawn: None,
-        };
-        let result = f(&mut actor);
-        let requests = std::mem::take(&mut actor.requests);
+        let cover = self.interaction_cover(&self.session);
+        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+            let mut actor = hands::Actor {
+                session: &mut self.session,
+                body: &mut self.body,
+                hand: &mut self.hand,
+                world: &mut self.world,
+                entities,
+                audio: &mut self.audio,
+                gamerules: &self.gamerules,
+                sneaking,
+                sprinting,
+                others: &others,
+                requests: Vec::new(),
+                protected_spawn: None,
+            };
+            let result = f(&mut actor);
+            (result, actor.requests)
+        });
         if self.session.has_sign_click() {
             self.run_sign_click(None, false);
         }

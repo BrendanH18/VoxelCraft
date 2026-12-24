@@ -363,6 +363,21 @@ pub struct UseContext<'a> {
     pub spare_block: bool,
 }
 
+/// Only an in-range hit may trigger the box. A nearer box outside the
+/// player's entity reach still intercepts targeting a block beyond it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InteractionPick {
+    Hit(usize),
+    Blocked,
+    Clear,
+}
+
+impl InteractionPick {
+    fn hit(self) -> Option<usize> {
+        if let Self::Hit(i) = self { Some(i) } else { None }
+    }
+}
+
 impl PlayerSession {
     /// Whether a use passes over the block under the crosshair: sneaking,
     /// with something in either hand
@@ -423,23 +438,35 @@ impl PlayerSession {
     /// or a creature. Use the actual crosshair pick so nearer geometry,
     /// reach and the rider's own vehicle are handled as for F3+I.
     pub fn interaction_target(&self, world: &World, entities: &Entities) -> Option<usize> {
-        self.interaction_before(world, entities, false)
+        self.interaction_before(world, entities, false).hit()
     }
 
     pub fn interaction_target_with(&self, world: &World, entities: &Entities, slot: usize) -> Option<usize> {
+        self.interaction_pick(world, entities, slot).hit()
+    }
+
+    pub fn interaction_pick(&self, world: &World, entities: &Entities, slot: usize) -> InteractionPick {
         self.interaction_before(world, entities, self.holds_light(slot))
     }
 
-    fn interaction_before(&self, world: &World, entities: &Entities, holding_light: bool) -> Option<usize> {
+    fn interaction_before(&self, world: &World, entities: &Entities, holding_light: bool) -> InteractionPick {
         use crate::entity::targets::Key;
-        use crate::spectating::{Seen, seen_with_light};
+        use crate::spectating::{Seen, pick};
         if !entities.displays.iter().any(|e| e.interaction().is_some()) {
-            return None;
+            return InteractionPick::Clear;
         }
         let nobody = std::iter::empty::<((), &Self)>();
-        match seen_with_light(world, entities, self, nobody, holding_light)? {
-            Seen::Entity(Key::Display(i)) => Some(i),
-            _ => None,
+        match pick(world, entities, self, nobody, holding_light) {
+            Some((at, Seen::Entity(Key::Display(i)))) => {
+                if at >= self.entity_reach()
+                    || entities.interaction_cover.is_some_and(|cover| cover.viewer == self.id && cover.distance < at)
+                {
+                    InteractionPick::Blocked
+                } else {
+                    InteractionPick::Hit(i)
+                }
+            }
+            _ => InteractionPick::Clear,
         }
     }
 
@@ -501,7 +528,17 @@ impl PlayerSession {
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
-        let interaction = self.interaction_target_with(world, entities, slot);
+        let interaction = match self.interaction_pick(world, entities, slot) {
+            InteractionPick::Blocked => {
+                // A miss still allows the held item's own use (throwing a
+                // snowball, opening a book), including the other hand.
+                self.clicks.missed = true;
+                let result = self.use_held_picked(slot, world, entities, ctx);
+                self.clicks.missed = false;
+                return result;
+            }
+            pick => pick.hit(),
+        };
         let outside = if let Some(i) = interaction {
             !world.border.contains_block(entities.displays[i].pos.floor().as_ivec3())
         } else {
@@ -598,6 +635,7 @@ impl PlayerSession {
         if used.is_none()
             && !main_holds_use
             && self.inventory.offhand.is_none()
+            && !self.clicks.missed
             && let Some(index) = self.mob_target_with(world, entities, slot)
             && entities.return_copper_golem_cargo(index, self.player.pos)
         {
@@ -654,7 +692,7 @@ impl PlayerSession {
     ) -> Result<Option<Used>, &'static str> {
         // The mob a use reaches, for `entity_interact` and `shear` at its position.
         let hit = self.block_target_with(world, slot);
-        let target_mob = self.mob_before(entities, hit);
+        let target_mob = if self.clicks.missed { None } else { self.mob_before(entities, hit) };
         let target = target_mob.map(|i| entities.mobs[i].pos);
         // v1.0 Track 9: shears a mob's `mobInteract` took (`MushroomCow`,
         // `SnowGolem`, `CopperGolem`, `SulfurCube`, and `Mob.shearItem` for
@@ -675,7 +713,8 @@ impl PlayerSession {
             mob: target_mob.map(|i| (i, entities.mobs[i].subject())),
             block: hit.zip(block).map(|((p, _), b)| (p, b)),
         };
-        let mut used = self.use_entity(slot, world, entities, ctx, tool_broken)?;
+        let mut used =
+            if self.clicks.missed { None } else { self.use_entity(slot, world, entities, ctx, tool_broken)? };
         if let Some(u) = used {
             if shearing
                 && matches!(u, Used::Animal | Used::Mob)
@@ -693,6 +732,7 @@ impl PlayerSession {
         };
         if used.is_none()
             && !ctx.spare_block
+            && !self.clicks.missed
             && self.inventory.get(slot).is_some_and(|s| s.item == Item::BRUSH)
             && self.start_brushing(slot, world)
         {
@@ -707,7 +747,7 @@ impl PlayerSession {
         // v1.0 R15b (ENV-01b): riders use blocks too (doors, chests, levers):
         // `startUseItem`'s `useItemOn` has no vehicle check, only
         // `isHandsBusy` (above).
-        if used.is_none() && !ctx.spare_block {
+        if used.is_none() && !ctx.spare_block && !self.clicks.missed {
             let result = self.use_block(slot, world, entities, ctx, tool_broken);
             self.tell_item_click(click, matches!(result, Ok(Some(_))));
             used = result?;
@@ -1271,7 +1311,9 @@ impl PlayerSession {
         }
         // v1.9 Track 6: `PotionItem.useOn` comes before the potion's `use`
         // (drinking or throwing).
-        if let Some(used) = self.water_potion_on_block(slot, world, entities) {
+        if !self.clicks.missed
+            && let Some(used) = self.water_potion_on_block(slot, world, entities)
+        {
             return Ok(Some(used));
         }
         // v0.15 Track B: `WritableBookItem.use` / `WrittenBookItem.use` open

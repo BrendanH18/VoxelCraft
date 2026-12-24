@@ -387,6 +387,56 @@ fn the_nearest_hit_box_intercepts_actions_but_walls_reach_and_spectator_still_ap
 }
 
 #[test]
+fn a_box_beyond_entity_reach_still_masks_a_chest_but_allows_air_use() {
+    use voxelcraft::session::interact::InteractionPick;
+    let mut g = Game::new();
+    let chest = IVec3::new(12, 151, 8);
+    g.ada.mode = GameMode::Survival;
+    assert!(g.world.set_block(chest, Block::CHEST));
+    g.ok("summon interaction 12.2 150 8.5 {height:2f}");
+    assert_eq!(g.ada.block_target_with(&g.world, 0).unwrap().0, chest);
+    assert_eq!(g.ada.interaction_pick(&g.world, &g.entities, 0), InteractionPick::Blocked);
+    assert_eq!(g.ada.use_held(0, &mut g.world, &mut g.entities, &USE), Ok(None));
+    assert!(g.ada.tick_mining(0, &mut g.world, &mut g.entities, &g.rules).is_err());
+    // An item's ordinary air use still runs in either hand.
+    g.ada.inventory.offhand = Some(Stack::new(Item::WRITABLE_BOOK, 1));
+    let book = g.ada.use_held(0, &mut g.world, &mut g.entities, &USE).unwrap().unwrap();
+    assert!(book.off_hand && matches!(book.used, Used::OpenBook { .. }));
+    assert!(g.entities.displays[0].interaction().unwrap().interaction.is_none());
+    assert_eq!(g.ada.block_target_with(&g.world, 0).unwrap().0, chest);
+    g.ada.player.pos.x += 0.3;
+    let hit = g.ada.use_held(0, &mut g.world, &mut g.entities, &USE).unwrap().unwrap();
+    assert!(matches!(hit.used, Used::Interaction { .. }));
+}
+
+#[test]
+fn a_nearer_player_blocks_both_clicks_on_a_box_only_while_in_the_way() {
+    use voxelcraft::entity::model::PlayerPose;
+    let mut g = Game::new();
+    g.ok("summon interaction 11 150 8.5 {height:2f,response:true}");
+    g.ben.player.pos = FEET + DVec3::X;
+    let cover = g.entities.interaction_cover(&g.ada, [&g.ada, &g.ben].into_iter());
+    assert!(cover.is_some());
+    g.entities.with_interaction_cover(cover, |entities| {
+        assert_eq!(g.ada.use_held(0, &mut g.world, entities, &USE), Ok(None));
+        assert!(matches!(g.ada.attack(0, &g.world, entities, false), Ok(Outcome::Missed { .. })));
+        let box_ = entities.displays[0].interaction().unwrap();
+        assert_eq!((box_.interaction, box_.attack), (None, None));
+    });
+    assert_eq!(g.ada.interaction_target(&g.world, &g.entities), Some(0));
+    g.ben.mode = GameMode::Spectator;
+    assert!(g.entities.interaction_cover(&g.ada, std::iter::once(&g.ben)).is_none());
+    g.ben.mode = GameMode::Survival;
+    g.ben.player.pose = PlayerPose::Crouching;
+    let cover = g.entities.interaction_cover(&g.ada, std::iter::once(&g.ben));
+    assert!(cover.is_none());
+    g.entities.with_interaction_cover(cover, |entities| {
+        let hit = g.ada.use_held(0, &mut g.world, entities, &USE).unwrap().unwrap();
+        assert!(matches!(hit.used, Used::Interaction { response: true }));
+    });
+}
+
+#[test]
 fn a_light_blocks_the_interaction_only_for_the_hand_that_can_pick_it() {
     let mut g = Game::new();
     let p = IVec3::new(9, 151, 8);

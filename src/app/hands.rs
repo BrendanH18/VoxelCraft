@@ -191,7 +191,10 @@ impl Actor<'_> {
             return true;
         }
         // A spear never starts mining (`Minecraft.continueAttack` skips piercing weapons).
-        if spear {
+        if spear
+            || self.session.interaction_pick(self.world, self.entities, slot)
+                == voxelcraft::session::interact::InteractionPick::Blocked
+        {
             return true;
         }
         let Ok(Outcome::Hit { target, at, tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result

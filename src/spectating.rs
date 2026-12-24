@@ -145,6 +145,46 @@ fn root_of(entities: &Entities, key: Key) -> Option<u32> {
     }
 }
 
+/// A player's box can hide an interaction even when PvP is disabled.
+/// Retain only the nearest intersection while the server splits off
+/// mutable access to the acting session and level.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerCover {
+    pub(crate) viewer: crate::entity::PlayerId,
+    pub(crate) distance: f64,
+}
+
+impl Entities {
+    pub fn interaction_cover<'a>(
+        &self,
+        me: &PlayerSession,
+        others: impl Iterator<Item = &'a PlayerSession>,
+    ) -> Option<PlayerCover> {
+        if self.displays.is_empty() || !me.mode.can_interact() {
+            return None;
+        }
+        let root = root_vehicle(self, None, me.player.vehicle);
+        let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
+        let distance = others
+            .filter(|s| !std::ptr::eq(*s, me) && stands(s))
+            .filter(|s| root.is_none() || root_vehicle(self, None, s.player.vehicle) != root)
+            .filter_map(|s| {
+                let (min, max) = player_box(s);
+                ray_aabb(eye, dir, min, max)
+            })
+            .filter(|&at| at < me.entity_reach())
+            .min_by(f64::total_cmp)?;
+        Some(PlayerCover { viewer: me.id, distance })
+    }
+
+    pub fn with_interaction_cover<R>(&mut self, cover: Option<PlayerCover>, action: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = std::mem::replace(&mut self.interaction_cover, cover);
+        let result = action(self);
+        self.interaction_cover = saved;
+        result
+    }
+}
+
 /// `LocalPlayer.pick`: the entity `me` looks at, before the block it looks
 /// at; [`Seen::TooFar`] when that one is out of reach. `others` are the
 /// other players in the level. The look starts in the head of whatever `me`
@@ -168,6 +208,19 @@ pub fn seen_with_light<'a, P>(
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
     holding_light: bool,
 ) -> Option<Seen<P>> {
+    pick(world, entities, me, others, holding_light)
+        .map(|(at, what)| if at < me.entity_reach() { what } else { Seen::TooFar })
+}
+
+/// Preserve the nearest hit up to the longer reach. A missed interaction
+/// still masks the block behind it when applying the shorter entity reach.
+pub(crate) fn pick<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    holding_light: bool,
+) -> Option<(f64, Seen<P>)> {
     let through = me.camera.and_then(|c| c.key(world, entities));
     let watched = |s: &PlayerSession| me.camera == Some(Camera::Player(s.id));
     let others: Vec<(P, &PlayerSession)> = others.collect();
@@ -220,7 +273,7 @@ pub fn seen_with_light<'a, P>(
     {
         nearest = Some((at, Seen::Entity(dragon)));
     }
-    nearest.map(|(at, what)| if at < within { what } else { Seen::TooFar })
+    nearest
 }
 
 /// Whose part a dragon's box is.

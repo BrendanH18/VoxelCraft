@@ -551,7 +551,13 @@ impl PlayerSession {
             .block_target_with(world, slot)
             .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
-        let target = if let Some(index) = self.interaction_target_with(world, entities, slot) {
+        use super::interact::InteractionPick;
+        let interaction = self.interaction_pick(world, entities, slot);
+        if interaction == InteractionPick::Blocked {
+            self.reset_attack_strength();
+            return Ok(Outcome::Missed { player: self.id });
+        }
+        let target = if let InteractionPick::Hit(index) = interaction {
             let response = entities.displays[index].interaction().is_some_and(|i| i.response);
             Target::Interaction { index, response }
         } else if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {

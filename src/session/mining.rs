@@ -147,7 +147,7 @@ impl PlayerSession {
         if held.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
-        if self.interaction_target_with(world, entities, slot).is_some() {
+        if self.interaction_pick(world, entities, slot) != super::interact::InteractionPick::Clear {
             self.cancel_mining();
             return Err("an interaction is in front of the block");
         }

@@ -2103,6 +2103,9 @@ pub struct Entities {
     /// own root vehicle (the vehicle, and mobs riding it), so the crosshair
     /// picks past them.
     pub rider_pick: Option<u32>,
+    /// The other players aren't part of `Entities`. Their nearest hit
+    /// applies only while this player's hands are being simulated.
+    pub(crate) interaction_cover: Option<crate::spectating::PlayerCover>,
     /// Bastion remnants (by their bounds' low corner) whose residents have
     /// spawned; saved with the nether mobs.
     bastions_populated: rustc_hash::FxHashSet<IVec3>,
@@ -2332,6 +2335,7 @@ impl Entities {
             hurt_by: Vec::new(),
             sculk: Default::default(),
             rider_pick: None,
+            interaction_cover: None,
             bastions_populated: Default::default(),
             bastion_timer: 0.0,
             structures_populated: Default::default(),

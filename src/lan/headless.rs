@@ -449,6 +449,16 @@ impl HeadlessHost {
                     // v1.10 Track 1: in the player's own level.
                     let d = self.dimension_of(name);
                     let mut agent = self.players.remove(name).unwrap();
+                    let entities = if d == Dimension::Overworld {
+                        Some(&self.entities)
+                    } else {
+                        self.levels.iter().find(|l| l.dimension == d).map(|l| &l.entities)
+                    };
+                    let cover = entities.and_then(|e| {
+                        let others =
+                            self.players.iter().filter(|(n, _)| self.dimension_of(n) == d).map(|(_, a)| &a.session);
+                        e.interaction_cover(&agent.session, others)
+                    });
                     // Maps belong to the save. A map made or scaled here
                     // shares both the image and id counter with every level.
                     let maps = std::mem::take(&mut self.world.maps);
@@ -460,7 +470,8 @@ impl HeadlessHost {
                         Command::Sign(p, front, lines) => {
                             agent.session.edit_sign(world, p, front, lines).map_err(String::from)
                         }
-                        _ => agent.execute(command, world, entities, &[]),
+                        _ => entities
+                            .with_interaction_cover(cover, |entities| agent.execute(command, world, entities, &[])),
                     };
                     self.world.maps = std::mem::take(&mut world.maps);
                     let clicked = agent.session.has_sign_click();

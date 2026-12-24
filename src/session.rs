@@ -499,6 +499,9 @@ impl PlayerSession {
     }
 
     pub fn block_hit_with(&self, world: &crate::world::World, slot: usize) -> Option<crate::world::BlockHit> {
+        if self.clicks.missed {
+            return None;
+        }
         if self.holds_light(slot) {
             world.raycast_light(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
         } else {

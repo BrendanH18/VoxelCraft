@@ -43,6 +43,9 @@ pub(super) struct Clicks {
     passed: Option<(u64, bool, Item)>,
     /// The off-hand's item is in the main hand for its use.
     pub off: bool,
+    /// The current use missed an occluding interaction. Don't pick
+    /// the block behind it again during this item's use.
+    pub missed: bool,
 }
 
 /// What an attack is about to hit.
@@ -179,7 +182,10 @@ impl PlayerSession {
             && self.sleeping.is_none()
             && !self.player.hands_busy
             && slot < HOTBAR_SLOTS;
-        if !able || !(on_entity || on_block) {
+        if !able
+            || !(on_entity || on_block)
+            || self.interaction_pick(world, entities, slot) == super::interact::InteractionPick::Blocked
+        {
             return false;
         }
         entities.rider_pick = self.player.vehicle;
