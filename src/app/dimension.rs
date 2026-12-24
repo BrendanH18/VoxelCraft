@@ -15,7 +15,8 @@ use glam::{DVec3, IVec3};
 use crate::audio::sounds::{PortalCue, Sound};
 use crate::world::World;
 use crate::world::block::Block;
-use crate::world::portal::{BORDER, PortalKind, PortalTrip};
+use crate::world::border::WorldBorder;
+use crate::world::portal::{PortalKind, PortalTrip};
 use crate::world::storage::{self, SavedChunks, Storage};
 use crate::world::terrain::Dimension;
 
@@ -239,8 +240,12 @@ fn same_block(b: Block, block: Block) -> bool {
 /// tick asks.
 pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) -> bool {
     use crate::world::region::{REGION_DIR, RegionStore};
+    if blocked_folder(root, to).is_some() {
+        return false;
+    }
     let storage = storage_for(root, to);
-    let chunks = storage.load_chunks().unwrap_or_default();
+    let chunks =
+        if to.builtin_code().is_some() { storage.load_chunks().unwrap_or_default() } else { Default::default() };
     let store = RegionStore::open(storage.dir().join(REGION_DIR), false).ok().map(|(store, _)| store);
     // A record with blocks is newer than `chunks.bin` (`World::attach_regions`).
     let section = |c: IVec3| {
@@ -251,7 +256,16 @@ pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) ->
         Dimension::Nether => crate::world::portal::NETHER_PORTAL_RADIUS,
         _ => crate::world::portal::OVERWORLD_PORTAL_RADIUS,
     };
-    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y()).is_some()
+    let border = saved_border(&storage);
+    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y(), &border).is_some()
+}
+
+fn saved_border(storage: &Storage) -> WorldBorder {
+    storage
+        .load_level()
+        .or_else(|_| storage.load_level_old())
+        .map(|l| WorldBorder::from_props(&l.props))
+        .unwrap_or_default()
 }
 
 /// Where a dimension's save lives inside the world folder.
@@ -793,15 +807,35 @@ impl Game {
         true
     }
 
+    /// Scale before clamping. The destination may be running, held aside
+    /// while a background level ticks, or waiting for its first visit.
+    pub(super) fn portal_target(&self, to: Dimension, pos: DVec3) -> IVec3 {
+        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
+        let p = DVec3::new(pos.x * scale, pos.y, pos.z * scale);
+        if to == self.dimension {
+            return self.world.border.clamp_to_block(p);
+        }
+        if let Some(level) = self.levels.iter().chain(&self.across.held).find(|l| l.dimension == to) {
+            return level.world.border.clamp_to_block(p);
+        }
+        let border = if to == Dimension::Overworld {
+            WorldBorder::from_props(&self.overworld_props)
+        } else if blocked_folder(&self.storage, to).is_none() {
+            saved_border(&storage_for(&self.storage, to))
+        } else {
+            WorldBorder::default()
+        };
+        border.clamp_to_block(p)
+    }
+
     /// `NetherPortalBlock.getPortalDestination`'s trip to `to` from where the
     /// player stands: the scaled position at the traveller's own height,
     /// clamped to the world border; a new portal follows the one entered,
     /// and the traveller arrives where they stood in it
     /// (`getRelativePortalPosition`), keeping their motion.
     fn portal_trip(&self, to: Dimension) -> PortalTrip {
-        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
         let player = &self.session.player;
-        let target = BORDER.clamp(DVec3::new(player.pos.x * scale, player.pos.y, player.pos.z * scale));
+        let target = self.portal_target(to, player.pos);
         let (width, height) = java_size(player.collision_shape());
         let mut trip = PortalTrip::without_portal(target);
         if let Some(cell) = self.touched(Block::NETHER_PORTAL) {

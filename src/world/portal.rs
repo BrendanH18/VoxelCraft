@@ -98,9 +98,8 @@ pub const RECTANGLE_LIMIT: i32 = 21;
 
 /// v1.0 gap Track 5: Java's `WorldBorder` with its default settings
 /// (`WorldBorder.Settings.DEFAULT`: centred on 0, 0 and 59,999,968 across).
-/// In 26.3 every dimension keeps its own border, created with these, and
-/// VoxelCraft has no `/worldborder` to move it, so every dimension's border
-/// is this one.
+/// The default bounds for callers without a level. Portal searches and
+/// creation use the destination world's live border.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBorder {
     pub min_x: f64,
@@ -391,7 +390,7 @@ impl World {
     /// to `near` (Java's `distSqr`, lower first on a tie). Chunks that are
     /// neither loaded nor saved were never changed, so hold no portal.
     pub fn find_portal(&self, near: IVec3, radius: i32) -> Option<IVec3> {
-        find_portal_in(|c| self.section_data(c), near, radius, self.min_y(), self.max_y())
+        find_portal_in(|c| self.section_data(c), near, radius, self.min_y(), self.max_y(), &self.border)
     }
 
     /// Whether the portal at `p` stands along X: its `axis` state, or for
@@ -461,7 +460,7 @@ impl World {
         crate::physics::colliders(self, allowed.0 - size, allowed.1 + size, &mut colliders);
         let obstacles: Vec<(DVec3, DVec3)> = colliders
             .iter()
-            .filter(|c| BORDER.contains_box(c.min, c.max))
+            .filter(|c| self.border.contains_box(c.min, c.max))
             .map(|c| (c.min - half, c.max + half))
             .collect();
         // The free space is the allowed box less the obstacles, cut at
@@ -550,7 +549,7 @@ impl World {
         let mut full: Option<(i64, IVec3)> = None;
         let mut partial: Option<(i64, IVec3)> = None;
         for column in spiral(origin, CREATE_RADIUS) {
-            if !BORDER.contains_block(column) || !BORDER.contains_block(column + dir) {
+            if !self.border.contains_block(column) || !self.border.contains_block(column + dir) {
                 continue;
             }
             let height = max_placeable.min(self.motion_blocking_height(column.x, column.z));
@@ -590,7 +589,9 @@ impl World {
                 if high < low {
                     return None;
                 }
-                let at = BORDER.clamp((IVec3::new(origin.x, origin.y.clamp(low, high), origin.z) - dir).as_dvec3());
+                let at = self
+                    .border
+                    .clamp_to_block((IVec3::new(origin.x, origin.y.clamp(low, high), origin.z) - dir).as_dvec3());
                 for b in -1..2 {
                     for w in 0..2 {
                         for h in -1..3 {
@@ -640,6 +641,7 @@ pub fn find_portal_in(
     radius: i32,
     min_y: i32,
     max_y: i32,
+    border: &super::border::WorldBorder,
 ) -> Option<IVec3> {
     const S: i32 = CHUNK_SIZE_I;
     let mut best: Option<(i64, i32, IVec3)> = None;
@@ -656,7 +658,7 @@ pub fn find_portal_in(
                         continue;
                     }
                     let p = IVec3::new(cx * S + x as i32, cy * S + y as i32, cz * S + z as i32);
-                    if (p.x - near.x).abs() > radius || (p.z - near.z).abs() > radius || !BORDER.contains_block(p) {
+                    if (p.x - near.x).abs() > radius || (p.z - near.z).abs() > radius || !border.contains_block(p) {
                         continue;
                     }
                     let d = (p - near).as_i64vec3().length_squared();
@@ -1245,6 +1247,10 @@ mod tests {
         // From above, the nearest portal cell is in the top row (the
         // arrival waits for it to load, then measures the portal).
         assert_eq!(world.find_portal(at + IVec3::new(0, 6, 0), 16), Some(at + IVec3::new(0, 2, 0)));
+        world.border.set_size(8.0);
+        assert_eq!(world.find_portal(at, 16), None, "the far edge is outside the destination border");
+        world.border.set_center(4.0, 4.0);
+        assert_eq!(world.find_portal(at, 16), Some(at));
     }
 
     /// `findCollisionFreePosition`: an arrival overlapping a wall moves

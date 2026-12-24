@@ -221,11 +221,18 @@ impl WorldBorder {
     /// `clampVec3ToBound`.
     pub fn clamp(&self, p: DVec3) -> DVec3 {
         let e = f64::from(1.0e-5_f32);
-        DVec3::new(
-            p.x.clamp(self.min_x(0.0), self.max_x(0.0) - e),
-            p.y,
-            p.z.clamp(self.min_z(0.0), self.max_z(0.0) - e),
-        )
+        // A damaged save or a border clipped at the absolute limit may
+        // have no interior. Keep the edge itself in that case.
+        let inside = |v: f64, lo: f64, hi: f64| v.clamp(lo, (hi - e).max(lo));
+        DVec3::new(inside(p.x, self.min_x(0.0), self.max_x(0.0)), p.y, inside(p.z, self.min_z(0.0), self.max_z(0.0)))
+    }
+
+    pub fn clamp_to_block(&self, p: DVec3) -> IVec3 {
+        self.clamp(p).floor().as_ivec3()
+    }
+
+    pub fn from_props(props: &std::collections::BTreeMap<String, String>) -> Self {
+        props.get(KEY).map_or_else(Self::default, |t| Self::load(t))
     }
 
     /// `getDistanceToBorder`: to the nearest edge, negative outside.
@@ -522,7 +529,7 @@ impl super::World {
     /// old world's) has the default border, no forced chunks and its
     /// generated biomes.
     pub fn load_level_extras(&mut self, props: &std::collections::BTreeMap<String, String>) {
-        self.border = props.get(KEY).map_or_else(WorldBorder::default, |t| WorldBorder::load(t));
+        self.border = WorldBorder::from_props(props);
         self.forced = props
             .get(FORCED_KEY)
             .and_then(|t| serde_json::from_str::<Vec<[i32; 2]>>(t).ok())

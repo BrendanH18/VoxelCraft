@@ -20,7 +20,7 @@ use glam::{DVec3, IVec3};
 
 use crate::entity::portal_travel::Departure;
 use crate::world::block::Block;
-use crate::world::portal::{BORDER, PortalKind, PortalTrip};
+use crate::world::portal::{PortalKind, PortalTrip};
 use crate::world::region::Props;
 use crate::world::terrain::Dimension;
 
@@ -213,8 +213,7 @@ impl Game {
         vel: DVec3,
         (width, height): (f64, f64),
     ) -> PortalTrip {
-        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
-        let target = BORDER.clamp(DVec3::new(pos.x * scale, pos.y, pos.z * scale));
+        let target = self.portal_target(to, pos);
         let mut trip = PortalTrip::without_portal(target);
         if self.world.get_block(entry).is_some_and(|b| b.is_nether_portal()) {
             let (rect, along_x) = self.world.portal_rect(entry);

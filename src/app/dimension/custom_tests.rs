@@ -96,7 +96,10 @@ fn function_travel_unvisited_level_edits_and_pack_removal() {
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
-    assert!(f.0.join("world/dimensions/workshop/rooms/blue_floor/level.txt").is_file());
+    let dir = f.0.join("world/dimensions/workshop/rooms/blue_floor");
+    assert!(dir.join("level.txt").is_file());
+    // Only built-in levels can have a legacy chunk store.
+    fs::write(dir.join("chunks.bin"), b"unrelated data").unwrap();
 
     let mut missing = open(&f, &[], false, vanilla());
     assert_eq!(missing.dimension, Dimension::Overworld);
@@ -126,6 +129,8 @@ fn function_travel_unvisited_level_edits_and_pack_removal() {
     restored.save();
     assert_eq!(restored.save_error, None);
     drop(restored);
+    assert_eq!(fs::read(dir.join("chunks.bin")).unwrap(), b"unrelated data");
+    assert!(!dir.join("chunks.bin_old").exists());
 
     let reopened = open(&f, &[], false, vanilla());
     assert_eq!(reopened.dimension, room);
@@ -237,7 +242,7 @@ fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
         .unwrap();
         open(&f, &["--dimension", ROOM, "--pose", "800,67,-401,0,0"], false, Arc::new(Installed::none()))
     };
-    let game = prepare(&rules);
+    let mut game = prepare(&rules);
     assert!(game.world.generator.end().is_some());
     assert!(game.mobs.entities.fight.is_none());
     let pos = game.session.player.pos;
@@ -245,8 +250,16 @@ fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
     assert_eq!(game.portal_trip(Dimension::Nether).target, expected);
     let trip = game.nether_trip(Dimension::Nether, pos.as_ivec3(), pos, DVec3::ZERO, (0.6, 1.8));
     assert_eq!(trip.target, expected);
+    run(&mut game, "execute in the_nether run worldborder set 200");
+    let clamped = IVec3::new(99, 67, -100);
+    assert_eq!(game.portal_trip(Dimension::Nether).target, clamped);
+    assert_eq!(game.nether_trip(Dimension::Nether, pos.as_ivec3(), pos, DVec3::ZERO, (0.6, 1.8)).target, clamped);
+    game.save();
+    assert_eq!(game.save_error, None);
     drop(game);
     rules["has_ender_dragon_fight"] = true.into();
     let game = prepare(&rules);
     assert!(game.mobs.entities.fight.is_some());
+    assert!(game.level_index(Dimension::Nether).is_none());
+    assert_eq!(game.portal_trip(Dimension::Nether).target, clamped);
 }

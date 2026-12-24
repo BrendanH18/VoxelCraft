@@ -426,7 +426,8 @@ impl Game {
                 return dimension::Arrival::EndSpawn { vel: DVec3::ZERO };
             }
             let scale = saved_dimension.coordinate_scale() / dimension.coordinate_scale();
-            let p = (player.pos * DVec3::new(scale, 0.0, scale)).floor().as_ivec3();
+            let border = crate::world::border::WorldBorder::from_props(&dimension_props);
+            let p = border.clamp_to_block(player.pos * DVec3::new(scale, 0.0, scale));
             dimension::Arrival::Portal(crate::world::portal::PortalTrip::without_portal(
                 p.with_y(if dimension == Dimension::Nether { 64 } else { 100 }),
             ))
