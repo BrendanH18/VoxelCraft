@@ -485,8 +485,9 @@ fn a_new_world_in_an_old_ones_place_starts_without_its_data() {
     let f = Folder::new("replaced");
     f.put("world/mods/puppet.json", br#"{"a":1}"#);
     let args = crate::parse_args_from(["--new", "--profile", "Host"].map(String::from)).unwrap();
-    let data = WorldData::open(&Storage::new(f.0.join("world")), None, None, &Installed::none()).unwrap();
-    let _game = Game::start(f.shell(Default::default(), true), &args, &f.0, "world", None, data);
+    let mut app = crate::app::App::new(args, f.0.clone());
+    let (data, _lock) = app.prepare_world("world", None, false, false, &Installed::none()).unwrap();
+    let _game = Game::start(f.shell(Default::default(), true), &app.args, &f.0, "world", None, data);
     assert!(!f.0.join("world/mods").exists());
 }
 

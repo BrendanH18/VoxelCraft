@@ -50,6 +50,12 @@ impl WorldData {
         props.insert("hardcore".into(), hardcore.to_string());
         props.insert("gamerules".into(), initial_rules(new, args).serialize());
         props.insert("datapacks".into(), self.data_packs.config_for_save().serialize());
+        // This is a modern level with zero chunks in the level file. A
+        // missing ownership list would mean that it holds *every* chunk's
+        // inventory and entities, hiding anything written on eviction.
+        props.insert(crate::world::REGION_KEY.into(), String::new());
+        props.insert(crate::world::GENERATION_KEY.into(), "0".into());
+        props.insert("terrain".into(), "2".into());
         props.insert(INITIAL.into(), "1".into());
         save::record_generation(&mut props, Generation::LATEST);
         options.to_props(&mut props);

@@ -352,7 +352,9 @@ pub(super) fn load_dimension(
 /// v1.0 Track 3b: opens the dimension's region storage and attaches it to
 /// `world`, which then keeps its unloaded chunks there. `props` are the
 /// dimension's level file properties; without `region_chunks` they are from
-/// before region storage and hold every chunk's state. If such a world also
+/// before region storage and hold every chunk's state. A new level
+/// without any level file has no such state to override its records.
+/// If a legacy world also
 /// has region files beside its `chunks.bin`, a session crashed before its
 /// first save wrote them: they are moved aside as `region.unsaved-<secs>`,
 /// and the world opens as that save left it. `writable` is false for
@@ -371,13 +373,12 @@ pub(super) fn attach_regions(
     }
     let storage = storage_for(root, dim);
     let dir = storage.dir().join(REGION_DIR);
-    let owned = props.get(crate::world::REGION_KEY).map(|t| World::parse_region_chunks(t));
-    if writable
-        && dim.builtin_code().is_some()
-        && owned.is_none()
-        && storage.dir().join(crate::world::storage::CHUNKS_FILE).is_file()
-        && dir.is_dir()
-    {
+    let legacy_chunks = dim.builtin_code().is_some() && storage.dir().join(storage::CHUNKS_FILE).is_file();
+    let owned = props
+        .get(crate::world::REGION_KEY)
+        .map(|t| World::parse_region_chunks(t))
+        .or_else(|| (!legacy_chunks && !storage.exists()).then(Default::default));
+    if writable && owned.is_none() && legacy_chunks && dir.is_dir() {
         let to = storage.dir().join(format!("{REGION_DIR}.unsaved-{}", storage::unix_secs()));
         log::warn!("moving region files no level file names aside to {}", to.display());
         if let Err(e) = std::fs::rename(&dir, &to) {
