@@ -19,6 +19,11 @@ chunks and save folder.
 4. Run `/dimension overworld` on the host to return. Run the function
    again to visit the same room.
 
+The workshop also contains two optional builds. Try the
+[crystal switch](map-making.md#labels-and-clickable-objects) for a
+light you operate by clicking a floating item, or
+[copy a lantern](map-making.md#copy-a-lantern) with a structure block.
+
 The [function](../examples/datapacks/workshop/data/workshop/function/visit.mcfunction)
 uses a command you can also enter directly. It moves just the player who
 ran it.

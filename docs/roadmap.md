@@ -4590,15 +4590,21 @@ track this build. Work is in progress on three parts.
   missing exits.
 - **Map making** brings barriers, lights, structure blocks and structure
   voids, jigsaws, the debug stick, `/summon` across entity types, entity
-  flags and displays. The five blocks, saved templates, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
-  and [display entities](verification/2026-12-24-v1.15-display-entities.md) are integrated. The test
-  blocks remain outside this build.
+  flags and displays. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
+  and [display entities](verification/2026-12-24-v1.15-display-entities.md)
+  are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md)
+  and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
+  can run after a reload. Commands can now summon [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
+  and set [entity flags](verification/2026-12-24-v1.15-entity-flags.md).
+  The test blocks remain outside this build.
 - **Independent controller and CLI players** can stay behind when the
   host travels. The first changes route controls, menus, commands and
   sounds through each player's own level and save that level with their
   profile. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
-  can also travel without the host. The view and streaming changes
-  build on that separation.
+  can also travel without the host. [Split screens](verification/2026-12-24-v1.15-split-views.md)
+  keep each player's place in the window through loading and credits.
+  The game streams each visible level once, even when several players
+  share it.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
