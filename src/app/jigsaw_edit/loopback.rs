@@ -124,6 +124,21 @@ fn jigsaw_guest_edit_and_generation_require_a_live_operator_and_survive_restart(
         assert_eq!(game.world.jigsaw_block(CELL), Some(&Entity::default()));
     }
     generate.target = open_edit(&mut game, &mut alex, 5).target;
+    let mut local = game.jigsaw_editor(game.jigsaw_data(CELL, 0).unwrap(), Editor::Local).unwrap();
+    assert!(matches!(local.tick(&mut game), Step::Stay));
+    // A template replaces the default north_up with up_north directly.
+    // The new block entity has its own name even though both are jigsaws.
+    game.run_console_command("place template example:piece 7 146 4");
+    assert_ne!(game.world.get_block(CELL), Some(Block::JIGSAW));
+    assert!(matches!(local.tick(&mut game), Step::Close));
+    alex.send(Packet::Jigsaw(generate.to_json().to_string())).unwrap();
+    wait_for(&mut game, &mut alex, |_, p| {
+        matches!(p,Packet::Chat(line) if line.contains("no longer here")).then_some(())
+    });
+    assert_eq!(game.world.jigsaw_block(CELL).unwrap().name, "example:gate");
+    game.world.place_by_command(CELL, Block::AIR, true);
+    game.world.place_by_command(CELL, Block::JIGSAW, true);
+    generate.target = open_edit(&mut game, &mut alex, 6).target;
     alex.send(Packet::Jigsaw(generate.to_json().to_string())).unwrap();
     wait_for(&mut game, &mut alex, |g, p| {
         if let Packet::Chat(line) = p {

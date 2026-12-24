@@ -566,7 +566,11 @@ impl Server<'_> {
             // `APPLY_WATERLOGGING`: a waterloggable block takes a source.
             let block = if block == Block::AIR { block } else { crate::world::waterlog::carried(old, block) };
             // A block entity's old data goes first (Java sets a barrier).
-            if info.nbt.is_some() && (old == block || (old.is_structure_block() && block.is_structure_block())) {
+            if info.nbt.is_some()
+                && (old == block
+                    || (old.is_structure_block() && block.is_structure_block())
+                    || (old.is_jigsaw() && block.is_jigsaw()))
+            {
                 world.place_by_command(p, Block::AIR, true);
             }
             if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {

@@ -266,13 +266,13 @@ impl Screen<Game> for JigsawEdit {
     }
 
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
-        if self.target.dimension == game.dimension
-            && game.world.get_block(self.target.cell).is_some_and(Block::is_jigsaw)
-        {
-            Step::Stay
+        let present = if game.lan.client.is_some() {
+            // Only the server knows the block serial behind a LAN ticket.
+            game.world.get_block(self.target.cell).is_some_and(Block::is_jigsaw)
         } else {
-            Step::Close
-        }
+            game.world.jigsaw_serial(self.target.cell).is_some_and(|s| s.is(self.target.block))
+        };
+        if self.target.dimension == game.dimension && present { Step::Stay } else { Step::Close }
     }
 }
 
