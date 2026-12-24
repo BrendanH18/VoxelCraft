@@ -233,8 +233,10 @@ properties are still unsupported. To try a pack for one session, use
 **Data packs** belong to a world. Choose them when creating the world or
 put a folder or ZIP containing `pack.mcmeta` in that world's `datapacks`
 folder. The current data pack format is 129.0. The game reads recipes,
-loot tables, tags, functions, advancements and dialogs. Packs cannot
-replace the terrain generator. On a server, the host chooses the packs.
+loot tables, tags, functions, advancements and dialogs. Packs can add
+[custom dimensions](custom-dimensions.md) using the game's generators.
+Reopen the world to apply changes to dimensions and their types.
+On a server, the host chooses the packs.
 
 With command access, use `/datapack list` to see the current selection.
 For a pack folder called `tools`, use `/datapack disable "file/tools"` or
@@ -1023,12 +1025,9 @@ The Wither, the Ender Dragon, a heart-bound creaking, a sleeping
 villager and anything being ridden by another mob stay; a leash comes off
 (no lead drops). Riding a minecart, boat, horse or other mount, you go with
 it, at once, through a Nether portal: the vehicle comes out where it stood
-in the portal, with you aboard. Only the dimension you're in runs, so an
-entity sent to another dimension waits, out of the world, until you next
-go there; it then arrives where Java would have put it at the moment it
-left, in the exit portal the game finds or builds then (the same one, as
-nothing there has changed), or on the End's platform, or on top of the
-world spawn coming out of the End. Nothing happens to it in the meantime.
+in the portal, with you aboard. An entity sent to another dimension waits
+for the destination terrain to load. It can arrive while you're elsewhere.
+The exit portal, End platform or world spawn is in that destination level.
 
 The Nether is a cavern world between a bedrock floor and roof: netherrack
 cliffs and islands over a lava sea at y = 31, soul sand shores that drag
@@ -1061,8 +1060,8 @@ at level 10, shroomlight at 15. `/locate biome crimson_forest` works in
 the Nether and F3 shows the biome.
 
 Each dimension keeps its own blocks, furnaces, chests and dropped items in
-the save (the Nether in a `nether` folder inside the world's). Dying in
-the Nether respawns you in the overworld. `--dimension nether` starts a
+the save (the Nether in a `nether` folder inside the world's). A charged
+respawn anchor can bring you back to the Nether. `--dimension nether` starts a
 session there, as if you had just come through a portal.
 
 ## Mobs

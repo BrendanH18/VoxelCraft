@@ -30,6 +30,8 @@ Neither a planned task nor a historical release report establishes verified pari
   the region files unloaded chunks live in, migration, unknown data, backups
   and recovering a damaged save.
 - [Gameplay](gameplay.md) and [survival items](survival-items.md).
+- [Custom dimensions](custom-dimensions.md) includes an example pack, a
+  data-only mod, travel commands and how to restore a missing level.
 - [Game rules](game-rules.md): every Java 26.3 rule with its type, default,
   legacy name and what VoxelCraft enforces.
 - [Colours](colors.md), [bastions](bastions.md) and [Nether biomes](nether-biomes.md).

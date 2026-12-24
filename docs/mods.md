@@ -151,9 +151,11 @@ world's save doesn't list it.
 Everything a [data pack](gameplay.md#resource-and-data-packs) can hold works
 the same: recipes, loot tables, item modifiers, predicates, advancements, tags,
 functions with the `load` and `tick` tags, dialogs, enchantments, damage types,
-trades and the other registries. As in any pack, the terrain
-(`dimension`, `dimension_type`, `worldgen`) is left out, and of `structure`
-only the `.nbt` files that `/place template` places are read. No `pack.mcmeta`
+trades and the other registries. A mod can also add
+[custom dimensions](custom-dimensions.md) using the game's terrain.
+The game reads `dimension` and `dimension_type` when the world opens.
+Reopen the world to change them. Templates for `/place template` go in
+`structure` as `.nbt` files. No `pack.mcmeta`
 is needed or read, so the files must have the current format: 129.0 for `data/`
 and 104.0 for `assets/`, Java 26.4's.
 

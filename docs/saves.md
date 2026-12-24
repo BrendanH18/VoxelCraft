@@ -21,7 +21,8 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `region/r.<x>.<z>.vxr` | The overworld's chunk records, one file per region of 16 x 16 columns (see [region files](#region-files)), from 1.0 |
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
 | `chunks.bin_old` | The `chunks.bin` that first save moved into region files, kept unchanged, from 1.0 |
-| `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for each other dimension |
+| `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for the other built-in levels |
+| `dimensions/<namespace>/<path>/` | A [custom dimension](custom-dimensions.md) has its own `level.txt`, `level.txt_old` and `region/`. The pack or mod supplies the definition each time the world opens. Keep a copy with your backup. |
 | `mods/<id>.json` | What a [mod](mods.md) stored in this world, one file for each mod that did (v1.13); `level.txt`'s `mods` lists the mods it was last saved with and the [ones that are away](#a-worlds-mods) |
 | `icon.png` | The world's picture in Select World |
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |

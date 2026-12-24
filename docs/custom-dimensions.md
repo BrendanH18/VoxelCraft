@@ -1,0 +1,126 @@
+# Custom dimensions
+
+In the 1.15 build, a [data pack](gameplay.md#resource-and-data-packs)
+or a [mod](mods.md#its-data) can add levels to a world. You keep your
+inventory when you travel between them. They share the world's seed and
+game rules. Each level has its own terrain, entities, border, forced
+chunks and save folder.
+
+## Try the blue workshop
+
+1. Copy the [workshop folder](../examples/datapacks/workshop) into
+   `saves/<world>/datapacks/` while the world is closed. The file
+   `workshop/pack.mcmeta` should sit directly inside the copy.
+2. Open the world with commands enabled. For an existing world the
+   experimental settings screen offers **Create Backup and Load**.
+   Keep a backup before changing packs.
+3. In chat run `/function workshop:visit`. You arrive on a blue floor at
+   Y 64. Place something you can recognise, then save and reopen the world.
+4. Run `/dimension overworld` on the host to return. Run the function
+   again to visit the same room.
+
+The [function](../examples/datapacks/workshop/data/workshop/function/visit.mcfunction)
+uses a command you can also enter directly. It moves just the player who
+ran it.
+
+```text
+/execute in workshop:rooms/blue_floor run tp @s 0.5 64 0.5
+```
+
+On a server console, replace `@s` with a player name. To prepare the room
+before anyone arrives, run these commands. They affect only the workshop.
+
+```text
+/execute in workshop:rooms/blue_floor run worldborder set 1024
+/execute in workshop:rooms/blue_floor run forceload add 0 0
+```
+
+The first command opens the level without generating its terrain. The
+second keeps the chunk at the origin loaded. Use `forceload remove 0 0`
+in the same level when you no longer need it. A command that reads or
+edits a block still needs that chunk to have finished loading.
+
+The desktop also accepts `--dimension workshop:rooms/blue_floor` with
+`--world <name>`. To specify the position and view at launch, add
+`--pose 0.5,64,0.5,0,0`. An unknown dimension stops the launch before
+`--new` can replace any saved terrain.
+
+## Make another level
+
+The path under `data/<namespace>/dimension/` supplies the level's name.
+The [workshop file](../examples/datapacks/workshop/data/workshop/dimension/rooms/blue_floor.json)
+is `data/workshop/dimension/rooms/blue_floor.json`, so its name is
+`workshop:rooms/blue_floor`. Use lowercase letters, digits, underscores,
+dots and hyphens. A slash can separate parts of the path. Save filenames,
+device names, empty parts, trailing dots and parent directory references
+are reserved. Both `workshop:rooms` and `workshop:rooms/blue_floor` can
+exist in the same world.
+
+For a second landscape, the [High Meadow mod](../examples/mods/high_meadow)
+contains just a manifest and a dimension file. Install that folder in
+`mods/`, restart the game and open a world. Its level is
+`high_meadow:meadow`. This is the whole [definition](../examples/mods/high_meadow/data/high_meadow/dimension/meadow.json).
+
+```json
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "minecraft:overworld",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:meadow"
+    }
+  }
+}
+```
+
+The generator makes the land. The type controls the environment. A
+second Overworld-shaped level has its own identity, so it gets neither
+the original Overworld's saved buildings nor its special wandering
+trader, patrol and phantom spawners. A compass pointing to a lodestone
+checks the exact level as well as its coordinates.
+
+| Generator | Suitable built-in type | Vertical range |
+| --- | --- | --- |
+| Overworld noise or flat | `minecraft:overworld` or `minecraft:overworld_caves` | −64 through 319 |
+| Nether noise | `minecraft:the_nether` | 0 through 255 |
+| End noise | `minecraft:the_end` | 0 through 255 |
+
+You can also put a type object in `type`, or name a file under
+`data/<namespace>/dimension_type/`. The type must match the generator's
+vertical range. Only End terrain supports a dragon fight. A type's
+`coordinate_scale` changes the horizontal coordinates used by
+`execute in` and Nether portals. Explicit coordinates in `tp` still
+mean exactly what you typed.
+
+Ordinary Nether portals light in the Overworld and the Nether. An active
+portal placed by a command in a custom level leads to the Nether. An End
+portal there leads to the built-in End. Use a function or a command block
+to make a return trip to your level.
+
+## Limits and recovery
+
+- The game can open up to 16 custom levels. A fully qualified level name
+  can be up to 192 bytes. The combined definitions, including expanded
+  dimension types, must fit in 60,000 bytes.
+- Packs can select VoxelCraft's terrain and biomes. The game rejects
+  custom noise, biome and feature definitions in a selection that adds
+  dimensions. It also rejects replacements of the built-in dimensions
+  and types. Check the error for the pack, file or field that needs attention.
+- Changes to dimension definitions take effect the next time you open the
+  world. `/reload` can update a function while the current levels keep
+  running. A world's own pack takes precedence over a mod's data.
+- Keep the definition and the [save](saves.md#what-a-world-is-on-disk)
+  together. Removing the pack makes the level unavailable but leaves
+  `dimensions/<namespace>/<path>/` in the save. Restoring the same pack
+  makes those buildings accessible again. Reusing the same name with a
+  different generator can put new terrain beside old buildings.
+- If the pack is broken, close the world and repair it or restore a backup.
+  [Safe Mode](gameplay.md#resource-and-data-packs) can open the world
+  without the pack. Players can emerge at the same coordinates in another
+  level, so check the ground before moving. Keep the backup until you have
+  restored the pack and checked your work.
+- `--new` replaces the save, including the levels of disabled packs.
+  **Optimize World** inspects custom regions even when their packs are
+  absent. It leaves their records unchanged.
