@@ -210,6 +210,7 @@ pub struct Bullet {
     /// v1.2 Track 2b: a mob target (a shulker's hurt-by goal can pick
     /// one), by uid; saved as `target_mob`.
     target_mob: Option<u32>,
+    pub(crate) target_uuid: super::holder::Uuid,
     pub(crate) dir: Option<Dir>,
     pub(crate) steps: i32,
     pub(crate) delta: DVec3,
@@ -265,6 +266,7 @@ impl Bullet {
             owner: 0,
             target: None,
             target_mob: None,
+            target_uuid: Default::default(),
             dir: None,
             steps: 0,
             delta: DVec3::ZERO,
@@ -365,6 +367,7 @@ impl Bullet {
             owner,
             target: player,
             target_mob: mob,
+            target_uuid: Default::default(),
             dir: Some(Dir::Up),
             steps: 0,
             delta: DVec3::ZERO,
@@ -388,7 +391,7 @@ impl Bullet {
     /// lifetime) goes with it.
     pub(super) fn save(&self) -> Value {
         use super::saved_projectiles::v3;
-        json!({
+        let mut v = json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "owner": self.owner,
@@ -400,7 +403,9 @@ impl Bullet {
             "age": self.age,
             "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        self.target_uuid.write_reference(&mut v, "target_uuid");
+        v
     }
 
     /// Reads [`Bullet::save`]; `None` for a malformed entry.
@@ -414,6 +419,7 @@ impl Bullet {
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0),
             target: v["target"].as_u64().and_then(|t| u32::try_from(t).ok()).map(PlayerId),
             target_mob: v["target_mob"].as_u64().and_then(|t| u32::try_from(t).ok()),
+            target_uuid: super::holder::Uuid::read_reference(v, "target_uuid"),
             dir: v["dir"].as_u64().and_then(|d| Dir::ALL.get(d as usize).copied()),
             steps: v["steps"].as_i64().and_then(|s| i32::try_from(s).ok()).unwrap_or(0),
             delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
@@ -618,7 +624,7 @@ impl Entities {
                 i += 1;
             } else {
                 let b = self.shulker_bullets.swap_remove(i);
-                let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
+                let source = super::sculk_events::Sculk::projectile_source(None, (b.owner != 0).then_some(b.owner));
                 self.sculk.flies("shulker_bullet", Default::default());
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
                 if self.sculk.land_on_entities(events, from, source) == 0 {
@@ -698,7 +704,7 @@ impl Entities {
                 break;
             }
             if let Some(j) = self.mobs.iter().position(|m| {
-                m.alive() && m.uid != b.owner && {
+                m.alive() && (b.owner == 0 || m.uid != b.owner) && {
                     let (lo, hi) = m.aabb();
                     p.cmpge(lo - DVec3::splat(0.15)).all() && p.cmple(hi + DVec3::splat(0.15)).all()
                 }
@@ -826,7 +832,9 @@ impl Entities {
                     cause: BULLET_CAUSE,
                 });
                 // v1.0 gap Track 2g: the shulker is the player's `lastHurtByMob`.
-                events.push(EntityEvent::OwnerHurt { player, attacker: b.owner });
+                if b.owner != 0 {
+                    events.push(EntityEvent::OwnerHurt { player, attacker: b.owner });
+                }
                 events.push(EntityEvent::PlayerEffect {
                     player,
                     effect: crate::simulation::effects::Effect::Levitation,
@@ -839,7 +847,7 @@ impl Entities {
                 let m = &mut self.mobs[j];
                 m.hit_cause = Some(BULLET_CAUSE);
                 let before = m.health;
-                m.expect_hit("mob_projectile", Some(super::trident::Owner::Mob(b.owner)));
+                m.expect_hit("mob_projectile", (b.owner != 0).then_some(super::trident::Owner::Mob(b.owner)));
                 // v1.0 second gap round R12: the default push along the
                 // bullet's motion (it had none).
                 m.damage_pushed(BULLET_DAMAGE, &[crate::knockback::Push::projectile(b.vel)], &mut self.rng);
@@ -859,7 +867,8 @@ impl Entities {
             BulletHit::Boss(struck) => {
                 if !struck.is_dragon() {
                     // v1.0 gap Track 8b: the crystal's blast names the shulker.
-                    let shulker = self.mobs.iter().any(|m| m.uid == b.owner && m.alive()).then_some(MobKind::Shulker);
+                    let shulker =
+                        self.mobs.iter().find(|m| b.owner != 0 && m.uid == b.owner && m.alive()).map(|m| m.kind);
                     let blow = super::dragon::Blow::projectile(BULLET_DAMAGE, false).blamed_on(shulker);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: None });
                 }

@@ -1,8 +1,9 @@
-//! Java entity references in object NBT. The simulation keeps player ids
-//! and mob uids, never a list index. UUIDs are the command boundary.
+//! Java entity references in object NBT. A UUID can name an entity the
+//! current level's simulation cannot see, including an unloaded owner.
 
 use super::{Key, Passing, Server, Target, changed};
 use crate::entity::holder::Uuid;
+use crate::entity::relations::Reference;
 use crate::entity::trident::Owner;
 use crate::nbt::{Compound, Tag};
 
@@ -14,14 +15,6 @@ fn uuid(tag: &Tag) -> Option<Uuid> {
     match tag {
         Tag::String(s) => Uuid::parse(s),
         _ => crate::entity::display::uuid(tag).filter(|id| id.is_some()),
-    }
-}
-
-fn origin_field(key: Key) -> &'static str {
-    match key {
-        Key::Tnt(_) => "owner",
-        Key::Item(_) => "Thrower",
-        _ => "Owner",
     }
 }
 
@@ -60,19 +53,58 @@ impl Server<'_> {
         }
     }
 
-    fn actor(&mut self, l: usize, tag: &Tag) -> Option<Owner> {
-        let id = uuid(tag)?;
-        if let Some(i) = (0..self.players.len()).find(|&i| self.player_uuid(i) == Some(id)) {
-            return Some(Owner::Player(self.players[i].session.id));
+    /// `ServerLevel.getEntityInAnyDimension` prefers the referring
+    /// entity's level, then the other loaded levels in server order.
+    fn reference_target(&self, level: usize, id: Uuid) -> Option<Target> {
+        let here = |l: usize| {
+            let player = self.players.iter().enumerate().find(|(i, p)| {
+                self.in_level(Target::Player(*i), self.levels[l].dimension)
+                    && (p.session.profile_uuid == id || self.player_uuid(*i) == Some(id))
+            });
+            player.map(|(i, _)| Target::Player(i)).or_else(|| self.find_live_uuid(l, id).map(|k| Target::Entity(l, k)))
+        };
+        here(level).or_else(|| self.levels_in_order().filter(|(l, _)| *l != level).find_map(|(l, _)| here(l)))
+    }
+
+    /// TNT, fangs and clouds ask for a LivingEntity. Other projectiles
+    /// and item throwers accept any entity, even another projectile.
+    pub(in crate::commands) fn referenced_origin(&self, l: usize, key: Key, id: Uuid) -> Option<Target> {
+        let target = self.reference_target(l, id)?;
+        if matches!(key, Key::Tnt(_) | Key::Passing(Passing::Fangs(_) | Passing::Cloud(_)))
+            && let Target::Entity(level, k) = target
+        {
+            use crate::entity::decor::Kind;
+            match k {
+                Key::Mob(_) | Key::Dragon | Key::Passing(Passing::Dragon(_)) => {}
+                Key::Decor(i) if matches!(self.levels[level].entities.decor[i].kind, Kind::Stand | Kind::Mannequin) => {
+                }
+                _ => return None,
+            }
         }
+        Some(target)
+    }
+
+    fn actor(&mut self, l: usize, target: Target) -> Option<Owner> {
+        let i = match target {
+            Target::Player(i) => return Some(Owner::Player(self.players[i].session.id)),
+            Target::Entity(level, Key::Mob(i)) if level == l && self.alive(target) => i,
+            _ => return None,
+        };
         let e = &mut *self.levels[l].entities;
-        let i = e.mobs.iter().position(|m| m.uuid == id && m.alive())?;
         // Newly summoned mobs can still have the shared placeholder uid
         // until their first tick. Never save that as a projectile owner.
         if e.mobs[i].uid == 0 {
             e.ensure_mob_ids();
         }
         Some(Owner::Mob(e.mobs[i].uid))
+    }
+
+    /// A natural projectile can still have only a numeric shooter until
+    /// the first tick or command that needs its UUID.
+    pub(in crate::commands) fn ensure_reference_uuids(&mut self, l: usize, key: Key) {
+        for reference in Reference::of(key) {
+            reference.capture(self.levels[l].entities, |e, uid| e.mobs.iter().position(|m| m.uid == uid));
+        }
     }
 
     pub(in crate::commands) fn write_references(&self, t: Target, out: &mut Compound) {
@@ -90,20 +122,15 @@ impl Server<'_> {
         if let Some(id) = level.target_uuid(key).filter(|u| u.is_some()) {
             out.put("UUID", uuid_tag(id));
         }
-        if let Some(id) = e.origin(key).and_then(|o| self.actor_uuid(l, o)) {
-            out.put(origin_field(key), uuid_tag(id));
+        for reference in Reference::of(key) {
+            let id = reference.uuid(e);
+            if let Some(id) =
+                id.is_some().then_some(id).or_else(|| reference.actor(e).and_then(|o| self.actor_uuid(l, o)))
+            {
+                out.put(reference.field(), uuid_tag(id));
+            }
         }
         match key {
-            Key::Item(i) => {
-                if let Some(id) = e.items[i].owner.and_then(|p| self.actor_uuid(l, Owner::Player(p))) {
-                    out.put("Owner", uuid_tag(id));
-                }
-            }
-            Key::Passing(Passing::Bullet(i)) => {
-                if let Some(id) = e.shulker_bullets[i].target_entity().and_then(|o| self.actor_uuid(l, o)) {
-                    out.put("Target", uuid_tag(id));
-                }
-            }
             Key::Trident(i) if e.tridents[i].left_owner => {
                 out.put("LeftOwner", Tag::bool(true));
             }
@@ -115,22 +142,16 @@ impl Server<'_> {
     }
 
     pub(in crate::commands) fn apply_references(&mut self, l: usize, key: Key, old: &Compound, new: &Compound) {
-        let field = origin_field(key);
-        if changed(old, new, field) {
-            let owner = new.get(field).and_then(|tag| self.actor(l, tag));
-            self.levels[l].entities.set_origin(key, owner);
+        for reference in Reference::of(key) {
+            let field = reference.field();
+            if changed(old, new, field) {
+                let id = new.get(field).and_then(uuid);
+                let target = id.and_then(|id| self.reference_target(l, id));
+                let actor = target.and_then(|t| self.actor(l, t));
+                reference.set(self.levels[l].entities, id.unwrap_or_default(), actor);
+            }
         }
         match key {
-            Key::Item(i) if changed(old, new, "Owner") => {
-                self.levels[l].entities.items[i].owner = match new.get("Owner").and_then(|tag| self.actor(l, tag)) {
-                    Some(Owner::Player(id)) => Some(id),
-                    _ => None,
-                };
-            }
-            Key::Passing(Passing::Bullet(i)) if changed(old, new, "Target") => {
-                let target = new.get("Target").and_then(|tag| self.actor(l, tag));
-                self.levels[l].entities.shulker_bullets[i].retarget(target);
-            }
             Key::Trident(i) if changed(old, new, "LeftOwner") => {
                 self.levels[l].entities.tridents[i].left_owner = new.boolean("LeftOwner").unwrap_or(false);
             }

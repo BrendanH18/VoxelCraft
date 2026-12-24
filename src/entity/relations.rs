@@ -16,6 +16,9 @@ use super::targets::Key;
 use super::trident::Owner;
 use super::{Entities, Mob, PlayerId};
 
+mod references;
+pub(crate) use references::Reference;
+
 /// `/execute on`'s relations, as Java names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Relation {
@@ -75,7 +78,7 @@ const HURT_BY_MEMORY: u32 = 100;
 impl Entities {
     /// `TraceableEntity.getOwner`. NBT and `execute on origin` refer to the
     /// same actor, including a stack's thrower rather than its pickup owner.
-    pub(crate) fn origin(&self, key: Key) -> Option<Owner> {
+    fn origin(&self, key: Key) -> Option<Owner> {
         use super::projectile::owner_of;
         let mob = |id| (id != 0).then_some(Owner::Mob(id));
         match key {
@@ -96,7 +99,7 @@ impl Entities {
         }
     }
 
-    pub(crate) fn set_origin(&mut self, key: Key, origin: Option<Owner>) {
+    fn set_origin(&mut self, key: Key, origin: Option<Owner>) {
         use super::saved_projectiles::{mob_of, player_of};
         let (player, mob) = (player_of(origin), mob_of(origin));
         match key {

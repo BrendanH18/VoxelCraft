@@ -494,6 +494,10 @@ impl Entities {
 
     /// Takes each root (and the mobs riding it) out of the level as a batch.
     fn take_roots(&mut self, roots: Vec<(Root, PortalKind, IVec3)>) -> Vec<Departure> {
+        // An owner and its projectile can leave as separate batches, in
+        // either order. Capture their shared identity before draining.
+        self.capture_mob_references();
+        let mobs_before = self.mobs.len();
         let mut empty = std::collections::BTreeMap::new();
         Entities::new(0).save_props(&mut empty);
         let small = |pos: DVec3, r: f64| (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, 2.0 * r, r));
@@ -678,6 +682,9 @@ impl Entities {
         self.tnt = tnt.into_iter().flatten().collect();
         self.clouds = clouds.into_iter().flatten().collect();
         self.decor = decor.into_iter().flatten().collect();
+        if self.mobs.len() != mobs_before {
+            self.refresh_mob_references();
+        }
         out
     }
 
@@ -768,6 +775,10 @@ impl Entities {
         turn: f32,
         keep_riders: bool,
     ) -> Option<u32> {
+        // A legacy batch may have only a numeric owner. Never let that
+        // number identify a resident of the destination.
+        scratch.rebind_travelling_mob_ids(self);
+        let owner_arriving = scratch.mobs.iter().any(|m| m.uuid.is_some());
         let root_pos = scratch
             .minecarts
             .first()
@@ -935,6 +946,7 @@ impl Entities {
         for e in &mut scratch.wild_dragons.fireballs {
             let v = vel.unwrap_or_else(|| turned(e.motion()));
             e.arrive(e.pos + delta, v, ENTITY_PORTAL_COOLDOWN);
+            e.bind_owner(self.fight.as_ref(), &self.wild_dragons.dragons);
         }
         self.wild_dragons.fireballs.append(&mut scratch.wild_dragons.fireballs);
         for e in &mut scratch.fireworks {
@@ -960,6 +972,7 @@ impl Entities {
         for e in &mut scratch.clouds {
             e.pos += delta;
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+            e.forget_local_victims();
         }
         for e in &mut scratch.decor {
             e.pos += delta;
@@ -986,6 +999,10 @@ impl Entities {
         self.tridents.append(&mut scratch.tridents);
         self.thrown.append(&mut scratch.thrown);
         self.potions.append(&mut scratch.potions);
+        // An earlier batch may already be waiting for its owner here.
+        if owner_arriving {
+            self.refresh_mob_references();
+        }
         vehicle
     }
 
@@ -1086,6 +1103,173 @@ mod tests {
             World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(3)), Default::default(), 2);
         w.load_test_column(glam::IVec2::ZERO, 64);
         w
+    }
+
+    #[test]
+    fn travelling_shots_follow_their_mobs_in_either_arrival_order() {
+        use crate::entity::objects::Object;
+        use crate::entity::relations::Reference;
+        use crate::entity::trident::Owner;
+
+        let at = DVec3::new(4.5, 65., 4.5);
+        let mut w = world();
+        let mut from = Entities::new(1);
+        from.spawn(MobKind::Cow, at);
+        from.spawn(MobKind::Pig, at);
+        from.ensure_mob_ids();
+        let (owner, target) = (from.mobs[0].uid, from.mobs[1].uid);
+        let mut origins = Vec::new();
+        let mut roots = Vec::new();
+        for (object, root) in [
+            (Object::Arrow { spectral: false }, Root::Arrow(0)),
+            (Object::Trident, Root::Trident(0)),
+            (Object::Thrown(crate::entity::thrown::Kind::Snowball), Root::Thrown(0)),
+            (Object::Potion { lingering: false }, Root::Potion(0)),
+            (Object::Fireball { large: true }, Root::Fireball(0)),
+            (Object::Skull, Root::Skull(0)),
+            (Object::Bullet, Root::Bullet(0)),
+            (Object::Rocket, Root::Rocket(0)),
+            (Object::Tnt, Root::Tnt(0)),
+            (Object::Item, Root::Item(0)),
+        ] {
+            let key = from.spawn_object(&mut w, object, at, Some(Stack::new(Item::DIAMOND, 1)), None).unwrap();
+            // Natural shots start with just the local uid.
+            let origin = Reference::Origin(key);
+            origin.set(&mut from, Default::default(), Some(Owner::Mob(owner)));
+            assert_eq!(origin.actor(&from), Some(Owner::Mob(owner)), "{object:?}");
+            origins.push(origin);
+            roots.push((root, PortalKind::Nether, IVec3::ZERO));
+        }
+        let aim = Reference::BulletTarget(0);
+        aim.set(&mut from, Default::default(), Some(Owner::Mob(target)));
+        for i in 0..2 {
+            roots.push((Root::Mob(i), PortalKind::Nether, IVec3::ZERO));
+        }
+        let gone = from.take_roots(roots);
+        let (shots, mobs) = gone.split_at(origins.len());
+        let reload = |e: &mut Entities| {
+            let mut props = std::collections::BTreeMap::new();
+            e.save_props(&mut props);
+            *e = Entities::new(3);
+            e.load_props(&props);
+        };
+        let blame = |e: &Entities| {
+            crate::entity::tnt::blast_cause(e.tnt[0].owner, |uid| e.mobs.iter().find(|m| m.uid == uid).map(|m| m.kind))
+                .0
+                .by
+        };
+        for owners_first in [false, true] {
+            let mut to = Entities::new(2);
+            to.spawn(MobKind::Sheep, at);
+            to.spawn(MobKind::Sheep, at);
+            to.ensure_mob_ids();
+            assert_eq!((to.mobs[0].uid, to.mobs[1].uid), (owner, target));
+            let arrive = |e: &mut Entities, batches: &[Departure]| {
+                for d in batches {
+                    e.arrive(&d.batch, at, None, 0., false);
+                }
+            };
+            if owners_first {
+                arrive(&mut to, mobs);
+            }
+            arrive(&mut to, shots);
+            reload(&mut to);
+            if !owners_first {
+                assert!(origins.iter().all(|r| r.actor(&to).is_none() && r.uuid(&to).is_some()));
+                assert_eq!(aim.actor(&to), None);
+                assert_eq!(blame(&to), None);
+                arrive(&mut to, mobs);
+            }
+            let cow = to.mobs.iter().find(|m| m.kind == MobKind::Cow).unwrap();
+            let pig = to.mobs.iter().find(|m| m.kind == MobKind::Pig).unwrap();
+            assert_ne!(cow.uid, owner);
+            assert_ne!(pig.uid, target);
+            assert!(cow.uuid.is_some() && pig.uuid.is_some());
+            for origin in &origins {
+                assert_eq!(origin.uuid(&to), cow.uuid);
+                assert_eq!(origin.actor(&to), Some(Owner::Mob(cow.uid)));
+            }
+            assert_eq!(blame(&to), Some(Owner::Mob(cow.uid)));
+            assert_eq!(aim.uuid(&to), pig.uuid);
+            assert_eq!(aim.actor(&to), Some(Owner::Mob(pig.uid)));
+        }
+    }
+
+    #[test]
+    fn a_travelling_mob_arrow_hits_a_resident_with_the_shooters_old_number() {
+        use crate::entity::{Arrow, Ctx, EntityEvent, projectile_tick::ProjectileTick};
+        use crate::physics::test_util::Grid;
+        use crate::world::terrain::Dimension;
+        let world = Grid::flat(0);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![],
+            daylight: 1.,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Nether,
+        };
+        let feet = DVec3::new(0.5, 1., 0.5);
+        let victim = feet + DVec3::X * 4.;
+        let mut from = Entities::new(1);
+        from.spawn(MobKind::Piglin, feet);
+        from.ensure_mob_ids();
+        let uid = from.mobs[0].uid;
+        let mut arrow = Arrow::aimed(feet + DVec3::Y, victim + DVec3::Y, "was shot by a piglin", &mut from.rng);
+        arrow.shooter = Some(uid);
+        from.arrows.push(arrow);
+        let shots = from.take_roots(vec![(Root::Arrow(0), PortalKind::Nether, IVec3::ZERO)]);
+        let mobs = from.take_roots(vec![(Root::Mob(0), PortalKind::Nether, IVec3::ZERO)]);
+        for together in [false, true] {
+            let mut to = Entities::new(2);
+            to.spawn(MobKind::Cow, victim);
+            to.ensure_mob_ids();
+            assert_eq!(to.mobs[0].uid, uid);
+            to.arrive(&shots[0].batch, feet + DVec3::Y, Some(DVec3::X * 30.), 0., false);
+            if together {
+                to.arrive(&mobs[0].batch, feet, None, 0., false);
+            }
+            let mut events = Vec::new();
+            let mut arrow = to.arrows.pop().unwrap();
+            let boss = Default::default();
+            for _ in 0..6 {
+                let mut tick = ProjectileTick::at(&world, &ctx, &mut to.mobs, &boss, &mut to.rng, &mut events);
+                if !arrow.update(&mut tick, &[], None) {
+                    break;
+                }
+            }
+            let credit = events.iter().find_map(|ev| match ev {
+                EntityEvent::MobHit { target, attacker, .. } => Some((*target, *attacker)),
+                _ => None,
+            });
+            assert_eq!(credit, together.then(|| (uid, to.mobs[1].uid)));
+            to.resolve_mob_hits(&mut events);
+            assert!(to.mobs[0].health < MobKind::Cow.max_health());
+            if together {
+                assert_eq!(to.mobs[1].health, MobKind::Piglin.max_health());
+            }
+        }
+    }
+
+    #[test]
+    fn a_legacy_batch_with_only_a_shooter_number_cannot_claim_a_resident() {
+        use crate::entity::Arrow;
+        let at = DVec3::new(4.5, 65., 4.5);
+        let mut to = Entities::new(2);
+        to.spawn(MobKind::Sheep, at);
+        to.ensure_mob_ids();
+        let mut old = Entities::new(1);
+        old.arrows.push(Arrow::mob_shot(
+            at,
+            DVec3::X,
+            crate::simulation::damage::Cause::SKELETON_ARROW,
+            to.mobs[0].uid,
+        ));
+        let mut props = std::collections::BTreeMap::new();
+        old.save_props(&mut props);
+        to.arrive(&props.into_iter().collect(), at, None, 0., false);
+        assert_eq!(to.arrows[0].shooter, None);
+        assert!(!to.arrows[0].origin_uuid.is_some());
     }
 
     #[test]

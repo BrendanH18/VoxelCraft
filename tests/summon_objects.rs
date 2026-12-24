@@ -59,9 +59,20 @@ impl Game {
     }
 
     fn run(&mut self, line: &str) -> Reply {
+        self.run_with(None, line)
+    }
+
+    fn run_with(&mut self, other: Option<&mut Game>, line: &str) -> Reply {
         let players = vec![PlayerRef { name: "Ada".into(), selected: 0, session: &mut self.host }];
-        let levels =
+        let mut levels =
             vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
+        if let Some(other) = other {
+            levels.push(LevelRef {
+                dimension: Dimension::Nether,
+                world: &mut other.world,
+                entities: &mut other.entities,
+            });
+        }
         self.seed += 2;
         let rules = GameRules::default();
         let mut server = Server::new(players, Dimension::Overworld, levels, &rules, self.seed);
@@ -111,6 +122,13 @@ impl Game {
         };
         self.entities.update(0.05, &self.world, &ctx)
     }
+}
+
+#[track_caller]
+fn across(here: &mut Game, there: &mut Game, line: &str) -> String {
+    let reply = here.run_with(Some(there), line);
+    assert!(reply.errors.is_empty(), "{line} failed with {:?}", reply.errors);
+    reply.feedback.join("\n")
 }
 
 fn registry() -> impl Iterator<Item = &'static str> {
@@ -358,6 +376,103 @@ fn supplied_uuids_share_one_namespace_and_only_summoning_can_set_them() {
         g.ok(&format!("tag 00000001-0000-0002-0000-00030000000{i} remove placed"));
     }
     assert!(g.ok(&format!("data get entity {cow} Silent")).ends_with(": 1b"));
+}
+
+#[test]
+fn reading_a_native_arrow_gives_its_shooter_a_persistent_uuid() {
+    let mut g = Game::new();
+    g.entities.spawn(MobKind::Cow, FEET);
+    g.entities.ensure_mob_ids();
+    let cow = &g.entities.mobs[0];
+    assert!(!cow.uuid.is_some());
+    g.entities.arrows.push(voxelcraft::entity::Arrow::mob_shot(
+        FEET,
+        DVec3::X,
+        voxelcraft::simulation::damage::Cause::ARROW,
+        cow.uid,
+    ));
+    let owner = g.ok("data get entity @e[type=arrow,limit=1] Owner");
+    let owner = owner.split_once(": ").unwrap().1;
+    assert!(g.entities.mobs[0].uuid.is_some());
+    g.reload();
+    g.check("cow", "UUID", owner);
+    g.check("arrow", "Owner", owner);
+}
+
+#[test]
+fn a_remote_owner_replaces_the_local_shooter_without_protecting_its_namesake() {
+    let (mut here, mut there) = (Game::new(), Game::new());
+    for x in 5..=12 {
+        here.world.set_block(IVec3::new(x, 149, 5), Block::STONE);
+    }
+    here.ok("summon pig 10.5 150 5.5");
+    there.ok("summon cow ~ ~ ~ {UUID:[I;1,2,3,4]}");
+    here.ok("summon arrow 7.5 150.65 5.5 {Motion:[1d,0d,0d],damage:6.5d}");
+    here.ok("data modify entity @e[type=arrow,limit=1] Owner set from entity @e[type=pig,limit=1] UUID");
+    there.entities.ensure_mob_ids();
+    let uid = there.entities.mobs[0].uid;
+    assert_ne!(uid, 0);
+    assert_eq!(here.entities.arrows[0].shooter, Some(uid));
+    across(
+        &mut here,
+        &mut there,
+        "data modify entity @e[type=arrow,limit=1] Owner set from entity @e[type=cow,limit=1] UUID",
+    );
+    let owner = there.ok("data get entity @e[type=cow,limit=1] UUID");
+    let owner = owner.split_once(": ").unwrap().1;
+    for _ in 0..2 {
+        assert_eq!(here.entities.arrows[0].shooter, None);
+        here.check("arrow", "Owner", owner);
+        assert!(
+            across(&mut here, &mut there, "execute as @e[type=arrow] on origin if entity @s[type=cow]")
+                .starts_with("Test passed")
+        );
+        assert!(here.ok("execute as @e[type=arrow] on origin run data get entity @s UUID").is_empty());
+        here.reload();
+        there.reload();
+    }
+    let events: Vec<_> = (0..4).flat_map(|_| here.tick()).collect();
+    assert_eq!(here.entities.mobs[0].health, 3.);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, EntityEvent::MobShot { kind: MobKind::Pig, player_kill: false, owner: None, .. }))
+    );
+    assert!(!events.iter().any(|event| matches!(event, EntityEvent::MobHit { .. } | EntityEvent::OwnerHurt { .. })));
+}
+
+#[test]
+fn an_unloaded_owner_can_return_and_item_pickup_is_independent_of_the_thrower() {
+    let mut g = Game::new();
+    g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:bread'},Owner:[I;1,1,1,1],Thrower:[I;1,2,3,4]}");
+    g.ok("summon tnt ~ ~ ~ {owner:[I;1,2,3,4]}");
+    g.ok("summon arrow ~ ~ ~ {Owner:[I;4,3,2,1]}");
+    g.reload();
+    let mut inv = Inventory::default();
+    assert!(g.entities.pick_up_items_by(PlayerId::HOST, FEET, &mut inv).is_empty());
+    assert!(g.ok("execute as @e[type=item] on origin run data get entity @s UUID").is_empty());
+    g.ok("summon snowball ~ ~ ~ {UUID:[I;1,2,3,4]}");
+    let id = g.ok("data get entity @e[type=snowball,limit=1] UUID");
+    let id = id.split_once(": ").unwrap().1;
+    g.check("item", "Thrower", id);
+    g.check("tnt", "owner", id);
+    assert!(g.ok("execute as @e[type=item] on origin if entity @s[type=snowball]").starts_with("Test passed"));
+    assert!(
+        g.ok("execute as @e[type=tnt] on origin run data get entity @s UUID").is_empty(),
+        "TNT needs a living owner"
+    );
+    g.ok("data remove entity @e[type=item,limit=1] Owner");
+    g.check("item", "Thrower", id);
+    assert_eq!(g.entities.pick_up_items_by(PlayerId::HOST, FEET, &mut inv).len(), 1);
+    g.ok("summon cow 12 150 12 {UUID:[I;4,3,2,1]}");
+    assert!(g.ok("execute as @e[type=arrow] on origin if entity @s[type=cow]").starts_with("Test passed"));
+    g.reload();
+    assert_ne!(g.entities.mobs[0].uid, 0);
+    assert_eq!(g.entities.arrows[0].shooter, Some(g.entities.mobs[0].uid));
+    g.ok("data remove entity @e[type=arrow,limit=1] Owner");
+    g.reload();
+    assert_eq!(g.entities.arrows[0].shooter, None);
+    assert!(g.ok("execute as @e[type=arrow] on origin run data get entity @s UUID").is_empty());
 }
 
 #[test]

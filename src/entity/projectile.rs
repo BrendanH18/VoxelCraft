@@ -48,6 +48,7 @@ pub struct Arrow {
     pub owner: Option<PlayerId>,
     /// The mob that shot it (`uid`), if any.
     pub shooter: Option<u32>,
+    pub(super) origin_uuid: super::holder::Uuid,
     /// The breeze that turned it back, which it can't hit again; not saved.
     pub deflector: Option<u32>,
     /// A player's arrow in a world with PvP on: it can hit other players.
@@ -189,6 +190,7 @@ impl Arrow {
             from_player: false,
             owner: None,
             shooter: None,
+            origin_uuid: Default::default(),
             deflector: None,
             pvp: false,
             cause: cause.into(),
@@ -246,6 +248,7 @@ impl Arrow {
             "tags": super::tags::save(self.tags),
         });
         self.map_data.write(&mut v);
+        self.origin_uuid.write_reference(&mut v, "origin_uuid");
         super::brew::save(self.own, &mut v);
         if self.shake > 0.0 {
             v["shake"] = (self.shake.ceil() as u8).into();
@@ -318,6 +321,7 @@ impl Arrow {
             from_player: v["from_player"].as_bool().unwrap_or(false),
             owner: num("owner").map(PlayerId),
             shooter: num("shooter"),
+            origin_uuid: super::holder::Uuid::read_reference(v, "origin_uuid"),
             deflector: None,
             pvp: v["pvp"].as_bool().unwrap_or(false),
             cause: v["cause"].as_str().and_then(Cause::saved).unwrap_or(Cause::ARROW),
@@ -365,6 +369,7 @@ impl Arrow {
             from_player: true,
             owner: Some(PlayerId::HOST),
             shooter: None,
+            origin_uuid: Default::default(),
             deflector: None,
             pvp: false,
             cause: crate::simulation::damage::Cause::ARROW,
@@ -423,10 +428,17 @@ impl Arrow {
         }
     }
 
+    /// Some mobs still fire `aimed` arrows without a Java base damage.
+    /// Keep testing collisions and using their launch damage after the
+    /// shooter has left the level. Only a local uid can exclude a mob.
+    fn mob_shot_damage(&self) -> bool {
+        self.shooter.is_some() || !self.from_player && self.origin_uuid.is_some()
+    }
+
     /// `AbstractArrow.onHitEntity`: a command's base damage is per block
     /// per tick. Use it against living targets and vehicles alike.
     fn hit_damage(&self, speed: f64, rng: &mut Rng) -> f32 {
-        let mut damage = if self.java_base.is_some() || self.shooter.is_some() {
+        let mut damage = if self.java_base.is_some() || self.mob_shot_damage() {
             self.mob_damage(speed)
         } else {
             (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32
@@ -511,7 +523,7 @@ impl Arrow {
             // and hides anything behind it.
             let block = first_solid(world, from, step);
             let reach = block.unwrap_or(1.0);
-            if self.from_player || self.pickup || self.shooter.is_some() || self.java_base.is_some() {
+            if self.from_player || self.pickup || self.mob_shot_damage() || self.java_base.is_some() {
                 // Whatever the step enters first: a mob, or a crystal or
                 // dragon part (fractions of the step).
                 let mob = mobs
@@ -568,7 +580,7 @@ impl Arrow {
                             }
                             self.pierced_other.push(o.key);
                         }
-                        let damage = if self.shooter.is_some() && self.java_base.is_none() {
+                        let damage = if self.mob_shot_damage() && self.java_base.is_none() {
                             (self.vel.length() / SPEED * 3.0).ceil() as f32
                         } else {
                             self.hit_damage(self.vel.length(), rng)

@@ -445,6 +445,16 @@ impl Server<'_> {
                 if !self.exists(t) {
                     return Vec::new();
                 }
+                if rel == Relation::Origin {
+                    let id = crate::entity::relations::Reference::Origin(k).uuid(self.levels[l].entities);
+                    if id.is_some() {
+                        return self
+                            .referenced_origin(l, k, id)
+                            .into_iter()
+                            .map(|t| Source { entity: Some(t), ..*s })
+                            .collect();
+                    }
+                }
                 (l, self.levels[l].entities.related(k, rel))
             }
         };

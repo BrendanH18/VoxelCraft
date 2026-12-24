@@ -70,6 +70,18 @@ impl Uuid {
         self.0 != 0
     }
 
+    /// An optional entity reference in an existing save record. Older
+    /// records only have the simulation's numeric owner.
+    pub(super) fn write_reference(self, v: &mut serde_json::Value, key: &str) {
+        if self.is_some() {
+            v[key] = self.to_string().into();
+        }
+    }
+
+    pub(super) fn read_reference(v: &serde_json::Value, key: &str) -> Self {
+        v[key].as_str().and_then(Self::parse).unwrap_or_default()
+    }
+
     /// `UUID.randomUUID`'s shape (version 4, the IETF variant) from two
     /// random longs.
     pub fn random(high: u64, low: u64) -> Self {

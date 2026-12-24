@@ -228,6 +228,9 @@ pub struct Thrown {
     pub owner: Option<PlayerId>,
     /// The mob that threw it (`uid`); it never hits its own thrower.
     pub shooter: Option<u32>,
+    /// `Projectile.lastDeflectedBy` is separate from the owner. A
+    /// breeze turns the projectile around without taking credit.
+    deflector: Option<u32>,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     pub(crate) vel: DVec3,
@@ -303,6 +306,8 @@ impl Thrown {
         self.vel = look.normalize_or(DVec3::X) * 20.0;
         self.owner = Some(by);
         self.shooter = None;
+        self.deflector = None;
+        self.identity.origin_uuid = Default::default();
         self.origin = self.pos;
         self.age = 0.0;
     }
@@ -351,6 +356,7 @@ impl Thrown {
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             age: s::read_f32(v, "age", 0.0).clamp(0.0, MAX_FLIGHT),
             origin: s::read_v3(&v["origin"]).unwrap_or(pos),
+            deflector: None,
             spat_on: [None; 4],
             fire: s::read_fire(v),
             own: super::brew::saved(v),
@@ -376,6 +382,7 @@ impl Thrown {
             vel: DVec3::ZERO,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -402,6 +409,7 @@ impl Thrown {
             vel: dir.normalize() * SPEED,
             age: 0.0,
             origin: from,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -432,6 +440,7 @@ impl Thrown {
             vel: aim * super::wind::BREEZE_SPEED,
             age: 0.0,
             origin: from,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -459,6 +468,7 @@ impl Thrown {
                 vel,
                 age: 0.0,
                 origin: pos,
+                deflector: None,
                 spat_on: [None; 4],
                 fire: 0,
                 own: None,
@@ -480,6 +490,7 @@ impl Thrown {
             vel: aim.normalize() * SPEED + carry,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -503,6 +514,7 @@ impl Thrown {
             vel,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -761,12 +773,14 @@ impl Thrown {
                 let m = &mobs[i];
                 let (min, max) = m.aabb();
                 let source = self.owner.is_none()
+                    && !self.identity.origin_uuid.is_some()
                     && self.age < 0.25
                     && self.origin.cmpge(min).all()
                     && self.origin.cmple(max).all();
                 if m.alive()
                     && !source
                     && Some(m.uid) != self.shooter
+                    && Some(m.uid) != self.deflector
                     && !(self.kind == Kind::LlamaSpit && self.spat_on(m.uid))
                     && next.cmpge(min).all()
                     && next.cmple(max).all()
@@ -850,7 +864,7 @@ impl Thrown {
                         let round = super::projectile::reverse_turn(rng);
                         turn.iter_mut().for_each(|t| t.0 += round);
                     }
-                    self.shooter = Some(mob.uid);
+                    self.deflector = Some(mob.uid);
                     self.origin = self.pos;
                     super::breeze::deflect_sound(mob.kind, mob.pos, events);
                     return true;
@@ -1215,6 +1229,7 @@ mod tests {
             }
         }
         assert!(t.vel.x < 0.0, "the snowball turned back");
+        assert_eq!((t.owner, t.shooter, t.deflector), (Some(PlayerId::HOST), None, Some(breeze.uid)));
         assert!(events.iter().any(|e| matches!(e, EntityEvent::Sound { .. })));
         let mut w = Thrown::launch(
             Kind::WindCharge,

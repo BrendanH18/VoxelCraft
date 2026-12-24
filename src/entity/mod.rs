@@ -3312,7 +3312,7 @@ impl Entities {
         let mut picked = Vec::new();
         let (mods, level) = (&self.mods, self.dimension);
         self.items.retain_mut(|item| {
-            if item.pickup_delay > 0.0 || !item.touches_player(player) || item.owner.is_some_and(|o| Some(o) != id) {
+            if item.pickup_delay > 0.0 || !item.touches_player(player) || !item.allows_pickup(id) {
                 return true;
             }
             let left = inventory.add_stack(item.stack);
@@ -3350,7 +3350,10 @@ impl Entities {
     pub fn report_pickups(&mut self, id: PlayerId, feet: DVec3, inventory: &crate::inventory::Inventory) {
         for i in &self.items {
             let Some(trident::Owner::Mob(uid)) = i.thrower else { continue };
-            if i.pickup_delay > 0.0 || !i.touches_player(feet) || inventory.clone().add_stack(i.stack) == i.stack.count
+            if i.pickup_delay > 0.0
+                || !i.touches_player(feet)
+                || !i.allows_pickup(Some(id))
+                || inventory.clone().add_stack(i.stack) == i.stack.count
             {
                 continue;
             }
@@ -3606,6 +3609,7 @@ impl Entities {
             self.wild_dragons.fireballs.extend(list.iter().filter_map(dragon::DragonFireball::load));
         }
         self.load_projectiles(props);
+        self.refresh_mob_references();
     }
 
     pub fn load_items(&mut self, text: &str) {

@@ -119,6 +119,12 @@ fn section_order(stamps: &[(u64, glam::IVec3, u64)], key: u64, pos: DVec3) -> (i
     order_key(section_of(pos), stamp)
 }
 impl Cloud {
+    /// Mob and dragon dose keys contain ids assigned by the source
+    /// level. Only player ids still name the same targets after travel.
+    pub(super) fn forget_local_victims(&mut self) {
+        self.victims.retain(|&(key, _)| key <= u64::from(u32::MAX));
+    }
+
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
         Self {
             pos,

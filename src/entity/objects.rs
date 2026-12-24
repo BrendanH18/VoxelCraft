@@ -23,6 +23,9 @@ pub struct Identity {
     pub tags: super::tags::Tags,
     pub uuid: super::holder::Uuid,
     pub map_data: MapData,
+    /// The UUID behind a traceable object's local owner, even while
+    /// that owner is in another level or unloaded.
+    pub(crate) origin_uuid: super::holder::Uuid,
 }
 
 /// A command keeps its selection by list index until the last operation
@@ -52,11 +55,17 @@ impl Identity {
         let mut record =
             serde_json::json!({"tags": super::tags::save(self.tags), "uuid": super::holder::save(self.uuid)});
         self.map_data.write(&mut record);
+        self.origin_uuid.write_reference(&mut record, "origin_uuid");
         record
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Self {
-        Self { tags: super::tags::saved(v), uuid: super::holder::saved(v), map_data: MapData::read(v) }
+        Self {
+            tags: super::tags::saved(v),
+            uuid: super::holder::saved(v),
+            map_data: MapData::read(v),
+            origin_uuid: super::holder::Uuid::read_reference(v, "origin_uuid"),
+        }
     }
 
     /// LAN looks omit command tags and include a scoreboard UUID only for

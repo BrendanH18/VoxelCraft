@@ -427,11 +427,13 @@ impl Server<'_> {
             Accessor::Entity(t) => {
                 // An entity's data includes its UUID even if no earlier command
                 // has named it. Copying that field can set a projectile owner.
-                if let Target::Entity(l, key) = *t
-                    && let Some(id) = self.levels[l].target_uuid_mut(key)
-                    && !id.is_some()
-                {
-                    *id = crate::entity::holder::new_uuid();
+                if let Target::Entity(l, key) = *t {
+                    if let Some(id) = self.levels[l].target_uuid_mut(key)
+                        && !id.is_some()
+                    {
+                        *id = crate::entity::holder::new_uuid();
+                    }
+                    self.ensure_reference_uuids(l, key);
                 }
                 self.entity_data(*t)
             }

@@ -98,6 +98,7 @@ impl Entities {
             return false;
         }
         self.tell_mods(false);
+        self.capture_mob_references();
         let mut parked = ChunkEntities {
             mobs: self.mobs.extract_if(.., |m| tree.contains(&(MOB_VEHICLE | m.uid))).collect(),
             minecarts: self.minecarts.extract_if(.., |c| tree.contains(&c.id)).collect(),
@@ -107,6 +108,7 @@ impl Entities {
             self.storage.suspend_mob(m);
         }
         self.storage.parked.insert(owner, parked);
+        self.refresh_mob_references();
         self.tell_mods(true);
         true
     }
@@ -125,6 +127,7 @@ impl Entities {
             self.tell_mods(false);
             self.mobs.extend(parked.mobs);
             self.minecarts.extend(parked.minecarts);
+            self.refresh_mob_references();
             self.tell_mods(true);
         }
         self.mount_for_player(player).or_else(|| self.claim_rider(player))

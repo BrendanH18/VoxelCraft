@@ -32,6 +32,7 @@ pub struct PrimedTnt {
     /// whoever was behind the blast that set it off; nobody for fire,
     /// redstone and dispensers. Saved as Java's `owner`.
     pub owner: Option<Owner>,
+    pub(super) origin_uuid: super::holder::Uuid,
     /// v1.0 final F9: `Entity.fallDistance`, for powder snow; v1.0 round 2
     /// R1: saved (`fall_distance`).
     fall_distance: f64,
@@ -67,6 +68,7 @@ impl PrimedTnt {
             power: POWER,
             block: Block::TNT,
             owner: None,
+            origin_uuid: Default::default(),
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
@@ -88,6 +90,7 @@ impl PrimedTnt {
             power: POWER,
             block: Block::TNT,
             owner: None,
+            origin_uuid: Default::default(),
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
@@ -118,6 +121,7 @@ impl PrimedTnt {
             "tags": super::tags::save(self.tags),
         });
         self.map_data.write(&mut v);
+        self.origin_uuid.write_reference(&mut v, "origin_uuid");
         v
     }
 
@@ -133,6 +137,7 @@ impl PrimedTnt {
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
             block: v["block"].as_str().and_then(crate::mods::content::saved::block_from_text).unwrap_or(Block::TNT),
             owner: s::read_owner(&v["owner"]),
+            origin_uuid: super::holder::Uuid::read_reference(v, "origin_uuid"),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),

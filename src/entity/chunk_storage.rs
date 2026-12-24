@@ -413,8 +413,15 @@ impl Entities {
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
         self.drop_superseded();
-        self.restore_loaded_chunks(world);
+        let restored = self.restore_loaded_chunks(world);
+        // The projectile and its owner may be heading for different
+        // region records. Capture their UUID while both are still here.
+        self.capture_mob_references();
+        let mobs = self.mobs.len();
         self.store_unloaded(world);
+        if restored || self.mobs.len() != mobs {
+            self.refresh_mob_references();
+        }
         // v1.0 Track 3b: with region storage, stored entities go on to their
         // chunk's record (Java's `EntityStorage.storeEntities`).
         if world.writes_records() {
@@ -433,18 +440,25 @@ impl Entities {
     pub(crate) fn load_command_entities(&mut self, world: &mut World) {
         if world.has_entity_loads() {
             self.tell_mods(false);
-            self.restore_loaded_chunks(world);
+            if self.restore_loaded_chunks(world) {
+                self.refresh_mob_references();
+            }
             self.tell_mods(true);
         }
     }
 
-    fn restore_loaded_chunks(&mut self, world: &mut World) {
+    fn restore_loaded_chunks(&mut self, world: &mut World) -> bool {
+        let mut restored = false;
         for (_, batches) in world.take_entity_records() {
+            restored |= !batches.is_empty();
             self.restore_batches(batches);
         }
+        let stored = self.storage.len;
         for chunk in world.take_entity_loads() {
             self.restore_chunk(chunk);
         }
+        restored |= self.storage.len != stored;
+        restored
     }
 
     /// Reads the mob uids and cart ids saved in the region records written
@@ -1002,6 +1016,31 @@ mod tests {
         e.arrows.push(super::super::Arrow::shot(at(70.5, 18.5), DVec3::X, 0.0, true));
         e.prime_tnt(IVec3::new(94, GROUND + 1, 2), false, None);
         e.mobs.len() + e.items.len() + e.orbs.len() + e.minecarts.len() + e.arrows.len() + e.tnt.len()
+    }
+
+    #[test]
+    fn an_arrow_in_a_stored_chunk_finds_its_returning_shooter_by_uuid() {
+        use crate::entity::Arrow;
+        use crate::simulation::damage::Cause;
+        let column = IVec2::new(2, 0);
+        let mut w = world([IVec2::ZERO, column]);
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, at(4.5, 5.5));
+        e.ensure_mob_ids();
+        let uid = e.mobs[0].uid;
+        e.arrows.push(Arrow::mob_shot(at(70.5, 5.5), DVec3::X, Cause::ARROW, uid));
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.arrows.is_empty());
+        assert!(e.mobs[0].uuid.is_some());
+        // Its shooter returned to the level while the arrow was unloaded.
+        e.mobs[0].uid = 0;
+        e.ensure_mob_ids();
+        assert_ne!(e.mobs[0].uid, uid);
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.arrows[0].origin_uuid, e.mobs[0].uuid);
+        assert_eq!(e.arrows[0].shooter, Some(e.mobs[0].uid));
     }
 
     #[test]

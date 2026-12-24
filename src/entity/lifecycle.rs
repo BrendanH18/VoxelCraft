@@ -182,6 +182,8 @@ impl Entities {
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
         self.snapshot_positions();
+        // An owner named by a command may only just have been summoned.
+        self.refresh_mob_references();
         // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);

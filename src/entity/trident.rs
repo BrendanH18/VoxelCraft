@@ -60,6 +60,7 @@ pub struct Trident {
     /// `deltaMovement`, blocks per tick.
     pub vel: DVec3,
     pub owner: Option<Owner>,
+    pub(super) origin_uuid: super::holder::Uuid,
     pub pickup: Pickup,
     pub in_ground: bool,
     in_ground_time: u32,
@@ -135,6 +136,7 @@ impl Trident {
             previous_pos: pos,
             vel,
             owner,
+            origin_uuid: Default::default(),
             pickup,
             in_ground: false,
             in_ground_time: 0,
@@ -773,6 +775,7 @@ impl Trident {
         }
         // v1.12 Track 6: Java's `Tags`, once it has any.
         self.map_data.write(&mut v);
+        self.origin_uuid.write_reference(&mut v, "origin_uuid");
         if !self.tags.is_empty() {
             v["tags"] = self.tags.serialize().into();
         }
@@ -851,6 +854,7 @@ impl Trident {
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
         t.uuid = super::holder::saved(v);
+        t.origin_uuid = super::holder::Uuid::read_reference(v, "origin_uuid");
         t.tags = super::tags::saved(v);
         t.map_data = super::flags::MapData::read(v);
         Some(t)

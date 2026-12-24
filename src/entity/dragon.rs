@@ -2354,7 +2354,12 @@ impl Dragon {
                         // with its top.
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
-                        arena.fireballs.push(DragonFireball::new(from, dir).owned_by(arena.body));
+                        if !self.uuid.is_some() {
+                            self.uuid = super::holder::new_uuid();
+                        }
+                        let mut ball = DragonFireball::new(from, dir).owned_by(arena.body);
+                        ball.identity.origin_uuid = self.uuid;
+                        arena.fireballs.push(ball);
                         if !self.map_data.has(super::flags::Flag::Silent) {
                             events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
                         }
@@ -2963,6 +2968,19 @@ impl DragonFireball {
     /// v1.9 Track 6: the same fireball shot by the dragon whose body is `body`.
     pub(in crate::entity) fn owned_by(self, body: Hit) -> Self {
         Self { owner: Some(body), ..self }
+    }
+
+    /// The fight slot and wild dragon ids, like mob uids, only name
+    /// entities in one level. Recheck the UUID on arrival or NBT edit.
+    pub(super) fn bind_owner(&mut self, fight: Option<&Fight>, dragons: &[WildDragon]) {
+        let id = self.identity.origin_uuid;
+        self.owner = if !id.is_some() {
+            None
+        } else if fight.and_then(|f| f.dragon.as_ref()).is_some_and(|d| d.uuid == id) {
+            Some(Hit::Dragon(Part::Body))
+        } else {
+            dragons.iter().find(|d| d.dragon.uuid == id).map(|d| Hit::Wild(d.id, Part::Body))
+        };
     }
 
     /// Whether `hit` is a part of the dragon that shot it.

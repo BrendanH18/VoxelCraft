@@ -1378,7 +1378,8 @@ impl Entities {
             let (a, b) = shape.aabb(pos);
             a.cmplt(max).all() && b.cmpgt(min).all()
         };
-        let owner = self.mobs.iter().find(|m| m.uid == fang.owner && m.alive()).map(|m| (m.uid, m.kind));
+        let owner =
+            self.mobs.iter().find(|m| fang.owner != 0 && m.uid == fang.owner && m.alive()).map(|m| (m.uid, m.kind));
         let owner_kinds: Vec<(u32, MobKind)> = self.mobs.iter().map(|m| (m.uid, m.kind)).collect();
         for m in &mut self.mobs {
             if !m.alive() || !touches(m.pos, m.shape()) || owner.is_some_and(|(u, _)| u == m.uid) {

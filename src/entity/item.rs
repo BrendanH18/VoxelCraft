@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{MobWorld, Rng, trident::Owner};
+use super::{MobWorld, Rng, holder::Uuid, trident::Owner};
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::physics::{self, Shape};
 
@@ -55,14 +55,18 @@ pub struct ItemEntity {
     /// radians.
     pub yaw: f32,
     /// v1.4: Java's `thrower`: the player who dropped it, or the allay that
-    /// gave it. Not saved.
+    /// gave it.
     pub thrower: Option<super::trident::Owner>,
+    pub(super) origin_uuid: Uuid,
     /// v1.8 Track 1: Java's `ItemEntity.target` (saved as `Owner`): the
     /// only player who may pick it up, as an advancement reward that didn't
     /// fit its player's inventory is (`AdvancementRewards.grant`). Items
     /// only merge with items of the same owner. Saved as a keyed `,own=`
     /// field.
     pub owner: Option<super::PlayerId>,
+    /// A UUID set through item NBT still restricts pickup when it doesn't
+    /// identify a known player. It is independent of the thrower.
+    pub(crate) pickup_uuid: Uuid,
 }
 
 /// R9: a random yaw for a new item or orb (Java draws it from the entity's
@@ -103,7 +107,9 @@ impl ItemEntity {
             fall_distance: 0.0,
             yaw: 0.0,
             thrower: None,
+            origin_uuid: Uuid::default(),
             owner: None,
+            pickup_uuid: Uuid::default(),
         }
         .with_random_yaw()
     }
@@ -253,6 +259,13 @@ impl ItemEntity {
         min.cmplt(pmax).all() && max.cmpgt(pmin).all()
     }
 
+    pub(super) fn allows_pickup(&self, player: Option<super::PlayerId>) -> bool {
+        match self.owner {
+            Some(id) => Some(id) == player,
+            None => !self.pickup_uuid.is_some(),
+        }
+    }
+
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt
     /// (older builds read the first five fields). R9: then `,health,yaw`
     /// (Java's `Rotation`, degrees), then `,pc=<ticks>` while its portal
@@ -273,10 +286,17 @@ impl ItemEntity {
             None => String::new(),
         };
         let owner = self.owner.map_or(String::new(), |o| format!(",{OWNER_KEY}{}", o.0));
+        let mut references = String::new();
+        for (key, id) in [("origin_uuid", self.origin_uuid), ("pickup_uuid", self.pickup_uuid)] {
+            if id.is_some() {
+                use std::fmt::Write;
+                let _ = write!(references, ",{key}={id}");
+            }
+        }
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         let flags = self.map_data.field();
         format!(
-            "{:.3},{:.3},{:.3},{:.*},{}{tail}{delay}{by}{owner}{cooldown}{flags}",
+            "{:.3},{:.3},{:.3},{:.*},{}{tail}{references}{delay}{by}{owner}{cooldown}{flags}",
             p.x,
             p.y,
             p.z,
@@ -321,6 +341,13 @@ impl ItemEntity {
         } else {
             0.
         };
+        let mut reference = |key: &str| {
+            let id = Uuid::parse(fields.last()?.strip_prefix(key)?);
+            fields.pop();
+            id
+        };
+        let pickup_uuid = reference("pickup_uuid=").unwrap_or_default();
+        let origin_uuid = reference("origin_uuid=").unwrap_or_default();
         let mut f = fields.into_iter();
         let mut num = || f.next()?.parse::<f64>().ok();
         let pos = DVec3::new(num()?, num()?, num()?);
@@ -333,6 +360,8 @@ impl ItemEntity {
         item.portal_cooldown = cooldown;
         item.owner = owner;
         item.thrower = thrower;
+        item.pickup_uuid = pickup_uuid;
+        item.origin_uuid = origin_uuid;
         if let Some(health) = f.next() {
             item.health = i32::from(health.parse::<i16>().ok()?);
         }
@@ -373,6 +402,7 @@ pub(super) fn merge_active(items: &mut Vec<ItemEntity>, active: impl Fn(DVec3) -
             }
             // `ItemEntity.tryToMerge`: only with the same `target`.
             let fits = a.owner == b.owner
+                && (a.owner.is_some() || a.pickup_uuid == b.pickup_uuid)
                 && a.age != FOREVER
                 && b.age != FOREVER
                 && a.pickup_delay.is_finite()

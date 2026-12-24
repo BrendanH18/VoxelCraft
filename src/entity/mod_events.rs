@@ -205,7 +205,7 @@ impl Entities {
         }
         let (mut room, mut any) = (inventory.clone(), false);
         for item in &mut self.items {
-            if item.pickup_delay > 0.0 || !item.touches_player(feet) || item.owner.is_some_and(|o| o != id) {
+            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(id)) {
                 continue;
             }
             let before = room.clone();

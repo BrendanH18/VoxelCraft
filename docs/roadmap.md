@@ -4596,6 +4596,8 @@ track this build. Work is in progress on three parts.
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. Commands can now summon [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
   and set [entity flags](verification/2026-12-24-v1.15-entity-flags.md).
+  Projectile owners keep their UUID through portal travel and saves.
+  `execute on origin` can follow that UUID into another loaded level.
   The test blocks remain outside this build.
 - **Independent controller and CLI players** can stay behind when the
   host travels. The first changes route controls, menus, commands and

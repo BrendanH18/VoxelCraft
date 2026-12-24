@@ -130,7 +130,7 @@ fn falling_names_follow_the_view_and_guest_outlines_use_the_hosts_uuid() {
     let old = f.replica();
     assert_eq!(old.as_array().unwrap().len(), 7);
     let uuid = Uuid::random(3, 8);
-    f.identity = Identity { map_data: info(), uuid, tags: Tags::of(std::iter::once("private")) };
+    f.identity = Identity { map_data: info(), uuid, tags: Tags::of(std::iter::once("private")), ..Identity::default() };
     let row = f.replica();
     assert!(!row.to_string().contains("private"));
     w.apply_falling_snapshot(&[json!([65536, 1, 2, 3, 4, 5, 6]), row.clone()]);

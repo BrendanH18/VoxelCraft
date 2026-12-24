@@ -169,6 +169,7 @@ impl Fireball {
         self.vel = dir * 10.0;
         self.deflected = true;
         self.owner = Some(super::trident::Owner::Player(by));
+        self.identity.origin_uuid = Default::default();
         self.age = 0.0;
     }
 
