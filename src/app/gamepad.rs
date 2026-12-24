@@ -640,21 +640,27 @@ impl Game {
         let mut closing = Vec::new();
         let mut pad_screens = Vec::new();
         let mut skip_credits = false;
+        let mut pad_skips = Vec::new();
         // v1.13 Track 10: for the mods' keys.
         let mut mod_buttons = Vec::new();
         while let Some(event) = gilrs.next_event() {
             self.frame_limit.input();
-            if self.credits.is_some() {
-                // The credits swallow every press, like the keyboard's Escape/Space/Enter.
+            let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
+            if self.credits.is_some() && seat.is_none() {
+                // An unassigned controller can skip the host's credits.
                 skip_credits |= matches!(event.event, EventType::ButtonPressed(button, _) if skips_credits(button));
                 if matches!(event.event, EventType::ButtonPressed(..) | EventType::ButtonReleased(..)) {
                     continue;
                 }
             }
-            let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
             if let Some(seat) = &seat {
                 // A release still ends a held mod key during a trip.
-                if matches!(event.event, EventType::ButtonPressed(..)) && player(&seat.name).is_none() {
+                if let EventType::ButtonPressed(button, _) = event.event
+                    && player(&seat.name).is_none()
+                {
+                    if skips_credits(button) {
+                        pad_skips.push(seat.name.clone());
+                    }
                     continue;
                 }
                 match event.event {
@@ -788,6 +794,9 @@ impl Game {
         }
         if skip_credits {
             self.skip_credits();
+        }
+        for name in pad_skips {
+            self.skip_pad_credits(&name);
         }
         for (name, button, down) in mod_buttons {
             self.mod_pad_button(&name, button, down);

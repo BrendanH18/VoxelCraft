@@ -449,7 +449,18 @@ fn seat_and_agent_can_travel_through_nether_and_end_portals_on_their_own() {
                 exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
             g.guest_portals();
         });
-        assert!(!c.player_trips[0].credits, "no LAN acknowledgement to wait for");
+        if who == SEAT {
+            assert!(c.player_trips[0].credits.is_some());
+            c.skip_pad_credits(SEAT);
+            c.resolve_player_trips();
+            assert_eq!(c.player_trips.len(), 1, "a held button must not skip the roll");
+            c.update_credits(1.0);
+            c.skip_pad_credits(CLI);
+            c.credits_done(SEAT);
+            assert!(c.player_trips[0].credits.is_some(), "another player cannot dismiss the credits");
+            c.skip_pad_credits(SEAT);
+        }
+        assert!(c.player_trips[0].credits.is_none(), "no LAN acknowledgement to wait for");
         c.resolve_player_trips();
         assert!(c.agents.players[who].seen_credits);
         assert_eq!(c.level_of(who), Dimension::Overworld);

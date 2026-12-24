@@ -255,7 +255,7 @@ impl Game {
                 let trip = &mut self.player_trips[i];
                 // A player watching the End credits is in no level, and
                 // isn't moved (`ServerPlayer.teleport` on a removed player).
-                if !trip.credits {
+                if trip.credits.is_none() {
                     trip.to = to;
                     trip.route = TripRoute::At { pos };
                     trip.bot.dimension = Some(to);

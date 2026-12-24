@@ -70,8 +70,8 @@ pub(super) struct PlayerTrip {
     pub to: Dimension,
     pub route: TripRoute,
     /// Watching the End credits (`showEndCredits`): the trip waits until the
-    /// guest's client has finished them.
-    pub credits: bool,
+    /// guest's client or controller view has finished them.
+    pub credits: Option<super::credits::GuestCredits>,
 }
 
 /// Where a player is.
@@ -323,7 +323,7 @@ impl Game {
         bot.agent.session.player.pos = waiting_at;
         bot.agent.previous_pos = waiting_at;
         log::info!("{name} travels to the {}", to.name());
-        self.player_trips.push(PlayerTrip { name: name.to_owned(), bot, to, route, credits: false });
+        self.player_trips.push(PlayerTrip { name: name.to_owned(), bot, to, route, credits: None });
         self.refresh_away_ids();
     }
 
@@ -335,7 +335,7 @@ impl Game {
         }
         let mut i = 0;
         while i < self.player_trips.len() {
-            if self.player_trips[i].credits {
+            if self.player_trips[i].credits.is_some() {
                 i += 1;
                 continue;
             }
@@ -527,7 +527,7 @@ impl Game {
             if std::mem::take(&mut bot.credits_pending) {
                 self.depart_player(&name, self.home_level(&name), TripRoute::Home);
                 if let Some(trip) = self.player_trips.last_mut() {
-                    trip.credits = true;
+                    trip.credits = Some(super::credits::GuestCredits::Network);
                 }
                 continue;
             }
@@ -557,10 +557,15 @@ impl Game {
                     // who hasn't seen the credits gets them at once.
                     if in_end && !bot.seen_credits {
                         bot.seen_credits = true;
-                        // Only a LAN peer can acknowledge the credits. A local
-                        // player returns home without taking over the host's screen.
                         if !bot.lan_guest {
+                            // A CLI agent has no screen or button to skip
+                            // the roll. Only a controller's own view waits.
                             self.depart_player(&name, self.home_level(&name), TripRoute::Home);
+                            if self.pads.seated(&name)
+                                && let Some(trip) = self.player_trips.last_mut().filter(|t| t.name == name)
+                            {
+                                trip.credits = Some(super::credits::GuestCredits::Controller(0.0));
+                            }
                             continue;
                         }
                         bot.credits_pending = true;
@@ -645,8 +650,10 @@ impl Game {
     /// A guest's client has finished the End credits (`PERFORM_RESPAWN`
     /// after `WinScreen`): their trip home goes on.
     pub(super) fn credits_done(&mut self, name: &str) {
-        if let Some(trip) = self.player_trips.iter_mut().find(|t| t.name == name) {
-            trip.credits = false;
+        if let Some(trip) = self.player_trips.iter_mut().find(|t| t.name == name)
+            && trip.credits == Some(super::credits::GuestCredits::Network)
+        {
+            trip.credits = None;
         }
     }
 

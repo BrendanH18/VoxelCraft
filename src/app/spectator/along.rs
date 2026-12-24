@@ -43,7 +43,7 @@ impl Game {
         }
         let away = match self.spot_of(id) {
             None | Some((Spot::Here, _)) => false,
-            Some((Spot::Trip(i), _)) => !self.player_trips[i].credits,
+            Some((Spot::Trip(i), _)) => self.player_trips[i].credits.is_none(),
             Some(_) => true,
         };
         away && self.bot_anywhere(id).is_some_and(|b| b.active && !b.agent.session.vitals.is_dead())
