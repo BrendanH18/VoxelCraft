@@ -183,6 +183,18 @@ fn invalid_or_unsupported_stems_are_refused_before_play() {
     );
     let error = Registry::from_packs(&DataPacks::from_packs(vec![extra])).unwrap_err();
     assert!(error.contains("worldgen/biome/pink.json"), "{error}");
+    assert!(error.contains("file/other"), "{error}");
+    let room = pack("file/room", &[("demo/dimension/room.json", valid.clone())]);
+    for folder in ["noise", "feature", "placed_feature", "density_function"] {
+        let path = format!("demo/worldgen/{folder}/pink.json");
+        let land = pack("file/land", &[(&path, json!({}))]);
+        let packs = DataPacks::from_packs(vec![room.clone(), land]);
+        let error = Registry::from_packs(&packs).unwrap_err();
+        assert!(error.contains(&path) && error.contains("file/land"), "{error}");
+    }
+    let unrelated = pack("file/presets", &[("demo/worldgen/world_preset/other.json", json!({}))]);
+    let packs = DataPacks::from_packs(vec![room, unrelated]);
+    assert_eq!(Registry::from_packs(&packs).unwrap().custom()[0].id(), "demo:room");
     let entries: serde_json::Map<_, _> =
         (0..=custom_dimension::MAX_CUSTOM).map(|i| (format!("demo:d{i}"), valid.clone())).collect();
     assert!(parse(entries.into()).is_err());

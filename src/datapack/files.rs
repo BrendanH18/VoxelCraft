@@ -15,6 +15,33 @@ use super::repository::{Location, Repository, VANILLA};
 /// Folders under `data/<namespace>/` VoxelCraft leaves out (FE-01, FE-02).
 pub const IGNORED_FOLDERS: [&str; 2] = ["worldgen", "structure"];
 
+/// Java 26.4.1's RegistryDataLoader.WORLDGEN_REGISTRIES. Files in
+/// unrelated folders (including a pack's world preset picker entries)
+/// cannot change the terrain a dimension selects. Keep ignoring those
+/// without preventing another pack from adding a level.
+fn defines_terrain(path: &str) -> bool {
+    path.ends_with(".json")
+        && matches!(
+            path.split('/').nth(2),
+            Some(
+                "biome"
+                    | "carver"
+                    | "configured_carver"
+                    | "feature"
+                    | "configured_feature"
+                    | "placed_feature"
+                    | "structure"
+                    | "structure_set"
+                    | "noise_settings"
+                    | "noise"
+                    | "density_function"
+                    | "material_rule"
+                    | "material_condition"
+                    | "multi_noise_biome_source_parameter_list"
+            )
+        )
+}
+
 /// One selected pack's files: `<namespace>/<folder>/<path>` (under `data/`)
 /// to the bytes, overlays applied.
 #[derive(Clone, Debug, Default)]
@@ -23,7 +50,7 @@ pub struct LoadedPack {
     files: BTreeMap<String, Vec<u8>>,
     /// Worldgen files left out (FE-01, FE-02).
     pub ignored: usize,
-    /// First ignored worldgen file. A dimension pack relying on a
+    /// First ignored terrain definition. A dimension pack relying on a
     /// replacement biome or noise must never silently get different land.
     unsupported_terrain: Option<String>,
     /// v1.7 Track 4: the left-out worldgen files that aren't JSON, which
@@ -51,8 +78,8 @@ impl LoadedPack {
         let template = folder == "structure" && path.ends_with(".nbt");
         if IGNORED_FOLDERS.contains(&folder) && !template {
             self.ignored += 1;
-            if folder == "worldgen" && path.ends_with(".json") && self.unsupported_terrain.is_none() {
-                self.unsupported_terrain = Some(path.to_string());
+            if folder == "worldgen" && self.unsupported_terrain.is_none() && defines_terrain(path) {
+                self.unsupported_terrain = Some(format!("{path} in {}", self.id));
             }
             if path.ends_with(".json") && serde_json::from_slice::<Value>(&bytes).is_err() {
                 self.broken.push(path.to_string());
