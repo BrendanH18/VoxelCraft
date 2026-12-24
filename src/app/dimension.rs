@@ -85,7 +85,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 71] = [
+pub(super) const DIMENSION_KEYS: [&str; 72] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
@@ -168,6 +168,7 @@ pub(super) const DIMENSION_KEYS: [&str; 71] = [
     "legacy_walls",
     // v1.5 Track 4: command blocks the level file still keeps.
     "command_blocks",
+    "structure_blocks",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
     // v1.7 Track 5: the level's world border, its forced chunks and the
@@ -496,6 +497,9 @@ pub(super) fn restore_contents(
     if let Some(c) = props.get("command_blocks") {
         world.load_command_blocks(c);
     }
+    if let Some(c) = props.get("structure_blocks") {
+        world.load_structure_blocks(c);
+    }
     if let Some(g) = props.get("potent_sulfur") {
         world.load_potent_sulfur(g);
     }
@@ -642,6 +646,9 @@ impl Game {
         // v1.5 Track 4: only once a command block stands in the level.
         if self.world.has_command_blocks() {
             props.insert("command_blocks".to_string(), self.world.command_blocks_to_string());
+        }
+        if self.world.has_structure_blocks() {
+            props.insert("structure_blocks".into(), self.world.structure_blocks_to_string());
         }
         // v1.0 final F9: only while some legacy wall waits, so other
         // worlds' level files don't change.

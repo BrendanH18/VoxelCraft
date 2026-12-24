@@ -87,6 +87,8 @@ pub struct Agent {
     /// The server resolves this after returning the profile to the player
     /// list, so selectors can find the agent itself as well as its peers.
     pub book_use: Option<crate::session::interact::Used>,
+    /// The CLI host supplies the authenticated profile name after placement.
+    pub placed_structure: Option<IVec3>,
     input: MoveInput,
     mining: bool,
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
@@ -131,6 +133,7 @@ impl Agent {
             swings: 0,
             events: Vec::new(),
             book_use: None,
+            placed_structure: None,
             input: MoveInput::default(),
             mining: false,
             eating: false,
@@ -599,6 +602,9 @@ impl Agent {
                         self.book_use = Some(done.used);
                     }
                     Used::Placed(crate::session::placement::Outcome::Placed { cell, block, .. }) => {
+                        if block.is_structure_block() {
+                            self.placed_structure = Some(cell);
+                        }
                         self.emit(Event::Placed(cell, block));
                     }
                     Used::Bucket(effect) => self.emit(Event::Bucket(effect)),
@@ -616,6 +622,12 @@ impl Agent {
                     Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),
                     Used::EditSign { .. } => return Err("signs are written with: sign x y z front|back [lines]".into()),
+                    Used::EditStructureBlock { cell } => {
+                        return Err(format!(
+                            "use data get block {} {} {} to inspect this structure block",
+                            cell.x, cell.y, cell.z
+                        ));
+                    }
                     Used::OpenVehicle(_) => return Err("that vehicle has storage; use chest take/put".into()),
                     Used::OpenMerchant(_) => return Err("use trade to see this villager's offers".into()),
                     Used::Utility { effect: crate::world::utilities::interact::Effect::EnderChest, .. } => {

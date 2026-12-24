@@ -20,6 +20,7 @@ pub struct Contents {
     sign: Option<SignEntity>,
     /// v1.5: a command block's command and settings.
     command_block: Option<super::command_block::Entity>,
+    structure: Option<Box<super::structure_block::Entity>>,
     /// v1.14: the mob a spawner makes.
     spawner: Option<crate::entity::MobKind>,
 }
@@ -31,6 +32,7 @@ impl Contents {
             && self.kept.is_empty()
             && self.sign.is_none()
             && self.command_block.is_none()
+            && self.structure.is_none()
             && self.spawner.is_none()
     }
 
@@ -49,6 +51,7 @@ impl Contents {
                 .as_ref()
                 .map_or(0, |c| c.base.command.len() + text(&c.base.custom_name) + text(&c.base.last_output))
             + self.spawner.map_or(0, |k| k.name().len())
+            + self.structure.as_deref().map_or(0, |e| e.to_snbt().len())
     }
 }
 
@@ -113,6 +116,7 @@ impl World {
             kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
             command_block: self.command_block(p).cloned(),
+            structure: self.structure_block(p).cloned().map(Box::new),
             spawner: self.spawner(p),
         }
     }
@@ -144,6 +148,9 @@ impl World {
         if let Some(entity) = &contents.command_block {
             self.load_command_block(p, entity, true);
         }
+        if let Some(entity) = contents.structure.as_deref() {
+            self.clone_structure_block(p, entity.clone());
+        }
         self.renew_spawner(p, contents.spawner);
     }
 
@@ -154,6 +161,7 @@ impl World {
             && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)
             && self.command_block(a) == self.command_block(b)
+            && self.structure_block(a) == self.structure_block(b)
             && self.spawner(a) == self.spawner(b)
     }
 }

@@ -226,9 +226,9 @@ fn yaw_pitch(rotation: [f64; 2]) -> Tag {
 }
 
 /// `Entity.load`'s motion: components over 10 blocks a tick become 0.
-fn motion_of(data: &Compound) -> DVec3 {
+pub(super) fn motion_of(data: &Compound) -> DVec3 {
     let m = data.vec3("Motion").unwrap_or_default();
-    DVec3::from_array(m.map(|v| if v.abs() > 10.0 { 0.0 } else { v }))
+    DVec3::from_array(m.map(|v| if !v.is_finite() || v.abs() > 10.0 { 0.0 } else { v }))
 }
 
 /// `Entity.load`'s position: 0 when missing, `y` clamped.

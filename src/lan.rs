@@ -211,6 +211,8 @@ pub enum Packet {
     /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
     /// 32,500-character command is far over a `Command`'s 1024 bytes.
     CommandBlock(String),
+    /// One edit of a host-opened structure block, including its serial.
+    StructureBlock(String),
     /// v1.6 Track 5: an ordered part of the host's scoreboard (the JSON a
     /// state snapshot's `scoreboard` key carries) when it is too large for
     /// one snapshot. The guest applies it once the `last` part arrives.
@@ -411,6 +413,7 @@ pub const MAX_PACK_BYTES: usize = 32 * 1024 * 1024;
 /// v1.5: the largest command block edit: 32,500 characters of up to four
 /// UTF-8 bytes each, with room for the JSON around them.
 pub const MAX_COMMAND_BLOCK_EDIT: usize = 4 * crate::world::command_block::MAX_COMMAND + 1024;
+pub const MAX_STRUCTURE_EDIT: usize = 4096;
 
 /// v1.5 Track 6 (DEF-04): the largest skin a `Skin` packet carries: the
 /// model, the image flag and 64 × 64 RGBA.
@@ -692,6 +695,13 @@ impl Packet {
                     return Err(bad("command block edit too long"));
                 }
                 out.push(14);
+                out.extend_from_slice(json.as_bytes());
+            }
+            Self::StructureBlock(json) => {
+                if json.is_empty() || json.len() > MAX_STRUCTURE_EDIT {
+                    return Err(bad("invalid structure block edit length"));
+                }
+                out.push(40);
                 out.extend_from_slice(json.as_bytes());
             }
             Self::StyledChat(json) => {
@@ -1017,6 +1027,14 @@ impl Packet {
                 }
                 let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
                 Self::CommandBlock(json)
+            }
+            40 => {
+                if r.0.is_empty() || r.0.len() > MAX_STRUCTURE_EDIT {
+                    return Err(bad("invalid structure block edit length"));
+                }
+                Self::StructureBlock(
+                    std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned(),
+                )
             }
             17 => {
                 let last = r.u8()?;

@@ -360,7 +360,7 @@ impl Game {
         }
         let due = std::iter::once(&self.world)
             .chain(self.levels.iter().map(|l| &l.world))
-            .any(|w| w.has_command_block_ticks())
+            .any(|w| w.has_command_block_ticks() || w.has_structure_edges())
             || std::iter::once(&self.mobs.entities)
                 .chain(self.levels.iter().map(|l| &l.entities))
                 .any(|e| e.minecarts.iter().any(|c| c.command_due));

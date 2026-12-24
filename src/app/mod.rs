@@ -106,6 +106,7 @@ mod spectator;
 mod split;
 mod startup;
 mod statistics;
+mod structure_block_edit;
 // v1.12 Track 2.
 mod suggestions;
 mod tab_list;
@@ -2656,6 +2657,12 @@ impl Game {
             }
             Used::Lectern { cell } => self.open_lectern(cell),
             Used::EditCommandBlock { cell } => self.open_command_target(command_block_edit::Edited::Block(cell)),
+            Used::EditStructureBlock { cell } => self.open_structure_block(cell),
+            Used::Placed(voxelcraft::session::placement::Outcome::Placed { cell, block, .. })
+                if block.is_structure_block() =>
+            {
+                self.world.structure_author(cell, &self.lan.profile);
+            }
             Used::EditCommandCart(id) => self.open_command_target(command_block_edit::Edited::Cart(id)),
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
@@ -2887,6 +2894,7 @@ impl Game {
                 Some(b) if voxelcraft::world::command_block::owns(b.0) => {
                     self.open_command_target(command_block_edit::Edited::Block(p));
                 }
+                Some(b) if b.is_structure_block() => self.open_structure_block(p),
                 _ => log::warn!("--open-block {p}: no container there"),
             }
         }

@@ -195,6 +195,7 @@ impl PackManager {
         self.repository = candidate.repository;
         self.config = candidate.config;
         self.packs = candidate.packs;
+        self.templates = Default::default();
         let loot = Arc::new(candidate.loot);
         self.checked_loot = Some(loot.clone());
         self.install();

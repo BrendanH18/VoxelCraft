@@ -421,7 +421,7 @@ impl HeadlessHost {
                     Packet::Skin { .. } => continue,
                     // The harness opens no GUI screens. Its block use is
                     // the agent's `place` and edits are checked below.
-                    Packet::CommandBlock(_) | Packet::SignUpdate { .. } => continue,
+                    Packet::CommandBlock(_) | Packet::StructureBlock(_) | Packet::SignUpdate { .. } => continue,
                     // v1.8 Track 7: kept, as Java's server logs them.
                     Packet::CustomClick { id, payload } => {
                         self.custom_clicks.push((name.to_owned(), id, payload));

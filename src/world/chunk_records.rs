@@ -245,7 +245,7 @@ macro_rules! system {
 /// restored (the order `Game::restore_dimension` loads the level file in).
 /// Redstone and hopper scheduling (`redstone`, `automation`) stay in the
 /// level file: they are scheduled ticks with a world-wide clock.
-fn systems() -> [System; 22] {
+fn systems() -> [System; 23] {
     [
         System { key: "falling", take: take_falling, load: load_falling },
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
@@ -292,6 +292,7 @@ fn systems() -> [System; 22] {
             load_command_blocks,
             [a b: command_blocks.map, c d: command_blocks.placed]
         ),
+        system!("structure_blocks", structure_blocks_to_string, load_structure_blocks, [a b: structure_blocks.map]),
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
         system!("legacy_walls", legacy_walls_to_string, load_legacy_walls, [a b: legacy_walls]),
@@ -411,6 +412,7 @@ impl World {
                     for (key, text) in record.state {
                         match key.as_str() {
                             "command_blocks" => placed_later.push(text),
+                            "structure_blocks" => self.load_structures_after(&text, generation),
                             "wood" => signs_later.push(text),
                             _ => {}
                         }

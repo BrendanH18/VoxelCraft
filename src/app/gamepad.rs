@@ -1377,6 +1377,12 @@ impl Game {
             Request::Open(Used::EditCommandBlock { cell }) => {
                 self.open_pad_command_edit(&name, super::command_block_edit::Edited::Block(cell));
             }
+            Request::Open(Used::EditStructureBlock { cell }) => self.open_pad_structure(&name, cell),
+            Request::Open(Used::Placed(voxelcraft::session::placement::Outcome::Placed { cell, block, .. }))
+                if block.is_structure_block() =>
+            {
+                self.world.structure_author(cell, &name);
+            }
             Request::Open(Used::EditCommandCart(id)) => {
                 self.open_pad_command_edit(&name, super::command_block_edit::Edited::Cart(id));
             }

@@ -115,6 +115,7 @@ pub(super) fn participates(b: Block) -> bool {
         || super::utilities::dripleaf_of(b).is_some()
         || super::crafter::owns(b.0)
         || super::command_block::owns(b.0)
+        || b.is_structure_block()
 }
 
 pub(super) fn is_wire(b: Block) -> bool {
@@ -789,6 +790,9 @@ impl World {
         // v1.5 Track 4: `CommandBlock.neighborChanged`.
         if super::command_block::owns(b.0) {
             return self.command_block_neighbor_changed(p);
+        }
+        if b.is_structure_block() {
+            return self.structure_neighbor_changed(p);
         }
         if super::utilities::dripleaf_of(b).is_some() {
             return self.dripleaf_neighbor_changed(p);

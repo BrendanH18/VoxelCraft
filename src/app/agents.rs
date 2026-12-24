@@ -803,6 +803,9 @@ impl Game {
                         &mut self.mobs.entities,
                         &others,
                     );
+                    if let Some(cell) = bot.agent.placed_structure.take() {
+                        self.world.structure_author(cell, &req.player);
+                    }
                     // The local CLI has no sign editor. A place can
                     // open one even when it returns a usage error.
                     // A later explicit sign command claims its own.

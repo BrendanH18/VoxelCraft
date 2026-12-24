@@ -44,8 +44,14 @@ pub trait BlockEntityNbt: Sync {
 }
 
 /// Every kind, in the order they are asked.
-pub static PROVIDERS: &[&dyn BlockEntityNbt] =
-    &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns, &super::spawner_nbt::Spawners];
+pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[
+    &Containers,
+    &Signs,
+    &CommandBlocks,
+    &world::structure_block::Nbt,
+    &super::books::Lecterns,
+    &super::spawner_nbt::Spawners,
+];
 
 /// Only admit inline data for a block whose provider can load it. Keep
 /// rejecting data on unsupported blocks before changing the world.
@@ -53,6 +59,7 @@ pub(super) fn accepts_input(block: Block) -> bool {
     world::chest::is_chest(block)
         || world::wood::signs::sign(block).is_some()
         || world::command_block::owns(block.0)
+        || block.is_structure_block()
         || world::workstations::is_lectern(block)
         || block == Block::SPAWNER
 }
@@ -358,9 +365,22 @@ impl BlockEntityNbt for CommandBlocks {
     }
 
     fn save(&self, world: &World, p: IVec3) -> Compound {
+        let Some(entity) = world.command_block(p) else { return Compound::new() };
+        let serde_json::Value::Object(map) = entity.save() else { return Compound::new() };
         let mut out = Compound::new();
-        let Some(entity) = world.command_block(p) else { return out };
-        let serde_json::Value::Object(map) = entity.save() else { return out };
+        Self::write_fields(&mut out, map);
+        out
+    }
+
+    fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+        let entity = crate::world::command_block::Entity::load(&Self::read_fields(data));
+        world.load_command_block(p, &entity, false);
+    }
+}
+
+impl CommandBlocks {
+    /// Shared with the command block in a template's minecart.
+    pub(super) fn write_fields(out: &mut Compound, map: serde_json::Map<String, serde_json::Value>) {
         for (key, value) in map {
             let tag = match value {
                 serde_json::Value::Bool(b) => Tag::bool(b),
@@ -371,10 +391,9 @@ impl BlockEntityNbt for CommandBlocks {
             };
             out.put(key, tag);
         }
-        out
     }
 
-    fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+    pub(super) fn read_fields(data: &Compound) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         for (key, tag) in data.iter() {
             let value = match key {
@@ -394,7 +413,6 @@ impl BlockEntityNbt for CommandBlocks {
             };
             map.insert(key.to_string(), value);
         }
-        let entity = crate::world::command_block::Entity::load(&serde_json::Value::Object(map));
-        world.load_command_block(p, &entity, false);
+        serde_json::Value::Object(map)
     }
 }

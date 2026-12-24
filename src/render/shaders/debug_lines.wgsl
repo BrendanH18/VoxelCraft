@@ -17,14 +17,29 @@ fn depth(p: vec3<f32>) -> f32 {
 }
 
 @vertex fn vs_main(
-    @builtin(vertex_index) index: u32,
-    @location(0) start: vec3<f32>,
+    @builtin(vertex_index) vertex: u32,
+    @location(0) lo: vec3<f32>,
     @location(1) width: f32,
-    @location(2) end: vec3<f32>,
+    @location(2) hi: vec3<f32>,
     @location(3) color: vec4<f32>,
 ) -> Output {
     var out: Output;
     out.color = color;
+    var start = lo;
+    var end = hi;
+    // Vertices 0..5 draw a single segment. For a box, draw four
+    // parallel edges per axis from the two supplied corners.
+    if vertex >= 6u {
+        let edge = vertex / 6u - 1u;
+        let axis = edge / 4u;
+        let u = (axis + 1u) % 3u;
+        let v = (axis + 2u) % 3u;
+        start[u] = select(lo[u], hi[u], (edge & 1u) != 0u);
+        start[v] = select(lo[v], hi[v], (edge & 2u) != 0u);
+        end = start;
+        end[axis] = hi[axis];
+    }
+    let index = vertex % 6u;
     // Two triangles: which end, and which side of the line.
     let at_end = index == 1u || index == 3u || index == 4u;
     let right = index == 2u || index == 4u || index == 5u;

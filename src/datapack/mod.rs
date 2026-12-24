@@ -44,6 +44,8 @@ pub struct PackManager {
     /// World-start registry. Changing data packs in play takes effect for
     /// these files only on the next open.
     pub dimensions: crate::world::custom_dimension::Registry,
+    /// Shared across this world's levels, dropped with the pack selection.
+    pub(crate) templates: crate::commands::template::Templates,
     config: DataPackConfig,
     packs: Arc<DataPacks>,
     /// A checked selection shares its parsed loot with the game and
@@ -69,6 +71,7 @@ impl PackManager {
         Self {
             repository,
             dimensions: Default::default(),
+            templates: Default::default(),
             config: DataPackConfig::default(),
             packs: Arc::new(DataPacks::vanilla()),
             checked_loot: None,
@@ -93,7 +96,15 @@ impl PackManager {
             log::warn!("{w}");
         }
         let packs = Arc::new(load(&repository));
-        Self { repository, config, packs, dimensions: Default::default(), checked_loot: None, pending: None }
+        Self {
+            repository,
+            config,
+            packs,
+            templates: Default::default(),
+            dimensions: Default::default(),
+            checked_loot: None,
+            pending: None,
+        }
     }
 
     /// Makes these packs the running game's data.
@@ -153,7 +164,7 @@ impl CreateError {
 }
 
 /// `FileUtil.isValidPathSegment`: `[-._a-z0-9]+`, not `.` or `..`.
-fn valid_segment(id: &str) -> bool {
+pub(crate) fn valid_segment(id: &str) -> bool {
     id != "."
         && id != ".."
         && !id.is_empty()
@@ -162,7 +173,7 @@ fn valid_segment(id: &str) -> bool {
 
 /// `FileUtil.isPathPartPortable`: not ending in `.` nor one of Windows'
 /// reserved names (`RESERVED_WINDOWS_FILENAMES`).
-fn portable(id: &str) -> bool {
+pub(crate) fn portable(id: &str) -> bool {
     if id.ends_with('.') {
         return false;
     }

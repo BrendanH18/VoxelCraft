@@ -696,7 +696,10 @@ impl Game {
             let border = self.border_wall(camera, scene.alpha);
             self.renderer.set_world_border(&border);
             // The debug keys belong to the keyboard player's view.
-            self.renderer.set_debug_lines(None);
+            let mut markers = crate::render::debug_lines::Lines::default();
+            markers.clear(camera);
+            markers.structures(&self.world, &a.session);
+            self.renderer.set_debug_lines(Some(&markers));
             let mut params = FrameParams {
                 mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
                 flat: self.world.generator.is_flat(),

@@ -222,12 +222,14 @@ impl Game {
     ) {
         let [boxes, borders] = [Entry::HITBOXES, Entry::CHUNK_BORDERS].map(|e| self.debug_shows(e));
         let axis = self.axes_crosshair();
-        if !(boxes || borders || axis) {
+        let structures = self.session.can_use_game_master_blocks() || self.session.mode == GameMode::Spectator;
+        if !(boxes || borders || axis || structures) {
             self.renderer.set_debug_lines(None);
             return;
         }
         let mut lines = std::mem::take(&mut self.debug.lines);
         lines.clear(camera);
+        lines.structures(&self.world, &self.session);
         if boxes {
             // The one looked through isn't drawn, nor its box.
             let own = self.camera.first_person().then(|| self.camera_entity()).flatten();

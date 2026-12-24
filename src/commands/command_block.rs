@@ -46,6 +46,7 @@ impl Server<'_> {
     /// computer's time zone) for `LastOutput`'s stamp.
     pub fn run_command_blocks(&mut self, clock: i64) {
         for l in 0..self.levels.len() {
+            self.run_structure_edges(l);
             let fired = self.levels[l].world.take_command_block_ticks();
             for p in fired {
                 self.tick_command_block(l, p, clock);

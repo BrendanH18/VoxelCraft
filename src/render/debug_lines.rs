@@ -33,6 +33,9 @@ pub struct Lines {
     pub solid: Vec<Line>,
     /// Always on top.
     pub on_top: Vec<Line>,
+    /// Invisible-block markers. Each instance is a pair of
+    /// opposite corners, expanded into twelve edges by the vertex shader.
+    boxes: Vec<Line>,
 }
 
 fn linear(argb: u32) -> [u8; 4] {
@@ -46,13 +49,14 @@ fn linear(argb: u32) -> [u8; 4] {
 
 impl Lines {
     pub fn is_empty(&self) -> bool {
-        self.solid.is_empty() && self.on_top.is_empty()
+        self.solid.is_empty() && self.on_top.is_empty() && self.boxes.is_empty()
     }
 
     pub fn clear(&mut self, camera: DVec3) {
         self.camera = camera;
         self.solid.clear();
         self.on_top.clear();
+        self.boxes.clear();
     }
 
     fn between(&self, a: DVec3, b: DVec3, argb: u32, width: f32) -> Line {
@@ -92,6 +96,53 @@ impl Lines {
         }
     }
 
+    pub fn structures(&mut self, world: &crate::world::World, viewer: &voxelcraft::session::PlayerSession) {
+        if !viewer.can_use_game_master_blocks() && viewer.mode != voxelcraft::rules::GameMode::Spectator {
+            return;
+        }
+        let previews = world.structure_previews(self.camera);
+        if previews.is_empty() {
+            return;
+        }
+        for b in &previews {
+            // CuboidGizmo tints the three edges meeting at the low corner.
+            let edges = Self::edges(b.lo.as_dvec3(), b.hi.as_dvec3() + 1.0);
+            for (i, (a, b)) in edges.into_iter().enumerate() {
+                let color = match i {
+                    0 => 0xFFE5_6A6A,
+                    4 => 0xFF6A_E56A,
+                    8 => 0xFF6A_6AE5,
+                    _ => 0xFFE5_E5E5,
+                };
+                self.line(a, b, color, WIDTH);
+            }
+        }
+        let colors = [0xFF7F_7FFF, 0xFFFF_BFBF, 0xFFFF_0000, 0xFFFF_FF00].map(linear);
+        let mut left = MOST_MARKERS;
+        for b in previews.into_iter().filter(|b| b.show_air) {
+            for y in b.lo.y..=b.hi.y {
+                for z in b.lo.z..=b.hi.z {
+                    for x in b.lo.x..=b.hi.x {
+                        if left == 0 {
+                            return;
+                        }
+                        left -= 1;
+                        let p = glam::IVec3::new(x, y, z);
+                        let Some(block) = world.get_block(p) else { continue };
+                        let Some((radius, color)) = marker(block) else { continue };
+                        let center = (p.as_dvec3() + 0.5 - self.camera).as_vec3();
+                        self.boxes.push(Line {
+                            start: (center - radius).to_array(),
+                            end: (center + radius).to_array(),
+                            width: WIDTH,
+                            color: colors[color],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub fn cuboid_on_top(&mut self, min: DVec3, max: DVec3, argb: u32, width: f32) {
         for (a, b) in Self::edges(min, max) {
             self.line_on_top(a, b, argb, width);
@@ -122,7 +173,22 @@ pub(super) struct DebugLines {
     /// Made when the first line shows.
     buffer: Option<wgpu::Buffer>,
     /// How many of each there are: the hidden ones first.
-    count: [u32; 2],
+    count: [u32; 3],
+}
+
+const MOST_MARKERS: usize = 48 * 48 * 48;
+
+fn marker(block: crate::world::block::Block) -> Option<(f32, usize)> {
+    use crate::world::block::Block;
+    if block == Block::AIR {
+        return Some((0.10, 0));
+    }
+    Some(match block.base() {
+        Block::STRUCTURE_VOID => (0.05, 1),
+        Block::BARRIER => (0.05, 2),
+        Block::LIGHT => (0.05, 3),
+        _ => return None,
+    })
 }
 
 /// More than a crowded world needs: about 2,000 entities' shapes.
@@ -183,16 +249,20 @@ impl DebugLines {
             })
         };
         let [solid, on_top] = make(device, format);
-        Self { solid, on_top, make: Box::new(make), buffer: None, count: [0; 2] }
+        Self { solid, on_top, make: Box::new(make), buffer: None, count: [0; 3] }
     }
 
     pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         let Some(buffer) = &self.buffer else { return };
-        let [solid, on_top] = self.count;
-        if solid + on_top == 0 {
+        let [solid, on_top, boxes] = self.count;
+        if solid + on_top + boxes == 0 {
             return;
         }
         pass.set_vertex_buffer(0, buffer.slice(..));
+        if boxes > 0 {
+            pass.set_pipeline(&self.solid);
+            pass.draw(6..78, solid + on_top..solid + on_top + boxes);
+        }
         for (pipeline, range) in [(&self.solid, 0..solid), (&self.on_top, solid..solid + on_top)] {
             if !range.is_empty() {
                 pass.set_pipeline(pipeline);
@@ -206,12 +276,12 @@ impl Renderer {
     /// Sets the next view's debug lines, which must be relative to its
     /// `FrameParams::camera`. None draws none.
     pub fn set_debug_lines(&mut self, lines: Option<&Lines>) {
-        self.debug_lines.count = [0; 2];
+        self.debug_lines.count = [0; 3];
         let Some(lines) = lines.filter(|l| !l.is_empty()) else { return };
         let solid = lines.solid.len().min(MOST_LINES);
         let on_top = lines.on_top.len().min(MOST_LINES - solid);
         let size = std::mem::size_of::<Line>() as u64;
-        let need = (solid + on_top) as u64 * size;
+        let need = (solid + on_top + lines.boxes.len()) as u64 * size;
         let pass = &mut self.debug_lines;
         if pass.buffer.as_ref().is_none_or(|b| b.size() < need) {
             pass.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -224,6 +294,79 @@ impl Renderer {
         let buffer = pass.buffer.as_ref().expect("made above");
         self.queue.write_buffer(buffer, 0, bytemuck::cast_slice(&lines.solid[..solid]));
         self.queue.write_buffer(buffer, solid as u64 * size, bytemuck::cast_slice(&lines.on_top[..on_top]));
-        pass.count = [solid as u32, on_top as u32];
+        self.queue.write_buffer(buffer, (solid + on_top) as u64 * size, bytemuck::cast_slice(&lines.boxes));
+        pass.count = [solid as u32, on_top as u32, lines.boxes.len() as u32];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::World;
+    use crate::world::block::Block;
+    use crate::world::structure_block::{Entity, Mode};
+    use crate::world::terrain::Generator;
+    use glam::{IVec2, IVec3};
+    use std::sync::Arc;
+    use voxelcraft::entity::PlayerId;
+    use voxelcraft::rules::GameMode;
+    use voxelcraft::session::PlayerSession;
+
+    #[test]
+    fn structure_block_preview_permissions_range_outline_and_marker_colors() {
+        let mut world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        world.load_test_column(IVec2::ZERO, 64);
+        let p = IVec3::new(8, 80, 8);
+        let eye = p.as_dvec3() + 0.5;
+        let mut session = PlayerSession::new(PlayerId::HOST, eye);
+        let mut lines = Lines::default();
+        lines.clear(eye);
+        world.set_block(p, Block::STRUCTURE_BLOCK);
+        let save = Entity {
+            mode: Mode::Save,
+            size: IVec3::new(5, 1, 1),
+            offset: IVec3::X,
+            show_air: true,
+            show_box: false,
+            ..Entity::default()
+        };
+        assert!(world.set_structure_block(p, save.clone()));
+        for (i, b) in [Block::STRUCTURE_VOID, Block::BARRIER, Block::LIGHT, Block::STONE].into_iter().enumerate() {
+            assert!(world.set_block(p + IVec3::X * (2 + i as i32), b));
+        }
+        session.mode = GameMode::Creative;
+        session.operator = false;
+        lines.structures(&world, &session);
+        assert!(lines.is_empty());
+        session.operator = true;
+        lines.structures(&world, &session);
+        assert_eq!(lines.solid.len(), 12);
+        assert_eq!(lines.solid[0].start, [0.5, -0.5, -0.5]);
+        assert_eq!(lines.solid[0].end, [5.5, -0.5, -0.5]);
+        assert_ne!(lines.solid[0].color, lines.solid[4].color);
+        assert_eq!(lines.solid[1].color, linear(0xFFE5_E5E5));
+        let colors = lines.boxes.iter().map(|l| l.color).collect::<Vec<_>>();
+        assert_eq!(colors, [0xFF7F_7FFF, 0xFFFF_BFBF, 0xFFFF_0000, 0xFFFF_FF00].map(linear));
+        assert!((lines.boxes[0].start[0] - 0.9).abs() < 1e-5);
+        assert!((lines.boxes[1].start[0] - 1.95).abs() < 1e-5);
+
+        session.mode = GameMode::Spectator;
+        session.operator = false;
+        lines.clear(eye + DVec3::X * 96.0);
+        lines.structures(&world, &session);
+        assert_eq!(lines.boxes.len(), 4);
+        lines.clear(eye + DVec3::X * 96.01);
+        lines.structures(&world, &session);
+        assert!(lines.is_empty());
+        lines.clear(eye);
+        for mode in [Mode::Corner, Mode::Data, Mode::Load] {
+            world.set_structure_block(p, Entity { mode, ..save.clone() });
+            lines.structures(&world, &session);
+            assert!(lines.is_empty());
+        }
+        world.set_structure_block(p, Entity { mode: Mode::Load, show_box: true, ..save });
+        lines.structures(&world, &session);
+        assert_eq!(lines.solid.len(), 12);
+        assert!(lines.boxes.is_empty());
     }
 }

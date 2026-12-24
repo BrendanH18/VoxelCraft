@@ -144,6 +144,7 @@ fn reads_power(b: Block) -> bool {
         || super::crafter::owns(b.0)
         // v1.5 Track 4: so does `CommandBlock.neighborChanged`.
         || super::command_block::owns(b.0)
+        || b.is_structure_block()
     {
         return true;
     }

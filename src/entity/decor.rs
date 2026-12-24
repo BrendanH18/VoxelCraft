@@ -183,7 +183,7 @@ impl Decor {
         d
     }
 
-    fn new(kind: Kind, cell: IVec3, facing: IVec3) -> Self {
+    pub(crate) fn new(kind: Kind, cell: IVec3, facing: IVec3) -> Self {
         let pos = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         Decor {
             tags: Default::default(),

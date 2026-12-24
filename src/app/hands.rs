@@ -622,6 +622,7 @@ impl Actor<'_> {
             | Used::EditSign { .. }
             | Used::Lectern { .. }
             | Used::EditCommandBlock { .. }
+            | Used::EditStructureBlock { .. }
             | Used::EditCommandCart(_)
             | Used::OpenBook { .. }
             | Used::LecternBook { .. }
@@ -829,6 +830,9 @@ impl Actor<'_> {
                 match placement {
                     Outcome::Placed { cell, block, kind, .. } => {
                         audio.block_place(if kind == Kind::Bed { Block::WOOL } else { block }, cell);
+                        if block.is_structure_block() {
+                            self.requests.push(Request::Open(done.used));
+                        }
                         // `SignBlock.setPlacedBy`: the placer edits the front.
                         if crate::world::wood::signs::sign(block).is_some() {
                             self.requests.push(Request::Open(Used::EditSign { cell, front: true }));

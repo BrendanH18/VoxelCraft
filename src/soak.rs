@@ -208,6 +208,9 @@ fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, Strin
     if world.has_command_blocks() {
         props.insert("command_blocks".to_string(), world.command_blocks_to_string());
     }
+    if world.has_structure_blocks() {
+        props.insert("structure_blocks".into(), world.structure_blocks_to_string());
+    }
     entities.save_props(&mut props);
     if let Some(fight) = &entities.fight {
         props.insert("dragon".to_string(), fight.serialize(&entities.crystals));
@@ -306,6 +309,9 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     }
     if let Some(v) = get("command_blocks") {
         world.load_command_blocks(v);
+    }
+    if let Some(v) = get("structure_blocks") {
+        world.load_structure_blocks(v);
     }
     if let Some(v) = get("potent_sulfur") {
         world.load_potent_sulfur(v);

@@ -122,7 +122,7 @@ pub(super) enum Effect {
 }
 
 impl Trident {
-    fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
+    pub(crate) fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
         Self {
             watch: super::targets::next_watch(),
             uuid: Default::default(),

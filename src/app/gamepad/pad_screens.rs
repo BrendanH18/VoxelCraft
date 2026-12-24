@@ -166,6 +166,16 @@ impl Game {
         seat.screens_back = None;
     }
 
+    pub(in crate::app) fn open_pad_structure(&mut self, name: &str, p: glam::IVec3) {
+        let Some(screen) = self.structure_screen(p, Editor::Seat(name.to_owned())) else { return };
+        let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name && s.menu.is_none()) else { return };
+        seat.screens.close();
+        seat.screens.show_focus();
+        seat.screens.open(screen);
+        seat.open(Menu::Screens);
+        seat.screens_back = None;
+    }
+
     /// v1.6 Track 6: the on-screen keyboard over controller player
     /// `name`'s screen, for its focused text box.
     pub(in crate::app) fn open_pad_keys(&mut self, name: &str) {

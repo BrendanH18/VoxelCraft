@@ -1,0 +1,88 @@
+//! The generated source of a world's structure templates. Only a game
+//! master can request a disk save. Never follow links inside a shared
+//! world, and leave an existing structure intact if writing fails.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+
+use crate::datapack::PackManager;
+use crate::nbt::binary::STRUCTURE_BYTES;
+use crate::world::structure_block::template_id;
+
+// Windows directory junctions can redirect access without reporting a
+// symbolic link. Keep reparse points out of the generated tree as well.
+fn ordinary(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    !meta.is_symlink()
+}
+
+fn directory_ok(path: &std::path::Path) -> io::Result<bool> {
+    let meta = fs::symlink_metadata(path)?;
+    Ok(meta.is_dir() && ordinary(&meta))
+}
+
+fn path(manager: &PackManager, id: &str, create: bool) -> io::Result<PathBuf> {
+    let invalid = || io::Error::other("Invalid structure path");
+    let id = template_id(id).ok_or_else(invalid)?;
+    let (ns, path) = id.split_once(':').ok_or_else(invalid)?;
+    let mut directory = manager.dir().ok_or_else(invalid)?;
+    if !directory.pop() || !directory_ok(&directory)? {
+        return Err(invalid());
+    }
+    let mut parts = path.split('/');
+    let file = parts.next_back().ok_or_else(invalid)?;
+    for part in ["generated", ns, "structure"].into_iter().chain(parts) {
+        directory.push(part);
+        if create
+            && let Err(e) = fs::create_dir(&directory)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+        if !directory_ok(&directory)? {
+            return Err(invalid());
+        }
+    }
+    let file = directory.join(format!("{file}.nbt"));
+    match fs::symlink_metadata(&file) {
+        Ok(meta) if meta.is_file() && ordinary(&meta) => Ok(file),
+        Err(e) if create && e.kind() == io::ErrorKind::NotFound => Ok(file),
+        _ => Err(invalid()),
+    }
+}
+
+pub(super) fn read(manager: &PackManager, id: &str) -> Option<Vec<u8>> {
+    let path = path(manager, id, false).ok()?;
+    let file = fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > STRUCTURE_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(STRUCTURE_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= STRUCTURE_BYTES).then_some(bytes)
+}
+
+pub(super) fn write(manager: &PackManager, id: &str, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() > STRUCTURE_BYTES {
+        return Err(io::Error::other("Structure file too large"));
+    }
+    let file = path(manager, id, true)?;
+    let temp = file.with_file_name(format!(".structure-{}.tmp", std::process::id()));
+    let mut output = fs::File::create_new(&temp)?;
+    let written = output.write_all(bytes).and_then(|()| output.sync_all());
+    drop(output);
+    let result = written.and_then(|()| fs::rename(&temp, file));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}

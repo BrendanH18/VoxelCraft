@@ -988,9 +988,9 @@ impl Arrow {
         self.pickup && self.stuck && self.shake <= 0.0
     }
 
-    /// v1.14 Track 19: a guest's copy of one stuck in a block, `shake`
+    /// A guest's or a template's copy of one stuck in a block, `shake`
     /// ticks from still.
-    pub(super) fn set_stuck(&mut self, shake: u8) {
+    pub(crate) fn set_stuck(&mut self, shake: u8) {
         self.stuck = true;
         self.shake = f32::from(shake).min(SHAKE_TICKS);
     }

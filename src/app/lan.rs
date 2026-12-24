@@ -117,6 +117,8 @@ pub(super) struct Peer {
     /// v1.5 Track 4: a command block edit screen this client should open,
     /// with what it shows, numbered like `sign_edit`.
     command_edit: Option<(Value, u32)>,
+    structure_edit: Option<super::structure_block_edit::Request>,
+    structure_serial: u32,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
     /// v1.4 Track 3: the advancement revision this client last got.
@@ -301,6 +303,7 @@ impl Peer {
         self.open = false;
         self.body.container = Container::Inventory;
         self.sign_edit = None;
+        self.structure_edit = None;
         self.lectern = Default::default();
         self.book_open.0 = None;
     }
@@ -340,6 +343,8 @@ impl Peer {
             book_open: (None, 0),
             lectern: Default::default(),
             command_edit: None,
+            structure_edit: None,
+            structure_serial: 0,
             recipe_book_sent: None,
             advancements_sent: None,
             scoreboard_sent: None,
@@ -671,6 +676,7 @@ fn names_data(packet: &Packet) -> bool {
     match packet {
         Packet::Book { .. }
         | Packet::CommandBlock(_)
+        | Packet::StructureBlock(_)
         | Packet::CommandSuggestion { .. }
         | Packet::CustomClick { .. } => true,
         Packet::Command(c) => {
@@ -837,6 +843,8 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         // edit screen by serial; boss bars every snapshot).
         "scoreboard",
         "command_edit",
+        "structure_boxes",
+        "structure_edit",
         "boss_bars",
         "recipe_book",
         "advancements",
@@ -1745,6 +1753,7 @@ impl Game {
             Packet::Chat(_)
             | Packet::CustomClick { .. }
             | Packet::CommandBlock(_)
+            | Packet::StructureBlock(_)
             | Packet::SignUpdate { .. }
             | Packet::Click { .. }
             | Packet::Book { .. } => true,
@@ -1804,6 +1813,20 @@ impl Game {
             Packet::CommandBlock(json) => {
                 if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            Packet::StructureBlock(json) => {
+                if let Some(request) = peer.structure_edit.as_ref().filter(|r| r.pending.is_none())
+                    && let Some(answer) = super::structure_block_edit::decode_packet(&json, request.serial)
+                    && let Some(name) = peer.profile.as_deref()
+                {
+                    let target = request.target;
+                    peer.structure_edit = None;
+                    if let super::structure_block_edit::Answer::Edit(action, edit) = answer
+                        && let Some(line) = self.apply_structure_edit(Some(name), target, action, edit)
+                    {
+                        let _ = peer.connection.send(Packet::Chat(line));
+                    }
                 }
             }
             Packet::SignUpdate { serial, lines } => {
@@ -2644,6 +2667,18 @@ impl Game {
                                 peer.command_edit = Some((opened.to_json(), serial));
                             }
                         }
+                        Request::Open(Used::EditStructureBlock { cell }) if self.game_master_now(&name) => {
+                            peer.structure_serial = peer.structure_serial.wrapping_add(1);
+                            peer.structure_edit =
+                                super::structure_block_edit::Request::new(self, cell, peer.structure_serial);
+                        }
+                        Request::Open(Used::Placed(voxelcraft::session::placement::Outcome::Placed {
+                            cell,
+                            block,
+                            ..
+                        })) if block.is_structure_block() => {
+                            self.world.structure_author(cell, &name);
+                        }
                         Request::Open(Used::EditCommandCart(id)) => {
                             let target = super::command_block_edit::Edited::Cart(id);
                             if let Some(opened) = self.command_edit_data(target) {
@@ -3282,6 +3317,16 @@ impl Game {
             if let Some((data, serial)) = peer.command_edit.as_ref().filter(|(d, _)| !d.is_null()) {
                 snapshot["command_edit"] = json!({"serial": serial, "data": data});
             }
+            let viewer = &bot.agent.session;
+            if peer.structure_edit.as_ref().is_some_and(|r| !r.valid(viewer, &self.world, self.dimension)) {
+                peer.structure_edit = None;
+            }
+            if let Some(data) = peer.structure_edit.as_ref().and_then(|request| request.pending.as_ref()) {
+                snapshot["structure_edit"] = data.clone();
+            }
+            if viewer.can_use_game_master_blocks() || viewer.mode == GameMode::Spectator {
+                snapshot["structure_boxes"] = self.world.structure_boxes_json(viewer.player.eye());
+            }
             // v1.6 Track 6: whether the guest is an operator, for its
             // Operator Utilities tab (a wire addition).
             snapshot["operator"] = json!(bot.agent.session.operator);
@@ -3428,6 +3473,11 @@ impl Game {
                 && let Some((data, _)) = &mut peer.command_edit
             {
                 *data = Value::Null;
+            }
+            if snapshot.as_ref().is_some_and(|v| v["structure_edit"].is_object())
+                && let Some(request) = &mut peer.structure_edit
+            {
+                request.pending = None;
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -3898,6 +3948,10 @@ impl Game {
             self.lan.command_serial = serial as u32;
             self.open_command_block_edit(opened);
         }
+        if snapshot["structure_edit"].is_object() {
+            self.open_remote_structure(&snapshot["structure_edit"]);
+        }
+        self.world.receive_structure_boxes(&snapshot["structure_boxes"]);
         // The inventory for a held book always precedes this request.
         let open = &snapshot["book_open"];
         if let Some(serial) = open["serial"].as_u64()
@@ -5228,6 +5282,8 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
 mod seam_tests;
 #[cfg(test)]
 mod spectator_tests;
+#[cfg(test)]
+mod structure_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]

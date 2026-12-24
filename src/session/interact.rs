@@ -41,6 +41,9 @@ pub enum Used {
     EditCommandBlock {
         cell: IVec3,
     },
+    EditStructureBlock {
+        cell: IVec3,
+    },
     /// v1.5 Track 4: the same for a command block minecart
     /// (`MinecartCommandBlock.interact`).
     EditCommandCart(u32),
@@ -391,7 +394,7 @@ impl PlayerSession {
             b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
         }) && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
             // v1.5 Track 4: an operator's click opens a command block.
-            || (world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
+            || (world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0) || b.is_structure_block())
                 && self.can_use_game_master_blocks())
     }
 
@@ -1751,6 +1754,10 @@ impl PlayerSession {
             && self.can_use_game_master_blocks()
         {
             return Ok(Some(Used::EditCommandBlock { cell: pos }));
+        }
+        if !skipped && world.get_block(pos).is_some_and(Block::is_structure_block) && self.can_use_game_master_blocks()
+        {
+            return Ok(Some(Used::EditStructureBlock { cell: pos }));
         }
         if let Some(used) = self.use_colour_block(slot, world, pos, ctx) {
             return Ok(Some(used));
