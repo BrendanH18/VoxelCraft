@@ -121,11 +121,13 @@ impl Entities {
         if !rocking.is_empty() {
             extras["stand_hits"] = rocking.into();
         }
+        self.display_snapshot(&mut extras, near);
         extras
     }
 
     /// Replaces this client's copies with the host's latest [`Entities::replica_extras`].
     pub fn apply_replica_extras(&mut self, v: &Value) {
+        self.apply_display_snapshot(v);
         let list = |key: &str| v[key].as_array().map(|a| a.iter().take(128).collect::<Vec<_>>()).unwrap_or_default();
         self.lightning = list("lightning")
             .into_iter()

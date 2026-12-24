@@ -119,6 +119,7 @@ impl Entities {
             Key::Orb(i) => self.orbs.get(i)?.uuid,
             Key::Cart(i) => self.minecarts.get(i)?.uuid,
             Key::Decor(i) => self.decor.get(i)?.uuid,
+            Key::Display(i) => self.displays.get(i)?.uuid,
             Key::Arrow(i) => self.arrows.get(i)?.uuid,
             Key::Trident(i) => self.tridents.get(i)?.uuid,
             Key::Tnt(i) => self.tnt.get(i)?.uuid,
@@ -135,6 +136,7 @@ impl Entities {
             Key::Orb(i) => &mut self.orbs.get_mut(i)?.uuid,
             Key::Cart(i) => &mut self.minecarts.get_mut(i)?.uuid,
             Key::Decor(i) => &mut self.decor.get_mut(i)?.uuid,
+            Key::Display(i) => &mut self.displays.get_mut(i)?.uuid,
             Key::Arrow(i) => &mut self.arrows.get_mut(i)?.uuid,
             Key::Trident(i) => &mut self.tridents.get_mut(i)?.uuid,
             Key::Tnt(i) => &mut self.tnt.get_mut(i)?.uuid,
@@ -162,6 +164,8 @@ impl Entities {
         let carts = self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts)).map(|e| e.uuid);
         let decor = self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor)).map(|e| e.uuid);
         out.extend(mobs.chain(items).chain(orbs).chain(carts).chain(decor).filter(|u| u.is_some()));
+        let displays = self.displays.iter().chain(stored.iter().flat_map(|c| &c.displays));
+        out.extend(displays.map(|e| e.uuid).filter(|u| u.is_some()));
         // v1.10 Track 6.
         let arrows = self.arrows.iter().chain(stored.iter().flat_map(|c| &c.arrows)).map(|e| e.uuid);
         let tridents = self.tridents.iter().chain(stored.iter().flat_map(|c| &c.tridents)).map(|e| e.uuid);

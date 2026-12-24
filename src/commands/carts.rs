@@ -29,7 +29,7 @@ pub(super) fn from_id(id: &str) -> Option<CartKind> {
 }
 
 /// `BlockState.CODEC`: a block in its default state is its id alone.
-fn state_tag(b: Block) -> Tag {
+pub(crate) fn state_tag(b: Block) -> Tag {
     let id = full_id(state_java_id(b).unwrap_or("air"));
     if from_java_state(&id, &[]) == b {
         return Tag::String(id);
@@ -45,7 +45,7 @@ fn state_tag(b: Block) -> Tag {
 }
 
 /// Reads [`state_tag`]'s; `None` for what is no block state.
-fn state_from_tag(tag: &Tag) -> Option<Block> {
+pub(crate) fn state_from_tag(tag: &Tag) -> Option<Block> {
     let json = match tag {
         Tag::String(id) => serde_json::Value::String(id.clone()),
         Tag::Compound(c) => {

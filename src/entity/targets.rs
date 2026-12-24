@@ -33,6 +33,8 @@ pub enum Key {
     /// v1.14 leftovers: what only a spectator's crosshair finds, which
     /// [`Entities::targets`] doesn't list; [`crate::spectating`] places it.
     Passing(Passing),
+    /// A block, item or text display, marker or interaction.
+    Display(usize),
 }
 
 /// Where an entity is and how it looks.
@@ -127,7 +129,7 @@ impl Entities {
                 Passing::Dragon(_) => Watch::WildDragon(self.sight(falling, p)?.number),
                 _ => Watch::Passing(self.sight(falling, p)?.number),
             },
-            Key::Mob(_) | Key::Item(_) | Key::Orb(_) | Key::Cart(_) | Key::Decor(_) => return None,
+            Key::Mob(_) | Key::Item(_) | Key::Orb(_) | Key::Cart(_) | Key::Decor(_) | Key::Display(_) => return None,
         })
     }
 
@@ -159,6 +161,7 @@ impl Entities {
             .chain(list(self.orbs.len(), Key::Orb))
             .chain(list(self.minecarts.len(), Key::Cart))
             .chain(list(self.decor.len(), Key::Decor))
+            .chain(list(self.displays.len(), Key::Display))
             .chain(list(self.arrows.len(), Key::Arrow))
             .chain(list(self.tridents.len(), Key::Trident))
             .chain(list(self.tnt.len(), Key::Tnt))
@@ -234,6 +237,7 @@ impl Entities {
                 Placement { pos: e.pos, rotation: [0.0; 2], aabb: e.aabb(), eye_height: 1.7 }
             }
             Key::Dragon => dragon_placement(self.fight.as_ref()?.dragon.as_ref()?),
+            Key::Display(i) => self.displays.get(i)?.placement(),
             // [`crate::spectating::placement`]: one may be the world's.
             Key::Passing(_) => return None,
         })
@@ -268,6 +272,7 @@ impl Entities {
             Key::Tnt(_) => "tnt".into(),
             Key::Crystal(_) => "end_crystal".into(),
             Key::Dragon => "ender_dragon".into(),
+            Key::Display(i) => self.displays.get(i).map(|e| e.kind().id().to_owned()).unwrap_or_default(),
             Key::Passing(_) => String::new(),
         }
     }
@@ -282,6 +287,11 @@ impl Entities {
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
             Key::Tnt(_) => "Primed TNT".into(),
             Key::Cart(_) => vehicle_name(&self.target_type(key)),
+            Key::Display(i) => self
+                .displays
+                .get(i)
+                .and_then(|e| e.name.as_ref())
+                .map_or_else(|| title_case(&self.target_type(key)), |t| t.as_str().to_owned()),
             _ => title_case(&self.target_type(key)),
         }
     }
@@ -303,6 +313,7 @@ impl Entities {
             Key::Orb(i) => self.orbs.get(i).map(|e| e.tags),
             Key::Cart(i) => self.minecarts.get(i).map(|e| e.tags),
             Key::Decor(i) => self.decor.get(i).map(|e| e.tags),
+            Key::Display(i) => self.displays.get(i).map(|e| e.tags),
             // v1.12 Track 6: the kinds v1.10 gave scores keep tags too.
             Key::Arrow(i) => self.arrows.get(i).map(|e| e.tags),
             Key::Trident(i) => self.tridents.get(i).map(|e| e.tags),
@@ -320,6 +331,7 @@ impl Entities {
             Key::Orb(i) => self.orbs.get_mut(i).map(|e| &mut e.tags),
             Key::Cart(i) => self.minecarts.get_mut(i).map(|e| &mut e.tags),
             Key::Decor(i) => self.decor.get_mut(i).map(|e| &mut e.tags),
+            Key::Display(i) => self.displays.get_mut(i).map(|e| &mut e.tags),
             Key::Arrow(i) => self.arrows.get_mut(i).map(|e| &mut e.tags),
             Key::Trident(i) => self.tridents.get_mut(i).map(|e| &mut e.tags),
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| &mut e.tags),
@@ -397,6 +409,11 @@ impl Entities {
                     (d.pos, d.previous_pos) = (pos, pos);
                 }
             }
+            Key::Display(i) => {
+                if let Some(e) = self.displays.get_mut(i) {
+                    e.move_to(pos, rotation);
+                }
+            }
             Key::Passing(_) => {}
         }
     }
@@ -414,6 +431,11 @@ impl Entities {
             Key::Item(i) => self.items.get_mut(i).into_iter().for_each(|e| e.yaw = yaw),
             Key::Orb(i) => self.orbs.get_mut(i).into_iter().for_each(|e| e.yaw = yaw),
             Key::Cart(i) => self.minecarts.get_mut(i).into_iter().for_each(|e| e.yaw = yaw),
+            Key::Display(i) => {
+                if let Some(e) = self.displays.get_mut(i) {
+                    e.move_to(e.pos, Some(rotation));
+                }
+            }
             Key::Decor(i) => {
                 let stands = self.decor.get_mut(i).into_iter().filter(|e| e.kind == decor::Kind::Stand);
                 stands.for_each(|e| e.yaw = rotation[0] as f32);
@@ -509,6 +531,7 @@ impl Entities {
                     self.clear_cart(cart.id);
                 }
                 Key::Decor(i) if i < self.decor.len() => drop(self.decor.remove(i)),
+                Key::Display(i) if i < self.displays.len() => drop(self.displays.remove(i)),
                 Key::Arrow(i) if i < self.arrows.len() => drop(self.arrows.remove(i)),
                 Key::Trident(i) if i < self.tridents.len() => drop(self.tridents.remove(i)),
                 Key::Tnt(i) if i < self.tnt.len() => drop(self.tnt.remove(i)),

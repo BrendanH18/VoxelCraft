@@ -20,6 +20,7 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get(i)?.vel / 20.0,
             Key::Trident(i) => self.tridents.get(i)?.vel,
             Key::Tnt(i) => self.tnt.get(i)?.vel / 20.0,
+            Key::Display(i) => self.displays.get(i)?.motion,
             Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => return None,
         })
     }
@@ -35,6 +36,7 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get_mut(i).map(|e| (&mut e.vel, 20.0)),
             Key::Trident(i) => self.tridents.get_mut(i).map(|e| (&mut e.vel, 1.0)),
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| (&mut e.vel, 20.0)),
+            Key::Display(i) => self.displays.get_mut(i).map(|e| (&mut e.motion, 1.0)),
             Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => None,
         };
         let Some((slot, scale)) = slot else { return false };
@@ -53,6 +55,7 @@ impl Entities {
         match key {
             Key::Mob(i) => self.mobs.get(i).map(|m| m.on_ground),
             Key::Cart(i) => self.minecarts.get(i).map(|c| c.on_ground),
+            Key::Display(i) => self.displays.get(i).map(|e| e.on_ground),
             _ => None,
         }
     }

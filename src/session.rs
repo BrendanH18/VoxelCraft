@@ -49,6 +49,9 @@ use crate::{
 
 pub struct PlayerSession {
     pub id: PlayerId,
+    /// The named profile's offline UUID. Interaction histories must keep
+    /// working after a disconnect or after a restart with different seat IDs.
+    pub profile_uuid: crate::entity::holder::Uuid,
     pub player: Player,
     pub inventory: Inventory,
     pub vitals: Vitals,
@@ -510,6 +513,7 @@ impl PlayerSession {
     pub fn new(id: PlayerId, pos: DVec3) -> Self {
         Self {
             id,
+            profile_uuid: Default::default(),
             player: {
                 // R18: stuck arrows and stingers are placed by the player's id.
                 let mut player = Player::new(pos);
@@ -577,6 +581,7 @@ impl PlayerSession {
         let death_counted = vitals.is_dead();
         Self {
             id,
+            profile_uuid: Default::default(),
             player,
             inventory,
             vitals,

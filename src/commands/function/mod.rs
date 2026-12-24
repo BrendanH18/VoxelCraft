@@ -239,16 +239,20 @@ pub(super) fn relation(r: &mut Reader) -> Parse<Relation> {
     Ok(Relation::from_name(word).expect("a relation"))
 }
 
-/// `/execute summon <entity>`: `None` for a lightning bolt.
-pub(super) fn summonable(r: &mut Reader) -> Parse<Option<Summoned>> {
+/// `/execute summon <entity>`: give the next step the new entity as its source.
+pub(super) fn summonable(r: &mut Reader) -> Parse<super::parse::Step> {
+    use super::parse::Step;
     let at = r.at;
-    r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
+    r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(super::displays::ids()));
     let id = r.id()?;
+    if let Some(kind) = crate::entity::display::Kind::from_id(id) {
+        return Ok(Step::SummonDisplay(kind));
+    }
     let kind = Summoned::from_id(id);
     if kind.is_none() && id != "lightning_bolt" {
         return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
     }
-    Ok(kind)
+    Ok(Step::Summon(kind))
 }
 
 /// `Component.translationArg` for a list of ids (`ComponentUtils.formatList`).
@@ -432,6 +436,9 @@ impl Server<'_> {
             .into_iter()
             .filter_map(|r| match r {
                 Related::Player(id) => player(id),
+                Related::Profile(uuid) => (0..self.players.len())
+                    .find(|&i| self.player_level(i) == Some(level) && self.players[i].session.profile_uuid == uuid)
+                    .map(Target::Player),
                 Related::Entity(k) => Some(Target::Entity(level, k)),
             })
             .filter(|t| self.exists(*t))

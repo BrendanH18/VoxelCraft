@@ -402,7 +402,7 @@ impl Game {
                 let loaded = world.loaded_chunks().to_string();
                 out.fact(Kind::Performance, "Client Chunks", &[&loaded, " loaded"]);
                 let e = &self.mobs.entities;
-                let count = e.targets().count().to_string();
+                let count = e.debug_entity_counts().1.to_string();
                 out.fact(Kind::Performance, "Client Entities", &[&count, ""]);
                 if host {
                     let (stored, chunks) = (e.stored_entities().to_string(), e.stored_chunks().to_string());
@@ -417,7 +417,8 @@ impl Game {
             }
             "entity_render_stats" => {
                 let e = &self.mobs.entities;
-                let (drawn, all) = (e.rendered.to_string(), e.targets().count().to_string());
+                let (drawn, all) = e.debug_entity_counts();
+                let (drawn, all) = (drawn.to_string(), all.to_string());
                 out.fact(Kind::Misc, "Entities", &[&drawn, " / ", &all]);
                 let distance = self.settings.simulation_distance.to_string();
                 out.fact(Kind::Misc, "Simulation Distance", &[&distance]);

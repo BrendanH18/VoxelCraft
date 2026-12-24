@@ -366,6 +366,7 @@ impl HeadlessHost {
                     }
                     joined += 1;
                     let mut agent = Agent::new(self.spawn);
+                    agent.session.profile_uuid = crate::waypoints::player_uuid(&name);
                     agent.set_mode(self.mode);
                     // v1.10 Track 1: back in the level it left, as Java's
                     // `PlayerList.placeNewPlayer` reads `Dimension`.

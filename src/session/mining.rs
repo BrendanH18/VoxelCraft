@@ -147,6 +147,10 @@ impl PlayerSession {
         if held.is_some_and(|s| s.count == 0 || s.count > s.max()) {
             return Err("invalid held stack");
         }
+        if self.interaction_target_with(world, entities, slot).is_some() {
+            self.cancel_mining();
+            return Err("an interaction is in front of the block");
+        }
         // Held input survives a missed ray or adapter error. Re-aiming is a
         // continue, not a new press; a changed target starts at zero.
         let started = !std::mem::replace(&mut self.mining.held, true);

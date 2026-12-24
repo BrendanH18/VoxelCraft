@@ -661,6 +661,8 @@ impl Game {
                 }
             }
             self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
+            let pointed = self.pointed_interaction(&a.session, Some(name));
+            self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
             let view_effect = voxelcraft::camera::view_effect(
                 &a.player,
                 &a.vitals,

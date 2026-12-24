@@ -144,6 +144,9 @@ impl PlayerSession {
 impl PlayerSession {
     /// The entity under the crosshair within reach, in front of the block.
     fn entity_in_sight(&self, slot: usize, world: &World, entities: &Entities) -> Option<Key> {
+        if let Some(i) = self.interaction_target_with(world, entities, slot) {
+            return Some(Key::Display(i));
+        }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let along = |(min, max): (DVec3, DVec3)| crate::physics::ray_aabb(eye, dir, min, max);
         let block =

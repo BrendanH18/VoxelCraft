@@ -5,7 +5,7 @@
 //! which never grows up.
 //!
 //! The types this game keeps no entity of on its own (dropped items,
-//! projectiles, displays, markers, hanging entities, lightning, falling
+//! projectiles, hanging entities, lightning, falling
 //! blocks, the Ender Dragon and what it has no entity for at all) leave their
 //! place empty.
 
@@ -100,6 +100,12 @@ impl Entities {
             if let Some(cart) = self.cart_mut(id) {
                 cart.yaw = facing;
             }
+        } else if let Some(kind) = super::display::Kind::from_id(id) {
+            let key = self.spawn_display(kind, at);
+            let mut data = crate::nbt::Compound::new();
+            data.put("CustomName", crate::nbt::Tag::string(self.target_name(key)));
+            data.put("Invulnerable", crate::nbt::Tag::bool(true));
+            self.displays.last_mut().unwrap().apply(&data, None, true);
         } else {
             match id {
                 "armor_stand" => {

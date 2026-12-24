@@ -77,18 +77,27 @@ pub struct BlockModel {
 /// statue first) or its sprite (a compass or clock frame first), tinted as
 /// the stack is, with the glint and translucency of dropped items.
 pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
+    use voxelcraft::resource_pack::models::DisplayContext;
     let stack = h.stack;
     // v1.8 Track 3: a resource pack's model for the stack where it is held
     // (a block drawn as a block, a statue's pose, asks none).
     let _view = voxelcraft::resource_pack::models::enter(h.view);
     let packed = h.block.is_none()
         && voxelcraft::resource_pack::models::item_kind(&stack) != voxelcraft::resource_pack::models::Kind::Own;
+    let in_hand = h.view.entity != Some("item_display")
+        || matches!(
+            h.view.context,
+            DisplayContext::FirstPersonRightHand
+                | DisplayContext::FirstPersonLeftHand
+                | DisplayContext::ThirdPersonRightHand
+                | DisplayContext::ThirdPersonLeftHand
+        );
     let has_mesh = if h.block.is_some() {
         voxelcraft::content::item_models::has_mesh(stack.item)
             || voxelcraft::content::item_models::has_in_hand_mesh(stack.item)
     } else {
         voxelcraft::content::item_models::has_mesh_for(&stack)
-            || voxelcraft::content::item_models::has_in_hand_mesh_for(&stack)
+            || in_hand && voxelcraft::content::item_models::has_in_hand_mesh_for(&stack)
     };
     let mesh = has_mesh.then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand, h.view));
     let block = if mesh.is_some() { None } else { h.block.or_else(|| crate::item::model_block(&stack)) };
@@ -703,6 +712,31 @@ struct Pipelines {
     hand_translucent: wgpu::RenderPipeline,
 }
 
+/// A glowing display uses the same pack-resolved geometry as its
+/// picture. Material 2 samples its block or sprite alpha in fs_mask.
+fn display_masks(
+    models: &[BlockModel],
+    mesh: &crate::entity::model::EntityMesh,
+    masks: &mut super::hand::SpriteMasks,
+) -> Vec<super::entity::EntityVertex> {
+    let mut triangles = Vec::new();
+    let mut outline = Vec::new();
+    for (index, [r, g, b]) in mesh.outlined_models() {
+        model_vertices(&mut triangles, &models[index], DVec3::ZERO, 0., masks);
+        outline.extend(triangles.drain(..).map(|v| {
+            let [lo, hi] = (v.layer as u16).to_le_bytes();
+            super::entity::EntityVertex {
+                pos: v.pos,
+                uv: v.uv,
+                color: [r, g, b, 255],
+                light: [0; 4],
+                torch: [0, 2, lo, hi],
+            }
+        }));
+    }
+    outline
+}
+
 impl super::pipelines::Retarget for BlockModelPass {
     fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
         self.pipelines = (self.make)(device, format);
@@ -878,6 +912,14 @@ impl BlockModelPass {
         pass.draw(self.world.clone(), 0..1);
     }
 
+    pub(super) fn display_outlines(
+        &mut self,
+        models: &[BlockModel],
+        mesh: &crate::entity::model::EntityMesh,
+    ) -> Vec<super::entity::EntityVertex> {
+        display_masks(models, mesh, &mut self.sprite_masks)
+    }
+
     pub(super) fn portrait_geometry(
         &mut self,
         mesh: &crate::entity::model::EntityMesh,
@@ -929,6 +971,49 @@ impl BlockModelPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_entities_use_the_actual_model_and_sprite_alpha_in_the_outline() {
+        use crate::entity::display::{Body, Kind, Picture};
+        use crate::inventory::Stack;
+        use voxelcraft::resource_pack::models::DisplayContext;
+        let mut e = crate::entity::Entities::new(3);
+        let trident = Some(Stack::new(voxelcraft::weapons::TRIDENT, 1));
+        for (kind, picture, color) in [
+            (Kind::Block, Picture::Block(Block::SAND), 0x112233),
+            (Kind::Item, Picture::Item(trident, DisplayContext::Fixed), 0x445566),
+            (Kind::Item, Picture::Item(trident, DisplayContext::FirstPersonLeftHand), 0x778899),
+        ] {
+            e.spawn_display(kind, DVec3::new(2., 0., -4.));
+            let entity = e.displays.last_mut().unwrap();
+            entity.glowing = true;
+            let Body::Display(d) = &mut entity.body else { panic!() };
+            d.glow_color_override = color;
+            d.picture = picture;
+        }
+        let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 64., 0., 0.);
+        let models: Vec<_> =
+            mesh.held_items().iter().map(held_model).chain(mesh.placed_blocks().iter().map(placed_model)).collect();
+        assert!(models[0].icon.is_some() && models[0].mesh.is_none());
+        assert!(models[1].icon.is_none() && models[1].mesh.is_some());
+        assert_eq!(models[2].block, Block::SAND);
+        let mut masks = super::super::hand::SpriteMasks::default();
+        let outline = display_masks(&models, mesh, &mut masks);
+        let mut cursor = 0;
+        for (index, [r, g, b]) in mesh.outlined_models() {
+            let mut expected = Vec::new();
+            model_vertices(&mut expected, &models[index], DVec3::ZERO, 0., &mut masks);
+            assert!(!expected.is_empty());
+            for v in expected {
+                let got = outline[cursor];
+                assert_eq!((got.pos, got.uv, got.color), (v.pos, v.uv, [r, g, b, 255]));
+                assert_eq!(got.torch[1], 2);
+                assert_eq!(u16::from_le_bytes([got.torch[2], got.torch[3]]), v.layer as u16);
+                cursor += 1;
+            }
+        }
+        assert_eq!(cursor, outline.len());
+    }
 
     #[test]
     fn cubes_and_plants_get_their_triangles() {

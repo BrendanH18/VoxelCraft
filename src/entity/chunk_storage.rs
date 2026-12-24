@@ -47,6 +47,7 @@ pub(super) struct ChunkEntities {
     pub(super) fireballs: Vec<fireball::Fireball>,
     pub(super) tnt: Vec<tnt::PrimedTnt>,
     pub(super) decor: Vec<decor::Decor>,
+    pub(super) displays: Vec<super::display::DisplayEntity>,
     pub(super) tridents: Vec<super::trident::Trident>,
 }
 
@@ -64,6 +65,7 @@ impl ChunkEntities {
             + self.fireballs.len()
             + self.tnt.len()
             + self.decor.len()
+            + self.displays.len()
             + self.tridents.len()
     }
 }
@@ -328,12 +330,13 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 26] = [
+pub const RECORD_KEYS: [&str; 27] = [
     "potion_clouds",
     "items",
     "orbs",
     "minecarts",
     "decor",
+    "displays",
     "villagers",
     "nether_mobs",
     "tridents",
@@ -536,6 +539,7 @@ impl Entities {
             scratch.minecarts = ce.minecarts;
             scratch.clouds = ce.clouds;
             scratch.decor = ce.decor;
+            scratch.displays = ce.displays;
             scratch.tridents = ce.tridents;
             scratch.arrows = ce.arrows;
             scratch.potions = ce.potions;
@@ -555,6 +559,7 @@ impl Entities {
             scratch.minecarts.clear();
             scratch.clouds.clear();
             scratch.decor.clear();
+            scratch.displays.clear();
             scratch.tridents.clear();
             scratch.arrows.clear();
             scratch.potions.clear();
@@ -596,6 +601,7 @@ impl Entities {
             self.minecarts.append(&mut scratch.minecarts);
             self.clouds.append(&mut scratch.clouds);
             self.decor.append(&mut scratch.decor);
+            self.displays.append(&mut scratch.displays);
             self.tridents.append(&mut scratch.tridents);
             self.arrows.append(&mut scratch.arrows);
             self.potions.append(&mut scratch.potions);
@@ -727,6 +733,7 @@ impl Entities {
         self.fireballs.extend(c.fireballs);
         self.tnt.extend(c.tnt);
         self.decor.extend(c.decor);
+        self.displays.extend(c.displays);
         self.tridents.extend(c.tridents);
     }
 
@@ -808,6 +815,7 @@ impl Entities {
         unload(&mut self.fireballs, |e| away(e.pos), |chunk, e| storage.entry(chunk).fireballs.push(e));
         unload(&mut self.tnt, |e| away(e.pos), |chunk, e| storage.entry(chunk).tnt.push(e));
         unload(&mut self.tridents, |e| away(e.pos), |chunk, e| storage.entry(chunk).tridents.push(e));
+        unload(&mut self.displays, |e| away(e.pos), |chunk, e| storage.entry(chunk).displays.push(e));
         // Hanging decorations belong to the cell they hang in.
         unload(
             &mut self.decor,
@@ -1017,6 +1025,49 @@ mod tests {
         assert!(damage.is_empty());
         w.attach_regions(store, Some(Default::default()), 0, true);
         w
+    }
+
+    #[test]
+    fn display_entities_travel_with_their_region_not_the_level_or_a_sibling_chunk() {
+        use crate::entity::display::Kind;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-display-regions-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let mut w = region_world(&dir, [IVec2::ZERO, column]);
+        let mut e = Entities::new(21);
+        for kind in Kind::ALL {
+            e.spawn_display(kind, at(65.5, 9.5));
+        }
+        let crate::nbt::Tag::Compound(edit) =
+            crate::nbt::parse(r#"{Tags:["cue"],data:{phase:9},attack:{timestamp:512L,player:[I;1,2,3,4]},width:2f}"#)
+                .unwrap()
+        else {
+            panic!()
+        };
+        for display in &mut e.displays {
+            display.apply(&edit, None, true);
+        }
+        let ids: Vec<_> = e.displays.iter().map(|display| display.uuid).collect();
+        let mut before = BTreeMap::new();
+        e.save_props(&mut before);
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        w.flush_regions().unwrap();
+        assert!(e.displays.is_empty() && e.stored_entities() == 0);
+        let mut saved = BTreeMap::new();
+        e.save_props(&mut saved);
+        assert!(!saved.contains_key("displays"));
+        assert!(ids.iter().all(|&id| e.find_uuid(id).is_none()));
+
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.displays.len(), ids.len());
+        assert!(ids.iter().all(|&id| e.find_uuid(id).is_some()));
+        e.save_props(&mut saved);
+        assert_eq!(saved["displays"], before["displays"]);
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

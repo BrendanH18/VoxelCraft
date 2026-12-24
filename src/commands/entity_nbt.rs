@@ -24,6 +24,7 @@
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
 //! - minecarts: `OnGround`, `PortalCooldown`, and `DisplayState` and
 //!   `DisplayOffset` where a command set them ([`super::carts`]);
+//! - map-making entities: [`crate::entity::display`];
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
 //!   `SelectedItem`, `EnderItems`, `XpLevel`, `XpP`, `XpTotal`, `XpSeed`,
 //!   `Score`, `foodLevel`, `foodSaturationLevel`, `foodExhaustionLevel`,
@@ -453,6 +454,7 @@ impl Server<'_> {
                     out.put("PortalCooldown", Tag::Int(i32::from(portal)));
                 };
                 match key {
+                    Key::Display(i) => return entities.displays[i].tag(false),
                     Key::Mob(i) => {
                         let m = &entities.mobs[i];
                         common(&mut out, m.vel, m.on_ground, m.portal_cooldown);
@@ -561,6 +563,10 @@ impl Server<'_> {
     /// `Entity.load` with `new`, the entity's data having been `old`.
     pub(super) fn set_entity_data(&mut self, t: Target, old: &Compound, new: &Compound) -> Result<(), String> {
         let Target::Entity(l, key) = t else { return Err("Unable to modify player data".into()) };
+        if let Key::Display(i) = key {
+            self.apply_display(l, i, new, false);
+            return Ok(());
+        }
         let entities = &mut *self.levels[l].entities;
         if changed(old, new, "Tags") {
             let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {

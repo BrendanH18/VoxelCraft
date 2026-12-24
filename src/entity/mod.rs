@@ -34,6 +34,7 @@ mod chunk_storage;
 pub mod debug_grid;
 pub mod decor;
 pub mod dispensed;
+pub mod display;
 pub mod draw_distance;
 pub mod path;
 pub use bobber::{CatchContext, roll_catch, set_damage};
@@ -1858,6 +1859,8 @@ pub struct Entities {
     next_cart: u32,
     /// Item frames, paintings and armor stands (see [`decor`]).
     pub decor: Vec<decor::Decor>,
+    /// Command-created displays, markers and interaction boxes.
+    pub displays: Vec<display::DisplayEntity>,
     /// Ticks the decorations have run, for an armor stand's double hit.
     decor_clock: u64,
     /// Entities of unloaded chunks, out of the level until their chunk loads.
@@ -2214,6 +2217,7 @@ impl Entities {
             minecarts: Vec::new(),
             next_cart: 1,
             decor: Vec::new(),
+            displays: Vec::new(),
             decor_clock: 0,
             storage: Default::default(),
             fight: None,
@@ -3443,6 +3447,7 @@ impl Entities {
         props.insert("orbs".to_string(), self.orbs_to_string());
         props.insert("minecarts".to_string(), self.minecarts_to_string());
         props.insert("decor".to_string(), self.decor_to_string());
+        self.save_displays(props);
         props.insert("villagers".to_string(), self.villagers_to_string());
         props.insert("nether_mobs".to_string(), self.nether_mobs_to_string());
         props.insert("tridents".to_string(), self.tridents_json());
@@ -3487,6 +3492,7 @@ impl Entities {
         }
         // v1.0 round 2 R1: `items`, `orbs` and `decor` with their motion.
         self.load_with_motion(props);
+        self.load_displays(props);
         if let Some(carts) = props.get("minecarts") {
             let uuids = holder::read(props, holder::KEYS[3]);
             self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]), &uuids);
@@ -3833,6 +3839,7 @@ impl Entities {
         for run in all_but(decor, self.decor.len()) {
             decor::build(&self.decor[run], maps, camera, &view, alpha, &mut self.mesh);
         }
+        model::displays::build(&self.displays, watched, &scene, &mut self.mesh);
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
         for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
@@ -3876,6 +3883,7 @@ impl Entities {
         let (aboard, alpha) = (alpha, self.resting(alpha));
         let mut casters = std::mem::take(&mut self.casters);
         casters.clear();
+        casters.extend_from_slice(&self.mesh.display_shadows);
         use targets::Key;
         let undrawn = self.undrawn;
         let mob = undrawn.and_then(|k| if let Key::Mob(i) = k { Some(i) } else { None });

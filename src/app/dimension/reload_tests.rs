@@ -72,6 +72,51 @@ pub(super) fn load(game: &mut Game, at: DVec3) {
 }
 
 #[test]
+fn display_entities_survive_a_world_restart_and_saving_in_another_dimension() {
+    let f = Folder::new("map-entities");
+    let open = || {
+        let args = ["--screenshot", "unused.png", "--seed", "42", "--world-type", "flat", "--allow-commands"];
+        let args = crate::parse_args_from(args.map(String::from)).unwrap();
+        let installed = Arc::new(Installed::none());
+        let storage = Storage::new(f.0.join("world"));
+        let level = crate::app::read_level(&storage, false).unwrap();
+        let data = WorldData::open(&storage, level, None, &installed).unwrap();
+        Game::start(f.shell(installed, true), &args, &f.0, "world", None, data)
+    };
+    let mut game = open();
+    let at = game.session.player.pos;
+    load(&mut game, at);
+    for line in [
+        "summon marker ~ ~ ~ {data:{stage:2},Tags:[start]}",
+        "summon block_display ~ ~ ~ {block_state:'minecraft:stone'}",
+        "summon item_display ~ ~ ~ {item:{id:'minecraft:diamond'}}",
+        "summon text_display ~ ~ ~ {text:{text:'Enter',color:'gold'}}",
+        "summon interaction ~ ~ ~ {height:2f,interaction:{player:[I;1,2,3,4],timestamp:93L}}",
+    ] {
+        game.run_console_command(line);
+    }
+    assert_eq!(game.mobs.entities.displays.len(), 5);
+    let before = game.dimension_props()["displays"].clone();
+    game.save();
+    drop(game);
+    let mut game = open();
+    load(&mut game, at);
+    assert_eq!(game.dimension_props()["displays"], before);
+    assert!(game.switch_dimension(Dimension::Nether, Arrival::EndSpawn { vel: DVec3::ZERO }));
+    assert!(game.mobs.entities.displays.is_empty());
+    game.save();
+    drop(game);
+    let mut game = open();
+    assert_eq!(game.dimension, Dimension::Nether);
+    assert_eq!(game.overworld_props["displays"], before);
+    assert!(game.switch_dimension(Dimension::Overworld, Arrival::EndSpawn { vel: DVec3::ZERO }));
+    load(&mut game, at);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    assert_eq!(game.mobs.entities.displays.len(), 5);
+    assert_eq!(game.dimension_props()["displays"], before);
+}
+
+#[test]
 fn what_flies_or_burns_in_the_overworld_is_there_when_the_world_opens_again() {
     let f = Folder::new("in-flight");
     let open = || {

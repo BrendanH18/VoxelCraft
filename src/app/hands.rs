@@ -246,7 +246,10 @@ impl Actor<'_> {
             self.body.action_cooldown = ACTION_REPEAT;
             return;
         }
-        if pressed && !self.equip_held() && !self.start_draw() {
+        if pressed
+            && (self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some()
+                || !self.equip_held() && !self.start_draw())
+        {
             self.hand.swing();
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
             // block isn't used or built on. The client's `useItem` follows,
@@ -464,8 +467,17 @@ impl Actor<'_> {
         let statue_use = !self.session.consuming()
             && !self.sneaking
             && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
-        let using =
-            acting && self.body.right_held && !statue_use && !mudding && meal.is_some_and(|m| m.drink || !composting);
+        let interaction = acting
+            && self.body.right_held
+            && meal.is_some()
+            && !self.session.consuming()
+            && self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some();
+        let using = acting
+            && self.body.right_held
+            && !interaction
+            && !statue_use
+            && !mudding
+            && meal.is_some_and(|m| m.drink || !composting);
         if !using {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;
@@ -562,6 +574,7 @@ impl Actor<'_> {
     fn guarded_use(&mut self, tell: bool) -> bool {
         let mob = if self.session.mode.can_interact() {
             self.session.mob_target_with(self.world, self.entities, self.body.actions.selected).is_some()
+                || self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some()
         } else {
             let nobody = std::iter::empty::<((), &PlayerSession)>();
             voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()
@@ -580,6 +593,9 @@ impl Actor<'_> {
         let off = self.session.inventory.offhand.map(|s| s.item);
         let before = (self.session.inventory.get(slot), self.session.inventory.offhand);
         let Ok(Some(done)) = self.session.use_held(slot, self.world, self.entities, &ctx) else { return false };
+        if matches!(done.used, Used::Interaction { response: false }) {
+            self.hand.take_back_swing();
+        }
         if done.off_hand && off.is_some_and(once_per_click) {
             self.body.used_once = true;
         }

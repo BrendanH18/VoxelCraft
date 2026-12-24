@@ -17,6 +17,7 @@ use bytemuck::{Pod, Zeroable};
 
 mod flame;
 pub(crate) use flame::flame;
+pub(super) mod displays;
 mod labels;
 
 #[repr(C)]
@@ -151,6 +152,13 @@ pub struct EntityMesh {
     held: Vec<HeldItemModel>,
     /// v1.14 Track 19: blocks shown as the world shows them.
     blocks: Vec<PlacedBlock>,
+    /// Glowing display models. Their sprite masks and pack meshes resolve
+    /// in the renderer, so refer to the placed models until then.
+    display_outlines: Vec<(displays::Model, [u8; 3])>,
+    pub(super) display_shadows: Vec<super::shadow::Caster>,
+    display_background: Option<f32>,
+    pointed_interaction: Option<usize>,
+    drawn_displays: usize,
     /// v1.6 Track 5: the outline colour (`Entity.getTeamColor`) of the
     /// entities on a coloured team, by UUID; kept across frames.
     outline_colors: Vec<(super::holder::Uuid, [u8; 3])>,
@@ -269,6 +277,9 @@ impl EntityMesh {
         self.unoutlined.clear();
         self.held.clear();
         self.blocks.clear();
+        self.display_outlines.clear();
+        self.drawn_displays = 0;
+        self.display_shadows.clear();
     }
 
     /// v1.14 Track 19: adds a block shown as the world shows it.
@@ -279,6 +290,17 @@ impl EntityMesh {
     /// The blocks entities show, in emission order.
     pub fn placed_blocks(&self) -> &[PlacedBlock] {
         &self.blocks
+    }
+
+    /// Indices into the renderer's held-then-placed model list.
+    pub fn outlined_models(&self) -> impl Iterator<Item = (usize, [u8; 3])> + '_ {
+        self.display_outlines.iter().map(|&(model, color)| {
+            let index = match model {
+                displays::Model::Item(i) => i,
+                displays::Model::Block(i) => self.held.len() + i,
+            };
+            (index, color)
+        })
     }
 
     /// v1.0 gap track 6c: adds a held item.

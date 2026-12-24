@@ -85,6 +85,12 @@ fn entity_hitboxes(
         draw.renders((min + max) / 2.0 - camera, box_size(size.x, size.y, size.z))
     };
     for key in e.targets().filter(|&k| Some(k) != own) {
+        // A marker exists only on the server, even in single player.
+        if let Key::Display(i) = key
+            && e.displays[i].kind() == voxelcraft::entity::display::Kind::Marker
+        {
+            continue;
+        }
         let Some(at) = e.seen_placement(key) else { continue };
         if !seen(at.aabb.0, at.aabb.1) {
             continue;
@@ -113,8 +119,14 @@ fn entity_hitboxes(
             Key::Dragon => shape.living = true,
             _ => {}
         }
-        let before = voxelcraft::spectating::place_before(world, e, key).unwrap_or(at.pos);
-        let offset = (before - at.pos) * (1.0 - alpha);
+        let offset = if let Key::Display(i) = key {
+            let (pos, rotation) = e.displays[i].location(alpha);
+            shape.look = looking(rotation);
+            pos - at.pos
+        } else {
+            let before = voxelcraft::spectating::place_before(world, e, key).unwrap_or(at.pos);
+            (before - at.pos) * (1.0 - alpha)
+        };
         for p in [&mut shape.pos, &mut shape.min, &mut shape.max].into_iter().chain(&mut shape.seat) {
             *p += offset;
         }

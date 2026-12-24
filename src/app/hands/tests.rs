@@ -9,6 +9,56 @@ use voxelcraft::{
 };
 
 #[test]
+fn display_entities_the_interaction_answers_before_the_held_item_and_the_chest() {
+    use voxelcraft::entity::display::{Body as DisplayBody, Kind};
+    let mut audio = Audio::new(true, 0., "");
+    for (item, response) in [(Item::APPLE, false), (Item::TURTLE_HELMET, true), (Item::BOW, false)] {
+        let mut world = World::new_remote(Arc::new(Generator::new(17)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        world.set_block(IVec3::new(11, 145, 8), Block::CHEST);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(8.5, 144., 8.5));
+        session.profile_uuid = voxelcraft::waypoints::player_uuid("Ada");
+        session.player.yaw = 0.;
+        session.player.pitch = 0.;
+        session.inventory.slots[0] = Some(Stack::new(item, 1));
+        session.vitals.hunger.food = 8.;
+        let mut entities = Entities::new(1);
+        entities.spawn_display(Kind::Interaction, DVec3::new(10., 145., 8.5));
+        let DisplayBody::Interaction(i) = &mut entities.displays[0].body else { panic!() };
+        i.response = response;
+        let mut actor = Actor {
+            session: &mut session,
+            body: &mut Body::default(),
+            hand: &mut HandAnim::default(),
+            world: &mut world,
+            entities: &mut entities,
+            audio: &mut audio,
+            gamerules: &GameRules::default(),
+            sneaking: false,
+            sprinting: false,
+            others: &[],
+            requests: Vec::new(),
+            protected_spawn: None,
+        };
+        actor.use_button(true);
+        assert_eq!(actor.hand.swing_time().is_some(), response);
+        for _ in 0..6 {
+            actor.act(true, 0.05, false);
+        }
+        actor.use_button(false);
+        assert!(!actor.session.consuming() && !actor.session.drawing());
+        assert_eq!(actor.session.inventory.get(0), Some(Stack::new(item, 1)));
+        assert!(actor.requests.is_empty());
+        actor.attack_button(true, false);
+        actor.attack_button(false, false);
+        let target = actor.entities.displays[0].interaction().unwrap();
+        assert_eq!(target.attack.unwrap().player, actor.session.profile_uuid);
+        assert_eq!(target.interaction.unwrap().player, actor.session.profile_uuid);
+        assert_eq!(actor.world.get_block(IVec3::new(11, 145, 8)), Some(Block::CHEST));
+    }
+}
+
+#[test]
 fn spectator_use_reports_waiting_loot_and_only_opens_after_a_real_read() {
     let mut world = World::new_headless(Arc::new(Generator::new(42)), Default::default(), 2);
     world.load_test_column(glam::IVec2::ZERO, 0);

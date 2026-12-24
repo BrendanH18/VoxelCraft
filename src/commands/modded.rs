@@ -723,11 +723,13 @@ impl Server<'_> {
             | Cmd::Item(_)
             | Cmd::Loot(_)
             | Cmd::Summon(_, _, Some(_))
+            | Cmd::SummonDisplay(_, _, Some(_))
             | Cmd::SummonCart(_, _, Some(_)) => limits::COMMAND_EACH_WORK,
             _ => 0,
         };
         let fuel = fuel + more * limits::COMMAND_WORK_FUEL;
-        if matches!(cmd, Cmd::Summon(..) | Cmd::SummonCart(..) | Cmd::Give(..) | Cmd::Loot(_)) {
+        if matches!(cmd, Cmd::Summon(..) | Cmd::SummonCart(..) | Cmd::SummonDisplay(..) | Cmd::Give(..) | Cmd::Loot(_))
+        {
             self.entity_room()?;
         }
         let left = self.allowance.unwrap_or(u64::MAX);
@@ -737,7 +739,7 @@ impl Server<'_> {
 
     /// Whether a mod's command may add an entity to the game.
     pub(super) fn entity_room(&self) -> Result<(), String> {
-        let count = |e: &Entities| e.mobs.len() + e.items.len() + e.minecarts.len() + e.decor.len();
+        let count = |e: &Entities| e.mobs.len() + e.items.len() + e.minecarts.len() + e.decor.len() + e.displays.len();
         if self.allowance.is_some()
             && self.levels.iter().map(|l| count(l.entities)).sum::<usize>() >= limits::COMMAND_WORLD_ENTITIES
         {

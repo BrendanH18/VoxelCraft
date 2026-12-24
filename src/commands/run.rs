@@ -341,6 +341,7 @@ impl Server<'_> {
             }
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
             Cmd::SummonCart(kind, pos, nbt) => self.summon_cart(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonDisplay(kind, pos, nbt) => self.summon_display(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::DataPack(cmd) => self.datapack(source, cmd),
@@ -669,6 +670,11 @@ impl Server<'_> {
             Step::Summon(kind) => {
                 self.entity_room()?;
                 one(self.summon_source(s, *kind)?)
+            }
+            Step::SummonDisplay(kind) => {
+                self.entity_room()?;
+                let target = self.new_display(s, *kind, s.pos, None)?;
+                one(Source { entity: Some(target), ..*s })
             }
             // `chain_from` queues it.
             Step::IfFunction(..) => one(*s),

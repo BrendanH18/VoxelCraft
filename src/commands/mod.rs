@@ -18,7 +18,9 @@ pub mod blocks;
 mod books;
 pub mod bossbar;
 mod carts;
+pub(crate) use carts::{state_from_tag, state_tag};
 mod chat;
+mod displays;
 pub(crate) use chat::entity_display;
 pub use chat::{offline_uuid, player_display};
 pub mod command_block;
@@ -660,12 +662,17 @@ const MOST_LINES: usize = 100;
 
 impl<'a> Server<'a> {
     pub fn new(
-        players: Vec<PlayerRef<'a>>,
+        mut players: Vec<PlayerRef<'a>>,
         dimension: Dimension,
         levels: Vec<LevelRef<'a>>,
         rules: &'a GameRules,
         seed: u64,
     ) -> Self {
+        for p in &mut players {
+            if !p.session.profile_uuid.is_some() {
+                p.session.profile_uuid = crate::waypoints::player_uuid(&p.name);
+            }
+        }
         Self {
             players,
             no_host: false,

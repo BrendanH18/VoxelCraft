@@ -378,6 +378,7 @@ impl Server<'_> {
             .filter_map(|r| match r {
                 Related::Entity(k) => Some(Target::Entity(l, k)),
                 Related::Player(id) => self.players.iter().position(|p| p.session.id == id).map(Target::Player),
+                Related::Profile(_) => None, // An interaction takes no passengers.
             })
             .filter(|t| self.exists(*t))
             .collect()
@@ -401,6 +402,9 @@ impl Server<'_> {
     pub(crate) fn mod_can_be_hit(&self, t: Target) -> bool {
         match t {
             Target::Player(i) => self.alive(t) && self.players[i].session.mode != crate::rules::GameMode::Spectator,
+            Target::Entity(l, Key::Display(i)) => {
+                self.levels[l].entities.displays.get(i).is_some_and(|e| e.interaction().is_some())
+            }
             Target::Entity(_, k) => {
                 self.alive(t) && matches!(k, Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Crystal(_) | Key::Dragon)
             }

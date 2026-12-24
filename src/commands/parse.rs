@@ -121,6 +121,7 @@ pub enum Step {
     On(crate::entity::relations::Relation),
     /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
     Summon(Option<Summoned>),
+    SummonDisplay(crate::entity::display::Kind),
     /// v1.6 Track 2: `if|unless function <name>`.
     IfFunction(bool, super::function::FunctionRef),
 }
@@ -259,6 +260,7 @@ pub enum Cmd {
     Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
     /// v1.14 Track 19: `/summon` of a minecart.
     SummonCart(crate::entity::minecart::CartKind, Position, Option<crate::nbt::Compound>),
+    SummonDisplay(crate::entity::display::Kind, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -585,15 +587,19 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             r.space()?;
             let at = r.at;
             let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
-            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts));
+            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts).chain(super::displays::ids()));
             let id = r.id()?;
             let kind = Summoned::from_id(id);
             let cart = super::carts::from_id(id).filter(|_| kind.is_none());
-            if kind.is_none() && cart.is_none() && id != "lightning_bolt" {
+            let display = crate::entity::display::Kind::from_id(id);
+            if kind.is_none() && cart.is_none() && display.is_none() && id != "lightning_bolt" {
                 return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
+            if let Some(display) = display {
+                return Ok(Cmd::SummonDisplay(display, pos, nbt));
+            }
             Ok(match cart {
                 Some(cart) => Cmd::SummonCart(cart, pos, nbt),
                 None => Cmd::Summon(kind, pos, nbt),
@@ -929,7 +935,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             "in" => Step::In(dimension(r)?),
             // v1.6 Track 2.
             "on" => Step::On(super::function::relation(r)?),
-            "summon" => Step::Summon(super::function::summonable(r)?),
+            "summon" => super::function::summonable(r)?,
             "facing" => match facing_target(r)? {
                 Some((target, eyes)) => Step::FacingEntity(target, eyes),
                 None => Step::Facing(Position::parse(r, true, false)?),

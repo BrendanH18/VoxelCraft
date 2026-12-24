@@ -72,8 +72,9 @@ pub(super) struct Bot {
 
 impl Bot {
     /// Assigns the session's player ID and starts with simulation inactive.
-    fn new(id: PlayerId, mut agent: Agent) -> Self {
+    fn new(id: PlayerId, name: &str, mut agent: Agent) -> Self {
         agent.session.id = id;
+        agent.session.profile_uuid = voxelcraft::waypoints::player_uuid(name);
         let (seen_swings, drawn_feet) = (agent.swings, agent.session.player.pos);
         // A profile loaded dead died before it was saved.
         let announced = agent.session.vitals.is_dead();
@@ -169,7 +170,8 @@ impl Agents {
     /// Adds an inactive profile with a fresh ID.
     pub fn insert(&mut self, name: String, agent: Agent) {
         let id = self.next_id();
-        self.players.insert(name, Bot::new(id, agent));
+        let bot = Bot::new(id, &name, agent);
+        self.players.insert(name, bot);
     }
     /// Active agents as mob targets.
     pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
@@ -417,7 +419,7 @@ impl Agents {
             // v1.8 Track 7: the locator bar icon.
             agent.session.waypoint_icon =
                 voxelcraft::waypoints::Icon::from_json(&p[voxelcraft::waypoints::ICON_KEY]).unwrap_or_default();
-            let mut bot = Bot::new(profile_id(p).expect("reserved at load"), agent);
+            let mut bot = Bot::new(profile_id(p).expect("reserved at load"), name, agent);
             (bot.dimension, bot.seen_credits) = saved;
             self.offline.remove(name);
             Ok(Some(self.players.entry(name.into()).or_insert(bot)))

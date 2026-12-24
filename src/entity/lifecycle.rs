@@ -236,6 +236,7 @@ impl Entities {
         self.populate_end_cities(world);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
+        self.tick_displays();
         self.player_boxes.clear();
         self.player_boxes
             .extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| (t.id, t.shape.aabb(t.pos))));

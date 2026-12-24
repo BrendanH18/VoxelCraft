@@ -176,7 +176,7 @@ pub(super) const LIFT: f32 = 0.5 - 9.0 * PIXEL;
 /// The material of a tag's quads: a flat colour at its own alpha, in the
 /// light map's light unless it glows (`text.fsh`).
 #[cfg(feature = "client")]
-const MATERIAL: u8 = 13;
+pub(super) const MATERIAL: u8 = 13;
 
 /// Where a tag can be seen from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,14 +213,14 @@ impl Default for Tag {
 /// linear light. Black at `a` leaves `(1 - a)` of the encoded colour, which
 /// is that to the 2.2 of the linear one.
 #[cfg(feature = "client")]
-fn plate_alpha(a: f32) -> u8 {
+pub(super) fn plate_alpha(a: f32) -> u8 {
     ((1.0 - (1.0 - a).powf(2.2)) * 255.0).round() as u8
 }
 
 /// The same for white text, whose exact weight depends on what is behind
 /// it: right over a mid grey.
 #[cfg(feature = "client")]
-fn text_alpha(a: f32) -> u8 {
+pub(super) fn text_alpha(a: f32) -> u8 {
     let behind = 0.5f32;
     let mixed = (a + (1.0 - a) * behind).powf(2.2);
     ((mixed - behind.powf(2.2)) / (1.0 - behind.powf(2.2)) * 255.0).round() as u8

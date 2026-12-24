@@ -28,6 +28,10 @@ const EGG_PEACEFUL: &str = "that mob can't spawn on Peaceful";
 /// What a use did. Adapters play sounds, show popups and open screens.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Used {
+    /// Both responses consume the click. Only a positive one swings the hand.
+    Interaction {
+        response: bool,
+    },
     /// A ridden mount was boosted (carrot/fungus on a stick).
     Boosted,
     /// v0.16 Track G: an End crystal now stands here (feet).
@@ -323,6 +327,7 @@ impl Used {
             | Used::HornPlayed { .. }
             | Used::Rod { .. } => true,
             Used::OpenVehicle(_)
+            | Used::Interaction { .. }
             | Used::Animal
             | Used::Mounted(_)
             | Used::FurnaceCart { .. }
@@ -414,6 +419,55 @@ impl PlayerSession {
         entities.raycast(eye, dir, reach).map(|(i, _)| i)
     }
 
+    /// A non-solid interaction box can cover a block, another interaction
+    /// or a creature. Use the actual crosshair pick so nearer geometry,
+    /// reach and the rider's own vehicle are handled as for F3+I.
+    pub fn interaction_target(&self, world: &World, entities: &Entities) -> Option<usize> {
+        self.interaction_before(world, entities, false)
+    }
+
+    pub fn interaction_target_with(&self, world: &World, entities: &Entities, slot: usize) -> Option<usize> {
+        self.interaction_before(world, entities, self.holds_light(slot))
+    }
+
+    fn interaction_before(&self, world: &World, entities: &Entities, holding_light: bool) -> Option<usize> {
+        use crate::entity::targets::Key;
+        use crate::spectating::{Seen, seen_with_light};
+        if !entities.displays.iter().any(|e| e.interaction().is_some()) {
+            return None;
+        }
+        let nobody = std::iter::empty::<((), &Self)>();
+        match seen_with_light(world, entities, self, nobody, holding_light)? {
+            Seen::Entity(Key::Display(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Interaction.skipAttackInteraction and Interaction.interact. Even
+    /// a silent interaction reports the corresponding advancement trigger.
+    pub(super) fn touch_interaction(
+        &mut self,
+        world: &World,
+        entities: &mut Entities,
+        index: usize,
+        item: Option<crate::inventory::Stack>,
+        attack: bool,
+    ) -> bool {
+        use super::events::{Blow, Fact, Subject, Trigger};
+        let e = &mut entities.displays[index];
+        let subject = Subject { dimension: world.generator.dimension, ..Subject::new("interaction", e.pos) };
+        let action =
+            crate::entity::display::Action { player: self.profile_uuid, timestamp: world.maps.game_ticks as i64 };
+        let response = e.record(action, attack);
+        if attack {
+            let blow = Blow { dealt: 1., ..Blow::new("generic", "") };
+            self.record(Fact { blow: Some(blow), ..Trigger::PlayerHurtEntity.entity(subject) });
+        } else {
+            self.record(Fact { item, ..Trigger::PlayerInteractedWithEntity.entity(subject) });
+        }
+        response
+    }
+
     /// Run the use chain for the item in `slot`. `Ok(None)` means nothing
     /// responded; the adapter may still draw a bow or eat.
     pub fn use_held(
@@ -447,10 +501,14 @@ impl PlayerSession {
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
-        let mob = self.mob_target_with(world, entities, slot);
-        let outside = match mob {
-            Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
-            None => self.block_target_with(world, slot).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+        let interaction = self.interaction_target_with(world, entities, slot);
+        let outside = if let Some(i) = interaction {
+            !world.border.contains_block(entities.displays[i].pos.floor().as_ivec3())
+        } else {
+            match self.mob_target_with(world, entities, slot) {
+                Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
+                None => self.block_target_with(world, slot).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+            }
         };
         if outside {
             return Err("that is outside the world border");
@@ -459,6 +517,22 @@ impl PlayerSession {
         // press didn't ask already.
         if self.click_is_new() && self.click_refused(slot, world, entities, ctx.spare_block) {
             return Err(super::mod_events::REFUSED);
+        }
+        if let Some(i) = interaction {
+            // A cooling hand passes to the other, even if that hand is
+            // empty. The block behind the entity isn't a use target.
+            let off_hand = self.item_cooling_down(slot);
+            let item = if off_hand { self.inventory.offhand } else { self.inventory.get(slot) };
+            if off_hand && self.stack_cooling_down(item) {
+                return Ok(None);
+            }
+            let response = self.touch_interaction(world, entities, i, item, false);
+            return Ok(Some(Use {
+                player: self.id,
+                used: Used::Interaction { response },
+                tool_broken: None,
+                off_hand,
+            }));
         }
         // R15c (ENV-01b): a rider's pick skips its own vehicle
         // ([`Entities::rider_pick`]) for the whole use.
@@ -2108,7 +2182,11 @@ impl PlayerSession {
     /// fruit, goat horns and a disabled shield), and since v1.14 the
     /// stacks' own.
     pub fn item_cooling_down(&self, slot: usize) -> bool {
-        let Some(stack) = self.inventory.get(slot) else { return false };
+        self.stack_cooling_down(self.inventory.get(slot))
+    }
+
+    fn stack_cooling_down(&self, stack: Option<crate::inventory::Stack>) -> bool {
+        let Some(stack) = stack else { return false };
         if self.vitals.cooldowns.on(&stack) {
             return true;
         }

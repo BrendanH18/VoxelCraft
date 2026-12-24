@@ -676,6 +676,7 @@ impl Renderer {
         e.blended.set(e.opaque, blended, |v| v.pos);
         // v0.15 Track D: the glowing entities, for the outline mask.
         let (glow_boxes, glow) = (mesh.glow_boxes(), mesh.glow_verts());
+        let outlines = self.block_models.display_outlines(&self.held_models, mesh);
         if glow_boxes.len() > e.glow_box_capacity {
             e.glow_box_capacity = glow_boxes.len().next_power_of_two();
             e.glow_box_buffer = EntityPass::create_buffer(
@@ -688,8 +689,9 @@ impl Renderer {
             self.queue.write_buffer(&e.glow_box_buffer, 0, bytemuck::cast_slice(glow_boxes));
         }
         e.glow_box_count = glow_boxes.len() as u32;
-        if glow.len() > e.glow_capacity {
-            e.glow_capacity = glow.len().next_power_of_two();
+        let count = glow.len() + outlines.len();
+        if count > e.glow_capacity {
+            e.glow_capacity = count.next_power_of_two();
             e.glow_buffer = EntityPass::create_buffer(
                 &self.device,
                 "glow vertices",
@@ -699,7 +701,14 @@ impl Renderer {
         if !glow.is_empty() {
             self.queue.write_buffer(&e.glow_buffer, 0, bytemuck::cast_slice(glow));
         }
-        e.glow_count = glow.len() as u32;
+        if !outlines.is_empty() {
+            self.queue.write_buffer(
+                &e.glow_buffer,
+                std::mem::size_of_val(glow) as u64,
+                bytemuck::cast_slice(&outlines),
+            );
+        }
+        e.glow_count = count as u32;
     }
 }
 

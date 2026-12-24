@@ -50,6 +50,17 @@ const FLAT: Transform = Transform::new([0.0, 180.0, 0.0], [0.0, 13.0, 7.0], 1.0)
 const BANNER: Transform = Transform::new([0.0, 180.0, 0.0], [0.0, 16.0, 7.0], 1.5);
 const BLOCK: Transform = Transform::new([0.0; 3], [0.0; 3], 1.0);
 
+/// The model's own head transform, shared with an item display that
+/// requests this context without a wearer. The caller sets the pack view.
+pub(super) fn display(stack: &crate::inventory::Stack) -> Transform {
+    match crate::resource_pack::models::item_display_for(stack) {
+        Some(packs) => packs.third_person,
+        None if crate::content::banner_patterns::banner_color(stack.item).is_some() => BANNER,
+        None if crate::item::drawn_3d(stack) => BLOCK,
+        None => FLAT,
+    }
+}
+
 /// `CustomHeadLayer.Transforms`' `yOffset` and `skullYOffset` (blocks,
 /// Java's y down), `horizontalScale`, `verticalScale`, plus any extra scale
 /// applied by `HeadedModel.translateToHead` (such as `CopperGolemModel`'s
@@ -167,13 +178,7 @@ pub fn draw(
         transform(pivot, rot, origin, body, scale, t)
     } else {
         let _view = crate::resource_pack::models::enter(view);
-        let display = match crate::resource_pack::models::item_display_for(&stack) {
-            Some(packs) => packs.third_person,
-            None if banner => BANNER,
-            None if crate::item::drawn_3d(&stack) => BLOCK,
-            None => FLAT,
-        };
-        item_transform(pivot, rot, origin, body, scale, t, &display)
+        item_transform(pivot, rot, origin, body, scale, t, &display(&stack))
     };
     out.push_held(HeldItemModel {
         stack,

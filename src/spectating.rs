@@ -69,10 +69,11 @@ pub enum Seen<P> {
 
 /// `Entity.isPickable`: what a crosshair stops at. Items, orbs and arrows
 /// aren't, and a dragon is only through its parts.
-pub fn pickable(key: Key) -> bool {
+pub fn pickable(entities: &Entities, key: Key) -> bool {
     match key {
         Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Tnt(_) | Key::Crystal(_) => true,
         Key::Passing(p) => !matches!(p, Passing::Dragon(_)),
+        Key::Display(i) => entities.displays.get(i).is_some_and(|e| e.interaction().is_some()),
         _ => false,
     }
 }
@@ -155,18 +156,32 @@ pub fn seen<'a, P>(
     me: &PlayerSession,
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
 ) -> Option<Seen<P>> {
+    seen_with_light(world, entities, me, others, false)
+}
+
+/// Include the otherwise untargetable outline of a light block while
+/// the player holds the corresponding item in their main hand.
+pub fn seen_with_light<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    holding_light: bool,
+) -> Option<Seen<P>> {
     let through = me.camera.and_then(|c| c.key(world, entities));
     let watched = |s: &PlayerSession| me.camera == Some(Camera::Player(s.id));
     let others: Vec<(P, &PlayerSession)> = others.collect();
     let together = match through {
         Some(key) => root_of(entities, key),
+        None if me.camera.is_none() => root_vehicle(entities, None, me.player.vehicle),
         None => others.iter().find(|o| watched(o.1)).and_then(|o| root_vehicle(entities, None, o.1.player.vehicle)),
     };
     let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
     // It looks as far as the longer of the two reaches.
     let within = me.entity_reach();
     let longest = me.block_reach().max(within);
-    let reach = world.raycast_hit(eye, dir, longest).map_or(longest, |hit| hit.point.distance(eye));
+    let hit = if holding_light { world.raycast_light(eye, dir, longest) } else { world.raycast_hit(eye, dir, longest) };
+    let reach = hit.map_or(longest, |hit| hit.point.distance(eye));
     let mut nearest: Option<(f64, Seen<P>)> = None;
     let mut meet = |min: DVec3, max: DVec3, what: Seen<P>, root: Option<u32>| {
         if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at < reach)
@@ -177,7 +192,8 @@ pub fn seen<'a, P>(
         }
     };
     let room = DVec3::splat(reach + 8.0);
-    for key in all(world, entities).filter(|&k| pickable(k) && Some(k) != through && entities.target_alive(k)) {
+    for key in all(world, entities).filter(|&k| pickable(entities, k) && Some(k) != through && entities.target_alive(k))
+    {
         // `getEntitySectionStorage`'s search: nothing far off is asked for
         // its box.
         let Some(at) = placement(world, entities, key) else { continue };
@@ -242,6 +258,7 @@ pub fn place_before(world: &World, entities: &Entities, key: Key) -> Option<DVec
         Key::Tnt(i) => entities.tnt.get(i)?.previous_pos,
         Key::Dragon => entities.fight.as_ref()?.dragon.as_ref()?.previous_pos,
         Key::Decor(_) | Key::Crystal(_) => entities.target_placement(key)?.pos,
+        Key::Display(i) => entities.displays.get(i)?.location(0.0).0,
         Key::Passing(p) => entities.sight(world.falling_blocks(), p)?.before,
     })
 }
@@ -250,6 +267,9 @@ pub fn place_before(world: &World, entities: &Entities, key: Key) -> Option<DVec
 /// tick: where an entity looks, in Java's degrees. A mob looks along its
 /// head (`yHeadRot`), whichever way its body stands.
 pub fn view_rotation(world: &World, entities: &Entities, key: Key, alpha: f32) -> Option<[f64; 2]> {
+    if let Key::Display(i) = key {
+        return Some(entities.displays.get(i)?.location(f64::from(alpha)).1);
+    }
     if let Key::Mob(i) = key {
         let [body, head, pitch, ..] = entities.mobs.get(i)?.render_pose(alpha);
         let yaw = crate::knockback::java_yaw_degrees(body + head);

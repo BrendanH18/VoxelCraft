@@ -728,6 +728,7 @@ impl App {
         let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
         game.lan.profile = profile;
+        game.session.profile_uuid = voxelcraft::waypoints::player_uuid(&game.lan.profile);
         game.arrival = None;
         game.placed = true;
         game.world =
@@ -3533,6 +3534,8 @@ impl Game {
             .scaled(self.settings.entity_distance);
         // v1.6 Track 5: mobs' outlines in their teams' colours.
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
+        let pointed = self.pointed_interaction(&self.session, None);
+        self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
         let viewports = self.viewports();
         // Use the same projection for pre-pose visibility and the final draw,
         // including panorama faces and camera distortions.

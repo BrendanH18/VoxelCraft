@@ -34,6 +34,7 @@ impl Entities {
             ("entities.tnt", self.tnt.len()),
             ("entities.minecarts", self.minecarts.len()),
             ("entities.decor", self.decor.len()),
+            ("entities.displays", self.displays.len()),
             ("entities.particles", self.particles.len()),
             ("entities.raids", self.raids.raids.len()),
             ("entities.villager_births", self.villager_births.len()),

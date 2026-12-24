@@ -219,6 +219,7 @@ impl<'a> Server<'a> {
                 let item = self.levels[l].entities.items.get(n)?;
                 Some(Some(item.stack).filter(|s| s.count > 0))
             }
+            Target::Entity(l, Key::Display(n)) if i == 0 => self.levels[l].entities.displays.get(n)?.slot(),
             Target::Entity(..) => None,
         }
     }
@@ -292,6 +293,9 @@ impl<'a> Server<'a> {
                     self.removed.insert((l, Key::Item(n)));
                 }
                 true
+            }
+            Owner::Entity(Target::Entity(l, Key::Display(n))) if i == 0 => {
+                self.levels[l].entities.displays.get_mut(n).is_some_and(|e| e.set_slot(stack))
             }
             Owner::Entity(_) => false,
         }

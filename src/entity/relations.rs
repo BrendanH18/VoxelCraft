@@ -62,6 +62,8 @@ impl Relation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Related {
     Player(PlayerId),
+    /// The player named by a saved interaction, if present in that level.
+    Profile(super::holder::Uuid),
     Entity(Key),
 }
 
@@ -204,10 +206,16 @@ impl Entities {
             },
             Relation::Target => match key {
                 Key::Mob(i) => one(Self::mob_target(&self.mobs[i]).and_then(|f| self.related_foe(f))),
+                Key::Display(i) => {
+                    one(self.displays[i].interaction().and_then(|e| e.interaction).map(|a| Related::Profile(a.player)))
+                }
                 _ => Vec::new(),
             },
             // `LivingEntity.getLastAttacker`: `getLastHurtByMob`.
             Relation::Attacker => match key {
+                Key::Display(i) => {
+                    one(self.displays[i].interaction().and_then(|e| e.attack).map(|a| Related::Profile(a.player)))
+                }
                 Key::Mob(i) => {
                     let m = &self.mobs[i];
                     let recent = m.hurt_by.filter(|_| m.hurt_by_mob_ticks <= HURT_BY_MEMORY);

@@ -21056,6 +21056,72 @@
    ]
   },
   {
+   "name": "display-gallery",
+   "group": "map-displays",
+   "description": "A lit state, a glowing item and a rotated block over a stone floor. The text faces the camera. A marker and interaction box share the central pedestal.",
+   "pose": [0.5, 151.2, 10.5, 90, -2],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 8, 9, 150, 21, "smooth_stone"],
+    [-9, 151, 20, 9, 158, 20, "deepslate"],
+    [-3, 151, 16, -3, 151, 16, "stone"],
+    [0, 151, 16, 0, 151, 16, "stone"],
+    [3, 151, 16, 3, 151, 16, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/summon text_display 0.5 154.3 16.5 {text:{text:'The workshop',color:'gold',bold:true},billboard:'center',shadow:true,background:0,brightness:{sky:15,block:15},transformation:[2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,1f]}",
+    "--command",
+    "/summon block_display 3.0 152 16.0 {block_state:{id:'minecraft:furnace',properties:{facing:'north',lit:'true'}}}",
+    "--command",
+    "/summon item_display 0.5 152.8 16.5 {item:{id:'minecraft:diamond'},billboard:'vertical',Glowing:true,glow_color_override:4849663,shadow_radius:0.5f,brightness:{sky:15,block:15},transformation:[1.5f,0f,0f,0f,0f,1.5f,0f,0f,0f,0f,1.5f,0f,0f,0f,0f,1f]}",
+    "--command",
+    "/summon block_display -2.5 152.8 16.5 {block_state:'minecraft:oak_log',shadow_radius:0.75f,transformation:{translation:[0f,-0.707107f,-0.5f],scale:[1f,1f,1f],left_rotation:{angle:0.7853982f,axis:[0f,0f,1f]},right_rotation:[0f,0f,0f,1f]}}",
+    "--command",
+    "/summon text_display 3.5 153.35 16.5 {text:'Furnace',billboard:'center',shadow:true}",
+    "--command",
+    "/summon text_display 0.5 153.6 16.5 {text:{text:'Diamond',color:'aqua'},billboard:'center',shadow:true}",
+    "--command",
+    "/summon text_display -2.5 153.65 16.5 {text:'Oak',billboard:'center',shadow:true}",
+    "--command",
+    "/summon marker 0.5 152 16.5 {data:{room:'workshop'}}",
+    "--command",
+    "/summon interaction 0.5 152 16.5 {width:1.5f,height:1.5f,response:true}"
+   ]
+  },
+  {
+   "name": "display-text-depth",
+   "group": "map-displays",
+   "description": "Wrapped text with three alignments and different plates. Behind the centre wall a see-through line should show and the ordinary line below it should be hidden.",
+   "pose": [0.5, 151, 10.5, 90, 0],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 8, 9, 150, 21, "smooth_stone"],
+    [-9, 151, 19, 9, 158, 19, "deepslate"],
+    [0, 151, 14, 0, 152, 14, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/summon text_display 2.6 153.2 15.5 {text:{text:'Left aligned on stone',color:'yellow',bold:true},billboard:'center',alignment:'left',line_width:84,shadow:true,background:-1071101360}",
+    "--command",
+    "/summon text_display 0.5 153.2 15.5 {text:{text:'Centred on stone',color:'aqua',italic:true},billboard:'center',alignment:'center',line_width:61,default_background:true}",
+    "--command",
+    "/summon text_display -1.6 153.2 15.5 {text:{text:'Right aligned on stone',color:'green',underlined:true},billboard:'center',alignment:'right',line_width:82,shadow:true,background:0,text_opacity:-48b}",
+    "--command",
+    "/summon text_display 0.5 152.1 15.5 {text:'Visible',billboard:'center',see_through:true,shadow:true}",
+    "--command",
+    "/summon text_display 0.5 151.6 15.5 {text:'Hidden',billboard:'center',see_through:false}"
+   ]
+  },
+  {
    "name": "standing-carts",
    "group": "standing",
    "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",

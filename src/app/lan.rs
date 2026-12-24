@@ -4886,11 +4886,21 @@ impl Game {
         }
         let me = self.player(attacker)?;
         let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
+        let slot = match attacker {
+            PlayerRef::Host => self.body.actions.selected,
+            PlayerRef::Agent(name) => self.agents.players.get(name)?.agent.selected,
+        };
         let mut reach = me
-            .block_target(&self.world)
+            .block_target_with(&self.world, slot)
             .and_then(|(p, _)| crate::physics::ray_aabb(eye, dir, p.as_dvec3(), p.as_dvec3() + DVec3::ONE))
             .unwrap_or(me.entity_reach())
             .min(me.entity_reach());
+        if let Some(i) = me.interaction_target_with(&self.world, &self.mobs.entities, slot) {
+            let (min, max) = self.mobs.entities.displays[i].placement().aabb;
+            if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {
+                reach = reach.min(distance);
+            }
+        }
         for mob in &self.mobs.entities.mobs {
             let (min, max) = mob.shape().aabb(mob.pos);
             if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {

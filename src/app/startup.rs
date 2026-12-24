@@ -890,6 +890,7 @@ impl Game {
         } else {
             args.profile.clone().unwrap_or_else(|| lan::local_profile(saves_dir))
         };
+        game.session.profile_uuid = voxelcraft::waypoints::player_uuid(&game.lan.profile);
         if let Some(address) = args.host_lan
             && let Err(e) = game.open_lan(address)
         {

@@ -30,6 +30,10 @@ pub(super) struct State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Interaction {
+        index: usize,
+        response: bool,
+    },
     FenceKnot,
     Cart,
     /// An item frame, painting or armor stand, and what the hit did to it.
@@ -208,6 +212,7 @@ impl Outcome {
         match *self {
             Outcome::Hit { target: Target::Fireball, .. } => vec![crate::knockback::AttackSound::NoDamage],
             Outcome::Hit { target: Target::FenceKnot, .. } => Vec::new(),
+            Outcome::Hit { target: Target::Interaction { response: false, .. }, .. } => Vec::new(),
             Outcome::Hit { target: Target::Decor(effect), .. } if !effect.is_some_and(stand_hit) => Vec::new(),
             Outcome::Hit { critical, strong, sprint_knockback, sweep, hurt, .. } => {
                 crate::knockback::attack_sounds(strong, sprint_knockback, critical, sweep, hurt)
@@ -546,7 +551,10 @@ impl PlayerSession {
             .block_target_with(world, slot)
             .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
-        let target = if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
+        let target = if let Some(index) = self.interaction_target_with(world, entities, slot) {
+            let response = entities.displays[index].interaction().is_some_and(|i| i.response);
+            Target::Interaction { index, response }
+        } else if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
             Target::FenceKnot
         } else if entities
             .cart_ray(eye, dir, crate::entity::minecart::interaction_reach(world, eye, dir, reach))
@@ -574,6 +582,7 @@ impl PlayerSession {
             use crate::entity::targets::Key;
             let at = eye + dir * reach;
             let struck = match target {
+                Target::Interaction { index, .. } => Struck::Entity(Key::Display(index)),
                 Target::FenceKnot => Struck::Nameless("leash_knot", at),
                 Target::Cart => {
                     let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
@@ -647,6 +656,11 @@ impl PlayerSession {
         // LivingEntity (a dragon part counts as its dragon), never a crystal or cart.
         let mut living_hit = false;
         let at = match target {
+            Target::Interaction { index, .. } => {
+                self.touch_interaction(world, entities, index, stack, true);
+                landed = false;
+                entities.displays[index].pos
+            }
             Target::FenceKnot => {
                 let knot = crate::survival_items::knot_target(&self.player, world, entities, reach);
                 landed = knot.is_some_and(|cell| entities.break_fence_knot(cell));
@@ -1061,13 +1075,19 @@ impl PlayerSession {
                 }
             }
         }
+        let segment = crate::weapons::spear::segment(eye, look, range, along, block);
+        if let Some(segment) = segment
+            && self.inventory.get(slot).is_some()
+        {
+            hits = hits.saturating_add(self.stab_interactions(world, entities, slot, segment, range.margin, None));
+        }
         let lunge = if self.inventory.get(slot).is_some() { self.lunge(slot) } else { None };
         if lunge.is_some() && self.inventory.get(slot).is_none() {
             tool_broken = Some(stack.item);
         }
         self.reset_attack_strength();
         let (knockback_level, fire) = mining::weapon_extras(Some(stack));
-        let reach = crate::weapons::spear::segment(eye, look, range, along, block).map(|(from, span)| JabReach {
+        let reach = segment.map(|(from, span)| JabReach {
             from,
             span,
             margin: range.margin,
