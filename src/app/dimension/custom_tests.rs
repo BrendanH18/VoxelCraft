@@ -261,6 +261,7 @@ fn the_observatory_uses_its_named_type_and_builds_only_in_empty_space() {
     let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
     let mut game = open(&f, &["--pose", "1.5,64,8.5,0,0"], false, installed.clone());
     let at = DVec3::new(1.5, 64.0, 8.5);
+    let block_id = |w: &World, p| w.get_block(p).and_then(voxelcraft::commands::blocks::state_java_id);
     let rim = IVec3::new(12, 73, 8);
     let lamp = IVec3::new(7, 66, 5);
     super::reload_tests::load(&mut game, at);
@@ -280,17 +281,17 @@ fn the_observatory_uses_its_named_type_and_builds_only_in_empty_space() {
     assert!((game.session.player.pitch.to_degrees() - 19.43).abs() < 0.001);
     run(&mut game, "setblock 12 73 7 diamond_block");
     run(&mut game, "function high_meadow:build");
-    assert_eq!(game.world.get_block(rim - IVec3::Z), Block::from_name("diamond_block"));
-    assert_eq!(game.world.get_block(rim), Block::from_name("waxed_cut_copper"));
-    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    assert_eq!(block_id(&game.world, rim - IVec3::Z), Some("diamond_block"));
+    assert_eq!(block_id(&game.world, rim), Some("waxed_cut_copper"));
+    assert_eq!(block_id(&game.world, lamp), Some("ochre_froglight"));
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
     let mut game = open(&f, &[], false, installed);
     assert_eq!(game.dimension, d);
     super::reload_tests::load(&mut game, at);
-    assert_eq!(game.world.get_block(rim), Block::from_name("waxed_cut_copper"));
-    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    assert_eq!(block_id(&game.world, rim), Some("waxed_cut_copper"));
+    assert_eq!(block_id(&game.world, lamp), Some("ochre_froglight"));
 }
 
 #[test]

@@ -668,9 +668,14 @@ fn leaving_during_a_trip_preserves_the_destination_profile() {
 #[test]
 fn a_world_without_storage_still_takes_the_party_and_respects_command_destinations() {
     let mut c = Couch::travelling("away-fallback");
-    // The desktop has settings but neither headless world has a region
-    // store. The old level can't stay open after the host leaves it.
+    // A legacy host has no region store and must drop the level it
+    // leaves. Open the Nether with a working store, as the desktop
+    // would. A failed background store must stop travel to avoid loss.
     c.settings_path = Some(c.dir.join("settings"));
+    c.levels.clear();
+    let i = c.open_level(Dimension::Nether);
+    c.levels[i].world.load_test_column(IVec2::ZERO, 63);
+    assert!(c.levels[i].world.writes_records());
     assert!(!c.keeps_levels());
     c.cli("observe");
     assert_eq!(cli_request(&mut c, "dimension nether")["ok"], false);
