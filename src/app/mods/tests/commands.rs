@@ -528,6 +528,43 @@ fn sounds_and_particles_reach_the_host_and_a_real_guest() {
 }
 
 #[test]
+fn mod_commands_follow_the_custom_world_spawn_in_one_batch_and_after_reopening() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("mod-spawn");
+    f.add("puppet", &puppet());
+    let generator = crate::world::world_type::WorldKind::Default.to_json();
+    let home = json!({"type": "minecraft:overworld", "generator": generator});
+    f.put("mods/puppet/data/puppet/dimension/home.json", home.to_string().as_bytes());
+    let mut game = start_test_server(&f.0);
+    let home = Dimension::from_id("puppet:home").unwrap();
+    assert!(game.level_index(home).is_none());
+    let mark = json!({"op": "command.run", "command": "forceload add ~ ~"});
+    // All four operations share one View, copied before the spawn changed.
+    ask(&game, json!({"op": "command.run", "command": "execute in puppet:home run setworldspawn 32 80 -32"}));
+    ask(&game, mark.clone());
+    ask(&game, json!({"op": "command.run", "command": "forceload add ~ ~", "at": {"pos": [-48, 70, 16]}}));
+    ask(&game, json!({"op": "command.run", "command": "setworldspawn ~16 ~2 ~48"}));
+    game.poll_mods();
+    assert_eq!(game.world_spawn_dimension, home);
+    assert_eq!(game.world_spawn, glam::IVec3::new(48, 82, 16));
+    assert!(game.world.forced.is_empty());
+    let level = &game.levels[game.level_index(home).unwrap()];
+    assert_eq!(level.world.forced, [(2, -2), (-3, 1)].into());
+    assert!(game.stop_server());
+    drop(game);
+
+    let mut game = start_test_server(&f.0);
+    ask(&game, mark);
+    game.poll_mods();
+    assert!(game.world.forced.is_empty());
+    let level = &game.levels[game.level_index(home).unwrap()];
+    assert_eq!(level.world.forced, [(2, -2), (-3, 1), (3, 1)].into());
+    assert!(game.stop_server());
+}
+
+#[test]
 fn a_mod_runs_commands_in_the_real_game() {
     let f = Folder::new("run-real");
     let run = |line: &str| json!({"op": "command.run", "command": line});

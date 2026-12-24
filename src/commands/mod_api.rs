@@ -17,6 +17,7 @@ use crate::agent::command::EffectChange;
 use crate::entity::attributes::{Attributes, Def, Holder};
 use crate::entity::custom::Summoned;
 use crate::entity::item::ItemEntity;
+use crate::entity::passing::Passing;
 use crate::entity::relations::{Related, Relation};
 use crate::entity::tags::Tags;
 use crate::entity::targets::Key;
@@ -229,6 +230,9 @@ impl Server<'_> {
     pub(crate) fn mod_velocity(&self, t: Target) -> Option<DVec3> {
         match t {
             Target::Player(i) => Some(self.players[i].session.player.vel / 20.0),
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                Some(self.levels[l].world.falling_blocks().get(i)?.motion() / 20.0)
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_velocity(k),
         }
     }
@@ -244,6 +248,11 @@ impl Server<'_> {
                 if vel.y > 0.0 {
                     player.on_ground = false;
                 }
+                true
+            }
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                let Some(block) = self.levels[l].world.falling_mut(i) else { return false };
+                block.set_motion(vel * 20.0);
                 true
             }
             Target::Entity(l, k) => self.levels[l].entities.set_target_velocity(k, vel),

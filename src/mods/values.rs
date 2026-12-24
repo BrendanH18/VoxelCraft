@@ -161,7 +161,7 @@ fn block_text(v: &Value) -> Result<String, String> {
 
 /// What [`find_target`] costs a mod: it looks at everyone and everything.
 pub fn look_fuel(server: &Server) -> u64 {
-    let entities = server.levels.iter().map(|l| l.entities.targets().size_hint().0).sum::<usize>();
+    let entities = server.levels.iter().map(|l| l.mod_targets().count()).sum::<usize>();
     // A player's UUID is made from their name each time.
     (entities + 64 * server.players.len()) as u64 * limits::LOOK_FUEL
 }
@@ -176,10 +176,7 @@ pub fn find_target(server: &Server, uuid: &str) -> Option<Target> {
         let here = server.levels.iter().any(|l| server.in_level(Target::Player(i), l.dimension));
         return here.then_some(Target::Player(i));
     }
-    let mut levels = server.levels.iter().enumerate();
-    levels.find_map(|(l, level)| {
-        level.entities.find_uuid(wanted).map(|k| Target::Entity(l, k)).filter(|t| server.exists(*t))
-    })
+    server.mod_entity_by_uuid(wanted)
 }
 
 /// A player's or an entity's UUID. An entity that has none gets one, as

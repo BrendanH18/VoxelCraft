@@ -351,8 +351,14 @@ fn data_written_back_changes_nothing() {
             let write = json!({"op": "entity.merge_data", "entity": id, "data": shown});
             assert_eq!(s.ok(write), false, "{kind} as {form}");
             assert_eq!(s.ok(read(&id)), shown, "{kind} as {form}");
-            // A new one from all of it is its twin, with a UUID of its own.
-            let twin = s.ok(with(&summon, "data", shown.clone()));
+            // SNBT preserves the UUID's int-array type. A copy must leave
+            // out that identity while the first mob is still in the level.
+            if form == "snbt" {
+                s.no(with(&summon, "data", shown.clone()), "duplicate UUIDs");
+            }
+            let mut copy = data::read(&shown).unwrap();
+            assert!(copy.remove("UUID").is_some());
+            let twin = s.ok(with(&summon, "data", data::show(copy, form == "snbt")));
             let mut same = s.ok(json!({"op": "entity.data", "entity": twin}));
             let mut first = s.ok(json!({"op": "entity.data", "entity": id}));
             for v in [&mut same, &mut first] {
@@ -767,6 +773,73 @@ fn entities_are_found_by_what_they_are_and_where() {
     s.no(with(&near, "radius", json!(-1)), "\"radius\"");
     s.no(with(&near, "sort", json!("random")), "\"sort\"");
     s.no(with(&near, "center", json!(["a", 0, 0])), "\"center\"");
+}
+
+#[test]
+fn objects_found_in_another_level_can_be_changed_by_uuid() {
+    let mut s = Scene::new("e-objects");
+    let kinds = ["falling_block", "fireball", "splash_potion", "area_effect_cloud"];
+    for (i, kind) in kinds.iter().enumerate() {
+        let command = format!("summon {kind} {}.5 70 8.5", 8 + i);
+        let ran = s.ok(json!({"op": "command.run", "command": command, "at": {"level": NETHER}}));
+        assert_eq!(ran["result"], 1, "{ran}");
+    }
+    let find = json!({"op": "entity.find", "level": NETHER, "center": [8.5, 70, 8.5], "radius": 3});
+    assert_eq!(s.ok(with(&find, "level", json!(HERE))), json!([]));
+    let found = s.ok(find.clone());
+    let objects = found.as_array().unwrap();
+    assert_eq!(objects.len(), kinds.len());
+    for (object, kind) in objects.iter().zip(kinds) {
+        let id = object["uuid"].as_str().unwrap();
+        assert_eq!(object["type"], format!("minecraft:{kind}"));
+        assert_eq!(object["level"], NETHER);
+        assert_eq!(s.get(id), *object);
+        assert_eq!(s.ok(json!({"op": "entity.tag", "entity": id, "tag": "found"})), true);
+        if kind == "area_effect_cloud" {
+            assert!(object["velocity"].is_null());
+            s.no(json!({"op": "entity.velocity", "entity": id, "add": [0, 1, 0]}), "has no velocity");
+            assert_eq!(s.ok(json!({"op": "entity.merge_data", "entity": id, "data": {"Duration": 80}})), true);
+            assert_eq!(s.ok(json!({"op": "entity.data", "entity": id}))["Duration"], 80);
+        } else {
+            let velocity = json!([0.25, -0.5, 0.125]);
+            assert_eq!(s.ok(json!({"op": "entity.velocity", "entity": id, "velocity": velocity})), velocity);
+            assert_eq!(s.get(id)["velocity"], velocity);
+            assert_eq!(s.ok(json!({"op": "entity.data", "entity": id}))["Motion"], velocity);
+        }
+    }
+    assert_eq!(s.ok(with(&find, "tag", json!("found"))).as_array().unwrap().len(), kinds.len());
+    let block = objects[0]["uuid"].as_str().unwrap();
+    let to = json!([10.5, 71.0, 3.5]);
+    assert_eq!(s.ok(json!({"op": "entity.teleport", "entity": block, "pos": to})), Value::Null);
+    let world = &mut s.levels[1].1;
+    let saved = (world.falling_to_string(), world.falling_motion_to_string());
+    world.load_falling_with_motion(&saved.0, &saved.1);
+    let restored = s.get(block);
+    assert_eq!(restored["pos"], to);
+    assert_eq!(restored["velocity"], json!([0.25, -0.5, 0.125]));
+    assert_eq!(restored["tags"], json!(["found"]));
+    s.ok(json!({"op": "entity.remove", "entity": block}));
+    s.no(json!({"op": "entity.get", "entity": block}), "no loaded entity");
+    assert!(s.levels[1].1.falling_blocks().is_empty());
+}
+
+#[test]
+fn duplicate_object_uuids_are_resolved_in_selector_level_order() {
+    let mut s = Scene::new("e-level-order");
+    let id = "5d14e7df-1819-42c8-b952-21d5a551c2b9";
+    for (level, kind) in [(NETHER, "snowball"), (HERE, "falling_block")] {
+        let command = format!("summon {kind} 8 70 8 {{UUID:'{id}'}}");
+        let ran = s.ok(json!({"op": "command.run", "command": command, "at": {"level": level}}));
+        assert_eq!(ran["result"], 1, "{ran}");
+    }
+    // The last level opened is appended, even when it comes first in selectors.
+    s.levels.swap(0, 1);
+    let ran = s.ok(json!({"op": "command.run", "command": format!("tag {id} add chosen")}));
+    assert_eq!(ran["result"], 1, "{ran}");
+    assert_eq!(s.get(id)["tags"], json!(["chosen"]));
+    assert_eq!(s.get(id)["level"], HERE);
+    s.ok(json!({"op": "entity.remove", "entity": id}));
+    assert_eq!(s.get(id)["level"], NETHER);
 }
 
 #[test]

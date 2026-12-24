@@ -655,6 +655,91 @@ fn what_a_handler_removes_doesnt_trip_the_command_that_called_it() {
 }
 
 #[test]
+fn a_mod_can_use_the_uuids_its_selectors_give_for_objects() {
+    let f = Folder::new("object-selectors");
+    let args = json!({"args": [{"name": "objects", "type": "entities"}]});
+    f.code("gems", &commander(&[register("try", args)], &[], "", "")).code("puppet", &puppet());
+    let mods = f.start();
+    let mut s = Scene::new();
+    // Cover every list of passing objects, including ones a crosshair skips.
+    let kinds = [
+        "falling_block",
+        "fireball",
+        "shulker_bullet",
+        "snowball",
+        "ender_dragon",
+        "ender_pearl",
+        "eye_of_ender",
+        "splash_potion",
+        "lingering_potion",
+        "firework_rocket",
+        "wither_skull",
+        "dragon_fireball",
+        "evoker_fangs",
+        "area_effect_cloud",
+        "ominous_item_spawner",
+        "lightning_bolt",
+        "leash_knot",
+    ];
+    for kind in kinds {
+        let item = if kind == "ominous_item_spawner" { ",item:{id:'minecraft:bread'}" } else { "" };
+        let line = format!("summon {kind} ~ ~ ~ {{Tags:[object]{item}}}");
+        let reply = s.run(&mods, 0, OPS, &line);
+        assert!(reply.errors.is_empty(), "{line}: {reply:?}");
+    }
+    let line = "try @e[tag=object]";
+    assert_eq!(s.run(&mods, 1, ALL, line).errors, ["Selector not allowed"]);
+    assert!(heard(&mods, "gems").is_empty());
+    assert!(s.run(&mods, 1, OPS, line).errors.is_empty());
+    let events = heard(&mods, "gems");
+    let ids = events[0]["args"]["objects"].as_array().unwrap();
+    assert_eq!(ids.len(), kinds.len());
+    let find = json!({"op": "entity.find", "level": "minecraft:overworld", "type": kinds, "tag": "object"});
+    let found = s.op(&mods, find).unwrap();
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), ids.len());
+    for id in ids {
+        let record = s.op(&mods, json!({"op": "entity.get", "entity": id})).unwrap();
+        assert_eq!(&record["uuid"], id);
+        assert!(found.contains(&record), "{record}");
+        let run = json!({"op": "command.run", "as": id, "command": "tag @s add seen"});
+        assert_eq!(s.op(&mods, run).unwrap()["result"], 1, "{record}");
+    }
+    let seen = s.op(&mods, json!({"op": "entity.find", "level": "minecraft:overworld", "tag": "seen"})).unwrap();
+    assert_eq!(seen.as_array().unwrap().len(), kinds.len());
+}
+
+#[test]
+fn a_reused_uuid_finds_only_the_replacement_during_a_mod_command() {
+    let id = "0da1ea06-d093-4da1-a1e6-e4154cf21424";
+    let line = format!("summon falling_block 8 70 8 {{UUID:'{id}'}}");
+    let run = [
+        json!({"op": "entity.remove", "entity": id}),
+        json!({"op": "entity.get", "entity": id}),
+        json!({"op": "command.run", "command": line}),
+        json!({"op": "entity.tag", "entity": id, "tag": "new"}),
+        json!({"op": "entity.find", "level": "minecraft:overworld", "type": "falling_block"}),
+    ];
+    let f = Folder::new("object-reuse");
+    f.code("gems", &commander(&[register("try", json!({}))], &run, "", ""));
+    let mods = f.start();
+    let mut s = Scene::new();
+    assert!(s.run(&mods, 0, OPS, &line).errors.is_empty());
+    assert!(s.says(&mods, "execute as @e[type=falling_block] run try").is_empty());
+    let heard = heard(&mods, "gems");
+    assert_eq!(heard[0]["entity"], id);
+    assert_eq!(heard[1], json!({"ok": null}));
+    assert!(heard[2]["error"].as_str().unwrap().contains("no loaded entity has that UUID"));
+    assert_eq!(heard[3]["ok"]["result"], 1);
+    assert_eq!(heard[4]["ok"], true);
+    let found = heard[5]["ok"].as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["uuid"], id);
+    assert_eq!(found[0]["tags"], json!(["new"]));
+    assert_eq!(s.world.falling_blocks().len(), 1);
+}
+
+#[test]
 fn what_a_handler_removed_is_gone_for_it_at_once() {
     let mut s = Scene::new();
     s.cow(2.0);
@@ -747,6 +832,38 @@ fn the_contracts_examples_work() {
     assert_eq!(s.says(&mods, "heal Ada 4"), ["Healed 1 player"]);
     assert_eq!(form(&heard(&mods, "gems")[0]), form(of("command.called")));
     assert_eq!(of("before.command").as_object().unwrap().len(), 6);
+}
+
+#[test]
+fn objects_count_toward_scan_fuel_uuid_fuel_and_the_level_limit() {
+    let f = Folder::new("object-fuel");
+    f.code("puppet", &puppet());
+    let mods = f.start();
+    let mut s = Scene::new();
+    // Keep the request and reply identical, even in the full level.
+    let costs = |s: &mut Scene| {
+        let mut cost = |request| {
+            mods.refill();
+            s.op(&mods, request).unwrap();
+            limits::TICK_FUEL - fuel(&mods, "puppet")
+        };
+        let get = cost(json!({"op": "entity.get", "entity": offline_uuid("Ada")}));
+        let find = cost(json!({"op": "entity.find", "level": "minecraft:overworld", "tag": "missing"}));
+        (get, find)
+    };
+    let before = costs(&mut s);
+    let kinds = ["fireball", "splash_potion", "area_effect_cloud"];
+    for kind in kinds {
+        assert!(s.run(&mods, 0, OPS, &format!("summon {kind}")).errors.is_empty());
+    }
+    for _ in kinds.len()..limits::ENTITIES {
+        s.world.summon_falling(FEET, Block::SAND);
+    }
+    let after = costs(&mut s);
+    assert_eq!(after.0 - before.0, limits::ENTITIES as u64 * limits::LOOK_FUEL);
+    assert_eq!(after.1 - before.1, limits::ENTITIES as u64 * limits::SCAN_FUEL);
+    let summon = json!({"op": "entity.summon", "level": "minecraft:overworld", "pos": FEET.to_array(), "type": "cow"});
+    assert!(s.op(&mods, summon).unwrap_err().contains("can add no more"));
 }
 
 #[test]

@@ -25,13 +25,14 @@ use super::parse::{Cmd, ROOTS, Wanted};
 use super::reader::{Parse, Position, Reader, SyntaxError, error_lines};
 use super::scoreboard::{Holders, ScoreCmd};
 use super::selector::{ENTITIES, ENTITY, PLAYER, PLAYERS, Selector};
-use super::{SERVER_CALLER, Server, Source, Target};
+use super::{LevelRef, SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
+use crate::entity::holder::Uuid;
+use crate::entity::targets::Key;
 use crate::inventory::Stack;
 use crate::mods::{Access, limits, values};
 use crate::nbt::Compound;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 /// What an argument takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -518,6 +519,14 @@ struct Outer {
     source_name: Option<String>,
 }
 
+impl LevelRef<'_> {
+    /// The same lists as `@e`, including the world's falling blocks. Count
+    /// the whole iterator for fuel and limits: its size hint omits objects.
+    pub(crate) fn mod_targets(&self) -> impl Iterator<Item = Key> + '_ {
+        self.entities.command_targets(self.world.falling_blocks().len())
+    }
+}
+
 impl Server<'_> {
     /// Runs `f` as if no command were running, then goes on with the one
     /// that is. Entities removed meanwhile stay in their lists until that
@@ -639,21 +648,24 @@ impl Server<'_> {
     /// The source a mod's `command.run` starts from: the server's own, which
     /// stands at the world `spawn`, or `entity` where it is. Either way it
     /// may do what the server may, save write files (`/datapack create`).
-    pub fn mod_source(&self, entity: Option<Target>, spawn: IVec3) -> Source {
-        let mut source = Source {
+    pub fn mod_source(&mut self, entity: Option<Target>, spawn: IVec3) -> Source {
+        let Some(t) = entity else { return self.server_source(spawn, PermissionLevel::Admins) };
+        let at = self.placement(t);
+        Source {
             entity,
-            pos: spawn.as_dvec3(),
-            rotation: [0.0; 2],
+            pos: at.pos,
+            rotation: at.rotation,
             eyes: false,
-            dimension: Dimension::Overworld,
+            dimension: self.dimension_of(t),
             caller: SERVER_CALLER,
             level: PermissionLevel::Admins,
-        };
-        if let Some(t) = entity {
-            let at = self.placement(t);
-            (source.pos, source.rotation, source.dimension) = (at.pos, at.rotation, self.dimension_of(t));
         }
-        source
+    }
+
+    /// The same UUID can occur in different levels. Search in selector
+    /// order even when the batch opened a level after borrowing the rest.
+    pub(crate) fn mod_entity_by_uuid(&self, uuid: Uuid) -> Option<Target> {
+        self.levels_in_order().find_map(|(l, _)| self.find_live_uuid(l, uuid).map(|k| Target::Entity(l, k)))
     }
 
     /// Runs a line for a mod, with `fuel` for what it does. Nobody but the
@@ -672,6 +684,9 @@ impl Server<'_> {
                 }
                 Err(e) => return Ran { errors: error_lines(line, &e), left: fuel, ..Ran::default() },
             };
+            // An explicit `at.level` can open another level. Include its
+            // entities in the price of a UUID lookup from the first line.
+            server.prepare_level(source.dimension);
             server.allowance = Some(fuel);
             let look = values::look_fuel(server) / limits::COMMAND_WORK_FUEL;
             let looked = std::mem::replace(&mut server.look, look);
@@ -747,12 +762,7 @@ impl Server<'_> {
     /// Whether a mod's command may add an entity to the game.
     pub(super) fn entity_room(&self) -> Result<(), String> {
         if self.allowance.is_some()
-            && self
-                .levels
-                .iter()
-                .map(|l| l.entities.command_targets(l.world.falling_blocks().len()).count())
-                .sum::<usize>()
-                >= limits::COMMAND_WORLD_ENTITIES
+            && self.levels.iter().map(|l| l.mod_targets().count()).sum::<usize>() >= limits::COMMAND_WORLD_ENTITIES
         {
             return Err("There are too many entities for a mod to add one".into());
         }

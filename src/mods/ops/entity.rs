@@ -45,14 +45,9 @@ pub static GROUP: Group = Group {
     ],
 };
 
-/// The entities loaded in a level, players aside.
-fn loaded(entities: &Entities) -> usize {
-    entities.targets().size_hint().0
-}
-
 /// What looking at every entity of a level costs.
 pub(super) fn scan_fuel(server: &Server, level: usize) -> u64 {
-    (loaded(server.levels[level].entities) + server.players.len()) as u64 * SCAN_FUEL
+    (server.levels[level].mod_targets().count() + server.players.len()) as u64 * SCAN_FUEL
 }
 
 /// The player or loaded entity whose UUID the argument is, in any level.
@@ -95,12 +90,12 @@ fn rotation_arg(args: &Args, name: &str) -> Result<Option<[f64; 2]>, OpError> {
 /// How many entities mods may still add to the level player `i` is in.
 pub(super) fn room(server: &Server, i: usize) -> usize {
     let level = server.level_of(server.dimension_of(Target::Player(i)));
-    level.map_or(0, |l| ENTITIES.saturating_sub(loaded(server.levels[l].entities)))
+    level.map_or(0, |l| ENTITIES.saturating_sub(server.levels[l].mod_targets().count()))
 }
 
 /// Refuses to add to a level that is full of entities.
 pub(super) fn room_for_one(ctx: &mut Ctx, level: usize) -> Result<(), OpError> {
-    if loaded(ctx.server()?.levels[level].entities) >= ENTITIES {
+    if ctx.server()?.levels[level].mod_targets().count() >= ENTITIES {
         return Err(format!("the level has {ENTITIES} entities loaded, and mods can add no more").into());
     }
     Ok(())
@@ -266,7 +261,7 @@ fn find(ctx: &mut Ctx, args: &Args) -> OpResult {
             && (kinds.is_empty() || is_kind(*t))
     };
     let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, level));
-    let others = server.levels[l].entities.targets().map(|k| Target::Entity(l, k));
+    let others = server.levels[l].mod_targets().map(|k| Target::Entity(l, k));
     let mut found: Vec<Target> =
         players.chain(others).filter(fits).take(if order.is_some() { usize::MAX } else { limit }).collect();
     if let (Some(nearest), Some(center)) = (order, center) {

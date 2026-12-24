@@ -367,7 +367,7 @@ fields unless the table says otherwise. A field is always there, except in
 |---|---|
 | `level` | the level it happened in, `"minecraft:overworld"` |
 | `pos` | where: a block's position in whole numbers for `block.*`, the entity's feet for `entity.*` and `player.attack`, the item for `item.picked_up`, the centre for `explosion`, the point hit for `projectile.hit`, otherwise the player's feet |
-| `player`, `entity`, `projectile` | a UUID. `projectile` is `null` for one that has no UUID: only arrows and tridents have one |
+| `player`, `entity`, `projectile` | a UUID. `projectile.hit` supplies the projectile UUID for arrows and tridents and `null` for other projectiles |
 | `attacker`, `killer`, `owner`, `source` | the UUID of the player or mob behind it, or `null` |
 | `type` | the entity's type, `"minecraft:cow"` or `"minecraft:player"` |
 | `cause` | Java's damage type, `"minecraft:fall"` |
@@ -493,10 +493,11 @@ fields unless the table says otherwise. A field is always there, except in
   entity only came or went with its chunk, a portal or its rider, and for all
   that are there when the world opens. One entity spawns once: afterwards it
   only comes and goes with `loaded`.
-- Entities with a UUID are reported: mobs, players, items, arrows, tridents,
-  boats and minecarts, item frames, paintings and armour stands, orbs, primed
-  TNT and the End's crystals and dragon. Thrown items, fireballs, rockets, falling blocks,
-  lightning and summoned extra dragons have none.
+- Spawn and removal events cover mobs, items, arrows, tridents, vehicles,
+  decorations, displays, markers, interactions, orbs, primed TNT, End
+  crystals and the End fight's dragon. Other objects such as fireballs,
+  clouds and falling blocks have UUIDs available through `entity.find` and
+  command selectors even though they don't send those two events.
 - `entity.died` comes for mobs and players when they die. `killer` is who gets
   the credit: the attacker, or the player who hit it shortly before.
 - `player.attack` is a player's attack before the hit, with the attack button, a
@@ -590,7 +591,7 @@ done.
 
 | Form | JSON |
 |---|---|
-| level | `"minecraft:overworld"`, `"minecraft:the_nether"` or `"minecraft:the_end"`. A level that isn't loaded is an error, except in `world.is_loaded` |
+| level | A built-in or [custom level](custom-dimensions.md) ID such as `"minecraft:overworld"` or `"workshop:rooms/blue_floor"`. For a known level that isn't open, `world.is_loaded` returns false without opening it |
 | block position | `[x, y, z]`, three whole numbers |
 | place | `[x, y, z]`, three numbers, inside the world and, unless said, in a loaded chunk; it may be above or below the blocks |
 | block | `{"id": ..., "properties": {...}}`, `"id"` or `"id[key=value]"`. Properties left out have the block's defaults. They are Java's: `minecraft:repeater[facing=east,delay=3]`. [Some the game doesn't keep](#the-properties-of-the-games-blocks) |
@@ -660,8 +661,11 @@ tag types, so `"as": "snbt"` asks for the exact text instead, for example
   something that has at most 16,384. Every value counts as one, a string as one more for
   each 16 characters, and an array for its length. Twenty shulker boxes full
   of enchanted, named swords are about 14,000. More is an error.
-- An entity's UUID can't be changed. `Motion` is only kept for mobs, items
-  and orbs; `entity.velocity` works for the rest too.
+- An entity's UUID can't be changed. When copying entity data for a new
+  summon, leave out `UUID`. The same level can't hold two live entities
+  with that UUID.
+- `Motion` and `entity.velocity` use blocks per tick, including for falling
+  blocks and flying projectiles.
 
 #### `world`
 
@@ -911,7 +915,7 @@ there, and null where the entity has no such thing.
 | `base` | For a custom mob, the id of the mob it is made from |
 | `name` | A player's name, its custom name, or its type's English name |
 | `level`, `pos`, `rotation` | Where it is, by its feet, and where it looks |
-| `velocity` | In blocks a tick; null for a decoration, an End crystal and the ender dragon |
+| `velocity` | In blocks per tick. Null when the entity has no editable motion, as for clouds, hanging decorations, End crystals and dragons |
 | `health`, `max_health` | For players, mobs and the dragon |
 | `on_ground` | For players, mobs, minecarts and boats |
 | `tags` | The tags `/tag` lists |
@@ -933,6 +937,13 @@ given, each as `entity.get` tells of it.
 | `limit` | optional: the most to return, 1 to 512, 64 by default |
 | `sort` | optional: `"nearest"` or `"furthest"` from `center`, or `"none"`. Nearest first by default with a `center`, else none |
 
+The search includes the objects command selectors see, such as falling
+blocks, thrown potions, fireballs and area effect clouds. Pass the returned
+`uuid` to `entity.get`, `entity.tag` or `command.run`'s `as` while the object
+is loaded. If objects in different levels share a UUID, the search uses
+selector order, starting with the Overworld, Nether and End, then custom
+levels by path and namespace. A removed object stops matching immediately.
+
 Without a sort, players come first and the rest in no order to rely on.
 
 ```json
@@ -947,7 +958,7 @@ null for lightning, which is over at once.
 |---|---|
 | `level` | level |
 | `pos` | place, for its feet |
-| `type` | a mob's id or `"minecraft:lightning_bolt"`, which is what the game's `/summon` knows |
+| `type` | A mob's ID or `"minecraft:lightning_bolt"`. For other objects, use [`command.run`](#running-commands) with `/summon` |
 | `data` | optional: data, merged into the new mob's. Its `Pos` is ignored |
 | `rotation` | optional: rotation |
 
@@ -991,7 +1002,7 @@ The reply is the velocity it has then.
 
 | Argument | |
 |---|---|
-| `entity` | entity, but not a decoration, an End crystal or the ender dragon |
+| `entity` | An entity whose `velocity` in `entity.get` is not null |
 | `velocity` | optional: velocity, its new one |
 | `add` | optional, instead: velocity to add; the sum is kept from -10 to 10 each way |
 
@@ -1419,6 +1430,11 @@ blocks, and those of `command.run`, aren't asked about or told.
 | `command` | needed | one line of up to 32,500 bytes, with or without the slash |
 | `as` | the server | the UUID of a player or loaded entity, who `@s` is |
 | `at` | where `as` is, or the world spawn | any of `level`, `pos` and `rotation` |
+
+Without `as`, each command starts at the current world spawn in its own
+level, including a custom level. A `/setworldspawn` earlier in the same
+batch takes effect immediately. Each field of `at` overrides just that
+field, so `{"at": {"pos": [8, 70, 8]}}` keeps the source's level.
 
 `result` is what `/execute store result` would store, 0 when it failed.
 `feedback` is what the command said, up to 100 lines, and `errors` what

@@ -4583,6 +4583,8 @@ track this build. Work is in progress on three parts.
   VoxelCraft's own terrain (FE-01). The first integrated changes cover
   opening a level on demand, generation, typed environment rules, saves,
   `/execute in`, portals, personal and world spawns, maps and the LAN login.
+  [Mod commands](mods.md#running-commands) follow the world spawn into
+  custom levels, even when an earlier command in the same batch moved it.
   A pack selection that adds dimensions with custom noise, features or
   biomes fails with a diagnostic. Changes to level definitions take effect
   when the world reopens. [End gateways](verification/2026-12-24-v1.15-gateways.md)
@@ -4598,6 +4600,8 @@ track this build. Work is in progress on three parts.
   and set [entity flags](verification/2026-12-24-v1.15-entity-flags.md).
   Projectile owners keep their UUID through portal travel and saves.
   `execute on origin` can follow that UUID into another loaded level.
+  [Mods](mods.md#entity) can find falling blocks, projectiles and clouds
+  and change them using the UUIDs command selectors return.
   The test blocks remain outside this build.
 - **Independent controller and CLI players** can stay behind when the
   host travels. The first changes route controls, menus, commands and
