@@ -28,6 +28,30 @@ in a clear, loaded area, stand near the intended site and run
 `/place template workshop:lantern ~2 ~ ~2`. A file in the save takes
 precedence over a pack template of the same name.
 
+## Place the lantern with a jigsaw
+
+Back in the workshop, keep the area from X 11 to 13 and Z 3 to 5 clear.
+This part shows how to turn your saved build into a piece a generator can
+choose.
+
+1. Run `/function workshop:connector`. The [function](../examples/datapacks/workshop/data/workshop/function/connector.mcfunction)
+   replaces the copper cap on the original lantern with a jigsaw. Open
+   it to see the name `workshop:cap` and the final copper block.
+2. Use **Save** on the original structure block again. This updates the
+   world’s template, which the [lantern pool](../examples/datapacks/workshop/data/workshop/worldgen/template_pool/lanterns.json)
+   names as its only piece.
+3. Run `/place jigsaw workshop:lanterns workshop:cap 1 12 70 4`.
+   The new lantern has its cap at **12 69 4**. This pool places the named
+   connector one block below the command position and turns it back into
+   copper. Placing the same template with `/place template` keeps the
+   jigsaw so you can edit it again.
+
+For a bigger build, give a connector a target pool and the name of a
+connector on the next piece. **Generate** starts in front of the edited
+block. Choose at least one level to place pieces. **Keep Jigsaws** leaves
+the connectors available for further editing. See the [jigsaw record](verification/2026-12-24-v1.15-jigsaw.md)
+for matching rules, supported pool entries and limits.
+
 ## Make your own template
 
 Get a block with `/give @s structure_block`. Place it beside your build.

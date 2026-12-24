@@ -21,9 +21,14 @@ const MEADOW: &str = "high_meadow:meadow";
 fn workshop(f: &Folder) -> std::path::PathBuf {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
     let pack = f.0.join("world/datapacks/workshop");
-    for file in
-        ["pack.mcmeta", STEM, "data/workshop/function/visit.mcfunction", "data/workshop/function/lantern.mcfunction"]
-    {
+    for file in [
+        "pack.mcmeta",
+        STEM,
+        "data/workshop/function/visit.mcfunction",
+        "data/workshop/function/lantern.mcfunction",
+        "data/workshop/function/connector.mcfunction",
+        "data/workshop/worldgen/template_pool/lanterns.json",
+    ] {
         let to = pack.join(file);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::copy(src.join(file), to).unwrap();
@@ -100,12 +105,22 @@ fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     assert_eq!(at(&game, 5, 67, 11), Some("ochre_froglight"));
     assert_eq!(at(&game, 4, 64, 10), Some("diamond_block"));
     assert_eq!(at(&game, 6, 64, 12), Some("air"));
+
+    // Turn the cap into a connector, re-save the source and place it
+    // through the pack's pool, replacing the jigsaw with the copper cap.
+    run(&mut game, "function workshop:connector");
+    assert_eq!(game.world.jigsaw_block(IVec3::new(5, 69, 4)).unwrap().name, "workshop:cap");
+    assert!(apply(&mut game, save, Action::Save).starts_with("Structure saved"));
+    run(&mut game, "place jigsaw workshop:lanterns workshop:cap 1 12 70 4");
+    assert_eq!(at(&game, 12, 69, 4), Some("waxed_cut_copper"));
+    assert_eq!(at(&game, 12, 67, 4), Some("ochre_froglight"));
     run(&mut game, "execute in overworld run tp @s 0.5 64 0.5");
     super::reload_tests::load(&mut game, AT);
     game.update_arrival();
     assert_eq!(game.dimension, Dimension::Overworld);
     run(&mut game, "place template workshop:lantern 4 80 3");
     assert_eq!(at(&game, 5, 83, 4), Some("ochre_froglight"));
+    assert_eq!(game.world.jigsaw_block(IVec3::new(5, 85, 4)).unwrap().name, "workshop:cap");
 }
 
 #[test]
