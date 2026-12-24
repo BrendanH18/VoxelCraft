@@ -526,7 +526,7 @@ impl Game {
             let here = |name| Some((self.dimension, self.agents.players.get(name)?));
             let away = |name| self.levels.iter().find_map(|l| Some((l.dimension, l.players.get(name)?)));
             let (level, pos) = match player.map(|name| here(name).or_else(|| away(name))) {
-                None => (Dimension::Overworld, self.world_spawn.as_dvec3()),
+                None => (self.world_spawn_dimension, self.world_spawn.as_dvec3()),
                 Some(Some((level, bot))) => (level, bot.agent.session.player.pos),
                 Some(None) => (self.host_dimension_now(), self.session.player.pos),
             };

@@ -254,6 +254,7 @@ pub enum Cmd {
         strict: bool,
     },
     Spawnpoint(Selector, Position, Option<Rotation>),
+    SetWorldSpawn(Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
     Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
     /// v1.14 Track 19: `/summon` of a minecart.
@@ -568,6 +569,11 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
                 }
             }
             Ok(Cmd::SetBlock { pos, block, data, mode, strict })
+        }
+        "setworldspawn" => {
+            let pos = if r.more()? { Position::parse(r, false, true)? } else { super::reader::HERE };
+            let turn = if r.more()? { Some(rotation(r)?) } else { None };
+            Ok(Cmd::SetWorldSpawn(pos, turn))
         }
         "spawnpoint" => {
             let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
@@ -1336,6 +1342,7 @@ impl Cmd {
                 level >= PermissionLevel::Gamemasters && run.as_ref().is_none_or(|c| c.allowed(level))
             }
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::Spawnpoint(..) | Cmd::SetWorldSpawn(..) => level >= PermissionLevel::Gamemasters,
             Cmd::SetBlock { .. } | Cmd::Data(_) | Cmd::Clone { .. } => level >= PermissionLevel::Gamemasters,
             Cmd::Function(f) => f.allowed(level),
             // `/datapack create` needs `LEVEL_OWNERS`.

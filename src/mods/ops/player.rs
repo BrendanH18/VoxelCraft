@@ -415,7 +415,7 @@ fn advancement(ctx: &mut Ctx, args: &Args) -> OpResult {
     Ok(json!({"done": progress.is_done(id), "changed": changed, "criteria": criteria}))
 }
 
-/// `player.spawn_point {player, pos?, yaw?, pitch?, clear?}`: where they
+/// `player.spawn_point {player, level?, pos?, yaw?, pitch?, clear?}`: where they
 /// respawn: `/spawnpoint`, or what it is. Null is the world's spawn.
 fn spawn_point(ctx: &mut Ctx, args: &Args) -> OpResult {
     let i = people::one(ctx, args)?;
@@ -423,12 +423,12 @@ fn spawn_point(ctx: &mut Ctx, args: &Args) -> OpResult {
         if args.get("pos").is_some() {
             return Err("give \"pos\" or \"clear\", not both".into());
         }
-        let s = &mut *ctx.server()?.players[i].session;
-        (s.spawn_bed, s.spawn_anchor, s.spawn_point, s.spawn_angle) = (None, None, None, [0.0; 2]);
+        ctx.server()?.players[i].session.clear_spawn();
     } else if args.get("pos").is_some() {
+        // Existing mods set Overworld points unless they opt into a level.
+        let level = if args.get("level").is_some() { args.level("level")? } else { Dimension::Overworld };
         let pos = args.block_pos("pos")?;
-        let far = |n: i32| n.unsigned_abs() > 30_000_000;
-        if !Dimension::Overworld.contains_y(pos.y) || far(pos.x) || far(pos.z) {
+        if !level.contains_y(pos.y) || !crate::session::spawnable(pos) {
             return Err("\"pos\" is outside the world".into());
         }
         let angle = |name: &str, most: f64| match args.num_or(name, 0.0)? {
@@ -436,17 +436,18 @@ fn spawn_point(ctx: &mut Ctx, args: &Args) -> OpResult {
             _ => Err(OpError::Message(format!("\"{name}\" must be a number from -{most} to {most}"))),
         };
         let angle = [angle("yaw", 180.0)?, angle("pitch", 90.0)?];
-        ctx.server()?.set_spawn_point(i, pos, angle);
+        ctx.server()?.players[i].session.set_spawn_point(level, pos, angle);
     }
     let s = &*ctx.server()?.players[i].session;
-    let (kind, level, pos) = match (s.spawn_anchor, s.spawn_bed, s.spawn_point) {
-        (Some(p), ..) => ("anchor", Dimension::Nether, p),
-        (_, Some(p), _) => ("bed", Dimension::Overworld, p),
-        (.., Some(p)) => ("point", Dimension::Overworld, p),
+    let (kind, pos) = match (s.spawn_anchor, s.spawn_bed, s.spawn_point) {
+        (Some(p), ..) => ("anchor", p),
+        (_, Some(p), _) => ("bed", p),
+        (.., Some(p)) => ("point", p),
         _ => return Ok(Value::Null),
     };
     let [yaw, pitch] = s.spawn_angle;
-    Ok(json!({"kind": kind, "level": level_name(level), "pos": pos_json(pos), "yaw": yaw, "pitch": pitch}))
+    let level = s.personal_spawn_dimension().map(level_name).or_else(|| s.saved_spawn_dimension());
+    Ok(json!({"kind": kind, "level": level, "pos": pos_json(pos), "yaw": yaw, "pitch": pitch}))
 }
 
 /// `player.kick {player, reason?}`: `/kick`, for a player over the network.

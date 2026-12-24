@@ -228,13 +228,29 @@ impl Game {
             data_packs.dimensions.install();
         }
         data_packs.install();
+        use voxelcraft::session::SpawnDimension;
+        let (world_spawn_dimension, missing_world_spawn_dimension) =
+            match root_props.get("world_spawn_dimension").and_then(|name| SpawnDimension::from_save(name)) {
+                Some(SpawnDimension::Known(d)) => (d, None),
+                Some(SpawnDimension::Missing(name)) => (Dimension::Overworld, Some(name)),
+                None => (Dimension::Overworld, None),
+            };
         // v1.11 Track 0: a dedicated server's main level is always the
         // Overworld; the host's saved level doesn't apply (it has no host).
-        let saved_dimension = root_props
-            .get("dimension")
-            .and_then(|d| Dimension::from_name(d))
-            .filter(|_| args.server.is_none())
-            .unwrap_or_default();
+        let saved_player = existing.as_ref().and_then(|l| l.player).filter(|_| args.server.is_none());
+        let saved_dimension = if args.server.is_some() || args.join.is_some() {
+            Dimension::Overworld
+        } else if saved_player.is_none() {
+            world_spawn_dimension
+        } else {
+            // A removed pack level keeps the saved player coordinates
+            // and uses the world's current default level at this login.
+            match root_props.get("dimension").and_then(|name| SpawnDimension::from_save(name)) {
+                Some(SpawnDimension::Known(d)) => d,
+                Some(SpawnDimension::Missing(_)) => world_spawn_dimension,
+                None => Dimension::Overworld,
+            }
+        };
         let dimension = args
             .dimension
             .as_deref()
@@ -411,7 +427,7 @@ impl Game {
         let mut player = Player::new(overworld.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
         // v1.11 Track 0: a dedicated server ignores the saved host player
         // (Java's reads level.dat's `Player` only for a single-player owner).
-        if let Some((pos, yaw, pitch)) = existing.as_ref().and_then(|l| l.player).filter(|_| args.server.is_none()) {
+        if let Some((pos, yaw, pitch)) = saved_player {
             player.pos = pos;
             player.yaw = yaw;
             player.pitch = pitch;
@@ -481,15 +497,14 @@ impl Game {
             vitals,
             mode,
         );
-        session.spawn_bed = existing.as_ref().and_then(|l| l.props.get("bed")).and_then(|t| {
-            let v: Vec<i32> = t.split(',').filter_map(|s| s.parse().ok()).collect();
-            (v.len() == 3).then(|| glam::IVec3::new(v[0], v[1], v[2]))
-        });
-        session.spawn_point = existing.as_ref().and_then(|l| l.props.get("spawn_point")).and_then(|text| {
-            let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-            (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-        });
-        session.restore_spawn_angle(existing.as_ref().and_then(|l| l.props.get("spawn_angle")).map(String::as_str));
+        let spawn_cell = |key: &str| {
+            let mut xyz = root_props.get(key)?.split(',');
+            let p = IVec3::new(xyz.next()?.parse().ok()?, xyz.next()?.parse().ok()?, xyz.next()?.parse().ok()?);
+            (xyz.next().is_none() && voxelcraft::session::spawnable(p)).then_some(p)
+        };
+        session.spawn_bed = spawn_cell("bed");
+        session.spawn_point = spawn_cell("spawn_point");
+        session.restore_spawn_angle(root_props.get("spawn_angle").map(String::as_str));
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("last_death")) {
             session.load_last_death(text);
         }
@@ -528,10 +543,8 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("recipe_book")) {
             session.recipe_book = crate::crafting::book::RecipeBook::deserialize(text);
         }
-        session.spawn_anchor = existing.as_ref().and_then(|l| l.props.get("spawn_anchor")).and_then(|text| {
-            let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-            (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-        });
+        session.spawn_anchor = spawn_cell("spawn_anchor");
+        session.restore_spawn_dimension(root_props.get("spawn_dimension").map(String::as_str));
         session.ender = existing
             .as_ref()
             .and_then(|l| l.props.get("ender_chest"))
@@ -632,13 +645,12 @@ impl Game {
             credits: None,
             owned_pearls: Default::default(),
             elder_curse: None,
-            world_spawn: root_props
-                .get("world_spawn")
-                .and_then(|text| {
-                    let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-                    (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-                })
-                .unwrap_or_else(|| overworld.find_spawn()),
+            world_spawn_dimension,
+            missing_world_spawn_dimension,
+            world_spawn_angle: voxelcraft::session::parse_spawn_angle(
+                root_props.get("world_spawn_angle").map(String::as_str),
+            ),
+            world_spawn: spawn_cell("world_spawn").unwrap_or_else(|| overworld.find_spawn()),
             weather: starting_weather(
                 seed,
                 existing.as_ref().and_then(|l| l.props.get("weather")).map(String::as_str),
@@ -898,7 +910,7 @@ impl Game {
             // A saved host, one set down with `--pose` and one on a trip
             // have their place.
             let placed = args.server.is_some() || args.pose.is_some() || game.arrival.is_some();
-            if !placed && game.dimension == Dimension::Overworld && existing.is_none_or(|l| l.player.is_none()) {
+            if !placed && game.dimension == game.world_spawn_dimension && saved_player.is_none() {
                 game.stand_new_host(args.screenshot.is_some() || args.bench_render || args.benchmark_scene.is_some());
             }
         }

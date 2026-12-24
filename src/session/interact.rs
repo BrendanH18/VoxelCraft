@@ -1797,14 +1797,10 @@ impl PlayerSession {
             )
         {
             use crate::world::utilities::interact::Effect;
-            // `RespawnAnchorBlock.useWithoutItem` in the Nether: the anchor
+            // `RespawnAnchorBlock.useWithoutItem`: the anchor
             // becomes the respawn point, replacing any bed.
             let effect = match effect {
-                Effect::AnchorSpawn if self.spawn_anchor == Some(pos) => Effect::Consumed,
-                Effect::AnchorSpawn => {
-                    (self.spawn_anchor, self.spawn_bed, self.spawn_point) = (Some(pos), None, None);
-                    effect
-                }
+                Effect::AnchorSpawn if !self.set_spawn_anchor(world.generator.dimension, pos) => Effect::Consumed,
                 other => other,
             };
             return Ok(Some(Used::Utility { cell: pos, effect }));

@@ -886,7 +886,7 @@ impl Game {
 
     /// v1.11 Track 0: runs a command line as the server itself
     /// (`DedicatedServer.handleConsoleInputs`, `createCommandSourceStack`):
-    /// no entity, at the world spawn in the Overworld, named `Server`, with
+    /// no entity, at the world spawn in its own level, named `Server`, with
     /// the owner's permission level (4). Returns its feedback and errors.
     /// Java's server source always hears its own feedback
     /// (`MinecraftServer.acceptsSuccess`), whatever `send_command_feedback`

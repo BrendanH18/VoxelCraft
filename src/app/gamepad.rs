@@ -903,7 +903,7 @@ impl Game {
     /// Where a new player in `mode` starts: beside the host, or without one,
     /// on a dedicated server, at the world spawn (`PlayerSpawnFinder`).
     pub(super) fn newcomer_place(&mut self, mode: GameMode) -> DVec3 {
-        if self.has_host() { self.beside_host(mode) } else { self.world_spawn_point(mode) }
+        if self.has_host() { self.beside_host(mode) } else { self.first_spawn(mode, false) }
     }
 
     /// A free standing spot next to the host, or the host's own (players
@@ -963,7 +963,7 @@ impl Game {
             .filter(|&p| free(p, SHAPE) && safe(p));
         match landing {
             Some(at) => at,
-            None if self.dimension == crate::world::terrain::Dimension::Overworld => self.world_spawn_point(mode),
+            None if self.dimension == self.world_spawn_dimension => self.world_spawn_point(mode),
             None => host,
         }
     }
@@ -1815,7 +1815,7 @@ impl Game {
         let name = self.pads.seats[i].name.clone();
         let Some(missing) = self.respawn_from_screen(&name) else { return false };
         if missing {
-            self.pad_message(&name, "Your home bed was missing".into());
+            self.pad_message(&name, super::dimension::NO_RESPAWN_BLOCK.into());
         }
         let seat = &mut self.pads.seats[i];
         seat.sneaking = false;

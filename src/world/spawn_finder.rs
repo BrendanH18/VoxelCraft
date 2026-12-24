@@ -47,7 +47,9 @@ pub(crate) fn column_spawn<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, t
 
 /// `fixupSpawnHeight`: up out of any block, then down to the ground.
 fn fixup_spawn_height<W: BlockSource + ?Sized>(world: &W, suggestion: IVec3, min_y: i32, max_y: i32) -> DVec3 {
-    let mut cell = suggestion;
+    // A command can name y up to 19,999,999. Above the build limit the
+    // whole column is air, so start the downward search at its top.
+    let mut cell = suggestion.with_y(suggestion.y.min(max_y));
     while !fits(world, cell) && cell.y < max_y {
         cell.y += 1;
     }
@@ -276,8 +278,10 @@ mod tests {
             DVec3::new(0.5, 10.0, 0.5)
         );
         // Floating in air: falls to the ground.
-        let high = IVec3::new(0, 30, 0);
-        assert_eq!(find_spawn(&mut grid, high, 0, 0, true, |_, _, _| None, (-40, 40)), DVec3::new(0.5, 10.0, 0.5));
+        for y in [30, 19_999_999] {
+            let high = IVec3::new(0, y, 0);
+            assert_eq!(find_spawn(&mut grid, high, 0, 0, true, |_, _, _| None, (-40, 40)), DVec3::new(0.5, 10.0, 0.5));
+        }
         grid.set(IVec3::new(0, 10, 0), Block::WATER);
         // Adventure never searches, even when the suggested column is fine.
         let adventure = find_spawn(&mut grid, IVec3::new(2, 10, 2), 5, 9, true, top_of, (-40, 40));

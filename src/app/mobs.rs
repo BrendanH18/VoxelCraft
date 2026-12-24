@@ -557,9 +557,8 @@ impl Game {
         self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
         self.mobs.entities.clock_time =
             self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
-        // The world spawn (Java's respawn data) is an Overworld position.
-        self.mobs.entities.world_spawn =
-            (self.dimension == crate::world::terrain::Dimension::Overworld).then_some(self.world_spawn);
+        // Natural spawning checks distance to the shared spawn only in its level.
+        self.mobs.entities.world_spawn = (self.dimension == self.world_spawn_dimension).then_some(self.world_spawn);
         self.mobs.entities.trader_spawning =
             self.gamerules.bool("spawn_wandering_traders") && self.gamerules.bool("spawn_mobs");
         self.mobs.entities.phantom_spawning = self.gamerules.bool("spawn_phantoms");

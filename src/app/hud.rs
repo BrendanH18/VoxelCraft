@@ -646,6 +646,7 @@ impl Game {
             z: player.pos.z,
             spawn_x: self.world_spawn.x as f64 + 0.5,
             spawn_z: self.world_spawn.z as f64 + 0.5,
+            spawn_dimension: self.world_spawn_dimension,
             dimension: self.dimension,
             lodestone: None,
             day_time: self.day_time as f32,

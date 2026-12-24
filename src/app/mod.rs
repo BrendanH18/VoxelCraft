@@ -371,8 +371,12 @@ struct Game {
     /// v1.0 second gap round R8b: ticks into the elder guardian's curse
     /// before the host's eyes (`ElderGuardianParticle`), while it shows.
     elder_curse: Option<u32>,
-    /// Shared Overworld spawn changed by `/setworldspawn`.
+    /// Shared spawn changed by `/setworldspawn`. A missing level falls back
+    /// to the Overworld without overwriting the saved pack key.
     world_spawn: glam::IVec3,
+    world_spawn_dimension: Dimension,
+    missing_world_spawn_dimension: Option<Box<str>>,
+    world_spawn_angle: [f32; 2],
     weather: weather::Weather,
     /// Surface Detail's wet ground and settled snow, eased toward the weather.
     weathering: crate::render::look::Weathering,
@@ -2070,37 +2074,27 @@ impl Game {
             return;
         }
         let keep_inventory = self.gamerules.bool("keep_inventory");
-        // A Nether respawn anchor: wait for its chunk, then stand beside it.
-        if let Some(anchor) = self.session.spawn_anchor {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            if self.dimension == Dimension::Nether {
-                self.arrival = Some(dimension::Arrival::Anchor(anchor));
-            } else {
-                self.switch_dimension(Dimension::Nether, dimension::Arrival::Anchor(anchor));
+        // An ordinary local respawn loads the bed immediately. Anchors and
+        // changes of level wait for the arrival, as does a death in transit.
+        let here = self.session.player.pos;
+        if self.arrival.is_none()
+            && self.session.spawn_anchor.is_none()
+            && self.session.respawn_dimension(self.world_spawn_dimension) == self.dimension
+        {
+            if let Some((at, yaw, missing)) = self.respawn_point_of(&lan::PlayerRef::Host) {
+                if missing {
+                    self.show_popup(dimension::NO_RESPAWN_BLOCK);
+                }
+                self.session.respawn(at, yaw, keep_inventory);
+                self.grab_after_respawn();
+                return;
             }
-            self.grab_after_respawn();
-            return;
+            // The missing block was forgotten. Go on to the global spawn.
+            self.show_popup(dimension::NO_RESPAWN_BLOCK);
         }
-        if self.dimension != Dimension::Overworld {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            self.switch_dimension(Dimension::Overworld, dimension::Arrival::Respawn);
-            self.grab_after_respawn();
-            return;
-        }
-        // Still arriving (a death while travelling): the world isn't in, so
-        // the bed can't be checked yet. Respawn here and let the arrival
-        // wait for the bed's chunk, replacing any portal arrival.
-        if self.arrival.is_some() {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            self.arrival = Some(dimension::Arrival::Respawn);
-            self.grab_after_respawn();
-            return;
-        }
-        let (at, yaw) = self.respawn_point();
-        self.session.respawn(at, yaw, keep_inventory);
+        let (to, arrival) = self.respawn_trip(true);
+        self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
+        self.switch_dimension(to, arrival);
         self.grab_after_respawn();
     }
 
@@ -4153,6 +4147,9 @@ pub(crate) fn shadow_casters(
 
 #[cfg(test)]
 mod standing_tests;
+
+#[cfg(test)]
+mod dimension_respawn_tests;
 
 #[cfg(test)]
 mod pause_tests {

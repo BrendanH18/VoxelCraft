@@ -1580,12 +1580,31 @@ impl Game {
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
-                            let mut a = Agent::new(self.newcomer_place(self.lan.mode));
+                            let mode = self.lan.mode;
+                            let away =
+                                !self.has_host() && self.keeps_levels() && self.world_spawn_dimension != self.dimension;
+                            let at = if away {
+                                let level = self.open_level(self.world_spawn_dimension);
+                                self.with_level(level, |g| g.first_spawn(mode, false))
+                            } else {
+                                self.newcomer_place(mode)
+                            };
+                            let mut a = Agent::new(at);
+                            if !self.has_host() {
+                                (a.session.player.yaw, a.session.player.pitch) = self.world_spawn_rotation();
+                                if away || self.world_spawn_angle != [0.0; 2] {
+                                    peer.turn(a.session.player.yaw, a.session.player.pitch);
+                                }
+                            }
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
                             }
                             self.agents.insert(name.clone(), a);
+                            if away {
+                                self.agents.players.get_mut(&name).unwrap().dimension =
+                                    Some(self.world_spawn_dimension);
+                            }
                         }
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
                         // Force Game Mode on: outside Hardcore, a returning guest
@@ -2020,24 +2039,13 @@ impl Game {
         if self.agents.players.get(name).is_some_and(|b| b.agent.session.vitals.is_dead()) {
             self.peer_close(peer);
         }
-        // v1.10 Track 1: an anchor found gone or out of charge is forgotten
-        // ([`Game::respawn_from_screen`]), and the guest goes on to the
-        // Overworld.
-        let anchor_of = |g: &Self| {
-            g.all_profiles()
-                .into_iter()
-                .find(|(n, _)| n.as_str() == name)
-                .and_then(|(_, b)| b.agent.session.spawn_anchor)
-        };
-        let had_anchor = anchor_of(self).is_some();
-        let respawned = self.respawn_from_screen(name);
-        if had_anchor && anchor_of(self).is_none() {
-            let text = "You have no home bed or charged respawn anchor, or it was obstructed";
-            let _ = peer.connection.send(Packet::Chat(text.into()));
-        }
-        let Some(missing) = respawned else { return };
+        let Some(missing) = self.respawn_from_screen(name) else { return };
         if missing {
-            let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
+            let _ = peer.connection.send(Packet::Chat(super::dimension::NO_RESPAWN_BLOCK.into()));
+        }
+        if let Some(bot) = self.agents.players.get(name) {
+            let player = &bot.agent.session.player;
+            peer.turn(player.yaw, player.pitch);
         }
         peer.body = Body::default();
         peer.forget_menu();
@@ -3353,6 +3361,9 @@ impl Game {
             // `ClientboundSetDefaultSpawnPositionPacket`: where the guest's
             // compass points. Its own world is another's until it joins.
             snapshot["world_spawn"] = json!(self.world_spawn.to_array());
+            if self.world_spawn_dimension != Dimension::Overworld {
+                snapshot["world_spawn_dimension"] = json!(self.world_spawn_dimension.name());
+            }
             // v1.0 final Track F4: brushed finds rising out of their blocks.
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
@@ -3895,6 +3906,8 @@ impl Game {
         }
         if let Some(spawn) = vector(&snapshot["world_spawn"]) {
             self.world_spawn = spawn.as_ivec3();
+            self.world_spawn_dimension =
+                snapshot["world_spawn_dimension"].as_str().and_then(Dimension::from_name).unwrap_or_default();
         }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {

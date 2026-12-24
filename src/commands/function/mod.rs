@@ -29,13 +29,12 @@ use super::data::{self, DataTarget};
 use super::nbt_path::{self, NbtPath};
 use super::parse::Cmd;
 use super::reader::{Parse, Reader};
-use super::{SERVER_CALLER, Server, Source, Target};
+use super::{Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::custom::{Summoned, full_id};
 use crate::entity::relations::{Related, Relation};
 use crate::entity::targets::Key;
 use crate::nbt::{Compound, Tag};
-use crate::world::terrain::Dimension;
 
 /// The function tags the game runs itself.
 pub const LOAD_TAG: &str = "minecraft:load";
@@ -512,15 +511,7 @@ impl Server<'_> {
     /// it has no arguments.
     pub fn run_function(&mut self, f: &CommandFunction, spawn: IVec3) {
         let Ok(lines) = f.instantiate(None) else { return };
-        let source = Source {
-            entity: None,
-            pos: spawn.as_dvec3(),
-            rotation: [0.0; 2],
-            eyes: false,
-            dimension: Dimension::Overworld,
-            caller: SERVER_CALLER,
-            level: self.function_level,
-        };
+        let source = self.server_source(spawn, self.function_level);
         let before = self.source_name.replace("Server".into());
         self.run_function_lines(lines, &source);
         self.source_name = before;

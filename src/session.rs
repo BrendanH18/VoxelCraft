@@ -26,6 +26,8 @@ pub mod raid;
 pub mod ranged;
 mod recipes;
 mod recovery;
+mod respawn;
+pub use respawn::{SpawnDimension, parse_spawn_angle, spawnable};
 #[cfg(test)]
 mod soul_speed_tests;
 pub mod stats;
@@ -73,6 +75,9 @@ pub struct PlayerSession {
     pub waking: u8,
     pub spawn_bed: Option<IVec3>,
     pub spawn_point: Option<IVec3>,
+    /// A saved location's level is independent of where its owner is now.
+    /// Old profiles infer it from the kind of location.
+    spawn_dimension: Option<SpawnDimension>,
     /// v1.0 R2: the yaw and pitch, in Java degrees, stored with the spawn
     /// (`LevelData.RespawnData`): the look the player had when they last
     /// lay down in their spawn bed (`startSleepInBed`), or `/spawnpoint`'s
@@ -80,10 +85,9 @@ pub struct PlayerSession {
     /// the yaw; a spawn point respawns facing both. Saved; older saves,
     /// like Java's data fixer, give 0, 0.
     pub spawn_angle: [f32; 2],
-    /// v1.0 R2: the pitch [`PlayerSession::personal_spawn`] chose for the
-    /// respawn that follows it ([`PlayerSession::respawn`] takes it).
+    /// The pitch for a new body or for an arrival after a level change.
     respawn_pitch: f32,
-    /// The Nether respawn anchor last set as the respawn point (it replaces
+    /// The respawn anchor last set as the respawn point (it replaces
     /// a bed, and a bed replaces it).
     pub spawn_anchor: Option<IVec3>,
     /// Where and in which dimension this player last died
@@ -198,8 +202,7 @@ fn still_lying(lie: DVec3, pos: DVec3) -> bool {
 }
 
 /// Java's default spawn angle (yaw 0, facing south along +Z) in VoxelCraft's
-/// yaw convention, where yaw 0 faces +X. Used for the world spawn, which
-/// stores no angle of its own.
+/// yaw convention, where yaw 0 faces +X.
 pub const DEFAULT_SPAWN_YAW: f32 = std::f32::consts::FRAC_PI_2;
 
 /// v1.0 R2 / v1.1 Track 1 (PLY-03c): how far round a bed's foot
@@ -211,9 +214,9 @@ pub const BED_SEARCH_REACH: i32 = 2;
 /// Personal spawn selection; adapters supply their existing world-spawn fallback.
 pub struct PersonalSpawn {
     pub position: Option<DVec3>,
-    /// The yaw to respawn with: Java's `RespawnPosAngle`, which looks at the
-    /// bed from where the player stands, else [`DEFAULT_SPAWN_YAW`].
+    /// Face the bed or anchor, or use the command's saved yaw.
     pub yaw: f32,
+    /// A personal location in an available level failed its block check.
     pub missing_bed: bool,
 }
 
@@ -526,6 +529,7 @@ impl PlayerSession {
             waking: 0,
             spawn_bed: None,
             spawn_point: None,
+            spawn_dimension: None,
             spawn_angle: [0.0; 2],
             respawn_pitch: 0.0,
             spawn_anchor: None,
@@ -587,6 +591,7 @@ impl PlayerSession {
             waking: 0,
             spawn_bed: None,
             spawn_point: None,
+            spawn_dimension: None,
             spawn_angle: [0.0; 2],
             respawn_pitch: 0.0,
             spawn_anchor: None,
@@ -929,60 +934,6 @@ impl PlayerSession {
     /// Reads [`PlayerSession::spawn_angle_to_string`]'s text; anything else
     /// (an older save) leaves 0, 0. A pitch is kept within 90 degrees.
     pub fn restore_spawn_angle(&mut self, text: Option<&str>) {
-        let parsed = text.and_then(|t| {
-            let (yaw, pitch) = t.split_once(',')?;
-            let (yaw, pitch) = (yaw.trim().parse::<f32>().ok()?, pitch.trim().parse::<f32>().ok()?);
-            (yaw.is_finite() && pitch.is_finite()).then_some([yaw, pitch.clamp(-90.0, 90.0)])
-        });
-        self.spawn_angle = parsed.unwrap_or([0.0; 2]);
-    }
-
-    /// v1.1 Track 1 (PLY-03c): the ground [`PlayerSession::personal_spawn`]
-    /// reads in `dimension`, which a respawn waits for: the columns at the
-    /// spawn bed's foot and [`BED_SEARCH_REACH`] blocks round it (one rule for
-    /// the host and agents), or nothing when no bed is checked there.
-    pub fn respawn_ground(&self, dimension: crate::world::terrain::Dimension) -> Option<(IVec3, i32)> {
-        if dimension != crate::world::terrain::Dimension::Overworld {
-            return None;
-        }
-        self.spawn_bed.map(|foot| (foot, BED_SEARCH_REACH))
-    }
-
-    /// Java's `ServerPlayer.findRespawnAndUseSpawnBlock` for a bed: the spot
-    /// beside the bed's head where `AbstractBedBlock.findStandUpPosition`
-    /// finds room, facing the bed. A bed that is gone, or boxed in so nobody
-    /// fits, is the missing-bed outcome: the spawn is forgotten and the
-    /// adapter falls back to the world spawn.
-    pub fn personal_spawn(&mut self, world: &crate::world::World) -> PersonalSpawn {
-        use crate::world::{dismount, terrain::Dimension};
-        self.respawn_pitch = 0.0;
-        if world.generator.dimension != Dimension::Overworld {
-            return PersonalSpawn { position: None, yaw: DEFAULT_SPAWN_YAW, missing_bed: false };
-        }
-        let mut missing_bed = false;
-        if let Some(foot) = self.spawn_bed {
-            // VoxelCraft stores the foot; Java stores (and checks) the head.
-            let bed = world
-                .get_block(foot)
-                .filter(|b| b.is_bed() && !b.is_bed_head())
-                .and_then(|half| world.bed_partner(foot, half))
-                .and_then(|head| dismount::bed_orientation(foot, head));
-            if let Some((position, yaw)) =
-                bed.and_then(|(head, facing)| dismount::bed_stand_up(world, head, facing, self.spawn_angle[0]))
-            {
-                return PersonalSpawn { position: Some(position), yaw, missing_bed: false };
-            }
-            self.spawn_bed = None;
-            missing_bed = true;
-        }
-        // v1.0 R2: a forced spawn point faces its stored angle
-        // (`RespawnPosAngle(pos, yaw, pitch)`); the world spawn its default.
-        let Some(point) = self.spawn_point else {
-            return PersonalSpawn { position: None, yaw: DEFAULT_SPAWN_YAW, missing_bed };
-        };
-        let [yaw, pitch] = self.spawn_angle;
-        let (yaw, pitch) = crate::agent::command::from_java_rotation(f64::from(yaw), f64::from(pitch));
-        self.respawn_pitch = pitch;
-        PersonalSpawn { position: Some(point.as_dvec3() + DVec3::new(0.5, 0., 0.5)), yaw, missing_bed }
+        self.spawn_angle = parse_spawn_angle(text);
     }
 }

@@ -15,7 +15,7 @@ use super::items::Owner;
 use super::parse::{ItemTest, item_test};
 use super::reader::Reader;
 use super::run::BUDGET;
-use super::{Output, SERVER_CALLER, Server, Source, Target, text};
+use super::{Output, Server, Target, text};
 use crate::advancement::{self, AdvancementId};
 use crate::agent::PermissionLevel;
 use crate::agent::command::XpChange;
@@ -24,7 +24,6 @@ use crate::loot_data::slot;
 use crate::mods::values;
 use crate::rules::GameMode;
 use crate::text::Text;
-use crate::world::terrain::Dimension;
 
 /// A text component read for a mod, not yet resolved for a reader.
 pub struct ModText {
@@ -209,14 +208,6 @@ impl Server<'_> {
         due
     }
 
-    /// `/spawnpoint`: the forced spawn point, in the Overworld, with the
-    /// yaw and pitch in Java degrees.
-    pub fn set_spawn_point(&mut self, i: usize, p: IVec3, angle: [f32; 2]) {
-        let s = &mut *self.players[i].session;
-        (s.spawn_bed, s.spawn_anchor, s.spawn_point) = (None, None, Some(p));
-        s.spawn_angle = angle;
-    }
-
     /// Reads a text component a mod gave (`ComponentSerialization.CODEC`).
     pub fn mod_text(&self, v: &Value) -> Result<ModText, String> {
         let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
@@ -233,15 +224,7 @@ impl Server<'_> {
         spawn: IVec3,
         limits: &TextLimits,
     ) -> (Result<Text, String>, TextWork) {
-        let source = Source {
-            entity: None,
-            pos: spawn.as_dvec3(),
-            rotation: [0.0; 2],
-            eyes: false,
-            dimension: Dimension::Overworld,
-            caller: SERVER_CALLER,
-            level: PermissionLevel::Gamemasters,
-        };
+        let source = self.server_source(spawn, PermissionLevel::Gamemasters);
         let start = BUDGET.saturating_sub(limits.tests);
         let look = values::look_fuel(self) / crate::mods::limits::SELECTOR_TEST_FUEL;
         let looked = std::mem::replace(&mut self.look, look);
@@ -259,6 +242,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::world::terrain::Dimension;
 
     #[test]
     fn every_slot_has_one_name_that_means_it() {

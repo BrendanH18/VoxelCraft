@@ -26,7 +26,6 @@ use crate::content::item_models::Mesh;
 use crate::inventory::Stack;
 use crate::item::{Dial, Item};
 use crate::world::colour_blocks::banner::Quad;
-use crate::world::terrain::Dimension;
 
 // --------------------------------------------------------------------------
 // Where a stack is drawn
@@ -724,8 +723,8 @@ impl Cx<'_> {
             CompassTarget::Lodestone => {
                 self.stack.lodestone.and_then(|l| l.target).filter(|t| t.1 == dial.dimension).map(|t| centre(t.0))
             }
-            // `ClientLevel.getRespawnData`: the world spawn, in the Overworld.
-            CompassTarget::Spawn => (dial.dimension == Dimension::Overworld).then_some((dial.spawn_x, dial.spawn_z)),
+            // `ClientLevel.getRespawnData`: the world spawn in its own level.
+            CompassTarget::Spawn => (dial.dimension == dial.spawn_dimension).then_some((dial.spawn_x, dial.spawn_z)),
             CompassTarget::Recovery => {
                 if !self.living() {
                     None

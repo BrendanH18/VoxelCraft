@@ -678,7 +678,7 @@ impl Game {
     /// the level swapped in: its centre and radius.
     pub(super) fn spawn_protection_for(&self, name: &str) -> Option<(glam::IVec3, u32)> {
         let server = self.server.as_ref()?;
-        let level = self.dimension == crate::world::terrain::Dimension::Overworld;
+        let level = self.dimension == self.world_spawn_dimension;
         let any_ops = !server.lists.ops.entries.is_empty();
         let op = server.lists.is_op(name);
         let radius = server.config.spawn_protection;

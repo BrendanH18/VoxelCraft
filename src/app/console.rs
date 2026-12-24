@@ -681,15 +681,12 @@ impl Game {
             // turns from it.
             Command::Rotate(turn) => voxelcraft::agent::command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
-                if self.dimension != crate::world::terrain::Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
-                self.session.spawn_bed = None;
-                self.session.spawn_anchor = None;
-                self.session.spawn_point = Some(p);
-                // v1.0 R2: the stored angle (`SetSpawnCommand.setSpawn`).
-                self.session.spawn_angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
+                if !voxelcraft::session::spawnable(p) {
+                    return Err("That position is out of this world!".into());
+                }
+                let angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
+                self.session.set_spawn_point(self.dimension, p, angle);
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
             Command::Time(time) => {
@@ -741,7 +738,13 @@ impl Game {
             Command::Seed => return Ok(format!("Seed: [{}]", self.world.generator.seed)),
             Command::SetWorldSpawn(pos) => {
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
+                if !voxelcraft::session::spawnable(p) {
+                    return Err("That position is out of this world!".into());
+                }
                 self.world_spawn = p;
+                self.world_spawn_dimension = self.dimension;
+                self.missing_world_spawn_dimension = None;
+                self.world_spawn_angle = [0.0; 2];
                 return Ok(format!("Set the world spawn point to {} {} {}", p.x, p.y, p.z));
             }
             Command::SetBlock(pos, block) => {
@@ -772,7 +775,19 @@ impl Game {
                         crate::world::terrain::Dimension::Nether => super::dimension::Arrival::Portal(
                             crate::world::portal::PortalTrip::without_portal(glam::IVec3::new(0, 64, 0)),
                         ),
-                        crate::world::terrain::Dimension::Overworld => super::dimension::Arrival::Respawn,
+                        crate::world::terrain::Dimension::Overworld => {
+                            let (home, arrival) = self.home_trip();
+                            if home == to {
+                                arrival
+                            } else if self.world_spawn_dimension == to {
+                                super::dimension::Arrival::Respawn
+                            } else {
+                                let cell = self.world.generator.sibling(to).find_spawn();
+                                super::dimension::Arrival::Command {
+                                    pos: cell.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5),
+                                }
+                            }
+                        }
                         crate::world::terrain::Dimension::Custom(_) => {
                             super::dimension::Arrival::Command { pos: self.session.player.pos }
                         }

@@ -134,7 +134,7 @@ const NEW: [&str; 44] = [
     "dialog",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
-const SHARED: [&str; 14] = [
+const SHARED: [&str; 15] = [
     "give",
     "clear",
     "kill",
@@ -147,6 +147,7 @@ const SHARED: [&str; 14] = [
     "teleport",
     "rotate",
     "spawnpoint",
+    "setworldspawn",
     "setblock",
     "summon",
 ];
@@ -563,6 +564,11 @@ pub struct Server<'a> {
     /// v1.10 Track 1: the host's level, when the commands run in another
     /// (a LAN guest's): the host, `players[0]`, is there.
     pub host_dimension: Option<Dimension>,
+    /// `MinecraftServer.createCommandSourceStack` uses the shared spawn
+    /// level, including when a server function follows a spawn change.
+    pub world_spawn_dimension: Dimension,
+    /// The last `/setworldspawn` this batch ran, for the game to save.
+    pub changed_spawn: Option<(IVec3, [f32; 2])>,
     pub levels: Vec<LevelRef<'a>>,
     pub open_level: Option<&'a mut OpenLevel<'a>>,
     pub rules: &'a GameRules,
@@ -669,6 +675,8 @@ impl<'a> Server<'a> {
             function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,
+            world_spawn_dimension: Dimension::Overworld,
+            changed_spawn: None,
             levels,
             open_level: None,
             rules,
@@ -753,10 +761,25 @@ impl<'a> Server<'a> {
         Reply { feedback, errors, syntax: None, styled }
     }
 
+    /// `MinecraftServer.createCommandSourceStack`. A new source sees
+    /// even a spawn change made earlier in the same batch of commands.
+    fn server_source(&mut self, spawn: IVec3, level: PermissionLevel) -> Source {
+        self.prepare_level(self.world_spawn_dimension);
+        Source {
+            entity: None,
+            pos: self.changed_spawn.map_or(spawn, |s| s.0).as_dvec3(),
+            rotation: [0.0; 2],
+            eyes: false,
+            dimension: self.world_spawn_dimension,
+            caller: SERVER_CALLER,
+            level,
+        }
+    }
+
     /// v1.11 Track 0: runs a command line as the server itself
     /// (`DedicatedServer.handleConsoleInputs`): Java's console source,
     /// `createCommandSourceStack`, has no entity, stands at the lower corner
-    /// of the world spawn in the Overworld facing 0 0, is named `Server` and
+    /// of the world spawn in its level facing 0 0, is named `Server` and
     /// has `level` (the owner's, 4). A leading slash is optional, as
     /// `performPrefixedCommand` takes either.
     pub fn run_as_server(&mut self, level: PermissionLevel, spawn: IVec3, input: &str) -> Reply {
@@ -774,15 +797,7 @@ impl<'a> Server<'a> {
             return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         self.spent = 0;
-        let source = Source {
-            entity: None,
-            pos: spawn.as_dvec3(),
-            rotation: [0.0; 2],
-            eyes: false,
-            dimension: Dimension::Overworld,
-            caller: SERVER_CALLER,
-            level,
-        };
+        let source = self.server_source(spawn, level);
         let before = self.source_name.replace("Server".into());
         let result = self.run_in_context(&source, &parsed);
         self.source_name = before;

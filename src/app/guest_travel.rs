@@ -21,7 +21,6 @@ use crate::world::portal::PortalKind;
 use crate::world::terrain::Dimension;
 use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::PlayerId;
-use voxelcraft::lan::travel;
 
 use super::Game;
 use super::agents::Bot;
@@ -40,6 +39,9 @@ pub(super) enum TripRoute {
     /// .getPortalDestination` for a player,
     /// `findRespawnPositionAndUseSpawnBlock`).
     Home,
+    /// A living player's blocked home is still on their profile. Continue
+    /// to the shared spawn without trying that home again on this trip.
+    SharedSpawn,
     /// Where a command sent them.
     At { pos: DVec3 },
     /// Where their pearl landed: the teleport's sound and 5 damage on
@@ -74,6 +76,17 @@ pub(super) struct PlayerTrip {
     pub credits: Option<super::credits::GuestCredits>,
 }
 
+impl PlayerTrip {
+    /// The profile saves the destination even before arrival.
+    fn retarget(&mut self, to: Dimension, cell: IVec3) {
+        self.to = to;
+        self.bot.dimension = Some(to);
+        let at = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        self.bot.agent.session.player.pos = at;
+        self.bot.agent.previous_pos = at;
+    }
+}
+
 /// Where a player is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
@@ -85,13 +98,10 @@ pub(super) enum Place {
     Trip(usize),
 }
 
-/// Where to load the ground of a respawn or a return from the End.
+/// A missing level has no personal ground to inspect. Load the world
+/// spawn instead, in the level chosen by `respawn_dimension`.
 fn home_ground(bot: &Bot, dimension: Dimension, spawn: IVec3) -> (IVec3, i32) {
-    let s = &bot.agent.session;
-    if dimension == Dimension::Nether {
-        return (s.spawn_anchor.unwrap_or(spawn), 1);
-    }
-    s.respawn_ground(dimension).unwrap_or((s.spawn_point.unwrap_or(spawn), 0))
+    bot.agent.session.respawn_ground(dimension).unwrap_or((spawn, 0))
 }
 
 /// The first cell of `block` (any Nether portal state for Nether portals)
@@ -320,9 +330,12 @@ impl Game {
             }
             TripRoute::Portal(Route::EndSpawn { .. }) => super::portal_travel::end_spawn_arrival(),
             TripRoute::Portal(Route::At { pos, .. }) | TripRoute::At { pos } | TripRoute::Pearl { pos } => pos,
-            TripRoute::Portal(Route::WorldSpawn { .. }) | TripRoute::Home | TripRoute::Respawn => {
+            TripRoute::Home | TripRoute::Respawn => {
                 let (home, _) = home_ground(&bot, to, self.world_spawn);
                 home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
+            }
+            TripRoute::SharedSpawn | TripRoute::Portal(Route::WorldSpawn { .. }) => {
+                self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
         };
         bot.agent.session.player.pos = waiting_at;
@@ -344,7 +357,23 @@ impl Game {
                 i += 1;
                 continue;
             }
-            let to = self.player_trips[i].to;
+            // A command can change the destination while the player is
+            // watching the credits or waiting for a column to arrive.
+            let trip = &mut self.player_trips[i];
+            let to = match trip.route {
+                TripRoute::Respawn | TripRoute::Home => {
+                    trip.bot.agent.session.respawn_dimension(self.world_spawn_dimension)
+                }
+                TripRoute::SharedSpawn | TripRoute::Portal(Route::WorldSpawn { .. }) => self.world_spawn_dimension,
+                _ => trip.to,
+            };
+            if trip.to != to {
+                let cell = match trip.route {
+                    TripRoute::Respawn | TripRoute::Home => home_ground(&trip.bot, to, self.world_spawn).0,
+                    _ => self.world_spawn,
+                };
+                trip.retarget(to, cell);
+            }
             let arrived = if to == self.dimension {
                 self.arrive_player(i)
             } else {
@@ -361,31 +390,18 @@ impl Game {
     /// (held loading meanwhile, as an entity's trip's is).
     fn arrive_player(&mut self, i: usize) -> bool {
         let route = self.player_trips[i].route;
-        // The respawn point in this level: a charged anchor's in the Nether,
-        // a bed's in the Overworld, else the world spawn.
         let (target, r) = match route {
             TripRoute::Portal(route) => self.trip_ground(&route),
             TripRoute::Respawn | TripRoute::Home => {
                 home_ground(&self.player_trips[i].bot, self.dimension, self.world_spawn)
             }
+            TripRoute::SharedSpawn => (self.world_spawn, 0),
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos.floor().as_ivec3(), 0),
         };
         if !self.ground_loaded(target, r) {
             self.hold_ground(target, r);
             return false;
         }
-        // An anchor in the Nether, else the Overworld's bed or spawn.
-        let at_anchor = match route {
-            TripRoute::Home if self.dimension == Dimension::Nether => {
-                let found = self.world.anchor_respawn(target);
-                if found.is_none() {
-                    self.pass_the_anchor(i);
-                    return false;
-                }
-                found
-            }
-            _ => None,
-        };
         let yaw = self.player_trips[i].bot.agent.session.player.yaw;
         let spectates = self.player_trips[i].bot.agent.session.mode == voxelcraft::rules::GameMode::Spectator;
         let (pos, vel, turn, ticket) = match route {
@@ -406,9 +422,45 @@ impl Game {
                     return false;
                 }
             },
-            TripRoute::Respawn | TripRoute::Home => {
-                (target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, 0.0, None)
+            TripRoute::Home => {
+                // A living player leaving the End keeps a blocked point
+                // and does not spend a charge. Only a death can do that.
+                let session = &mut self.player_trips[i].bot.agent.session;
+                let mode = session.mode;
+                let own = session.resolve_spawn(&mut self.world, false);
+                let pitch = session.take_respawn_pitch();
+                if own.missing_bed {
+                    let trip = &mut self.player_trips[i];
+                    if self.pads.seated(&trip.name) {
+                        trip.bot.view.bar.show(voxelcraft::text::Text::plain(super::dimension::NO_RESPAWN_BLOCK));
+                    } else if let Some(peer) =
+                        self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(trip.name.as_str()))
+                    {
+                        peer.chat(super::dimension::NO_RESPAWN_BLOCK);
+                    }
+                }
+                let (at, facing, pitch) = if let Some(at) = own.position {
+                    (at, own.yaw, pitch)
+                } else if self.dimension == self.world_spawn_dimension {
+                    let (yaw, pitch) = self.world_spawn_rotation();
+                    (self.world_spawn_point(mode), yaw, pitch)
+                } else {
+                    let trip = &mut self.player_trips[i];
+                    trip.route = TripRoute::SharedSpawn;
+                    trip.retarget(self.world_spawn_dimension, self.world_spawn);
+                    return false;
+                };
+                self.player_trips[i].bot.agent.session.player.pitch = pitch;
+                (at, DVec3::ZERO, facing - yaw, None)
             }
+            TripRoute::SharedSpawn => {
+                let (facing, pitch) = self.world_spawn_rotation();
+                let session = &mut self.player_trips[i].bot.agent.session;
+                session.player.pitch = pitch;
+                let mode = session.mode;
+                (self.world_spawn_point(mode), DVec3::ZERO, facing - yaw, None)
+            }
+            TripRoute::Respawn => (target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, 0.0, None),
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos, DVec3::ZERO, 0.0, None),
         };
         let trip = self.player_trips.remove(i);
@@ -433,21 +485,6 @@ impl Game {
             self.audio.tap.get_or_insert_with(Vec::new);
         }
         self.agents.players.insert(name.clone(), bot);
-        if route == TripRoute::Home {
-            let (at, yaw, missing) = match at_anchor {
-                Some((at, yaw)) => (at, yaw, false),
-                None => self.respawn_point_of(&super::lan::PlayerRef::Agent(name.clone())),
-            };
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                bot.agent.session.player.pos = at;
-                (bot.agent.session.player.yaw, bot.agent.session.player.pitch) = (yaw, 0.0);
-                bot.agent.previous_pos = at;
-                bot.agent.session.vitals.arrive_at(at.y);
-            }
-            if missing && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())) {
-                peer.chat("Your home bed was missing");
-            }
-        }
         if self.unattended || self.split.follow.contains(&name) {
             self.sync_listeners();
         }
@@ -464,11 +501,14 @@ impl Game {
         }
         // `teleportCrossDimension`: `resetEmptyTime` in the new level.
         self.empty_time.reset();
-        // The guest's client takes the facing it arrives with.
-        if let (Some(bot), Some(peer)) = (
-            self.agents.players.get(&name),
-            self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())),
-        ) {
+        // A death still has to choose its actual block and facing. Send
+        // that look from peer_respawn, never the look of a waiting body.
+        if route != TripRoute::Respawn
+            && let (Some(bot), Some(peer)) = (
+                self.agents.players.get(&name),
+                self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())),
+            )
+        {
             peer.turn(bot.agent.session.player.yaw, bot.agent.session.player.pitch);
         }
         log::info!("{name} arrived in the {}", self.dimension.name());
@@ -479,23 +519,10 @@ impl Game {
     /// The level of player `name`'s respawn point, for one who leaves the
     /// End alive.
     pub(super) fn home_level(&self, name: &str) -> Dimension {
-        let anchor = self.agents.players.get(name).and_then(|b| b.agent.session.spawn_anchor);
-        travel::respawn_dimension(anchor.is_some())
-    }
-
-    /// `TeleportTransition.missingRespawnBlock`: trip `i`'s anchor is gone,
-    /// empty or boxed in, so it goes on to the Overworld. The anchor stays
-    /// the respawn point.
-    fn pass_the_anchor(&mut self, i: usize) {
-        let trip = &mut self.player_trips[i];
-        trip.to = Dimension::Overworld;
-        trip.bot.dimension = Some(Dimension::Overworld);
-        let at = self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-        trip.bot.agent.session.player.pos = at;
-        trip.bot.agent.previous_pos = at;
-        if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(trip.name.as_str())) {
-            peer.chat("You have no home bed or charged respawn anchor, or it was obstructed");
-        }
+        self.agents
+            .players
+            .get(name)
+            .map_or(self.world_spawn_dimension, |b| b.agent.session.respawn_dimension(self.world_spawn_dimension))
     }
 
     /// Every active player here travels independently while levels are kept.
@@ -675,7 +702,7 @@ impl Game {
         if !self.keeps_levels() || !bot.agent.session.vitals.is_dead() {
             return false;
         }
-        let to = travel::respawn_dimension(bot.agent.session.spawn_anchor.is_some());
+        let to = bot.agent.session.respawn_dimension(self.world_spawn_dimension);
         if to == self.dimension {
             return false;
         }

@@ -436,8 +436,13 @@ fn player_operations_work_for_every_kind_of_player() {
             json!({"kind": "point", "level": "minecraft:overworld", "pos": [4, 70, -3], "yaw": 90.0, "pitch": 0.0})
         );
         assert_eq!(s.session(who).spawn_point, Some(IVec3::new(4, 70, -3)));
+        let moved = s.ok(json!({"op": "player.spawn_point", "player": player, "level": "minecraft:the_end",
+            "pos": [4, 70, -3]}));
+        assert_eq!(moved["level"], "minecraft:the_end");
+        assert_eq!(s.session(who).personal_spawn_dimension(), Some(Dimension::End));
         assert_eq!(s.ok(json!({"op": "player.spawn_point", "player": player, "clear": true})), Value::Null);
         assert_eq!(s.session(who).spawn_point, None);
+        assert_eq!(s.session(who).saved_spawn_dimension(), None);
     }
     // What `/gamemode` tells a guest's screen came to the guest too.
     assert!(s.game().save_error.is_none());

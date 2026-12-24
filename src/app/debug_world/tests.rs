@@ -212,9 +212,9 @@ fn a_servers_debug_world_starts_in_spectator_mode() {
     let bo = &host.agents.players["Bo"].agent.session;
     assert_eq!((bo.mode, bo.player.pos), (GameMode::Creative, DVec3::new(0.5, 61.0, 0.5)));
     let who = crate::app::lan::PlayerRef::Agent("Bo".into());
-    assert_eq!(host.respawn_point_of(&who).0, DVec3::new(0.5, 61.0, 0.5));
+    assert_eq!(host.respawn_point_of(&who).unwrap().0, DVec3::new(0.5, 61.0, 0.5));
     host.run_console_command("gamemode spectator Bo");
-    assert_eq!(host.respawn_point_of(&who).0, DVec3::new(0.5, 80.0, 0.5));
+    assert_eq!(host.respawn_point_of(&who).unwrap().0, DVec3::new(0.5, 80.0, 0.5));
 }
 
 /// `Mob.checkDespawn` is only asked in a level that runs

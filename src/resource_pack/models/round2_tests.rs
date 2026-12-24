@@ -280,6 +280,7 @@ fn dial(yaw: f32, dimension: crate::world::terrain::Dimension) -> crate::item::D
         z: 0.0,
         spawn_x: 10.0,
         spawn_z: 0.0,
+        spawn_dimension: crate::world::terrain::Dimension::Overworld,
         dimension,
         lodestone: None,
         day_time: 0.0,

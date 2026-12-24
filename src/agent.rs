@@ -532,14 +532,12 @@ impl Agent {
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
-                if world.generator.dimension != crate::world::terrain::Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
                 let pos = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
-                self.session.spawn_bed = None;
-                self.session.spawn_anchor = None;
-                self.session.spawn_point = Some(pos);
-                self.session.spawn_angle = command::spawn_angle(rotation, &self.session.player);
+                if !crate::session::spawnable(pos) {
+                    return Err("That position is out of this world!".into());
+                }
+                let angle = command::spawn_angle(rotation, &self.session.player);
+                self.session.set_spawn_point(world.generator.dimension, pos, angle);
             }
             Command::SetBlock(pos, block) => {
                 if !world.set_block_by_command(pos, block) {
@@ -836,7 +834,7 @@ impl Agent {
                 }
                 // The game finds the place itself, by its own world spawn and
                 // game mode (`Game::respawn_from_screen`).
-                let personal = self.session.personal_spawn(world);
+                let personal = self.session.resolve_spawn(world, true);
                 let at = personal
                     .position
                     .unwrap_or_else(|| world.generator.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));

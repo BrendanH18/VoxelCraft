@@ -6,7 +6,7 @@ use super::blocks::chunk_loaded;
 use super::parse::{
     Cmd, Condition, Destination, EffectCmd, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id,
 };
-use super::reader::{At, Position, jf, resolve_rotation};
+use super::reader::{At, Position, Rotation, jf, resolve_rotation};
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
 use crate::advancement::{self, AdvancementId};
@@ -197,6 +197,23 @@ impl Server<'_> {
         }
     }
 
+    /// `SetSpawnCommand` and `SetWorldSpawnCommand` use the source, even
+    /// when the targeted player is elsewhere. Neither reads terrain.
+    fn spawn_location(
+        &self,
+        source: &Source,
+        pos: Position,
+        rotation: Option<Rotation>,
+    ) -> Result<(IVec3, [f32; 2]), String> {
+        let at = self.at(source);
+        let p = pos.block(&at);
+        if !crate::session::spawnable(p) {
+            return Err("That position is out of this world!".into());
+        }
+        let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
+        Ok((p, [wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32]))
+    }
+
     /// Runs a parsed command. The number is Java's result value.
     pub fn execute(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
         // v1.6 Track 2: `maxCommandChainLength` counts each command run
@@ -286,22 +303,29 @@ impl Server<'_> {
                 Ok(1)
             }
             Cmd::SetBlock { .. } => self.set_block(source, cmd),
+            Cmd::SetWorldSpawn(pos, rotation) => {
+                if !self.no_host && !self.caller_is_host(source.caller) {
+                    return Err("This command is host-only".into());
+                }
+                let (p, [yaw, pitch]) = self.spawn_location(source, *pos, *rotation)?;
+                self.world_spawn_dimension = source.dimension;
+                self.changed_spawn = Some((p, [yaw, pitch]));
+                self.say(format!(
+                    "Set the world spawn point to {}, {}, {} [{}, {}] in {}",
+                    p.x,
+                    p.y,
+                    p.z,
+                    jf(yaw),
+                    jf(pitch),
+                    dimension_id(source.dimension)
+                ));
+                Ok(1)
+            }
             Cmd::Spawnpoint(targets, pos, rotation) => {
                 let players = self.players(targets, source)?;
-                let at = self.at(source);
-                let p = pos.block(&at);
-                let level = self.source_level(source)?;
-                if !self.levels[level].world.contains_y(p.y) {
-                    return Err("That position is out of this world!".into());
-                }
-                // Players respawn at theirs in the Overworld only.
-                if source.dimension != Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
-                let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
-                let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
+                let (p, [yaw, pitch]) = self.spawn_location(source, *pos, *rotation)?;
                 for &i in &players {
-                    self.set_spawn_point(i, p, [yaw, pitch]);
+                    self.players[i].session.set_spawn_point(source.dimension, p, [yaw, pitch]);
                 }
                 let who = self.who_players(&players);
                 self.say(format!(
@@ -395,23 +419,13 @@ impl Server<'_> {
                 Ok(n as i32)
             }
             Cmd::World(WorldCommand(line)) => {
-                // `/setworldspawn`'s default and `~` are the source's place.
-                let line = match line.strip_prefix("setworldspawn") {
-                    Some(rest) => {
-                        let mut r = super::reader::Reader::new(rest.trim(), &[]);
-                        let pos = if r.done() { Ok(super::reader::HERE) } else { Position::parse(&mut r, false, true) };
-                        let p = pos.map_err(|e| e.message)?.block(&self.at(source));
-                        format!("setworldspawn {} {} {}", p.x, p.y, p.z)
-                    }
-                    None => line.clone(),
-                };
-                if !self.no_host && !self.caller_is_host(source.caller) && WorldCommand::host_only(&line) {
+                if !self.no_host && !self.caller_is_host(source.caller) && WorldCommand::host_only(line) {
                     return Err("This command is host-only".into());
                 }
                 // v1.11 Track 0: no player's, the server's: the game's
                 // own console, as the host's are.
                 let caller = self.players.get(source.caller).map_or(PlayerId::HOST, |p| p.session.id);
-                super::world_check::run(self, caller, line)
+                super::world_check::run(self, caller, line.clone())
             }
         }
     }

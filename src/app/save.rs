@@ -94,6 +94,15 @@ impl Game {
             "world_spawn".to_string(),
             format!("{},{},{}", self.world_spawn.x, self.world_spawn.y, self.world_spawn.z),
         );
+        if let Some(name) = self.missing_world_spawn_dimension.as_deref() {
+            props.insert("world_spawn_dimension".into(), name.into());
+        } else if self.world_spawn_dimension != Dimension::Overworld {
+            props.insert("world_spawn_dimension".into(), self.world_spawn_dimension.name().into());
+        }
+        if self.world_spawn_angle != [0.0; 2] {
+            let [yaw, pitch] = self.world_spawn_angle;
+            props.insert("world_spawn_angle".into(), format!("{yaw},{pitch}"));
+        }
         props.insert("name".to_string(), self.world_name.clone());
         props.insert("terrain".to_string(), self.terrain_version.to_string());
         // Save what's held or on the crafting grid as if the screen closed.
@@ -148,6 +157,9 @@ impl Game {
         }
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
+        }
+        if let Some(level) = self.session.saved_spawn_dimension() {
+            props.insert("spawn_dimension".into(), level.into());
         }
         // v1.0 R2: the angle stored with the spawn (an additive key).
         props.insert("spawn_angle".to_string(), self.session.spawn_angle_to_string());
@@ -303,6 +315,7 @@ pub(super) const HOST_KEYS: &[&str] = &[
     PEARLS_KEY,
     "credits_seen",
     "bed",
+    "spawn_dimension",
     "spawn_angle",
     "ender_chest",
     "spawn_anchor",

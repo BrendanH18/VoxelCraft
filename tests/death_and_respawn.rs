@@ -220,7 +220,9 @@ fn respawn_is_a_fresh_body_that_keeps_the_enchantment_seed_and_spawn() {
     // `restoreFrom` always copies the enchantment seed; experience only with
     // the inventory.
     assert_eq!((a.vitals.xp.level, a.vitals.xp.seed), (0, 12345));
-    assert_eq!(a.player.pos, DVec3::new(4.5, 150.0, 4.5), "at the spawn point");
+    // ServerPlayer.findRespawnAndUseSpawnBlock places a forced spawn 0.1
+    // blocks above the bottom centre of the named cell.
+    assert_eq!(a.player.pos, DVec3::new(4.5, 150.1, 4.5), "at the spawn point");
     assert_eq!(a.spawn_point, Some(IVec3::new(4, 150, 4)));
     assert_eq!(a.player.vel, DVec3::ZERO);
     assert!(!a.player.sneaking && !a.player.flying && a.player.vehicle.is_none());
@@ -351,7 +353,7 @@ fn the_stored_spawn_angle_picks_the_bed_side_and_a_spawn_points_facing() {
     assert_eq!(a.spawn_angle, [90.0, -30.0]);
     a.execute(Command::Kill, &mut world, &mut entities, &[]).unwrap();
     a.execute(Command::Respawn, &mut world, &mut entities, &[]).unwrap();
-    assert_eq!(a.player.pos, DVec3::new(4.5, 150.0, 4.5));
+    assert_eq!(a.player.pos, DVec3::new(4.5, 150.1, 4.5));
     // Java yaw 90 faces west (-X); pitch -30 looks up.
     let forward = a.player.forward();
     assert!((forward.x + 30f32.to_radians().cos()).abs() < 1e-5 && forward.z.abs() < 1e-5, "{forward}");

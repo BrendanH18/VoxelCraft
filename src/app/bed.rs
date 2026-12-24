@@ -186,14 +186,9 @@ impl Game {
                 None => return,
             },
         };
-        session.spawn_angle = session.look_angle();
-        if session.spawn_bed == Some(foot) {
-            return;
+        if session.set_spawn_bed(self.dimension, foot) {
+            self.tell_spawn_set(who);
         }
-        session.spawn_bed = Some(foot);
-        session.spawn_point = None;
-        session.spawn_anchor = None;
-        self.tell_spawn_set(who);
     }
 
     /// `ServerPlayer.setRespawnPosition`'s line for a bed or a respawn
@@ -436,35 +431,49 @@ impl Game {
         }
     }
 
-    /// Where to respawn: on the bed last slept in if it's still there,
-    /// otherwise the world spawn.
-    pub(super) fn respawn_point(&mut self) -> (DVec3, f32) {
-        let (at, yaw, missing_bed) = self.respawn_point_of(&super::lan::PlayerRef::Host);
-        if missing_bed {
-            self.show_popup("Your home bed was missing");
-        }
-        (at, yaw)
-    }
-
-    /// Where `who` respawns, the yaw they face there, and whether their home
-    /// bed was missing.
-    pub(super) fn respawn_point_of(&mut self, who: &PlayerRef) -> (DVec3, f32, bool) {
+    /// A death in the selected destination. A missing block can still send
+    /// the player to a different level. In that case return `None` before
+    /// looking for the world spawn on the wrong terrain.
+    pub(super) fn respawn_point_of(&mut self, who: &PlayerRef) -> Option<(DVec3, f32, bool)> {
         let session = match who {
             PlayerRef::Host => Some(&mut self.session),
             PlayerRef::Agent(name) => self.agents.players.get_mut(name).map(|b| &mut b.agent.session),
-        };
-        let Some(session) = session else {
-            return (self.world_spawn_point(self.default_mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false);
-        };
-        let (mode, own) = (session.mode, own_spawn(session, &mut self.world));
-        self.or_world_spawn(own, mode)
+        }?;
+        if session.respawn_dimension(self.world_spawn_dimension) != self.dimension {
+            return None;
+        }
+        if let Some((cell, r)) = session.respawn_ground(self.dimension) {
+            self.world.load_ground_now(cell, r);
+        }
+        let own = session.resolve_spawn(&mut self.world, true);
+        if let Some(at) = own.position {
+            return Some((at, own.yaw, false));
+        }
+        if self.world_spawn_dimension != self.dimension {
+            return None;
+        }
+        let mode = session.mode;
+        let yaw = session.prepare_spawn_angle(self.world_spawn_angle);
+        Some((self.world_spawn_point(mode), yaw, own.missing_bed))
     }
 
-    fn or_world_spawn(&mut self, own: voxelcraft::session::PersonalSpawn, mode: GameMode) -> (DVec3, f32, bool) {
-        match own.position {
-            Some(at) => (at, own.yaw, own.missing_bed),
-            None => (self.world_spawn_point(mode), voxelcraft::session::DEFAULT_SPAWN_YAW, own.missing_bed),
+    pub(super) fn world_spawn_rotation(&self) -> (f32, f32) {
+        let [yaw, pitch] = self.world_spawn_angle;
+        voxelcraft::agent::command::from_java_rotation(f64::from(yaw), f64::from(pitch))
+    }
+
+    /// `Level.getWorldBorderAdjustedRespawnData` uses the centre's
+    /// MOTION_BLOCKING height when a border has moved past the spawn.
+    /// Keep the saved location intact for when the border expands again.
+    pub(super) fn adjusted_world_spawn(&mut self) -> IVec3 {
+        if self.world.border.contains_block(self.world_spawn) {
+            return self.world_spawn;
         }
+        let (x, z) = self.world.border.center();
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        self.world.load_ground_now(IVec3::new(x, 0, z), 0);
+        let y = self.world.weather_surface(x, z).map_or(self.world.min_y(), |height| height + 1);
+        IVec3::new(x, y, z)
     }
 
     /// The world spawn for a player in `mode`, found as Java's
@@ -472,21 +481,29 @@ impl Game {
     /// that is loaded here if it isn't. In a world whose default is
     /// Spectator it is the very block.
     pub(super) fn world_spawn_point(&mut self, mode: GameMode) -> DVec3 {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        self.world_spawn_from(mode, Some((nanos >> 4) as u32))
+        let cell = self.adjusted_world_spawn();
+        self.world_spawn_from(mode, cell, false)
     }
 
-    /// [`Game::world_spawn_point`], its walk begun at `offset`, or in the
-    /// spawn's own column.
-    fn world_spawn_from(&mut self, mode: GameMode, offset: Option<u32>) -> DVec3 {
+    /// `PrepareSpawnTask` starts a new player at the stored location.
+    pub(super) fn first_spawn(&mut self, mode: GameMode, scripted: bool) -> DVec3 {
+        self.world_spawn_from(mode, self.world_spawn, scripted)
+    }
+
+    fn world_spawn_from(&mut self, mode: GameMode, cell: IVec3, scripted: bool) -> DVec3 {
         if let Some(at) = self.debug_arrival(mode) {
             return at;
         }
         if self.default_mode == GameMode::Spectator {
-            return self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+            return cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         }
+        let offset = (!scripted).then(|| {
+            let nanos =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+            (nanos >> 4) as u32
+        });
         let radius = self.gamerules.int("respawn_radius");
-        self.world.find_player_spawn(self.world_spawn, radius, offset, self.default_mode == GameMode::Adventure)
+        self.world.find_player_spawn(cell, radius, offset, self.default_mode == GameMode::Adventure)
     }
 
     /// `PrepareSpawnTask`: the host of a world that has no place saved for
@@ -495,22 +512,13 @@ impl Game {
     /// its pictures are of the same place each time.
     pub(super) fn stand_new_host(&mut self, scripted: bool) {
         let mode = self.session.mode;
-        let at = if scripted { self.world_spawn_from(mode, None) } else { self.world_spawn_point(mode) };
+        let at = self.first_spawn(mode, scripted);
         self.session.player.pos = at;
+        (self.session.player.yaw, self.session.player.pitch) = self.world_spawn_rotation();
         self.session.vitals.arrive_at(at.y);
         self.previous_eye = self.session.player.eye();
         self.rendered_eye = self.previous_eye;
     }
-}
-
-/// `ServerPlayer.findRespawnAndUseSpawnBlock`: the player's own bed or spawn
-/// point. The bed's ground is loaded if it isn't (`Level.getBlockState`): an
-/// owner who died far away hasn't lost it.
-fn own_spawn(session: &mut PlayerSession, world: &mut crate::world::World) -> voxelcraft::session::PersonalSpawn {
-    if let Some((bed, r)) = session.respawn_ground(world.generator.dimension) {
-        world.load_ground_now(bed, r);
-    }
-    session.personal_spawn(world)
 }
 
 /// `AbstractBedBlock.getSleepStat`.

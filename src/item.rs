@@ -2450,6 +2450,7 @@ pub struct Dial {
     pub z: f64,
     pub spawn_x: f64,
     pub spawn_z: f64,
+    pub spawn_dimension: crate::world::terrain::Dimension,
     pub dimension: crate::world::terrain::Dimension,
     /// A lodestone compass's needle: its lodestone (`None` once lost or in
     /// another dimension); see [`Dial::for_stack`].
@@ -2514,11 +2515,11 @@ impl Dial {
         Self { lodestone, ..self }
     }
 
-    /// Java's compass angle, as one of 32 frames. Outside the overworld it wobbles at random.
+    /// Java's compass angle, as one of 32 frames. Outside the target level it wobbles at random.
     pub fn compass_frame(self) -> u16 {
         let target = match self.lodestone {
             Some(lodestone) => lodestone,
-            None => self.overworld().then_some((self.spawn_x, self.spawn_z)),
+            None => (self.dimension == self.spawn_dimension).then_some((self.spawn_x, self.spawn_z)),
         };
         let Some((tx, tz)) = target else {
             return (self.spin.rem_euclid(1.0) * COMPASS_FRAMES as f32).round() as u16 % COMPASS_FRAMES;
@@ -3109,6 +3110,7 @@ mod tests {
             z: 0.0,
             spawn_x: 10.0,
             spawn_z: 0.0,
+            spawn_dimension: crate::world::terrain::Dimension::Overworld,
             dimension: crate::world::terrain::Dimension::Overworld,
             lodestone: None,
             day_time: 0.25,
@@ -3122,6 +3124,9 @@ mod tests {
         assert_eq!(right.compass_frame(), 8, "spawn on the right is a quarter turn");
         let lost = Dial { dimension: crate::world::terrain::Dimension::Nether, spin: 0.5, clock_spin: 0.25, ..looking };
         assert_eq!(lost.compass_frame(), 16);
+        let moved = Dial { spawn_dimension: lost.dimension, ..lost };
+        assert_eq!(moved.compass_frame(), 0);
+        assert_eq!(moved.clock_frame(), lost.clock_frame());
         assert_eq!(lost.clock_frame(), 16);
         assert_eq!(looking.clock_frame(), 0, "noon is frame 0");
         let sunrise = Dial { day_time: 0.0, ..looking };

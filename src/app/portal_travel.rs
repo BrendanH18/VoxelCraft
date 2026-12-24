@@ -189,7 +189,7 @@ impl Game {
                 Some(Arrival::Portal(trip)) => Some((self.dimension, Route::Nether(trip))),
                 Some(Arrival::PortalAt(at, trip)) => Some((self.dimension, Route::NetherAt(at, trip))),
                 Some(Arrival::EndSpawn { .. }) => Some((Dimension::End, Route::EndSpawn { vel: v.vel })),
-                Some(Arrival::SpawnTop { vel }) => Some((Dimension::Overworld, Route::WorldSpawn { vel })),
+                Some(Arrival::SpawnTop { vel }) => Some((self.dimension, Route::WorldSpawn { vel })),
                 Some(Arrival::Gateway { exit, .. }) => {
                     Some((self.dimension, Route::At { pos: exit.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), vel: v.vel }))
                 }
@@ -344,7 +344,7 @@ impl Game {
                 let to = from.other();
                 (to, Route::Nether(self.nether_trip(to, d.entry, d.pos, d.vel, size)))
             }
-            (PortalKind::End, Dimension::End) => (Dimension::Overworld, Route::WorldSpawn { vel: d.vel }),
+            (PortalKind::End, Dimension::End) => (self.world_spawn_dimension, Route::WorldSpawn { vel: d.vel }),
             (PortalKind::End, _) => {
                 (Dimension::End, Route::EndSpawn { vel: crate::world::portal::end_arrival_motion(d.vel, java_yaw) })
             }
@@ -572,12 +572,12 @@ impl Game {
     /// `Entity.adjustSpawnLocation`: the world spawn's column, one above
     /// its `MOTION_BLOCKING_NO_LEAVES` height (the highest block that
     /// blocks motion or holds fluid, leaves aside), at its centre.
-    pub(super) fn spawn_top(&self) -> DVec3 {
-        let s = self.world_spawn;
-        let mut y = self.world.world_surface_height(s.x, s.z).unwrap_or(s.y);
-        while y > self.world.min_y() {
+    pub(super) fn spawn_top(&mut self) -> DVec3 {
+        let s = self.adjusted_world_spawn();
+        let mut y = self.world.world_surface_height(s.x, s.z).unwrap_or(self.world.min_y() - 1);
+        while y >= self.world.min_y() {
             let b = self.world.get_block(IVec3::new(s.x, y, s.z)).unwrap_or(Block::AIR);
-            if (b.is_solid() || b.is_fluid()) && !b.is_leaves() {
+            if (b.is_solid() || b.is_fluid() || b.is_waterlogged()) && !b.is_leaves() {
                 break;
             }
             y -= 1;

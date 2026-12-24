@@ -226,6 +226,7 @@ impl Game {
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
         server.host_dimension = self.host_dimension.filter(|_| !no_host);
+        server.world_spawn_dimension = self.world_spawn_dimension;
         server.no_host = no_host;
         if let Some((max_players, function_level)) = limits {
             server.max_players = Some(max_players);
@@ -268,6 +269,12 @@ impl Game {
         server.mods = self.mods.server.clone();
         server.mod_view = view;
         let result = f(&mut server, runner);
+        if let Some((pos, angle)) = server.changed_spawn {
+            self.world_spawn = pos;
+            self.world_spawn_dimension = server.world_spawn_dimension;
+            self.missing_world_spawn_dimension = None;
+            self.world_spawn_angle = angle;
+        }
         let view = server.mod_view.take();
         self.command_outputs.append(&mut server.outputs);
         // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
