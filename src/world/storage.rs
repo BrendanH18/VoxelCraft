@@ -938,22 +938,3 @@ mod tests {
         assert_eq!(d.get(0, 0, 0), Block::STONE);
     }
 }
-
-// Custom dimension storage interface, replaced by the filesystem track.
-pub const CUSTOM_DIMENSIONS_DIR: &str = "dimensions";
-pub fn valid_custom_dimension_id(id: &str) -> bool {
-    let Some((ns, path)) = id.split_once(':') else { return false };
-    std::iter::once(ns).chain(path.split('/')).all(|p| {
-        !matches!(p, "" | "." | ".." | "region" | "level.txt" | "chunks.bin")
-            && !p.ends_with('.')
-            && p.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
-    })
-}
-pub fn custom_dimension_path(root: &Path, id: &str) -> Option<PathBuf> {
-    let (ns, path) = id.split_once(':')?;
-    valid_custom_dimension_id(id).then(|| root.join(CUSTOM_DIMENSIONS_DIR).join(ns).join(path))
-}
-pub fn custom_dimension_dir(root: &Path, id: &str) -> Option<PathBuf> {
-    let dir = custom_dimension_path(root, id)?;
-    (!dir.ancestors().take_while(|p| *p != root).any(is_link) && !is_link(&dir.join("region"))).then_some(dir)
-}
