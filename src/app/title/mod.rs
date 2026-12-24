@@ -1014,6 +1014,7 @@ impl Title {
         let yaw = t * 0.02;
         let forward = Vec3::new(yaw.cos(), 0.18, yaw.sin()).normalize();
         let params = FrameParams {
+            viewer: crate::entity::PlayerId::HOST,
             mob_counts: [0; 2],
             flat: false,
             camera: DVec3::new(0.0, 90.0, 0.0),

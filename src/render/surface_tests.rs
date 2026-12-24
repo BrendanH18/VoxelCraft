@@ -9,6 +9,7 @@ mod outlines;
 
 pub(super) fn scene() -> FrameParams {
     FrameParams {
+        viewer: crate::entity::PlayerId::HOST,
         mob_counts: [0; 2],
         flat: false,
         camera: DVec3::new(16., 16., 20.),
@@ -1296,6 +1297,13 @@ fn independent_levels(r: &mut Renderer) {
     assert!(panel[rect(0)] == top[rect(0)]);
     assert!(panel[rect(1)].iter().all(|&b| b == 255));
     assert_eq!(r.stats.views, 2);
+    // An empty host view should release the sun binding even if the
+    // previous view drew shadows and the light is still above the horizon.
+    r.remove_mesh(IVec3::ZERO);
+    let _ = capture(r, &p);
+    let unshadowed = r.views.world.group.clone();
+    r.views.set_sun(&r.device, None, None);
+    assert_eq!(r.views.world.group, unshadowed);
     r.clear_world();
 }
 
@@ -1386,6 +1394,11 @@ fn temporal_world_cuts(r: &mut Renderer) {
         r.upload_mesh(IVec3::ZERO, glass());
         let fresh = capture(r, &p);
         assert!(capture(r, &p) != fresh, "the second sample must contribute");
+        // A split-screen slot can be reused after a middle player
+        // leaves, even without a viewport, dimension or camera change.
+        p.viewer = crate::entity::PlayerId(p.viewer.0 + 1);
+        assert!(capture(r, &p) == fresh, "the previous player's history reached its successor");
+        assert!(capture(r, &p) != fresh, "the same player's next sample still contributes");
         r.clear_world();
         r.select_terrain(level);
         r.upload_mesh(IVec3::ZERO, glass());

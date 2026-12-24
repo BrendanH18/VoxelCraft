@@ -310,6 +310,8 @@ pub const MAX_CRACKS: usize = 16;
 
 /// Everything the renderer needs to know about the current frame.
 pub struct FrameParams {
+    /// A remaining player can move into another player's split-screen slot.
+    pub viewer: crate::entity::PlayerId,
     /// Loaded mobs and drawn mob images (illusions can draw more than once).
     pub mob_counts: [usize; 2],
     /// The world is a Superflat one: its Overworld's sea and the void's
@@ -722,7 +724,7 @@ pub struct Renderer {
     ui_capacity: usize,
     terrain: Terrain,
     other_terrain: Vec<Terrain>,
-    view_levels: Vec<Option<Dimension>>,
+    view_slots: Vec<Option<(Dimension, crate::entity::PlayerId)>>,
     mesh_revision: u64,
     vsync: bool,
     /// The Brightness option (Java's gamma), 0..1, for every lit pass.
@@ -1344,7 +1346,7 @@ impl Renderer {
             ui_capacity,
             terrain: Terrain::new(Dimension::Overworld, arena),
             other_terrain: Vec::new(),
-            view_levels: Vec::new(),
+            view_slots: Vec::new(),
             draws: draws::Draws::new(multi_draw),
             mesh_revision: 0,
             vsync,
@@ -2050,7 +2052,7 @@ impl Renderer {
     /// Drop closed cameras' resources together. A new save (or LAN world)
     /// can open on the same level, with the same camera, on the next frame.
     fn retain_views(&mut self, count: usize) {
-        self.view_levels.truncate(count);
+        self.view_slots.truncate(count);
         self.blends.truncate(count);
         self.hue.retain_views(count);
         self.lights.retain_views(count);
@@ -2202,17 +2204,17 @@ impl Renderer {
         Some(Frame { surface: frame, indirect, view, ui_view, views: 0 })
     }
 
-    /// Per-eye histories must not follow a camera to another dimension,
-    /// even if its coordinates (and the loaded chunks' versions) match.
-    fn view_level(&mut self, slot: usize, camera: Option<&FrameParams>) -> bool {
-        let level = camera.map(|p| p.dimension);
-        if self.view_levels.len() <= slot {
-            self.view_levels.resize(slot + 1, None);
+    /// A slot's histories belong to one player in one dimension. Closing
+    /// a middle view shifts later players down even in the same level.
+    fn sync_view(&mut self, slot: usize, camera: Option<&FrameParams>) -> bool {
+        let identity = camera.map(|p| (p.dimension, p.viewer));
+        if self.view_slots.len() <= slot {
+            self.view_slots.resize(slot + 1, None);
         }
-        if self.view_levels[slot] == level {
+        if self.view_slots[slot] == identity {
             return false;
         }
-        self.view_levels[slot] = level;
+        self.view_slots[slot] = identity;
         self.reset_sun(slot);
         self.reset_water(slot);
         self.hue.reset(slot);
@@ -2220,7 +2222,7 @@ impl Renderer {
         if let Some(post) = &mut self.post {
             post.change_level(slot, camera.map(|p| p.effects));
         }
-        if level.is_none()
+        if identity.is_none()
             && let Some(edges) = &mut self.edges
         {
             edges.reset(slot);
@@ -2235,7 +2237,7 @@ impl Renderer {
     /// loads. It has no world from which to draw terrain or entities yet.
     pub fn draw_panel(&mut self, frame: &mut Frame, slot: usize, vp: Viewport, ui: &[UiVertex]) {
         debug_assert!(frame.views > 0);
-        self.view_level(slot, None);
+        self.sync_view(slot, None);
         self.portrait_at = None;
         self.upload_ui(ui);
         let mut encoder = Recording::new(&self.device, self.gpu_timer.as_ref(), self.stats.passes);
@@ -2277,7 +2279,7 @@ impl Renderer {
     ) {
         debug_assert_eq!(slot == 0, frame.views == 0);
         self.select_terrain(p.dimension);
-        let changed = self.view_level(slot, Some(p));
+        let changed = self.sync_view(slot, Some(p));
         let view = &frame.view;
         // Enhanced draws an HDR image of the view first (`post`).
         let effects = p.enhanced_graphics && self.effects_supported;

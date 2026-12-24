@@ -338,10 +338,11 @@ fn model_vertices(
             if m.block.is_fluid() {
                 return;
             }
-            // v1.14 Track 19: a state of the world's, then placed.
+            // Build at the local origin. The placement transform already
+            // includes the camera offset. A display has no world cell.
             let start = out.len();
-            let own = BlockModel { transform: None, min: camera, size: 1.0, yaw: 0.0, orient: None, ..*m };
-            model_vertices(out, &own, camera, ticks, masks);
+            let own = BlockModel { transform: None, min: DVec3::ZERO, size: 1.0, yaw: 0.0, orient: None, ..*m };
+            model_vertices(out, &own, DVec3::ZERO, ticks, masks);
             place_vertices(&mut out[start..], &t);
             return;
         }
@@ -724,7 +725,9 @@ fn banner_vertices(
     ticks: f64,
 ) {
     use crate::world::colour_blocks::banner;
-    let cell = m.min.floor().as_ivec3();
+    // Only the block entity renderer animates the cloth. A block model
+    // uses BannerSpecialRenderer and BannerRenderer.submitSpecial.
+    let phase = if m.loose.is_none() && m.size == 1.0 { banner::phase(m.min.floor().as_ivec3(), ticks) } else { 0. };
     let layers = match m.patterns.map(|p| p.get()) {
         Some(voxelcraft::inventory::components::Payload::Banner(p)) => p.layers.as_slice(),
         _ => &[],
@@ -732,11 +735,7 @@ fn banner_vertices(
     // Only a placed banner is full size. A partly uncovered archaeology
     // reward can also draw the block here, at item scale.
     let lighting = if m.size == 1.0 { FaceLight::Diffuse } else { FaceLight::Item };
-    for q in banner::quads(b, banner::phase(cell, ticks)).into_iter().chain(banner::pattern_quads(
-        b,
-        banner::phase(cell, ticks),
-        layers,
-    )) {
+    for q in banner::quads(b, phase).into_iter().chain(banner::pattern_quads(b, phase, layers)) {
         push_quad(out, m, min, q, lighting);
     }
 }
@@ -1114,7 +1113,16 @@ mod tests {
             check_outline(&v, rgb);
             if signs::sign(model.block).is_some() {
                 assert!(v.outline.iter().all(|v| v.layer >= u32::from(crate::world::block::tex::BIG_BASE)));
-            } else if banner::decode(model.block.0).is_some() || skulls::decode(model.block).is_some() {
+            } else if banner::decode(model.block.0).is_some() {
+                // Keep the same local transform. Neither crossing a cell
+                // nor advancing time should change a display's cloth.
+                let other = vertices(&[model], camera + DVec3::X, 0., &mut masks);
+                assert!(v.outline.iter().map(|v| v.pos).eq(other.outline.iter().map(|v| v.pos)));
+                let placed = BlockModel { loose: None, transform: None, min: DVec3::ZERO, ..model };
+                let first = vertices(&[placed], camera, 0., &mut masks);
+                let later = vertices(&[placed], camera, ticks, &mut masks);
+                assert!(later.outline.iter().zip(first.outline).any(|(a, b)| a.pos != b.pos));
+            } else if skulls::decode(model.block).is_some() {
                 let first = vertices(&[model], camera, 0., &mut masks);
                 assert!(v.outline.iter().zip(first.outline).any(|(a, b)| a.pos != b.pos), "still: {model:?}");
             }

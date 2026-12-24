@@ -936,6 +936,7 @@ impl Game {
         markers.structures(&self.world, &a.session);
         self.renderer.set_debug_lines(Some(markers));
         let mut params = FrameParams {
+            viewer: a.session.id,
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
             flat: self.world.generator.is_flat(),
             camera,

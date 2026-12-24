@@ -3643,6 +3643,7 @@ impl Game {
             (self.bare_view_ui(), None, None)
         };
         let mut params = FrameParams {
+            viewer: self.session.id,
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
             flat: self.world.generator.is_flat(),
             camera,

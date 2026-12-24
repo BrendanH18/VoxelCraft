@@ -1128,11 +1128,9 @@ pub fn build<'a>(
         let rel = (pos - camera).as_vec3();
         let shape = m.selection_shape();
         let center = rel + Vec3::Y * shape.height as f32 * 0.5;
-        let radius = if m.polar_bear.is_some() || m.kind == MobKind::Giant {
-            (shape.height as f32 * 0.5 + shape.half_width as f32).max(1.5)
-        } else {
-            1.5
-        };
+        // Leave room for moving limbs on small models. Larger models
+        // need a bound that follows the current pose and size.
+        let radius = (shape.height as f32 * 0.5 + shape.half_width as f32).max(1.5);
         // Keep Java's tracking, distance and fog limits for both passes.
         if !view.mob(m.kind, pos, pos - camera, shape.half_width, shape.height, radius) {
             continue;
@@ -2146,6 +2144,15 @@ mod tests {
         push_cuboid(&mut drawn, &glass([0.0; 3], [1.0; 3], [9; 3], 0), &xf, rot, light, (FIRE, 0.0), 0.0);
         assert_eq!((drawn.len(), drawn.translucent().len(), drawn.boxes().len()), (0, 36, 0));
         assert!(drawn.translucent().iter().all(|v| v.torch[1] == 4));
+    }
+
+    #[test]
+    fn close_fog_keeps_the_near_side_of_a_large_mob() {
+        let ghast = Mob::new(MobKind::Ghast, DVec3::new(3.8, -2., 0.), 0.);
+        let mut mesh = EntityMesh::default();
+        let draw = |camera, mesh: &mut EntityMesh| build(std::slice::from_ref(&ghast), camera, Vec3::X, 2., 1., mesh);
+        assert_eq!(draw(DVec3::ZERO, &mut mesh), 1);
+        assert_eq!(draw(-DVec3::X * 4., &mut mesh), 0);
     }
 
     #[test]

@@ -912,6 +912,8 @@ impl Renderer {
         let height = light.y.copysign(p.sun_dir.y);
         let strength = strength(p.enhanced_graphics, p.dimension.has_sun(), height, p.rain, p.night_vision, moon);
         if strength < 0.001 || self.visible.is_empty() {
+            // The last bound atlas can belong to a split view that closed.
+            self.views.set_sun(&self.device, None, None);
             return None;
         }
         let capture = self.capture_pending();
