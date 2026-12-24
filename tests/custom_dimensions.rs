@@ -165,6 +165,49 @@ fn sibling_levels_keep_their_own_land_even_in_a_debug_world() {
 }
 
 #[test]
+fn a_packs_swamp_supplies_flowers_and_its_own_strongholds() {
+    use voxelcraft::agent::{Agent, Command};
+    use voxelcraft::commands::blocks::state_java_id;
+    use voxelcraft::entity::Entities;
+    use voxelcraft::world::World;
+
+    let level = registry(
+        "marsh:fen",
+        json!({"type":"overworld","generator":{
+            "type":"noise","settings":"overworld","biome_source":{"type":"fixed","biome":"swamp"}
+        }}),
+    )
+    .custom()[0];
+    let mut w = World::new_headless(Arc::new(Generator::new(42).sibling(level)), Default::default(), 1);
+    w.load_test_column(glam::IVec2::ZERO, 99);
+    let cells = || (4..28).flat_map(|x| (4..28).map(move |z| IVec3::new(x, 100, z)));
+    for p in cells() {
+        w.set_block(p, Block::GRASS);
+    }
+    for x in [8, 16, 24] {
+        for z in [8, 16, 24] {
+            w.apply_bone_meal(IVec3::new(x, 100, z));
+        }
+    }
+    assert!(cells().any(|p| w.get_block(p + IVec3::Y).and_then(state_java_id) == Some("blue_orchid")));
+
+    for structures in [true, false] {
+        let g = Generator::with_options(
+            42,
+            level,
+            Generation::LATEST,
+            Arc::new(WorldOptions { structures, ..WorldOptions::default() }),
+        );
+        let mut world = World::new_headless(Arc::new(g), Default::default(), 1);
+        let mut agent = Agent::new(glam::DVec3::new(0.5, 200., 0.5));
+        agent.session.inventory.add(Item::EYE_OF_ENDER, 2);
+        let result = agent.execute(Command::Place, &mut world, &mut Entities::new(42), &[]);
+        assert_eq!(result.is_ok(), structures);
+        assert_eq!(agent.session.inventory.get(0).unwrap().count, if structures { 1 } else { 2 });
+    }
+}
+
+#[test]
 fn invalid_or_unsupported_stems_are_refused_before_play() {
     let valid = stem(WorldKind::Default);
     let parse = |v: Value| Registry::from_text(&v.to_string());

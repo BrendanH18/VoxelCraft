@@ -15,6 +15,7 @@ use glam::IVec3;
 use serde_json::{Value, json};
 
 use super::World;
+use super::biome::Biome;
 use super::biome_plants as bp;
 use super::block::Block;
 use super::gen5_blocks::RED_SHRUB;
@@ -24,7 +25,6 @@ use super::overworld_blocks as ob;
 use super::plant_soils::stands_on;
 use super::redstone_order::flags;
 use super::structure::Rng;
-use super::terrain::Dimension;
 
 /// Tries of `GrassBlock.performBonemeal`, the walk of each a step longer
 /// than those sixteen before it.
@@ -174,11 +174,10 @@ impl World {
             }
             Some(Block::AIR) if self.contains_y(p.y) => {
                 let plant = if rng.next_float() < 0.125 {
-                    // The Nether's and the End's biomes have no such flowers.
-                    if self.generator.dimension != Dimension::Overworld {
-                        return;
-                    }
-                    super::terrain::Generator::bone_meal_flower(self.biome_at(p), p, rng)
+                    // GrassBlock asks the biome under this attempt, including
+                    // pack levels and edits made with /fillbiome.
+                    Biome::from_name(self.biome_name_at(p))
+                        .and_then(|b| super::terrain::Generator::bone_meal_flower(b, p, rng))
                 } else {
                     Some((Block::TALL_GRASS, None))
                 };

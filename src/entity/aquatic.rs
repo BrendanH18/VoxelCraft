@@ -726,7 +726,9 @@ impl Entities {
         ctx: &Ctx,
         difficulty: Difficulty,
     ) {
-        if ctx.dimension != Dimension::Overworld {
+        // These residents belong to the generated pieces. Unlike an
+        // Overworld-only special spawner, they follow the terrain.
+        if ctx.dimension.shape() != Dimension::Overworld {
             return;
         }
         self.structure_timer -= dt;
@@ -1184,6 +1186,38 @@ mod tests {
         assert!(spawn_spot(&w, MobKind::Cod, 0, 0, 60, &mut r).is_some());
         assert!(spawn_spot(&w, MobKind::Guardian, 0, 0, 60, &mut r).is_none());
     }
+    #[test]
+    fn a_custom_swamp_hut_gets_its_residents_only_once() {
+        use crate::world::custom_dimension::Registry;
+        use crate::world::temples::Kind;
+        use crate::world::terrain::Generation;
+        let levels = Registry::from_text(
+            r#"{"marsh:huts":{"type":"overworld","generator":{"type":"noise","settings":"overworld",
+                "biome_source":{"type":"fixed","biome":"swamp"}}}}"#,
+        )
+        .unwrap();
+        let dimension = levels.custom()[0];
+        let g = Generator::with_generation(42, dimension, Generation::LATEST);
+        let at = g.temples.nearest(&g, Kind::SwampHut, glam::IVec2::ZERO, 4_096).unwrap();
+        let hut = g.temples.near(&g, at, 64).into_iter().find(|s| s.kind == Kind::SwampHut).unwrap();
+        let mut world = World::new_headless(Arc::new(g), Default::default(), 2);
+        for &(_, pos) in &hut.residents {
+            world.load_ground_now(pos, 2);
+        }
+        let mut context = ctx(at.as_dvec3());
+        context.dimension = dimension;
+        let mut e = Entities::new(42);
+        e.populate_structures(1., &world, &context, Difficulty::Normal);
+        assert_eq!(e.count(MobKind::Witch), 1);
+        assert_eq!(e.count(MobKind::Cat), 1);
+        e.mobs.retain(|m| m.kind != MobKind::Witch);
+        let mut saved = Entities::new(42);
+        saved.load_nether_mobs(&e.nether_mobs_to_string());
+        saved.populate_structures(1., &world, &context, Difficulty::Normal);
+        assert_eq!(saved.count(MobKind::Witch), 0);
+        assert_eq!(saved.count(MobKind::Cat), 1);
+    }
+
     #[test]
     fn persistent_structure_markers_prevent_resurrection_after_reload() {
         let mut e = Entities::new(1);

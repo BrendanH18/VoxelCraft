@@ -17,7 +17,6 @@ use crate::{
         World,
         block::{Block, Facing, Shaped},
         structure_search,
-        terrain::Dimension,
     },
 };
 use glam::{DVec3, IVec3};
@@ -1424,9 +1423,6 @@ impl PlayerSession {
         if held == Item::EYE_OF_ENDER
             && !target.and_then(|(pos, _)| world.get_block(pos)).is_some_and(|b| b.base() == Block::END_PORTAL_FRAME)
         {
-            if world.generator.dimension != Dimension::Overworld {
-                return Err("eyes of ender only find strongholds in the overworld");
-            }
             let from = self.player.pos + DVec3::Y * (crate::player::SHAPE.height * 0.5);
             // `#eye_of_ender_located`, from the block the player stands in.
             let stronghold = structure_search::find(
