@@ -1402,6 +1402,7 @@ fn how_long_the_work_takes() {
             Dimension::Overworld => b.is_overworld(),
             Dimension::Nether => b.nether().is_some(),
             Dimension::End => b.is_end(),
+            Dimension::Custom(_) => unreachable!("this probe visits the three built-in levels"),
         };
         for &biome in Biome::ALL.iter().filter(here) {
             let what = Locate::Biome(biome);

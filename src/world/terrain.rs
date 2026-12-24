@@ -983,7 +983,7 @@ impl Generator {
     /// snow at any height, `i16::MAX` a dry biome with no precipitation.
     pub fn snow_lines(&self, cx: i32, cz: i32) -> Box<[i16; CHUNK_SIZE * CHUNK_SIZE]> {
         let mut out = Box::new([i16::MAX; CHUNK_SIZE * CHUNK_SIZE]);
-        if self.shape != Dimension::Overworld || !self.dimension.has_sky() {
+        if self.shape != Dimension::Overworld || !self.dimension.can_have_weather() {
             return out;
         }
         let columns = self.chunk_columns(IVec2::new(cx, cz));

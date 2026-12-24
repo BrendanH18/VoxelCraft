@@ -173,3 +173,80 @@ fn the_launch_argument_uses_only_the_selected_world_and_mods() {
         assert!(crate::parse_args_from(["--dimension", bad].map(String::from)).is_err());
     }
 }
+
+#[test]
+fn a_servers_load_function_can_prepare_an_unvisited_room() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use crate::app::server::tests::{start_test_server_with, test_config};
+    let f = Folder::new("workshop-server");
+    let pack = workshop(&f);
+    let tag = pack.join("data/minecraft/tags/function/load.json");
+    fs::create_dir_all(tag.parent().unwrap()).unwrap();
+    fs::write(tag, r#"{"values":["workshop:prepare"]}"#).unwrap();
+    fs::write(
+        pack.join("data/workshop/function/prepare.mcfunction"),
+        format!("execute in {ROOM} run forceload add 16 -48\nexecute in {ROOM} run worldborder set 2048\n"),
+    )
+    .unwrap();
+    let server = || {
+        let mut config = test_config(&f.0);
+        config.level_type = "flat".into();
+        start_test_server_with(config)
+    };
+    let mut game = server();
+    let room = Dimension::from_id(ROOM).unwrap();
+    game.tick_functions();
+    let level = &game.levels[game.level_index(room).unwrap()];
+    assert_eq!(level.world.border.size(), 2048.0);
+    assert!(level.world.forced.contains(&(1, -3)));
+    assert!(game.world.forced.is_empty());
+    assert!(game.stop_server());
+    drop(game);
+    assert!(Dimension::from_name(ROOM).is_none());
+    let mut reopened = server();
+    let level = &reopened.levels[reopened.level_index(room).unwrap()];
+    assert!(level.world.forced.contains(&(1, -3)));
+    assert_eq!(level.world.border.size(), 2048.0);
+    assert!(reopened.stop_server());
+}
+
+#[test]
+fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("custom-type-flags");
+    let pack = workshop(&f);
+    let stem = pack.join(STEM);
+    let mut rules = serde_json::json!({
+        "has_skylight":true, "has_ceiling":false, "has_ender_dragon_fight":false,
+        "min_y":0, "height":256, "logical_height":256, "coordinate_scale":4.0,
+        "infiniburn":"#minecraft:infiniburn_end", "ambient_light":0,
+        "monster_spawn_block_light_limit":0, "monster_spawn_light_level":7
+    });
+    let prepare = |rules: &serde_json::Value| {
+        fs::write(
+            &stem,
+            serde_json::json!({"type":rules, "generator":{
+                "type":"minecraft:noise","settings":"minecraft:end","biome_source":{"type":"minecraft:the_end"}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        open(&f, &["--dimension", ROOM, "--pose", "800,67,-401,0,0"], false, Arc::new(Installed::none()))
+    };
+    let game = prepare(&rules);
+    assert!(game.world.generator.end().is_some());
+    assert!(game.mobs.entities.fight.is_none());
+    let pos = game.session.player.pos;
+    let expected = IVec3::new(400, 67, -201);
+    assert_eq!(game.portal_trip(Dimension::Nether).target, expected);
+    let trip = game.nether_trip(Dimension::Nether, pos.as_ivec3(), pos, DVec3::ZERO, (0.6, 1.8));
+    assert_eq!(trip.target, expected);
+    drop(game);
+    rules["has_ender_dragon_fight"] = true.into();
+    let game = prepare(&rules);
+    assert!(game.mobs.entities.fight.is_some());
+}

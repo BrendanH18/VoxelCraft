@@ -519,6 +519,7 @@ pub(super) fn restore_contents(
     entities.fight = world
         .generator
         .end()
+        .filter(|_| world.generator.dimension.has_ender_dragon_fight())
         .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
     // v0.16 Track G: older saves kept the pillar crystals in the fight.
     if let Some(fight) = &mut entities.fight {

@@ -155,8 +155,15 @@ impl Catalog {
                 return Err(format!("dimension {id}: its path is inside another dimension"));
             }
             let err = |e: String| format!("dimension {id}: {e}");
+            let fields = stem.as_object().ok_or_else(|| err("expected type and generator fields".into()))?;
+            if let Some(extra) = fields.keys().find(|key| !matches!(key.as_str(), "type" | "generator")) {
+                return Err(err(format!("unsupported level field {extra:?}")));
+            }
             let rules = DimensionType::parse(&stem["type"]).map_err(err)?;
             let terrain = Terrain::parse(&stem["generator"]).map_err(err)?;
+            if rules.has_ender_dragon_fight && terrain.shape != Dimension::End {
+                return Err(err("has_ender_dragon_fight requires the End generator".into()));
+            }
             if (rules.min_y, rules.max_y) != (terrain.shape.min_y(), terrain.shape.max_y()) {
                 return Err(err(format!(
                     "generator requires min_y {} and height {}",
