@@ -6,6 +6,8 @@ use crate::inventory::StackName;
 use crate::simulation::effects::Effect;
 
 #[cfg(test)]
+mod object_tests;
+#[cfg(test)]
 mod tests;
 
 pub(super) fn creative_attack(id: super::PlayerId) -> crate::simulation::damage::Cause {
@@ -75,7 +77,7 @@ impl MapData {
 
     /// One optional field, safe for the space, comma and semicolon delimited
     /// formats. Name bytes are bounded and encoded exactly as on stacks.
-    pub(super) fn field(self) -> String {
+    pub(crate) fn field(self) -> String {
         if self == Self::default() { String::new() } else { format!(",map={}:{}", self.flags.0, self.name.to_hex()) }
     }
 
@@ -85,7 +87,7 @@ impl MapData {
         Self::decode(field)
     }
 
-    pub(super) fn decode(s: &str) -> Self {
+    pub(crate) fn decode(s: &str) -> Self {
         let Some((bits, name)) = s.split_once(':') else { return Self::default() };
         Self { flags: Flags(bits.parse().unwrap_or_default()), name: StackName::from_hex(name).unwrap_or_default() }
     }
@@ -200,7 +202,11 @@ impl Entities {
                 let d = &self.wild_dragons.dragons.get(i)?.dragon;
                 (d.map_data, d.portal_cooldown)
             }
-            Key::Display(_) | Key::Passing(_) => return None,
+            Key::Passing(p) => {
+                let (identity, cooldown) = self.object_fields(p)?;
+                (identity.map_data, cooldown)
+            }
+            Key::Display(_) => return None,
         })
     }
 
@@ -233,7 +239,12 @@ impl Entities {
                 let d = &mut self.wild_dragons.dragons[i].dragon;
                 (d.map_data, d.portal_cooldown) = (data, cooldown);
             }
-            Key::Display(_) | Key::Passing(_) => {}
+            Key::Passing(p) => {
+                if let Some((identity, ticks)) = self.object_fields_mut(p) {
+                    (identity.map_data, *ticks) = (data, cooldown);
+                }
+            }
+            Key::Display(_) => {}
         }
     }
 }

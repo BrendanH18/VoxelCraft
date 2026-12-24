@@ -395,6 +395,8 @@ pub enum MobSound {
         baby: bool,
         cry: Option<Cry>,
     },
+    /// Level event 2006 when the dragon fireball was audible.
+    DragonFireballExplode,
 }
 
 /// v1.2 Track 7 (PLY-03d): a tamed pet's death for its owner's chat
@@ -562,6 +564,7 @@ pub enum EntityEvent {
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+        silent: bool,
         /// v1.14 Track 8: `Potion.hasInstantEffects`: the brighter burst.
         instant: bool,
     },
@@ -598,6 +601,7 @@ pub enum EntityEvent {
     Explosion {
         center: DVec3,
         power: f32,
+        silent: bool,
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
@@ -608,6 +612,7 @@ pub enum EntityEvent {
     PortalTntExplosion {
         center: DVec3,
         power: f32,
+        silent: bool,
         cause: crate::simulation::damage::Cause,
         credit_player: bool,
     },
@@ -993,6 +998,7 @@ pub enum EntityEvent {
     WitherBlast {
         center: DVec3,
         power: f32,
+        silent: bool,
         dangerous: bool,
         /// v1.0 gap Track 8e: the Wither behind the blast (`Mob::uid`).
         owner: Option<u32>,
@@ -3863,35 +3869,77 @@ impl Entities {
         for run in all_but(trident, self.tridents.len()) {
             model::flying::build_tridents(&self.tridents[run], &scene, &mut self.mesh);
         }
-        model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
-        for k in self.knots.iter().filter(|k| !k.tied) {
-            let rope = leash::Holder::knot(k.cell).rope - camera;
-            if rope.length_squared() < 32. * 32. {
-                model::fence_knot(&mut self.mesh, rope.as_vec3(), (1., 0.));
-            }
-        }
-        model::flying::build_pearls(&self.pearls, &scene, &mut self.mesh);
-        model::flying::build_fireworks(&self.fireworks, &scene, &mut self.mesh);
-        model::flying::build_potions(&self.potions, &scene, &mut self.mesh);
-        model::build_clouds(&self.clouds, camera, &mut self.mesh);
-        // v1.14 leftovers: what only a spectator's crosshair finds.
         use passing::Passing;
         let passing = watched.and_then(|k| if let targets::Key::Passing(p) = k { Some(p) } else { None });
+        self.mesh.objects(&self.fangs, |f| &f.identity, |batch, out| model::build_fangs(batch, camera, alpha, out));
+        for (i, k) in self.knots.iter().enumerate() {
+            let glowing = k.identity.map_data.has(flags::Flag::Glowing);
+            if passing == Some(Passing::Knot(i)) || k.tied && !glowing {
+                continue;
+            }
+            let rope = leash::Holder::knot(k.cell).rope - camera;
+            if rope.length_squared() < 32. * 32. {
+                let mark = self.mesh.glow_start().in_color(self.mesh.outline_of(k.identity.uuid));
+                model::fence_knot(&mut self.mesh, rope.as_vec3(), (1., 0.));
+                if k.tied {
+                    // The lead draws the knot itself.
+                    self.mesh.glow_only(mark);
+                } else {
+                    self.mesh.glow_end(mark, glowing);
+                }
+            }
+        }
+        self.mesh.objects(&self.pearls, |p| &p.identity, |batch, out| model::flying::build_pearls(batch, &scene, out));
+        self.mesh.objects(
+            &self.fireworks,
+            |r| &r.identity,
+            |batch, out| model::flying::build_fireworks(batch, &scene, out),
+        );
+        self.mesh.objects(
+            &self.potions,
+            |p| &p.identity,
+            |batch, out| model::flying::build_potions(batch, &scene, out),
+        );
+        model::build_clouds(&self.clouds, camera, &mut self.mesh);
+        self.mesh.objects(
+            &self.item_spawners,
+            |s| &s.identity,
+            |batch, out| model::flying::build_spawners(batch, &scene, out),
+        );
+        // v1.14 leftovers: what only a spectator's crosshair finds.
         let charge = passing.and_then(|p| if let Passing::Thrown(i) = p { Some(i) } else { None });
         for run in all_but(charge, self.thrown.len()) {
-            model::flying::build_thrown(&self.thrown[run.clone()], &scene, &mut self.mesh);
-            model::build_wind_charges(&self.thrown[run], &scene, &mut self.mesh);
+            self.mesh.objects(
+                &self.thrown[run],
+                |t| &t.identity,
+                |batch, out| {
+                    model::flying::build_thrown(batch, &scene, out);
+                    model::build_wind_charges(batch, &scene, out);
+                },
+            );
         }
         model::flying::build_bobbers(&self.bobbers, &scene, &mut self.mesh);
-        model::flying::build_eyes(&self.eyes, &scene, &mut self.mesh);
+        self.mesh.objects(&self.eyes, |e| &e.identity, |batch, out| model::flying::build_eyes(batch, &scene, out));
         let ball = passing.and_then(|p| if let Passing::Fireball(i) = p { Some(i) } else { None });
         for run in all_but(ball, self.fireballs.len()) {
-            model::build_fireballs(&self.fireballs[run], camera, forward, alpha, &mut self.mesh);
+            self.mesh.objects(
+                &self.fireballs[run],
+                |f| &f.identity,
+                |batch, out| model::build_fireballs(batch, camera, forward, alpha, out),
+            );
         }
-        model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
+        self.mesh.objects(
+            &self.wither_skulls,
+            |s| &s.identity,
+            |batch, out| model::build_wither_skulls(batch, camera, alpha, out),
+        );
         let bullet = passing.and_then(|p| if let Passing::Bullet(i) = p { Some(i) } else { None });
         for run in all_but(bullet, self.shulker_bullets.len()) {
-            model::build_shulker_bullets(&self.shulker_bullets[run], camera, time, alpha, &mut self.mesh);
+            self.mesh.objects(
+                &self.shulker_bullets[run],
+                |b| &b.identity,
+                |batch, out| model::build_shulker_bullets(batch, camera, time, alpha, out),
+            );
         }
         // v1.0 gap Track 8d: Java's flame on fireballs, always alight
         // (`shouldBurn`), over their boxes. v1.14 Track 19: what `flying`
@@ -4355,7 +4403,9 @@ impl Entities {
                 continue;
             }
             let e = self.eyes.swap_remove(i);
-            events.push(EntityEvent::Sound { sound: MobSound::EyeDeath, pos: e.pos });
+            if !e.identity.silent() {
+                events.push(EntityEvent::Sound { sound: MobSound::EyeDeath, pos: e.pos });
+            }
             if e.survives {
                 let stack = e.shown();
                 self.items.push(ItemEntity::new(stack, e.pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));

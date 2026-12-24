@@ -311,10 +311,11 @@ pub fn fang_ground<W: MobWorld + ?Sized>(world: &W, x: f64, z: f64, min_y: f64, 
     }
 }
 
-/// One evoker fang (`EvokerFangs`). Not saved: it lives at most 38 ticks.
+/// One evoker fang (`EvokerFangs`), including command-created long warmups.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fang {
     pub identity: super::objects::Identity,
+    pub portal_cooldown: u16,
     pub pos: DVec3,
     /// Yaw in radians (`atan2(dz, dx)`).
     pub yaw: f32,
@@ -330,16 +331,29 @@ pub struct Fang {
 
 impl Fang {
     pub fn new(pos: DVec3, yaw: f32, warmup: i32, owner: u32) -> Self {
-        Fang { pos, yaw, warmup, life: FANG_LIFE, owner, light: (1.0, 0.0), identity: Default::default() }
+        Fang {
+            pos,
+            yaw,
+            warmup,
+            life: FANG_LIFE,
+            owner,
+            light: (1.0, 0.0),
+            identity: Default::default(),
+            portal_cooldown: 0,
+        }
     }
 
     /// A command can give fangs an arbitrarily long warmup. Keep that
     /// countdown and the bite already in progress across a level reload.
     pub(super) fn save(&self) -> Value {
-        json!({
+        let mut record = json!({
             "pos": self.pos.to_array(), "yaw": self.yaw, "warmup": self.warmup,
             "owner": self.owner, "life": self.life, "identity": self.identity.save(),
-        })
+        });
+        if self.portal_cooldown > 0 {
+            record["portal_cooldown"] = self.portal_cooldown.into();
+        }
+        record
     }
 
     pub(super) fn load(data: &Value) -> Option<Self> {
@@ -352,6 +366,7 @@ impl Fang {
             fang.life = life.clamp(0, i64::from(FANG_LIFE)) as i32;
         }
         fang.identity = super::objects::Identity::load(&data["identity"]);
+        fang.portal_cooldown = super::portal_travel::saved_cooldown(&data["portal_cooldown"]);
         Some(fang)
     }
 
@@ -359,7 +374,7 @@ impl Fang {
     /// bite (one still waiting isn't drawn).
     pub(super) fn look(&self) -> Option<Value> {
         let light = [self.light.0, self.light.1];
-        (self.warmup < 0).then(|| json!([self.pos.to_array(), self.yaw, self.life, light]))
+        (self.warmup < 0).then(|| self.identity.with_look(json!([self.pos.to_array(), self.yaw, self.life, light])))
     }
 
     /// The fang a host's [`Fang::look`] tells of.
@@ -369,7 +384,12 @@ impl Fang {
         let yaw = v[1].as_f64().map(|y| y as f32).filter(|y| y.is_finite())?;
         let life = v[2].as_i64()?.clamp(0, i64::from(FANG_LIFE)) as i32;
         let pos = DVec3::new(at(0)?, at(1)?, at(2)?);
-        Some(Fang { life, light: (light(0), light(1)), ..Fang::new(pos, yaw, -1, 0) })
+        Some(Fang {
+            life,
+            light: (light(0), light(1)),
+            identity: super::objects::Identity::from_look(v),
+            ..Fang::new(pos, yaw, -1, 0)
+        })
     }
 
     /// How far the jaws have risen, 0..1, `alpha` of the way through the
@@ -1325,6 +1345,7 @@ impl Entities {
             let mut k = 0;
             while k < self.fangs.len() {
                 let f = &mut self.fangs[k];
+                f.portal_cooldown = f.portal_cooldown.saturating_sub(1);
                 f.warmup = f.warmup.saturating_sub(1);
                 if f.warmup < 0 {
                     if f.warmup == FANG_BITE_AT {
@@ -1332,7 +1353,7 @@ impl Entities {
                         self.fang_bite(&fang, ctx, events);
                     }
                     let f = &mut self.fangs[k];
-                    if f.warmup == -1 {
+                    if f.warmup == -1 && !f.identity.silent() {
                         events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Fangs), pos: f.pos });
                     }
                     f.life -= 1;

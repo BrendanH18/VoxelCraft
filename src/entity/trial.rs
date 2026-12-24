@@ -53,6 +53,7 @@ pub enum TrialOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemSpawner {
     pub identity: super::objects::Identity,
+    pub portal_cooldown: u16,
     pub pos: DVec3,
     pub item: Stack,
     pub age: u32,
@@ -61,7 +62,14 @@ pub struct ItemSpawner {
 
 impl ItemSpawner {
     pub fn save(&self) -> serde_json::Value {
-        serde_json::json!({"pos": self.pos.to_array(), "item": crate::world::trial::stack_json(&self.item), "age": self.age, "lifetime": self.lifetime, "identity": self.identity.save()})
+        let mut record = serde_json::json!({
+            "pos": self.pos.to_array(), "item": crate::world::trial::stack_json(&self.item),
+            "age": self.age, "lifetime": self.lifetime, "identity": self.identity.save(),
+        });
+        if self.portal_cooldown > 0 {
+            record["portal_cooldown"] = self.portal_cooldown.into();
+        }
+        record
     }
     pub fn load(v: &serde_json::Value) -> Option<Self> {
         let p = v["pos"].as_array()?;
@@ -69,6 +77,7 @@ impl ItemSpawner {
         Some(Self {
             pos,
             identity: super::objects::Identity::load(&v["identity"]),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             item: crate::world::trial::stack_from_json(&v["item"])?,
             age: v["age"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32,
             lifetime: v["lifetime"].as_u64().unwrap_or(60).min(i32::MAX as u64) as u32,
@@ -544,7 +553,14 @@ impl Entities {
         }
         let pos = spot.as_dvec3() + DVec3::new(0.5, 0.5, 0.5);
         let lifetime = 60 + self.rng.next_int(60);
-        self.item_spawners.push(ItemSpawner { pos, item, age: 0, lifetime, identity: Default::default() });
+        self.item_spawners.push(ItemSpawner {
+            pos,
+            item,
+            age: 0,
+            lifetime,
+            identity: Default::default(),
+            portal_cooldown: 0,
+        });
         self.cue(Cue::ItemSpawnerBegin, pos);
         d.cooldown_ends_at = now + ts::TICKS_BETWEEN_ITEM_SPAWNERS;
     }
@@ -559,6 +575,7 @@ impl Entities {
                 continue;
             }
             s.age += 1;
+            s.portal_cooldown = s.portal_cooldown.saturating_sub(1);
             // v1.14 Track 8: `tickClient`'s wisps, every five ticks.
             if s.age.is_multiple_of(5) {
                 self.particles.push(Request::Event { pos: s.pos, event: Event::OminousItem, data: 0 });

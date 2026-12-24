@@ -2,6 +2,7 @@
 //! Omitted false keys are significant for `nbt=` and `execute if data`.
 
 use super::{Compound, Key, StackName, Tag, changed};
+use crate::commands::LevelRef;
 use crate::entity::{
     Entities,
     decor::Kind,
@@ -37,11 +38,19 @@ fn fields(entities: &Entities, key: Key) -> impl Iterator<Item = Field> {
     COMMON.iter().chain(specific).copied()
 }
 
-pub(super) fn write(entities: &Entities, key: Key, out: &mut Compound) {
-    let Some((data, cooldown)) = entities.target_map_data(key) else { return };
-    write_fields(out, data.flags, cooldown, fields(entities, key));
+pub(super) fn write(level: &LevelRef<'_>, key: Key, out: &mut Compound) {
+    let Some((data, cooldown)) = level.target_map_data(key) else { return };
+    write_fields(out, data.flags, cooldown, fields(level.entities, key));
     if let Some(name) = data.name.text() {
-        out.put("CustomName", crate::text::to_tag(&name));
+        // The styled text codec wraps runs in an empty root with `extra`.
+        // A single styled name has its own root in Entity NBT. Otherwise
+        // merging {CustomName:{text:"new"}} leaves the old words appended.
+        let tag = crate::text::to_tag(&name);
+        let tag = match tag.as_compound().and_then(|c| c.list("extra")) {
+            Some([one @ Tag::Compound(_)]) => one.clone(),
+            _ => tag,
+        };
+        out.put("CustomName", tag);
     }
 }
 
@@ -62,10 +71,10 @@ pub(crate) fn write_mob_flags(out: &mut Compound, mob: crate::loot_data::MobFlag
     out.put("PersistenceRequired", Tag::bool(mob.persistent));
 }
 
-pub(super) fn apply(entities: &mut Entities, key: Key, old: &Compound, new: &Compound) {
-    let Some((mut data, mut cooldown)) = entities.target_map_data(key) else { return };
+pub(super) fn apply(level: &mut LevelRef<'_>, key: Key, old: &Compound, new: &Compound) {
+    let Some((mut data, mut cooldown)) = level.target_map_data(key) else { return };
     let before = (data, cooldown);
-    for (name, flag, _) in fields(entities, key) {
+    for (name, flag, _) in fields(level.entities, key) {
         if changed(old, new, name) {
             data.flags.set(flag, new.boolean(name).unwrap_or(false));
         }
@@ -81,6 +90,12 @@ pub(super) fn apply(entities: &mut Entities, key: Key, old: &Compound, new: &Com
         cooldown = new.int("PortalCooldown").unwrap_or_default().clamp(0, u16::MAX.into()) as u16;
     }
     if before != (data, cooldown) {
-        entities.set_target_map_data(key, data, cooldown);
+        if let Key::Passing(Passing::Falling(i)) = key {
+            if let Some(f) = level.world.falling_mut(i) {
+                (f.identity.map_data, f.portal_cooldown) = (data, cooldown);
+            }
+        } else {
+            level.entities.set_target_map_data(key, data, cooldown);
+        }
     }
 }

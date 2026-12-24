@@ -178,6 +178,9 @@ pub struct EntityMesh {
     names_hidden: bool,
     picked: Option<super::targets::Key>,
     picked_mob: Option<u32>,
+    /// Only the falling blocks with a visible name. The world owns their
+    /// positions and isn't borrowed while building the entity mesh.
+    falling_names: Vec<(usize, crate::inventory::StackName, DVec3, DVec3)>,
 }
 
 /// v1.6 Track 5: the outline of an entity on no team, or on one without a
@@ -364,6 +367,33 @@ impl EntityMesh {
             return WHITE_OUTLINE;
         }
         self.outline_colors.iter().find(|(u, _)| *u == uuid).map_or(WHITE_OUTLINE, |c| c.1)
+    }
+
+    /// Keep batches intact except at glowing objects, whose geometry gets
+    /// its own outline colour. A normal batch needs no extra marks.
+    pub(super) fn objects<T>(
+        &mut self,
+        list: &[T],
+        identity: fn(&T) -> &super::objects::Identity,
+        mut draw: impl FnMut(&[T], &mut Self),
+    ) {
+        let mut first = 0;
+        for (i, object) in list.iter().enumerate() {
+            let id = identity(object);
+            if !id.map_data.has(super::flags::Flag::Glowing) {
+                continue;
+            }
+            if first < i {
+                draw(&list[first..i], self);
+            }
+            let mark = self.glow_start().in_color(self.outline_of(id.uuid));
+            draw(std::slice::from_ref(object), self);
+            self.glow_end(mark, true);
+            first = i + 1;
+        }
+        if first < list.len() {
+            draw(&list[first..], self);
+        }
     }
 
     /// The outline geometry's lengths, before an entity's is added.

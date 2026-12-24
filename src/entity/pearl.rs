@@ -196,7 +196,9 @@ impl Pearl {
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
-        self.vel.y -= GRAVITY * dt;
+        if !self.identity.no_gravity() {
+            self.vel.y -= GRAVITY * dt;
+        }
         let delta = self.vel * dt;
         super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, 0.125, 0.25);
         // v1.0 R15b (ENV-01a): bubble columns along the move, with

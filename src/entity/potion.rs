@@ -222,7 +222,9 @@ impl ThrownPotion {
         self.age += dt as f32;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         self.vel *= if water { 0.8f64 } else { 0.99 }.powf(dt * 20.0);
-        self.vel.y -= GRAVITY * dt;
+        if !self.identity.no_gravity() {
+            self.vel.y -= GRAVITY * dt;
+        }
         let delta = self.vel * dt;
         super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, 0.125, 0.25);
         // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes.
@@ -352,6 +354,7 @@ impl ThrownPotion {
             pos: self.pos,
             colour: self.colour(),
             instant: super::brew::instant(self.own, self.potion),
+            silent: self.identity.silent(),
         });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`

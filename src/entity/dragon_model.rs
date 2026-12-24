@@ -137,7 +137,11 @@ pub fn build_wild(wild: &Wild, crystals: &Crystals, through: Option<Key>, scene:
         // `EndPodiumFeature.getLocation` of a dragon with no fight.
         dragon(&w.dragon, IVec3::ZERO, crystals, camera, time, alpha, out);
     }
-    build_dragon_fireballs(&wild.fireballs, camera, scene.sight.forward, alpha, out);
+    out.objects(
+        &wild.fireballs,
+        |b| &b.identity,
+        |batch, out| build_dragon_fireballs(batch, camera, scene.sight.forward, alpha, out),
+    );
 }
 
 /// One dragon and the beam of the crystal healing it. `podium` is the exit

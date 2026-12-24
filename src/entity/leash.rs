@@ -560,6 +560,7 @@ impl Entities {
     pub fn use_fence_knot_by(&mut self, player: PlayerId, at: DVec3, sneaking: bool, p: IVec3) -> bool {
         let knot = Holder::knot(p).center();
         let had_knot = self.has_fence_knot(p);
+        let silent = self.silent_knot(p);
         let mut tied = self.tie_boats_to_knot(player, p);
         for i in self.led_by(Leash::Player(player), knot) {
             if self.mobs[i].box_center().distance(knot) <= self.mobs[i].leash_distances().0 {
@@ -575,7 +576,9 @@ impl Entities {
         // (`LeashFenceKnotEntity.interact`).
         let source = EventSource::player(player, sneaking);
         if tied {
-            self.lead_sound(Cue::Tied, knot);
+            if !silent {
+                self.lead_sound(Cue::Tied, knot);
+            }
             self.sculk.post(p.as_dvec3() + DVec3::splat(0.5), GameEvent::BlockAttach, source, None);
         }
         if tied || sneaking || !had_knot {
@@ -596,7 +599,9 @@ impl Entities {
         }
         // R11: `LeashFenceKnotEntity.interact`'s `LEAD_TIED`.
         if taken {
-            self.lead_sound(Cue::Tied, knot);
+            if !silent {
+                self.lead_sound(Cue::Tied, knot);
+            }
             self.sculk.post(knot, GameEvent::BlockAttach, source, None);
         }
         taken
@@ -605,6 +610,10 @@ impl Entities {
     /// [`Entities::use_fence_knot_by`] for a player standing at the fence.
     pub fn use_fence_knot(&mut self, player: PlayerId, p: IVec3) -> bool {
         self.use_fence_knot_by(player, p.as_dvec3() + DVec3::splat(0.5), false, p)
+    }
+
+    fn silent_knot(&self, p: IVec3) -> bool {
+        self.knots.iter().any(|k| k.cell == p && k.identity.silent())
     }
 
     /// An explicit knot can exist even before a lead is attached.
@@ -618,8 +627,9 @@ impl Entities {
     /// it stands (the knot itself drops nothing; its `dropItem` plays
     /// `LEAD_UNTIED`, R11).
     pub fn break_fence_knot(&mut self, p: IVec3) -> bool {
+        let silent = self.silent_knot(p);
         let broke = self.drop_knot_leads(p);
-        if broke {
+        if broke && !silent {
             self.lead_sound(Cue::Untied, Holder::knot(p).center());
         }
         broke
@@ -983,6 +993,27 @@ mod tests {
     }
     fn leads(e: &Entities) -> u8 {
         e.items.iter().filter(|i| i.stack.item == Item::LEAD).map(|i| i.stack.count).sum()
+    }
+
+    #[test]
+    fn a_silent_knot_still_ties_and_drops_a_lead() {
+        let mut e = Entities::new(1);
+        let post = IVec3::Y;
+        let owner = PlayerId(3);
+        e.spawn(MobKind::Cow, DVec3::new(2., 1., 0.));
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), owner);
+        e.pending_sounds.clear();
+        let mut knot = crate::entity::objects::Knot::new(post);
+        knot.identity.map_data.flags.set(crate::entity::flags::Flag::Silent, true);
+        knot.portal_cooldown = 3;
+        e.knots.push(knot);
+        assert!(e.use_fence_knot(owner, post));
+        e.tick_knots(&Flat(Grid::flat(0)));
+        assert_eq!(e.knots[0].portal_cooldown, 3);
+        assert_eq!(e.mobs[0].leash, Some(Leash::Fence(post)));
+        assert!(e.break_fence_knot(post));
+        assert!(e.knots.is_empty() && e.pending_sounds.is_empty());
+        assert_eq!(leads(&e), 1);
     }
 
     #[test]

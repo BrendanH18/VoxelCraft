@@ -306,9 +306,9 @@ pub struct BreathCloud {
     /// `victims`: each player (by id) and mob (`1 << 32 | uid`) dosed, and
     /// the tick it may be dosed again (v1.0 second gap round R12b).
     victims: Vec<(u64, u32)>,
-    /// v1.14 Track 8: the block the fireball that left it burst in, until
-    /// that is shown.
-    pub(super) burst: Option<IVec3>,
+    /// Level event 2006, once at the impact cell. The source can mute
+    /// the sound without suppressing the burst or the cloud.
+    pub(super) burst: Option<(IVec3, bool)>,
 }
 
 /// `AreaEffectCloud.waitTime`'s default, which neither of the dragon's
@@ -1331,7 +1331,7 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                 .filter_map(|f| {
                     let pos = replica_v3(&f[0])?;
                     Some(DragonFireball {
-                        identity: Default::default(),
+                        identity: super::objects::Identity::from_look(f),
                         acceleration: 0.1,
                         pos,
                         previous_pos: replica_v3(&f[1]).unwrap_or(pos),
@@ -3109,7 +3109,7 @@ impl DragonFireball {
                     .filter(|p| p.distance_squared(self.pos) < 16.0)
                     .min_by(|a, b| a.distance_squared(self.pos).total_cmp(&b.distance_squared(self.pos)));
                 let at = near.unwrap_or(self.pos);
-                let burst = Some(self.pos.floor().as_ivec3());
+                let burst = Some((self.pos.floor().as_ivec3(), self.identity.silent()));
                 clouds.push(BreathCloud { burst, ..BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0) });
                 return false;
             }

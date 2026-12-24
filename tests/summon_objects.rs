@@ -22,6 +22,9 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::terrain::{Dimension, Generator};
 
+#[path = "summon_objects/object_flags.rs"]
+mod object_flags;
+
 const FEET: DVec3 = DVec3::new(8.5, 150., 8.5);
 
 struct Game {

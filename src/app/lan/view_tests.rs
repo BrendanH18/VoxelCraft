@@ -131,6 +131,57 @@ fn a_guest_sees_entity_flags_change_on_the_host() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
+    use voxelcraft::entity::{draw_distance::DrawDistance, flags::Flag};
+    let (dir, mut host, mut guest) = pair("object-flags");
+    let viewer = session(&mut host).player.pos;
+    let at = viewer + DVec3::new(3., 2., 0.);
+    load_land(&mut host, at.floor().as_ivec3());
+    for (id, name) in [("falling_block", "Float"), ("snowball", "Snow"), ("area_effect_cloud", "Mist")] {
+        host.run_console_command(&format!(
+            "summon {id} {} {} {} {{CustomName:'{name}',CustomNameVisible:1b,Glowing:1b,NoGravity:1b,HasVisualFire:1b,Tags:[guide]}}",
+            at.x, at.y, at.z
+        ));
+    }
+    for line in ["team add guides", "team modify guides color aqua", "team join guides @e[tag=guide]"] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    let fall = guest.world.falling_blocks()[0].look();
+    let ball = e.thrown[0].identity;
+    assert_eq!(fall.0.name.as_str(), Some("Float"));
+    assert_eq!(ball.map_data.name.as_str(), Some("Snow"));
+    assert_eq!(e.clouds[0].identity.map_data.name.as_str(), Some("Mist"));
+    for (map, uuid) in [fall, (ball.map_data, ball.uuid)] {
+        assert!(map.has(Flag::NoGravity) && map.has(Flag::CustomNameVisible) && map.has(Flag::HasVisualFire));
+        assert!(map.has(Flag::Glowing) && uuid.is_some());
+        assert_eq!(guest.scoreboard.outline_rgb(&uuid.to_string()), [85, 255, 255]);
+    }
+    let models = guest.block_models(1., viewer, &DrawDistance::fog_only(64.), None);
+    assert!(models.iter().any(|b| b.block == Block::SAND && b.outline == Some([85, 255, 255])));
+    for line in [
+        "execute as @e[tag=guide] run data remove entity @s CustomName",
+        "execute as @e[tag=guide] run data remove entity @s Glowing",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let ball = guest.mobs.entities.thrown[0].identity;
+    for (data, uuid) in [guest.world.falling_blocks()[0].look(), (ball.map_data, ball.uuid)] {
+        assert_eq!(data.name.as_str(), None);
+        assert!(!data.has(Flag::Glowing) && !uuid.is_some());
+        assert!(data.has(Flag::NoGravity));
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Minecraft.startUseItem`: the hand that raises a shield doesn't swing,
 /// whichever it is; a block the main hand places does.
 #[test]

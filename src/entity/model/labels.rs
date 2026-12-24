@@ -1,7 +1,7 @@
 //! Camera-facing custom names and lead ropes.
 use super::*;
 use crate::entity::leash::{Leash, hold};
-use crate::entity::{Entities, decor, flags::Flag, targets::Key};
+use crate::entity::{Entities, decor, flags::Flag, passing::Passing, targets::Key};
 
 impl Entities {
     /// Java's crosshair pick, including the block in front of the entity.
@@ -19,7 +19,7 @@ impl Entities {
         let needs_pick = || {
             self.mobs.iter().any(|m| m.name != Default::default() && !m.flags.has(Flag::CustomNameVisible))
                 || self.decor.iter().any(|d| d.item.is_some_and(|s| s.name != Default::default()))
-                || self.other_targets().any(|k| {
+                || self.other_targets().chain(self.object_targets(0)).any(|k| {
                     if let Key::Display(i) = k {
                         let e = &self.displays[i];
                         if e.name.is_none() || e.name_visible() || e.interaction().is_none() {
@@ -30,7 +30,13 @@ impl Entities {
                         return eye.distance_squared(eye.clamp(min, max)) <= viewer.entity_reach().powi(2);
                     }
                     crate::spectating::pickable(self, k)
-                        && self.target_map_data(k).is_some_and(|(m, _)| m.name != Default::default())
+                        && self
+                            .target_map_data(k)
+                            .is_some_and(|(m, _)| m.name != Default::default() && !m.has(Flag::CustomNameVisible))
+                })
+                || world.falling_blocks().iter().any(|f| {
+                    let data = f.identity.map_data;
+                    data.name != Default::default() && !data.has(Flag::CustomNameVisible)
                 })
         };
         self.mesh.picked = if hud && needs_pick() {
@@ -51,19 +57,37 @@ impl Entities {
             _ => None,
         };
         self.set_display_view(background, pointed);
+        self.mesh.falling_names.clear();
+        if hud {
+            for (i, f) in world.falling_blocks().iter().enumerate() {
+                let data = f.identity.map_data;
+                if data.has(Flag::CustomNameVisible)
+                    || self.mesh.picked == Some(Key::Passing(Passing::Falling(i))) && data.name != Default::default()
+                {
+                    self.mesh.falling_names.push((i, data.name, f.previous_pos, f.pos));
+                }
+            }
+        }
     }
 
     /// Non-mob names and visual fire. The flying models draw their own
     /// flames. A frame displays its held stack's name when picked.
     pub(in crate::entity) fn map_visuals(&mut self, scene: &flying::Scene<'_>, through: Option<Key>) {
         let flying::Scene { camera, sight, view, time, alpha } = *scene;
-        for key in self.other_targets().filter(|&k| Some(k) != through) {
+        for key in self.other_targets().chain(self.object_targets(0)).filter(|&k| Some(k) != through) {
+            match key {
+                Key::Passing(Passing::Dragon(_) | Passing::Bolt(_)) => continue,
+                Key::Passing(Passing::Rocket(i)) if self.fireworks[i].attached.is_some() => continue,
+                _ => {}
+            }
             let Some((data, _)) = self.target_map_data(key) else { continue };
             let picked = self.mesh.picked == Some(key);
             let force = data.has(Flag::CustomNameVisible);
             let mut name = data.name;
             let show = !self.mesh.names_hidden
                 && match key {
+                    Key::Passing(Passing::Spawner(_)) => false,
+                    Key::Passing(Passing::Fangs(i)) if self.fangs[i].progress(alpha as f32) <= 0. => false,
                     Key::Decor(i) if self.decor[i].kind == decor::Kind::Stand => force,
                     Key::Decor(i) if matches!(self.decor[i].kind, decor::Kind::Frame { .. }) => {
                         name = self.decor[i].item.map(|s| s.name).unwrap_or_default();
@@ -71,12 +95,23 @@ impl Entities {
                     }
                     _ => (force || picked && name != Default::default()) && !data.has(Flag::Invisible),
                 };
-            let fire = data.has(Flag::HasVisualFire) && !matches!(key, Key::Arrow(_) | Key::Trident(_) | Key::Orb(_))
+            let fire = data.has(Flag::HasVisualFire)
+                && match key {
+                    Key::Passing(p) => matches!(p, Passing::DragonBall(_) | Passing::Fangs(_)),
+                    Key::Arrow(_) | Key::Trident(_) | Key::Orb(_) => false,
+                    _ => true,
+                }
                 || matches!(key, Key::Decor(i) if self.decor[i].burning());
             if !show && !fire {
                 continue;
             }
-            let Some(at) = self.target_placement(key) else { continue };
+            let (at, previous) = if let Key::Passing(p) = key {
+                let Some(s) = self.sight(&[], p) else { continue };
+                (s.at, s.before)
+            } else {
+                let Some(at) = self.target_placement(key) else { continue };
+                (at, at.pos)
+            };
             let pos = match key {
                 Key::Decor(i) if self.decor[i].kind == decor::Kind::Stand => {
                     self.decor[i].previous_pos.lerp(at.pos, alpha)
@@ -87,10 +122,11 @@ impl Entities {
                 Key::Arrow(i) => self.arrows[i].previous_pos.lerp(at.pos, alpha),
                 Key::Trident(i) => self.tridents[i].previous_pos.lerp(at.pos, alpha),
                 Key::Tnt(i) => self.tnt[i].previous_pos.lerp(at.pos, alpha),
-                _ => at.pos,
+                _ => previous.lerp(at.pos, alpha),
             };
             let rel = (pos - camera).as_vec3();
             if view.fogged(rel, 2.0)
+                || matches!(key, Key::Passing(p) if !scene.shows_name(self, p, pos))
                 || matches!(key, Key::Decor(i) if !decor::drawn(&self.decor[i], camera, &view, alpha))
             {
                 continue;
@@ -106,6 +142,23 @@ impl Entities {
                 let top = rel + Vec3::Y * ((at.aabb.1.y - at.pos.y) as f32 + LIFT);
                 tag.draw(&text, top, sight.forward, [255; 3], &mut self.mesh);
             }
+        }
+        // FallingBlockEntity.displayFireAnimation is always false.
+        for n in 0..self.mesh.falling_names.len() {
+            let (i, name, previous, current) = self.mesh.falling_names[n];
+            let pos = previous.lerp(current, alpha) + DVec3::new(0.5, 0., 0.5);
+            let rel = (pos - camera).as_vec3();
+            if through == Some(Key::Passing(Passing::Falling(i)))
+                || rel.length_squared() >= 64. * 64.
+                || view.fogged(rel, 2.)
+            {
+                continue;
+            }
+            let height = crate::world::falling::FALLING_SHAPE.height;
+            let light = sight.light_at(pos + DVec3::Y * height * 0.85).map(|l| f32::from(l) / 255.);
+            let tag = Tag { light, ..Tag::default() };
+            let text = name.text().unwrap_or_else(|| "Falling Block".into());
+            tag.draw(&text, rel + Vec3::Y * (height as f32 + LIFT), sight.forward, [255; 3], &mut self.mesh);
         }
     }
 }

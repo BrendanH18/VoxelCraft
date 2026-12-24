@@ -131,6 +131,8 @@ enum Spared {
 /// v1.13 Track 6: what a blast does besides hurting.
 #[derive(Clone, Copy)]
 struct Breaks {
+    /// Whether the source suppresses the blast sound.
+    silent: bool,
     /// False: no block breaks (`ExplosionInteraction.NONE`).
     blocks: bool,
     spared: Spared,
@@ -141,7 +143,7 @@ struct Breaks {
 }
 
 impl Breaks {
-    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false };
+    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false, silent: false };
     /// [`Breaks::ALL`] of a blast in the level (`ServerExplosion.explode`).
     const EVENT: Breaks = Breaks { vibrates: true, ..Breaks::ALL };
 }
@@ -1133,7 +1135,7 @@ impl Game {
                         bot.agent.session.axolotl_support(pos);
                     }
                 }
-                EntityEvent::PotionSplashed { pos, colour, instant } => {
+                EntityEvent::PotionSplashed { pos, colour, instant, silent } => {
                     use crate::particles::{Event, Request};
                     // v1.14 Track 8: level events 2002 and 2007.
                     let event = if instant { Event::InstantSplash } else { Event::Splash };
@@ -1142,7 +1144,9 @@ impl Game {
                     self.world.particles.push(Request::event(cell, event, r << 16 | g << 8 | b));
                     // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
                     // event, no longer the glass's break).
-                    self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
+                    if !silent {
+                        self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
+                    }
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break
@@ -1200,21 +1204,21 @@ impl Game {
                         }
                     }
                 }
-                EntityEvent::Explosion { center, power, cause, credit_player } => {
-                    self.explosion_event(center, power, cause, credit_player)
+                EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
+                    self.explosion_event(center, power, cause, credit_player, silent)
                 }
                 EntityEvent::CartExplosion { center, power, spares_rails } => {
                     let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
                     self.explode_blocks(center, power, Cause::TNT, false, Breaks { spared, ..Breaks::EVENT });
                 }
-                EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
-                    let breaks = Breaks { spared: Spared::NetherPortals, ..Breaks::EVENT };
+                EntityEvent::PortalTntExplosion { center, power, cause, credit_player, silent } => {
+                    let breaks = Breaks { spared: Spared::NetherPortals, silent, ..Breaks::EVENT };
                     self.explode_blocks(center, power, cause, credit_player, breaks);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
-                EntityEvent::WitherBlast { center, power, dangerous, owner } => {
-                    self.wither_explode(center, power, dangerous, owner)
+                EntityEvent::WitherBlast { center, power, dangerous, owner, silent } => {
+                    self.wither_explode(center, power, dangerous, owner, silent)
                 }
                 EntityEvent::WitherBreak { min, max, pos, uid } => self.wither_break(min, max, pos, uid),
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
@@ -1744,6 +1748,12 @@ impl Game {
                             self.audio.play_event(voxelcraft::event_cues::Cue::EnderDragonShoot, Some(pos), None);
                             continue;
                         }
+                        // Java uses the generic explosion samples at a
+                        // different pitch and in the hostile category.
+                        MobSound::DragonFireballExplode => {
+                            self.audio.play_in(SoundSource::Hostile, Sound::Explosion, Some(pos), 1.0, (0.9, 1.0));
+                            continue;
+                        }
                         // Java plays the death to the whole dimension.
                         MobSound::DragonDeath => {
                             self.audio.play(Sound::DragonDeath, None, 1.0, (1.0, 1.0));
@@ -2177,6 +2187,9 @@ impl Game {
             self.agents.players.values_mut().filter(|b| b.active && !b.follows_host).map(|b| &mut b.agent.session),
         );
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
+        if burst.silent {
+            return;
+        }
         // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
         // Charged effect's burst (`WindChargedMobEffect`) play
         // `BREEZE_WIND_CHARGE_BURST`; a player's charge its own.
@@ -2200,8 +2213,8 @@ impl Game {
             self.mobs.entities.settle_crystal_hits(&ctx, &mut events);
             for event in events {
                 match event {
-                    EntityEvent::Explosion { center, power, cause, credit_player } => {
-                        self.explosion_event(center, power, cause, credit_player)
+                    EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
+                        self.explosion_event(center, power, cause, credit_player, silent)
                     }
                     EntityEvent::ExitPortal { active } => self.world.set_exit_portal(active, false),
                     _ => {}
@@ -2236,8 +2249,8 @@ impl Game {
 
     /// An entity's [`EntityEvent::Explosion`]: `ServerExplosion.explode`
     /// posts `explode` at its centre, then the blast.
-    fn explosion_event(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool) {
-        self.explode_blocks(center, power, cause, credit_player, Breaks::EVENT);
+    fn explosion_event(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool, silent: bool) {
+        self.explode_blocks(center, power, cause, credit_player, Breaks { silent, ..Breaks::EVENT });
     }
 
     /// Blows a hole in the world and hurts everything around `center`.
@@ -2354,7 +2367,9 @@ impl Game {
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
             self.mobs.entities.prime_tnt(cell, short_fuse, cause.by);
         }
-        self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        if !breaks.silent {
+            self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        }
     }
 
     /// v0.16 Track G: `SUMMONING_PILLARS` rebuilds pillar `index`: its top

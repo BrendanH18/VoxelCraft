@@ -191,6 +191,7 @@ fn ominous_item_spawners_save_and_drop_their_item() {
     let mut e = Entities::new(10);
     e.item_spawners.push(ItemSpawner {
         identity: Default::default(),
+        portal_cooldown: 0,
         pos: DVec3::new(8.5, 70.5, 8.5),
         item: Stack::new(crate::item::Item::BREAD, 2),
         age: 0,

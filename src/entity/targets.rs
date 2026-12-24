@@ -360,7 +360,7 @@ impl Entities {
             Key::Crystal(i) => self.crystals.list.get(i).map(|e| e.tags),
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref().map(|d| d.tags),
             Key::Passing(Passing::Dragon(i)) => Some(self.wild_dragons.dragons.get(i)?.dragon.tags),
-            Key::Passing(p) => Some(self.object_identity(p)?.tags),
+            Key::Passing(p) => Some(self.object_fields(p)?.0.tags),
         }
     }
 
@@ -378,7 +378,7 @@ impl Entities {
             Key::Crystal(i) => self.crystals.list.get_mut(i).map(|e| &mut e.tags),
             Key::Dragon => self.fight.as_mut()?.dragon.as_mut().map(|d| &mut d.tags),
             Key::Passing(Passing::Dragon(i)) => Some(&mut self.wild_dragons.dragons.get_mut(i)?.dragon.tags),
-            Key::Passing(p) => Some(&mut self.object_identity_mut(p)?.tags),
+            Key::Passing(p) => Some(&mut self.object_fields_mut(p)?.0.tags),
         }
     }
 

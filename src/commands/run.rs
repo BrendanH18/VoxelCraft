@@ -1236,23 +1236,19 @@ impl Server<'_> {
             }
             None => {
                 l.entities.summon_lightning(pos, false);
-                // v1.6 Track 5: `LightningBolt` keeps only `Entity.load`'s
-                // keys. Of those, its name (the message's
-                // `getDisplayName`) and `Silent` (no thunder) show.
-                let name = nbt.and_then(|n| n.text("CustomName"));
-                if let Some(bolt) = l.entities.lightning.last_mut() {
-                    if let Some(id) = uuid {
-                        bolt.identity.uuid = id;
-                    }
-                    bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
-                    if let Some(tags) = nbt.and_then(|n| n.list("Tags")) {
-                        bolt.identity.tags = crate::entity::tags::Tags::of(tags.iter().filter_map(|tag| match tag {
-                            crate::nbt::Tag::String(s) => Some(s.as_str()),
-                            _ => None,
-                        }));
-                    }
+                let key = Key::Passing(Passing::Bolt(l.entities.lightning.len() - 1));
+                if let Some(id) = uuid {
+                    l.entities.lightning.last_mut().unwrap().identity.uuid = id;
                 }
-                (name.unwrap_or_else(|| "Lightning Bolt".into()), None)
+                let target = Target::Entity(level, key);
+                if let Some(nbt) = nbt {
+                    let old = self.entity_data(target);
+                    let mut new = old.clone();
+                    new.merge(nbt);
+                    new.put("Pos", crate::nbt::Tag::doubles(pos.to_array()));
+                    self.set_entity_data(target, &old, &new)?;
+                }
+                (self.name(target), None)
             }
         })
     }

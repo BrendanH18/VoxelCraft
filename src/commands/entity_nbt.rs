@@ -429,7 +429,7 @@ impl Server<'_> {
             Target::Player(i) => self.player_data(i, &mut out),
             Target::Entity(l, key) => {
                 let entities = &*self.levels[l].entities;
-                flags::write(entities, key, &mut out);
+                flags::write(&self.levels[l], key, &mut out);
                 let common = |out: &mut Compound, vel: DVec3, on_ground: bool| {
                     out.put("Motion", Tag::doubles((vel / 20.0).to_array()));
                     out.put("Rotation", yaw_pitch(at.rotation));
@@ -563,7 +563,7 @@ impl Server<'_> {
             None
         };
         self.apply_references(l, key, old, new);
-        flags::apply(self.levels[l].entities, key, old, new);
+        flags::apply(&mut self.levels[l], key, old, new);
         if changed(old, new, "Tags") {
             let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {
                 Tag::String(s) => Some(s.as_str()),

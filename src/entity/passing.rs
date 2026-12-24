@@ -67,7 +67,7 @@ impl Entities {
         self.targets().chain(self.object_targets(falling))
     }
 
-    pub(super) fn object_targets(&self, falling: usize) -> impl Iterator<Item = super::targets::Key> + '_ {
+    pub(super) fn object_targets(&self, falling: usize) -> impl Iterator<Item = super::targets::Key> + use<> {
         use Passing::*;
         type List = (usize, fn(usize) -> Passing);
         let lists: [List; 16] = [

@@ -471,6 +471,7 @@ impl Entities {
                 events.push(EntityEvent::WitherBlast {
                     center: eye,
                     power: SPAWN_POWER,
+                    silent: w.flags.has(super::flags::Flag::Silent),
                     dangerous: false,
                     owner: Some(w.uid),
                 });
@@ -656,6 +657,7 @@ impl Entities {
                 events.push(EntityEvent::WitherBlast {
                     center: k.pos,
                     power: SKULL_POWER,
+                    silent: k.identity.silent(),
                     dangerous: k.dangerous,
                     owner: k.owner,
                 });
@@ -700,6 +702,7 @@ impl Entities {
                     events.push(EntityEvent::WitherBlast {
                         center: k.pos,
                         power: SKULL_POWER,
+                        silent: k.identity.silent(),
                         dangerous: k.dangerous,
                         owner: k.owner,
                     });

@@ -4,6 +4,7 @@
 use glam::{DVec3, IVec3};
 
 use super::decor::{Decor, Kind as DecorKind};
+use super::flags::{Flag, MapData};
 use super::minecart::CartKind;
 use super::passing::Passing;
 use super::targets::Key;
@@ -21,6 +22,7 @@ use crate::world::block::Block;
 pub struct Identity {
     pub tags: super::tags::Tags,
     pub uuid: super::holder::Uuid,
+    pub map_data: MapData,
 }
 
 /// A command keeps its selection by list index until the last operation
@@ -35,15 +37,49 @@ pub(crate) enum Damage {
 }
 
 impl Identity {
+    pub(crate) fn silent(&self) -> bool {
+        self.map_data.has(Flag::Silent)
+    }
+
+    pub(crate) fn no_gravity(&self) -> bool {
+        self.map_data.has(Flag::NoGravity)
+    }
+
     pub(super) fn save(self) -> serde_json::Value {
         if self == Self::default() {
             return serde_json::Value::Null;
         }
-        serde_json::json!({"tags": super::tags::save(self.tags), "uuid": super::holder::save(self.uuid)})
+        let mut record =
+            serde_json::json!({"tags": super::tags::save(self.tags), "uuid": super::holder::save(self.uuid)});
+        self.map_data.write(&mut record);
+        record
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Self {
-        Self { tags: super::tags::saved(v), uuid: super::holder::saved(v) }
+        Self { tags: super::tags::saved(v), uuid: super::holder::saved(v), map_data: MapData::read(v) }
+    }
+
+    /// LAN looks omit command tags and include a scoreboard UUID only for
+    /// outlines. Numeric rows keep their original prefix and optional age.
+    pub(crate) fn with_look(&self, mut row: serde_json::Value) -> serde_json::Value {
+        if self.map_data != MapData::default() {
+            if let Some(columns) = row.as_array_mut() {
+                let mut look = serde_json::Value::Null;
+                self.map_data.write_look(self.uuid, &mut look);
+                columns.push(look);
+            } else {
+                self.map_data.write_look(self.uuid, &mut row);
+            }
+        }
+        row
+    }
+
+    pub(crate) fn from_look(row: &serde_json::Value) -> Self {
+        let v = row.as_array().and_then(|a| a.last()).unwrap_or(row);
+        if !v.is_object() {
+            return Self::default();
+        }
+        Self { uuid: super::holder::saved(v), map_data: MapData::read(v), ..Self::default() }
     }
 }
 
@@ -144,13 +180,20 @@ impl Object {
 pub struct Knot {
     pub cell: IVec3,
     pub identity: Identity,
+    pub portal_cooldown: u16,
     pub tied: bool,
     pub(super) watch: u32,
 }
 
 impl Knot {
     pub(super) fn new(cell: IVec3) -> Self {
-        Self { cell, identity: Default::default(), tied: false, watch: super::targets::next_watch() }
+        Self {
+            cell,
+            identity: Default::default(),
+            portal_cooldown: 0,
+            tied: false,
+            watch: super::targets::next_watch(),
+        }
     }
 }
 
@@ -216,7 +259,10 @@ impl Entities {
                 if targets.strike(hit, blow.of(cause.kind.id()), player) { Damage::Applied } else { Damage::Ignored }
             }
             Key::Passing(Passing::Knot(_)) => Damage::Remove,
-            Key::Passing(Passing::Bullet(_)) => Damage::Remove,
+            Key::Passing(Passing::Bullet(i)) => {
+                self.hurt_bullet(i);
+                Damage::Remove
+            }
             _ => Damage::Ignored,
         }
     }
@@ -328,8 +374,14 @@ impl Entities {
             Object::Cloud => push(&mut self.clouds, super::lingering::Cloud::summoned(pos), Passing::Cloud),
             Object::Spawner => {
                 let item = stack.ok_or("Unable to summon ominous_item_spawner without a valid item stack")?;
-                let spawner =
-                    super::trial::ItemSpawner { pos, item, age: 0, lifetime: 0, identity: Default::default() };
+                let spawner = super::trial::ItemSpawner {
+                    pos,
+                    item,
+                    age: 0,
+                    lifetime: 0,
+                    identity: Default::default(),
+                    portal_cooldown: 0,
+                };
                 push(&mut self.item_spawners, spawner, Passing::Spawner)
             }
             Object::Falling => {
@@ -351,46 +403,46 @@ impl Entities {
 impl Entities {
     /// Falling blocks live in World. Wild dragons already have the same
     /// command fields as the dragon in the fight.
-    pub(super) fn object_identity(&self, which: Passing) -> Option<Identity> {
+    pub(super) fn object_fields(&self, which: Passing) -> Option<(&Identity, u16)> {
         use Passing::*;
-        Some(match which {
-            Fireball(i) => self.fireballs.get(i)?.identity,
-            Bullet(i) => self.shulker_bullets.get(i)?.identity,
-            Thrown(i) => self.thrown.get(i)?.identity,
-            Pearl(i) => self.pearls.get(i)?.identity,
-            Eye(i) => self.eyes.get(i)?.identity,
-            Potion(i) => self.potions.get(i)?.identity,
-            Rocket(i) => self.fireworks.get(i)?.identity,
-            Skull(i) => self.wither_skulls.get(i)?.identity,
-            DragonBall(i) => self.wild_dragons.fireballs.get(i)?.identity,
-            Fangs(i) => self.fangs.get(i)?.identity,
-            Cloud(i) => self.clouds.get(i)?.identity,
-            Spawner(i) => self.item_spawners.get(i)?.identity,
-            Bolt(i) => self.lightning.get(i)?.identity,
-            Knot(i) => self.knots.get(i)?.identity,
-            Dragon(_) | Falling(_) => return None,
-        })
+        match which {
+            Fireball(i) => self.fireballs.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Bullet(i) => self.shulker_bullets.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Thrown(i) => self.thrown.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Pearl(i) => self.pearls.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Eye(i) => self.eyes.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Potion(i) => self.potions.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Rocket(i) => self.fireworks.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Skull(i) => self.wither_skulls.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            DragonBall(i) => self.wild_dragons.fireballs.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Fangs(i) => self.fangs.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Cloud(i) => self.clouds.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Spawner(i) => self.item_spawners.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Bolt(i) => self.lightning.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Knot(i) => self.knots.get(i).map(|e| (&e.identity, e.portal_cooldown)),
+            Dragon(_) | Falling(_) => None,
+        }
     }
 
-    pub(super) fn object_identity_mut(&mut self, which: Passing) -> Option<&mut Identity> {
+    pub(super) fn object_fields_mut(&mut self, which: Passing) -> Option<(&mut Identity, &mut u16)> {
         use Passing::*;
-        Some(match which {
-            Fireball(i) => &mut self.fireballs.get_mut(i)?.identity,
-            Bullet(i) => &mut self.shulker_bullets.get_mut(i)?.identity,
-            Thrown(i) => &mut self.thrown.get_mut(i)?.identity,
-            Pearl(i) => &mut self.pearls.get_mut(i)?.identity,
-            Eye(i) => &mut self.eyes.get_mut(i)?.identity,
-            Potion(i) => &mut self.potions.get_mut(i)?.identity,
-            Rocket(i) => &mut self.fireworks.get_mut(i)?.identity,
-            Skull(i) => &mut self.wither_skulls.get_mut(i)?.identity,
-            DragonBall(i) => &mut self.wild_dragons.fireballs.get_mut(i)?.identity,
-            Fangs(i) => &mut self.fangs.get_mut(i)?.identity,
-            Cloud(i) => &mut self.clouds.get_mut(i)?.identity,
-            Spawner(i) => &mut self.item_spawners.get_mut(i)?.identity,
-            Bolt(i) => &mut self.lightning.get_mut(i)?.identity,
-            Knot(i) => &mut self.knots.get_mut(i)?.identity,
-            Dragon(_) | Falling(_) => return None,
-        })
+        match which {
+            Fireball(i) => self.fireballs.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Bullet(i) => self.shulker_bullets.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Thrown(i) => self.thrown.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Pearl(i) => self.pearls.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Eye(i) => self.eyes.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Potion(i) => self.potions.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Rocket(i) => self.fireworks.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Skull(i) => self.wither_skulls.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            DragonBall(i) => self.wild_dragons.fireballs.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Fangs(i) => self.fangs.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Cloud(i) => self.clouds.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Spawner(i) => self.item_spawners.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Bolt(i) => self.lightning.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Knot(i) => self.knots.get_mut(i).map(|e| (&mut e.identity, &mut e.portal_cooldown)),
+            Dragon(_) | Falling(_) => None,
+        }
     }
 
     pub(super) fn move_object(&mut self, which: Passing, pos: DVec3, rotation: Option<[f64; 2]>) -> Option<()> {
@@ -511,10 +563,13 @@ impl Entities {
             Spawner(i) => remove(&mut self.item_spawners, i),
             Bolt(i) => remove(&mut self.lightning, i),
             Knot(i) => {
-                if i < self.knots.len() {
-                    let knot = self.knots.remove(i);
-                    if !self.knots.iter().any(|k| k.cell == knot.cell) {
-                        self.break_fence_knot(knot.cell);
+                if let Some(knot) = self.knots.get(i) {
+                    let cell = knot.cell;
+                    if self.knots.iter().enumerate().any(|(other, k)| other != i && k.cell == cell) {
+                        self.knots.remove(i);
+                    } else {
+                        // Keep the knot's Silent flag while dropping the leads.
+                        self.break_fence_knot(cell);
                     }
                 }
             }

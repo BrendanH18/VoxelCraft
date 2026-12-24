@@ -692,8 +692,12 @@ impl Entities {
         }
         // v1.14 Track 8: level event 2006 where a dragon's fireball burst.
         let fight = self.fight.iter_mut().flat_map(|f| &mut f.clouds);
-        for cell in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
+        for (cell, silent) in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
             self.particles.push(Request::event(cell, Event::DragonBreath, 0));
+            if !silent {
+                let pos = cell.as_dvec3() + DVec3::splat(0.5);
+                events.push(EntityEvent::Sound { sound: MobSound::DragonFireballExplode, pos });
+            }
         }
         self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.

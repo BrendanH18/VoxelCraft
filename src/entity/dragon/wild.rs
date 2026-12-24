@@ -273,8 +273,8 @@ impl Wild {
                 "id": w.id,
                 "dragon": super::dragon_replica_json(&w.dragon),
             })).collect::<Vec<_>>(),
-            "fireballs": self.fireballs.iter().map(|f| {
-                serde_json::json!([[f.pos.x, f.pos.y, f.pos.z], [f.previous_pos.x, f.previous_pos.y, f.previous_pos.z], [f.dir.x, f.dir.y, f.dir.z]])
+            "fireballs": self.fireballs.iter().take(32).map(|f| {
+                f.identity.with_look(serde_json::json!([[f.pos.x, f.pos.y, f.pos.z], [f.previous_pos.x, f.previous_pos.y, f.previous_pos.z], [f.dir.x, f.dir.y, f.dir.z]]))
             }).collect::<Vec<_>>(),
         })
     }

@@ -3909,7 +3909,10 @@ impl Game {
             .enumerate()
             .filter(|&(i, _)| through != Some(Key::Passing(Passing::Falling(i))))
             .map(|(_, f)| crate::render::BlockModel {
-                outline: None,
+                outline: {
+                    let (data, uuid) = f.look();
+                    self.model_outline(data, uuid)
+                },
                 loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,

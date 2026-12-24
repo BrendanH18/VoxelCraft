@@ -3325,9 +3325,7 @@ impl Game {
                 .iter()
                 .filter(|f| f.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(256)
-                .map(|f| {
-                    json!([f.block.0, f.pos.x, f.pos.y, f.pos.z, f.previous_pos.x, f.previous_pos.y, f.previous_pos.z])
-                })
+                .map(|f| f.replica())
                 .collect();
             let carts: Vec<_> = self
                 .mobs
@@ -4397,16 +4395,7 @@ impl Game {
             self.mobs.entities.displays.clear();
         }
         if let Some(falling) = snapshot["falling"].as_array() {
-            self.world.set_falling_replica(falling.iter().filter_map(|f| {
-                let n = |i: usize| f.get(i).and_then(Value::as_f64);
-                let block = voxelcraft::world::block::Block(u16::try_from(f.get(0)?.as_u64()?).ok()?);
-                if block.0 as usize >= voxelcraft::world::block::STATE_CAPACITY {
-                    return None;
-                }
-                let pos = DVec3::new(n(1)?, n(2)?, n(3)?);
-                let previous = DVec3::new(n(4)?, n(5)?, n(6)?);
-                (pos.is_finite() && previous.is_finite()).then_some((block, pos, previous))
-            }));
+            self.world.apply_falling_snapshot(falling);
         }
         self.mobs.entities.arrows.clear();
         if let Some(arrows) = snapshot["arrows"].as_array() {

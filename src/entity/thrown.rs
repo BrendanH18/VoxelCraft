@@ -536,18 +536,19 @@ impl Thrown {
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         let was = self.vel;
+        let gravity = if self.identity.no_gravity() { 0.0 } else { self.kind.gravity() * 400.0 * dt };
         if self.kind.is_wind() {
             // `AbstractHurtingProjectile` with no acceleration and inertia
             // 1: straight on. Above the build limit it bursts
             // ([`Self::too_high`]).
         } else if self.kind == Kind::ExperienceBottle {
             // `ThrowableProjectile.tick`: `applyGravity`, then `applyInertia`.
-            self.vel.y -= self.kind.gravity() * 400.0 * dt;
+            self.vel.y -= gravity;
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
         } else {
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
             // Java: thrown items fall 0.03 blocks/tick², llama spit 0.06.
-            self.vel.y -= self.kind.gravity() * 400.0 * dt;
+            self.vel.y -= gravity;
         }
         if self.kind == Kind::LlamaSpit {
             self.turn_after(was);
@@ -973,11 +974,12 @@ impl Thrown {
     }
 
     fn burst(&self, pos: DVec3, events: &mut Vec<EntityEvent>) {
-        let burst = if self.kind == Kind::BreezeWindCharge {
+        let mut burst = if self.kind == Kind::BreezeWindCharge {
             super::wind::WindBurst::breeze(pos)
         } else {
             super::wind::WindBurst::charge(pos, self.owner)
         };
+        burst.silent = self.identity.silent();
         events.push(EntityEvent::WindBurst(burst));
     }
 
@@ -985,7 +987,12 @@ impl Thrown {
     /// the bottle's colour) and 1053 (the splash sound), then the
     /// experience as orbs thrown along `toward`.
     fn bottle_burst(&self, pos: DVec3, toward: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
-        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR, instant: false });
+        events.push(EntityEvent::PotionSplashed {
+            pos,
+            colour: BOTTLE_COLOUR,
+            instant: false,
+            silent: self.identity.silent(),
+        });
         events.push(EntityEvent::ExperienceBurst { pos, toward, points: bottle_experience(rng) });
     }
 
@@ -1019,7 +1026,7 @@ impl Thrown {
         }
         // v1.9 Track 3: `IceBall.getHitSound` where it hit
         // (`ThrowableBallProjectile.onHit`; a snowball has none).
-        if self.kind == Kind::IceBall {
+        if self.kind == Kind::IceBall && !self.identity.silent() {
             events
                 .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::IceBallBreak), pos });
         }

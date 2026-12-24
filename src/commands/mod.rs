@@ -337,6 +337,16 @@ pub struct LevelRef<'a> {
 pub type OpenLevel<'a> = dyn FnMut(Dimension) -> Option<LevelRef<'a>> + 'a;
 
 impl LevelRef<'_> {
+    /// Command metadata for both the entity lists and the world's falls.
+    fn target_map_data(&self, key: Key) -> Option<(crate::entity::flags::MapData, u16)> {
+        if let Key::Passing(Passing::Falling(i)) = key {
+            let f = self.world.falling_blocks().get(i)?;
+            Some((f.identity.map_data, f.portal_cooldown))
+        } else {
+            self.entities.target_map_data(key)
+        }
+    }
+
     pub(super) fn target_uuid(&self, key: Key) -> Option<crate::entity::holder::Uuid> {
         match key {
             Key::Passing(Passing::Falling(i)) => Some(self.world.falling_blocks().get(i)?.identity.uuid),
@@ -1078,6 +1088,10 @@ impl<'a> Server<'a> {
     pub fn name(&self, t: Target) -> String {
         match t {
             Target::Player(i) => self.players[i].name.clone(),
+            Target::Entity(l, k @ Key::Passing(Passing::Falling(_))) => self.levels[l]
+                .target_map_data(k)
+                .and_then(|(map, _)| map.name.as_str())
+                .map_or_else(|| self.levels[l].entities.target_name(k), str::to_owned),
             Target::Entity(l, k) => self.levels[l].entities.target_name(k),
         }
     }

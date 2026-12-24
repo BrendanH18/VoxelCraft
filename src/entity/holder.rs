@@ -143,7 +143,7 @@ impl Entities {
             Key::Crystal(i) => self.crystals.list.get(i)?.uuid,
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref()?.uuid,
             Key::Passing(Passing::Dragon(i)) => self.wild_dragons.dragons.get(i)?.dragon.uuid,
-            Key::Passing(p) => self.object_identity(p)?.uuid,
+            Key::Passing(p) => self.object_fields(p)?.0.uuid,
         })
     }
 
@@ -161,7 +161,7 @@ impl Entities {
             Key::Crystal(i) => &mut self.crystals.list.get_mut(i)?.uuid,
             Key::Dragon => &mut self.fight.as_mut()?.dragon.as_mut()?.uuid,
             Key::Passing(Passing::Dragon(i)) => &mut self.wild_dragons.dragons.get_mut(i)?.dragon.uuid,
-            Key::Passing(p) => &mut self.object_identity_mut(p)?.uuid,
+            Key::Passing(p) => &mut self.object_fields_mut(p)?.0.uuid,
         })
     }
 

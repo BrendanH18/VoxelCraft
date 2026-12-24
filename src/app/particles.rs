@@ -240,7 +240,7 @@ mod tests {
             for wither in [false, true] {
                 game.mobs.entities.particles.drain().for_each(drop);
                 if wither {
-                    game.wither_explode(centre, 3.0, false, None);
+                    game.wither_explode(centre, 3.0, false, None, false);
                 } else {
                     game.explode(centre, 3.0, Cause::CREEPER, false);
                 }

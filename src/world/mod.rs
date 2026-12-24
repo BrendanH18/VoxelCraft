@@ -1028,11 +1028,17 @@ impl World {
     /// (`Block.updateOrDestroy`); fire's break is `block.fire.extinguish`.
     /// v1.9 Track 2: brittle ice breaking at its last age too.
     pub fn destroy_effects(&mut self, p: IVec3, old: Block) {
+        self.destroy_effects_with_sound(p, old, true);
+    }
+
+    fn destroy_effects_with_sound(&mut self, p: IVec3, old: Block, sound: bool) {
         if self.remote || old == Block::AIR || old.is_fluid() {
             return;
         }
         self.particles.push(crate::particles::Request::Break { cell: p, block: old });
-        self.queue_break_sound(p, old);
+        if sound {
+            self.queue_break_sound(p, old);
+        }
     }
 
     /// The break sound of [`World::destroy_effects`] alone, for a break

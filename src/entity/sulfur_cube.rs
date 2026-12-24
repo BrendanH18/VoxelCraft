@@ -792,6 +792,7 @@ impl Entities {
                     events.push(EntityEvent::Explosion {
                         center: m.pos + DVec3::Y * 0.0625,
                         power: explosion.power,
+                        silent: m.silent(),
                         cause: crate::simulation::damage::Cause::TNT,
                         credit_player: false,
                     });

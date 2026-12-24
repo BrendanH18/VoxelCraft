@@ -584,6 +584,19 @@ impl Entities {
         self.mobs.extend(born);
     }
 
+    /// `ShulkerBullet.hurtServer` after a hit is accepted. Commands
+    /// remove the bullet after processing the whole selection.
+    pub(super) fn hurt_bullet(&mut self, i: usize) {
+        let b = &self.shulker_bullets[i];
+        if !b.identity.silent() {
+            self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHurt), pos: b.pos });
+        }
+        let crits = crate::particles::Burst::sent(crate::particles::Kind::Crit, b.pos, 15, DVec3::splat(0.2), 0.0);
+        self.particles.push(crate::particles::Request::Burst(crits));
+        let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
+        self.sculk.post(b.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
+    }
+
     /// Bullets fly whole Java ticks.
     fn bullet_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let mut i = 0;
@@ -656,7 +669,9 @@ impl Entities {
             None => {
                 b.target = None;
                 b.target_mob = None;
-                b.vel.y -= BULLET_GRAVITY;
+                if !b.identity.no_gravity() {
+                    b.vel.y -= BULLET_GRAVITY;
+                }
             }
             Some(_) => {
                 b.delta = b.delta.map(|v| (v * 1.025).clamp(-1.0, 1.0));
@@ -853,7 +868,9 @@ impl Entities {
                 let (kind, spread) = (crate::particles::Kind::Explosion, DVec3::splat(0.2));
                 let blast = crate::particles::Burst::sent(kind, b.pos, 2, spread, 0.0);
                 self.particles.push(crate::particles::Request::Burst(blast));
-                events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
+                if !b.identity.silent() {
+                    events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
+                }
             }
         }
     }

@@ -1105,6 +1105,7 @@ impl Mob {
         }
         events.push(EntityEvent::Explosion {
             center,
+            silent: self.silent(),
             power: super::CREEPER_POWER * if self.lightning_charged { 2. } else { 1. },
             // `explosion(creeper, creeper)`: TNT it sets off is the
             // creeper's, who is gone by the time that goes off.

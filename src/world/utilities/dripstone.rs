@@ -106,7 +106,7 @@ impl World {
         // `onBrokenAfterFall`: the block's `getStalactiteLandingSound` (level
         // events 1045, 1052 and, v1.9 Track 2, 1055), which comes with the
         // item.
-        if self.rules.entity_drops {
+        if self.rules.entity_drops && !fell.identity.silent() {
             use crate::{event_cues::Cue, world::speleothem::Kind};
             let cue = match crate::world::speleothem::of(fell.block).map(|s| s.kind) {
                 Some(Kind::Icicle) => Cue::IcicleLand,

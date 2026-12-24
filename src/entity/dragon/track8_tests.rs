@@ -269,18 +269,27 @@ fn a_dragon_fireball_over_the_top_plus_thirty_is_gone() {
 #[test]
 fn a_bursting_fireball_throws_breath_about() {
     use crate::particles::{Event, Request};
-    let mut e = Entities::new(1);
-    let from = DVec3::new(0.5, 12.0, 0.5);
-    e.wild_dragons.fireballs.push(DragonFireball::new(from, DVec3::NEG_Y));
     let world = Grid::flat(10);
-    let mut bursts = Vec::new();
-    for _ in 0..40 {
-        e.update(0.05, &world, &ctx());
-        bursts.extend(e.particles.drain().filter_map(|r| match r {
-            Request::Event { pos, event: Event::DragonBreath, .. } => Some(pos.floor()),
-            _ => None,
-        }));
+    for silent in [false, true] {
+        let mut e = Entities::new(1);
+        let from = DVec3::new(0.5, 12.0, 0.5);
+        let mut ball = DragonFireball::new(from, DVec3::NEG_Y);
+        ball.identity.map_data.flags.set(crate::entity::flags::Flag::Silent, silent);
+        e.wild_dragons.fireballs.push(ball);
+        let mut bursts = Vec::new();
+        let mut sounds = Vec::new();
+        for _ in 0..40 {
+            sounds.extend(e.update(0.05, &world, &ctx()).into_iter().filter_map(|ev| match ev {
+                EntityEvent::Sound { sound: MobSound::DragonFireballExplode, pos } => Some(pos),
+                _ => None,
+            }));
+            bursts.extend(e.particles.drain().filter_map(|r| match r {
+                Request::Event { pos, event: Event::DragonBreath, .. } => Some(pos.floor()),
+                _ => None,
+            }));
+        }
+        assert!(e.wild_dragons.fireballs.is_empty() && e.wild_dragons.clouds.len() == 1);
+        assert_eq!(bursts, [DVec3::new(0.0, 10.0, 0.0)]);
+        assert!(sounds.into_iter().eq((!silent).then_some(DVec3::new(0.5, 10.5, 0.5))));
     }
-    assert!(e.wild_dragons.fireballs.is_empty() && e.wild_dragons.clouds.len() == 1);
-    assert_eq!(bursts, [DVec3::new(0.0, 10.0, 0.0)]);
 }

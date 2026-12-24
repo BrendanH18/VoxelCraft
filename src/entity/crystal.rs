@@ -331,6 +331,7 @@ impl Crystals {
                 events.push(EntityEvent::Explosion {
                     center: c.pos,
                     power: POWER,
+                    silent: c.map_data.has(super::flags::Flag::Silent),
                     cause,
                     credit_player: blow.player().is_some(),
                 });

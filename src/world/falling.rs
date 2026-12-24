@@ -87,6 +87,34 @@ pub(crate) struct FallSettings {
 }
 
 impl FallingBlock {
+    /// Map-maker appearance and the scoreboard holder for its outline.
+    pub fn look(&self) -> (crate::entity::flags::MapData, crate::entity::holder::Uuid) {
+        (self.identity.map_data, self.identity.uuid)
+    }
+
+    pub fn replica(&self) -> serde_json::Value {
+        let (p, q) = (self.pos, self.previous_pos);
+        self.identity.with_look(serde_json::json!([self.block.0, p.x, p.y, p.z, q.x, q.y, q.z]))
+    }
+
+    fn from_replica(row: &serde_json::Value) -> Option<Self> {
+        let n = |i: usize| row.get(i).and_then(serde_json::Value::as_f64);
+        let block = Block(u16::try_from(row.get(0)?.as_u64()?).ok()?);
+        if block.0 as usize >= super::block::STATE_CAPACITY {
+            return None;
+        }
+        let pos = DVec3::new(n(1)?, n(2)?, n(3)?);
+        let previous_pos = DVec3::new(n(4)?, n(5)?, n(6)?);
+        if !pos.is_finite() || !previous_pos.is_finite() {
+            return None;
+        }
+        Some(Self {
+            identity: crate::entity::objects::Identity::from_look(row),
+            previous_pos,
+            ..Self::new(block, pos, 0.0)
+        })
+    }
+
     pub(crate) fn settings(&self) -> FallSettings {
         self.settings.unwrap_or(FallSettings {
             drop_item: true,
@@ -167,7 +195,7 @@ impl FallingBlock {
         };
         // Preserve the original format for ordinary falls. The last field
         // can have commas (the separators of the tag set).
-        let entry =
+        let mut entry =
             if self.settings.is_some() || self.identity != Default::default() || self.speed.abs() > TERMINAL_SPEED {
                 let s = self.settings();
                 let uuid = self.identity.uuid;
@@ -185,6 +213,9 @@ impl FallingBlock {
             } else {
                 entry
             };
+        // '=' cannot occur in a tag. Split this suffix before the final
+        // comma-separated tag set or the encoded TileEntityData.
+        entry.push_str(&self.identity.map_data.field());
         let motion =
             if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 && self.time == 0 {
                 String::new()
@@ -202,6 +233,7 @@ impl FallingBlock {
     /// Reads one [`FallingBlock::entry`]; `None` for a malformed or
     /// impossible block. A malformed motion is ignored.
     pub fn parse(entry: &str, motion: &str) -> Option<FallingBlock> {
+        let (entry, map) = entry.rsplit_once(",map=").map_or((entry, None), |(base, s)| (base, Some(s)));
         let (entry, settings) = entry.split_once(",cmd,").map_or((entry, None), |(base, s)| (base, Some(s)));
         let (entry, data) = entry.split_once(",tile,").map_or((entry, None), |(base, s)| (base, Some(s)));
         let fields: Vec<_> = entry.split(',').collect();
@@ -212,6 +244,9 @@ impl FallingBlock {
         let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
         let speed: f64 = speed.parse().ok()?;
         let mut f = FallingBlock::new(block, pos, speed);
+        if let Some(map) = map {
+            f.identity.map_data = crate::entity::flags::MapData::decode(map);
+        }
         if let Some(encoded) = data {
             let text = String::from_utf8(decode64(encoded)?).ok()?;
             let (data, end) = crate::nbt::parse_compound_prefix(&text).ok()?;
@@ -476,6 +511,12 @@ impl World {
             .collect();
     }
 
+    /// A host sends draw data only. Older rows end after the two positions.
+    pub fn apply_falling_snapshot(&mut self, rows: &[serde_json::Value]) {
+        self.stored_falling.clear();
+        self.falling = rows.iter().take(256).filter_map(FallingBlock::from_replica).collect();
+    }
+
     /// Reacts to the block at `p` changing: wakes fluids, drops the block
     /// if it is an unsupported gravity block, and pops off or drops whatever
     /// rested on it, all the way up.
@@ -682,7 +723,9 @@ impl World {
         }
         // v1.2 Track 4 (GEN-04c): `time++` first.
         f.time = f.time.saturating_add(1);
-        f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+        if !f.identity.no_gravity() {
+            f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+        }
         let start = f.pos;
         // v1.0 final F9: off the grid, or moving sideways, it moves as
         // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
@@ -925,13 +968,16 @@ impl World {
         }
         if cancelled {
             if fell.is_anvil() {
-                self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                if !f.identity.silent() {
+                    self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                }
             } else {
                 // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` breaks
                 // for all to see and hear, and posts `block_destroy`, at the
                 // falling block's centre.
                 let centre = f.pos + DVec3::new(0.5, FALLING_SHAPE.height / 2.0, 0.5);
-                self.destroy_effects(centre.floor().as_ivec3(), fell);
+                let cell = centre.floor().as_ivec3();
+                self.destroy_effects_with_sound(cell, fell, !f.identity.silent());
                 self.emit_game_event(centre, GameEvent::BlockDestroy, EventSource::NONE, None);
             }
             return true;
@@ -961,7 +1007,7 @@ impl World {
             // Outside the build height nothing is placed, and it breaks too.
             let block = self.solidify_powder(p, f.block);
             if self.edit(p, block, true) {
-                if fell.is_anvil() {
+                if fell.is_anvil() && !f.identity.silent() {
                     self.env_cue(p, crate::env_cues::Cue::AnvilLand);
                 }
                 if let Some(data) = f.block_data.as_deref().and_then(Tag::as_compound) {
@@ -973,7 +1019,7 @@ impl World {
         }
         if self.rules.entity_drops && settings.drop_item {
             // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
-            if fell.is_anvil() {
+            if fell.is_anvil() && !f.identity.silent() {
                 self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
             }
             self.drop_fallen(p, fell);

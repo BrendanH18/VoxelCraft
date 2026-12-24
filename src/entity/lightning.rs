@@ -86,6 +86,7 @@ impl Mob {
 #[derive(Clone, Debug)]
 pub struct Bolt {
     pub identity: super::objects::Identity,
+    pub portal_cooldown: u16,
     pub pos: DVec3,
     pub seed: u64,
     pub id: u64,
@@ -99,11 +100,12 @@ pub struct Bolt {
     fires: u32,
     /// The mobs it has hit (`hitEntities`).
     hit: Vec<u32>,
-    /// v1.6 Track 5: `Entity.isSilent` (`Silent` in `/summon`'s NBT): no
-    /// thunder.
-    pub silent: bool,
 }
 impl Bolt {
+    pub fn silent(&self) -> bool {
+        self.identity.silent()
+    }
+
     pub fn visible(&self) -> bool {
         self.life >= 0
     }
@@ -120,7 +122,7 @@ impl Bolt {
             cause: None,
             fires: 0,
             hit: Vec::new(),
-            silent: false,
+            portal_cooldown: 0,
         }
     }
 }
@@ -143,7 +145,7 @@ impl super::Entities {
             cause: None,
             fires: 0,
             hit: Vec::new(),
-            silent: false,
+            portal_cooldown: 0,
         });
     }
     /// Fixed-step weather/entity bridge, also callable by headless sessions.
@@ -229,6 +231,7 @@ impl super::Entities {
             bolt.remainder += dt.max(0.) * 20.;
             while bolt.remainder + 1e-9 >= 1. {
                 bolt.remainder = (bolt.remainder - 1.).max(0.);
+                bolt.portal_cooldown = bolt.portal_cooldown.saturating_sub(1);
                 if bolt.life == 2 {
                     world.lightning_strike_blocks(bolt.pos);
                     // `LightningBolt.tick`.
@@ -241,7 +244,7 @@ impl super::Entities {
                     if !bolt.visual_only {
                         bolt.fires += world.lightning_fire(bolt.pos.floor().as_ivec3(), 4);
                     }
-                    if !bolt.silent {
+                    if !bolt.silent() {
                         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Thunder, pos: bolt.pos });
                     }
                 }

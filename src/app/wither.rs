@@ -37,7 +37,14 @@ impl Game {
     /// dangerous skull's 0.8 resistance cap.
     /// v1.0 gap Track 8e: `owner` is the Wither behind it (the blast's
     /// source, or the skull's owner), which TNT it sets off takes as its own.
-    pub(super) fn wither_explode(&mut self, center: DVec3, power: f32, dangerous: bool, owner: Option<u32>) {
+    pub(super) fn wither_explode(
+        &mut self,
+        center: DVec3,
+        power: f32,
+        dangerous: bool,
+        owner: Option<u32>,
+        silent: bool,
+    ) {
         let source = voxelcraft::rules::ExplosionSource::Mob;
         let blast = self.gamerules.explosion(source);
         let find = |world: &mut crate::world::World| {
@@ -90,7 +97,9 @@ impl Game {
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
             self.mobs.entities.prime_tnt(cell, short_fuse, by);
         }
-        self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        if !silent {
+            self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        }
         for e in events {
             if let voxelcraft::entity::EntityEvent::WitherRose { pos } = e {
                 self.wither_rose(pos);

@@ -163,10 +163,11 @@ impl PrimedTnt {
             if explodes {
                 let (cause, credit_player) = blast_cause(self.owner, alive);
                 let center = self.pos + DVec3::Y * SHAPE.height / 2.0;
+                let silent = self.map_data.has(super::flags::Flag::Silent);
                 events.push(if self.used_portal {
-                    EntityEvent::PortalTntExplosion { center, power: self.power, cause, credit_player }
+                    EntityEvent::PortalTntExplosion { center, power: self.power, cause, credit_player, silent }
                 } else {
-                    EntityEvent::Explosion { center, power: self.power, cause, credit_player }
+                    EntityEvent::Explosion { center, power: self.power, cause, credit_player, silent }
                 });
             }
             return false;

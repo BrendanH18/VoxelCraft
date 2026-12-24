@@ -337,6 +337,7 @@ impl Fireball {
             events.push(EntityEvent::Explosion {
                 center: self.pos,
                 power: f32::from(self.power),
+                silent: self.identity.silent(),
                 cause: crate::simulation::damage::Cause::GHAST_FIREBALL.by(self.owner),
                 credit_player: self.deflected,
             });

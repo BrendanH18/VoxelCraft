@@ -617,6 +617,7 @@ fn a_wind_burst_angers_bees_without_breaking_the_hive() {
     let (lo, hi) = beside();
     e.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
     let burst = crate::entity::wind::WindBurst {
+        silent: false,
         center: P.as_dvec3() + glam::DVec3::new(0.5, 1.2, 0.5),
         radius: 1.2,
         knockback: 1.22,

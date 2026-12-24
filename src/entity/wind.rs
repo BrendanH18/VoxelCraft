@@ -30,6 +30,8 @@ pub const IMPULSE_GRACE: u32 = 40;
 /// One wind burst.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindBurst {
+    /// `ServerLevel.explode` omits the sound of a silent source.
+    pub silent: bool,
     pub center: DVec3,
     pub radius: f32,
     /// The calculator's knockback multiplier.
@@ -43,7 +45,7 @@ pub struct WindBurst {
 
 impl WindBurst {
     pub const fn new(center: DVec3, radius: f32, knockback: f32, resets_fall: bool, owner: Option<PlayerId>) -> Self {
-        Self { center, radius, knockback, resets_fall, owner }
+        Self { center, radius, knockback, resets_fall, owner, silent: false }
     }
 
     /// A player's wind charge bursting at `center`.

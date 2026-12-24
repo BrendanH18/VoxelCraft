@@ -186,9 +186,9 @@ fn execute_store_through_a_nested_execute_stores_each_result() {
 fn summoned_lightning_honours_its_nbt() {
     let mut g = Game::new();
     assert_eq!(g.ok("summon lightning_bolt 8 150 8"), "Summoned new Lightning Bolt");
-    assert!(!g.entities.lightning.last().expect("a bolt").silent);
+    assert!(!g.entities.lightning.last().expect("a bolt").silent());
     assert_eq!(g.ok("summon lightning_bolt 8 150 8 {CustomName:\"Zap\",Silent:1b}"), "Summoned new Zap");
-    assert!(g.entities.lightning.last().expect("a bolt").silent);
+    assert!(g.entities.lightning.last().expect("a bolt").silent());
 }
 
 /// Item 9: a world command the game refuses fails here, so stores and

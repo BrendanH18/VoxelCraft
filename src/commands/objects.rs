@@ -143,7 +143,6 @@ pub(super) fn falling_state(data: &Compound) -> Result<Block, String> {
 
 fn falling_tag(f: &FallingBlock, out: &mut Compound) {
     out.put("Motion", Tag::doubles((f.motion() / 20.).to_array()));
-    out.put("PortalCooldown", Tag::Int(i32::from(f.portal_cooldown)));
     out.put("BlockState", state_tag(f.block));
     if let Some(data) = &f.block_data {
         out.put("TileEntityData", data.as_ref().clone());
@@ -323,9 +322,6 @@ pub(super) fn object_tag(level: &LevelRef, key: Key, out: &mut Compound) {
         Key::Passing(Passing::Fangs(i)) => {
             out.put("Warmup", Tag::Int(e.fangs[i].warmup));
         }
-        Key::Passing(Passing::Bolt(i)) => {
-            out.put("Silent", Tag::bool(e.lightning[i].silent));
-        }
         Key::Passing(Passing::Spawner(i)) => {
             let s = &e.item_spawners[i];
             out.put("item", Tag::Compound(stack_tag(&s.item)));
@@ -370,9 +366,6 @@ pub(super) fn apply_object(e: &mut Entities, key: Key, old: &Compound, new: &Com
         Key::Decor(i) => apply_decor(&mut e.decor[i], old, new),
         Key::Passing(Passing::Fangs(i)) if changed(old, new, "Warmup") => {
             e.fangs[i].warmup = new.int("Warmup").unwrap_or(0);
-        }
-        Key::Passing(Passing::Bolt(i)) if changed(old, new, "Silent") => {
-            e.lightning[i].silent = new.boolean("Silent").unwrap_or(false);
         }
         Key::Passing(Passing::Spawner(i)) => {
             let s = &mut e.item_spawners[i];
