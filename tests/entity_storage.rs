@@ -195,6 +195,7 @@ fn a_save_in_the_v0_8_layout_loads_with_every_entity_and_reloads_each_chunk() {
             2 => {
                 let villager = find(MobKind::Villager);
                 assert_eq!(villager.name, StackName::new("Bob").unwrap());
+                assert!(villager.persistent, "a legacy name tag keeps the villager around");
                 let v = villager.villager.as_ref().unwrap();
                 assert_eq!(
                     (v.home, v.job, v.xp),

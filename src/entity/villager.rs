@@ -1743,7 +1743,12 @@ impl Entities {
         // Villagers, golems and trader llamas have their own save path.
         fn identity(m: &Mob) -> Value {
             let mut data = super::leash::save(m);
-            data["persistence_required"] = m.persistent.into();
+            // Keep the old identity record unless a command chose a
+            // different value, such as a named but non-persistent mob.
+            let implicit = super::leash::implies_persistence(m) || m.kind == MobKind::TraderLlama && m.persistent;
+            if m.persistent != implicit {
+                data["persistence_required"] = m.persistent.into();
+            }
             if m.can_pick_up_loot {
                 data["can_pick_up_loot"] = true.into();
             }

@@ -933,10 +933,15 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.name = StackName::from_record(&v["name"], &v["name_text"]);
     m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
-    // A trader llama's and a chicken's own records say whether they stay.
-    if m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken) {
+    if implies_persistence(m) {
         m.persistent = true;
     }
+}
+
+/// Older records infer persistence from name tags and leashes. A trader
+/// llama's and a chicken's own records say whether the leash makes it stay.
+pub(super) fn implies_persistence(m: &Mob) -> bool {
+    m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken)
 }
 
 mod boats;
