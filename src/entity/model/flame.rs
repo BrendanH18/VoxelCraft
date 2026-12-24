@@ -13,12 +13,14 @@
 //! entity's own sky light, as `entityCutoutCull` on the block atlas.
 //!
 //! VoxelCraft's `fire_0` is `tex::FIRE_0`, seven frames at ten a second, as
-//! the fire block draws it; v1.0 final track F3: the `fire_1` quads draw the
-//! second texture (`tex::FIRE_1`, packed one frame a colour channel, as
-//! material 7 with the channel in the layer's bits 12-13).
+//! the fire block draws it. The `fire_1` quads draw the second texture
+//! (`tex::FIRE_1`, packed one frame per colour channel). Both use the
+//! flame material so they share an upward normal and cast no shadow.
 
 use super::*;
 use crate::world::block::tex;
+
+const FLAME_MATERIAL: u8 = 7;
 
 /// `FlameFeatureRenderer`'s flame for an entity at `origin` (camera-relative,
 /// the bottom centre of its box) whose bounding box is `width` by `height`
@@ -47,7 +49,7 @@ pub(crate) fn flame(
     let (mut r, mut yo, mut zo) = (0.5f32, 0.0f32, 0.0f32);
     let mut ss = 0u32;
     while h > 0.0 {
-        let (material, layer) = flame_texture(ss, frame);
+        let [lo, hi] = flame_layer(ss, frame).to_le_bytes();
         // `fire_0` and `fire_1` as they are for the first two quads, then
         // mirrored for two, and so on.
         let (left_u, right_u) = if (ss / 2).is_multiple_of(2) { (0.0, 1.0) } else { (1.0, 0.0) };
@@ -67,9 +69,8 @@ pub(crate) fn flame(
                 // Sky light, full shade (Java's normal is straight up), no
                 // hurt tint, not emissive.
                 light: [sky, 255, 0, 0],
-                // Block light 15 (`LightCoordsUtil.withBlock(.., 15)`), the
-                // block atlas (material 2) at the fire's layer.
-                torch: [255, material, layer as u8, (layer >> 8) as u8],
+                // Block light 15 (`LightCoordsUtil.withBlock(.., 15)`).
+                torch: [255, FLAME_MATERIAL, lo, hi],
             });
         }
         h -= 0.45;
@@ -81,14 +82,13 @@ pub(crate) fn flame(
     out.unoutlined_since(start);
 }
 
-/// The `ss`th flame quad's material and layer at animation frame `frame`:
-/// `fire_0` (the block atlas, material 2) for even quads, `fire_1` (material
-/// 7, its packed layer and channel) for odd ones.
-pub(crate) fn flame_texture(ss: u32, frame: u32) -> (u8, u16) {
+/// Bits 0..11 address the block atlas. In bits 12..13, channels 0..2
+/// select a packed `fire_1` frame and 3 selects a full RGBA `fire_0` frame.
+fn flame_layer(ss: u32, frame: u32) -> u16 {
     if ss.is_multiple_of(2) {
-        (2, tex::FIRE_0 + frame as u16)
+        (tex::FIRE_0 + frame as u16) | (3 << 12)
     } else {
-        (7, (tex::FIRE_1 + (frame / 3) as u16) | ((frame % 3) as u16) << 12)
+        (tex::FIRE_1 + (frame / 3) as u16) | ((frame % 3) as u16) << 12
     }
 }
 
@@ -123,10 +123,24 @@ mod tests {
         for v in out.iter() {
             assert_eq!((v.torch[0], v.light[0]), (255, 200));
         }
-        // `fire_0` then `fire_1` (v1.0 final track F3: its own texture).
-        let layer = |q: usize| u16::from(quad(q)[0].torch[2]) | (u16::from(quad(q)[0].torch[3]) << 8);
-        assert_eq!((quad(0)[0].torch[1], layer(0)), (2, tex::FIRE_0));
-        assert_eq!((quad(1)[0].torch[1], layer(1)), (7, tex::FIRE_1));
+    }
+
+    #[test]
+    fn both_textures_share_flame_lighting_in_every_frame() {
+        let mut out = EntityMesh::default();
+        for frame in 0..u16::from(tex::FIRE_FRAMES) {
+            out.clear();
+            flame(&mut out, Vec3::ZERO, (0.5, 0.5), Vec3::NEG_Z, 85, (f32::from(frame) + 0.5) / 10.);
+            assert_eq!(out.len(), 12);
+            for (i, v) in out.iter().enumerate() {
+                assert_eq!(v.light, [85, 255, 0, 0]);
+                let [block, material, lo, hi] = v.torch;
+                assert_eq!((block, material), (255, 7));
+                let layer = u16::from_le_bytes([lo, hi]);
+                let expected = if i < 6 { (tex::FIRE_0 + frame, 3) } else { (tex::FIRE_1 + frame / 3, frame % 3) };
+                assert_eq!((layer & 4095, layer >> 12), expected);
+            }
+        }
     }
 
     /// v1.0 gap Track 8d: a burning mob carries the flame over its box (a
@@ -139,13 +153,7 @@ mod tests {
             m.burning = burning;
             let mut out = EntityMesh::flat();
             build(std::slice::from_ref(&m), DVec3::new(0.0, 1.0, -4.0), Vec3::Z, 64.0, 1.0, &mut out);
-            out.iter()
-                .filter(|v| {
-                    let layer = u16::from(v.torch[2]) | (u16::from(v.torch[3]) << 8);
-                    (v.torch[1] == 2 && (tex::FIRE_0..tex::FIRE_0 + u16::from(tex::FIRE_FRAMES)).contains(&layer))
-                        || (v.torch[1] == 7 && (tex::FIRE_1..tex::FIRE_1_END).contains(&(layer & 4095)))
-                })
-                .count()
+            out.iter().filter(|v| v.torch[1] == FLAME_MATERIAL).count()
         };
         assert_eq!((fire(false), fire(true)), (0, 6 * 6));
     }

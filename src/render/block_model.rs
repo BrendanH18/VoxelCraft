@@ -176,6 +176,17 @@ pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
     }
 }
 
+/// The indices in both outline lists refer to held items followed by
+/// placed blocks. Leave each model's final pose and texture to `vertices`.
+pub(super) fn entity_models(models: &mut Vec<BlockModel>, mesh: &crate::entity::model::EntityMesh) {
+    models.clear();
+    models.extend(mesh.held_items().iter().map(held_model));
+    models.extend(mesh.placed_blocks().iter().map(placed_model));
+    for (index, rgb) in mesh.model_outlines().chain(mesh.outlined_models()) {
+        models[index].outline = Some(rgb);
+    }
+}
+
 /// v1.0 gap track 6b: a vertex flag in [`BlockVertex::layer`]'s top bit:
 /// the fragment adds the enchantment glint (see `block_model.wgsl`).
 pub const GLINT: u32 = 1 << 31;
@@ -197,7 +208,7 @@ pub struct BlockVertex {
     pub(super) uv: [f32; 2],
     /// Texture in the low 16 bits, then [`FaceLight`] and [`GLINT`].
     pub(super) layer: u32,
-    /// x: sky light, y: face shade, z: torch light.
+    /// Sky light, face shade and torch light, or the outline's RGB.
     pub(super) light: [f32; 3],
     pub(super) tint: [u8; 4],
 }
@@ -291,10 +302,15 @@ pub(super) fn vertices(
         let start = all.opaque.len();
         model_vertices(&mut all.opaque, m, camera, ticks, masks);
         if let Some(rgb) = m.outline {
-            // Use the model's own triangles, UVs and alpha cutouts. The
-            // unlit mask has the light attribute free for its exact RGB.
+            // Keep the actual pose, UVs and texture for alpha cutouts.
+            // Clear FaceLight so vs_main doesn't shade the green channel
+            // of the outline RGB stored in the light attribute.
             let light = rgb.map(|c| f32::from(c) / 255.0);
-            all.outline.extend(all.opaque[start..].iter().map(|v| BlockVertex { light, ..*v }));
+            all.outline.extend(all.opaque[start..].iter().map(|v| BlockVertex {
+                layer: v.layer & 0xffff,
+                light,
+                ..*v
+            }));
         }
         if m.glint {
             all.opaque[start..].iter_mut().for_each(|v| v.layer |= GLINT);
@@ -759,31 +775,6 @@ struct Pipelines {
     hand_translucent: wgpu::RenderPipeline,
 }
 
-/// A glowing display uses the same pack-resolved geometry as its
-/// picture. Material 2 samples its block or sprite alpha in fs_mask.
-fn display_masks(
-    models: &[BlockModel],
-    mesh: &crate::entity::model::EntityMesh,
-    masks: &mut super::hand::SpriteMasks,
-) -> Vec<super::entity::EntityVertex> {
-    let mut triangles = Vec::new();
-    let mut outline = Vec::new();
-    for (index, [r, g, b]) in mesh.outlined_models() {
-        model_vertices(&mut triangles, &models[index], DVec3::ZERO, 0., masks);
-        outline.extend(triangles.drain(..).map(|v| {
-            let [lo, hi] = (v.layer as u16).to_le_bytes();
-            super::entity::EntityVertex {
-                pos: v.pos,
-                uv: v.uv,
-                color: [r, g, b, 255],
-                light: [0; 4],
-                torch: [0, 2, lo, hi],
-            }
-        }));
-    }
-    outline
-}
-
 impl super::pipelines::Retarget for BlockModelPass {
     fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
         self.pipelines = (self.make)(device, format);
@@ -987,14 +978,6 @@ impl BlockModelPass {
         pass.draw(self.world.clone(), 0..1);
     }
 
-    pub(super) fn display_outlines(
-        &mut self,
-        models: &[BlockModel],
-        mesh: &crate::entity::model::EntityMesh,
-    ) -> Vec<super::entity::EntityVertex> {
-        display_masks(models, mesh, &mut self.sprite_masks)
-    }
-
     pub(super) fn portrait_geometry(
         &mut self,
         mesh: &crate::entity::model::EntityMesh,
@@ -1047,47 +1030,99 @@ impl BlockModelPass {
 mod tests {
     use super::*;
 
+    fn check_outline(v: &ModelVertices, rgb: [u8; 3]) {
+        assert!(!v.outline.is_empty());
+        assert_eq!(v.outline.len(), v.opaque.len() + v.translucent.len());
+        for (mask, shown) in v.outline.iter().zip(v.opaque.iter().chain(&v.translucent)) {
+            assert_eq!((mask.pos, mask.uv), (shown.pos, shown.uv));
+            assert_eq!(mask.layer, u32::from(shown.layer as u16));
+            assert_eq!(mask.light, rgb.map(|c| f32::from(c) / 255.));
+        }
+    }
+
+    #[test]
+    fn outline_rgb_survives_directional_and_diffuse_face_lighting() {
+        use crate::entity::model::{EntityMesh, Overlay, PlacedBlock};
+        let camera = DVec3::new(125., 61., -3.);
+        let rgb = [23, 107, 212];
+        let mut mesh = EntityMesh::default();
+        let mark = mesh.glow_start().in_color(rgb);
+        mesh.push_block(PlacedBlock {
+            block: Block::TNT,
+            transform: glam::Mat4::from_translation(Vec3::new(1., 0., -2.)),
+            sky_light: 0.5,
+            block_light: 0.25,
+            overlay: Overlay::White(1.),
+        });
+        mesh.glow_end(mark, true);
+        let mut models = Vec::new();
+        entity_models(&mut models, &mesh);
+        let placed = models[0];
+        let loose = BlockModel { transform: None, min: camera + DVec3::NEG_Z * 4., ..placed };
+        let mut masks = Default::default();
+        for m in [loose, placed] {
+            let v = vertices(&[m], camera, 11., &mut masks);
+            assert_eq!(v.opaque.len(), 36);
+            for (face, quad) in v.opaque.as_chunks::<6>().0.iter().enumerate() {
+                let mode = if m.transform.is_some() { 7 } else { 1 + face as u32 };
+                assert!(quad.iter().all(|v| v.layer >> 16 == mode));
+            }
+            check_outline(&v, rgb);
+        }
+    }
+
     #[test]
     fn display_entities_use_the_actual_model_and_sprite_alpha_in_the_outline() {
         use crate::entity::display::{Body, Kind, Picture};
         use crate::inventory::Stack;
+        use crate::world::{colour_blocks::banner, skulls, wood::signs};
         use voxelcraft::resource_pack::models::DisplayContext;
         let mut e = crate::entity::Entities::new(3);
         let trident = Some(Stack::new(voxelcraft::weapons::TRIDENT, 1));
+        let head = |kind| skulls::encode(skulls::Skull { kind, mount: skulls::Mount::Floor(3), powered: true });
+        let camera = DVec3::new(15_000_000.5, 72., -5.);
         for (kind, picture, color) in [
-            (Kind::Block, Picture::Block(Block::SAND), 0x112233),
+            (Kind::Block, Picture::Block(Block(signs::FIRST)), 0x112233),
             (Kind::Item, Picture::Item(trident, DisplayContext::Fixed), 0x445566),
             (Kind::Item, Picture::Item(trident, DisplayContext::FirstPersonLeftHand), 0x778899),
+            (Kind::Block, Picture::Block(banner::standing(2, 3)), 0x123456),
+            (Kind::Block, Picture::Block(head(skulls::Kind::Piglin)), 0xabcdef),
+            (Kind::Block, Picture::Block(head(skulls::Kind::Dragon)), 0xfedcba),
         ] {
-            e.spawn_display(kind, DVec3::new(2., 0., -4.));
+            e.spawn_display(kind, camera + DVec3::new(2., 0., -4.));
             let entity = e.displays.last_mut().unwrap();
             entity.glowing = true;
             let Body::Display(d) = &mut entity.body else { panic!() };
             d.glow_color_override = color;
             d.picture = picture;
+            d.appearance.transformation.left = glam::Quat::from_rotation_x(0.3);
         }
-        let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 64., 0., 0.);
-        let models: Vec<_> =
-            mesh.held_items().iter().map(held_model).chain(mesh.placed_blocks().iter().map(placed_model)).collect();
+        // Sample between ticks with the dragon jaw fully open.
+        let ticks = 22.5;
+        let mesh = e.mesh(&Default::default(), camera, Vec3::NEG_Z, 64., ticks as f32 / 20., 0.5);
+        let mut models = Vec::new();
+        entity_models(&mut models, mesh);
         assert!(models[0].icon.is_some() && models[0].mesh.is_none());
         assert!(models[1].icon.is_none() && models[1].mesh.is_some());
-        assert_eq!(models[2].block, Block::SAND);
+        assert_eq!(models[2].block, Block(signs::FIRST));
         let mut masks = super::super::hand::SpriteMasks::default();
-        let outline = display_masks(&models, mesh, &mut masks);
-        let mut cursor = 0;
-        for (index, [r, g, b]) in mesh.outlined_models() {
-            let mut expected = Vec::new();
-            model_vertices(&mut expected, &models[index], DVec3::ZERO, 0., &mut masks);
-            assert!(!expected.is_empty());
-            for v in expected {
-                let got = outline[cursor];
-                assert_eq!((got.pos, got.uv, got.color), (v.pos, v.uv, [r, g, b, 255]));
-                assert_eq!(got.torch[1], 2);
-                assert_eq!(u16::from_le_bytes([got.torch[2], got.torch[3]]), v.layer as u16);
-                cursor += 1;
+        assert_eq!(mesh.outlined_models().count(), 6);
+        for (index, rgb) in mesh.outlined_models() {
+            let model = models[index];
+            assert_eq!(model.outline, Some(rgb));
+            let v = vertices(&[model], camera, ticks, &mut masks);
+            check_outline(&v, rgb);
+            if signs::sign(model.block).is_some() {
+                assert!(v.outline.iter().all(|v| v.layer >= u32::from(crate::world::block::tex::BIG_BASE)));
+            } else if banner::decode(model.block.0).is_some() || skulls::decode(model.block).is_some() {
+                let first = vertices(&[model], camera, 0., &mut masks);
+                assert!(v.outline.iter().zip(first.outline).any(|(a, b)| a.pos != b.pos), "still: {model:?}");
             }
         }
-        assert_eq!(cursor, outline.len());
+        e.displays.iter_mut().for_each(|d| d.glowing = false);
+        entity_models(&mut models, e.mesh(&Default::default(), camera, Vec3::NEG_Z, 64., 2., 0.5));
+        assert_eq!(models.len(), 6);
+        assert!(vertices(&models, camera, 40., &mut masks).outline.is_empty());
     }
 
     #[test]
@@ -1198,6 +1233,12 @@ mod tests {
         assert_eq!((v.opaque.len(), v.translucent.len()), (36, 36));
         assert!(v.opaque.iter().all(|v| v.layer & !0xffff == GLINT));
         assert!(v.translucent.iter().all(|v| v.layer >> 16 == 0));
+        let rgb = [3, 7, 21];
+        let marked = BlockModel { outline: Some(rgb), ..item(true, true) };
+        let v = vertices(&[marked], DVec3::ZERO, 0., &mut masks);
+        assert_eq!((v.opaque.len(), v.translucent.len()), (0, 36));
+        assert!(v.translucent.iter().all(|v| v.layer & GLINT != 0));
+        check_outline(&v, rgb);
     }
 
     #[test]

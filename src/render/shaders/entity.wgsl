@@ -4,6 +4,11 @@
 // Lighting matches the terrain shader (sky light x daylight, face shading,
 // fog).
 
+// Both textures on a burning entity use the same material. Their
+// animation frames all emit light like the terrain's base fire layer.
+const FLAME: u32 = 7u;
+const FIRE_0: u32 = 89u;
+
 // v1.0 final track F3: fire's second texture, as chunk.wgsl's
 // `fire_1_color` decodes it (a flame is always fire's colours).
 fn fire_1_color(texel: vec4<f32>, channel: u32) -> vec4<f32> {
@@ -199,11 +204,13 @@ fn vs_main(
     // blend mode.
     let tagged = out.material == 0u || out.material == BLENDED;
     if tagged { out.layer &= 255u; }
-    if (out.material == 11u || out.material == BLENDED) && high == 255u {
-        // CAMERA_UP: a hook, orb or dragon fireball uses the camera's
-        // up axis, even though its picture faces the eye.
+    let camera_up = (out.material == 11u || out.material == BLENDED) && high == 255u;
+    if camera_up || out.material == FLAME {
+        // A hook, orb or dragon fireball uses the camera's up axis.
+        // Flames turn only about Y, so their normal stays straight up.
         if g.ambient.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
-            out.light.y = level_diffuse(normalize(g.inv_view_proj[1].xyz));
+            let up = select(vec3<f32>(0.0, 1.0, 0.0), normalize(g.inv_view_proj[1].xyz), camera_up);
+            out.light.y = level_diffuse(up);
         }
     } else if (tagged && high != 0u) || (out.material >= 1u && out.material <= 3u)
         || out.material == 6u || out.material == 11u {
@@ -516,9 +523,12 @@ fn entity_color(in: VsOut) -> vec4<f32> {
         // v0.18 Track 6: the pattern is a grey modulation, neutral at linear 0.5.
         let pattern = block_grad(in.uv / 16.0, in.layer, dx / 16.0, dy / 16.0);
         base = pow(in.color.rgb, vec3<f32>(2.2)) * pattern.rgb * 2.0;
-    } else if in.material == 7u {
-        let flame = block_grad(in.uv, in.layer & 4095u, dx, dy);
-        let tex = fire_1_color(flame, (in.layer >> 12u) & 3u);
+    } else if in.material == FLAME {
+        // flame_layer: 0..2 select fire_1's packed heat channel, 3
+        // is fire_0's ordinary RGBA texture.
+        let channel = (in.layer >> 12u) & 3u;
+        var tex = block_grad(in.uv, in.layer & 4095u, dx, dy);
+        if channel != 3u { tex = fire_1_color(tex, channel); }
         if tex.a < 0.5 { discard; }
         base = tex.rgb;
     } else if in.material == 2u || in.material == 8u || in.material == 10u {
@@ -585,7 +595,8 @@ fn entity_color(in: VsOut) -> vec4<f32> {
     }
     if g.stages.y > 0.5 {
         let block = in.material == 2u || in.material == 8u || in.material == 10u;
-        c += emission(select(NO_LAYER, in.layer, block), base, in.torch) + own_light(base) * in.light.w;
+        let layer = select(select(NO_LAYER, in.layer, block), FIRE_0, in.material == FLAME);
+        c += emission(layer, base, in.torch) + own_light(base) * in.light.w;
     }
     // Enchantment glint: a scrolling band, cheap enough to stay in this pass.
     if in.material == 3u && in.color.a > 0.5 {

@@ -604,12 +604,7 @@ impl Renderer {
     /// its `FrameParams::camera`).
     pub fn set_entities(&mut self, mesh: &EntityMesh, light: Option<(glam::DVec3, glam::Vec3)>) {
         let sun = light.map(|(eye, d)| super::sun::Projection::new(eye, d));
-        self.held_models.clear();
-        self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
-        self.held_models.extend(mesh.placed_blocks().iter().map(super::block_model::placed_model));
-        for (index, rgb) in mesh.model_outlines() {
-            self.held_models[index].outline = Some(rgb);
-        }
+        super::block_model::entity_models(&mut self.held_models, mesh);
         let e = &mut self.entities;
         e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();
@@ -679,7 +674,6 @@ impl Renderer {
         e.blended.set(e.opaque, blended, |v| v.pos);
         // v0.15 Track D: the glowing entities, for the outline mask.
         let (glow_boxes, glow) = (mesh.glow_boxes(), mesh.glow_verts());
-        let outlines = self.block_models.display_outlines(&self.held_models, mesh);
         if glow_boxes.len() > e.glow_box_capacity {
             e.glow_box_capacity = glow_boxes.len().next_power_of_two();
             e.glow_box_buffer = EntityPass::create_buffer(
@@ -692,9 +686,8 @@ impl Renderer {
             self.queue.write_buffer(&e.glow_box_buffer, 0, bytemuck::cast_slice(glow_boxes));
         }
         e.glow_box_count = glow_boxes.len() as u32;
-        let count = glow.len() + outlines.len();
-        if count > e.glow_capacity {
-            e.glow_capacity = count.next_power_of_two();
+        if glow.len() > e.glow_capacity {
+            e.glow_capacity = glow.len().next_power_of_two();
             e.glow_buffer = EntityPass::create_buffer(
                 &self.device,
                 "glow vertices",
@@ -704,19 +697,19 @@ impl Renderer {
         if !glow.is_empty() {
             self.queue.write_buffer(&e.glow_buffer, 0, bytemuck::cast_slice(glow));
         }
-        if !outlines.is_empty() {
-            self.queue.write_buffer(
-                &e.glow_buffer,
-                std::mem::size_of_val(glow) as u64,
-                bytemuck::cast_slice(&outlines),
-            );
-        }
-        e.glow_count = count as u32;
+        e.glow_count = glow.len() as u32;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flame_emission_names_the_base_fire_layer() {
+        let shader = include_str!("shaders/entity.wgsl");
+        let fire = crate::world::block::tex::FIRE_0;
+        assert!(shader.contains(&format!("const FIRE_0: u32 = {fire}u;")));
+    }
+
     /// v1.2 Track 10: the mob atlas as a review sheet, at twice its size
     /// on a grey checkerboard (so the cut-outs show), written to
     /// `VC_MOB_ATLAS_SHEET`. Run with `--ignored`.

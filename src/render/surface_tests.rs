@@ -5,6 +5,8 @@ use super::*;
 use voxelcraft::resource_pack::textures::{Image, Override, Target};
 use winit::{dpi::PhysicalSize, event_loop::EventLoop, platform::x11::EventLoopBuilderExtX11};
 
+mod outlines;
+
 pub(super) fn scene() -> FrameParams {
     FrameParams {
         mob_counts: [0; 2],
@@ -1681,6 +1683,7 @@ fn window_and_reduced_device() {
         custom_sky_pixels(&mut r);
         custom_light_pixels(&mut r);
         custom_model_light_pixels(&mut r);
+        outlines::check(&mut r);
         profiles(&mut r, seam as u16);
         sparse_pages(&mut r);
         world_edges(&mut r);
