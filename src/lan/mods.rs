@@ -13,7 +13,7 @@
 //!    ([`Packet::GuestMods`]). When the two differ it also leaves, and tells
 //!    its player why ([`Connection::take_refusal`]).
 //! 4. The host compares too. It lets the guest in or refuses it with the
-//!    reason. Only now is anything about the world sent.
+//!    reason. Only now does it send [`Packet::Dimensions`] and [`Packet::Welcome`].
 //!
 //! [`Connection`] does the guest's part by itself, so the game,
 //! `voxelcraft-lan` and the tests share it.
@@ -403,8 +403,8 @@ impl Gate {
 pub(super) struct Joining {
     ours: ModList,
     host: Option<ModList>,
-    /// The host's list was looked at, so everything else goes to the game.
-    done: bool,
+    /// v1.15: checks the host's world data after the lists agree.
+    pub(super) world: super::dimensions::Remote,
     refusal: Option<Box<Mismatch>>,
     /// Frames the game sent early (its input goes out every tick), for
     /// after the list. They count towards what the connection may queue.
@@ -413,12 +413,12 @@ pub(super) struct Joining {
 
 impl Joining {
     pub(super) fn new(ours: ModList) -> Joining {
-        Joining { ours, host: None, done: false, refusal: None, held: Vec::new() }
+        Joining { ours, host: None, world: Default::default(), refusal: None, held: Vec::new() }
     }
 
     /// Whether `packet` has to wait until the host has this guest's mods.
     pub(super) fn holds(&self, packet: &Packet) -> bool {
-        !self.done && !matches!(packet, Packet::Hello { .. } | Packet::Disconnect(_))
+        self.host.is_none() && !matches!(packet, Packet::Hello { .. } | Packet::Disconnect(_))
     }
 }
 
@@ -426,46 +426,42 @@ impl Connection {
     /// The guest's part of the exchange: looks for the host's list in what
     /// arrived and answers it. The game sees neither.
     pub(super) fn join(&mut self, packets: Vec<Packet>) -> io::Result<Vec<Packet>> {
-        let Some(joining) = self.joining.as_mut().filter(|j| !j.done) else { return Ok(packets) };
-        let mut out = Vec::with_capacity(packets.len());
-        let mut packets = packets.into_iter();
-        for packet in packets.by_ref() {
-            let (host, rest) = match packet {
-                Packet::HostMods(host) => (host, None),
-                // A host that names no mods has none.
-                Packet::Welcome { .. } => (ModList::default(), Some(packet)),
-                other => {
-                    out.push(other);
-                    continue;
-                }
-            };
-            joining.done = true;
-            let found = Mismatch::between(&host, &joining.ours);
-            let ours = joining.ours.clone();
-            joining.host = Some(host);
-            if rest.is_none() {
-                self.send(Packet::GuestMods(ours))?;
-            }
-            if let Some(found) = found {
-                let reason = found.reason();
-                self.close(&reason);
-                if let Some(joining) = &mut self.joining {
-                    joining.refusal = Some(found);
-                }
-                // As if the host had said it, and nothing after it.
-                out.push(Packet::Disconnect(reason));
-                return Ok(out);
-            }
-            if let Some(joining) = &mut self.joining {
-                self.write.extend(joining.held.drain(..));
-            }
-            // A failure shows in the next poll, after what was read.
-            let _ = self.flush();
-            out.extend(rest);
-            break;
+        let Some(joining) = &mut self.joining else { return Ok(packets) };
+        if joining.host.is_some() {
+            return joining.world.receive(packets);
         }
-        out.extend(packets);
-        Ok(out)
+        let mut packets = packets.into_iter();
+        let host = match packets.next() {
+            None => return Ok(Vec::new()),
+            Some(p @ Packet::Disconnect(_)) => return Ok(vec![p]),
+            Some(Packet::HostMods(host)) => host,
+            _ => return Err(bad("expected server mods")),
+        };
+        // Anything already in this batch was sent before our reply.
+        match packets.next() {
+            None => {}
+            Some(p @ Packet::Disconnect(_)) => return Ok(vec![p]),
+            _ => return Err(bad("server sent world data before guest mods")),
+        }
+        let found = Mismatch::between(&host, &joining.ours);
+        let ours = std::mem::take(&mut joining.ours);
+        joining.host = Some(host);
+        self.send(Packet::GuestMods(ours))?;
+        if let Some(found) = found {
+            let reason = found.reason();
+            self.close(&reason);
+            if let Some(joining) = &mut self.joining {
+                joining.refusal = Some(found);
+            }
+            // As if the host had said it, and nothing after it.
+            return Ok(vec![Packet::Disconnect(reason)]);
+        }
+        if let Some(joining) = &mut self.joining {
+            self.write.extend(joining.held.drain(..));
+        }
+        // A failure shows in the next poll, after what was read.
+        let _ = self.flush();
+        Ok(Vec::new())
     }
 
     /// The host's mods, once a guest was told them.

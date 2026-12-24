@@ -1,4 +1,5 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
+mod dimensions;
 pub mod headless;
 pub mod latency;
 pub mod maps;
@@ -21,6 +22,7 @@ use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
     chunk::{CHUNK_VOLUME, ChunkData},
+    custom_dimension,
     terrain::{Dimension, Generator},
     world_type::{self, WorldOptions},
 };
@@ -339,8 +341,12 @@ pub enum Packet {
     /// has nothing against ([`mods`]). Tag 62.
     HostMods(mods::ModList),
     /// v1.13 Track 11: the guest's mods, its answer to
-    /// [`Packet::HostMods`]. The host's is [`Packet::Welcome`]. Tag 63.
+    /// [`Packet::HostMods`]. Tag 63.
     GuestMods(mods::ModList),
+    /// v1.15: the host's resolved dimension definitions, once after the
+    /// mods agree and before the first [`Packet::Welcome`]. Tag 43.
+    /// Only a joining guest may register the contents.
+    Dimensions(String),
     /// v1.13 Track 11: `net.send` from one half of a mod to the other, both
     /// ways: the channel, `mod_id:name`, and the JSON, at most
     /// [`NET_BYTES`](crate::mods::limits::NET_BYTES). The host names the
@@ -502,6 +508,9 @@ impl Packet {
                 string(&mut out, profile);
             }
             Self::Welcome { seed, generation, dimension, id, options } => {
+                if dimension.is_empty() || dimension.len() > custom_dimension::MAX_ID {
+                    return Err(bad("invalid dimension name"));
+                }
                 let options = options.to_text();
                 if options.len() > world_type::MAX_TEXT {
                     return Err(bad("world options too long"));
@@ -811,6 +820,13 @@ impl Packet {
             Self::HostMods(list) | Self::GuestMods(list) => {
                 out.push(if matches!(self, Self::HostMods(_)) { 62 } else { 63 });
                 list.write(&mut out)?;
+            }
+            Self::Dimensions(text) => {
+                if text.len() > custom_dimension::MAX_TEXT {
+                    return Err(bad("dimension definitions too long"));
+                }
+                out.extend_from_slice(&[43, dimensions::VERSION]);
+                string(&mut out, text);
             }
             Self::ModMessage { channel, data } => {
                 out.push(64);
@@ -1172,6 +1188,12 @@ impl Packet {
             }
             62 => Self::HostMods(mods::ModList::read(&mut r)?),
             63 => Self::GuestMods(mods::ModList::read(&mut r)?),
+            43 => {
+                if r.u8()? != dimensions::VERSION {
+                    return Err(bad("unknown dimension definitions version"));
+                }
+                Self::Dimensions(r.text(custom_dimension::MAX_TEXT)?)
+            }
             64 => mods::read_message(&mut r)?,
             _ => return Err(bad("unknown packet")),
         };
@@ -1335,6 +1357,9 @@ impl Connection {
         }
         Ok(())
     }
+    /// Reads raw packets on accepted connections. For guests, checks and
+    /// consumes the login lists. Install [the host's registry](Self::host_dimensions)
+    /// on the game thread when handling the first Welcome.
     pub fn poll(&mut self) -> io::Result<Vec<Packet>> {
         // v1.11 Track 2: a server that kicks a guest closes the socket right
         // after the reason, so a write can fail while the reason still
@@ -1342,14 +1367,16 @@ impl Connection {
         if self.closed {
             return Err(closed());
         }
-        if let Err(e) = self.flush() {
-            return match self.read_packets() {
-                Ok(packets) if !packets.is_empty() => self.join(packets),
-                _ => Err(e),
-            };
-        }
-        let packets = self.read_packets()?;
-        self.join(packets)
+        let packets = match self.flush() {
+            Ok(()) => self.read_packets()?,
+            Err(e) => match self.read_packets() {
+                Ok(packets) if !packets.is_empty() => packets,
+                _ => return Err(e),
+            },
+        };
+        // A login violation consumes the offending frame. Reject it for
+        // good, even if another poll follows before the game has left.
+        self.join(packets).inspect_err(|_| self.close("Invalid server packet"))
     }
 
     fn read_packets(&mut self) -> io::Result<Vec<Packet>> {

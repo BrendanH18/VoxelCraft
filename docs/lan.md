@@ -292,7 +292,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **24** requires an exact protocol and game-version match (7 since
+Protocol **25** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -328,13 +328,17 @@ for its colour and the sparks behind it. A guest's own state has an optional
 `use_cooldown` started. A group's name over 128 bytes travels as its first 64
 and a hash, and the guest shortens its own stacks' names the same way. What
 its held and worn stacks add to its attributes isn't sent: the guest works
-that out from its inventory. Use the same build on both ends.
-Each frame starts with a
-little-endian `u32` payload length, followed by a packet byte. Maximum payload:
-256 KiB. Hello includes a `u16` protocol version, game version and profile;
-Welcome supplies seed, dimension and player ID, and from v1.14 the world's
-[type and structures](saves.md#a-worlds-type-and-options): a text of at most
-60,000 bytes, empty for a default world, else
+that out from its inventory.
+Protocol 25 (2026-12-24, v1.15) sends the host's
+[custom dimensions](#custom-dimensions) on tag 43 and allows their keys in
+Welcome and Map. Use the same build on both ends.
+
+Each frame starts with a little-endian `u32` payload length, followed by a
+packet byte. The maximum payload is 256 KiB. Hello includes a `u16` protocol
+version, game version and profile. Welcome supplies the seed, generation
+version, dimension and player ID. Since v1.14 it also carries the world's
+[type and structures](saves.md#a-worlds-type-and-options) in at most
+60,000 bytes of text, empty for a default world, else
 `{"generate_structures":…,"generator":…}`. The guest's own generator takes
 them for what the host doesn't send, such as biomes and the sea level, and a
 guest that can't read them leaves. Input contains a sequence,
@@ -610,12 +614,11 @@ time and bandwidth.
 
 v1.13 Track 11
 ([record](verification/2026-12-22-v1.13-track-11-multiplayer.md)). The
-handshake is Hello, Host Mods, Guest Mods, Welcome. The host answers a
-Hello that has its protocol and game version with its mod list (tag 62), the
-guest answers with its own (tag 63), and only then does the host admit it.
-A host without mods sends an empty list. A guest that gets a Welcome without
-a list takes the host to have none. The version is checked first, so another
-version gets "Version mismatch" as before and never a new tag. A dedicated
+handshake is now Hello, Host Mods, Guest Mods, Dimensions, Welcome. The host
+answers a Hello that has its protocol and game version with its mod list
+(tag 62), the guest answers with its own (tag 63), and only then does the
+host admit it. Each side sends a list even if it is empty. The version is
+checked first, so another version gets "Version mismatch" as before. A dedicated
 server also checks bans, the whitelist and room before it sends its list.
 The guest sends its list even if it already knows that it doesn't fit, so that
 the host can log why. It sends nothing else before its list: its connection
@@ -660,17 +663,47 @@ when theirs are equal. `list` is missing with `hide-online-players=true`. LAN
 announcements add `[M]2/<32 hex digits>[/M]`, or `[M]2[/M]` without custom
 content; the names come from one status request to each such game.
 
+### Custom dimensions
+
+After the mod lists agree, the host sends Dimensions exactly once, before
+the first Welcome. Tag 43 is followed by the format version byte, currently
+1. A little-endian `u16` counts the following UTF-8 bytes, at most 60,000.
+An empty string clears the previous world's definitions. Otherwise the text
+is a JSON object keyed by at most 16 custom level IDs. Each value holds the
+level's type and generator. The host resolves references to pack-defined
+types before sending them, so a guest needs no copy of the pack. The
+definitions stay fixed across `/reload` and every trip in this connection.
+
+The guest checks this data with the same reader that checks packs. It accepts
+only a built-in name (`overworld`, `nether`, `end`) or a key in this host's
+list in Welcome. Names are at most 192 bytes. On a trip, a new Welcome
+precedes that level's chunks and state. The world seed, generation version,
+player ID and root world options stay the same. The guest builds its local
+generator from those options and the destination's definition. Invalid data,
+out-of-order login packets and state naming another level end the connection.
+
+The guest clears the old level's entities, particles and pending movement on
+arrival. Maps belong to the whole save, so later patches still have the
+original image to update. The map's dimension byte is 0, 1 or 2 for the
+Overworld, Nether or End, or 3 followed by a `u16` byte count and the custom
+key. A map can remember a removed level without allowing travel to it.
+See the [LAN dimension checks](verification/2026-12-24-v1.15-lan-dimensions.md).
+
 ## Headless verification
 
 The device-free protocol exerciser uses real `World` streaming, `Agent` physics
 and validated actions. Its world is temporary, and its smaller state schema is
 marked `harness`; it is for tests, not a dedicated desktop server. Desktop
 clients reject it with an explicit explanation. v1.10 Track 1: it keeps a
-level per dimension; its `dimension <overworld|nether|end>` command sends the
-player who runs it alone through a Nether portal's trip there (the exit
-portal found or built once that ground has loaded), each snapshot names the
-player's `dimension`, and with `--save` each profile keeps its level
-(`tests/lan_dimensions.rs`).
+level per dimension. Its `dimension <name>` command sends only the player
+who runs it. The harness finds or builds an exit portal once that ground
+has loaded. Each snapshot names the player's `dimension`. With `--save`,
+each profile keeps its level
+(`tests/lan_dimensions.rs`). The harness takes the list of custom levels
+active when the host starts. Trips multiply X and Z by the source level's
+coordinate scale divided by the destination's, then clamp the result to
+the destination border. A returning player can join
+directly in a custom level (`tests/lan_custom_dimensions.rs`).
 It has no [mods](#mods), so a host with custom blocks or items refuses it, and
 as a host it refuses a guest that has some.
 

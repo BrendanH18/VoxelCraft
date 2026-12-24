@@ -62,9 +62,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         for tick in 1..=ticks {
             for packet in client.poll()? {
                 match packet {
-                    Packet::Welcome { .. } => {
-                        connected = true;
-                        println!("handshake in {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
+                    Packet::Welcome { dimension, .. } => {
+                        if !connected {
+                            client.host_dimensions().ok_or("missing server dimensions")?.install();
+                            connected = true;
+                            println!("handshake in {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
+                        }
+                        println!("entered {dimension}");
                         if let Some(command) = command.take() {
                             client.send(Packet::Command(command))?;
                         }

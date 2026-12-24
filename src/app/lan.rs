@@ -32,6 +32,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
 #[cfg(test)]
+mod dimension_tests;
+#[cfg(test)]
 mod display_tests;
 mod inventory;
 #[cfg(test)]
@@ -1318,17 +1320,26 @@ impl Game {
                     return;
                 }
             };
+            // The first checked Welcome makes the host's snapshot current,
+            // even when it has no custom levels. Keep it across trips and
+            // ordinary pack reloads. Only the game thread publishes names.
+            if !self.lan.welcomed
+                && let Some(dimensions) = client.host_dimensions()
+            {
+                dimensions.install();
+            }
             for packet in packets {
                 match packet {
                     Packet::Welcome { seed, generation, dimension, id, options } => {
-                        let Some(dimension) = Dimension::from_name(&dimension) else {
+                        let Some(dimension) = self.lan.client.as_ref().and_then(|c| c.host_dimension(&dimension))
+                        else {
                             self.lan.lost = Some("Invalid server dimension".into());
                             break;
                         };
                         self.lan.id = id;
-                        self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
                         self.reset_lan_world(Generator::with_options(seed, dimension, generation, options));
+                        self.lan.welcomed = true;
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
@@ -1630,7 +1641,7 @@ impl Game {
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
-                            .send(Packet::welcome(&self.world.generator, dimension, id))
+                            .send_login(&self.data_packs.dimensions, &self.world.generator, dimension, id)
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
                         Ok((name, id, at))
@@ -1924,6 +1935,7 @@ impl Game {
             | Packet::ModMessage { .. }
             | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
             Packet::Disconnect(_) => PeerFlow::Leave(None),
+            Packet::Dimensions(_) => PeerFlow::Leave(Some("Invalid client packet")),
             _ => PeerFlow::Keep,
         }
     }
@@ -3519,6 +3531,28 @@ impl Game {
         if let Some(renderer) = self.renderer.get_mut() {
             renderer.clear_world();
         }
+        // There can be many ticks between the Welcome and the first
+        // snapshot. Finish actions while the old entities are available.
+        self.session.reset_camera();
+        self.session.end_level_actions(&mut self.mobs.entities);
+        self.session.player.solid_entities.clear();
+        self.body.actions.reset();
+        self.set_lan_inventory_open(false);
+        // Match the host's forget_menu without returning any of its
+        // inventory slots locally. The host settles those on departure.
+        self.body.container = Container::Inventory;
+        self.session.show_lan_menu(None);
+        self.lan.sign_serial = None;
+        // Stop playback in the old level while it still owns the listener.
+        self.audio.stop_records();
+        self.audio.stop(None, None);
+        self.agents.players.clear();
+        self.lan.remote_cracks.clear();
+        self.lan.raid_bar = None;
+
+        // Maps are game-wide. The host sends only changed rectangles after
+        // the first image, including while the holder changes levels.
+        let maps = self.lan.welcomed.then(|| std::mem::take(&mut self.world.maps));
         let seed = generator.seed;
         self.dimension = generator.dimension;
         self.arrival = None;
@@ -3532,11 +3566,31 @@ impl Game {
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
+        self.lan.predicted_draw = None;
+        self.lan.use_pressed = false;
         self.lan.lectern = None;
         self.lan.ready = false;
+        if let Some(maps) = maps {
+            self.world.maps = maps;
+        }
+        // A fresh system drops pending particle sounds and the old
+        // biome cache as well as the visible particles and emitters.
+        self.particles = crate::particles::System::new(seed);
         self.session.player.enter_level();
         self.mobs.entities = crate::entity::Entities::new(seed);
+        self.mobs.entities.dimension = self.dimension;
     }
+
+    fn set_lan_inventory_open(&mut self, open: bool) {
+        if self.inventory_open != open {
+            self.inventory_open = open;
+            self.mouse_after_screen();
+            self.body.left_held = false;
+            self.body.right_held = false;
+            self.keys.clear();
+        }
+    }
+
     fn sample_lan_input(&mut self) -> Input {
         let movement = self.movement_input(false);
         let active = !self.menu.is_open() && !self.console.open && !self.inventory_open && self.mouse_grabbed;
@@ -3599,9 +3653,11 @@ impl Game {
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.
-        let mut loops = self.sound_instances.clone();
-        self.player_sound_instances(&mut loops);
-        self.audio.tick_instances(&mut loops);
+        if self.lan.ready {
+            let mut loops = self.sound_instances.clone();
+            self.player_sound_instances(&mut loops);
+            self.audio.tick_instances(&mut loops);
+        }
         let mut input = self.sample_lan_input();
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
@@ -3629,12 +3685,16 @@ impl Game {
         }
         self.lan.use_was_held = use_held;
         self.lan.use_pressed = false;
-        self.lan.predicted_draw = match self.lan.predicted_draw {
-            Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
-            _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
-            _ => None,
+        let use_state = if self.lan.ready {
+            self.lan.predicted_draw = match self.lan.predicted_draw {
+                Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
+                _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
+                _ => None,
+            };
+            self.lan.sample_use(&self.session, &self.world, &input, pressed)
+        } else {
+            LanUse::default()
         };
-        let use_state = self.lan.sample_use(&self.session, &self.world, &input, pressed);
         let movement = self.lan_movement(&input, use_state);
         self.lan_send(Packet::Input(input));
         // v1.0 R17c: Skin Customization and Main Hand go to the host when
@@ -3730,16 +3790,6 @@ impl Game {
             return;
         }
         let was_dead = self.session.vitals.is_dead();
-        if let Some(dimension) = snapshot["dimension"].as_str().and_then(Dimension::from_name)
-            && dimension != self.dimension
-        {
-            // v1.10 Track 1: this guest's own trip (Java's
-            // `ClientboundRespawnPacket`), the host's own Welcome having
-            // come first; a snapshot of another level starts it too.
-            let seed = snapshot["seed"].as_u64().unwrap_or(0);
-            let g = &self.world.generator;
-            self.reset_lan_world(Generator::with_options(seed, dimension, g.generation, g.options().clone()));
-        }
         let sequence = snapshot["sequence"].as_u64().unwrap_or(0) as u32;
         while self.lan.predictions.front().is_some_and(|(i, _)| i.sequence <= sequence) {
             self.lan.predictions.pop_front();
@@ -3875,14 +3925,7 @@ impl Game {
         self.weather.raining = snapshot["rain"] == true;
         self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
         self.weather.thundering = snapshot["thunder"] == true;
-        let was_open = self.inventory_open;
-        self.inventory_open = snapshot["open"] == true;
-        if self.inventory_open != was_open {
-            self.mouse_after_screen();
-            self.body.left_held = false;
-            self.body.right_held = false;
-            self.keys.clear();
-        }
+        self.set_lan_inventory_open(snapshot["open"] == true);
         if let Some(text) = snapshot["wood"].as_str() {
             self.world.replace_wood(text);
         }
@@ -4266,9 +4309,7 @@ impl Game {
                 }
             }
         }
-        if let Some(loops) = snapshot["loops"].as_array() {
-            self.apply_lan_sound_instances(loops);
-        }
+        self.apply_lan_sound_instances(snapshot["loops"].as_array().map(Vec::as_slice).unwrap_or_default());
         if let Some(effects) = snapshot["effects"].as_array() {
             let setting = self.settings.particles;
             for e in effects.iter().take(128) {
@@ -5258,7 +5299,7 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
     peer.cages_sent = None;
     peer.border_sent = None;
     peer.biomes_sent = None;
-    let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));
+    peer.send(Packet::welcome(generator, dimension, bot.id.0));
 }
 
 #[cfg(test)]

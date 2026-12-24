@@ -428,15 +428,17 @@ fn a_guest_whose_mods_fit_joins_and_the_game_sees_nothing_of_the_exchange() {
         assert!(matches!(done, Gated::Join(Packet::Hello { .. })));
         assert_eq!(gate.mods, mods);
         assert_eq!(gate.mods.halves().len(), mods.mods().len());
+        host.send(Packet::Dimensions(String::new())).unwrap();
         host.send(welcome()).unwrap();
         host.flush().unwrap();
         assert!(matches!(next(&mut guest).unwrap()[..], [Packet::Welcome { .. }]));
         assert_eq!(guest.host_mods(), Some(&mods));
         assert!(guest.take_refusal().is_none());
-        // Another list isn't part of the exchange any more.
+        assert!(guest.host_dimensions().unwrap().custom().is_empty());
+        // Neither list may change after joining.
         host.send(Packet::HostMods(mods)).unwrap();
         host.flush().unwrap();
-        assert!(matches!(next(&mut guest).unwrap()[..], [Packet::HostMods(_)]));
+        assert!(next(&mut guest).is_err());
     }
 }
 
@@ -495,24 +497,35 @@ fn both_sides_refuse_and_nothing_of_the_world_is_sent() {
     assert!(guest.poll().is_err());
 }
 
-/// A host that says nothing of mods has none; the guest checks that too,
-/// before it reads anything of the world.
+/// Protocol 25 requires both lists even when they are empty.
 #[test]
-fn a_host_without_a_list_has_no_mods() {
-    let (mut guest, mut host) = connected(ModList::default());
-    host.send(welcome()).unwrap();
-    host.send(Packet::Chat("hi".into())).unwrap();
-    host.flush().unwrap();
-    assert!(matches!(next(&mut guest).unwrap()[0], Packet::Welcome { .. }));
-    let (mut guest, mut host) = connected(list(&[("mine", "0.1.0", Some(2))]));
-    host.send(welcome()).unwrap();
-    host.send(Packet::Chat("hi".into())).unwrap();
-    host.flush().unwrap();
-    match &next(&mut guest).unwrap()[..] {
-        [Packet::Disconnect(reason)] => assert!(reason.ends_with("not on the server: mine 0.1.0")),
-        other => panic!("{} packets", other.len()),
+fn a_host_cannot_skip_the_mod_exchange() {
+    for early in [welcome(), Packet::Dimensions(String::new()), Packet::Chat("hi".into())] {
+        let (mut guest, mut host) = connected(ModList::default());
+        host.send(early).unwrap();
+        host.flush().unwrap();
+        assert!(next(&mut guest).is_err());
+        assert!(guest.host_mods().is_none() && guest.host_dimensions().is_none());
     }
-    assert!(guest.take_refusal().is_some());
+    // A single read can contain several complete frames. A host can't
+    // already have our reply if both packets arrived in the same read.
+    let (mut guest, _host) = connected(ModList::default());
+    assert!(guest.join(vec![Packet::HostMods(ModList::default()), Packet::Dimensions(String::new())]).is_err());
+    assert!(guest.host_mods().is_none() && guest.host_dimensions().is_none());
+}
+
+#[test]
+fn a_guest_needs_checked_dimensions_before_the_first_welcome() {
+    for packet in [welcome(), Packet::Dimensions("null".into()), Packet::Chat("joined".into())] {
+        let (mut guest, mut host) = connected(ModList::default());
+        assert!(matches!(decide(&mut host, &mut guest, &ModList::default()).1, Gated::Join(_)));
+        host.send(packet).unwrap();
+        host.flush().unwrap();
+        assert!(next(&mut guest).is_err());
+        assert!(guest.host_dimensions().is_none());
+        assert!(guest.send(Packet::Command("view 2".into())).is_err());
+        assert!(guest.poll().is_err());
+    }
 }
 
 /// Another version is told so before a word about mods, whatever number the
@@ -536,7 +549,9 @@ fn the_version_comes_first() {
 
 #[test]
 fn a_guest_that_answers_with_something_else_is_refused() {
-    for packet in [Packet::Chat("hi".into()), Packet::Command("op Alex".into()), welcome()] {
+    for packet in
+        [Packet::Chat("hi".into()), Packet::Command("op Alex".into()), Packet::Dimensions(String::new()), welcome()]
+    {
         let (mut guest, mut host) = connected(ModList::default());
         let mut gate = Gate::default();
         let hello = next(&mut host).unwrap().remove(0);
