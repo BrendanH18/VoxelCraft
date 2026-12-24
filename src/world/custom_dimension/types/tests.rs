@@ -507,3 +507,36 @@ fn overrides_check_the_range_and_modifiers_clamp_only_after_day_and_weather() {
         assert_eq!(SpawnLight::for_dimension(d, 18000, 0., 0.).sky_darken, 7);
     }
 }
+
+#[test]
+fn a_builtin_tag_with_a_replaced_child_is_frozen_for_the_guest() {
+    let vanilla = LoadedPack::from_files(
+        crate::datapack::VANILLA,
+        [
+            (
+                "minecraft/tags/block/infiniburn_end.json".into(),
+                json!({"values":["#infiniburn_overworld","bedrock"]}).to_string().into_bytes(),
+            ),
+            (
+                "minecraft/tags/block/infiniburn_overworld.json".into(),
+                json!({"values":["netherrack","magma_block"]}).to_string().into_bytes(),
+            ),
+        ],
+    );
+    let pack = LoadedPack::from_files(
+        "file/replacement",
+        [
+            ("test/dimension/hot.json".into(), stem(&inline()).to_string().into_bytes()),
+            (
+                "minecraft/tags/block/infiniburn_overworld.json".into(),
+                json!({"replace":true,"values":["stone"]}).to_string().into_bytes(),
+            ),
+        ],
+    );
+    let host = Registry::from_packs(&DataPacks::from_packs(vec![vanilla, pack])).unwrap();
+    assert!(!host.text().contains("#minecraft:infiniburn_end"));
+    let guest = Registry::from_text(host.text()).unwrap();
+    let level = guest.custom()[0];
+    assert!(level.infiniburn(Block::STONE) && level.infiniburn(Block::BEDROCK));
+    assert!(!level.infiniburn(Block::NETHERRACK) && !level.infiniburn(Block::MAGMA));
+}

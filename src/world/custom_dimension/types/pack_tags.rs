@@ -15,29 +15,41 @@ const MAX_DEPTH: usize = 32;
 
 pub(crate) struct BlockTags<'a> {
     packs: &'a DataPacks,
+    has_files: OnceCell<bool>,
     merged: OnceCell<BTreeMap<String, Vec<TagValue>>>,
 }
 
 impl<'a> BlockTags<'a> {
     pub(crate) fn new(packs: &'a DataPacks) -> Self {
-        Self { packs, merged: OnceCell::new() }
+        Self { packs, has_files: OnceCell::new(), merged: OnceCell::new() }
     }
 
     pub(crate) fn resolve_infiniburn(&self, rules: &mut Value) -> Result<(), String> {
         let Some(tag) = rules["infiniburn"].as_str().and_then(|s| s.strip_prefix('#')) else { return Ok(()) };
         let id = files::full_id(tag).ok_or_else(|| format!("infiniburn: invalid block tag #{tag}"))?;
-        if self.packs.file(FOLDER, &id).is_none() {
-            // Unmodified built-in tags have an existing compact representation.
-            // Infiniburn::parse rejects an unknown id here and on the wire.
+        if !*self.has_files.get_or_init(|| !self.packs.ids(FOLDER).is_empty()) {
+            return Ok(());
+        }
+        // A vanilla tag may itself include a pack-modified tag. Walk the
+        // selected layers before deciding whether this reference can travel
+        // unchanged. Unknown root ids are rejected by Infiniburn::parse.
+        if self.packs.file(FOLDER, &id).is_none() && !self.merged().contains_key(&id) {
             return Ok(());
         }
         let mut result = Expansion::default();
         self.visit(&id, true, &mut result).map_err(|e| format!("infiniburn #{id}: {e}"))?;
+        if !result.changed {
+            return Ok(());
+        }
         rules["infiniburn"] = Value::Array(result.blocks.into_iter().map(Value::String).collect());
         if rules.to_string().len() > MAX_TEXT {
             return Err(format!("infiniburn #{id}: expanded dimension type exceeds {MAX_TEXT} bytes"));
         }
         Ok(())
+    }
+
+    fn merged(&self) -> &BTreeMap<String, Vec<TagValue>> {
+        self.merged.get_or_init(|| self.packs.tags(FOLDER))
     }
 
     fn visit(&self, id: &str, required: bool, out: &mut Expansion) -> Result<(), String> {
@@ -51,6 +63,7 @@ impl<'a> BlockTags<'a> {
             return Err(format!("block tag #{id} nesting exceeds {MAX_DEPTH}"));
         }
         if let Some(bytes) = self.packs.file(FOLDER, id) {
+            out.changed = true;
             if bytes.len() > MAX_TEXT {
                 return Err(format!("block tag #{id} exceeds {MAX_TEXT} bytes"));
             }
@@ -58,8 +71,7 @@ impl<'a> BlockTags<'a> {
             // files. Do not silently use a lower layer for an explicit rule.
             files::parse_tag_file(bytes).map_err(|e| format!("invalid block tag #{id}: {e}"))?;
         }
-        let tags = self.merged.get_or_init(|| self.packs.tags(FOLDER));
-        if let Some(values) = tags.get(id) {
+        if let Some(values) = self.merged().get(id) {
             // Count each edge once even for heavily shared subgraphs.
             out.entries += values.len();
             if out.entries > MAX_TEXT {
@@ -96,4 +108,5 @@ struct Expansion {
     complete: BTreeSet<String>,
     blocks: BTreeSet<String>,
     entries: usize,
+    changed: bool,
 }
