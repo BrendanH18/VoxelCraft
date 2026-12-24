@@ -226,7 +226,7 @@ use glam::{DVec3, IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::mesh::{self, D, MARGIN, MeshData, MeshInput, NO_HEIGHT, Neighborhood, REGION_VOLUME, Region};
-use crate::workers::{Job, JobResult, LoadedChunk, Workers};
+use crate::workers::{Job, JobResult, LoadedChunk, WorkerPool, Workers};
 use block::Block;
 use chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, chunk_of, local_of};
 use terrain::Generator;
@@ -942,7 +942,32 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Opens sibling levels of the same save, even while commands borrow the
+/// current level. The options and worker threads belong to the save. Each
+/// level has its own generator, regions, queues of results and mesh state.
+#[derive(Clone)]
+pub struct LevelSource {
+    generator: Arc<Generator>,
+    pool: WorkerPool,
+    meshes: bool,
+}
+
+impl LevelSource {
+    pub fn open(&self, dimension: terrain::Dimension, saved: storage::SavedChunks, distance: i32) -> World {
+        let generator = Arc::new(self.generator.sibling(dimension));
+        World::with_meshing(generator, saved, distance, self.meshes, self.pool.clone())
+    }
+}
+
 impl World {
+    pub fn level_source(&self) -> LevelSource {
+        LevelSource {
+            generator: self.generator.clone(),
+            pool: self.workers.pool.clone(),
+            meshes: self.meshes_when_viewed,
+        }
+    }
+
     /// R16b: queues a block's Java event (at most 64 a tick) for the game
     /// to play at `pos` at the event's own volume and pitch.
     pub fn cue_sound(&mut self, pos: glam::DVec3, cue: crate::event_cues::Cue) {
@@ -1009,14 +1034,14 @@ impl World {
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
     /// `saved` contains edited chunks; `render_distance` is measured in 32-block chunks.
     pub fn new(generator: Arc<Generator>, saved: FxHashMap<IVec3, Arc<ChunkData>>, render_distance: i32) -> Self {
-        Self::with_meshing(generator, saved, render_distance, true)
+        Self::with_meshing(generator, saved, render_distance, true, WorkerPool::new())
     }
 
     /// Stream and simulate terrain without submitting render-mesh jobs or
     /// allocating meshing scratch space. Gameplay light is maintained by
     /// the same authority as a graphical world.
     pub fn new_headless(generator: Arc<Generator>, saved: FxHashMap<IVec3, Arc<ChunkData>>, distance: i32) -> Self {
-        Self::with_meshing(generator, saved, distance, false)
+        Self::with_meshing(generator, saved, distance, false, WorkerPool::new())
     }
 
     /// v1.14 Track 8: whether this is a guest's copy of its host's level.
@@ -1218,6 +1243,7 @@ impl World {
         saved: FxHashMap<IVec3, Arc<ChunkData>>,
         render_distance: i32,
         meshes_enabled: bool,
+        pool: WorkerPool,
     ) -> Self {
         // Build the per-state explosion tables while the world loads, not
         // in the frame of the first blast.
@@ -1231,7 +1257,7 @@ impl World {
             loot_sequences: Default::default(),
             loot_text: None,
             mods: Default::default(),
-            workers: Workers::new(generator.clone()),
+            workers: pool.attach(generator.clone()),
             generator,
             chunks: FxHashMap::default(),
             columns: FxHashMap::default(),
@@ -1542,7 +1568,7 @@ impl World {
     }
 
     pub fn worker_threads(&self) -> usize {
-        self.workers.threads
+        self.workers.pool.threads
     }
 
     /// Horizontal chunk distance² to the nearest view (the host's or a
@@ -2938,7 +2964,7 @@ impl World {
                 }
             }
         }
-        let threads = self.workers.threads;
+        let threads = self.workers.pool.threads;
         let rows = self.column_chunks() as usize;
         let queued = self.column_queue.after_frame(self.gen_in_flight.len() / rows, threads, COLUMN_QUEUE) * rows;
         let cap = self.mesh_queue.after_frame(self.mesh_in_flight, threads, MESH_QUEUE);

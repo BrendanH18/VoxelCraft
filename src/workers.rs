@@ -5,7 +5,7 @@
 //! Meshes and biome colours go ahead of generation: they finish chunks that
 //! are nearly ready to draw.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread;
 
 use crossbeam_channel::{Receiver, Sender, select_biased, unbounded};
@@ -88,12 +88,31 @@ pub enum JobResult {
     },
 }
 
-pub struct Workers {
+/// Every level of one save shares these threads and their scratch space.
+/// A queued job holds no level open, and its reply goes only to the
+/// originating world even when another level uses the same coordinates.
+#[derive(Clone)]
+pub(crate) struct WorkerPool {
     /// Meshes and biome colours, taken before `jobs`.
-    urgent: Sender<Job>,
-    jobs: Sender<Job>,
-    results: Receiver<JobResult>,
+    urgent: Sender<Queued>,
+    jobs: Sender<Queued>,
     pub threads: usize,
+}
+
+struct Queued {
+    job: Job,
+    level: Weak<LevelJobs>,
+}
+
+struct LevelJobs {
+    generator: Arc<Generator>,
+    send: Sender<JobResult>,
+}
+
+pub struct Workers {
+    pub pool: WorkerPool,
+    level: Arc<LevelJobs>,
+    results: Receiver<JobResult>,
 }
 
 #[cfg(test)]
@@ -116,13 +135,12 @@ fn column_light(generator: &Generator, chunks: &[LoadedChunk], scratch: &mut Scr
     Some(Box::new(ColumnLight::new(data, dimension.min_y(), dimension.has_skylight(), scratch)))
 }
 
-impl Workers {
+impl WorkerPool {
     /// Start terrain/mesh workers, leaving one available core for the main thread when possible.
     /// Each worker allocates meshing scratch space only when it receives a mesh job.
-    pub fn new(generator: Arc<Generator>) -> Self {
-        let (urgent_tx, urgent_rx) = unbounded::<Job>();
-        let (job_tx, job_rx) = unbounded::<Job>();
-        let (res_tx, res_rx) = unbounded::<JobResult>();
+    pub fn new() -> Self {
+        let (urgent_tx, urgent_rx) = unbounded::<Queued>();
+        let (job_tx, job_rx) = unbounded::<Queued>();
         // Leave one core for the render/main thread.
         let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).max(1);
         #[cfg(test)]
@@ -130,8 +148,6 @@ impl Workers {
         for i in 0..threads {
             let urgent_rx = urgent_rx.clone();
             let job_rx = job_rx.clone();
-            let res_tx = res_tx.clone();
-            let generator = generator.clone();
             thread::Builder::new()
                 .name(format!("worker-{i}"))
                 .spawn(move || {
@@ -142,14 +158,16 @@ impl Workers {
                             recv(urgent_rx) -> job => job,
                             recv(job_rx) -> job => job,
                         };
-                        let Ok(job) = job else { break };
+                        let Ok(Queued { job, level }) = job else { break };
+                        let Some(level) = level.upgrade() else { continue };
+                        let generator = &level.generator;
                         let result = match job {
                             Job::Generate(chunks, reader) => {
                                 let chunks: Vec<_> = chunks
                                     .into_iter()
-                                    .map(|pos| LoadedChunk::new(&generator, reader.as_ref(), pos))
+                                    .map(|pos| LoadedChunk::new(generator, reader.as_ref(), pos))
                                     .collect();
-                                let light = column_light(&generator, &chunks, &mut light_scratch);
+                                let light = column_light(generator, &chunks, &mut light_scratch);
                                 JobResult::Column(chunks, light)
                             }
                             Job::Foliage(col) => JobResult::Foliage {
@@ -171,22 +189,62 @@ impl Workers {
                                 }
                             }
                         };
-                        if res_tx.send(result).is_err() {
-                            break;
-                        }
+                        // Losing a level never stops a sibling's worker.
+                        let _ = level.send.send(result);
                     }
                 })
                 .expect("spawn worker thread");
         }
-        Self { urgent: urgent_tx, jobs: job_tx, results: res_rx, threads }
+        Self { urgent: urgent_tx, jobs: job_tx, threads }
     }
 
+    pub fn attach(self, generator: Arc<Generator>) -> Workers {
+        let (send, results) = unbounded();
+        Workers { pool: self, level: Arc::new(LevelJobs { generator, send }), results }
+    }
+}
+
+impl Workers {
     pub fn submit(&self, job: Job) {
-        let queue = if matches!(job, Job::Generate(..)) { &self.jobs } else { &self.urgent };
-        let _ = queue.send(job);
+        let queue = if matches!(job, Job::Generate(..)) { &self.pool.jobs } else { &self.pool.urgent };
+        let _ = queue.send(Queued { job, level: Arc::downgrade(&self.level) });
     }
 
     pub fn try_recv(&self) -> Option<JobResult> {
         self.results.try_recv().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::terrain::Dimension;
+
+    #[test]
+    fn one_pool_routes_jobs_back_to_their_own_level_and_survives_a_close() {
+        let pool = WorkerPool::new();
+        let level = |d| pool.clone().attach(Arc::new(Generator::for_dimension(123, d)));
+        let nether = level(Dimension::Nether);
+        let end = level(Dimension::End);
+        let col = IVec2::new(2, -7);
+        for w in [&nether, &end] {
+            w.submit(Job::Foliage(col));
+        }
+        let receive = |w: &Workers| {
+            let result = w.results.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+            let JobResult::Foliage { pos, tints, .. } = result else { panic!("expected column colours") };
+            assert_eq!(pos, col);
+            assert_eq!(tints, w.level.generator.tint_biomes(col.x, col.y));
+            tints
+        };
+        let end_tints = receive(&end);
+        assert_ne!(receive(&nether), end_tints);
+        for x in 0..24 {
+            nether.submit(Job::Foliage(IVec2::new(x, 2)));
+        }
+        drop(nether);
+        end.submit(Job::Foliage(col));
+        assert_eq!(receive(&end), end_tints);
+        assert!(end.try_recv().is_none());
     }
 }

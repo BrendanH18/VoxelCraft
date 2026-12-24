@@ -22,7 +22,7 @@ pub use types::{BedRule, Clock, DimensionType, Gameplay};
 pub use visual::Visuals;
 
 /// Limits on one world (also checked for a LAN host). A world may keep
-/// every level it visits open and each level owns a pool of workers.
+/// every level it visits open. They share one streaming worker pool.
 pub const MAX_CUSTOM: usize = 16;
 pub const MAX_TEXT: usize = 60_000;
 pub const MAX_ID: usize = 192;

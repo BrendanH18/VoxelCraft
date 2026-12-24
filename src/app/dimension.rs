@@ -8,6 +8,7 @@
 //! furnaces, chests and items; `nether/level.txt` holds the Nether's.
 
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -742,9 +743,8 @@ impl Game {
             log::info!("travelling to the {} ({} modified chunks)", to.name(), chunks.len());
             let loot_sequences = std::mem::take(&mut self.world.loot_sequences);
             let maps = std::mem::take(&mut self.world.maps);
-            let generator = Arc::new(self.world.generator.sibling(to));
-            let mut left =
-                std::mem::replace(&mut self.world, World::new(generator, chunks, self.settings.render_distance));
+            let other = self.world.level_source().open(to, chunks, self.settings.render_distance);
+            let mut left = std::mem::replace(&mut self.world, other);
             self.world.maps = maps;
             self.world.loot_sequences = loot_sequences;
             self.world.set_simulation_distance(self.settings.simulation_distance);

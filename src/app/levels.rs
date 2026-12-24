@@ -88,7 +88,7 @@ impl Level {
 /// the current world's mutable state. A command may need these while it
 /// already holds both.
 pub(super) struct Loader {
-    generator: std::sync::Arc<crate::world::terrain::Generator>,
+    source: crate::world::LevelSource,
     mods: voxelcraft::mods::Mods,
     render_distance: i32,
     simulation_distance: i32,
@@ -98,7 +98,7 @@ pub(super) struct Loader {
 impl Loader {
     pub(super) fn new(game: &Game) -> Self {
         Self {
-            generator: game.world.generator.clone(),
+            source: game.world.level_source(),
             mods: game.mods.server.clone(),
             render_distance: game.settings.render_distance,
             simulation_distance: game.settings.simulation_distance,
@@ -115,11 +115,11 @@ impl Loader {
         d: Dimension,
     ) -> (Level, Option<String>) {
         let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
-        let mut world = World::new(std::sync::Arc::new(self.generator.sibling(d)), chunks, self.render_distance);
+        let mut world = self.source.open(d, chunks, self.render_distance);
         world.set_simulation_distance(self.simulation_distance);
         world.set_background(true);
         let regions = dimension::attach_regions(&mut world, root, d, &props, self.writable);
-        let mut entities = crate::entity::Entities::new(self.generator.seed);
+        let mut entities = crate::entity::Entities::new(world.generator.seed);
         let mut tickets = Tickets::default();
         dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
         let level = Level::new(d, world, entities, tickets, EmptyTime::default());
@@ -334,18 +334,26 @@ impl Game {
             return;
         }
         let here = order(self.dimension);
-        let mut i = 0;
-        while i < self.levels.len() {
-            if (order(self.levels[i].dimension) < here) == before {
-                self.with_level(i, |g| {
-                    g.tick_unattended();
-                    g.mod_level_tick();
-                });
-                let level = &mut self.levels[i];
-                self.mobs.entities.reports.adopt(&mut level.entities.reports);
-                self.world.reports.adopt(&mut level.world.reports);
-            }
-            i += 1;
+        // Opening a level from a command appends it. Walk the keys, not
+        // the order of first visits. A newly opened level whose turn has
+        // passed waits for the next tick. No indices survive a level tick.
+        let mut previous = None;
+        while let Some((key, i)) = self
+            .levels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (order(l.dimension), i))
+            .filter(|(key, _)| (*key < here) == before && previous.is_none_or(|p| *key > p))
+            .min()
+        {
+            previous = Some(key);
+            self.with_level(i, |g| {
+                g.tick_unattended();
+                g.mod_level_tick();
+            });
+            let level = &mut self.levels[i];
+            self.mobs.entities.reports.adopt(&mut level.entities.reports);
+            self.world.reports.adopt(&mut level.world.reports);
         }
     }
 
