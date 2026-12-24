@@ -162,6 +162,45 @@ fn selection_order_repeat_delay_interaction_priority_and_contents() {
 }
 
 #[test]
+fn editing_map_blocks_keeps_their_saved_settings_and_normal_use_still_opens_the_editor() {
+    let (mut w, mut s, mut e) = scene(Block::STRUCTURE_BLOCK);
+    w.structure_author(AT, "Ada");
+    let original = w.structure_serial(AT).unwrap();
+    assert!(matches!(click(&mut s, &mut w, &mut e, false), Used::EditStructureBlock { cell: AT }));
+    assert_eq!(select(&mut s, &mut w, &mut e, false), Feedback::Selected("mode", "load"));
+    for _ in 0..4 {
+        let Feedback::Updated("mode", value) = update(&mut s, &mut w, &mut e, true) else {
+            panic!("expected a structure block mode");
+        };
+        let record = w.structure_block(AT).unwrap();
+        assert!(record.mode.name().eq_ignore_ascii_case(value));
+        assert_eq!(w.get_block(AT), Some(record.mode.block()));
+        assert_eq!(record.author, "Ada");
+        assert_eq!(w.structure_serial(AT), Some(original));
+    }
+    assert_eq!(w.get_block(AT), Some(Block::STRUCTURE_BLOCK));
+    assert!(w.set_block(AT, Block::JIGSAW));
+    let mut data = w.jigsaw_block(AT).unwrap().clone();
+    data.pool = "workshop:lanterns".into();
+    data.target = "workshop:cap".into();
+    assert!(w.set_jigsaw(AT, data.clone()));
+    let original = w.jigsaw_serial(AT).unwrap();
+    assert!(matches!(click(&mut s, &mut w, &mut e, false), Used::EditJigsaw { cell: AT }));
+    assert_eq!(select(&mut s, &mut w, &mut e, false), Feedback::Selected("orientation", "north_up"));
+    let mut visited = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        let Feedback::Updated("orientation", value) = update(&mut s, &mut w, &mut e, true) else {
+            panic!("expected a jigsaw orientation");
+        };
+        assert!(visited.insert(value));
+        assert!(properties(w.get_block(AT).unwrap()).contains(&("orientation", value)));
+        assert_eq!(w.jigsaw_block(AT), Some(&data));
+        assert_eq!(w.jigsaw_serial(AT), Some(original));
+    }
+    assert_eq!(w.get_block(AT), Some(Block::JIGSAW));
+}
+
+#[test]
 fn a_pickable_entity_blocks_both_actions() {
     let (mut w, mut s, mut e) = scene(Block::LOG);
     e.spawn(voxelcraft::entity::MobKind::Zombie, DVec3::new(6.0, 145., 4.5));
