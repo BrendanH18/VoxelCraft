@@ -905,6 +905,21 @@ impl<'a> Server<'a> {
         self.levels.iter().position(|l| l.dimension == dimension)
     }
 
+    /// The borrowed indices of previously resolved targets must not change
+    /// when a function opens another level. Usually the app already lent
+    /// them in order so a selector can take the direct path.
+    fn levels_in_order(&self) -> impl Iterator<Item = (usize, &LevelRef<'a>)> {
+        let mut indices = Vec::new();
+        if !self.levels.is_sorted_by_key(|l| l.dimension.level_order()) {
+            indices.extend(0..self.levels.len());
+            indices.sort_unstable_by_key(|&i| self.levels[i].dimension.level_order());
+        }
+        (0..self.levels.len()).map(move |i| {
+            let index = indices.get(i).copied().unwrap_or(i);
+            (index, &self.levels[index])
+        })
+    }
+
     /// Make the level available without generating a chunk. In particular,
     /// a function can use `forceload` before anyone has visited this level.
     /// Keep existing indices stable for selectors already being evaluated.

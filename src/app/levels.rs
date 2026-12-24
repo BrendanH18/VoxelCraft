@@ -130,13 +130,8 @@ impl Loader {
 
 /// `MinecraftServer.getAllLevels`' order: the Overworld, then the Nether,
 /// then the End, followed by the packs' resource keys.
-pub(super) fn order(d: Dimension) -> (u8, &'static str) {
-    match d {
-        Dimension::Overworld => (0, ""),
-        Dimension::Nether => (1, ""),
-        Dimension::End => (2, ""),
-        Dimension::Custom(_) => (3, d.name()),
-    }
+pub(super) fn order(d: Dimension) -> (u8, &'static str, &'static str) {
+    d.level_order()
 }
 
 /// The dimensions to open as background levels, oldest need first: those

@@ -165,6 +165,22 @@ fn entity_selectors_read_each_level_in_order() {
 }
 
 #[test]
+fn arbitrary_entity_limits_keep_level_order_when_a_function_opens_levels_late() {
+    let mut g = Game::new();
+    let (reply, _) = g.with(|s| {
+        // The Nether was open first. Keep existing command targets' level
+        // indices intact while finding entities in registry order.
+        s.levels.reverse();
+        let result = s.run(0, PermissionLevel::Owners, "tag @e[type=!zombie,limit=1] add first");
+        assert_eq!(s.levels[0].dimension, Nether);
+        result
+    });
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    assert!(g.players[0].1.tags.has("first"));
+    assert!(!g.players[1].1.tags.has("first"));
+}
+
+#[test]
 fn nearest_compares_raw_distance_across_levels() {
     let mut g = Game::new();
     // `ORDER_NEAREST` sorts by `distanceToSqr` from the source's position,

@@ -501,7 +501,7 @@ impl Selector {
                 *spent += server.look;
                 let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
                 let found = uuid.and_then(|u| {
-                    let mut levels = server.levels.iter().enumerate();
+                    let mut levels = server.levels_in_order();
                     levels.find_map(|(l, level)| {
                         let player = (0..server.players.len()).find(|&i| {
                             server.in_level(Target::Player(i), level.dimension)
@@ -545,8 +545,8 @@ impl Selector {
                 .collect()
         };
         if self.entities {
-            for level in 0..server.levels.len() {
-                let dimension = server.levels[level].dimension;
+            for (level, current) in server.levels_in_order() {
+                let dimension = current.dimension;
                 if found.len() >= enough || (self.here && dimension != source.dimension) {
                     continue;
                 }
@@ -554,7 +554,7 @@ impl Selector {
                 let left = enough - found.len();
                 let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, dimension));
                 found.extend(players.filter(|&t| self.matches(server, source, t, origin)).take(left));
-                let entities = &*server.levels[level].entities;
+                let entities = &*current.entities;
                 let left = enough - found.len();
                 *spent += entities.targets().count() as u64;
                 let fits = entities.targets().map(|k| Target::Entity(level, k));

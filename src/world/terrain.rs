@@ -262,6 +262,21 @@ impl Dimension {
         }
     }
 
+    /// Java's `WorldDimensions.keysInOrder` puts the built-ins first.
+    /// Give pack levels a stable order with `Identifier.compareTo` (path,
+    /// then namespace), irrespective of which players visited them first.
+    pub fn level_order(self) -> (u8, &'static str, &'static str) {
+        match self {
+            Self::Overworld => (0, "", ""),
+            Self::Nether => (1, "", ""),
+            Self::End => (2, "", ""),
+            Self::Custom(_) => {
+                let (namespace, path) = self.name().split_once(':').expect("validated resource key");
+                (3, path, namespace)
+            }
+        }
+    }
+
     /// Resource identifiers for commands, packs and mods.
     pub fn id(self) -> &'static str {
         match self {
