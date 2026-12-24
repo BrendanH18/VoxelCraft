@@ -311,15 +311,23 @@ fn displays_and_triggers_copy_to_a_fresh_identity_in_their_saved_pose() {
         ("interaction", "{width:1.25f,response:true}"),
         ("block_display", "{block_state:{id:\"minecraft:diamond_block\"}}"),
         ("item_display", "{item:{id:\"minecraft:apple\"}}"),
-        (
-            "text_display",
-            "{Tags:[label],text:\"Lantern\",interpolation_duration:20,transformation:{translation:[0f,1f,0f]}}",
-        ),
+        ("text_display", "{Tags:[label],text:\"Lantern\"}"),
     ] {
         let cmd = format!("summon {id} 9.5 80.5 8.5 {data}");
         let reply = g.server().run(0, OP, &cmd);
         assert!(reply.errors.is_empty(), "{:?}", reply.errors);
     }
+    // Start a transition from the identity. The template must save the
+    // final transform, even on the first frame of the original's move.
+    let reply = g.server().run(
+        0,
+        OP,
+        "data merge entity @e[type=text_display,tag=label,limit=1] {start_interpolation:0,interpolation_duration:20,transformation:{translation:[0f,1f,0f]}}",
+    );
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    let label = g.entities.displays[4].display().unwrap();
+    assert_eq!(label.at(0.).transformation.translation, glam::Vec3::ZERO);
+    assert_eq!(label.at(20.).transformation.translation, glam::Vec3::Y);
     g.edit(Action::Save, Entity { ignore_entities: false, ..save() });
     g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
     let to = P + IVec3::Z * 5;
