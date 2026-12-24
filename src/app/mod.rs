@@ -3207,7 +3207,11 @@ impl Game {
     fn interaction_cover(
         &self,
         viewer: &voxelcraft::session::PlayerSession,
+        slot: usize,
     ) -> Option<voxelcraft::spectating::PlayerCover> {
+        if self.mobs.entities.displays.is_empty() && !viewer.holds_debug_stick(slot) {
+            return None;
+        }
         let host = self.host_present().then_some(&self.session);
         let others = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
         self.mobs.entities.interaction_cover(viewer, host.into_iter().chain(others))
@@ -3221,7 +3225,7 @@ impl Game {
         let sneaking = self.sneak_building();
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
-        let cover = self.interaction_cover(&self.session);
+        let cover = self.interaction_cover(&self.session, self.body.actions.selected);
         let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = hands::Actor {
                 session: &mut self.session,

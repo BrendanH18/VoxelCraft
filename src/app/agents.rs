@@ -839,7 +839,7 @@ impl Game {
                     }
                     // Review S6: the rules as they are now, not as of the
                     // profile's last tick (a restored profile has had none).
-                    let cover = self.interaction_cover(&bot.agent.session);
+                    let cover = self.interaction_cover(&bot.agent.session, bot.agent.selected);
                     let result = self.mobs.entities.with_interaction_cover(cover, |entities| {
                         bot.agent.execute_with_rules(command, &self.gamerules, &mut self.world, entities, &others)
                     });
@@ -885,6 +885,16 @@ impl Game {
         }
         let mut respawns = Vec::new();
         let attackers = self.player_attackers();
+        // A held CLI mine can run for many ticks. Recheck nearby players
+        // here before taking their sessions out of the level.
+        let mut covers = Vec::new();
+        for bot in self.agents.players.values().filter(|b| b.active && b.reply.is_some() && b.agent.remaining > 0) {
+            if bot.agent.session.holds_debug_stick(bot.agent.selected)
+                && let Some(cover) = self.interaction_cover(&bot.agent.session, bot.agent.selected)
+            {
+                covers.push((bot.id, cover));
+            }
+        }
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
         // v1.7 Track 6: where each player is, for `/spectate`'s cameras:
@@ -915,7 +925,10 @@ impl Game {
                 bot.agent.session.operator =
                     PermissionLevel::guest(self.allow_commands, self.agents.cheats) >= PermissionLevel::Gamemasters;
             }
-            bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
+            let cover = covers.iter().find_map(|&(id, cover)| (id == bot.id).then_some(cover));
+            self.mobs.entities.with_interaction_cover(cover, |entities| {
+                bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules);
+            });
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.
             // v1.0 gap Track 8g: any attacker, mob or player.
@@ -1112,7 +1125,7 @@ mod tests {
     use super::*;
     #[test]
     fn debug_stick_cli_click_checks_current_access_and_replies_once() {
-        use crate::app::server::tests::{cli_request, open_test_server};
+        use crate::app::server::tests::{cli_request, open_test_server, start_cli_request};
         use crate::inventory::Stack;
         use crate::item::Item;
         use crate::world::block::Block;
@@ -1128,6 +1141,14 @@ mod tests {
         agent.set_mode(voxelcraft::rules::GameMode::Creative);
         agent.session.inventory.slots[0] = Some(Stack::new(Item::DEBUG_STICK, 1));
         game.agents.insert("Agent".into(), agent);
+        let blocked = start_cli_request(&mut game, "mine 1");
+        // The host moved into the ray after the command arrived.
+        game.session.player.pos = DVec3::new(5.5, 64., 4.5);
+        game.tick_agents();
+        let reply = blocked();
+        assert!(reply.get("message").is_none(), "{reply}");
+        assert_eq!(game.world.get_block(cell), Some(Block::LOG));
+        game.session.player.pos.x = 7.5;
         let select = cli_request(&mut game, "attack");
         assert_eq!(select["message"], r#"selected "axis" (y)"#, "{select}");
         let observe = cli_request(&mut game, "observe");

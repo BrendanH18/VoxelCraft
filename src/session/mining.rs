@@ -175,7 +175,8 @@ impl PlayerSession {
             world
                 .raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
                 .map(|h| (h.cell, h.normal))
-        } else if held.is_some_and(|s| s.item == Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities) {
+        } else if held.is_some_and(|s| s.item == Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities, slot)
+        {
             None
         } else {
             self.block_target_with(world, slot)

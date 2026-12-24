@@ -201,6 +201,28 @@ fn editing_map_blocks_keeps_their_saved_settings_and_normal_use_still_opens_the_
 }
 
 #[test]
+fn a_nearer_player_covers_the_block_even_without_display_entities() {
+    let (mut w, mut s, mut e) = scene(Block::LOG);
+    let mut other = PlayerSession::new(PlayerId(2), DVec3::new(6., 145., 4.5));
+    let cover = e.interaction_cover(&s, [&s, &other].into_iter());
+    assert!(cover.is_some());
+    e.with_interaction_cover(cover, |e| {
+        assert_eq!(s.tick_mining(0, &mut w, e, &Default::default()), Err("no block in reach"));
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        assert!(s.use_held(0, &mut w, e, &ctx).unwrap().is_none());
+    });
+    assert_eq!(s.inventory.get(0), Some(stick()));
+    assert_eq!(w.get_block(AT), Some(Block::LOG));
+    other.player.pos.x = 8.5;
+    let cover = e.interaction_cover(&s, [&other].into_iter());
+    assert!(cover.is_some());
+    e.with_interaction_cover(cover, |e| {
+        assert_eq!(select(&mut s, &mut w, e, false), Feedback::Selected("axis", "y"));
+        assert!(matches!(update(&mut s, &mut w, e, false), Feedback::Updated("axis", _)));
+    });
+}
+
+#[test]
 fn a_pickable_entity_blocks_both_actions() {
     let (mut w, mut s, mut e) = scene(Block::LOG);
     e.spawn(voxelcraft::entity::MobKind::Zombie, DVec3::new(6.0, 145., 4.5));

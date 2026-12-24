@@ -1435,7 +1435,7 @@ impl Game {
         body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
         let protected_spawn = self.spawn_protection_for(name);
-        let cover = self.interaction_cover(session);
+        let cover = self.interaction_cover(session, bot.agent.selected);
         let bot = self.agents.players.get_mut(name)?;
         if let Some(operator) = operator {
             bot.agent.session.operator = operator;

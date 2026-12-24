@@ -148,7 +148,8 @@ fn root_of(entities: &Entities, key: Key) -> Option<u32> {
     }
 }
 
-/// A player's box can hide an interaction even when PvP is disabled.
+/// A player's box can hide an interaction or an editable block even
+/// when PvP is disabled.
 /// Retain only the nearest intersection while the server splits off
 /// mutable access to the acting session and level.
 #[derive(Clone, Copy, Debug)]
@@ -163,11 +164,12 @@ impl Entities {
         me: &PlayerSession,
         others: impl Iterator<Item = &'a PlayerSession>,
     ) -> Option<PlayerCover> {
-        if self.displays.is_empty() || !me.mode.can_interact() {
+        if !me.mode.can_interact() {
             return None;
         }
         let root = root_vehicle(self, None, me.player.vehicle);
         let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
+        let reach = me.entity_reach().max(me.block_reach());
         let distance = others
             .filter(|s| !std::ptr::eq(*s, me) && stands(s))
             .filter(|s| root.is_none() || root_vehicle(self, None, s.player.vehicle) != root)
@@ -175,7 +177,7 @@ impl Entities {
                 let (min, max) = player_box(s);
                 ray_aabb(eye, dir, min, max)
             })
-            .filter(|&at| at < me.entity_reach())
+            .filter(|&at| at < reach)
             .min_by(f64::total_cmp)?;
         Some(PlayerCover { viewer: me.id, distance })
     }

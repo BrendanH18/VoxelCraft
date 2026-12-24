@@ -70,8 +70,23 @@ impl PlayerSession {
 
     /// `LocalPlayer.pick` stops at a pickable entity even if it doesn't
     /// interact with the stick. This also applies to a CLI player's mine.
-    pub(super) fn debug_stick_occluded(&self, world: &World, entities: &crate::entity::Entities) -> bool {
-        crate::spectating::seen(world, entities, self, std::iter::empty::<((), &Self)>()).is_some()
+    pub(super) fn debug_stick_occluded(&self, world: &World, entities: &crate::entity::Entities, slot: usize) -> bool {
+        if let Some(cover) = entities.interaction_cover
+            && cover.viewer == self.id
+            && self
+                .block_hit_with(world, slot)
+                .is_some_and(|hit| cover.distance < hit.point.distance(self.player.eye()))
+        {
+            return true;
+        }
+        crate::spectating::seen_with_light(
+            world,
+            entities,
+            self,
+            std::iter::empty::<((), &Self)>(),
+            self.holds_light(slot),
+        )
+        .is_some()
     }
 
     pub(super) fn debug_stick(

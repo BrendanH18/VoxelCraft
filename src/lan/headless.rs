@@ -455,6 +455,9 @@ impl HeadlessHost {
                         self.levels.iter().find(|l| l.dimension == d).map(|l| &l.entities)
                     };
                     let cover = entities.and_then(|e| {
+                        if e.displays.is_empty() && !agent.session.holds_debug_stick(agent.selected) {
+                            return None;
+                        }
                         let others =
                             self.players.iter().filter(|(n, _)| self.dimension_of(n) == d).map(|(_, a)| &a.session);
                         e.interaction_cover(&agent.session, others)
@@ -532,6 +535,17 @@ impl HeadlessHost {
                     None => continue,
                 },
             };
+            let viewer = &self.players[name];
+            let cover = if viewer.session.holds_debug_stick(viewer.selected) {
+                let others = self
+                    .players
+                    .iter()
+                    .filter(|(n, _)| self.dimensions.get(*n).copied().unwrap_or_default() == d)
+                    .map(|(_, a)| &a.session);
+                entities.interaction_cover(&viewer.session, others)
+            } else {
+                None
+            };
             let agent = self.players.get_mut(name).unwrap();
             // v1.10 Track 1: a player now in another level is welcomed to
             // it, and gets that level's chunks afresh.
@@ -551,7 +565,9 @@ impl HeadlessHost {
             }
             if !travelling {
                 std::mem::swap(&mut world.maps, &mut maps);
-                agent.tick_rules(world, entities, Difficulty::Normal, &GameRules::default());
+                entities.with_interaction_cover(cover, |entities| {
+                    agent.tick_rules(world, entities, Difficulty::Normal, &GameRules::default());
+                });
                 std::mem::swap(&mut world.maps, &mut maps);
             }
             let world = &*world;

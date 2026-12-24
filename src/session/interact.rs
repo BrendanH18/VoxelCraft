@@ -739,7 +739,7 @@ impl PlayerSession {
                 world.emit_game_event(at, crate::world::vibration::GameEvent::Shear, self.event_source(), None);
             }
             self.entity_use_event(world, entities, u, target);
-        } else if held == Some(Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities) {
+        } else if held == Some(Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities, slot) {
             return Ok(None);
         }
         // v1.13 Track 5: the held item's turn, unless the block takes the click.
