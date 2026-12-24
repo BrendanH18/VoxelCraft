@@ -125,6 +125,35 @@ pub(crate) fn is_data(rel: &str, overlays: &[String]) -> bool {
         || overlays.iter().any(|o| rel.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with("/data/")))
 }
 
+impl Repository {
+    /// For the title screen's experimental settings warning. Inspect only
+    /// file names, including selected overlays, without loading the packs
+    /// or publishing a registry. Opening the world still validates them.
+    pub fn has_dimensions(&self) -> bool {
+        self.selected().any(|pack| {
+            let is_stem = |rel: &str| {
+                let data = rel.strip_prefix("data/").or_else(|| {
+                    pack.overlays.iter().find_map(|o| rel.strip_prefix(o.as_str())?.strip_prefix("/data/"))
+                });
+                data.and_then(|p| file_id(p, "dimension", ".json"))
+                    .is_some_and(|id| crate::world::custom_dimension::valid_key(&id))
+            };
+            match &pack.location {
+                Location::BuiltIn => false,
+                Location::Folder(dir) => {
+                    let mut found = Vec::new();
+                    walk(dir, "", &pack.overlays, &mut found, &mut Vec::new());
+                    found.iter().any(|(name, _)| is_stem(name))
+                }
+                Location::Zip(file) => {
+                    crate::resource_pack::zip::Zip::open(file).is_ok_and(|zip| zip.names().any(is_stem))
+                }
+                Location::Mod(m) => crate::mods::packs::has_data_path(m, is_stem),
+            }
+        })
+    }
+}
+
 /// Reads one pack's `data/` tree (`PathPackResources`, `FilePackResources`)
 /// with its overlays over it (`OverlayedPackResources`: the last overlay
 /// first, then the others, then the pack's root). `warn` gets Java's log

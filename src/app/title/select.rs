@@ -177,6 +177,9 @@ pub(super) fn open<H: TitleHost>(host: &H, world: &Summary, stale: Rc<Cell<bool>
     }
     match world.newer() {
         Some(version) => Step::push(prompts::BackupConfirm::downgrade(world.clone(), version)),
+        None if world.has_dimensions(host.saves_dir(), &host.installed_mods()) => {
+            Step::push(prompts::BackupConfirm::experimental(world))
+        }
         None => play(host, &world),
     }
 }

@@ -67,6 +67,22 @@ pub(in crate::app) struct PackChoice {
     pub mods: Vec<Arc<voxelcraft::mods::Mod>>,
 }
 
+/// Apply the same defaults and automatic discoveries as world startup.
+/// Only check the selection when the player opens or creates a world.
+pub(super) fn has_dimensions(
+    dir: Option<PathBuf>,
+    config: &DataPackConfig,
+    mods: &[Arc<voxelcraft::mods::Mod>],
+) -> bool {
+    if mods.is_empty() && !dir.as_ref().is_some_and(|dir| dir.is_dir()) {
+        return false;
+    }
+    let mut repo = Repository::new(dir);
+    repo.set_mods(mods);
+    repo.configure(config, |_| {});
+    repo.has_dimensions()
+}
+
 /// `CreateWorldScreen.getOrCreateTempDataPackDir`: a fresh `mcworld-` folder.
 pub(in crate::app) fn temp_dir() -> std::io::Result<PathBuf> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());

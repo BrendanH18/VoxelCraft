@@ -1,4 +1,4 @@
-//! Java's backup prompt before opening a world saved by a newer version
+//! Java's backup prompt for experimental worlds and newer versions
 //! (`BackupConfirmScreen`, as `WorldOpenFlows` uses it for a downgrade), and
 //! the "Creating Backup" screen shown while a backup runs. Backups use the
 //! updater's backup code ([`crate::update::backup::backup_world`]).
@@ -31,6 +31,7 @@ pub(in crate::app) enum Id {
 /// or cancel.
 pub(in crate::app) struct BackupConfirm {
     world: Summary,
+    title: &'static str,
     warning: String,
 }
 
@@ -43,7 +44,17 @@ impl BackupConfirm {
             saved.short(),
             Version::current().short()
         );
-        Self { world, warning }
+        Self { world, title: "Downgrading a world is not supported", warning }
+    }
+
+    /// A custom level makes the registry experimental in
+    /// `WorldDimensions.bake`. Offer a backup before opening the save.
+    pub fn experimental(world: Summary) -> Self {
+        Self {
+            world,
+            title: "This world uses experimental settings",
+            warning: "Custom dimensions can change when their packs change. Create a backup before loading to keep a copy of this world.".into(),
+        }
     }
 
     /// The warning's lines and how far the screen moves up to fit a short
@@ -91,7 +102,7 @@ impl<H: TitleHost> Screen<H> for BackupConfirm {
         let centred = |ui: &mut Ui, y: f32, text: &str, color| {
             ui.text(((size.0 - Ui::text_width(text)) / 2.0).floor(), y, text, color);
         };
-        centred(ui, 50.0 + shift, "Downgrading a world is not supported", SEVERE);
+        centred(ui, 50.0 + shift, self.title, SEVERE);
         for (i, line) in lines.iter().enumerate() {
             centred(ui, 70.0 + shift + i as f32 * LINE, line, [1.0, 1.0, 1.0, 1.0]);
         }

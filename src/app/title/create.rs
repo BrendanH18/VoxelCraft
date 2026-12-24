@@ -157,7 +157,7 @@ pub(in crate::app) struct CreateWorld {
     /// v1.6 Track 1: the temporary pack folder and the packs chosen.
     packs: Rc<RefCell<Option<PackChoice>>>,
     /// The world was created, which takes the pack folder over.
-    created: std::cell::Cell<bool>,
+    created: Rc<std::cell::Cell<bool>>,
 }
 
 impl Drop for CreateWorld {
@@ -186,7 +186,7 @@ impl CreateWorld {
             pointer: ((-1.0, -1.0), (0.0, 0.0)),
             turning: 0.0,
             packs: Rc::default(),
-            created: std::cell::Cell::new(false),
+            created: Rc::default(),
         }
     }
 
@@ -281,7 +281,7 @@ impl CreateWorld {
     /// spectators, and its sun stands still: it takes neither the game rules
     /// nor the data packs. As it starts, `setupDebugLevel` makes it Normal
     /// and locks that (`Game::set_up_debug_world`).
-    fn new_world<H: TitleHost>(&self, host: &H) -> Action {
+    fn new_world(&self) -> NewWorld {
         let debug = self.is_debug();
         let (options, bonus_chest) = self.world.options(self.hardcore());
         let mut rules = self.rules.borrow().clone();
@@ -289,7 +289,7 @@ impl CreateWorld {
             rules = GameRules::default();
             rules.set("advance_time", "false").expect("a rule of the game's");
         }
-        let new = NewWorld {
+        NewWorld {
             name: self.name(),
             seed: parse_seed(self.world.seed.text()),
             mode: match self.mode {
@@ -304,10 +304,34 @@ impl CreateWorld {
             data_packs: self.packs.borrow().clone().filter(|_| !debug),
             options,
             bonus_chest,
+        }
+    }
+
+    /// Keep the temporary directory with the screen until the player
+    /// actually chooses to create the world, including after a cancellation.
+    fn create<H: TitleHost>(&self, host: &mut H) -> Step<H> {
+        let new = self.new_world();
+        let mods = host.installed_mods();
+        let experimental = match &new.data_packs {
+            Some(c) => super::data_packs::has_dimensions(Some(c.dir.clone()), &c.config, mods.mods()),
+            None => super::data_packs::has_dimensions(None, &DataPackConfig::default(), mods.mods()),
         };
-        // The folder of packs a Debug world leaves behind goes with the screen.
-        self.created.set(!debug);
-        Action::Play(self.folder(host), Some(new))
+        let created = Rc::clone(&self.created);
+        let proceed = move |host: &mut H| {
+            let folder = folder_for(&new.name, |d| host.saves_dir().join(d).exists());
+            // Debug worlds leave the temporary folder with this screen.
+            created.set(new.data_packs.is_some());
+            Step::Out(Action::Play(folder, Some(new)))
+        };
+        if experimental {
+            return Step::push(gui::Confirm::new(
+                "Create a world with experimental settings?",
+                vec!["The selected packs add custom dimensions. Changes to these packs may make parts of the world unavailable.".into()],
+                "Yes",
+                proceed,
+            ).no("No"));
+        }
+        proceed(host)
     }
 
     /// `CycleButton.cycleValue`: the value `by` steps on.
@@ -481,7 +505,7 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         match id {
             Id::Tab(tab) => self.tab = tab,
-            Id::Name | Id::Seed | Id::Create => return Step::Out(self.new_world(host)),
+            Id::Name | Id::Seed | Id::Create => return self.create(host),
             Id::Mode | Id::Difficulty | Id::AllowCommands | Id::WorldType | Id::Structures | Id::BonusChest => {
                 let held = host.modifiers();
                 self.turn(id, if held.shift_key() { -1 } else { 1 }, held.alt_key());

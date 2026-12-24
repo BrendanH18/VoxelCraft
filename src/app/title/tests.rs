@@ -669,6 +669,63 @@ fn world_icons_load_bounded_and_fall_back_safely() {
 }
 
 #[test]
+fn dimensions_offer_a_backup_and_ask_before_creating_a_world() {
+    let mut host = Host::new("dimensions");
+    let path = host.world("kept", "name=Studio\n", 1);
+    let packs = path.join("datapacks").join("workshop");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
+    let stem = "data/workshop/dimension/rooms/blue_floor.json";
+    for file in ["pack.mcmeta", stem] {
+        let dest = packs.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(example.join(file), dest).unwrap();
+    }
+    assert!(asks_first(&host.saves, "kept", &host.mods));
+    let mut stack = stack_at(&host);
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 3);
+    stack.nav(&mut host, Nav::Back, SIZE);
+    assert_eq!(stack.depth(), 2);
+    key(&mut stack, &mut host, KeyCode::Enter);
+    let backup = buttons(&stack, &host)[0].0;
+    assert!(click(&mut stack, &mut host, backup).is_none());
+    let (dir, _) = played(tick_until(&mut stack, &mut host, |_, _| false)).unwrap();
+    assert_eq!(dir, "kept");
+    assert_eq!(host_backups(&host), 1);
+
+    let world = worlds::summary(&host.saves, "kept").unwrap();
+    let mut stack = over_title(CreateWorld::recreate(&mut host, &world));
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    let no = buttons(&stack, &host)[1].0;
+    assert!(click(&mut stack, &mut host, no).is_none());
+    assert_eq!(stack.depth(), 2);
+    let create = stack.peek(&host, SIZE).0.slots.len() - 2;
+    assert!(click(&mut stack, &mut host, create).is_none());
+    let yes = buttons(&stack, &host)[0].0;
+    let (_, new) = played(click(&mut stack, &mut host, yes)).unwrap();
+    let choice = new.unwrap().data_packs.unwrap();
+    drop(stack);
+    assert!(choice.dir.join("workshop").join(stem).is_file(), "kept through cancellation");
+    std::fs::remove_dir_all(choice.dir).unwrap();
+
+    // Disabled packs contribute nothing. An installed mod can add a
+    // dimension even if the player never visited Select Data Packs.
+    let config = voxelcraft::datapack::DataPackConfig { disabled: vec!["file/workshop".into()], ..Default::default() };
+    std::fs::write(path.join("level.txt"), format!("seed=42\ndatapacks={}\n", config.serialize())).unwrap();
+    assert!(!asks_first(&host.saves, "kept", &host.mods));
+    host.mods = std::sync::Arc::new(voxelcraft::mods::Installed::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods"),
+    ));
+    assert!(asks_first(&host.saves, "kept", &host.mods));
+    let mut stack = over_title(CreateWorld::new());
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    stack.nav(&mut host, Nav::Back, SIZE);
+    assert_eq!(stack.depth(), 2);
+}
+
+#[test]
 fn newer_worlds_warn_before_opening() {
     let mut host = Host::new("newer");
     three_worlds(&host);
