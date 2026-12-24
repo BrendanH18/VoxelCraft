@@ -1101,6 +1101,41 @@ fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
     assert!(host.toasts.is_empty());
 }
 
+/// The 300-pixel bar must fill to the last pixel even when a dimension's
+/// share is fractional. The two custom levels have no installed pack.
+#[test]
+fn optimize_world_draws_the_custom_share_after_the_built_in_levels() {
+    use crate::app::gui::style;
+    use crate::render::ui::SOLID;
+    use voxelcraft::optimize::{self, Stage};
+    use voxelcraft::world::region::{ChunkRecord, Patch, RegionStore};
+    use voxelcraft::world::terrain::Dimension;
+
+    let host = Host::new("optimize-custom-bar");
+    let world = host.world("sky", "", 0);
+    for (folder, count) in [("", 1), ("dimensions/away/sky", 2), ("dimensions/away/sky/reef", 4)] {
+        let (store, _) = RegionStore::open(world.join(folder).join("region"), true).unwrap();
+        store.queue((0..count).map(|i| {
+            let record = ChunkRecord { state: vec![("owner".into(), folder.into())], ..Default::default() };
+            (glam::IVec3::new(i, 0, 0), Patch::replace(record))
+        }));
+        store.flush().unwrap();
+    }
+    let job = optimize::start(world, false);
+    job.wait();
+    assert_eq!(job.stage(), Stage::Finished, "{job:?}");
+    assert_eq!((job.total(), job.skipped()), (7, 7));
+    let screen = super::optimize::OptimizeWorld::with_progress("sky", Default::default(), job);
+    let mut ui = Ui::with_scale(320.0, 240.0, 1.0);
+    screen.draw(&host, &mut ui, (320.0, 240.0), 0.0);
+    let bar = |colour| {
+        let q = ui.verts.chunks_exact(6).find(|q| q[0].layer == SOLID && q[0].color == style::argb(colour)).unwrap();
+        [q[0].pos[0], q[1].pos[0]].map(|x| ((x + 1.0) * 160.0).round() as usize)
+    };
+    assert_eq!(bar(optimize::dimension_colour(Dimension::Overworld)), [10, 52]);
+    assert_eq!(bar(0xffdddddd), [52, 310]);
+}
+
 /// v1.1 Track 1 (#129): Cancel on the progress screen while a pre-1.0
 /// dimension's migration has its writes in flight. The screen stays with
 /// Cancel greyed and "Canceling..." until the job has finished that

@@ -20,9 +20,11 @@ use serde_json::Value;
 use voxelcraft::entity::{Entities, MobKind};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
+use voxelcraft::mods::content::saved;
 use voxelcraft::optimize::{self, Checkpoint, Progress, Stage};
-use voxelcraft::world::region::{REGION_DIR, RegionStore};
-use voxelcraft::world::storage::{SavedChunks, Storage};
+use voxelcraft::world::chunk::ChunkData;
+use voxelcraft::world::region::{ChunkRecord, Patch, REGION_DIR, RegionStore};
+use voxelcraft::world::storage::{SavedChunks, Storage, custom_dimension_dir};
 use voxelcraft::world::terrain::{Dimension, Generator};
 use voxelcraft::world::{GENERATION_KEY, REGION_KEY, World};
 
@@ -199,6 +201,183 @@ fn copy_dimensions(what: &str) -> PathBuf {
 /// A dimension's files as the fixture has them.
 fn fixture_bytes(d: &str, file: &str) -> Vec<u8> {
     std::fs::read(fixtures().join("dimensions-v0.18/world").join(d).join(file)).unwrap()
+}
+
+/// Each dimension has a record at the origin and may span several regions.
+fn write_regions(dir: &Path, id: &str, count: i32) {
+    let (store, damage) = RegionStore::open(dir.join(REGION_DIR), true).unwrap();
+    assert!(damage.is_empty());
+    let missing = saved::state_from_name("absent:ore", saved::Keep::Cell).unwrap();
+    store.queue((0..count).map(|i| {
+        let record = ChunkRecord {
+            blocks: Some(Arc::new(ChunkData::Uniform(missing))),
+            state: vec![("owner".into(), id.into())],
+            ..Default::default()
+        };
+        (IVec3::new(-17 * i, 0, i), Patch::replace(record))
+    }));
+    store.flush().unwrap();
+    assert!(store.take_errors().is_empty());
+}
+
+#[test]
+fn custom_regions_count_without_a_pack_or_level_file_and_never_migrate_legacy_chunks() {
+    let dir = copy_dimensions("custom");
+    let nether = Storage::new(dir.join("nether")).load_chunks().unwrap().len();
+    let end = Storage::new(dir.join("end")).load_chunks().unwrap().len();
+    let custom = [("isles:sky", 2), ("isles:sky/high/moon.1", 1), ("absent:sky", 3)];
+    for (id, count) in custom {
+        write_regions(&custom_dimension_dir(&dir, id).unwrap(), id, count);
+    }
+    let sky = dir.join("dimensions/isles/sky");
+    let moon = sky.join("high/moon.1");
+    let legacy = dir.join("dimensions/absent/legacy");
+    // A leftover legacy file by itself, a valid one beside regions, and
+    // an unknown one. Never treat any of these as a pre-1.0 world.
+    copy_dir(&fixtures().join("dimensions-v0.18/world/nether"), &legacy);
+    copy_dir(&legacy, &sky);
+    std::fs::write(moon.join("chunks.bin"), b"VXC9").unwrap();
+    // Neither a recovery copy nor a subtree of a region is a dimension.
+    write_regions(&sky.join("region.unsaved-5"), "old", 1);
+    write_regions(&sky.join("region/debris"), "other", 1);
+    let original = std::fs::read(moon.join("region/r.0.0.vxr")).unwrap();
+
+    let progress = run(&dir, true);
+    let total = nether + end + 6;
+    assert_eq!((progress.converted(), progress.skipped(), progress.total()), (nether + end, 6, total));
+    assert_eq!(progress.total_progress(), 1.0);
+    assert_eq!(progress.dimension_progress(Dimension::Overworld), 0.0);
+    assert_eq!(progress.saved_dimension_progress("absent:legacy"), 0.0);
+    for (id, count) in custom {
+        assert_eq!(progress.saved_dimension_progress(id), count as f32 / total as f32, "{id}");
+        let folder = custom_dimension_dir(&dir, id).unwrap();
+        let (store, damage) = RegionStore::open(folder.join(REGION_DIR), false).unwrap();
+        assert!(damage.is_empty());
+        assert_eq!(store.stored_at_open().len(), count as usize);
+        let record = store.read(IVec3::ZERO).unwrap();
+        assert_eq!(record.state[0].1, id);
+        assert_eq!(saved::state_name(record.blocks.unwrap().get(0, 0, 0)).as_deref(), Some("absent:ore"));
+    }
+    assert_eq!(
+        progress.bar_ends(total).collect::<Vec<_>>(),
+        [
+            (optimize::dimension_colour(Dimension::Overworld), 0),
+            (optimize::dimension_colour(Dimension::Nether), nether),
+            (optimize::dimension_colour(Dimension::End), nether + end),
+            (0xffdddddd, total),
+        ]
+    );
+    for folder in [&legacy, &sky] {
+        for file in ["level.txt", "chunks.bin"] {
+            assert_eq!(std::fs::read(folder.join(file)).unwrap(), fixture_bytes("nether", file));
+        }
+        assert!(!folder.join("chunks.bin_old").exists());
+    }
+    assert!(!legacy.join(REGION_DIR).exists());
+    assert!(!moon.join("level.txt").exists());
+    assert_eq!(std::fs::read(moon.join("chunks.bin")).unwrap(), b"VXC9");
+    assert_eq!(std::fs::read(moon.join("region/r.0.0.vxr")).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_second_pass_updates_the_dimension_list_and_resets_progress() {
+    let dir = copy_dimensions("custom-second-pass");
+    let first = custom_dimension_dir(&dir, "pack:first").unwrap();
+    write_regions(&first, "pack:first", 1);
+    let progress = optimize::start(dir.clone(), false);
+    progress.wait();
+    assert_eq!(progress.stage(), Stage::Finished);
+    assert!(progress.converted() > 0);
+    assert_eq!(progress.skipped(), 1);
+
+    // Migration also writes records for entities outside the old chunks.
+    let builtins: usize = ["nether", "end"]
+        .map(|d| RegionStore::open(dir.join(d).join(REGION_DIR), false).unwrap().0.stored_at_open().len())
+        .into_iter()
+        .sum();
+    std::fs::remove_dir_all(&first).unwrap();
+    write_regions(&custom_dimension_dir(&dir, "pack:second").unwrap(), "pack:second", 2);
+    let progress = optimize::start_with(dir.clone(), false, progress);
+    progress.wait();
+    assert_eq!(progress.stage(), Stage::Finished);
+    assert_eq!((progress.converted(), progress.skipped(), progress.total()), (0, builtins + 2, builtins + 2));
+    assert_eq!(progress.saved_dimension_progress("pack:first"), 0.0);
+    assert_eq!(progress.saved_dimension_progress("pack:second"), 2.0 / (builtins + 2) as f32);
+    assert_eq!(progress.total_progress(), 1.0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cancel_between_custom_dimensions_keeps_partial_progress_and_releases_the_lock() {
+    let dir = copy_dimensions("custom-cancel");
+    for d in ["nether", "end"] {
+        std::fs::remove_dir_all(dir.join(d)).unwrap();
+    }
+    for id in ["isles:sky/two", "isles:sky/one", "isles:sky/three"] {
+        write_regions(&custom_dimension_dir(&dir, id).unwrap(), id, 1);
+    }
+    let progress = Arc::new(Progress::default());
+    let weak = Arc::downgrade(&progress);
+    progress.set_hook(Box::new(move |at| {
+        if at == Checkpoint::CustomDimension
+            && let Some(p) = weak.upgrade()
+            && p.skipped() == 1
+        {
+            p.cancel();
+        }
+    }));
+    let job = optimize::start_with(dir.clone(), false, progress);
+    job.wait();
+    assert_eq!(job.stage(), Stage::Canceled);
+    assert_eq!((job.converted(), job.skipped(), job.total()), (0, 1, 3));
+    assert_eq!(job.saved_dimension_progress("isles:sky/one"), 1.0 / 3.0);
+    assert_eq!(job.saved_dimension_progress("isles:sky/two"), 0.0);
+    assert_eq!(job.bar_ends(job.skipped()).last(), Some((0xffdddddd, 1)));
+    assert!(!Storage::new(&dir).locked_elsewhere());
+    let again = run(&dir, false);
+    assert_eq!((again.converted(), again.skipped(), again.total()), (0, 3, 3));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_inside_a_missing_packs_dimensions_stops_optimization_before_any_migration() {
+    let dir = copy_dimensions("custom-link");
+    let parent = dir.join("dimensions/isles/sky");
+    std::fs::create_dir_all(&parent).unwrap();
+    let link = parent.join("high");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    let error = optimize::run(&dir, false, &Progress::default()).unwrap_err();
+    assert!(error.contains(link.to_str().unwrap()), "{error}");
+    assert!(!dir.join("session.lock").exists());
+    for d in ["nether", "end"] {
+        assert_eq!(std::fs::read(dir.join(d).join("chunks.bin")).unwrap(), fixture_bytes(d, "chunks.bin"));
+        assert!(!dir.join(d).join(REGION_DIR).exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_added_after_counting_is_refused_when_reopening_custom_records() {
+    let dir = copy_dimensions("custom-late-link");
+    let id = "isles:sky/high/moon";
+    write_regions(&custom_dimension_dir(&dir, id).unwrap(), id, 1);
+    let prefix = dir.join("dimensions/isles/sky");
+    let elsewhere = dir.join("moved");
+    let progress = Progress::default();
+    progress.set_hook(Box::new(move |at| {
+        if at == Checkpoint::CustomDimension {
+            std::fs::rename(&prefix, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &prefix).unwrap();
+        }
+    }));
+    let error = optimize::run(&dir, false, &progress).unwrap_err();
+    assert!(error.contains(id) && error.contains("symbolic link"), "{error}");
+    assert_eq!(progress.saved_dimension_progress(id), 0.0);
+    assert!(!Storage::new(&dir).locked_elsewhere());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// v1.1 Track 1 (#129): Cancel pressed while the Nether's migration has its

@@ -96,9 +96,7 @@ impl Storage {
     /// Claims this save for one process (Java's `session.lock`): the returned lock is
     /// exclusive until dropped, or until the process exits, even after a crash.
     pub fn lock(&self) -> io::Result<SessionLock> {
-        if is_linked_dimension(&self.dir) {
-            return Err(io::Error::other(format!("{} is a symbolic link", self.dir.display())));
-        }
+        refuse_linked(&self.dir)?;
         fs::create_dir_all(&self.dir)?;
         let path = self.dir.join("session.lock");
         if is_link(&path) {
@@ -172,11 +170,13 @@ impl Storage {
     /// Reads `level.txt`. A missing, empty or cut-off file is an error, so
     /// the caller offers the restore instead of starting a fresh world.
     pub fn load_level(&self) -> io::Result<LevelInfo> {
+        check_custom_save(&self.dir)?;
         Self::read_level(&self.dir.join(LEVEL_FILE), LEVEL_FILE)
     }
 
     /// Reads `level.txt_old`, the level file the last save replaced.
     pub fn load_level_old(&self) -> io::Result<LevelInfo> {
+        check_custom_save(&self.dir)?;
         Self::read_level(&self.dir.join(LEVEL_OLD), LEVEL_OLD)
     }
 
@@ -309,6 +309,7 @@ impl Storage {
     /// other lines, their order and the saving version stay as they were,
     /// as Java's rename leaves the world's version alone.
     pub fn set_props(&self, changes: &[(&str, &str)]) -> io::Result<()> {
+        refuse_linked(&self.dir)?;
         let old = fs::read_to_string(self.dir.join("level.txt"))?;
         let mut pending: Vec<(&str, &str)> = changes.to_vec();
         let mut text = String::with_capacity(old.len() + 64);
@@ -434,6 +435,7 @@ impl Storage {
     }
 
     fn read_chunks_file(&self) -> io::Result<Option<Vec<u8>>> {
+        check_custom_save(&self.dir)?;
         let mut buf = Vec::new();
         match fs::File::open(self.dir.join(CHUNKS_FILE)) {
             Ok(mut f) => f.read_to_end(&mut buf)?,
@@ -470,7 +472,20 @@ pub fn copy_to_new(from: &Path, to: &Path) -> io::Result<u64> {
 
 /// Whether `path` is a symbolic link (or a Windows junction).
 pub fn is_link(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    fs::symlink_metadata(path).is_ok_and(|m| link_metadata(&m))
+}
+
+fn link_metadata(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Junctions and other directory reparse points can redirect a save.
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
 }
 
 /// Whether anything is at `path`, a dangling link included.
@@ -478,26 +493,187 @@ pub fn taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-/// The folders of a world's dimensions other than the overworld, whose
-/// save is the world folder itself.
+/// The built-in dimensions other than the Overworld, whose save is the world folder itself.
 pub const DIMENSION_DIRS: [&str; 2] = ["nether", "end"];
+/// Java 26.4.1's `DimensionType.getStorageFolder` for pack dimensions.
+pub const CUSTOM_DIMENSIONS_DIR: &str = "dimensions";
+
+/// A portable resource location component (Java's `FileUtil`). Check the
+/// spelling before constructing a Path, which would hide empty and dot parts.
+fn portable_part(part: &str) -> bool {
+    if part.is_empty()
+        || part.len() > 255
+        || part.ends_with('.')
+        || !part.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-'))
+    {
+        return false;
+    }
+    let stem = part.split('.').next().unwrap_or_default();
+    !matches!(stem, "con" | "prn" | "aux" | "nul" | "com")
+        && !matches!(stem.as_bytes(), [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9'])
+}
+
+/// Both `pack:isles` and `pack:isles/sky` may exist. A child may never
+/// claim the parent's records, temporary files or recovery copies.
+fn dimension_part(part: &str) -> bool {
+    portable_part(part)
+        && !matches!(
+            part,
+            super::region::REGION_DIR
+                | LEVEL_FILE
+                | LEVEL_OLD
+                | CHUNKS_FILE
+                | CHUNKS_OLD
+                | "level.txt.tmp"
+                | "chunks.bin.tmp"
+                | "session.lock"
+        )
+        && ![
+            "region.unsaved-",
+            "level.txt_corrupted_",
+            "level.txt.damaged-",
+            "chunks.bin_old-",
+            "chunks.bin.damaged-",
+            "chunks.bin.unknown-",
+        ]
+        .iter()
+        .any(|prefix| part.starts_with(prefix))
+}
+
+/// Checks a fully qualified custom dimension ID without consulting the
+/// filesystem or the installed packs.
+pub fn valid_custom_dimension_id(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(namespace, path)| portable_part(namespace) && path.split('/').all(dimension_part))
+}
+
+/// The lexical save path. Validate the actual folders with
+/// [`custom_dimension_dir`] before opening a world.
+pub fn custom_dimension_path(world: &Path, id: &str) -> Option<PathBuf> {
+    if !valid_custom_dimension_id(id) {
+        return None;
+    }
+    let (namespace, path) = id.split_once(':')?;
+    let mut dir = world.join(CUSTOM_DIMENSIONS_DIR).join(namespace);
+    dir.extend(path.split('/'));
+    Some(dir)
+}
+
+/// A pack dimension's folder, including one not created yet. The world
+/// folder is trusted (it may itself be a link), nothing below it is.
+pub fn custom_dimension_dir(world: &Path, id: &str) -> Option<PathBuf> {
+    let dir = custom_dimension_path(world, id)?;
+    check_custom_dir(world, &dir).ok()?;
+    Some(dir)
+}
+
+fn link_error(path: &Path) -> io::Error {
+    io::Error::other(format!("{} is a symbolic link, so nothing is saved through it", path.display()))
+}
+
+/// Check from the outside in. Looking only at the last directory misses
+/// links in the namespace or any prefix, including dangling links.
+fn check_custom_dir(world: &Path, dir: &Path) -> io::Result<()> {
+    let mut path = world.to_owned();
+    let relative = dir.strip_prefix(world).map_err(io::Error::other)?;
+    for part in relative {
+        path.push(part);
+        if !check_entry(&path, fs::Metadata::is_dir)? {
+            return Ok(());
+        }
+    }
+    check_entry(&path.join(super::region::REGION_DIR), fs::Metadata::is_dir)?;
+    for file in [LEVEL_FILE, LEVEL_OLD, CHUNKS_FILE, "level.txt.tmp", "chunks.bin.tmp"] {
+        check_entry(&path.join(file), fs::Metadata::is_file)?;
+    }
+    Ok(())
+}
+
+/// A missing entry can be created. An occupied name must already have the
+/// expected type, including for files we may read or replace on a save.
+fn check_entry(path: &Path, valid: fn(&fs::Metadata) -> bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if link_metadata(&meta) => Err(link_error(path)),
+        Ok(meta) if valid(&meta) => Ok(true),
+        Ok(_) => Err(io::Error::other(format!("{} has the wrong file type", path.display()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
 
 /// The first save folder of the world in `world` that is a symbolic link:
 /// a dimension folder or a `region` folder. Saves would write level, chunk
 /// and region files through it, outside the world, so a world with one is
 /// refused, as a pack with a link is (`resource_pack::drop`).
 pub fn linked_folder(world: &Path) -> Option<PathBuf> {
-    std::iter::once(world.join(super::region::REGION_DIR))
-        .chain(DIMENSION_DIRS.iter().flat_map(|d| [world.join(d), world.join(d).join(super::region::REGION_DIR)]))
-        .find(|p| is_link(p))
+    scan_save_folders(world, |_, _| {}).unwrap_or_else(|e| {
+        log::error!("couldn't inspect the dimension folders in {}: {e}", world.display());
+        None
+    })
 }
 
-/// An error if writing the dimension save in `dir` would go through a
-/// link: `dir` when it is a world's dimension folder, or its `region`
-/// folder. A world folder that is a link and happens to be named like a
-/// dimension is not refused. Nothing is written, and nothing the link
-/// points to is touched.
+/// Checks the save folders once, also reporting custom dimensions with
+/// region storage to Optimize World. No registry or level file is required.
+/// Don't recurse on the call stack or descend into the region files.
+pub(crate) fn scan_save_folders(world: &Path, mut found: impl FnMut(&str, &Path)) -> io::Result<Option<PathBuf>> {
+    if let Some(link) = std::iter::once(world.join(super::region::REGION_DIR))
+        .chain(DIMENSION_DIRS.iter().flat_map(|d| [world.join(d), world.join(d).join(super::region::REGION_DIR)]))
+        .find(|p| is_link(p))
+    {
+        return Ok(Some(link));
+    }
+    let base = world.join(CUSTOM_DIMENSIONS_DIR);
+    match fs::symlink_metadata(&base) {
+        Ok(meta) if link_metadata(&meta) => return Ok(Some(base)),
+        Ok(meta) if !meta.is_dir() => return Ok(None),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let mut pending = vec![(base, String::new())];
+    while let Some((dir, id)) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if link_metadata(&meta) {
+                return Ok(Some(entry.path()));
+            }
+            if !meta.is_dir() {
+                continue;
+            }
+            let Ok(part) = entry.file_name().into_string() else { continue };
+            let child = if id.is_empty() && portable_part(&part) {
+                part
+            } else if part == super::region::REGION_DIR && id.contains(':') {
+                found(&id, &dir);
+                continue;
+            } else if !id.is_empty() && dimension_part(&part) {
+                let separator = if id.contains(':') { '/' } else { ':' };
+                format!("{id}{separator}{part}")
+            } else {
+                continue;
+            };
+            pending.push((entry.path(), child));
+        }
+    }
+    Ok(None)
+}
+
+/// Recheck a nested save when opening files, even on a first save before
+/// the root level file exists. Start at the outermost marker because an
+/// ID can itself contain "dimensions". A namespace and a path must follow.
+fn check_custom_save(dir: &Path) -> io::Result<()> {
+    if let Some(base) =
+        dir.ancestors().skip(2).filter(|p| p.file_name().is_some_and(|n| n == CUSTOM_DIMENSIONS_DIR)).last()
+    {
+        return check_custom_dir(base.parent().unwrap_or(Path::new("")), dir);
+    }
+    Ok(())
+}
+
+/// An error if writing this dimension's files would go through a link.
+/// A linked world merely named like a built-in dimension is still allowed.
 pub fn refuse_linked(dir: &Path) -> io::Result<()> {
+    check_custom_save(dir)?;
     let region = dir.join(super::region::REGION_DIR);
     let linked = if is_linked_dimension(dir) {
         dir
@@ -506,7 +682,7 @@ pub fn refuse_linked(dir: &Path) -> io::Result<()> {
     } else {
         return Ok(());
     };
-    Err(io::Error::other(format!("{} is a symbolic link, so nothing is saved through it", linked.display())))
+    Err(link_error(linked))
 }
 
 /// Whether `dir` is a world's dimension folder and a symbolic link.
@@ -644,6 +820,167 @@ pub(super) fn decode(rle: &[u8], legacy: bool) -> Option<ChunkData> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_dimension_names_cannot_escape_or_claim_a_parent_save() {
+        let root = Path::new("world");
+        assert_eq!(
+            custom_dimension_path(root, "my.pack-2:outer_isles/sky.3"),
+            Some(root.join("dimensions/my.pack-2/outer_isles/sky.3"))
+        );
+        for id in ["x:y", "my-pack:nether", "my-pack:end", "pack:com10/lpt10", "dimensions:a/dimensions/b"] {
+            assert!(valid_custom_dimension_id(id), "{id}");
+        }
+        for id in [
+            "",
+            "no_namespace",
+            "ns:",
+            ":empty",
+            ":",
+            "a:b:c",
+            "ns:/abs",
+            "ns:one//two",
+            "ns:one/",
+            "ns:.",
+            "ns:..",
+            "ns:one/../two",
+            "ns:./one",
+            "ns:one/./two",
+            "..:x",
+            ".:x",
+            "a/b:c",
+            r"ns:a\b",
+            r"ns:c:\world",
+            "ns:c:/world",
+            "ns:abc\0x",
+            "Upper:case",
+            "ns:mIx",
+            "ns:é",
+            "prn:moon",
+            "aux.test:moon",
+            "nul:moon",
+            "ns:con.bak",
+            "ns:a/com1",
+            "ns:lpt9.dat/x",
+            "ns:com",
+            "ns:clock$",
+            "ns.:moon",
+            "ns:moon.",
+            "ns:moon /x",
+            "ns:moon./x",
+        ] {
+            assert!(!valid_custom_dimension_id(id), "{id:?}");
+            assert_eq!(custom_dimension_path(root, id), None, "{id:?}");
+        }
+        assert!(!valid_custom_dimension_id(&format!("ns:{}", "a".repeat(256))));
+        for part in [
+            "region",
+            "region.unsaved-4",
+            "level.txt",
+            "level.txt_old",
+            "level.txt.tmp",
+            "level.txt.damaged-1",
+            "level.txt_corrupted_2",
+            "chunks.bin",
+            "chunks.bin.tmp",
+            "chunks.bin_old",
+            "chunks.bin_old-1",
+            "chunks.bin.damaged-7",
+            "chunks.bin.unknown-5",
+            "session.lock",
+        ] {
+            for id in [format!("ns:{part}"), format!("ns:sky/{part}"), format!("ns:sky/{part}/other")] {
+                assert_eq!(custom_dimension_dir(root, &id), None, "{id}");
+            }
+        }
+    }
+
+    #[test]
+    fn nested_custom_dimensions_save_independently_and_refuse_file_collisions() {
+        let root = std::env::temp_dir().join(format!("vx-custom-folders-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let ids = ["isles:sky", "isles:sky/small", "other:sky/small"];
+        let dirs = ids.map(|id| custom_dimension_dir(&root, id).unwrap());
+        assert!(!root.exists(), "validation creates nothing");
+        for (i, dir) in dirs.iter().enumerate().rev() {
+            let level = LevelInfo { seed: i as u64, player: None, props: Default::default() };
+            Storage::new(dir).save_level(&level).unwrap();
+        }
+        for (i, id) in ids.iter().enumerate() {
+            let dir = custom_dimension_dir(&root, id).unwrap();
+            assert_eq!(Storage::new(dir).load_level().unwrap().seed, i as u64);
+        }
+        fs::write(dirs[0].join("occupied"), "keep").unwrap();
+        assert!(custom_dimension_dir(&root, "isles:sky/occupied/child").is_none());
+        fs::write(dirs[1].join("region"), "keep").unwrap();
+        assert!(custom_dimension_dir(&root, ids[1]).is_none());
+        assert_eq!(fs::read_to_string(dirs[1].join("region")).unwrap(), "keep");
+        fs::create_dir(dirs[2].join(LEVEL_OLD)).unwrap();
+        assert!(custom_dimension_dir(&root, ids[2]).is_none());
+        assert!(
+            Storage::new(&dirs[2]).save_level(&LevelInfo { seed: 8, player: None, props: Default::default() }).is_err()
+        );
+        assert_eq!(fs::read_to_string(dirs[2].join(LEVEL_FILE)).unwrap().lines().next(), Some("seed=2"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn every_custom_save_directory_is_checked_for_links_again_on_write() {
+        let root = std::env::temp_dir().join(format!("vx-custom-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let world = root.join("world");
+        let target = root.join("outside");
+        fs::create_dir_all(&target).unwrap();
+        let id = "isles:sky/dimensions/high/moon";
+        let dir = custom_dimension_dir(&world, id).unwrap();
+        let storage = Storage::new(&dir);
+        let level = LevelInfo { seed: 5, player: None, props: Default::default() };
+        let mut link = world.clone();
+        for part in ["dimensions", "isles", "sky", "dimensions", "high", "moon", "region"] {
+            fs::create_dir_all(&link).unwrap();
+            link.push(part);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            #[cfg(windows)]
+            assert!(
+                std::process::Command::new("cmd.exe")
+                    .args(["/d", "/c", "mklink", "/J"])
+                    .arg(&link)
+                    .arg(&target)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert!(is_link(&link), "{link:?}");
+            assert_eq!(linked_folder(&world).as_ref(), Some(&link));
+            assert_eq!(custom_dimension_path(&world, id).as_ref(), Some(&dir), "lexical only");
+            assert!(custom_dimension_dir(&world, id).is_none());
+            assert!(storage.save_level(&level).is_err());
+            assert!(storage.lock().is_err());
+            assert!(super::super::region::RegionStore::open(dir.join("region"), true).is_err());
+            assert_eq!(fs::read_dir(&target).unwrap().count(), 0, "no write through {link:?}");
+            #[cfg(unix)]
+            fs::remove_file(&link).unwrap();
+            #[cfg(windows)]
+            fs::remove_dir(&link).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("absent"), &link).unwrap();
+            assert_eq!(linked_folder(&world).as_ref(), Some(&link));
+            assert!(custom_dimension_dir(&world, id).is_none(), "dangling link");
+            fs::remove_file(&link).unwrap();
+            let outside = target.join("outside");
+            fs::write(&outside, "seed=77\n").unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join(LEVEL_FILE)).unwrap();
+            assert!(custom_dimension_dir(&world, id).is_none());
+            assert!(storage.load_level().is_err());
+            assert!(storage.save_level(&level).is_err());
+            assert_eq!(fs::read_to_string(outside).unwrap(), "seed=77\n");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn a_save_can_only_be_claimed_once_at_a_time() {
         let dir = std::env::temp_dir().join(format!("vx-lock-{}", std::process::id()));

@@ -17,6 +17,9 @@
 //! - every region record is read back and checked (Java's `verifyChunkPos`);
 //!   a record of an older version would be rewritten, and one that can't be
 //!   read is skipped and logged, as Java skips a chunk it can't read.
+//! - v1.15: custom dimensions are found on disk, even if their pack is
+//!   absent. They have only ever used regions. No generator, pack registry
+//!   or legacy chunk migration is needed to check their records.
 //!
 //! VoxelCraft keeps no cached data in its records (light and heightmaps are
 //! computed when a chunk loads), so Erase Cached Data finds nothing to
@@ -42,14 +45,16 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use crate::entity::Entities;
 use crate::world::region::{REGION_DIR, RegionStore};
-use crate::world::storage::{LevelInfo, Storage};
+use crate::world::storage::{self, LevelInfo, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use crate::world::world_type::WorldOptions;
 use crate::world::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
 
-/// Java's three dimensions in `WorldUpgrader.levels` order (the screen's
-/// bar shows them in this order too).
+/// Built-in dimensions in progress bar order. Custom dimensions follow.
 pub const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
+
+/// Java 26.4.1's `OptimizeWorldScreen.DIMENSION_COLORS` default.
+pub const CUSTOM_DIMENSION_COLOUR: u32 = -2236963i32 as u32;
 
 /// `OptimizeWorldScreen.DIMENSION_COLORS`, as `0xAARRGGBB`.
 pub fn dimension_colour(d: Dimension) -> u32 {
@@ -158,6 +163,8 @@ impl Stage {
 pub enum Checkpoint {
     /// A dimension's work begins. None begins once Cancel is pressed.
     Dimension(Dimension),
+    /// A saved pack dimension begins, whether or not its pack is present.
+    CustomDimension,
     /// A dimension's migration has queued its records, and its level file
     /// and `chunks.bin`'s retirement after them: its writes are in flight,
     /// and it finishes them whatever Cancel says.
@@ -166,6 +173,8 @@ pub enum Checkpoint {
 
 /// Called at each [`Checkpoint`], on the upgrader's thread.
 pub type Hook = Box<dyn Fn(Checkpoint) + Send + Sync>;
+
+type DimensionCounts = BTreeMap<String, AtomicUsize>;
 
 /// What the screen shows while the upgrade runs on its own thread.
 pub struct Progress {
@@ -178,9 +187,9 @@ pub struct Progress {
     total: AtomicUsize,
     converted: AtomicUsize,
     skipped: AtomicUsize,
-    /// Each dimension's chunks and how many are done, in [`DIMENSIONS`] order.
-    dimension_total: [AtomicUsize; 3],
-    dimension_done: [AtomicUsize; 3],
+    /// Saved names outlive their packs. Publish fresh counters for each
+    /// run. The worker keeps its own Arc, so no record needs a lock.
+    dimension_done: Mutex<Arc<DimensionCounts>>,
 }
 
 impl Default for Progress {
@@ -194,7 +203,6 @@ impl Default for Progress {
             total: AtomicUsize::new(0),
             converted: AtomicUsize::new(0),
             skipped: AtomicUsize::new(0),
-            dimension_total: Default::default(),
             dimension_done: Default::default(),
         }
     }
@@ -220,6 +228,16 @@ impl Progress {
     fn set_stage(&self, stage: Stage) {
         *self.stage.lock().unwrap_or_else(|e| e.into_inner()) = stage;
         self.changed.notify_all();
+    }
+
+    /// A second pass may have different dimensions. Keep the hook and any
+    /// cancellation requested before starting, but no earlier results.
+    fn begin(&self) {
+        self.total.store(0, Ordering::Release);
+        self.converted.store(0, Ordering::Release);
+        self.skipped.store(0, Ordering::Release);
+        *self.error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.set_stage(Stage::Counting);
     }
 
     /// Calls `hook` at each [`Checkpoint`] from now on.
@@ -259,24 +277,49 @@ impl Progress {
     }
 
     pub fn total(&self) -> usize {
-        self.total.load(Ordering::Relaxed)
+        self.total.load(Ordering::Acquire)
     }
 
     pub fn converted(&self) -> usize {
-        self.converted.load(Ordering::Relaxed)
+        self.converted.load(Ordering::Acquire)
     }
 
     pub fn skipped(&self) -> usize {
-        self.skipped.load(Ordering::Relaxed)
+        self.skipped.load(Ordering::Acquire)
     }
 
     /// `getDimensionProgress`: this dimension's share of every chunk done.
     pub fn dimension_progress(&self, d: Dimension) -> f32 {
+        self.saved_dimension_progress(d.name())
+    }
+
+    /// As [`Self::dimension_progress`], including IDs with no installed pack.
+    pub fn saved_dimension_progress(&self, name: &str) -> f32 {
         let total = self.total();
         if total == 0 {
             return 0.0;
         }
-        self.dimension_done[index(d)].load(Ordering::Relaxed) as f32 / total as f32
+        let counts = self.dimension_done.lock().unwrap_or_else(|e| e.into_inner());
+        Self::completed(&counts, name) as f32 / total as f32
+    }
+
+    fn completed(counts: &DimensionCounts, name: &str) -> usize {
+        counts.get(name).map_or(0, |n| n.load(Ordering::Relaxed))
+    }
+
+    /// Cumulative chunk counts for the screen's snapshot of `done`. All
+    /// custom dimensions have the same colour and run after the built-ins.
+    /// Round only the edges so even many small dimensions fill the bar.
+    pub fn bar_ends(&self, done: usize) -> impl Iterator<Item = (u32, usize)> {
+        let mut end = 0;
+        let counts = self.dimension_done.lock().unwrap_or_else(|e| e.into_inner());
+        DIMENSIONS
+            .map(|d| {
+                end = (end + Self::completed(&counts, d.name())).min(done);
+                (dimension_colour(d), end)
+            })
+            .into_iter()
+            .chain([(CUSTOM_DIMENSION_COLOUR, done)])
     }
 
     /// `getTotalProgress`.
@@ -291,15 +334,11 @@ impl Progress {
         matches!(self.stage(), Stage::Finished | Stage::Failed | Stage::Canceled)
     }
 
-    fn done(&self, d: Dimension, converted: bool) {
+    fn done(&self, dimension: &AtomicUsize, converted: bool) {
+        dimension.fetch_add(1, Ordering::Relaxed);
         let counter = if converted { &self.converted } else { &self.skipped };
-        counter.fetch_add(1, Ordering::Relaxed);
-        self.dimension_done[index(d)].fetch_add(1, Ordering::Relaxed);
+        counter.fetch_add(1, Ordering::Release);
     }
-}
-
-fn index(d: Dimension) -> usize {
-    DIMENSIONS.iter().position(|&x| x == d).unwrap_or(0)
 }
 
 /// A dimension's folder under the world's.
@@ -321,13 +360,14 @@ pub fn start(dir: PathBuf, erase_cache: bool) -> Arc<Progress> {
 
 /// [`start`], reporting to `progress` (which may have a [`Hook`] set).
 pub fn start_with(dir: PathBuf, erase_cache: bool, progress: Arc<Progress>) -> Arc<Progress> {
+    progress.begin();
     let job = progress.clone();
     std::thread::Builder::new()
         .name("World Upgrader".into())
         .spawn(move || {
             // Java's uncaught exception handler: a panic fails the job
             // (so nothing waits for it forever).
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&dir, erase_cache, &job)))
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_job(&dir, erase_cache, &job)))
                 .unwrap_or_else(|_| Err("the world upgrader stopped unexpectedly".to_string()));
             match result {
                 Ok(()) if job.canceled() => job.set_stage(Stage::Canceled),
@@ -351,11 +391,30 @@ pub fn start_with(dir: PathBuf, erase_cache: bool, progress: Arc<Progress>) -> A
     progress
 }
 
+/// A saved dimension can be checked without constructing a generator for it.
+struct Plan {
+    name: String,
+    storage: Storage,
+    positions: Vec<glam::IVec3>,
+    checkpoint: Checkpoint,
+    legacy: Option<Dimension>,
+}
+
 /// Optimizes the world in `dir` (see the module notes), reporting to
 /// `progress`. Blocks until it is done or canceled; the session lock is
 /// released when it returns.
 pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), String> {
-    if let Some(link) = crate::world::storage::linked_folder(dir) {
+    progress.begin();
+    run_job(dir, erase_cache, progress)
+}
+
+fn run_job(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), String> {
+    let mut custom = BTreeMap::new();
+    if let Some(link) = storage::scan_save_folders(dir, |id, folder| {
+        custom.insert(id.to_owned(), folder.to_owned());
+    })
+    .map_err(|e| format!("couldn't inspect dimension folders: {e}"))?
+    {
         return Err(format!("{} is a symbolic link, so the world isn't changed", link.display()));
     }
     let root = Storage::new(dir);
@@ -364,30 +423,55 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
     let generation = Generation::from_prop(root_level.props.get(Generation::KEY).map(String::as_str));
     let options = WorldOptions::from_props(&root_level.props)
         .map_err(|e| format!("this version can't read or generate the kind of world it is ({e})"))?;
-    let generator = Generator::with_options(root_level.seed, Dimension::Overworld, generation, Arc::new(options));
+    let generator = std::cell::LazyCell::new(|| {
+        Generator::with_options(root_level.seed, Dimension::Overworld, generation, Arc::new(options))
+    });
     // Counting: every chunk of `chunks.bin` and every region record.
     let mut plans = Vec::new();
+    let mut total = 0;
     for d in DIMENSIONS {
+        if progress.canceled() {
+            return Ok(());
+        }
         let storage = Storage::new(dimension_dir(dir, d));
         if d != Dimension::Overworld && !storage.exists() {
             continue;
         }
         let legacy = storage.load_chunks().map_err(|e| format!("{}: {e}", d.name()))?;
-        let regions = region_positions(&storage)?;
-        let n = legacy.len() + regions.iter().filter(|p| !legacy.contains_key(p)).count();
-        progress.dimension_total[index(d)].store(n, Ordering::Relaxed);
-        progress.total.fetch_add(n, Ordering::Relaxed);
-        plans.push((d, storage, legacy.len(), regions));
+        let positions = region_positions(&storage, d.name())?;
+        total += legacy.len() + positions.iter().filter(|p| !legacy.contains_key(p)).count();
+        plans.push(Plan {
+            name: d.name().to_owned(),
+            storage,
+            positions,
+            checkpoint: Checkpoint::Dimension(d),
+            legacy: (!legacy.is_empty()).then_some(d),
+        });
     }
+    for (name, folder) in custom {
+        if progress.canceled() {
+            return Ok(());
+        }
+        let storage = Storage::new(folder);
+        let positions = region_positions(&storage, &name)?;
+        total += positions.len();
+        plans.push(Plan { name, storage, positions, checkpoint: Checkpoint::CustomDimension, legacy: None });
+    }
+    let counts = Arc::new(plans.iter().map(|p| (p.name.clone(), AtomicUsize::new(0))).collect::<DimensionCounts>());
+    *progress.dimension_done.lock().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&counts);
+    // A frame may span the change from counting to upgrading. Publish only
+    // the final total so it can never see more completed chunks than that.
+    progress.total.store(total, Ordering::Release);
     progress.set_stage(Stage::Upgrading);
     let _ = erase_cache; // Nothing cached is saved (module notes).
-    for (d, storage, legacy, mut positions) in plans {
+    for Plan { name, storage, mut positions, checkpoint, legacy } in plans {
         // A safe boundary: no later dimension starts after Cancel.
         if progress.canceled() {
             return Ok(());
         }
-        progress.checkpoint(Checkpoint::Dimension(d));
-        let migrated = if legacy > 0 {
+        progress.checkpoint(checkpoint);
+        let done = &counts[&name];
+        let migrated = if let Some(d) = legacy {
             match migrate(&storage, d, &generator, progress)? {
                 Some(moved) => moved,
                 // Canceled before its first write: nothing changed.
@@ -397,18 +481,14 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
             Default::default()
         };
         for _ in 0..migrated.len() {
-            progress.done(d, true);
+            progress.done(done, true);
         }
         // Every record counted before (the migration's own are new and
         // current): read back and checked.
-        if positions.is_empty() {
+        if positions.is_empty() || progress.canceled() {
             continue;
         }
-        let (store, damage) = RegionStore::open(storage.dir().join(REGION_DIR), false)
-            .map_err(|e| format!("{}: region files: {e}", d.name()))?;
-        for notice in damage {
-            log::warn!("{}", notice.notice(d.name()));
-        }
+        let store = open_regions(&storage, &name)?;
         positions.sort_unstable_by_key(|p| (p.y, p.z, p.x));
         for p in positions {
             if progress.canceled() {
@@ -418,9 +498,9 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
                 continue;
             }
             if store.read(p).is_none() {
-                log::warn!("{}: chunk {p} couldn't be read; skipped", d.name());
+                log::warn!("{name}: chunk {p} couldn't be read; skipped");
             }
-            progress.done(d, false);
+            progress.done(done, false);
         }
     }
     progress.set_stage(Stage::Finishing);
@@ -428,13 +508,20 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
 }
 
 /// The chunk positions a dimension's region files hold.
-fn region_positions(storage: &Storage) -> Result<Vec<glam::IVec3>, String> {
-    if !storage.has_regions() {
-        return Ok(Vec::new());
-    }
-    let (store, _) =
-        RegionStore::open(storage.dir().join(REGION_DIR), false).map_err(|e| format!("region files: {e}"))?;
+fn region_positions(storage: &Storage, name: &str) -> Result<Vec<glam::IVec3>, String> {
+    let store = open_regions(storage, name)?;
     Ok(store.stored_at_open().iter().copied().collect())
+}
+
+fn open_regions(storage: &Storage, name: &str) -> Result<RegionStore, String> {
+    // Read-only RegionStore opens don't check their parent folders.
+    storage::refuse_linked(storage.dir()).map_err(|e| format!("{name}: {e}"))?;
+    let (store, damage) =
+        RegionStore::open(storage.dir().join(REGION_DIR), false).map_err(|e| format!("{name}: region files: {e}"))?;
+    for notice in damage {
+        log::warn!("{}", notice.notice(name));
+    }
+    Ok(store)
 }
 
 /// Moves a dimension's `chunks.bin` and its level file's chunk state into
