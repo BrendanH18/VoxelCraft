@@ -184,6 +184,49 @@ mod tests {
     }
 
     #[test]
+    fn listeners_fade_independently_but_share_the_mix_in_one_level() {
+        use crate::entity::PlayerId;
+        use crate::player::Player;
+        use crate::world::{custom_dimension::Registry, terrain::Generator, world_type::WorldKind};
+        use serde_json::json;
+        use std::sync::Arc;
+
+        let mut ty: serde_json::Value = serde_json::from_str(include_str!(
+            "../../examples/mods/high_meadow/data/high_meadow/dimension_type/moonrise.json"
+        ))
+        .unwrap();
+        ty["attributes"]["audio/ambient_sounds"] = json!({"loop":"ambient.cave"});
+        let level = json!({"type":ty, "generator":WorldKind::Flat(Default::default()).to_json()});
+        let levels = Registry::from_text(&json!({"a:one":level,"b:two":level}).to_string()).unwrap();
+        let [a, b] = [levels.custom()[0], levels.custom()[1]];
+        let make = |d| World::new_headless(Arc::new(Generator::new(1).sibling(d)), Default::default(), 2);
+        let (first, second) = (make(a), make(b));
+        let mut audio = Audio::silent();
+        let player = Player::new(DVec3::Y * 64.0);
+        let eye = player.eye();
+        audio.listen([(a, &player), (b, &player)]);
+        audio.set_level(a);
+        let mut wanted = Vec::new();
+        for i in 1..=3 {
+            wanted.clear();
+            audio.dimension_ambience(0, PlayerId::HOST, eye, &first, &mut wanted);
+            audio.dimension_ambience(1, PlayerId(1), eye, &second, &mut wanted);
+            assert_eq!(audio.level, a);
+            assert_eq!(wanted.len(), 2);
+            assert_eq!((wanted[0].id.0, wanted[1].id.0), (a, b));
+            assert!(wanted.iter().all(|v| v.volume == i as f32 / 40.0));
+        }
+        audio.listen([(a, &player), (a, &player)]);
+        wanted.clear();
+        audio.dimension_ambience(0, PlayerId::HOST, eye, &first, &mut wanted);
+        audio.dimension_ambience(1, PlayerId(1), eye, &first, &mut wanted);
+        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted[0].volume, 4.0 / 40.0);
+        audio.listen([(a, &player)]);
+        assert_eq!(audio.dimension_ambience[1].dimension, None);
+    }
+
+    #[test]
     fn lights_reset_the_mood_and_offset_extends_away_from_the_listener() {
         let mut state = State::default();
         assert!(!state.mood_tick(0, 0, 2));
