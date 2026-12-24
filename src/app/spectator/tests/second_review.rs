@@ -142,12 +142,21 @@ fn a_spectator_looks_out_of_a_cube_with_a_block() {
 fn f3_names_what_flies_and_falls() {
     let mut w = World::new("debug");
     let at = HOST + DVec3::new(1.5, 1.2, -0.5);
-    w.game.world.set_falling_replica([(Block::SAND, at, at)]);
+    // Gravel is distinct from a falling block's default sand state.
+    w.game.world.set_falling_replica([(Block::GRAVEL, at, at)]);
     let feet = at + DVec3::new(0.5, 0.0, 0.5);
     assert_eq!(w.game.crosshair_entity(), Some(("minecraft:falling_block".into(), feet)));
     let (command, what) = w.game.recreate_for_test().expect("a command");
-    assert_eq!(command, "/summon minecraft:falling_block 10.50 201.20 8.50");
+    let data = command.strip_prefix("/summon minecraft:falling_block 10.50 201.20 8.50 ").unwrap();
+    let (tag, used) = voxelcraft::nbt::parse_compound_prefix(data).unwrap();
+    assert_eq!(used, data.len());
+    assert!(!tag.contains("UUID"));
     assert_eq!(what, "server-side entity");
+    let reply = w.game.run_server_command(None, voxelcraft::agent::PermissionLevel::Owners, &command[1..]);
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    let falling = w.game.world.falling_blocks();
+    assert_eq!(falling.len(), 2);
+    assert_eq!(falling[1].block, Block::GRAVEL);
 }
 
 /// `LevelRenderer.extractVisibleEntities`: nor the flames on it.
