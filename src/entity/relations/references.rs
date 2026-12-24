@@ -2,10 +2,11 @@
 //! unloaded. A mob uid is only a shortcut for the local simulation. It
 //! must never be looked up against another level's list.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Entities, Key, Owner, Passing};
+use super::{Entities, Key, Owner, Passing, PlayerId};
 use crate::entity::holder::{Uuid, new_uuid};
+use crate::world::World;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Reference {
@@ -124,11 +125,11 @@ impl Reference {
 }
 
 impl Entities {
-    /// The lists that use mob uids. Snapshot only the lengths, so the
-    /// caller can update the references without collecting entity keys.
-    fn mob_references(&self) -> impl Iterator<Item = Reference> + use<> {
+    /// References that can point at either a player or a mob. Snapshot
+    /// just the lengths so the caller can update them in place.
+    fn shared_references(&self) -> impl Iterator<Item = Reference> + use<> {
         type List = (usize, fn(usize) -> Key);
-        let lists: [List; 11] = [
+        let lists: [List; 8] = [
             (self.arrows.len(), Key::Arrow),
             (self.tridents.len(), Key::Trident),
             (self.items.len(), Key::Item),
@@ -136,15 +137,101 @@ impl Entities {
             (self.thrown.len(), |i| Key::Passing(Passing::Thrown(i))),
             (self.potions.len(), |i| Key::Passing(Passing::Potion(i))),
             (self.fireballs.len(), |i| Key::Passing(Passing::Fireball(i))),
-            (self.wither_skulls.len(), |i| Key::Passing(Passing::Skull(i))),
-            (self.shulker_bullets.len(), |i| Key::Passing(Passing::Bullet(i))),
             (self.fireworks.len(), |i| Key::Passing(Passing::Rocket(i))),
-            (self.fangs.len(), |i| Key::Passing(Passing::Fangs(i))),
         ];
         lists
             .into_iter()
             .flat_map(|(len, key)| (0..len).map(key).map(Reference::Origin))
             .chain((0..self.shulker_bullets.len()).map(Reference::BulletTarget))
+    }
+
+    fn mob_references(&self) -> impl Iterator<Item = Reference> + use<> {
+        self.shared_references()
+            .chain((0..self.wither_skulls.len()).map(|i| Reference::Origin(Key::Passing(Passing::Skull(i)))))
+            .chain((0..self.shulker_bullets.len()).map(|i| Reference::Origin(Key::Passing(Passing::Bullet(i)))))
+            .chain((0..self.fangs.len()).map(|i| Reference::Origin(Key::Passing(Passing::Fangs(i)))))
+    }
+
+    /// The server supplies the players currently in loaded levels, including
+    /// other dimensions. A UUID is authoritative even if the saved player
+    /// number now belongs to someone else. Leave numeric-only saves alone.
+    pub fn refresh_player_references(&mut self, players: impl IntoIterator<Item = (Uuid, PlayerId)>) {
+        let references = self
+            .shared_references()
+            .chain((0..self.items.len()).map(Reference::Pickup))
+            .chain((0..self.pearls.len()).map(|i| Reference::Origin(Key::Passing(Passing::Pearl(i)))))
+            .chain((0..self.clouds.len()).map(|i| Reference::Origin(Key::Passing(Passing::Cloud(i)))));
+        self.bind_players(references, players.into_iter());
+    }
+
+    /// ThrownTrident.playerTouch tests whether the owner is present. The
+    /// other players can touch a trident before the level's entity tick.
+    pub fn refresh_trident_owners(&mut self, players: impl Iterator<Item = (Uuid, PlayerId)>) {
+        let tridents = (0..self.tridents.len()).map(|i| Reference::Origin(Key::Trident(i)));
+        self.bind_players(tridents, players);
+    }
+
+    fn bind_players(
+        &mut self,
+        references: impl Iterator<Item = Reference>,
+        mut players: impl Iterator<Item = (Uuid, PlayerId)>,
+    ) {
+        let mut by_uuid = None;
+        for reference in references {
+            let id = reference.uuid(self);
+            if !id.is_some() {
+                continue;
+            }
+            let actor = reference.actor(self);
+            if matches!(actor, Some(Owner::Mob(_))) {
+                continue;
+            }
+            let index = by_uuid.get_or_insert_with(|| players.by_ref().collect::<FxHashMap<_, _>>());
+            let player = index.get(&id).copied().map(Owner::Player);
+            if actor != player {
+                reference.set(self, id, player);
+            }
+        }
+    }
+
+    /// Java 26.4.1 ShulkerBullet.tick forgets an unresolved Target on
+    /// the first running tick. A remote entity or one the local steering
+    /// code can't follow is still a valid target. Check all missing UUIDs
+    /// together, visiting only live lists, and only when needed.
+    pub fn forget_missing_bullet_targets<'a>(
+        &mut self,
+        world: &World,
+        mut others: impl Iterator<Item = (&'a Entities, &'a World)>,
+    ) {
+        let mut missing = self
+            .shulker_bullets
+            .iter()
+            .filter(|b| b.target_uuid.is_some() && b.target_entity().is_none())
+            .map(|b| b.target_uuid)
+            .collect::<FxHashSet<_>>();
+        if missing.is_empty() {
+            return;
+        }
+        let mut found_all = |entities: &Entities, world: &World| {
+            let ids = entities
+                .command_targets(0)
+                .filter_map(|k| entities.target_uuid(k))
+                .chain(world.falling_blocks().iter().map(|f| f.identity.uuid));
+            for id in ids {
+                if missing.remove(&id) && missing.is_empty() {
+                    return true;
+                }
+            }
+            false
+        };
+        if found_all(self, world) || others.any(|(e, w)| found_all(e, w)) {
+            return;
+        }
+        for b in &mut self.shulker_bullets {
+            if missing.contains(&b.target_uuid) {
+                b.target_uuid = Uuid::default();
+            }
+        }
     }
 
     /// Capture native shots and old saves while their shooter is still

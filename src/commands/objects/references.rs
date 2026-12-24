@@ -19,10 +19,6 @@ fn uuid(tag: &Tag) -> Option<Uuid> {
 }
 
 impl Server<'_> {
-    fn player_uuid(&self, i: usize) -> Option<Uuid> {
-        Uuid::parse(&crate::commands::offline_uuid(&self.players[i].name))
-    }
-
     /// ServerLevel.tryAddFreshEntityWithPassengers checks the destination
     /// level's entity manager, including objects owned by the world.
     pub(in crate::commands) fn summon_uuid(
@@ -34,8 +30,7 @@ impl Server<'_> {
         if let Some(id) = id
             && (self.find_live_uuid(level, id).is_some()
                 || self.players.iter().enumerate().any(|(i, p)| {
-                    self.in_level(Target::Player(i), self.levels[level].dimension)
-                        && (p.session.profile_uuid == id || self.player_uuid(i) == Some(id))
+                    self.in_level(Target::Player(i), self.levels[level].dimension) && p.session.profile_uuid == id
                 }))
         {
             return Err("Unable to summon entity due to duplicate UUIDs".into());
@@ -45,7 +40,7 @@ impl Server<'_> {
 
     fn actor_uuid(&self, l: usize, actor: Owner) -> Option<Uuid> {
         match actor {
-            Owner::Player(id) => self.player_uuid(self.players.iter().position(|p| p.session.id == id)?),
+            Owner::Player(id) => self.players.iter().find(|p| p.session.id == id).map(|p| p.session.profile_uuid),
             Owner::Mob(uid) => {
                 let m = self.levels[l].entities.mobs.iter().find(|m| m.uid == uid)?;
                 m.uuid.is_some().then_some(m.uuid)
@@ -58,8 +53,7 @@ impl Server<'_> {
     fn reference_target(&self, level: usize, id: Uuid) -> Option<Target> {
         let here = |l: usize| {
             let player = self.players.iter().enumerate().find(|(i, p)| {
-                self.in_level(Target::Player(*i), self.levels[l].dimension)
-                    && (p.session.profile_uuid == id || self.player_uuid(*i) == Some(id))
+                self.in_level(Target::Player(*i), self.levels[l].dimension) && p.session.profile_uuid == id
             });
             player.map(|(i, _)| Target::Player(i)).or_else(|| self.find_live_uuid(l, id).map(|k| Target::Entity(l, k)))
         };
@@ -110,9 +104,9 @@ impl Server<'_> {
     pub(in crate::commands) fn write_references(&self, t: Target, out: &mut Compound) {
         let (l, key) = match t {
             Target::Player(i) => {
-                if let Some(id) = self.player_uuid(i) {
-                    out.put("UUID", uuid_tag(id));
-                }
+                // Server::new fills missing profiles from the offline name.
+                // Use the same identity for NBT, live references and pickup.
+                out.put("UUID", uuid_tag(self.players[i].session.profile_uuid));
                 return;
             }
             Target::Entity(l, key) => (l, key),

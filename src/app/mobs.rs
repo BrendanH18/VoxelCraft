@@ -539,6 +539,25 @@ impl Game {
         self.mobs.entities.siege_tick(&self.world, ctx, clock, enemies);
     }
 
+    /// As for command UUID lookup, include players of other loaded levels
+    /// (including those held aside by with_level), but no offline profiles,
+    /// players between levels or host watching the credits.
+    pub(super) fn entities_and_players(
+        &mut self,
+    ) -> (&mut Entities, impl Iterator<Item = (entity::holder::Uuid, PlayerId)> + '_) {
+        let host = (self.has_host() && self.credits.is_none()).then_some(&self.session);
+        let others = self.levels.iter().chain(&self.across.held);
+        let guests = self
+            .agents
+            .players
+            .values()
+            .chain(others.flat_map(|l| l.players.values()))
+            .filter(|b| b.active && !b.follows_host)
+            .map(|b| &b.agent.session);
+        let players = host.into_iter().chain(guests).map(|s| (s.profile_uuid, s.id));
+        (&mut self.mobs.entities, players)
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -549,6 +568,10 @@ impl Game {
         }
         // v1.0 final Track F2: entities through portals, before they move.
         self.entity_portals();
+        let (entities, players) = self.entities_and_players();
+        entities.refresh_player_references(players);
+        let others = self.levels.iter().chain(&self.across.held);
+        self.mobs.entities.forget_missing_bullet_targets(&self.world, others.map(|l| (&l.entities, &l.world)));
         self.mobs.entities.tell_mods(true);
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
         let phase = match self.dimension {

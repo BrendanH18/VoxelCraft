@@ -101,6 +101,12 @@ impl Game {
 
     /// Other players use the same input order on every level.
     pub(super) fn tick_other_players(&mut self, dt: f64) {
+        // These players can pick up a trident before update_mobs, even
+        // during a frozen tick. The host takes theirs after update_mobs.
+        if !self.mobs.entities.tridents.is_empty() && !self.agents.players.is_empty() {
+            let (entities, players) = self.entities_and_players();
+            entities.refresh_trident_owners(players);
+        }
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();

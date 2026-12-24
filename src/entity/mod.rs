@@ -3292,35 +3292,35 @@ impl Entities {
         self.pick_up_items_as(None, player, inventory)
     }
 
-    /// [`Entities::pick_up_items`] for player `id`, who may also take the
-    /// items it owns (`ItemEntity.playerTouch`: `target == null ||
-    /// target.equals(player.getUUID())`; v1.8 Track 1).
+    /// [`Entities::pick_up_items`] for a player. Pass a session to take
+    /// UUID-owned items. A bare player number can claim numeric rewards
+    /// but cannot identify the owner of an explicit UUID.
     pub fn pick_up_items_by(
         &mut self,
-        id: PlayerId,
+        by: impl Into<item::Picker>,
         player: DVec3,
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
-        self.pick_up_items_as(Some(id), player, inventory)
+        self.pick_up_items_as(Some(by.into()), player, inventory)
     }
 
     fn pick_up_items_as(
         &mut self,
-        id: Option<PlayerId>,
+        by: Option<item::Picker>,
         player: DVec3,
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
         let mut picked = Vec::new();
         let (mods, level) = (&self.mods, self.dimension);
         self.items.retain_mut(|item| {
-            if item.pickup_delay > 0.0 || !item.touches_player(player) || !item.allows_pickup(id) {
+            if item.pickup_delay > 0.0 || !item.touches_player(player) || !item.allows_pickup(by) {
                 return true;
             }
             let left = inventory.add_stack(item.stack);
             if left < item.stack.count {
                 picked.push(item.stack);
-                if let Some(id) = id {
-                    Self::tell_pickup(mods, level, id, item, item.stack.count - left);
+                if let Some(by) = by {
+                    Self::tell_pickup(mods, level, by.id, item, item.stack.count - left);
                 }
             }
             item.stack.count = left;
@@ -3346,14 +3346,20 @@ impl Entities {
         }
     }
 
-    /// `THROWN_ITEM_PICKED_UP_BY_PLAYER`: the items an allay gave that player
-    /// `id` at `feet` is about to take. Call before taking them.
-    pub fn report_pickups(&mut self, id: PlayerId, feet: DVec3, inventory: &crate::inventory::Inventory) {
+    /// Report allay gifts for `THROWN_ITEM_PICKED_UP_BY_PLAYER` before
+    /// the player at `feet` takes them.
+    pub fn report_pickups(
+        &mut self,
+        by: impl Into<item::Picker>,
+        feet: DVec3,
+        inventory: &crate::inventory::Inventory,
+    ) {
+        let by = by.into();
         for i in &self.items {
             let Some(trident::Owner::Mob(uid)) = i.thrower else { continue };
             if i.pickup_delay > 0.0
                 || !i.touches_player(feet)
-                || !i.allows_pickup(Some(id))
+                || !i.allows_pickup(Some(by))
                 || inventory.clone().add_stack(i.stack) == i.stack.count
             {
                 continue;
@@ -3361,7 +3367,7 @@ impl Entities {
             if let Some(m) = self.mobs.iter().find(|m| m.uid == uid) {
                 let mut fact = Trigger::ThrownItemPickedUpByPlayer.entity(m.subject());
                 fact.item = Some(i.stack);
-                self.reports.to(id, fact);
+                self.reports.to(by.id, fact);
             }
         }
     }

@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{MobWorld, Rng, holder::Uuid, trident::Owner};
+use super::{MobWorld, PlayerId, Rng, holder::Uuid, trident::Owner};
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::physics::{self, Shape};
 
@@ -20,6 +20,26 @@ const GRAVITY: f64 = 16.0;
 pub(crate) const SHAPE: Shape = Shape::new(0.125, 0.25);
 /// Matching stacks closer than this merge.
 const MERGE_DIST: f64 = 0.75;
+
+/// A numeric ID suffices for older saves and advancement rewards. An
+/// explicit NBT Owner needs the profile of the player touching the item.
+#[derive(Clone, Copy)]
+pub struct Picker {
+    pub(super) id: PlayerId,
+    profile: Uuid,
+}
+
+impl From<PlayerId> for Picker {
+    fn from(id: PlayerId) -> Self {
+        Self { id, profile: Uuid::default() }
+    }
+}
+
+impl From<&crate::session::PlayerSession> for Picker {
+    fn from(session: &crate::session::PlayerSession) -> Self {
+        Self { id: session.id, profile: session.profile_uuid }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemEntity {
@@ -259,11 +279,13 @@ impl ItemEntity {
         min.cmplt(pmax).all() && max.cmpgt(pmin).all()
     }
 
-    pub(super) fn allows_pickup(&self, player: Option<super::PlayerId>) -> bool {
-        match self.owner {
-            Some(id) => Some(id) == player,
-            None => !self.pickup_uuid.is_some(),
+    pub(super) fn allows_pickup(&self, player: Option<Picker>) -> bool {
+        // ItemEntity.playerTouch compares the UUID itself, even before the
+        // first entity tick after a join, chunk load or dimension change.
+        if self.pickup_uuid.is_some() {
+            return player.is_some_and(|p| p.profile == self.pickup_uuid);
         }
+        self.owner.is_none_or(|id| player.is_some_and(|p| p.id == id))
     }
 
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt
@@ -408,8 +430,8 @@ pub(super) fn merge_active(items: &mut Vec<ItemEntity>, active: impl Fn(DVec3) -
                 continue;
             }
             // `ItemEntity.tryToMerge`: only with the same `target`.
-            let fits = a.owner == b.owner
-                && (a.owner.is_some() || a.pickup_uuid == b.pickup_uuid)
+            let fits = a.pickup_uuid == b.pickup_uuid
+                && (a.pickup_uuid.is_some() || a.owner == b.owner)
                 && a.age != FOREVER
                 && b.age != FOREVER
                 && a.pickup_delay.is_finite()

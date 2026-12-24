@@ -196,16 +196,17 @@ impl Entities {
         mods.wants(Event::ItemPickedUp) || mods.wants_before(Event::ItemPickedUp)
     }
 
-    /// Asks the mods about every item player `id` at `feet` is about to take
+    /// Asks the mods about every item the player at `feet` is about to take
     /// into `inventory` (what fits of it), and holds the refused ones back
     /// until [`Entities::release_refused_items`]. Returns whether any is.
-    pub fn refuse_pickups(&mut self, id: PlayerId, feet: DVec3, inventory: &Inventory) -> bool {
+    pub fn refuse_pickups(&mut self, by: impl Into<super::item::Picker>, feet: DVec3, inventory: &Inventory) -> bool {
         if !self.mods.wants_before(Event::ItemPickedUp) {
             return false;
         }
+        let by = by.into();
         let (mut room, mut any) = (inventory.clone(), false);
         for item in &mut self.items {
-            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(id)) {
+            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(by)) {
                 continue;
             }
             let before = room.clone();
@@ -217,7 +218,7 @@ impl Entities {
                 item.uuid = new_uuid();
             }
             let lying = PickUp { stack: Stack { count: fits, ..item.stack }, uuid: item.uuid, pos: item.pos };
-            if self.mods.ask(Event::ItemPickedUp, || lying.fields(&self.mods, self.dimension, id)) {
+            if self.mods.ask(Event::ItemPickedUp, || lying.fields(&self.mods, self.dimension, by.id)) {
                 (item.pickup_delay, room, any) = (REFUSED, before, true);
             }
         }

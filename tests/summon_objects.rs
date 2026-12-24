@@ -531,6 +531,123 @@ fn an_unloaded_owner_can_return_and_item_pickup_is_independent_of_the_thrower() 
 }
 
 #[test]
+fn a_late_player_can_pick_up_their_item_before_the_first_entity_tick() {
+    let mut g = Game::new();
+    let bo = commands::offline_uuid("Bo");
+    g.ok(&format!("summon item ~ ~ ~ {{Item:{{id:'minecraft:bread'}},Owner:'{bo}'}}"));
+    g.ok("data modify entity @e[type=item,limit=1] Thrower set from entity @s UUID");
+    g.reload();
+    assert!(!g.host.pick_up_items(&mut g.entities), "the thrower isn't the pickup owner");
+    let mut guest = PlayerSession::new(PlayerId(4), FEET);
+    guest.profile_uuid = voxelcraft::waypoints::player_uuid("Bo");
+    assert_eq!(guest.profile_uuid.to_string(), bo);
+    assert!(guest.pick_up_items(&mut g.entities));
+    assert!(g.entities.items.is_empty());
+    assert_eq!(guest.inventory.get(0), Some(Stack::new(Item::BREAD, 1)));
+}
+
+#[test]
+fn a_saved_pickup_owner_cannot_be_impersonated_by_reusing_the_player_number() {
+    let mut g = Game::new();
+    // Use the supplied profile, even if the displayed name ("Ada")
+    // would have produced a different offline UUID.
+    g.host.profile_uuid = voxelcraft::waypoints::player_uuid("Prior");
+    g.ok("summon item ~ ~ ~ {Item:{id:'minecraft:bread'}}");
+    g.ok("data modify entity @e[type=item,limit=1] Owner set from entity @s UUID");
+    assert_eq!(g.entities.items[0].owner, Some(PlayerId::HOST));
+    let profile = g.host.profile_uuid;
+    let own = g.ok("data get entity @s UUID");
+    assert_eq!(g.ok(&format!("data get entity {profile} UUID")), own);
+    g.err(&format!("data get entity {} UUID", commands::offline_uuid("Ada")));
+    g.reload();
+    let mut new_host = PlayerSession::new(PlayerId::HOST, FEET);
+    new_host.profile_uuid = voxelcraft::waypoints::player_uuid("Cy");
+    assert!(!new_host.pick_up_items(&mut g.entities));
+    g.host.id = PlayerId(7);
+    assert!(g.host.pick_up_items(&mut g.entities));
+}
+
+#[test]
+fn merging_items_compares_profiles_when_a_saved_player_number_has_changed() {
+    let mut g = Game::new();
+    let ada = voxelcraft::waypoints::player_uuid("Ada");
+    let cy = voxelcraft::waypoints::player_uuid("Cy");
+    for (profile, id) in [(ada, PlayerId::HOST), (cy, PlayerId::HOST), (ada, PlayerId(7))] {
+        g.host.id = id;
+        g.host.profile_uuid = profile;
+        g.ok(&format!("summon item ~ ~ ~ {{Item:{{id:'minecraft:bread'}},Owner:'{profile}'}}"));
+    }
+    voxelcraft::entity::item::merge(&mut g.entities.items);
+    assert_eq!(g.entities.items.len(), 2);
+    assert!(g.host.pick_up_items(&mut g.entities));
+    assert_eq!(g.host.inventory.get(0), Some(Stack::new(Item::BREAD, 2)));
+    assert_eq!(g.entities.items.len(), 1);
+    let mut new_host = PlayerSession::new(PlayerId::HOST, FEET);
+    new_host.profile_uuid = cy;
+    assert!(new_host.pick_up_items(&mut g.entities));
+    assert!(g.entities.items.is_empty());
+}
+
+#[test]
+fn command_references_follow_a_returning_profile_across_saves_and_reused_numbers() {
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::waypoints::player_uuid;
+
+    let mut g = Game::new();
+    let bo = player_uuid("Bo");
+    for kind in [
+        "arrow",
+        "trident",
+        "snowball",
+        "fireball",
+        "firework_rocket",
+        "splash_potion",
+        "area_effect_cloud",
+        "ender_pearl",
+    ] {
+        g.ok(&format!("summon {kind} ~ ~ ~ {{Owner:'{bo}'}}"));
+    }
+    g.ok(&format!("summon tnt ~ ~ ~ {{owner:'{bo}'}}"));
+    g.ok(&format!("summon item ~ ~ ~ {{Item:{{id:'minecraft:bread'}},Owner:'{bo}',Thrower:'{bo}'}}"));
+    g.reload();
+    let check = |e: &Entities, id: Option<PlayerId>| {
+        assert_eq!(e.arrows[0].owner, id);
+        assert_eq!(e.arrows[0].from_player, id.is_some());
+        assert_eq!(e.arrows[0].shooter, None);
+        assert_eq!(e.tridents[0].owner, id.map(Owner::Player));
+        assert_eq!(e.thrown[0].owner, id);
+        assert_eq!(e.fireballs[0].owner, id.map(Owner::Player));
+        assert_eq!(e.fireworks[0].owner, id);
+        assert_eq!(e.potions[0].owner, id);
+        assert_eq!(e.clouds[0].owner, id);
+        assert_eq!(e.pearls[0].owner, id);
+        assert_eq!(e.tnt[0].owner, id.map(Owner::Player));
+        assert_eq!(e.items[0].owner, id);
+        assert_eq!(e.items[0].thrower, id.map(Owner::Player));
+    };
+    let cy = player_uuid("Cy");
+    g.entities.refresh_player_references([(cy, PlayerId(4))]);
+    check(&g.entities, None);
+    g.entities.refresh_player_references([(bo, PlayerId(4))]);
+    check(&g.entities, Some(PlayerId(4)));
+    // A player-owned pearl is now saved with that player, not with
+    // the level's unowned pearls.
+    let mut pearls = voxelcraft::entity::saved_projectiles::OwnedPearls::default();
+    let saved = pearls.save(&g.entities, Dimension::Overworld, PlayerId(4)).unwrap();
+    g.reload();
+    assert!(g.entities.pearls.is_empty());
+    pearls.load(&saved, PlayerId(4));
+    pearls.sync(&mut g.entities, Dimension::Overworld, |_| true);
+    g.entities.refresh_player_references([(cy, PlayerId(4))]);
+    check(&g.entities, None);
+    g.entities.refresh_player_references([(cy, PlayerId(4)), (bo, PlayerId(7))]);
+    check(&g.entities, Some(PlayerId(7)));
+    g.ok("data remove entity @e[type=arrow,limit=1] Owner");
+    g.entities.refresh_player_references([(bo, PlayerId(7))]);
+    assert_eq!(g.entities.arrows[0].owner, None);
+}
+
+#[test]
 fn owner_references_drive_execute_on_origin_and_survive_reloading() {
     use voxelcraft::entity::trident::Owner;
     let mut g = Game::new();

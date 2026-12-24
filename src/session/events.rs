@@ -309,9 +309,10 @@ impl PlayerSession {
     /// goes into the inventory. Returns whether anything did.
     pub fn pick_up_items(&mut self, entities: &mut Entities) -> bool {
         let _by = entities.mods.acting_player(self.id);
-        let refused = entities.refuse_pickups(self.id, self.player.pos, &self.inventory);
-        entities.report_pickups(self.id, self.player.pos, &self.inventory);
-        let picked = entities.pick_up_items_by(self.id, self.player.pos, &mut self.inventory);
+        let picker = crate::entity::item::Picker::from(&*self);
+        let refused = entities.refuse_pickups(picker, self.player.pos, &self.inventory);
+        entities.report_pickups(picker, self.player.pos, &self.inventory);
+        let picked = entities.pick_up_items_by(picker, self.player.pos, &mut self.inventory);
         if refused {
             entities.release_refused_items();
         }

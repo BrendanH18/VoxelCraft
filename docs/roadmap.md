@@ -4607,6 +4607,8 @@ track this build. Work is in progress on three parts.
   Each type supports a subset of the reference NBT fields.
   Projectile owners keep their UUID through portal travel and saves.
   `execute on origin` can follow that UUID into another loaded level.
+  A player named by UUID can claim a restricted drop on arrival, and
+  active projectiles and clouds find that player again after a join or reload.
   [Mods](mods.md#entity) can find falling blocks, projectiles and clouds
   and change them using the UUIDs command selectors return.
   The test blocks remain outside this build.

@@ -496,8 +496,8 @@ impl Selector {
         if let Some(name) = &self.name {
             // v1.6 Track 5: a UUID finds the entity that has it
             // (`ServerLevel.getEntity(UUID)` over every level). v1.12
-            // Track 1: a player in a level is one of its entities, by its
-            // offline UUID (`UUIDUtil.createOfflinePlayerUUID`).
+            // Track 1: a player in a level is one of its entities, by the
+            // profile UUID that entity NBT and references use.
             if self.uuid {
                 *spent += server.look;
                 let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
@@ -506,8 +506,7 @@ impl Selector {
                     levels.find_map(|(l, level)| {
                         let player = (0..server.players.len()).find(|&i| {
                             server.in_level(Target::Player(i), level.dimension)
-                                && crate::entity::holder::Uuid::parse(&super::offline_uuid(&server.players[i].name))
-                                    == Some(u)
+                                && server.players[i].session.profile_uuid == u
                         });
                         player.map(Target::Player).or_else(|| server.find_live_uuid(l, u).map(|k| Target::Entity(l, k)))
                     })
