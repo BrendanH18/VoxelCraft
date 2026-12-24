@@ -65,7 +65,7 @@ fn flags_and_the_origin_reference_fit_together_and_accept_old_saves() {
     bare.map_data.flags.set(Flag::Glowing, false);
     let guest = bare.with_look(json!({}));
     assert!(guest.get("uuid").is_none() && guest.get("tags").is_none());
-    assert_eq!(Identity::from_look(&guest).map_data, bare.map_data);
+    assert_eq!(Identity::from_look(&guest).map_data, bare.map_data.visual());
 }
 
 #[test]
@@ -94,6 +94,14 @@ fn all_guest_lists_keep_looks_by_row_and_clear_them_on_legacy_rows() {
     let old = host.replica_extras(AT, 64.);
     assert_eq!(old["pearls"][0].as_array().unwrap().len(), 6);
     assert_eq!(old["knots"][0].as_array().unwrap().len(), 3);
+    let mut internal = MapData::default();
+    for flag in [Flag::Silent, Flag::NoAi, Flag::Invulnerable, Flag::NoGravity] {
+        internal.flags.set(flag, true);
+    }
+    for key in host.object_targets(0) {
+        host.set_target_map_data(key, internal, 73);
+    }
+    assert_eq!(host.replica_extras(AT, 64.), old, "host-only flags must keep short rows compact");
     for (i, key) in host.object_targets(0).enumerate() {
         host.set_target_map_data(key, info(), 73);
         *host.target_uuid_mut(key).unwrap() = Uuid::random(i as u64, 1);
@@ -102,7 +110,7 @@ fn all_guest_lists_keep_looks_by_row_and_clear_them_on_legacy_rows() {
     let free = host.replica_extras(AT, 64.);
     assert_eq!(old["knots"], free["knots"]);
     guest.apply_replica_extras(&free);
-    assert_eq!(guest.knots[0].identity.map_data, info());
+    assert_eq!(guest.knots[0].identity.map_data, info().visual());
     assert!(!guest.knots[0].tied);
     host.knots[0].tied = true;
     let rows = host.replica_extras(AT, 64.);
@@ -114,7 +122,7 @@ fn all_guest_lists_keep_looks_by_row_and_clear_them_on_legacy_rows() {
     assert!(guest.pearls[0].ticks() >= 2);
     assert_eq!(guest.item_spawners[0].item, Some(Stack::new(Item::BREAD, 2)));
     for key in host.object_targets(0) {
-        assert_eq!(guest.target_map_data(key).unwrap().0, info(), "{key:?}");
+        assert_eq!(guest.target_map_data(key).unwrap().0, info().visual(), "{key:?}");
         assert_eq!(guest.target_uuid(key), host.target_uuid(key), "{key:?}");
         assert!(guest.target_tags(key).unwrap().is_empty());
     }
@@ -142,7 +150,7 @@ fn falling_names_follow_the_view_and_guest_outlines_use_the_hosts_uuid() {
     assert!(!row.to_string().contains("private"));
     w.apply_falling_snapshot(&[json!([65536, 1, 2, 3, 4, 5, 6]), row.clone()]);
     assert_eq!(w.falling_blocks().len(), 1);
-    assert_eq!(w.falling_blocks()[0].look(), (info(), uuid));
+    assert_eq!(w.falling_blocks()[0].look(), (info().visual(), uuid));
     let camera = AT + DVec3::Z * 5.;
     let viewer = PlayerSession::new(crate::entity::PlayerId::HOST, camera);
     let names = |e: &mut Entities, w: &World, hud| {

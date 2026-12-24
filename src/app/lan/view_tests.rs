@@ -105,9 +105,9 @@ fn a_guest_sees_entity_flags_change_on_the_host() {
     }
     let e = &guest.mobs.entities;
     let pig = &e.mobs[0];
-    assert!(pig.no_ai() && pig.invisible() && pig.silent() && pig.glowing());
+    assert!(!pig.no_ai() && pig.invisible() && pig.silent() && pig.glowing());
     let item = e.items[0].map_data;
-    assert!(item.has(Flag::NoGravity) && item.has(Flag::CustomNameVisible));
+    assert!(!item.has(Flag::NoGravity) && item.has(Flag::CustomNameVisible));
     assert_eq!(item.name.as_str(), Some("Loot"));
     let cart = &e.minecarts[0];
     assert!(cart.map_data.has(Flag::Glowing) && cart.uuid.is_some());
@@ -127,6 +127,41 @@ fn a_guest_sees_entity_flags_change_on_the_host() {
     assert!(e.mobs[0].flags.is_empty());
     assert!(!e.minecarts[0].map_data.has(Flag::Glowing));
     assert_eq!(e.items[0].map_data.name.as_str(), None);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Inspect the wire record before any guest decoder can hide a private field.
+#[test]
+fn the_host_keeps_the_thrower_and_pickup_owner_out_of_item_packets() {
+    let (dir, mut host, mut guest) = pair("drop-owners");
+    let at = session(&mut host).player.pos + DVec3::X * 3.;
+    host.mobs.entities.items.clear();
+    host.run_console_command(&format!(
+        "summon item {} {} {} {{Item:{{id:'minecraft:diamond'}},Thrower:[I;1,2,3,4],Owner:[I;5,6,7,8],PickupDelay:20s,PortalCooldown:17,Invulnerable:1b,Silent:1b}}",
+        at.x, at.y, at.z
+    ));
+    let save = host.mobs.entities.items[0].serialize();
+    assert!(save.contains(",origin_uuid=") && save.contains(",pickup_uuid="), "{save}");
+    host.send_lan_state();
+    let until = Instant::now() + Duration::from_secs(20);
+    let row = 'wait: loop {
+        host.poll_lan();
+        for packet in guest.lan.client.as_mut().unwrap().poll().unwrap() {
+            if let Packet::State(snapshot) = packet {
+                break 'wait snapshot;
+            }
+        }
+        assert!(Instant::now() < until, "waiting for the item snapshot");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let items = row["items"].as_str().unwrap();
+    assert_eq!(items.split(',').count(), 5, "{items}");
+    guest.receive_lan_state(&row);
+    let item = guest.mobs.entities.items[0];
+    assert_eq!(item.stack, Stack::new(Item::DIAMOND, 1));
+    assert!(item.map_data.flags.is_empty() && item.owner.is_none() && item.thrower.is_none());
+    assert_eq!(host.mobs.entities.items[0].serialize(), save);
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -157,7 +192,7 @@ fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
     assert_eq!(ball.map_data.name.as_str(), Some("Snow"));
     assert_eq!(e.clouds[0].identity.map_data.name.as_str(), Some("Mist"));
     for (map, uuid) in [fall, (ball.map_data, ball.uuid)] {
-        assert!(map.has(Flag::NoGravity) && map.has(Flag::CustomNameVisible) && map.has(Flag::HasVisualFire));
+        assert!(!map.has(Flag::NoGravity) && map.has(Flag::CustomNameVisible) && map.has(Flag::HasVisualFire));
         assert!(map.has(Flag::Glowing) && uuid.is_some());
         assert_eq!(guest.scoreboard.outline_rgb(&uuid.to_string()), [85, 255, 255]);
     }
@@ -177,7 +212,7 @@ fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
     for (data, uuid) in [guest.world.falling_blocks()[0].look(), (ball.map_data, ball.uuid)] {
         assert_eq!(data.name.as_str(), None);
         assert!(!data.has(Flag::Glowing) && !uuid.is_some());
-        assert!(data.has(Flag::NoGravity));
+        assert!(!data.has(Flag::NoGravity));
     }
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);

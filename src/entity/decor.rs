@@ -354,6 +354,10 @@ impl Decor {
     }
 
     fn serialize(&self) -> String {
+        self.serialize_with(true)
+    }
+
+    fn serialize_with(&self, save: bool) -> String {
         let (c, f) = (self.cell, self.facing);
         let mut record = match self.kind {
             Kind::Frame { glow } => format!(
@@ -383,11 +387,14 @@ impl Decor {
                 )
             }
         };
-        record.push_str(&super::portal_travel::cooldown_field(self.portal_cooldown));
+        if save {
+            record.push_str(&super::portal_travel::cooldown_field(self.portal_cooldown));
+        }
         if let Some(options) = &self.options {
             options.append(self.kind, &mut record);
         }
-        record + &self.map_data.field()
+        let data = if save { self.map_data } else { self.map_data.visual() };
+        record + &data.field()
     }
 
     pub(super) fn deserialize(text: &str) -> Option<Decor> {
@@ -1291,7 +1298,7 @@ impl Entities {
     /// [`Entities::decor_to_string`] format, for a LAN snapshot.
     pub fn decor_near(&self, pos: DVec3, radius: f64, max: usize) -> String {
         let near = self.decor.iter().filter(|d| d.pos.distance_squared(pos) < radius * radius).take(max);
-        near.map(|d| d.map_data.for_guest(d.uuid, d.serialize())).collect::<Vec<_>>().join(";")
+        near.map(|d| d.map_data.for_guest(d.uuid, d.serialize_with(false))).collect::<Vec<_>>().join(";")
     }
 
     /// A LAN client's copy of the host's decorations near it: replaces the

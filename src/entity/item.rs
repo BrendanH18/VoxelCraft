@@ -273,7 +273,6 @@ impl ItemEntity {
     /// item only one player may pick up ([`ItemEntity::owner`]). The optional
     /// pickup delay in ticks and the thrower precede the owner and cooldown.
     pub fn serialize(&self) -> String {
-        let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
         let delay = if self.pickup_delay > 0. {
             format!(",delay={}", (self.pickup_delay * 20.).round() as i16)
@@ -295,8 +294,15 @@ impl ItemEntity {
         }
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         let flags = self.map_data.field();
+        format!("{}{tail}{references}{delay}{by}{owner}{cooldown}{flags}", self.appearance())
+    }
+
+    // The original five fields describe the rotating stack. Keep server
+    // IDs, ownership, health and pickup rules in level records alone.
+    fn appearance(&self) -> String {
+        let p = self.pos;
         format!(
-            "{:.3},{:.3},{:.3},{:.*},{}{tail}{references}{delay}{by}{owner}{cooldown}{flags}",
+            "{:.3},{:.3},{:.3},{:.*},{}",
             p.x,
             p.y,
             p.z,
@@ -307,7 +313,8 @@ impl ItemEntity {
     }
 
     pub fn serialize_for_lan(&self) -> String {
-        self.map_data.for_guest(self.uuid, self.serialize())
+        let data = self.map_data.visual();
+        data.for_guest(self.uuid, self.appearance() + &data.field())
     }
 
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {

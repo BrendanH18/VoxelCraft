@@ -135,9 +135,9 @@ impl Entities {
             let visible = self
                 .knots
                 .iter()
-                .filter(|k| (!k.tied || k.identity.map_data != Default::default()) && near(k.cell.as_dvec3()));
+                .filter(|k| (!k.tied || k.identity.map_data.visual() != Default::default()) && near(k.cell.as_dvec3()));
             for k in visible.take(MAX) {
-                if k.identity.map_data != Default::default() {
+                if k.identity.map_data.visual() != Default::default() {
                     let at = if k.tied { json!({"tied": k.cell.to_array()}) } else { json!({"index": cells.len()}) };
                     looks.push(k.identity.with_look(at));
                 }

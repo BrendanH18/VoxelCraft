@@ -71,7 +71,7 @@ impl Identity {
     /// LAN looks omit command tags and include a scoreboard UUID only for
     /// outlines. Numeric rows keep their original prefix and optional age.
     pub(crate) fn with_look(&self, mut row: serde_json::Value) -> serde_json::Value {
-        if self.map_data != MapData::default() {
+        if self.map_data.visual() != MapData::default() {
             if let Some(columns) = row.as_array_mut() {
                 let mut look = serde_json::Value::Null;
                 self.map_data.write_look(self.uuid, &mut look);

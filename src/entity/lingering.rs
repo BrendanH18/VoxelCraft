@@ -350,10 +350,11 @@ impl Cloud {
         }
     }
     pub fn save(&self) -> Value {
-        let mut v = self.for_guests();
-        if let Some(v) = v.as_object_mut() {
-            v.remove("colour");
-        }
+        let mut v = self.appearance();
+        v["owner"] = self.owner.map(|p| p.0).into();
+        v["clock"] = self.clock.into();
+        v["victims"] = json!(self.victims);
+        v["portal_cooldown"] = self.portal_cooldown.into();
         super::brew::save(self.own, &mut v);
         if self.identity != Default::default() {
             v["identity"] = self.identity.save();
@@ -366,11 +367,18 @@ impl Cloud {
         v["duration_scale"] = self.duration_scale.into();
         v
     }
-    /// What a guest draws it from: as saved, with its colour for the stack
-    /// that gives it one.
-    pub(super) fn for_guests(&self) -> Value {
-        json!({"colour":super::brew::for_guests(self.own),"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown,"wait_time":self.wait_time})
+    fn appearance(&self) -> Value {
+        json!({"pos": self.pos.to_array(), "potion": self.potion.0, "radius": self.radius,
+            "age": self.age, "wait_time": self.wait_time})
     }
+
+    /// The reapplication timer and its victim IDs stay on the host.
+    pub(super) fn for_guests(&self) -> Value {
+        let mut v = self.appearance();
+        v["colour"] = json!(super::brew::for_guests(self.own));
+        v
+    }
+
     pub fn load(v: &Value) -> Option<Self> {
         let pos = v["pos"].as_array().filter(|a| a.len() == 3)?;
         let pos = DVec3::new(pos[0].as_f64()?, pos[1].as_f64()?, pos[2].as_f64()?);
@@ -538,6 +546,24 @@ mod tests {
         assert_eq!(s.ingredient.unwrap().item, Item::GLASS_BOTTLE);
         assert_eq!(s.bottles[0].unwrap().lingering_contents(), Potion::from_id("poison"));
     }
+    #[test]
+    fn cloud_dose_history_and_owner_remain_on_the_host() {
+        let mut cloud = Cloud::new(DVec3::ZERO, Potion::from_id("poison").unwrap(), Some(PlayerId(42)));
+        cloud.portal_cooldown = 27;
+        cloud.clock = 0.02;
+        cloud.victims = vec![((1 << 32) | 37, 10), (7, 15)];
+        let save = cloud.save();
+        assert_eq!(Cloud::load(&save).unwrap().save(), save);
+        let row = cloud.for_guests();
+        for field in ["owner", "victims", "clock", "portal_cooldown", "identity"] {
+            assert!(row.get(field).is_none(), "{field}");
+        }
+        let guest = Cloud::load(&row).unwrap();
+        assert_eq!(guest.potion, cloud.potion);
+        assert!(guest.victims.is_empty() && guest.owner.is_none());
+        assert_eq!(guest.portal_cooldown, 0);
+    }
+
     #[test]
     fn cloud_wait_radius_duration_cooldown_and_reload_match_reference() {
         let p = Potion::from_id("poison").unwrap();

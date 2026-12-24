@@ -295,7 +295,7 @@ fn mob_flags_are_independent_of_effects_and_clear_on_a_partial_guest_snapshot() 
     let mut row = serde_json::json!({});
     m.write_lan_look(&mut row, true);
     guest.apply_lan_look(&row);
-    assert_eq!(guest.flags, m.flags);
+    assert_eq!(guest.flags, flags(&[Flag::Invisible, Flag::Glowing, Flag::Silent, Flag::LeftHanded]));
     m.flags = Flags::default();
     let mut row = serde_json::json!({});
     m.write_lan_look(&mut row, false);
@@ -304,6 +304,37 @@ fn mob_flags_are_independent_of_effects_and_clear_on_a_partial_guest_snapshot() 
     m.effects.add(Effect::Invisibility, 0, 10);
     m.effects.add(Effect::Glowing, 0, 10);
     assert!(m.invisible() && m.glowing() && m.flags.is_empty());
+}
+
+#[test]
+fn a_drop_keeps_its_pickup_and_origin_in_saves_alone() {
+    use crate::entity::trident::Owner;
+    let mut rng = Rng::new(11);
+    let mut item = ItemEntity::new(Stack::new(Item::DIAMOND, 1), AT, DVec3::ZERO, 1., &mut rng);
+    item.portal_cooldown = 23;
+    item.health = 2;
+    item.uuid = Uuid::random(3, 8);
+    item.map_data = data(&[Flag::Glowing, Flag::NoAi, Flag::Invulnerable, Flag::Silent, Flag::NoGravity]);
+    item.origin_uuid = Uuid::random(5, 88);
+    item.pickup_uuid = Uuid::random(6, 3);
+    item.owner = Some(PlayerId(7));
+    item.thrower = Some(Owner::Mob(31));
+
+    let save = item.serialize();
+    for field in [",origin_uuid=", ",pickup_uuid=", ",by=m31", ",own=7", ",delay=20", ",pc=23"] {
+        assert!(save.contains(field), "{save} lost {field}");
+    }
+    let loaded = ItemEntity::deserialize(&save, &mut rng).unwrap();
+    assert_eq!(loaded.serialize(), save);
+    let guest = item.serialize_for_lan();
+    assert_eq!(guest.split(',').count(), 7, "five legacy fields plus map and outline");
+    let copy = ItemEntity::deserialize(&guest, &mut rng).unwrap();
+    assert_eq!((copy.stack, copy.pos, copy.uuid), (item.stack, AT, item.uuid));
+    assert_eq!(copy.map_data, data(&[Flag::Glowing]));
+    assert!(!copy.origin_uuid.is_some() && !copy.pickup_uuid.is_some());
+    assert!(copy.owner.is_none() && copy.thrower.is_none());
+    assert_eq!((copy.pickup_delay, copy.portal_cooldown), (0., 0));
+    assert_eq!(item.serialize(), save);
 }
 
 #[test]
@@ -323,7 +354,10 @@ fn nonliving_guest_records_keep_names_and_flags_and_accept_older_records() {
     let mut cart = Minecart::new(1, CartKind::Rideable, AT);
     cart.map_data = info;
     cart.uuid = uuid;
+    cart.portal_cooldown = 12;
+    assert_eq!(Minecart::deserialize(&cart.serialize()).unwrap().portal_cooldown, 12);
     let copy = Minecart::deserialize(&cart.serialize_for_lan()).unwrap();
+    assert_eq!(copy.portal_cooldown, 0);
     assert_eq!((copy.map_data, copy.uuid), (info, uuid));
     let mut a = Arrow::shot(AT, DVec3::X, 0.5, true);
     a.map_data = info;
@@ -331,19 +365,19 @@ fn nonliving_guest_records_keep_names_and_flags_and_accept_older_records() {
     let guest_arrow =
         Arrow::from_replica(&a.replica(), |v| Some(DVec3::new(v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?)))
             .unwrap();
-    assert_eq!((guest_arrow.map_data, guest_arrow.uuid), (info, uuid));
+    assert_eq!((guest_arrow.map_data, guest_arrow.uuid), (info.visual(), uuid));
     host.tnt.push(PrimedTnt::new(AT, DVec3::ZERO, 1.0));
     host.spawn_xp(AT, 1);
     host.crystals.place(AT);
     host.decor.push(Decor::dispensed_stand(AT.as_ivec3(), 0.0));
     for (i, key) in host.other_targets().enumerate() {
-        host.set_target_map_data(key, info, 0);
+        host.set_target_map_data(key, info, 19);
         *host.target_uuid_mut(key).unwrap() = Uuid::random(i as u64, 7);
     }
     guest.apply_replica_extras(&host.replica_extras(AT, 64.));
     guest.replace_decor(&host.decor_near(AT, 64., 64));
     for key in host.other_targets() {
-        assert_eq!(guest.target_map_data(key).unwrap().0, info, "{key:?}");
+        assert_eq!(guest.target_map_data(key).unwrap(), (info.visual(), 0), "{key:?}");
         assert_eq!(guest.target_uuid(key), host.target_uuid(key), "{key:?}");
     }
 }

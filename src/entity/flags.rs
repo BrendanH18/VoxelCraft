@@ -51,6 +51,23 @@ impl Flags {
         self.0 == 0
     }
 
+    /// Only presentation flags travel in snapshots. The client also starts
+    /// its own continuous sounds for mobs and minecarts, which need Silent.
+    pub(super) fn visual(self) -> Self {
+        const MASK: u16 = (1 << Flag::Glowing as u8)
+            | (1 << Flag::Invisible as u8)
+            | (1 << Flag::CustomNameVisible as u8)
+            | (1 << Flag::HasVisualFire as u8)
+            | (1 << Flag::LeftHanded as u8);
+        Self(self.0 & MASK)
+    }
+
+    pub(super) fn with_local_sounds(self) -> Self {
+        let mut flags = self.visual();
+        flags.set(Flag::Silent, self.has(Flag::Silent));
+        flags
+    }
+
     pub(super) fn write(self, v: &mut serde_json::Value) {
         if !self.is_empty() {
             v["flags"] = self.0.into();
@@ -73,6 +90,10 @@ pub struct MapData {
 impl MapData {
     pub fn has(self, flag: Flag) -> bool {
         self.flags.has(flag)
+    }
+
+    pub(super) fn visual(self) -> Self {
+        Self { flags: self.flags.visual(), name: self.name }
     }
 
     /// One optional field, safe for the space, comma and semicolon delimited
@@ -109,7 +130,7 @@ impl MapData {
     }
 
     pub(super) fn write_look(self, uuid: Uuid, v: &mut serde_json::Value) {
-        self.write(v);
+        self.visual().write(v);
         if self.has(Flag::Glowing) && uuid.is_some() {
             v["uuid"] = uuid.to_string().into();
         }

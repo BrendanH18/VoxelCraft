@@ -148,7 +148,7 @@ impl Mob {
     }
 
     pub(super) fn write_appearance(&self, v: &mut Value) {
-        self.flags.write(v);
+        self.flags.with_local_sounds().write(v);
         if self.attack_anim > 0.0 {
             v["attack"] = json!(self.attack_anim);
         }

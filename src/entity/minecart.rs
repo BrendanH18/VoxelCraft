@@ -948,7 +948,7 @@ impl Minecart {
         self.map_data.for_guest(self.uuid, self.serialize_with(false))
     }
 
-    fn serialize_with(&self, command_block: bool) -> String {
+    fn serialize_with(&self, save: bool) -> String {
         let slots: Vec<_> = self.slots.iter().map(|s| stack_to_string(*s)).collect();
         let furnace = if self.kind == CartKind::Furnace {
             format!(",{},{},{}", self.fuel, self.push.x, self.push.z)
@@ -960,16 +960,20 @@ impl Minecart {
             _ => String::new(),
         };
         // R9: Java's `PortalCooldown`, a tagged last field while it runs.
-        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        let cooldown = if save { super::portal_travel::cooldown_field(self.portal_cooldown) } else { String::new() };
         // v1.5 Track 4: a command block minecart's Java tags, as hex JSON.
-        let command = if command_block && self.kind == CartKind::CommandBlock {
+        let command = if save && self.kind == CartKind::CommandBlock {
             command_field(&self.command_block)
         } else {
             String::new()
         };
         // v1.14 Track 19: a guest is sent it beside the record.
-        let display = if command_block { self.display_field() } else { String::new() };
-        let flags = self.map_data.field();
+        let display = if save { self.display_field() } else { String::new() };
+        let mut data = self.map_data;
+        if !save {
+            data.flags = if self.kind.is_minecart() { data.flags.with_local_sounds() } else { data.flags.visual() };
+        }
+        let flags = data.field();
         let cage = self.cage.as_deref().map_or_else(String::new, |c| c.field());
         let blast = if self.kind == CartKind::Tnt && (self.explosion_power != 4. || self.explosion_speed_factor != 1.) {
             format!(",{},{}", self.explosion_power, self.explosion_speed_factor)

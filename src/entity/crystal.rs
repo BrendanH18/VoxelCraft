@@ -428,7 +428,7 @@ impl Crystals {
                         c.show_bottom,
                         c.id
                     ]);
-                    if c.map_data != Default::default() {
+                    if c.map_data.visual() != Default::default() {
                         let mut data = serde_json::json!({});
                         c.map_data.write_look(c.uuid, &mut data);
                         v.as_array_mut().unwrap().push(data);
