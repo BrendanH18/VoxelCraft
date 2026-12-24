@@ -47,7 +47,7 @@ impl Server<'_> {
         nbt: Option<&Compound>,
     ) -> Result<Target, String> {
         self.summonable_at(level, pos)?;
-        let uuid = self.summon_uuid(nbt)?;
+        let uuid = self.summon_uuid(level, nbt)?;
         // Validate mandatory payloads before appending to any list. An
         // empty item would otherwise be discarded on the first tick.
         let stack = match kind {

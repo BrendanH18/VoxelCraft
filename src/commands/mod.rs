@@ -350,16 +350,6 @@ impl LevelRef<'_> {
             _ => self.entities.target_uuid_mut(key),
         }
     }
-
-    pub(super) fn find_uuid(&self, uuid: crate::entity::holder::Uuid) -> Option<Key> {
-        if !uuid.is_some() {
-            return None;
-        }
-        self.entities.find_uuid(uuid).or_else(|| {
-            let i = self.world.falling_blocks().iter().position(|f| f.identity.uuid == uuid)?;
-            Some(Key::Passing(Passing::Falling(i)))
-        })
-    }
 }
 
 /// An entity a command acts on: a player, or an entity of a level.
@@ -997,6 +987,20 @@ impl<'a> Server<'a> {
         {
             self.levels.push(level);
         }
+    }
+
+    /// A command batch keeps vector indices stable until `finish`, but a
+    /// removed object immediately releases its UUID. A later line can use
+    /// it again, so skip the tombstone during the search, not afterwards.
+    pub(crate) fn find_live_uuid(&self, l: usize, uuid: crate::entity::holder::Uuid) -> Option<Key> {
+        if !uuid.is_some() {
+            return None;
+        }
+        let level = self.levels.get(l)?;
+        level
+            .entities
+            .command_targets(level.world.falling_blocks().len())
+            .find(|&k| level.target_uuid(k) == Some(uuid) && self.exists(Target::Entity(l, k)))
     }
 
     pub fn exists(&self, t: Target) -> bool {

@@ -508,7 +508,7 @@ impl Selector {
                                 && crate::entity::holder::Uuid::parse(&super::offline_uuid(&server.players[i].name))
                                     == Some(u)
                         });
-                        player.map(Target::Player).or_else(|| level.find_uuid(u).map(|k| Target::Entity(l, k)))
+                        player.map(Target::Player).or_else(|| server.find_live_uuid(l, u).map(|k| Target::Entity(l, k)))
                     })
                 });
                 return found.into_iter().collect();

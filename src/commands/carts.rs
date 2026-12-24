@@ -173,7 +173,7 @@ impl Server<'_> {
         let level = self.source_level(source)?;
         let pos = pos.resolve(&self.at(source));
         self.summonable_at(level, pos)?;
-        let uuid = self.summon_uuid(nbt)?;
+        let uuid = self.summon_uuid(level, nbt)?;
         if kind == CartKind::Spawner
             && let Some(nbt) = nbt
         {

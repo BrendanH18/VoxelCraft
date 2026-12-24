@@ -36,7 +36,7 @@ impl Server<'_> {
     ) -> Result<Target, String> {
         let l = self.source_level(source)?;
         self.summonable_at(l, pos)?;
-        let id = self.summon_uuid(nbt)?;
+        let id = self.summon_uuid(l, nbt)?;
         let entities = &mut *self.levels[l].entities;
         let i = entities.displays.len();
         let key = entities.spawn_display(kind, pos);

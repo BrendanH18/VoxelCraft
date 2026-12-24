@@ -30,17 +30,20 @@ impl Server<'_> {
         Uuid::parse(&crate::commands::offline_uuid(&self.players[i].name))
     }
 
-    /// Only /summon can choose a new identity. Reject duplicates before
-    /// inserting anything, including a falling block held by the world.
-    pub(in crate::commands) fn summon_uuid(&self, nbt: Option<&Compound>) -> Result<Option<Uuid>, String> {
+    /// ServerLevel.tryAddFreshEntityWithPassengers checks the destination
+    /// level's entity manager, including objects owned by the world.
+    pub(in crate::commands) fn summon_uuid(
+        &self,
+        level: usize,
+        nbt: Option<&Compound>,
+    ) -> Result<Option<Uuid>, String> {
         let id = nbt.and_then(|n| n.get("UUID")).and_then(uuid);
         if let Some(id) = id
-            && (self.levels.iter().any(|level| level.find_uuid(id).is_some())
-                || self
-                    .players
-                    .iter()
-                    .enumerate()
-                    .any(|(i, p)| p.session.profile_uuid == id || self.player_uuid(i) == Some(id)))
+            && (self.find_live_uuid(level, id).is_some()
+                || self.players.iter().enumerate().any(|(i, p)| {
+                    self.in_level(Target::Player(i), self.levels[level].dimension)
+                        && (p.session.profile_uuid == id || self.player_uuid(i) == Some(id))
+                }))
         {
             return Err("Unable to summon entity due to duplicate UUIDs".into());
         }

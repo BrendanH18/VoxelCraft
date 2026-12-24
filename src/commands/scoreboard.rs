@@ -528,8 +528,8 @@ impl Server<'_> {
             return self.board().decorated(holder).0;
         }
         if let Some(uuid) = crate::entity::holder::Uuid::parse(holder) {
-            for (l, level) in self.levels.iter().enumerate() {
-                if let Some(k) = level.find_uuid(uuid) {
+            for (l, _) in self.levels_in_order() {
+                if let Some(k) = self.find_live_uuid(l, uuid) {
                     let name = self.name(Target::Entity(l, k));
                     return self.board().team_of(holder).map_or_else(|| name.clone(), |t| t.format_name(&name));
                 }

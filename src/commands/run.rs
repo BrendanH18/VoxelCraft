@@ -1179,7 +1179,7 @@ impl Server<'_> {
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<(String, Option<Target>), String> {
         self.summonable_at(level, pos)?;
-        let uuid = self.summon_uuid(nbt)?;
+        let uuid = self.summon_uuid(level, nbt)?;
         let l = &mut self.levels[level];
         Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
