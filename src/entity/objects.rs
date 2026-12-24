@@ -382,10 +382,9 @@ impl Entities {
             Object::Fangs => push(&mut self.fangs, super::illager::Fang::new(pos, 0., 0, 0), Passing::Fangs),
             Object::Cloud => push(&mut self.clouds, super::lingering::Cloud::summoned(pos), Passing::Cloud),
             Object::Spawner => {
-                let item = stack.ok_or("Unable to summon ominous_item_spawner without a valid item stack")?;
                 let spawner = super::trial::ItemSpawner {
                     pos,
-                    item,
+                    item: stack,
                     age: 0,
                     lifetime: 0,
                     identity: Default::default(),

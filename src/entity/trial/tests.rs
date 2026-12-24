@@ -193,7 +193,7 @@ fn ominous_item_spawners_save_and_drop_their_item() {
         identity: Default::default(),
         portal_cooldown: 0,
         pos: DVec3::new(8.5, 70.5, 8.5),
-        item: Stack::new(crate::item::Item::BREAD, 2),
+        item: Some(Stack::new(crate::item::Item::BREAD, 2)),
         age: 0,
         lifetime: 60,
     });

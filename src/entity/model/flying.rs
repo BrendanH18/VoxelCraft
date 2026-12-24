@@ -523,6 +523,7 @@ pub fn build_spawners(spawners: &[crate::entity::trial::ItemSpawner], scene: &Sc
     for s in spawners {
         let one = Flier { previous: s.pos, pos: s.pos, ticks: s.age, burning: false };
         let Some(mut at) = scene.place_object(one, &SPAWNER, s.identity.map_data, out) else { continue };
+        let Some(item) = s.item else { continue };
         at.light = ([255, 0, 0, 0], 255);
         let age = f64::from(s.age) + scene.alpha;
         let scale = (age / 50.).min(1.) as f32;
@@ -531,8 +532,8 @@ pub fn build_spawners(spawners: &[crate::entity::trial::ItemSpawner], scene: &Sc
         }
         let angle = (age * 40.).rem_euclid(360.).to_radians() as f32;
         let turn = Mat4::from_rotation_y(angle) * Mat4::from_scale(Vec3::splat(scale));
-        let sprite = sprites.of(s.item, "ominous_item_spawner");
-        let copies = match s.item.count {
+        let sprite = sprites.of(item, "ominous_item_spawner");
+        let copies = match item.count {
             0 | 1 => 1,
             2..=16 => 2,
             17..=32 => 3,
@@ -543,7 +544,7 @@ pub fn build_spawners(spawners: &[crate::entity::trial::ItemSpawner], scene: &Sc
         // this game's own item registry number and damage value.
         let depth = if copies > 1 { stack_depth(sprite) } else { 0. };
         let flat = depth <= 1. / 16.;
-        let mut rng = crate::enchant::JavaRandom::new(i64::from(s.item.item.0) + i64::from(s.item.damage));
+        let mut rng = crate::enchant::JavaRandom::new(i64::from(item.item.0) + i64::from(item.damage));
         let mut spread = || (rng.next_float() * 2. - 1.) * 0.15;
         for i in 0..copies {
             let mut offset = Vec3::ZERO;

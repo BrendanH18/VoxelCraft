@@ -226,7 +226,6 @@ fn failed_summons_append_nothing_and_invalid_types_have_a_diagnostic() {
         "summon item",
         "summon item ~ ~ ~ {Item:{id:'minecraft:diamond',count:0}}",
         "summon item ~ ~ ~ {Item:{id:'minecraft:no_such_item'}}",
-        "summon ominous_item_spawner",
         "execute summon item run say x",
         "summon falling_block ~ ~ ~ {BlockState:'minecraft:no_such_block'}",
         "summon falling_block ~ ~ ~ {BlockState:'minecraft:stone',TileEntityData:{Items:[]}}",
@@ -240,6 +239,37 @@ fn failed_summons_append_nothing_and_invalid_types_have_a_diagnostic() {
     assert!(g.entities.items.is_empty() && g.entities.item_spawners.is_empty());
     assert!(g.entities.crystals.list.is_empty() && g.entities.fireballs.is_empty());
     assert!(g.entities.minecarts.is_empty() && g.world.falling_blocks().is_empty());
+}
+
+#[test]
+fn empty_ominous_spawners_take_a_stack_from_execute_or_expire_without_dropping() {
+    let mut g = Game::new();
+    let rules = TrialRules { spawner_blocks: true, spawn_mobs: false, peaceful: false };
+    let id = "ominous_item_spawner";
+    g.ok("summon ominous_item_spawner");
+    g.check(id, "spawn_item_after_ticks", "0L");
+    g.reload();
+    assert_eq!(g.entities.item_spawners.len(), 1);
+    assert!(g.entities.item_spawners[0].item.is_none());
+    g.entities.tick_trial(&mut g.world, &[], rules);
+    assert!(g.entities.item_spawners.is_empty() && g.entities.items.is_empty());
+
+    g.ok("execute summon ominous_item_spawner run data merge entity @s {item:{id:'minecraft:diamond',count:2},spawn_item_after_ticks:40L}");
+    g.check(id, "item.id", "\"minecraft:diamond\"");
+    g.entities.tick_trial(&mut g.world, &[], rules);
+    g.ok("data modify entity @e[type=ominous_item_spawner,limit=1] spawn_item_after_ticks set value 2L");
+    g.reload();
+    g.entities.tick_trial(&mut g.world, &[], rules);
+    assert!(g.entities.item_spawners.is_empty());
+    assert_eq!(g.entities.items.len(), 1);
+    assert_eq!(g.entities.items[0].stack, Stack::new(Item::DIAMOND, 2));
+
+    g.ok("summon ominous_item_spawner ~ ~ ~ {item:{id:'minecraft:bread'}}");
+    g.ok("data remove entity @e[type=ominous_item_spawner,limit=1] item");
+    g.err("data get entity @e[type=ominous_item_spawner,limit=1] item");
+    g.entities.tick_trial(&mut g.world, &[], rules);
+    assert!(g.entities.item_spawners.is_empty());
+    assert_eq!(g.entities.items.len(), 1);
 }
 
 #[test]

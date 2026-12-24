@@ -48,8 +48,8 @@ impl Server<'_> {
     ) -> Result<Target, String> {
         self.summonable_at(level, pos)?;
         let uuid = self.summon_uuid(level, nbt)?;
-        // Validate mandatory payloads before appending to any list. An
-        // empty item would otherwise be discarded on the first tick.
+        // ItemEntity discards an empty stack on load. An ominous item
+        // spawner can receive its item later, including from execute.
         let stack = match kind {
             Object::Item => nbt.and_then(|n| n.compound("Item")).and_then(stack_from_tag),
             Object::Spawner => nbt.and_then(|n| n.compound("item")).and_then(stack_from_tag),
@@ -324,7 +324,9 @@ pub(super) fn object_tag(level: &LevelRef, key: Key, out: &mut Compound) {
         }
         Key::Passing(Passing::Spawner(i)) => {
             let s = &e.item_spawners[i];
-            out.put("item", Tag::Compound(stack_tag(&s.item)));
+            if let Some(stack) = &s.item {
+                out.put("item", Tag::Compound(stack_tag(stack)));
+            }
             out.put("spawn_item_after_ticks", Tag::Long(i64::from(s.lifetime)));
         }
         Key::Passing(Passing::Dragon(i)) => dragon_tag(&e.wild_dragons.dragons[i].dragon, out),
@@ -369,13 +371,10 @@ pub(super) fn apply_object(e: &mut Entities, key: Key, old: &Compound, new: &Com
         }
         Key::Passing(Passing::Spawner(i)) => {
             let s = &mut e.item_spawners[i];
-            if changed(old, new, "item")
-                && let Some(stack) = new.compound("item").and_then(stack_from_tag)
-            {
-                s.item = stack;
+            if changed(old, new, "item") {
+                s.item = new.compound("item").and_then(stack_from_tag);
             }
             if changed(old, new, "spawn_item_after_ticks") {
-                s.age = 0;
                 s.lifetime =
                     new.get("spawn_item_after_ticks").and_then(Tag::as_i64).unwrap_or(0).clamp(0, i64::from(i32::MAX))
                         as u32;

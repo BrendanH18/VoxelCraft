@@ -40,8 +40,10 @@ fn spawn(e: &mut Entities, w: &mut World, id: &str) -> Key {
 }
 
 #[test]
-fn flags_fit_in_the_old_identity_and_accept_old_saves() {
-    assert!(size_of::<Identity>() <= 32);
+fn flags_and_the_origin_reference_fit_together_and_accept_old_saves() {
+    // The flags and name still fit alongside one pointer and a UUID in
+    // 32 bytes. A traceable object also keeps its remote owner's UUID.
+    assert!(size_of::<Identity>() <= 32 + size_of::<Uuid>());
     assert_eq!(size_of::<Tags>(), size_of::<usize>());
     let mut id = Identity::default();
     assert!(id.save().is_null());
@@ -51,9 +53,14 @@ fn flags_fit_in_the_old_identity_and_accept_old_saves() {
     let old = id.save();
     assert_eq!(old["tags"], "alpha,beta");
     assert!(old.get("flags").is_none() && old.get("custom_name").is_none());
+    assert!(old.get("origin_uuid").is_none());
     assert_eq!(Identity::load(&old), id);
     id.map_data = info();
+    id.origin_uuid = Uuid(17);
     assert_eq!(Identity::load(&id.save()), id);
+    let look = id.with_look(json!({}));
+    assert!(!Identity::from_look(&look).origin_uuid.is_some());
+    assert!(look.get("origin_uuid").is_none());
     let mut bare = id;
     bare.map_data.flags.set(Flag::Glowing, false);
     let guest = bare.with_look(json!({}));
@@ -105,7 +112,7 @@ fn all_guest_lists_keep_looks_by_row_and_clear_them_on_legacy_rows() {
     assert!(guest.knots[0].tied);
     assert!(guest.fireworks[0].shot_at_angle);
     assert!(guest.pearls[0].ticks() >= 2);
-    assert_eq!(guest.item_spawners[0].item, Stack::new(Item::BREAD, 2));
+    assert_eq!(guest.item_spawners[0].item, Some(Stack::new(Item::BREAD, 2)));
     for key in host.object_targets(0) {
         assert_eq!(guest.target_map_data(key).unwrap().0, info(), "{key:?}");
         assert_eq!(guest.target_uuid(key), host.target_uuid(key), "{key:?}");
@@ -216,11 +223,18 @@ fn all_spawner_stack_models_get_the_same_outline() {
     e.set_outline_colors(vec![(Uuid(1), RED)]);
     e.set_target_map_data(key, info(), 0);
     for (count, copies) in [(1, 1), (2, 2), (16, 2), (17, 3), (32, 3), (33, 4), (48, 4), (49, 5)] {
-        e.item_spawners[0].item = Stack::new(Item::BREAD, count);
+        e.item_spawners[0].item = Some(Stack::new(Item::BREAD, count));
         let mesh = e.mesh(&maps, AT + DVec3::Z * 8., Vec3::NEG_Z, 64., 0., 1.);
         assert_eq!(mesh.held_items().len(), copies);
         assert!(mesh.model_outlines().eq((0..copies).map(|index| (index, RED))));
     }
+    e.item_spawners[0].item = None;
+    let mut guest = Entities::new(2);
+    guest.apply_replica_extras(&e.replica_extras(AT, 64.));
+    assert_eq!(guest.item_spawners[0].item, None);
+    let mesh = guest.mesh(&maps, AT + DVec3::Z * 8., Vec3::NEG_Z, 64., 0., 1.);
+    assert!(mesh.held_items().is_empty());
+    assert_eq!(mesh.model_outlines().count(), 0);
 }
 
 #[cfg(feature = "client")]

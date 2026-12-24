@@ -55,7 +55,8 @@ pub struct ItemSpawner {
     pub identity: super::objects::Identity,
     pub portal_cooldown: u16,
     pub pos: DVec3,
-    pub item: Stack,
+    /// A command may create the spawner before filling it, or clear it.
+    pub item: Option<Stack>,
     pub age: u32,
     pub lifetime: u32,
 }
@@ -63,9 +64,12 @@ pub struct ItemSpawner {
 impl ItemSpawner {
     pub fn save(&self) -> serde_json::Value {
         let mut record = serde_json::json!({
-            "pos": self.pos.to_array(), "item": crate::world::trial::stack_json(&self.item),
+            "pos": self.pos.to_array(),
             "age": self.age, "lifetime": self.lifetime, "identity": self.identity.save(),
         });
+        if let Some(stack) = &self.item {
+            record["item"] = crate::world::trial::stack_json(stack);
+        }
         if self.portal_cooldown > 0 {
             record["portal_cooldown"] = self.portal_cooldown.into();
         }
@@ -78,7 +82,7 @@ impl ItemSpawner {
             pos,
             identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
-            item: crate::world::trial::stack_from_json(&v["item"])?,
+            item: v.get("item").and_then(crate::world::trial::stack_from_json),
             age: v["age"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32,
             lifetime: v["lifetime"].as_u64().unwrap_or(60).min(i32::MAX as u64) as u32,
         })
@@ -555,7 +559,7 @@ impl Entities {
         let lifetime = 60 + self.rng.next_int(60);
         self.item_spawners.push(ItemSpawner {
             pos,
-            item,
+            item: Some(item),
             age: 0,
             lifetime,
             identity: Default::default(),
@@ -594,19 +598,22 @@ impl Entities {
         }
         for i in done.into_iter().rev() {
             let s = self.item_spawners.swap_remove(i);
+            // OminousItemSpawner.spawnItem only posts events when it
+            // actually creates a projectile or an item.
+            let Some(item) = s.item else { continue };
             self.cue(Cue::ItemSpawnerDrop, s.pos);
             self.particles.push(Request::event(s.pos.floor().as_ivec3(), Event::TrialSpawn, 1));
             // `OminousItemSpawner.spawnItem`: `entity_place` where it hangs;
             // a projectile also posts its own first-tick `projectile_shoot`.
             let none = crate::world::vibration::EventSource::NONE;
             self.sculk.post(s.pos, crate::world::vibration::GameEvent::EntityPlace, none, None);
-            if !self.launch_ominous(s.item, s.pos) {
+            if !self.launch_ominous(item, s.pos) {
                 // `OminousItemSpawner.spawnItem` uses the entire stack in a
                 // single ItemEntity, with its ordinary initial toss and no
                 // pickup delay. The simulation stores blocks per second.
                 let mut side = || f64::from(self.rng.range(-2., 2.));
                 let motion = DVec3::new(side(), 4., side());
-                self.items.push(super::ItemEntity::new(s.item, s.pos, motion, 0., &mut self.rng));
+                self.items.push(super::ItemEntity::new(item, s.pos, motion, 0., &mut self.rng));
             }
         }
     }

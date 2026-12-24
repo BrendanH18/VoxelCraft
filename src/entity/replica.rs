@@ -154,7 +154,7 @@ impl Entities {
             let near = self.item_spawners.iter().filter(|s| near(s.pos)).take(MAX);
             extras["item_spawners"] = Value::Array(
                 near.filter_map(|s| {
-                    let item = stack_to_string(Some(s.item));
+                    let item = stack_to_string(s.item);
                     (item.len() <= MAX_STACK_TEXT).then(|| s.identity.with_look(json!([s.pos.to_array(), s.age, item])))
                 })
                 .collect(),
@@ -192,7 +192,7 @@ impl Entities {
                 let item = v[2].as_str().filter(|s| s.len() <= MAX_STACK_TEXT)?;
                 Some(super::trial::ItemSpawner {
                     pos: super::saved_projectiles::read_v3(&v[0])?,
-                    item: stack_from_str(item).flatten()?,
+                    item: stack_from_str(item)?,
                     age: v[1].as_u64()?.min(i32::MAX as u64) as u32,
                     lifetime: 0,
                     identity: Identity::from_look(v),
