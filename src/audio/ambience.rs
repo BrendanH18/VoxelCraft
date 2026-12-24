@@ -142,7 +142,12 @@ impl Audio {
         let span = (mood.extent * 2 + 1) as u32;
         let mut offset = || (self.rng.next_u32() % span) as i32 - mood.extent;
         let p = cell.saturating_add(IVec3::new(offset(), offset(), offset()));
-        let sky = world.sky_light(p).unwrap_or(0);
+        // Missing lighting data while a column streams in says nothing
+        // about the darkness of the cave.
+        if !world.is_loaded(p) {
+            return;
+        }
+        let Some(sky) = world.sky_light(p) else { return };
         if self.dimension_ambience[slot].mood_tick(sky, world.block_light(p), mood.tick_delay) {
             let pos = sound_position(eye, p, mood.offset);
             self.play_named(SoundSource::Ambient, &mood.sound, Some(pos), 1.0, 1.0);
@@ -195,7 +200,10 @@ mod tests {
             "../../examples/mods/high_meadow/data/high_meadow/dimension_type/moonrise.json"
         ))
         .unwrap();
-        ty["attributes"]["audio/ambient_sounds"] = json!({"loop":"ambient.cave"});
+        ty["attributes"]["audio/ambient_sounds"] = json!({
+            "loop":"ambient.cave",
+            "mood":{"sound":"ambient.cave","tick_delay":8,"block_search_extent":0,"offset":2}
+        });
         let level = json!({"type":ty, "generator":WorldKind::Flat(Default::default()).to_json()});
         let levels = Registry::from_text(&json!({"a:one":level,"b:two":level}).to_string()).unwrap();
         let [a, b] = [levels.custom()[0], levels.custom()[1]];
@@ -212,6 +220,7 @@ mod tests {
             audio.dimension_ambience(0, PlayerId::HOST, eye, &first, &mut wanted);
             audio.dimension_ambience(1, PlayerId(1), eye, &second, &mut wanted);
             assert_eq!(audio.level, a);
+            assert_eq!(audio.dimension_ambience[0].mood, 0.0, "unloaded cells are not darkness");
             assert_eq!(wanted.len(), 2);
             assert_eq!((wanted[0].id.0, wanted[1].id.0), (a, b));
             assert!(wanted.iter().all(|v| v.volume == i as f32 / 40.0));

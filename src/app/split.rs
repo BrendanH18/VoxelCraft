@@ -14,6 +14,16 @@ use crate::render::{Frame, FrameParams, Viewport};
 use crate::world::terrain::Dimension;
 use voxelcraft::session::PlayerSession;
 
+/// Fog blends the plain biome quarts itself. Fuzzy gameplay sampling
+/// here would introduce a second blend and shift borders with height.
+fn fog_biome(world: &crate::world::World, p: glam::IVec3) -> &'static str {
+    world
+        .biome_edits
+        .get(p)
+        .or_else(|| world.generator.nether_biome(p.x, p.z).map(|b| b.name()))
+        .unwrap_or_else(|| world.generated_biome_name(p))
+}
+
 /// Most views in one window, like Bedrock's four-player split-screen.
 pub(super) const MAX_VIEWS: usize = 4;
 
@@ -338,7 +348,7 @@ impl Game {
         // Read the biome at the camera's height, including fixed biomes
         // and /fillbiome edits. End biomes carry their own sky and fog.
         let visuals = |p: glam::IVec3| {
-            let name = world.biome_name_at(p);
+            let name = fog_biome(world, p);
             if let Some(nether) = crate::world::nether_biome::NetherBiome::from_name(name) {
                 atm::nether_biome(nether)
             } else {
@@ -1046,6 +1056,25 @@ mod tests {
         assert_eq!(count(level(None), true, true), 0);
         assert_eq!(count(level(Some("minecraft:overworld")), false, true), 1);
         assert_eq!(count(level(Some("minecraft:the_end")), true, false), 1);
+    }
+
+    #[test]
+    fn nether_fog_uses_plain_quarts_and_respects_biome_edits() {
+        use crate::world::{World, terrain::Generator};
+        use glam::IVec3;
+        let generator = Generator::new(42).sibling(Dimension::Nether);
+        let mut w = World::new_headless(std::sync::Arc::new(generator), Default::default(), 2);
+        let p = (-1024..1024)
+            .map(|q| IVec3::new(q * 4, 64, 0))
+            .find(|p| w.generator.nether_biome(p.x, p.z) != w.generator.nether_biome_at(*p))
+            .expect("a biome boundary with a neighbouring quart selected for gameplay");
+        let name = w.generator.nether_biome(p.x, p.z).unwrap().name();
+        for y in [16, 64, 80, 96, 120] {
+            assert_eq!(super::fog_biome(&w, p.with_y(y)), name);
+        }
+        assert!(w.biome_edits.set(p >> 2, "plains"));
+        assert_eq!(super::fog_biome(&w, p), "plains");
+        assert_eq!(super::fog_biome(&w, p + 4 * IVec3::Y), name);
     }
 
     #[test]

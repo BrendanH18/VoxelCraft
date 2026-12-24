@@ -94,7 +94,7 @@ fn fs_mask(in: Full) -> @location(0) vec4<f32> {
             near = s.distance;
         }
     }
-    if g.environment.x > 0.5 && g.environment.x < 1.5 {
+    if g.environment.x > 0.5 && g.environment.x < 1.5 && g.ambient.w < 0.5 {
         let air = 0.35 * smoothstep(4.0, 12.0, here.distance);
         if air > heat {
             heat = air;
