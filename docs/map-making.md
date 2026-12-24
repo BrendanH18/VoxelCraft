@@ -1,0 +1,72 @@
+# Map making
+
+Use a world with commands enabled. In a shared world, the host decides who
+can use operator tools. Switch to Creative with `/gamemode creative`.
+
+## Copy a lantern
+
+Install the [blue workshop](custom-dimensions.md#try-the-blue-workshop).
+Run `/function workshop:visit`, wait for the floor to appear, then run
+`/function workshop:lantern`. The [building function](../examples/datapacks/workshop/data/workshop/function/lantern.mcfunction)
+fills empty cells in that room only. Use a clear area for the copy.
+Loading a template can replace existing blocks.
+
+1. Open the structure block at **3 64 2** next to the lantern. The name
+   is `workshop:lantern`. Its offset is `1 0 1` and its size is `3 6 3`.
+   Press **Save** to write the template. **Done** only saves the settings.
+2. Save and reopen the world if you like. Open the second structure
+   block at **3 64 9**. Press **Load** to see the outline. The first
+   press reads the size because this block started with an empty box.
+3. Open it again and press **Load** to place the copy. Look at the
+   two blocks beside its base. The diamond stays because the original
+   has a structure void there. Ordinary air in the template erases the
+   gold block.
+
+The world keeps the file at `generated/workshop/structure/lantern.nbt`.
+It is available in every level of the same save. To put another lantern
+in a clear, loaded area, stand near the intended site and run
+`/place template workshop:lantern ~2 ~ ~2`. A file in the save takes
+precedence over a pack template of the same name.
+
+## Make your own template
+
+Get a block with `/give @s structure_block`. Place it beside your build.
+Use the mode button to switch between **Save**, **Load** and **Corner**.
+Hold Shift to go backwards or Alt to include **Data**. A controller cycles
+through all four. Cancel discards the draft.
+
+- In **Save**, enter a name such as `garden:arch`. The offset locates
+  the first cell relative to the editor. The three sizes count blocks
+  along X, Y and Z, up to 48 each. For a large build, put two **Corner**
+  blocks just outside opposite corners, set the same name on both and
+  press **Detect** on the Save block. The box leaves out the corner blocks.
+- Use **Show Invisible Blocks** to distinguish ordinary air from structure
+  voids, barriers and lights. **Include Entities** copies supported entities
+  with fresh identities. It leaves players behind.
+- In **Load**, set the offset, mirror or rotate the build and check the
+  preview. A copy with lower integrity leaves some cells untouched. Use
+  the same nonzero seed to repeat a pattern.
+- A redstone pulse on **Save** takes a temporary snapshot in memory.
+  Use the editor's **Save** button for a file you can reopen. Powering
+  **Load** places the template immediately. **Corner** forgets a cached
+  template and **Data** records metadata.
+
+## Invisible blocks
+
+| Get the item | What it does |
+| --- | --- |
+| `/give @s barrier` | Blocks movement. Hold the item in Creative to see nearby barriers. |
+| `/give @s light[block_state={level:"6"}]` | Places a light at level 6. Hold a light in your main hand to target one. Use it as a Creative operator to cycle the brightness. |
+| `/give @s structure_void` | Tells a structure template to leave this cell untouched when placed. |
+
+## Labels and clickable objects
+
+The [working example](verification/2026-12-24-v1.15-display-entities.md#a-small-working-map)
+combines a floating diamond, a label, a block display, a marker that stores
+data and an invisible interaction box. Use the box and run the example's
+second group of commands to tag the last player who clicked and move the
+diamond. Use and attack have separate histories.
+
+See the records for [block states](verification/2026-12-24-v1.15-map-blocks.md),
+[templates](verification/2026-12-24-v1.15-structure-blocks.md) and
+[display limits](verification/2026-12-24-v1.15-display-entities.md#limits).

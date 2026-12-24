@@ -90,6 +90,11 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The owner accepted the 62
 known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
+**Work on 1.15 began on 2026-12-24.** The owner asked for the next
+part of the plan. [Worlds made by players](#v115-proposal) follows the
+1.14 draft. [Try a workshop or a moonlit observatory](custom-dimensions.md)
+for examples of a pack and a mod that add levels.
+
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
 bundles [1.13's mods](#v113-plan-2026-12-22) with
@@ -915,6 +920,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 and [1.12](delivery-records.md#published-updates) shipped on 2026-12-24 UTC |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23. Included in the [1.14 tag](delivery-records.md#114-release-preparation) |
 | v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. Tagged [1.14](delivery-records.md#114-release-preparation) at `9ae5c4f8` on 2026-12-24 with v1.13. Publication and the owner's play remain separate |
+| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | In progress on the 1.15.0 build, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) |
 
 Notes:
 
@@ -4564,21 +4570,30 @@ generation, and everything in the proposal below.
 
 <a id="v115-proposal"></a>
 
-**v1.15 plan: worlds made by players.** The owner asked for the next part
-of the roadmap on 2026-12-24. This is the next build after the 1.14 draft.
-The [scouting notes](verification/2026-12-22-v1.15-scouting.md) predate
-v1.14's integration. Use the [current reservations](architecture.md#v115-id-reservations)
-for this work. Work is in progress on all three parts.
+### v1.15 plan · Worlds made by players
 
-- **Custom dimensions** from data packs and mods, on the game's own terrain
-  (FE-01): about 10,000 lines, starting with a foundation every other part
-  needs. Packs that bring their own noise, features or biomes would be refused
-  with a clear message.
-- **Map-making blocks**: barrier, light, structure block, structure void,
-  jigsaw and debug stick, the last of Java's blocks the game lacks apart from
-  the test blocks; `/summon` for everything, entity flags and display entities.
-- **Split-screen and agent players in their own dimension**: about 3,000
-  lines, most of it in the renderer.
+The [scouting notes](verification/2026-12-22-v1.15-scouting.md) predate
+v1.14's integration. The [ID reservations](architecture.md#v115-id-reservations)
+and [integration record](verification/2026-12-24-v1.15-integration.md)
+track this build. Work is in progress on three parts.
+
+- **Custom dimensions** use data packs and mods to make new levels on
+  VoxelCraft's own terrain (FE-01). The first integrated changes cover
+  opening a level on demand, generation, typed environment rules, saves,
+  `/execute in`, portals, personal and world spawns, maps and the LAN login.
+  A pack selection that adds dimensions with custom noise, features or
+  biomes fails with a diagnostic. Changes to level definitions take effect
+  when the world reopens.
+- **Map making** brings barriers, lights, structure blocks and structure
+  voids, jigsaws, the debug stick, `/summon` across entity types, entity
+  flags and displays. The five blocks, invisible markers, saved templates
+  and structure editor have reached the integration branch. The test
+  blocks remain outside this build.
+- **Independent controller and CLI players** can stay behind when the
+  host travels. The first changes route controls, menus, commands and
+  sounds through each player's own level and save that level with their
+  profile. The view, streaming and mounted travel changes build on that
+  separation.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
