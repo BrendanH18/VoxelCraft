@@ -181,7 +181,7 @@ fn each_view_picks_a_name_while_forced_names_require_only_the_hud() {
     g.ok(&format!(r#"data merge entity {COW} {{CustomName:"Spot"}}"#));
     let maps = voxelcraft::world::maps::MapStorage::default();
     let shows = |g: &mut Game, i: usize, hud| {
-        g.entities.set_name_view(&g.world, &g.players[i].1, std::iter::once(&g.players[1 - i].1), hud);
+        g.entities.set_name_view(&g.world, &g.players[i].1, 0, std::iter::once(&g.players[1 - i].1), hud, 0.25);
         let mesh = g.entities.mesh(&maps, camera, forward, 64., 0., 1.);
         mesh.names().iter().any(|part| !part.is_empty())
     };

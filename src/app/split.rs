@@ -816,12 +816,17 @@ impl Game {
         let ui = self.follower_ui(name, bot, (vp.width, vp.height), scene.now);
         let others = self.other_avatars(Some(name), &self.session, &self.agents, dial, scene.alpha);
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
-        let pointed = self.pointed_interaction(&a.session, Some(name));
-        self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
         let host = self.host_present().then_some(&self.session);
         let players = self.agents.players.iter().filter(|(n, b)| *n != name && b.active);
         let sessions = host.into_iter().chain(players.map(|(_, b)| &b.agent.session));
-        self.mobs.entities.set_name_view(&self.world, &a.session, sessions, self.show_hud);
+        self.mobs.entities.set_name_view(
+            &self.world,
+            &a.session,
+            a.selected,
+            sessions,
+            self.show_hud,
+            self.settings.background_opacity(0.25),
+        );
         let view_effect = voxelcraft::camera::view_effect(
             &a.player,
             &a.vitals,

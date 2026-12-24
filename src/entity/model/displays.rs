@@ -97,7 +97,8 @@ pub(in crate::entity) fn build(
             continue;
         }
         let mut label = |rel: Vec3, height: f32, light: [u8; 2]| {
-            if rel.length_squared() < 64. * 64.
+            if !out.names_hidden
+                && rel.length_squared() < 64. * 64.
                 && let Some(name) = &entity.name
                 && (entity.name_visible() || out.pointed_interaction == Some(i))
             {

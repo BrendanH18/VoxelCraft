@@ -3476,10 +3476,15 @@ impl Game {
             .scaled(self.settings.entity_distance);
         // v1.6 Track 5: mobs' outlines in their teams' colours.
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
-        let pointed = self.pointed_interaction(&self.session, None);
-        self.mobs.entities.set_display_view(self.settings.background_opacity(0.25), pointed);
         let players = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
-        self.mobs.entities.set_name_view(&self.world, &self.session, players, self.show_hud);
+        self.mobs.entities.set_name_view(
+            &self.world,
+            &self.session,
+            self.body.actions.selected,
+            players,
+            self.show_hud,
+            self.settings.background_opacity(0.25),
+        );
         let viewports = self.viewports();
         // Use the same projection for pre-pose visibility and the final draw,
         // including panorama faces and camera distortions.

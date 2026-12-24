@@ -392,23 +392,6 @@ impl Game {
         spectating::seen_with_light(&self.world, &self.mobs.entities, session, others, session.holds_light(selected))
     }
 
-    /// An Interaction uses the ordinary entity name tag when pointed at.
-    /// Avoid an extra pick on frames with no named box within reach.
-    pub(super) fn pointed_interaction(&self, session: &PlayerSession, me: Option<&str>) -> Option<usize> {
-        let eye = session.player.eye();
-        if self.mobs.entities.displays.iter().any(|e| {
-            if e.name.is_none() || e.interaction().is_none() {
-                return false;
-            }
-            let (min, max) = e.placement().aabb;
-            eye.distance_squared(eye.clamp(min, max)) <= session.entity_reach().powi(2)
-        }) && let Some(Seen::Entity(Key::Display(i))) = self.spectator_sees(session, me)
-        {
-            return Some(i);
-        }
-        None
-    }
-
     /// `Hud.canRenderCrosshairForSpectator`: only on something whose
     /// screen a spectator can open.
     pub(super) fn spectator_crosshair(&self, session: &PlayerSession, me: Option<&str>) -> bool {

@@ -10,20 +10,31 @@ impl Entities {
         &mut self,
         world: &crate::world::World,
         viewer: &crate::session::PlayerSession,
+        selected: usize,
         others: impl Iterator<Item = &'a crate::session::PlayerSession>,
         hud: bool,
+        background: f32,
     ) {
-        use crate::spectating::{Seen, seen};
+        use crate::spectating::{Seen, seen_with_light};
         let needs_pick = || {
             self.mobs.iter().any(|m| m.name != Default::default() && !m.flags.has(Flag::CustomNameVisible))
                 || self.decor.iter().any(|d| d.item.is_some_and(|s| s.name != Default::default()))
                 || self.other_targets().any(|k| {
-                    crate::spectating::pickable(k)
+                    if let Key::Display(i) = k {
+                        let e = &self.displays[i];
+                        if e.name.is_none() || e.name_visible() || e.interaction().is_none() {
+                            return false;
+                        }
+                        let eye = viewer.player.eye();
+                        let (min, max) = e.placement().aabb;
+                        return eye.distance_squared(eye.clamp(min, max)) <= viewer.entity_reach().powi(2);
+                    }
+                    crate::spectating::pickable(self, k)
                         && self.target_map_data(k).is_some_and(|(m, _)| m.name != Default::default())
                 })
         };
         self.mesh.picked = if hud && needs_pick() {
-            match seen(world, self, viewer, others.map(|s| ((), s))) {
+            match seen_with_light(world, self, viewer, others.map(|s| ((), s)), viewer.holds_light(selected)) {
                 Some(Seen::Entity(key)) => Some(key),
                 _ => None,
             }
@@ -35,6 +46,11 @@ impl Entities {
             _ => None,
         };
         self.mesh.names_hidden = !hud;
+        let pointed = match self.mesh.picked {
+            Some(Key::Display(i)) => Some(i),
+            _ => None,
+        };
+        self.set_display_view(background, pointed);
     }
 
     /// Non-mob names and visual fire. The flying models draw their own
