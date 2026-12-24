@@ -782,6 +782,41 @@ fn the_observatory_uses_its_named_type_and_builds_only_in_empty_space() {
 }
 
 #[test]
+fn the_split_moonrise_scene_points_only_the_second_player_at_the_ring() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("split-moonrise");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let installed = Arc::new(Installed::load(&root.join("examples/mods")));
+    let catalogue: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("tools/capture_scenes.json")).unwrap()).unwrap();
+    let scene = catalogue["scenes"].as_array().unwrap().iter().find(|s| s["name"] == "split-moonrise").unwrap();
+    let pose = scene["pose"].as_array().unwrap().iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+    let mut options = vec!["--creative", "--pose", &pose];
+    options.extend(scene["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
+    let mut game = open(&f, &options, false, installed);
+    let start = game.session.player.pos;
+    let pad = game.split.capture_dimension.unwrap();
+    super::reload_tests::load(&mut game, start);
+    game.apply_placements();
+    let index = game.level_index(pad).unwrap();
+    let feet = DVec3::new(1.5, 64., 8.5);
+    game.with_level(index, |g| super::reload_tests::load(g, feet));
+    game.resolve_player_trips();
+    assert!(game.player_trips.is_empty());
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert_eq!(game.session.player.pos, start);
+    game.with_level(index, |g| {
+        let player = &g.agents.players["Player2"].agent.session.player;
+        assert_eq!(player.pos, feet);
+        assert!((player.pitch.to_degrees() - 19.43).abs() < 0.001);
+        let rim = g.world.get_block(IVec3::new(12, 73, 8)).unwrap();
+        assert_eq!(voxelcraft::commands::blocks::state_java_id(rim), Some("waxed_cut_copper"));
+    });
+}
+
+#[test]
 fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     if !crate::app::isolated_pack_test() {
         return;

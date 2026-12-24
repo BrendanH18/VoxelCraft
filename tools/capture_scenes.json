@@ -21078,7 +21078,7 @@
   {
    "name": "split-moonrise",
    "group": "split-levels",
-   "description": "The host looks across the Overworld coast by day. Player2 stands under the fixed moon in the High Meadow mod's observatory.",
+   "description": "The host looks across the Overworld coast by day. In High Meadow's observatory, Player2 sees the fixed moon through the copper ring.",
    "pose": [-25.5, 71, -26.5, 50, -20],
    "size": [1280, 720],
    "render_distance": 4,
@@ -21093,6 +21093,8 @@
     "--split-layout",
     "side",
     "--allow-commands",
+    "--command",
+    "/execute in high_meadow:observatory positioned 1.5 64 8.5 summon marker run function high_meadow:build",
     "--command",
     "/execute as Player2 run function high_meadow:visit"
    ]
