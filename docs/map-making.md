@@ -127,3 +127,16 @@ shows flames without lighting the entity on fire. See the
 [entity flags](verification/2026-12-24-v1.15-entity-flags.md) for exceptions
 and the [summon examples](verification/2026-12-24-v1.15-summon-objects.md)
 for projectiles, vehicles and other objects.
+
+With the workshop enabled, these two lines in a function light a path
+before anyone visits. The first sets a location in the room. The second
+places a sea lantern there if the space is empty.
+
+```mcfunction
+execute in workshop:rooms/blue_floor run summon marker 8.5 64 1.5 {Tags:[lantern_site]}
+execute in workshop:rooms/blue_floor as @e[type=marker,tag=lantern_site,distance=0..] at @s run setblock ~ ~ ~ sea_lantern keep
+```
+
+The first command opens the target chunk. It can unload again once the
+level stops using it. `distance=0..` restricts the second command to that
+level. A tagged marker in the Overworld stays untouched.
