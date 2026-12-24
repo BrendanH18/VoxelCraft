@@ -13,7 +13,7 @@ const LOCAL_OWNER: &str = "voxelcraft:owner_id";
 
 fn write_owner(s: &State, players: &[PlayerRef<'_>], out: &mut Compound) {
     let online = s.owner.and_then(|id| players.iter().find(|p| p.session.id == id));
-    if let Some(id) = online.map(|p| player_uuid(&p.name)).or(s.owner_uuid) {
+    if let Some(id) = s.owner_uuid.or_else(|| online.map(|p| p.session.profile_uuid)) {
         out.put("Owner", Tag::IntArray(id.ints().to_vec()));
     } else if let Some(player) = s.owner {
         out.put(LOCAL_OWNER, Tag::Long(i64::from(player.0)));
@@ -23,18 +23,20 @@ fn write_owner(s: &State, players: &[PlayerRef<'_>], out: &mut Compound) {
 fn apply_owner(s: &mut State, kind: MobKind, players: &[PlayerRef<'_>], data: &Compound) {
     // EntityReference.readWithOldOwnerConversion accepts legacy names.
     let id = match data.get("Owner") {
-        Some(Tag::String(name)) => {
-            Uuid::parse(name).or_else(|| crate::control::valid_name(name).then(|| player_uuid(name)))
-        }
+        Some(Tag::String(name)) => Uuid::parse(name).or_else(|| {
+            crate::control::valid_name(name).then(|| {
+                players.iter().find(|p| p.name == *name).map_or_else(|| player_uuid(name), |p| p.session.profile_uuid)
+            })
+        }),
         Some(tag) => crate::entity::display::uuid(tag).filter(|id| id.is_some()),
         None => None,
     };
     s.owner = if let Some(id) = id {
-        players.iter().find(|p| p.session.profile_uuid == id || player_uuid(&p.name) == id).map(|p| p.session.id)
+        players.iter().find(|p| p.session.profile_uuid == id).map(|p| p.session.id)
     } else {
         data.get(LOCAL_OWNER).and_then(Tag::as_i64).and_then(|v| u32::try_from(v).ok()).map(PlayerId)
     };
-    s.owner_uuid = id.filter(|_| s.owner.is_none());
+    s.owner_uuid = id;
     if crate::entity::nautilus::is_nautilus(kind) {
         // TamableAnimal derives this from the owner. Horses save a separate Tame flag.
         s.tame = s.owner.is_some() || s.owner_uuid.is_some();

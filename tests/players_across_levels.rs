@@ -161,6 +161,32 @@ fn player_selectors_read_the_whole_player_list() {
 }
 
 #[test]
+fn a_mount_follows_its_owners_profile_into_another_level_but_not_the_credits() {
+    use voxelcraft::entity::holder::Uuid;
+    let mut g = Game::new();
+    let profile = Uuid(0x11111111_22222222_33333333_44444444);
+    g.players[1].1.profile_uuid = profile;
+    g.run_as(0, "summon donkey ~ ~ ~ {Tame:1b,Owner:'Bo'}");
+    let command = "execute as @e[type=donkey] on owner run tag @s add seen";
+    g.run_as(0, command);
+    assert!(g.players[1].1.tags.remove("seen"));
+    g.levels[1] = (Nether, false);
+    g.run_as(0, command);
+    assert!(!g.players[1].1.tags.has("seen"));
+    // A reused player number cannot take the offline owner's place.
+    g.levels[1] = (Nether, true);
+    g.players[1].1.profile_uuid = Uuid(7);
+    g.run_as(0, command);
+    assert!(!g.players[1].1.tags.has("seen"));
+    g.players[2].1.profile_uuid = profile;
+    g.levels[2] = (Nether, true);
+    g.here.refresh_player_references([(Uuid(7), PlayerId(1)), (profile, PlayerId(2))]);
+    g.run_as(0, command);
+    assert!(g.players[2].1.tags.has("seen"));
+    assert_eq!(g.here.mobs[0].mount.as_ref().unwrap().owner, Some(PlayerId(2)));
+}
+
+#[test]
 fn entity_selectors_read_each_level_in_order() {
     let mut g = Game::new();
     // `type=player` makes `@e` read the player list, as `@a` does

@@ -344,6 +344,25 @@ fn related_mounts_keep_their_own_fields_and_cannot_grow_a_pack() {
 }
 
 #[test]
+fn a_mount_keeps_an_online_profile_uuid_after_the_player_number_changes() {
+    game("returning-owner", |s, _| {
+        let id = Uuid(0x00000001_00000002_00000003_00000004);
+        s.players[0].session.profile_uuid = id;
+        run(s, "summon donkey 9.5 80.5 8.5 {Tame:1b,Owner:'Ada'}");
+        assert_eq!(mount(s, 0).owner, Some(PlayerId::HOST));
+        edit(s, Action::Save);
+        s.levels[0].entities.mobs.clear();
+        edit(s, Action::Load);
+        reload(s);
+        s.levels[0].entities.refresh_player_references([(Uuid(5), PlayerId::HOST)]);
+        assert!(mount(s, 0).owner.is_none());
+        assert!(run(s, "execute if entity @e[type=donkey,nbt={Owner:[I;1,2,3,4]}]").contains("Test passed"));
+        s.levels[0].entities.refresh_player_references([(id, PlayerId(7))]);
+        assert_eq!(mount(s, 0).owner, Some(PlayerId(7)));
+    });
+}
+
+#[test]
 fn a_disconnected_owner_survives_a_template_and_a_save_without_claiming_a_seat() {
     game("owner", |s, _| {
         run(s, "summon donkey 9.5 80.5 8.5 {Tame:1b,Owner:[I;1,2,3,4]}");

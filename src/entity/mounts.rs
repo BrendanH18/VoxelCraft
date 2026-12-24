@@ -428,7 +428,7 @@ pub struct State {
     pub temper: u8,
     pub owner: Option<PlayerId>,
     /// A template or command can name a player who isn't online yet.
-    /// Keep the UUID until the mount has a local owner.
+    /// Keep that identity even after finding a local player number.
     pub(crate) owner_uuid: Option<super::holder::Uuid>,
     pub rider: Option<PlayerId>,
     pub max_health: f32,
@@ -1060,8 +1060,8 @@ impl State {
         s.tame = v["tame"].as_bool()?;
         s.temper = u8::try_from(v["temper"].as_u64()?).ok()?.min(100);
         s.owner = v["owner"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
-        if s.owner.is_none() && ownable(kind) {
-            s.owner_uuid = v["owner_uuid"].as_str().and_then(super::holder::Uuid::parse);
+        if ownable(kind) {
+            s.owner_uuid = v["owner_uuid"].as_str().and_then(super::holder::Uuid::parse).filter(|id| id.is_some());
         }
         s.rider = v["rider"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
         s.max_health = v["health"].as_f64()? as f32;

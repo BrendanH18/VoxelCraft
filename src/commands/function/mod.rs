@@ -462,9 +462,17 @@ impl Server<'_> {
         found
             .into_iter()
             .filter_map(|r| match r {
-                Related::Player(id) => player(id),
+                Related::Player(id) => {
+                    player(id).filter(|&p| rel != Relation::Owner || self.in_level(p, self.dimension_of(p)))
+                }
+                Related::Profile(uuid) if rel == Relation::Owner => self.referenced_living(level, uuid),
+                // Interaction uses Level.getPlayerByUUID, restricted to
+                // current members of the interaction's own level.
                 Related::Profile(uuid) => (0..self.players.len())
-                    .find(|&i| self.player_level(i) == Some(level) && self.players[i].session.profile_uuid == uuid)
+                    .find(|&i| {
+                        self.in_level(Target::Player(i), self.levels[level].dimension)
+                            && self.players[i].session.profile_uuid == uuid
+                    })
                     .map(Target::Player),
                 Related::Entity(k) => Some(Target::Entity(level, k)),
             })

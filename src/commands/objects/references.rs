@@ -63,10 +63,18 @@ impl Server<'_> {
     /// TNT, fangs and clouds ask for a LivingEntity. Other projectiles
     /// and item throwers accept any entity, even another projectile.
     pub(in crate::commands) fn referenced_origin(&self, l: usize, key: Key, id: Uuid) -> Option<Target> {
+        if matches!(key, Key::Tnt(_) | Key::Passing(Passing::Fangs(_) | Passing::Cloud(_))) {
+            self.referenced_living(l, id)
+        } else {
+            self.reference_target(l, id)
+        }
+    }
+
+    /// OwnableEntity.getOwner uses the same cross-level LivingEntity
+    /// lookup, even when the owner is another mob.
+    pub(in crate::commands) fn referenced_living(&self, l: usize, id: Uuid) -> Option<Target> {
         let target = self.reference_target(l, id)?;
-        if matches!(key, Key::Tnt(_) | Key::Passing(Passing::Fangs(_) | Passing::Cloud(_)))
-            && let Target::Entity(level, k) = target
-        {
+        if let Target::Entity(level, k) = target {
             use crate::entity::decor::Kind;
             match k {
                 Key::Mob(_) | Key::Dragon | Key::Passing(Passing::Dragon(_)) => {}

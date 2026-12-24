@@ -13,6 +13,9 @@ pub(crate) enum Reference {
     Origin(Key),
     BulletTarget(usize),
     Pickup(usize),
+    // Mount NBT has a separate legacy-name codec. Only the live player
+    // lookup is shared with the projectile and pickup paths.
+    MountOwner(usize),
 }
 
 impl Reference {
@@ -50,7 +53,7 @@ impl Reference {
             Self::Origin(Key::Tnt(_)) => "owner",
             Self::Origin(Key::Item(_)) => "Thrower",
             Self::BulletTarget(_) => "Target",
-            Self::Origin(_) | Self::Pickup(_) => "Owner",
+            Self::Origin(_) | Self::Pickup(_) | Self::MountOwner(_) => "Owner",
         }
     }
 
@@ -59,6 +62,7 @@ impl Reference {
             Self::Origin(key) => e.origin(key),
             Self::BulletTarget(i) => e.shulker_bullets[i].target_entity(),
             Self::Pickup(i) => e.items[i].owner.map(Owner::Player),
+            Self::MountOwner(i) => e.mobs[i].mount.as_ref()?.owner.map(Owner::Player),
         }
     }
 
@@ -72,6 +76,7 @@ impl Reference {
             Self::Origin(_) => Uuid::default(),
             Self::BulletTarget(i) => e.shulker_bullets[i].target_uuid,
             Self::Pickup(i) => e.items[i].pickup_uuid,
+            Self::MountOwner(i) => e.mobs[i].mount.as_ref().and_then(|s| s.owner_uuid).unwrap_or_default(),
         }
     }
 
@@ -99,6 +104,11 @@ impl Reference {
                 let bullet = &mut e.shulker_bullets[i];
                 bullet.target_uuid = id;
                 bullet.retarget(actor);
+            }
+            Self::MountOwner(i) => {
+                if let Some(mount) = &mut e.mobs[i].mount {
+                    mount.owner = crate::entity::saved_projectiles::player_of(actor);
+                }
             }
             Self::Pickup(i) => {
                 e.items[i].pickup_uuid = id;
@@ -159,6 +169,7 @@ impl Entities {
         let references = self
             .shared_references()
             .chain((0..self.items.len()).map(Reference::Pickup))
+            .chain((0..self.mobs.len()).map(Reference::MountOwner))
             .chain((0..self.pearls.len()).map(|i| Reference::Origin(Key::Passing(Passing::Pearl(i)))))
             .chain((0..self.clouds.len()).map(|i| Reference::Origin(Key::Passing(Passing::Cloud(i)))));
         self.bind_players(references, players.into_iter());
