@@ -115,7 +115,8 @@ impl Game {
                 // v1.8 Track 3: a resource pack's model for a framed stack
                 // (`ItemFrameRenderer`: `fixed`, held by the frame).
                 use voxelcraft::resource_pack::models as pack;
-                let view = pack::View::new(pack::DisplayContext::Fixed, pack::Holder::Thing).of("item_frame");
+                let owner = frame.frame_dial(dial);
+                let view = pack::View::new(pack::DisplayContext::Fixed, pack::Holder::Thing).of("item_frame").at(owner);
                 let _view = pack::enter(view);
                 let packed = pack::item_kind(&stack) == pack::Kind::Flat;
                 let block = crate::item::model_block(&stack);
@@ -182,8 +183,7 @@ impl Game {
                     };
                 }
                 let size = 0.5;
-                let icon = crate::item::own_dial_layer(&stack, frame.frame_dial(dial))
-                    .or_else(|| crate::item::stack_flat_layer(&stack));
+                let icon = crate::item::own_dial_layer(&stack, owner).or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
                     outline,
                     loose: None,

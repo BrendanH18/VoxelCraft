@@ -287,7 +287,10 @@ impl Game {
         // v1.8 Track 3: a resource pack's model for a stack on the ground,
         // held by its item entity (`ItemEntityRenderer`).
         use voxelcraft::resource_pack::models as pack;
-        let view = pack::View::new(pack::DisplayContext::Ground, pack::Holder::Thing).of("item");
+        let view = match dial {
+            Some(owner) => pack::View::new(pack::DisplayContext::Ground, pack::Holder::Thing).of("item").at(owner),
+            None => pack::View::new(pack::DisplayContext::Ground, pack::Holder::None),
+        };
         let _view = pack::enter(view);
         let packed = pack::item_kind(&stack) == pack::Kind::Flat;
         // v1.0 gap track 6b: beds, banners, the shield and two plants

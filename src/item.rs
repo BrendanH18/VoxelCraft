@@ -2614,7 +2614,13 @@ pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: impl Into<Option<Di
     if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own {
         return None;
     }
-    stack.item.dial_layer(dial.into().map(|d| d.for_stack(stack)).unwrap_or_default())
+    // With no owner NeedleDirectionHelper returns zero, the frame
+    // for noon on a clock or straight ahead on a compass.
+    let dial = match dial.into() {
+        Some(owner) => owner.for_stack(stack),
+        None => Dial { day_time: 0.25, spawn_x: 1., ..Default::default() },
+    };
+    stack.item.dial_layer(dial)
 }
 
 /// v1.0 gap track 6b: whether a stack is drawn in 3D (a block model or an
@@ -3154,6 +3160,21 @@ mod tests {
         assert_eq!(Item::from_name("compass"), Some(Item::COMPASS));
         assert_eq!(Item::from_name("clock"), Some(Item::CLOCK));
         assert_eq!(Item::COMPASS.max_stack(), 64);
+    }
+
+    #[test]
+    fn ownerless_displays_use_frame_zero_even_for_a_bound_compass() {
+        use crate::inventory::{Lodestone, Stack};
+        let mut bound = Stack::new(Item::COMPASS, 1);
+        bound.lodestone = Some(Lodestone { target: Some((glam::IVec3::new(0, 0, 8), Default::default())) });
+        let base = icon_count() as u16;
+        let compass = Some(tex::item_layer(base));
+        assert_ne!(own_dial_layer(&bound, Dial::default()), compass);
+        assert_eq!(own_dial_layer(&bound, None), compass);
+        let clock = Stack::new(Item::CLOCK, 1);
+        assert_eq!(own_dial_layer(&clock, None), Some(tex::item_layer(base + COMPASS_FRAMES)));
+        let recovery = Stack::new(Item::RECOVERY_COMPASS, 1);
+        assert_eq!(own_dial_layer(&recovery, None), Some(tex::item_layer(base + COMPASS_FRAMES + CLOCK_FRAMES)));
     }
 
     #[test]

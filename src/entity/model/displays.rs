@@ -188,20 +188,20 @@ pub(in crate::entity) fn build(
                 Model::Block(out.blocks.len() - 1)
             }
             Picture::Item(Some(stack), context) => {
-                let view = View::new(*context, Holder::Thing).of("item_display");
-                let _view = enter(view);
-                let local = item_transform(*context, stack);
                 // ItemDisplayRenderer uses the entity for compass and clock
                 // properties, independently of its billboard transform.
                 let yaw = (entity.rotation[0] as f32 + 90.).to_radians();
-                let dial = out.display_dial.on_entity(entity.pos, yaw).for_stack(stack);
+                let owner = out.display_dial.on_entity(entity.pos, yaw);
+                let view = View::new(*context, Holder::Thing).of("item_display").at(owner);
+                let _view = enter(view);
+                let local = item_transform(*context, stack);
                 out.push_held(HeldItemModel {
                     stack: *stack,
                     transform: pose * Mat4::from_rotation_y(std::f32::consts::PI) * local,
                     sky_light,
                     block_light,
                     block: None,
-                    icon: stack.item.dial_layer(dial),
+                    icon: stack.item.dial_layer(owner.for_stack(stack)),
                     tint: None,
                     view,
                 });
@@ -439,6 +439,9 @@ mod tests {
             let camera = pos - forward.as_dvec3() * 4.;
             let mesh = e.mesh(&Default::default(), camera, forward, 64., 0., 1.);
             let [compass, recovery, clock] = mesh.held_items() else { panic!() };
+            let packed = compass.view.dial.unwrap();
+            assert_eq!((packed.x, packed.z, packed.yaw), (pos.x, pos.z, 0.));
+            assert!(recovery.view.dial.unwrap().death.is_none());
             assert_eq!(compass.icon, Item::COMPASS.dial_layer(owner));
             assert_eq!(recovery.icon, Item::RECOVERY_COMPASS.dial_layer(owner));
             assert_eq!(clock.icon, Item::CLOCK.dial_layer(owner));
