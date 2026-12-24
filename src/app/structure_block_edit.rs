@@ -156,7 +156,12 @@ impl StructureEdit {
             Mode::Corner => "Corner",
             Mode::Data => "Data",
         };
-        widgets.push(Widget::button(Id::Mode, rect(-154, 185, 50), mode).tooltip("Mode (hold Alt for Data)"));
+        let help = if matches!(self.editor, Editor::Seat(_)) {
+            "Cycle through all four modes"
+        } else {
+            "Mode (hold Alt for Data)"
+        };
+        widgets.push(Widget::button(Id::Mode, rect(-154, 185, 50), mode).tooltip(help));
         if e.mode == Mode::Load {
             let label = match e.mirror {
                 Mirror::None => "None",

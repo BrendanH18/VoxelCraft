@@ -21,7 +21,9 @@ const MEADOW: &str = "high_meadow:meadow";
 fn workshop(f: &Folder) -> std::path::PathBuf {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
     let pack = f.0.join("world/datapacks/workshop");
-    for file in ["pack.mcmeta", STEM, "data/workshop/function/visit.mcfunction"] {
+    for file in
+        ["pack.mcmeta", STEM, "data/workshop/function/visit.mcfunction", "data/workshop/function/lantern.mcfunction"]
+    {
         let to = pack.join(file);
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::copy(src.join(file), to).unwrap();
@@ -47,6 +49,63 @@ fn run(game: &mut Game, text: &str) {
     let reply = game.run_server_command(None, PermissionLevel::Owners, text);
     assert!(reply.errors.is_empty(), "{text}: {:?}", reply.errors);
     game.apply_command_outputs();
+}
+
+#[test]
+fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use voxelcraft::commands::blocks::state_java_id;
+    use voxelcraft::world::structure_block::Action;
+    let f = Folder::new("workshop-structure");
+    workshop(&f);
+    let start = || open(&f, &["--creative"], false, Arc::new(Installed::none()));
+    let mut game = start();
+    let save = IVec3::new(3, 64, 2);
+    let load = IVec3::new(3, 64, 9);
+    let build = "function workshop:lantern";
+    super::reload_tests::load(&mut game, AT);
+    run(&mut game, build);
+    assert!(game.world.structure_block(save).is_none());
+    run(&mut game, "function workshop:visit");
+    let d = game.dimension;
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    run(&mut game, build);
+    let apply = |game: &mut Game, p: IVec3, action| {
+        let settings = game.world.structure_block(p).expect("an editor in the sample pack").clone();
+        assert_eq!(settings.name, "workshop:lantern");
+        game.session.player.pos = p.as_dvec3() + DVec3::new(-1.5, 0., 0.5);
+        game.with_command_server(None, |s, who| {
+            s.edit_structure(who, PermissionLevel::Gamemasters, d, p, action, settings)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    assert!(apply(&mut game, save, Action::Save).starts_with("Structure saved"));
+    assert_eq!(&*game.data_packs.generated_templates(), &["workshop:lantern"]);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let mut game = start();
+    assert_eq!(game.dimension, d);
+    super::reload_tests::load(&mut game, AT);
+    assert_eq!(&*game.data_packs.generated_templates(), &["workshop:lantern"]);
+    let at = |g: &Game, x, y, z| g.world.get_block(IVec3::new(x, y, z)).and_then(state_java_id);
+    assert!(apply(&mut game, load, Action::Load).ends_with("position prepared"));
+    assert_eq!(at(&game, 6, 64, 12), Some("gold_block"));
+    assert_eq!(at(&game, 5, 67, 11), Some("air"));
+    assert!(apply(&mut game, load, Action::Load).starts_with("Structure loaded"));
+    assert_eq!(at(&game, 5, 67, 11), Some("ochre_froglight"));
+    assert_eq!(at(&game, 4, 64, 10), Some("diamond_block"));
+    assert_eq!(at(&game, 6, 64, 12), Some("air"));
+    run(&mut game, "execute in overworld run tp @s 0.5 64 0.5");
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    assert_eq!(game.dimension, Dimension::Overworld);
+    run(&mut game, "place template workshop:lantern 4 80 3");
+    assert_eq!(at(&game, 5, 83, 4), Some("ochre_froglight"));
 }
 
 #[test]
