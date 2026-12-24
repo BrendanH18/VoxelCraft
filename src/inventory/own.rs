@@ -30,7 +30,7 @@ mod tool;
 pub use tool::Tool;
 
 /// The components kept here, by Java id without `minecraft:`.
-pub const KINDS: [&str; 27] = [
+pub const KINDS: [&str; 28] = [
     "attribute_modifiers",
     "block_state",
     "blocks_attacks",
