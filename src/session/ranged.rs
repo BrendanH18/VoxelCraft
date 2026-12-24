@@ -285,35 +285,41 @@ impl PlayerSession {
             self.ranged.main = Some(slot);
         }
         let slot = if drawn_slot == OFFHAND { OFFHAND } else { slot };
-        let held = self.inventory.get(slot).map(|s| s.item);
-        if !using || drawn_slot != slot || !matches!(held, Some(Item::BOW | Item::CROSSBOW)) {
+        let Some(stack) = self.inventory.get(slot).filter(|s| {
+            using && drawn_slot == slot && matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW)
+        }) else {
             self.ranged.draw = None;
             self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractFinish);
             return None;
+        };
+        self.ranged.draw = Some((slot, ticks + 1));
+        if stack.item != Item::CROSSBOW {
+            return None;
         }
-        let charge = crossbow_charge_ticks(self.inventory.get(slot).map_or(Enchants::NONE, |s| s.active_enchants()));
-        if held == Some(Item::CROSSBOW) && ticks + 1 >= charge {
-            self.ranged.draw = None;
-            self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractFinish);
-            let crossbow = self.inventory.get(slot);
+        let enchants = stack.active_enchants();
+        let charge = crossbow_charge_ticks(enchants);
+        if ticks + 1 >= charge {
             let shot = self.load_crossbow(slot);
             if shot.is_some() {
-                self.tell_item_used(crossbow, slot == OFFHAND, None, true);
+                self.tell_item_used(Some(stack), slot == OFFHAND, None, true);
+                // CrossbowItem.releaseUsing starts a custom cooldown when
+                // the player lets go, even if they hold the charge longer.
+                if stack.own().is_some_and(|o| o.use_cooldown.is_some()) {
+                    return shot;
+                }
             }
+            self.ranged.draw = None;
+            self.use_vibration(entities, crate::world::vibration::GameEvent::ItemInteractFinish);
             return shot;
         }
-        self.ranged.draw = Some((slot, ticks + 1));
         // R16c: `onUseTick`'s charging sounds, by the share of the charge
         // the ticks used so far make.
-        if held == Some(Item::CROSSBOW) && charge > 0 {
-            let quick =
-                self.inventory.get(slot).map_or(0, |s| s.active_enchants().level(Enchantment::QuickCharge)).min(3);
-            let share = |t: u32| t as f32 / charge as f32;
-            let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
-            let middle = quick == 0 && crossed(0.5);
-            if crossed(0.2) || middle {
-                return Some(self.shot(Ranged::CrossbowCharging { from: self.player.pos, quick, middle }, None));
-            }
+        let quick = enchants.level(Enchantment::QuickCharge).min(3);
+        let share = |t: u32| t as f32 / charge as f32;
+        let crossed = |at: f32| share(ticks) >= at && (ticks == 0 || share(ticks - 1) < at);
+        let middle = quick == 0 && crossed(0.5);
+        if crossed(0.2) || middle {
+            return Some(self.shot(Ranged::CrossbowCharging { from: self.player.pos, quick, middle }, None));
         }
         None
     }
@@ -330,13 +336,20 @@ impl PlayerSession {
             self.ranged.main = Some(slot);
         }
         let slot = if drawn_slot == OFFHAND { OFFHAND } else { slot };
+        if drawn_slot != slot {
+            return None;
+        }
+        let bow = self.inventory.get(slot)?;
+        if bow.item == Item::CHARGED_CROSSBOW && ticks >= crossbow_charge_ticks(bow.active_enchants()) {
+            self.after_use(slot, &bow, entities);
+            return None;
+        }
         let power = power(ticks);
-        if drawn_slot != slot || power < MIN_POWER || self.inventory.get(slot).map(|s| s.item) != Some(Item::BOW) {
+        if power < MIN_POWER || bow.item != Item::BOW {
             return None;
         }
         let survival = self.mode.is_survival();
-        let bow = self.inventory.get(slot);
-        let enchants = bow.map_or(Default::default(), |s| s.enchants);
+        let enchants = bow.enchants;
         // Infinity needs one arrow but never uses it up (the shot can't be
         // picked up, like Creative's).
         let ammo = self.arrow_ammo().map(|(_, s)| s);
@@ -359,7 +372,8 @@ impl PlayerSession {
         if survival {
             self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
         }
-        self.tell_item_used(bow, slot == OFFHAND, None, true);
+        self.tell_item_used(Some(bow), slot == OFFHAND, None, true);
+        self.after_use(slot, &bow, entities);
         self.record(super::events::PlayerEvent::Used(Item::BOW));
         Some(self.shot(Ranged::ArrowShot { from: eye, power }, broken))
     }
@@ -441,9 +455,7 @@ impl PlayerSession {
                 entities.shoot_firework(projectile, eye, dir, self.id);
                 FIREWORK_DURABILITY_USE
             } else {
-                // Multishot's further arrows can't be picked up.
-                let real = !projectile.own().is_some_and(|o| o.intangible);
-                entities.shoot_enchanted_for(eye, dir, power, survival && real, piercing, self.id);
+                entities.shoot_enchanted_for(eye, dir, power, survival, piercing, self.id);
                 let arrow = entities.arrows.last_mut().expect("just shot");
                 arrow.fill(projectile);
                 // v1.1 Track 3: `CrossbowItem.createProjectile`'s `CROSSBOW_HIT`.

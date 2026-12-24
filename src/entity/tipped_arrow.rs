@@ -158,6 +158,11 @@ impl Arrow {
     /// crossbow loaded by a command may hold, flies as a plain one
     /// (`ProjectileWeaponItem.createProjectile`) and is picked up as itself.
     pub fn fill(&mut self, stack: &Stack) {
+        // The shot can already forbid pickup (Creative or Infinity).
+        // Apply the ammunition's restriction before with_own strips it.
+        if stack.own().is_some_and(|o| o.intangible) {
+            self.pickup = false;
+        }
         self.potion = stack.arrow_potion().filter(|_| stack.item == Item::TIPPED_ARROW);
         self.tipped = stack.item == Item::TIPPED_ARROW;
         self.spectral = stack.item == Item::SPECTRAL_ARROW;

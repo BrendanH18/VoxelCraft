@@ -4432,7 +4432,8 @@ First wave:
    [record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
 6. **Items and tooltips**: attribute and "When Applied" lines, stacks' own
    modifiers, potion colours and effects, the loaded crossbow's id, wearing a
-   carved pumpkin. Implemented, unverified (2026-12-22,
+   carved pumpkin. The PR review also covered intangible arrow pickup and
+   when a bow or crossbow starts its custom cooldown. Implemented, unverified (2026-12-23,
    [record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)).
 7. **Hands, view and HUD**: shield, brush, spyglass and horn poses, the
    totem's animation, views inside blocks, fluids and pumpkins, the hotbar's

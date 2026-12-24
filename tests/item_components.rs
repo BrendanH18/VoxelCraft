@@ -451,6 +451,55 @@ fn two_worn_stacks_count_their_own_durability() {
     assert_eq!(grindstone::result(Some(empty), Some(loaded)).unwrap().output.item, Item::CROSSBOW);
 }
 
+#[test]
+fn a_bow_only_returns_recoverable_arrows() {
+    for (ammo, recovered) in [("arrow", 1), ("arrow[intangible_projectile={}]", 0)] {
+        let (w, mut s, mut e) = scene();
+        s.player.pitch = -1.2;
+        s.inventory.slots[0] = Some(give("bow[use_cooldown={seconds:1}]"));
+        s.inventory.slots[1] = Some(give(ammo));
+        s.start_draw(0, &w, &mut e).expect("draw");
+        for _ in 0..20 {
+            s.tick_draw(0, true, &w, &mut e);
+        }
+        s.release_draw(0, &w, &mut e).expect("shot");
+        assert_eq!(s.inventory.get(1), None);
+        for _ in 0..10 {
+            e.update(0.05, &w, &quiet(Vec::new()));
+        }
+        assert!(e.arrows[0].is_stuck() && e.arrows[0].shake <= 0.0);
+        assert_eq!(e.collect_arrow_stacks(s.player.pos).len(), recovered, "{ammo}");
+        assert!(s.item_cooling_down(0));
+    }
+}
+
+#[test]
+fn a_crossbow_cools_down_on_releasing_a_full_charge() {
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(give("crossbow[charged_projectiles=[{id:\"arrow\"}],use_cooldown={seconds:10}]"));
+    s.inventory.slots[1] = Some(give("arrow"));
+    s.start_draw(0, &w, &mut e).expect("fire a preloaded crossbow");
+    assert_eq!(e.arrows.len(), 1);
+    assert_eq!(s.inventory.get(0).unwrap().item, Item::CROSSBOW);
+    s.start_draw(0, &w, &mut e).expect("firing allows immediate reloading");
+    s.tick_draw(0, true, &w, &mut e);
+    s.release_draw(0, &w, &mut e);
+    s.start_draw(0, &w, &mut e).expect("a cancelled draw has no cooldown");
+    for _ in 0..30 {
+        s.tick_draw(0, true, &w, &mut e);
+    }
+    assert_eq!(s.inventory.get(0).unwrap().item, Item::CHARGED_CROSSBOW);
+    assert!(!s.item_cooling_down(0), "use is still held");
+    s.release_draw(0, &w, &mut e);
+    assert!(s.start_draw(0, &w, &mut e).is_none());
+    s.vitals.cooldowns.tick(9.95);
+    assert!(s.start_draw(0, &w, &mut e).is_none());
+    s.vitals.cooldowns.tick(0.05);
+    s.start_draw(0, &w, &mut e).expect("fire after ten seconds");
+    assert_eq!(e.arrows.len(), 2);
+    assert!(!s.item_cooling_down(0));
+}
+
 /// `CrossbowItem.tryLoadProjectiles`, `performShooting` and `getShootingPower`.
 #[test]
 fn a_crossbow_fires_what_it_was_loaded_with() {
