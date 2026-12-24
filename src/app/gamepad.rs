@@ -273,6 +273,18 @@ impl Seat {
         self.release_controls();
     }
 
+    /// A displaced screen's held presses must not act on its replacement.
+    fn forget_menu(&mut self) {
+        self.menu = None;
+        self.drag = None;
+        self.last_click = None;
+        self.last_quick = None;
+        self.throw_since = None;
+        self.release_controls();
+        self.pick = None;
+        self.bundle = None;
+    }
+
     /// Opening a screen or disconnecting releases both physical presses
     /// and latched toggles. Reconnecting starts with neither held.
     fn release_controls(&mut self) {
@@ -452,14 +464,7 @@ impl Pads {
     /// has a container of the same kind at the same coordinates.
     pub(super) fn forget_menu(&mut self, name: &str) {
         if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
-            seat.menu = None;
-            seat.drag = None;
-            seat.last_click = None;
-            seat.last_quick = None;
-            seat.throw_since = None;
-            seat.release_controls();
-            seat.pick = None;
-            seat.bundle = None;
+            seat.forget_menu();
         }
     }
 
@@ -1031,8 +1036,8 @@ impl Game {
             "crafting" => seat.open(Menu::items(Tab::Crafting)),
             // v0.18 Track 4: the first creative tab, Building Blocks.
             "palette" => {
-                if let Some(&t) = super::pad_menu::creative_tabs().first() {
-                    seat.open(Menu::items(Tab::Palette(t)));
+                if let Some(c) = self.pad_catalogue(&name) {
+                    self.pads.show(&name, Menu::items(Tab::Palette(c.default_tab() as u8)));
                 }
             }
             _ => {}
@@ -1080,6 +1085,9 @@ impl Game {
 
     fn pad_nav_here(&mut self, name: &str, nav: Nav) -> bool {
         let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
+        if self.refresh_pad_palette(i) && matches!(nav, Nav::A | Nav::X | Nav::Y) {
+            return false;
+        }
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
@@ -1179,9 +1187,26 @@ impl Game {
         }
     }
 
-    /// The open screen of a controller player, for drawing.
+    /// The open screen for drawing, even between a permission change and
+    /// the next controller tick.
     pub(super) fn pad_menu(&self, name: &str) -> Option<Menu> {
-        self.pads.seats.iter().find(|s| s.name == name).and_then(|s| s.menu)
+        let menu = self.pads.seats.iter().find(|s| s.name == name)?.menu?;
+        Some(self.visible_pad_menu(name, menu))
+    }
+
+    /// Persist the visible tab even without input. A press aimed at the
+    /// hidden tab must not pick a stack from the new one.
+    fn refresh_pad_palette(&mut self, i: usize) -> bool {
+        let seat = &self.pads.seats[i];
+        let Some(menu) = seat.menu else { return false };
+        let visible = self.visible_pad_menu(&seat.name, menu);
+        if visible == menu {
+            return false;
+        }
+        let seat = &mut self.pads.seats[i];
+        seat.forget_menu();
+        seat.menu = Some(visible);
+        true
     }
 
     /// Hands, bed and messages of a controller player, for their view.
@@ -1211,6 +1236,7 @@ impl Game {
             if !self.agents.players.get(&self.pads.seats[i].name).is_some_and(|b| b.active && !b.follows_host) {
                 continue;
             }
+            self.refresh_pad_palette(i);
             let tick = self.pads.seats[i].tick_input();
             let name = self.pads.seats[i].name.clone();
             // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
@@ -1590,9 +1616,12 @@ impl Game {
 
     fn pad_slot_key_here(&mut self, name: &str, key: SlotKey) {
         let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        if self.refresh_pad_palette(seat) {
+            return;
+        }
         let Some(menu @ Menu::Items { tab, .. }) = self.pads.seats[seat].menu else { return };
         let Some(cursor) = menu.slot(self.pad_lists(name, tab)) else { return };
-        let Some(slot) = self.pad_slot_ref(tab, cursor) else { return };
+        let Some(slot) = self.pad_slot_ref(name, tab, cursor) else { return };
         let Some(bot) = self.agents.players.get(name) else { return };
         let (held, selected) = (bot.agent.session.inventory.cursor, bot.agent.selected);
         let creative = bot.agent.session.mode.is_creative();
