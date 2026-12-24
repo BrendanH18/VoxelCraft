@@ -903,7 +903,16 @@ animation time; `defaults` fills in what a scene leaves out, and every
 scene holds the time and weather with game rules. `python3
 tools/capture_scenes.py list` prints them, and `args NAME` prints the
 command line of each variant. `scripts/boat-capture.sh` puts one folder of
-PNGs per commit under `target/captures/`. Moving animals and simulation
+PNGs per commit under `target/captures/`.
+
+Run `scripts/boat-capture.sh --scene workshop` to compare the crystal
+switch before and after a right click. Each scene's `datapacks` list
+names folders under [examples/datapacks](../examples/datapacks). The
+runner copies those folders into a fresh `saves/capture/datapacks/`
+under that scene's data directory before starting the game. To run
+the printed arguments by hand, copy those packs first.
+
+Moving animals and simulation
 ticks during loading can differ between runs. `--still-mobs`
 (capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its

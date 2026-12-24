@@ -23224,6 +23224,48 @@
     "--command",
     "/summon minecart -3.5 151 14.5 {DisplayState:\"minecraft:lava\",DisplayOffset:6}"
    ]
+  },
+  {
+   "name": "workshop-crystal",
+   "group": "workshop",
+   "description": "The workshop pack's amethyst switch on its copper pedestal, with the sample lantern beyond it.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, -1, 26.565, 0],
+   "time": 0.51,
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:lens"
+   ]
+  },
+  {
+   "name": "workshop-lit",
+   "group": "workshop",
+   "description": "Right-clicking the amethyst switch triggers an advancement. Its reward changes the shard to a glowing star and the copper to a froglight.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, -1, 26.565, 0],
+   "time": 0.51,
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:lens",
+    "--press",
+    "mouse.right"
+   ]
   }
  ]
 }

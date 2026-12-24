@@ -43,6 +43,27 @@ class CaptureScenesTest(unittest.TestCase):
         cells = capture_scenes.fill_cells([1, 5, 0, 0, 5, 1, "stone"])
         self.assertEqual(cells, ["0,5,0,stone", "1,5,0,stone", "0,5,1,stone", "1,5,1,stone"])
 
+    def test_workshop_switch_uses_the_same_world_and_one_click(self):
+        before, after = capture_scenes.select(self.data, ["workshop"])
+        _, settings = capture_scenes.variants(self.data, before)[0]
+        self.assertEqual(settings, capture_scenes.variants(self.data, after)[0][1])
+        args = capture_scenes.scene_args(before, settings)
+        self.assertEqual(args[args.index("--dimension") + 1], "workshop:rooms/blue_floor")
+        self.assertIn("/function workshop:lens", args)
+        self.assertNotIn("--new", args)
+        self.assertEqual(capture_scenes.scene_args(after, settings), args + ["--press", "mouse.right"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            capture_scenes.stage_datapacks(data, settings["datapacks"])
+            pack = data / "saves" / "capture" / "datapacks" / "workshop"
+            self.assertTrue((pack / "pack.mcmeta").is_file())
+            self.assertTrue((pack / "data/workshop/dimension/rooms/blue_floor.json").is_file())
+            self.assertTrue((pack / "data/workshop/function/toggle_lens.mcfunction").is_file())
+            for invalid in ("../workshop", "missing-pack"):
+                with self.assertRaises(SystemExit):
+                    capture_scenes.stage_datapacks(data, [invalid])
+
     def test_ui_scenes_expand_to_both_resolutions_and_scales(self):
         names = [suffix for suffix, _ in capture_scenes.variants(self.data, self.scene("inventory"))]
         self.assertEqual(
