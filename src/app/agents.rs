@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use voxelcraft::{
     agent::{Agent, Command, PermissionLevel},
-    control::{Host, VERSION},
+    control::{Host, Request, VERSION},
     entity::{PlayerId, Target},
     spectating::Watched,
 };
@@ -25,7 +25,7 @@ pub(super) struct Bot {
     pub drawn_feet: DVec3,
     /// v1.0 second gap round R16: their `Entity.move` sound state.
     pub stride: crate::audio::StepState,
-    /// Glide timing for a split-screen listener away from the host.
+    /// Glide timing for a split-screen listener.
     pub elytra_sound: super::sound_instances::ElytraSound,
     /// v1.0 gap Track 8f: this death's message has gone out (a death from
     /// a blast or another player's hit lands outside the agent's own tick).
@@ -34,22 +34,17 @@ pub(super) struct Bot {
     /// (Java's `ClientInformation.modelCustomisation` and `mainHand`): a LAN
     /// guest's own, sent with `client_info`; Java's defaults otherwise.
     pub look: (voxelcraft::entity::player_model::ModelParts, bool),
-    /// v1.1 Track 1 (PLY-03c): a respawn waits for its bed's ground to load
-    /// (as the host's does), held there meanwhile; the reply goes once it's
-    /// done.
-    pub respawning: bool,
-    /// v1.2 Track 5 (PLY-03c): a controller seat's or LAN guest's death
-    /// screen respawn waiting for its bed's ground
-    /// ([`Game::respawn_from_screen`]).
+    /// A requested respawn waits for the player's level and ground. A
+    /// CLI request holds its reply through the same wait as a death screen.
     pub screen_respawn: bool,
     /// v1.5 Track 6 (DEF-04): this player's skin layer this frame
     /// (`Game::update_skins`).
     pub skin_ref: voxelcraft::entity::player_model::SkinRef,
     /// v1.10 Track 1: the level this player is in when it isn't the host's
-    /// (a LAN guest playing in another, or a profile that left one); `None`
+    /// (a player in another level or a profile that left one); `None`
     /// with the host. Saved as the profile's `dimension`.
     pub dimension: Option<crate::world::terrain::Dimension>,
-    /// v1.10 Track 1: played by a LAN guest, who travels alone.
+    /// Played by a LAN guest. This determines permissions and screen ownership.
     pub lan_guest: bool,
     /// v1.10 Track 1: came along on the host's trip, and is placed beside
     /// the host as they arrive ([`Game::relocate_agents`]).
@@ -91,7 +86,6 @@ impl Bot {
             elytra_sound: Default::default(),
             announced,
             look: Default::default(),
-            respawning: false,
             screen_respawn: false,
             skin_ref: Default::default(),
             dimension: None,
@@ -174,7 +168,7 @@ impl Agents {
     }
     /// Active agents as mob targets.
     pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
-        self.players.values().filter(|b| b.active).map(|b| Target {
+        self.players.values().filter(|b| b.active && !b.follows_host).map(|b| Target {
             invulnerable: b.agent.creative || b.agent.session.mode.invulnerable(),
             last_hurt: b.agent.session.vitals.cooling_down(),
             spectator: b.agent.session.mode == voxelcraft::rules::GameMode::Spectator,
@@ -492,6 +486,7 @@ fn catalog_reply(query: &str) -> Result<serde_json::Value, String> {
 impl Game {
     fn agent_response(&self, agent: &Agent, radius: i32) -> Value {
         let mut state = agent.observe(&self.world, radius);
+        state["spawn_anchor"] = json!(agent.session.spawn_anchor.map(|p| p.to_array()));
         state["merchant"] = self
             .mobs
             .entities
@@ -532,7 +527,13 @@ impl Game {
         if let Some(p) = agent.session.raid_omen_pos {
             state["raid_omen_position"] = json!([p.x, p.y, p.z]);
         }
-        json!({"ok":true,"version":VERSION,"tick":self.clock.ticks(),"time":self.day_time,"raining":self.weather.raining,"state":state})
+        let time = if self.dimension.default_clock() == Some(crate::world::custom_dimension::Clock::End) {
+            self.end_clock.rem_euclid(24_000) as f64 / 24_000.0
+        } else {
+            self.day_time
+        };
+        let raining = self.dimension.can_have_weather() && self.weather.raining;
+        json!({"ok":true,"version":VERSION,"tick":self.clock.ticks(),"time":time,"raining":raining,"state":state})
     }
     /// Reconnect a rider when their session and level are both loaded.
     /// Guests in another level claim their seat in `place_returning_guest`.
@@ -552,15 +553,17 @@ impl Game {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
+        // Check every level and pending trip before resuming a profile.
         // A refused login must not bring a parked ride back into play.
-        if !self.agents.players.get(name).is_some_and(|b| b.active)
-            && self.agents.players.values().filter(|b| b.active).count() >= 8
-        {
+        if self.online_bots().any(|(n, _)| n == name) {
+            return Ok(());
+        }
+        if self.online_bots().count() >= 8 {
             return Err("eight agent players already active".into());
         }
         self.resume_profile(name)?;
         if !self.agents.players.contains_key(name) {
-            if self.agents.players.len() + self.agents.offline.len() >= 32 {
+            if self.all_profiles().len() + self.agents.offline.len() >= 32 {
                 return Err("profile limit reached".into());
             }
             // v1.0 R17d: a new player starts in the world's default game mode.
@@ -568,196 +571,50 @@ impl Game {
             agent.set_mode(self.default_mode);
             self.agents.insert(name.to_string(), agent);
         }
+        self.join_local_player(name);
         Ok(())
     }
+
+    /// The host's map holds the inactive profiles. Only new players and
+    /// worlds without persistent levels put everyone beside the host.
+    pub(super) fn join_local_player(&mut self, name: &str) {
+        self.agents.players.get_mut(name).unwrap().active = true;
+        if self.keeps_levels() {
+            self.place_returning_guest(name);
+        } else {
+            self.join_host_level();
+        }
+    }
+
+    /// Settle this player's menu and ride in the level they are leaving.
+    /// A menu action can run inside `with_level`, with the host held aside.
+    pub(super) fn leave_local_player(&mut self, name: &str) {
+        self.bring_home(name);
+        let Some(bot) = self.agents.players.get_mut(name) else { return };
+        bot.active = false;
+        bot.screen_respawn = false;
+        bot.clicked_portal = None;
+        bot.gateway = None;
+        bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+        if let Some(reply) = bot.reply.take() {
+            let _ = reply.send(json!({"ok":false,"version":VERSION,"error":"player left"}));
+        }
+        self.track_leaving(name, None);
+        if let Some(host) = self.across.held.first_mut()
+            && let Some(bot) = self.agents.players.remove(name)
+        {
+            host.players.insert(name.to_owned(), bot);
+        }
+    }
+
     /// Process a bounded batch each frame. Timed commands reply once their final tick completes.
     pub(super) fn poll_agents(&mut self) {
         for _ in 0..32 {
             let Some(req) = self.agents.host.as_ref().and_then(|h| h.requests.try_recv().ok()) else {
                 break;
             };
-            let parsed = Command::parse(&req.command);
-            let result = (|| -> Result<Option<Value>, String> {
-                // v1.0 R17d: an agent is another player on the host's world:
-                // `GAMEMASTER` with `--agent-cheats` while the world allows
-                // commands, else level 0, where Java's commands don't exist.
-                let level = PermissionLevel::guest(self.allow_commands, self.agents.cheats);
-                if !level.allows(&req.command) {
-                    let hint = if self.allow_commands {
-                        "agent cheats disabled; host needs --agent-cheats"
-                    } else {
-                        "the world's Allow Cheats is off"
-                    };
-                    let [message, context] = voxelcraft::agent::unknown_command(&req.command);
-                    return Err(format!("{message}\n{context}\n({hint})"));
-                }
-                // v1.4 Track 5: selectors, `/execute` and the commands built
-                // on them.
-                if voxelcraft::commands::handles(&req.command, &self.command_players()) {
-                    self.find_agent(&req.player)?;
-                    self.agents.players.get_mut(&req.player).unwrap().active = true;
-                    // v1.13 Track 7: unless a mod refuses it. The player's
-                    // own actions aren't commands.
-                    if !self.command_typed(Some(&req.player), &req.command) {
-                        return Ok(Some(json!({"ok":true,"version":VERSION,"message":""})));
-                    }
-                    let reply = self.run_server_command(Some(&req.player), level, &req.command);
-                    self.apply_command_outputs();
-                    if !reply.errors.is_empty() {
-                        return Err(reply.errors.join("\n"));
-                    }
-                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":reply.feedback.join("\n")})));
-                }
-                let command = parsed?;
-                if let Command::DefaultGameMode(mode) = command {
-                    let text = self.default_game_mode_command(mode);
-                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
-                }
-                if matches!(command, Command::Dimension(_)) {
-                    return Err("dimension travel is controlled by the host in this prototype".into());
-                }
-                self.find_agent(&req.player)?;
-                // v1.14 Track 9: a spectator's attack sees through an entity.
-                if matches!(command, Command::Attack)
-                    && let Some(bot) = self.agents.players.get_mut(&req.player).filter(|b| b.reply.is_none())
-                {
-                    bot.active = true;
-                    match self.spectator_attack(Some(&req.player)) {
-                        Some(false) => return Err("nothing to see through within reach".into()),
-                        Some(true) => {
-                            return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));
-                        }
-                        None => {}
-                    }
-                }
-                let sleep = matches!(command, Command::Sleep);
-                let mut bot = self.agents.players.remove(&req.player).unwrap();
-                let result = (|| {
-                    let observation = matches!(
-                        command,
-                        Command::Observe(_)
-                            | Command::Players
-                            | Command::Catalog(_)
-                            | Command::Recipes(..)
-                            | Command::Help
-                    );
-                    if bot.reply.is_some() && !observation && !matches!(command, Command::Leave) {
-                        return Err("player has a timed action in progress".into());
-                    }
-                    bot.active = true;
-                    let radius = if let Command::Observe(r) = command { r } else { 0 };
-                    match command {
-                        // v0.18 Track 4: `catalog tabs` and `catalog tab:<id> [query]`
-                        // read Java's creative tabs; a plain query keeps the old list.
-                        Command::Catalog(query) => return Ok(Some(catalog_reply(&query)?)),
-                        Command::Hotbar(load, row) => {
-                            if !bot.agent.session.mode.is_creative() {
-                                return Err("saved hotbars need creative mode".into());
-                            }
-                            if load {
-                                self.hotbars.load(row as usize, &mut bot.agent.session.inventory);
-                            } else {
-                                self.hotbars.store(row as usize, &bot.agent.session.inventory);
-                                self.save_hotbars();
-                            }
-                            return Ok(Some(json!({"ok":true,"version":VERSION})));
-                        }
-                        // v0.18 Track 5: the agent's recipe book page.
-                        Command::Recipes(filter, query) => {
-                            let page = bot.agent.recipe_list(&self.world, filter, &query);
-                            return Ok(Some(json!({"ok":true,"version":VERSION,"recipe_book":page})));
-                        }
-                        Command::Help => {
-                            return Ok(Some(json!({"ok":true,"version":VERSION,"help":voxelcraft::agent::HELP})));
-                        }
-                        Command::Players => {
-                            return Ok(Some(
-                                json!({"ok":true,"version":VERSION,"players":self.agents.players.iter().filter(|(_,b)|b.active).map(|(n,b)|json!({"name":n,"id":b.id.0,"position":b.agent.session.player.pos.to_array()})).chain(std::iter::once(json!({"name":req.player,"id":bot.id.0,"position":bot.agent.session.player.pos.to_array()}))).collect::<Vec<_>>()}),
-                            ));
-                        }
-                        Command::Leave => {
-                            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
-                            bot.active = false;
-                            bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-                            self.track_leaving(&req.player, Some(&bot.agent.session));
-                            if let Some(reply) = bot.reply.take() {
-                                let _ = reply.send(json!({"ok":false,"error":"player left"}));
-                            }
-                            bot.agent.remaining = 0;
-                            bot.respawning = false;
-                        }
-                        // Needs the bot back in the world, as a bed in the
-                        // Nether explodes on everyone nearby.
-                        Command::Sleep if bot.agent.session.vitals.is_dead() => {
-                            return Err("player is dead; respawn first".into());
-                        }
-                        Command::Sleep => {}
-                        Command::Time(_) | Command::TimeAdd(_) => {
-                            self.host_command(command)?;
-                        }
-                        Command::TimeQuery(_) => {
-                            let message = self.host_command(command)?;
-                            return Ok(Some(json!({"ok":true,"version":VERSION,"message":message})));
-                        }
-                        Command::Weather(kind, duration) => self.apply_weather(kind, duration),
-                        // v1.1 Track 1 (PLY-03c): once the bed's ground is in.
-                        Command::Respawn => {
-                            if !bot.agent.session.vitals.is_dead() {
-                                return Err("player is alive".into());
-                            }
-                            bot.respawning = !self.agent_respawn(&mut bot)?;
-                        }
-                        // v1.10 Track 2 (UX-03c): on the targeted container's screen.
-                        Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
-                        _ => {
-                            let mut others = self.agents.positions();
-                            if self.host_here() {
-                                others.push(self.session.player.pos);
-                            }
-                            // Review S6: the rules as they are now, not as of the
-                            // profile's last tick (a restored profile has had none).
-                            let result = bot.agent.execute_with_rules(
-                                command,
-                                &self.gamerules,
-                                &mut self.world,
-                                &mut self.mobs.entities,
-                                &others,
-                            );
-                            // The local CLI has no sign editor. A place can
-                            // open one even when it returns a usage error.
-                            // A later explicit sign command claims its own.
-                            self.world.cancel_sign_edit(bot.id);
-                            result?;
-                        }
-                    }
-                    if (bot.agent.remaining > 0 || bot.respawning) && !observation {
-                        bot.reply = Some(req.reply.clone());
-                        Ok(None)
-                    } else {
-                        Ok(Some(self.agent_response(&bot.agent, radius)))
-                    }
-                })();
-                let sign_click = bot.agent.session.has_sign_click();
-                let book_use = bot.agent.book_use.take();
-                self.agents.players.insert(req.player.clone(), bot);
-                if sign_click {
-                    self.run_sign_click(Some(&req.player), false);
-                }
-                if let Some(used) = book_use {
-                    self.resolve_book_use(Some(&req.player), used);
-                }
-                if (sign_click || book_use.is_some())
-                    && result.is_ok()
-                    && let Some(bot) = self.agents.players.get(&req.player)
-                {
-                    return Ok(Some(self.agent_response(&bot.agent, 0)));
-                }
-                if sleep && result.is_ok() {
-                    self.agent_sleep(&req.player)?;
-                    return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));
-                }
-                result
-            })();
+            let result = self.agent_request(&req);
+            self.flush_deferred_commands();
             match result {
                 Ok(Some(value)) => {
                     let _ = req.reply.send(value);
@@ -769,14 +626,219 @@ impl Game {
             }
         }
     }
+
+    /// Check permissions and the command's syntax before activating a
+    /// profile. Only after the join do we know which level to run it in.
+    fn agent_request(&mut self, req: &Request) -> Result<Option<Value>, String> {
+        let level = PermissionLevel::guest(self.allow_commands, self.agents.cheats);
+        if !level.allows(&req.command) {
+            let hint = if self.allow_commands {
+                "agent cheats disabled; host needs --agent-cheats"
+            } else {
+                "the world's Allow Cheats is off"
+            };
+            let [message, context] = voxelcraft::agent::unknown_command(&req.command);
+            return Err(format!("{message}\n{context}\n({hint})"));
+        }
+        let server = voxelcraft::commands::handles(&req.command, &self.command_players());
+        let command = if server { None } else { Some(Command::parse(&req.command)?) };
+        if let Some(Command::DefaultGameMode(mode)) = command {
+            let text = self.default_game_mode_command(mode);
+            return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
+        }
+        self.find_agent(&req.player)?;
+        // These replies need no current world, even between levels.
+        match &command {
+            Some(Command::Help) => {
+                return Ok(Some(json!({"ok":true,"version":VERSION,"help":voxelcraft::agent::HELP})));
+            }
+            Some(Command::Catalog(query)) => return Ok(Some(catalog_reply(query)?)),
+            Some(Command::Players) => {
+                let mut online: Vec<_> = self.online_bots().collect();
+                online.sort_unstable_by_key(|(name, _)| *name);
+                let players: Vec<_> = online
+                    .into_iter()
+                    .map(|(name, b)| {
+                        json!({"name":name, "id":b.id.0, "position":b.agent.session.player.pos.to_array(),
+                        "dimension":b.dimension.unwrap_or(self.dimension).name()})
+                    })
+                    .collect();
+                return Ok(Some(json!({"ok":true,"version":VERSION,"players":players})));
+            }
+            _ => {}
+        }
+        if matches!(command, Some(Command::Leave)) {
+            if let Some(state) = self.with_player_level(&req.player, |g| {
+                let id = g.agents.players[&req.player].id;
+                g.leave_local_player(&req.player);
+                g.agent_response(&g.bot_anywhere(id).unwrap().agent, 0)
+            }) {
+                return Ok(Some(state));
+            }
+            // A traveller has no current world to observe.
+            self.leave_local_player(&req.player);
+            return Ok(Some(json!({"ok":true,"version":VERSION})));
+        }
+        self.with_player_level(&req.player, |g| {
+            if let Some(command) = command {
+                return g.agent_action(req, command);
+            }
+            // Selectors and /execute run on the same server as the host's,
+            // with this player's level as the source.
+            if !g.command_typed(Some(&req.player), &req.command) {
+                return Ok(Some(json!({"ok":true,"version":VERSION,"message":""})));
+            }
+            let reply = g.run_server_command(Some(&req.player), level, &req.command);
+            g.apply_command_outputs();
+            if !reply.errors.is_empty() {
+                return Err(reply.errors.join("\n"));
+            }
+            Ok(Some(json!({"ok":true,"version":VERSION,"message":reply.feedback.join("\n")})))
+        })
+        .unwrap_or_else(|| Err("player is travelling; retry after arrival".into()))
+    }
+
+    /// Player actions and observations, with the player's level swapped in.
+    fn agent_action(&mut self, req: &Request, command: Command) -> Result<Option<Value>, String> {
+        let name = &req.player;
+        let observation = matches!(command, Command::Observe(_) | Command::Recipes(..));
+        if self.agents.players[name].reply.is_some() && !observation {
+            return Err("player has a timed action in progress".into());
+        }
+        let state = |g: &Self| Ok(Some(g.agent_response(&g.agents.players[name].agent, 0)));
+        match command {
+            Command::Dimension(to) => {
+                if to == self.dimension {
+                    return state(self);
+                }
+                if !self.keeps_levels() {
+                    return Err("this world cannot keep another dimension loaded".into());
+                }
+                if self.agents.players[name].agent.session.vitals.is_dead() {
+                    return Err("player is dead; respawn first".into());
+                }
+                let route = super::guest_travel::TripRoute::dimension_command(
+                    to,
+                    self.agents.players[name].agent.session.player.pos,
+                );
+                self.depart_player(name, to, route);
+                return Ok(Some(json!({"ok":true,"version":VERSION,"message":format!("Travelling to {}", to.name())})));
+            }
+            Command::Respawn => {
+                let bot = self.agents.players.get_mut(name).unwrap();
+                if !bot.agent.session.vitals.is_dead() {
+                    return Err("player is alive".into());
+                }
+                // The reply travels with the bot until its ground loads.
+                bot.reply = Some(req.reply.clone());
+                if self.respawn_from_screen(name).is_none() {
+                    return Ok(None);
+                }
+                self.agents.players.get_mut(name).unwrap().reply = None;
+                return state(self);
+            }
+            Command::Sleep => {
+                if self.agents.players[name].agent.session.vitals.is_dead() {
+                    return Err("player is dead; respawn first".into());
+                }
+                self.agent_sleep(name)?;
+                return state(self);
+            }
+            Command::Attack => match self.spectator_attack(Some(name)) {
+                Some(false) => return Err("nothing to see through within reach".into()),
+                Some(true) => return state(self),
+                None => {}
+            },
+            Command::Place
+                if self.keeps_levels()
+                    && self.spectator_use(Some(name))
+                    && self.agents.players[name].clicked_portal.is_some() =>
+            {
+                return state(self);
+            }
+            _ => {}
+        }
+        let mut bot = self.agents.players.remove(name).unwrap();
+        let result = (|| {
+            let radius = if let Command::Observe(r) = command { r } else { 0 };
+            match command {
+                Command::Hotbar(load, row) => {
+                    if !bot.agent.session.mode.is_creative() {
+                        return Err("saved hotbars need creative mode".into());
+                    }
+                    if load {
+                        self.hotbars.load(row as usize, &mut bot.agent.session.inventory);
+                    } else {
+                        self.hotbars.store(row as usize, &bot.agent.session.inventory);
+                        self.save_hotbars();
+                    }
+                    return Ok(Some(json!({"ok":true,"version":VERSION})));
+                }
+                // v0.18 Track 5: the agent's recipe book page.
+                Command::Recipes(filter, query) => {
+                    let page = bot.agent.recipe_list(&self.world, filter, &query);
+                    return Ok(Some(json!({"ok":true,"version":VERSION,"recipe_book":page})));
+                }
+                Command::Time(_) | Command::TimeAdd(_) => {
+                    self.host_command(command)?;
+                }
+                Command::TimeQuery(_) => {
+                    let message = self.host_command(command)?;
+                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":message})));
+                }
+                Command::Weather(kind, duration) => self.apply_weather(kind, duration),
+                // v1.10 Track 2 (UX-03c): on the targeted container's screen.
+                Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
+                _ => {
+                    let mut others = self.agents.positions();
+                    if self.host_here() {
+                        others.push(self.session.player.pos);
+                    }
+                    // Review S6: the rules as they are now, not as of the
+                    // profile's last tick (a restored profile has had none).
+                    let result = bot.agent.execute_with_rules(
+                        command,
+                        &self.gamerules,
+                        &mut self.world,
+                        &mut self.mobs.entities,
+                        &others,
+                    );
+                    // The local CLI has no sign editor. A place can
+                    // open one even when it returns a usage error.
+                    // A later explicit sign command claims its own.
+                    self.world.cancel_sign_edit(bot.id);
+                    result?;
+                }
+            }
+            if bot.agent.remaining > 0 && !observation {
+                bot.reply = Some(req.reply.clone());
+                Ok(None)
+            } else {
+                Ok(Some(self.agent_response(&bot.agent, radius)))
+            }
+        })();
+        let sign_click = bot.agent.session.has_sign_click();
+        let book_use = bot.agent.book_use.take();
+        self.agents.players.insert(name.clone(), bot);
+        if sign_click {
+            self.run_sign_click(Some(name), false);
+        }
+        if let Some(used) = book_use {
+            self.resolve_book_use(Some(name), used);
+        }
+        if (sign_click || book_use.is_some()) && result.is_ok() && self.agents.players.contains_key(name) {
+            return state(self);
+        }
+        result
+    }
+
     pub(super) fn tick_agents(&mut self) {
-        // Agents still have source-dimension positions until arrival
-        // relocates them. v1.10 Track 1: only those that came along on the
-        // host's trip; a LAN guest in the level plays on.
+        // Only followers in the single-level fallback wait for the host.
         let waiting = self.arrival.is_some() && !self.unattended;
-        if !self.unattended {
+        if !self.unattended && !self.keeps_levels() {
             self.join_host_level();
         }
+        let mut respawns = Vec::new();
         let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
@@ -831,34 +893,34 @@ impl Game {
             // `ServerPlayer.die` stores `lastDeathLocation` before an
             // immediate or hardcore respawn can clear the dead state.
             bot.agent.session.record_death(&self.world);
-            // v1.0 R17c: a LAN guest's own Game Over screen chooses
-            // Spectate World (the `respawn` command); CLI agents, with no
-            // screen, become spectators at once.
-            let guest = self.lan.bodies().any(|b| b.0 == name.as_str());
-            if self.hardcore && !guest {
+            // Local seats and LAN clients can use their death screen in
+            // Hardcore. CLI players have no screen and spectate at once.
+            let cli = !bot.lan_guest && !self.pads.seated(name);
+            if self.hardcore && cli {
                 bot.agent.hardcore_spectate();
-            } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
-                // v1.10 Track 1: a LAN guest respawns as from its death
-                // screen, in its respawn point's level
-                // ([`Game::respawn_from_screen`], asked by `drive_lan`).
-                if guest {
-                    bot.screen_respawn = true;
-                } else {
-                    bot.respawning = true;
-                }
+            } else if self.gamerules.respawns_immediately(self.hardcore) && bot.agent.session.vitals.is_dead() {
+                bot.screen_respawn = true;
             }
-            // v1.1 Track 1 (PLY-03c): a respawn waiting for its bed's ground.
-            if bot.respawning {
-                bot.respawning = bot.agent.session.vitals.is_dead() && !self.agent_respawn(bot).unwrap_or(true);
+            if cli && bot.screen_respawn {
+                // A trip can remove the player, so wait for the map below.
+                respawns.push(name.clone());
             }
             if bot.agent.remaining == 0
-                && !bot.respawning
+                && !bot.screen_respawn
                 && let Some(reply) = bot.reply.take()
             {
                 let _ = reply.send(self.agent_response(&bot.agent, 0));
             }
         }
         self.agents.players = players;
+        for name in respawns {
+            if self.respawn_from_screen(&name).is_some()
+                && let Some(bot) = self.agents.players.get_mut(&name)
+                && let Some(reply) = bot.reply.take()
+            {
+                let _ = reply.send(self.agent_response(&self.agents.players[&name].agent, 0));
+            }
+        }
         // A LAN guest's copies of the others aren't where deaths happen; the
         // host's messages reach its chat.
         if self.lan.client.is_none() {
@@ -871,9 +933,7 @@ impl Game {
             }
         }
     }
-    /// v1.10 Track 1: a split-screen or agent player that comes into play
-    /// with its profile in another level than the host's joins the host's,
-    /// beside the host (they share the host's view of the world).
+    /// Fallback for worlds that cannot keep another level loaded.
     pub(super) fn join_host_level(&mut self) {
         let here = self.dimension;
         // Every tick asks this, and nearly always nobody comes.
@@ -904,55 +964,26 @@ impl Game {
         }
     }
 
-    /// v1.1 Track 1 (PLY-03c): the `respawn` command of an agent, where any
-    /// player respawns ([`Game::respawn_from_screen`]); false while it waits
-    /// at its bed for the ground to stream in.
-    fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
-        if !bot.agent.session.vitals.is_dead() {
-            return Err("player is alive".into());
-        }
-        if bot.agent.hold_for_respawn_ground(&self.world) {
-            return Ok(false);
-        }
-        let (at, yaw, _) = self.respawn_place(&mut bot.agent.session);
-        bot.agent.respawn_at(at, yaw);
-        Ok(true)
-    }
-
-    /// Where a dead player in the host's level comes back: its respawn point
-    /// in the Overworld, elsewhere beside the host.
-    fn respawn_place(&mut self, session: &mut voxelcraft::session::PlayerSession) -> (DVec3, f32, bool) {
-        if self.dimension == crate::world::terrain::Dimension::Overworld {
-            self.respawn_point_in(session)
-        } else {
-            (self.beside_host(session.mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
-        }
-    }
-
-    /// The Respawn (or Spectate World) button of a controller seat's or LAN
-    /// guest's death screen, as the server answers `PERFORM_RESPAWN`: at
-    /// their bed (if it's still there) or the world spawn, or beside the host
-    /// outside the Overworld (they share the host's dimension). v1.2 Track 5
-    /// (PLY-03c): it waits, held at the bed, until the bed's ground has
-    /// loaded, as the host's and CLI agents' respawns do
-    /// ([`Agent::hold_for_respawn_ground`]); [`Bot::screen_respawn`] asks
-    /// again each tick. Returns whether the home bed was missing once the
-    /// player is back, and `None` while waiting or not dead.
+    /// The CLI respawn command and the Respawn (or Spectate World)
+    /// button of a controller seat or LAN guest. Returns whether the bed
+    /// was missing once the player is back, and `None` while waiting for
+    /// their level or ground, or when they are already alive.
     pub(super) fn respawn_from_screen(&mut self, name: &str) -> Option<bool> {
         use crate::world::terrain::Dimension;
         let overworld = self.dimension == Dimension::Overworld;
+        let keep = self.keeps_levels();
         let bot = self.agents.players.get_mut(name)?;
         if !bot.agent.session.vitals.is_dead() {
             bot.screen_respawn = false;
             return None;
         }
-        // v1.10 Track 1: a LAN guest respawns in its respawn point's level
+        // The player respawns in its respawn point's level
         // (its charged anchor's in the Nether, else the Overworld), going
         // there first; an anchor gone or out of charge sends it on to the
         // Overworld (`findRespawnPositionAndUseSpawnBlock`).
         let mut anchored = None;
         if self.dimension == Dimension::Nether
-            && bot.lan_guest
+            && (keep || bot.lan_guest)
             && let Some(anchor) = bot.agent.session.spawn_anchor
         {
             // The anchor's ground loads first, round the waiting player as a
@@ -1000,20 +1031,18 @@ impl Game {
         Some(missing)
     }
 
-    /// This initial host keeps agents in the host's active dimension, retaining inventory across travel.
-    /// v1.5 Track 5: a player a command sent along arrives where it was sent.
+    /// Only the single-level fallback takes other players along on host
+    /// travel. A command can give each of them a destination.
     pub(super) fn relocate_agents(&mut self) {
         let sent = std::mem::take(&mut self.command_arrivals);
-        if !self.agents.players.values().any(|b| b.follows_host || (b.active && !b.lan_guest)) {
+        let fallback = !self.keeps_levels();
+        let follows = |b: &Bot| b.follows_host || (fallback && b.active && !b.lan_guest);
+        if !self.agents.players.values().any(follows) {
             return;
         }
         let beside = self.beside_host(voxelcraft::rules::GameMode::Survival);
-        // v1.10 Track 1: those who came along, and the split-screen and
-        // agent players through a gateway; the rest are where they are.
-        for bot in self.agents.players.values_mut() {
-            if !std::mem::take(&mut bot.follows_host) && !(bot.active && !bot.lan_guest) {
-                continue;
-            }
+        for bot in self.agents.players.values_mut().filter(|b| follows(b)) {
+            bot.follows_host = false;
             let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
             // A same-level End gateway also relocates local followers.
             bot.agent.session.stop_riding(&mut self.mobs.entities);

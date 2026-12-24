@@ -1896,6 +1896,15 @@ pub(super) mod tests {
     }
 
     pub(in crate::app) fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
+        start_cli_request(game, command)()
+    }
+
+    /// Submit over the real CLI socket, leaving the caller free to tick a
+    /// timed action or a cross-level respawn before reading the reply.
+    pub(in crate::app) fn start_cli_request(
+        game: &mut Game,
+        command: &str,
+    ) -> impl FnOnce() -> serde_json::Value + use<> {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
@@ -1910,8 +1919,10 @@ pub(super) mod tests {
         }
         game.agents.host = Some(host);
         game.poll_agents();
-        let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
-        serde_json::from_str(&line).unwrap()
+        move || {
+            let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
+            serde_json::from_str(&line).unwrap()
+        }
     }
 
     #[test]

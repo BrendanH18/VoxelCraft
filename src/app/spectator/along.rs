@@ -71,8 +71,6 @@ impl Game {
 
     /// After the levels have ticked and the travellers have arrived: the
     /// spectators of those who came out in another level follow them.
-    /// Split-screen and agent players go nowhere without the host, so they
-    /// only let go.
     pub(in crate::app) fn take_spectators_along(&mut self) {
         if !self.runs_levels() {
             return;
@@ -90,7 +88,7 @@ impl Game {
         for (id, watched, to) in left {
             let Some(player) = self.session_of(watched).map(|s| &s.player) else { continue };
             let (pos, yaw, pitch) = (player.pos, player.yaw, player.pitch);
-            let alone = id == PlayerId::HOST || self.bot_anywhere(id).is_some_and(|b| b.lan_guest);
+            let alone = id == PlayerId::HOST || self.keeps_levels();
             let session = match id {
                 PlayerId::HOST => &mut self.session,
                 _ => match self.bot_anywhere_mut(id) {

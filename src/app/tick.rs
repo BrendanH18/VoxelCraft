@@ -62,10 +62,14 @@ impl Game {
         }
         // R13b: villagers' POI tickets in the dimensions they left.
         self.share_foreign_claims();
+        // Determine the host's level before splitting the tick around
+        // it. Changing it between the two tick_levels calls would skip
+        // the players left behind or tick the destination twice.
+        let arriving = self.has_host() && self.tick_host_travel();
         self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
-        self.tick_attended();
+        self.tick_attended(arriving);
         self.mod_level_tick();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
@@ -95,8 +99,31 @@ impl Game {
         self.end_mod_tick();
     }
 
+    /// Other players use the same input order on every level.
+    pub(super) fn tick_other_players(&mut self, dt: f64) {
+        let now = std::time::Instant::now();
+        for (name, bot) in &self.agents.players {
+            let v = &bot.agent.session.vitals;
+            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
+        }
+        self.drive_lan(dt);
+        self.drive_pads(dt);
+        self.tick_agents();
+    }
+
+    /// Before any interaction in a level, including in a frozen tick.
+    /// Breaking a cart or lighting a TNT cart reads these rules directly.
+    pub(super) fn set_interaction_rules(&mut self) {
+        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
+        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
+        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
+        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
+        self.world.rules =
+            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
+    }
+
     /// The host's level's tick, with the host's own.
-    fn tick_attended(&mut self) {
+    fn tick_attended(&mut self, arriving: bool) {
         // v1.0 final F11: its tickets (portals, pearls far away) load and
         // tick chunks beyond the players' own.
         self.update_level_tickets();
@@ -117,18 +144,11 @@ impl Game {
         );
         // v1.0 gap Track 8f: pearls leave and come back with their owners.
         self.sync_owned_pearls();
-        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
-        // Before any interaction this tick: breaking a cart or lighting a TNT
-        // cart reads these rules directly in Java.
-        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
-        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
-        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
-        self.world.rules =
-            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
+        self.set_interaction_rules();
         let dt = crate::simulation::TICK_SECONDS;
         // v1.11 Track 0: a dedicated server has no host to move or hurt.
         let host = self.has_host();
-        let (input, arriving, moved) = if host { self.tick_host_moves() } else { (MoveInput::default(), false, 0.0) };
+        let (input, moved) = if host { self.tick_host_moves(arriving) } else { (MoveInput::default(), 0.0) };
         // Framed maps mark their frames every 10 ticks, as Java's server
         // entity ticks a framed map (BLD-05b).
         if self.world.maps.game_ticks.is_multiple_of(10) {
@@ -162,14 +182,12 @@ impl Game {
             let v = &self.session.vitals;
             self.hearts.tick(v.health, !v.is_dead(), now);
         }
-        for (name, bot) in &self.agents.players {
-            let v = &bot.agent.session.vitals;
-            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
-        }
-        self.seat_hearts.retain(|name, _| self.agents.players.contains_key(name));
-        self.drive_lan(dt);
-        self.drive_pads(dt);
-        self.tick_agents();
+        self.seat_hearts.retain(|name, _| {
+            self.agents.players.contains_key(name)
+                || self.levels.iter().any(|l| l.players.contains_key(name))
+                || self.player_trips.iter().any(|t| t.name == *name)
+        });
+        self.tick_other_players(dt);
         // v1.10 Track 1: the guests' own portals.
         self.guest_portals();
         self.finish_advancements();
@@ -218,23 +236,7 @@ impl Game {
                         }),
                 );
         self.world.redstone_contacts_from(players, &self.mobs.entities);
-        // Spectators view the slots without lifting lids, making sounds
-        // or powering trapped chests, whichever input path opened them.
-        let keyboard = match self.body.container {
-            super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
-            _ => None,
-        };
-        let opens = |name: &str| self.agents.players.get(name).is_some_and(|b| b.agent.session.mode.can_interact());
-        let pads = self.pads.open_chests().filter_map(|(name, p)| opens(name).then_some(p));
-        let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
-        // v0.16 Track B: open shulker boxes lift their lids.
-        self.world.set_shulker_viewers(&open);
-        // v0.18 Track 9: chest lids and barrel tops, with their sounds.
-        self.world.set_container_viewers(&open);
-        self.world.set_chest_viewers(open);
-        // v1.0 Track 9: vehicle stores closing post `container_close`.
-        let vehicles = self.viewed_vehicles();
-        self.mobs.entities.set_vehicle_viewers(vehicles);
+        self.update_container_viewers();
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
@@ -406,17 +408,19 @@ impl Game {
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
     }
 
-    /// The host's own part of the tick before the world's (`ServerPlayer
-    /// .tick` and the client's movement): portals, movement, game events,
-    /// progress and held maps. Returns the movement input, whether the host
-    /// is arriving somewhere, and how far it moved across.
-    fn tick_host_moves(&mut self) -> (MoveInput, bool, f64) {
+    /// Handle portals before movement and before ticking either level.
+    fn tick_host_travel(&mut self) -> bool {
         self.session.settle_wake(&self.world);
         // v1.0 gap Track 8b: `handlePortal` comes before the player moves,
         // and a trip it sets off holds them until they arrive.
         // v1.0 final Track F2: a ridden vehicle's portal marks the host's count.
         self.update_vehicle_portal();
-        let arriving = self.update_arrival() || self.process_portal();
+        self.update_arrival() || self.process_portal()
+    }
+
+    /// The host's movement, game events, progress and held maps. Returns
+    /// the movement input and horizontal distance.
+    fn tick_host_moves(&mut self, arriving: bool) -> (MoveInput, f64) {
         // v1.0 gap Track 8e: a player watching the End credits has left the
         // level (`showEndCredits`) and doesn't move; their own tick
         // (`ServerPlayer.doTick`: effects, hunger, burning) runs on.
@@ -538,7 +542,7 @@ impl Game {
         {
             self.world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
-        (input, arriving, moved)
+        (input, moved)
     }
 
     /// The host's vitals after the world's weather and sleep: breath, fire,

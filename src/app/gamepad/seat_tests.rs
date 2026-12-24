@@ -16,6 +16,8 @@ use crate::world::World;
 use crate::world::block::Block;
 use crate::world::terrain::{Dimension, Generator};
 
+mod travel;
+
 /// A desktop world with one controller player.
 struct Couch {
     game: Option<Game>,
@@ -111,8 +113,8 @@ impl Couch {
     }
 
     fn session(&mut self) -> &mut PlayerSession {
-        let name = self.name.clone();
-        &mut self.agents.players.get_mut(&name).unwrap().agent.session
+        let id = self.id;
+        &mut self.bot_anywhere_mut(id).unwrap().agent.session
     }
 }
 

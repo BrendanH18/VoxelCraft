@@ -167,11 +167,13 @@ impl Party {
             "Host" => self.game().with_screen(|s| apply(s, act)),
             "Player2" => {
                 let mut container = Container::Mod(id);
-                match act {
-                    Act::Click(slot, right) => self.game().pad_click(0, who, container, slot, false, right),
-                    Act::Shift(slot, right) => self.game().pad_click(0, who, container, slot, true, right),
-                    act => _ = self.game().agent_screen(who, &mut container, |s| apply(s, act)).unwrap(),
-                }
+                self.game()
+                    .with_player_level(who, |g| match act {
+                        Act::Click(slot, right) => g.pad_click(0, who, container, slot, false, right),
+                        Act::Shift(slot, right) => g.pad_click(0, who, container, slot, true, right),
+                        act => _ = g.agent_screen(who, &mut container, |s| apply(s, act)).unwrap(),
+                    })
+                    .unwrap();
             }
             _ => {
                 let code = |s: SlotRef| crate::app::lan::encode_slot(s).unwrap();
@@ -212,7 +214,10 @@ impl Party {
         game.drive_pads(TICK);
         game.drive_lan(TICK);
         for i in 0..game.levels.len() {
-            game.with_level(i, |g| g.drive_lan(TICK));
+            game.with_level(i, |g| {
+                g.drive_lan(TICK);
+                g.drive_pads(TICK);
+            });
         }
     }
 

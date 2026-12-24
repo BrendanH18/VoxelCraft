@@ -268,8 +268,8 @@ impl Game {
     }
 
     fn pad_plays(&self, seat: &str) -> bool {
-        let alive = self.agents.players.get(seat).is_some_and(|b| b.active && !b.agent.session.vitals.is_dead());
-        alive && self.pads.plays(seat)
+        let bot = self.agents.players.get(seat).or_else(|| self.levels.iter().find_map(|l| l.players.get(seat)));
+        self.pads.plays(seat) && bot.is_some_and(|b| b.active && !b.agent.session.vitals.is_dead())
     }
 
     fn mod_key_down(&mut self, held: Held) {

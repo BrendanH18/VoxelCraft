@@ -202,7 +202,7 @@ fn a_guest_leaving_the_nether_settles_their_work_in_the_source_even_if_rerouted(
 }
 
 #[test]
-fn host_and_controller_leave_their_own_seats_and_menus_while_a_guest_stays() {
+fn only_the_player_who_leaves_closes_their_menu_and_dismounts() {
     let (mut game, dir) = open_test_server("departure-host");
     let _alex = join_player(&mut game, "Alex");
     // Exercise desktop ownership without a window.
@@ -233,16 +233,24 @@ fn host_and_controller_leave_their_own_seats_and_menus_while_a_guest_stays() {
     assert!(game.switch_dimension(Dimension::Nether, Arrival::Command { pos: at }));
     let source = &game.levels[game.level_index(Dimension::Overworld).unwrap()];
     assert_eq!(source.entities.mount_for_player(PlayerId::HOST), None);
-    assert_eq!(source.entities.claim_rider(pad), None);
-    assert_eq!(source.entities.cart(boat).unwrap().rider, Some(guest));
+    assert_eq!(source.entities.claim_rider(pad), Some(boat));
+    assert_eq!(source.entities.cart(boat).unwrap().second_rider, Some(guest));
     assert_eq!(source.players["Alex"].agent.session.player.vehicle, Some(boat));
     assert_eq!(source.world.lent_chest(), None);
-    assert!(!game.inventory_open && game.pad_menu("Player2").is_none());
+    assert!(!game.inventory_open && game.pad_menu("Player2").is_some());
     assert_eq!(game.session.ender.slots[1], chest.slots[1]);
     assert_eq!(carried(&game.session, Item::LAPIS_LAZULI), 7);
-    assert_eq!(carried(&game.agents.players["Player2"].agent.session, Item::COAL), 3);
+    assert_eq!(source.players["Player2"].agent.session.work[0], Some(Stack::new(Item::COAL, 3)));
     assert_eq!(game.session.player.vehicle, None);
-    assert_eq!(game.agents.players["Player2"].agent.session.player.vehicle, None);
+    assert_eq!(source.players["Player2"].agent.session.player.vehicle, Some(boat));
+    game.run_console_command("tp Player2 Host");
+    let source = &game.levels[game.level_index(Dimension::Overworld).unwrap()];
+    assert_eq!(source.entities.claim_rider(pad), None);
+    assert_eq!(source.entities.cart(boat).unwrap().rider, Some(guest));
+    assert!(game.pad_menu("Player2").is_none());
+    let passenger = &game.bot_anywhere(pad).unwrap().agent.session;
+    assert_eq!(passenger.player.vehicle, None);
+    assert_eq!(carried(passenger, Item::COAL), 3);
     drop(game);
     let _ = std::fs::remove_dir_all(dir);
 }

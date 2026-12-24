@@ -236,9 +236,8 @@ fn the_view_ends_when_the_player_dies() {
 /// `ServerPlayer.teleport` ends with `teleportSpectators`: who sees through
 /// a player that goes to another level goes there too, with its own eyes.
 #[test]
-fn a_guest_goes_along_with_the_host() {
+fn a_seat_watching_the_host_goes_along_with_them() {
     let mut w = World::new("along-host");
-    w.guest();
     let host = w.session(false);
     host.set_mode(GameMode::Creative);
     host.player.flying = true;
@@ -325,6 +324,7 @@ fn the_ends_exit_leads_to_a_respawn_anchor() {
     };
 
     // A guest's.
+    w.seat_to_end();
     w.guest();
     let guest = w.session(true);
     guest.spawn_anchor = Some(anchor);
@@ -357,6 +357,7 @@ fn the_ends_exit_leads_past_an_empty_anchor() {
     let anchor = build_anchor(&mut w.game, 0);
     assert!(w.game.switch_dimension(Dimension::End, Arrival::Command { pos: end::SPAWN.as_dvec3() }));
     arrive(&mut w.game);
+    w.seat_to_end();
     w.guest();
     w.session(true).spawn_anchor = Some(anchor);
     let seat = w.seat.clone();

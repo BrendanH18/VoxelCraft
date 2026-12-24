@@ -213,7 +213,10 @@ impl Stage {
                 true => s.quick_move_with(slot, false),
                 false => _ = s.click_slot_selected(slot, false, None),
             }),
-            "Player2" => self.game().pad_click(0, who, Container::Mod(id), slot, shift, false),
+            "Player2" => self
+                .game()
+                .with_player_level(who, |g| g.pad_click(0, who, Container::Mod(id), slot, shift, false))
+                .unwrap(),
             _ => {
                 let slot = crate::app::lan::encode_slot(slot).unwrap();
                 let click = Packet::Click { slot, right: false, shift, revision: 0, grid_size: 2, selected: None };
@@ -281,7 +284,10 @@ impl Stage {
         game.drive_pads(0.05);
         game.drive_lan(0.05);
         for i in 0..game.levels.len() {
-            game.with_level(i, |g| g.drive_lan(0.05));
+            game.with_level(i, |g| {
+                g.drive_lan(0.05);
+                g.drive_pads(0.05);
+            });
         }
     }
 
@@ -831,19 +837,19 @@ fn no_end_of_a_menu_loses_or_doubles_an_item() {
         let mut s = Stage::new(&format!("ends-{on_close}"));
         let at = s.session("Host").player.pos;
         let mut cases = Vec::new();
-        for how in ["op", "another", "again", "player", "die", "travel", "stop"] {
+        for how in ["op", "another", "again", "player", "travel", "die", "stop"] {
             for who in EVERYONE {
-                // The whole party travels with the host; a seat doesn't alone.
-                if !(how == "travel" && who == "Player2") && !(how == "stop" && who != "Host") {
+                if how != "stop" || who == "Host" {
                     cases.push((who, how));
                 }
             }
         }
-        // Those who died or left the level can't be shown another.
+        // The players who travelled or died need a fresh world before
+        // another menu can be shown to them.
         for (who, how) in cases {
             let case = format!("{on_close} {who} {how}");
-            if s.session(who).vitals.is_dead() {
-                continue;
+            if who == "Host" && matches!(how, "die" | "stop") {
+                s = Stage::new(&format!("ends-{on_close}-{how}"));
             }
             let player = uuid(who);
             s.events();
@@ -895,11 +901,13 @@ fn no_end_of_a_menu_loses_or_doubles_an_item() {
                     assert!(s.game().switch_dimension(Dimension::Nether, Arrival::Command { pos: at }));
                 }
                 "travel" => {
-                    s.game().run_console_command("execute in the_end run tp Alex 0 100 0");
+                    s.game().run_console_command(&format!("execute in the_end run tp {who} 0 100 0"));
                 }
                 _ => {
                     s.game().mods.server.stop("witness", "a test");
-                    s.game().poll_mods();
+                    // A direct stop can leave no events to poll. As in
+                    // play, the tick always reports stops before it ends.
+                    s.game().end_mod_tick();
                     assert_eq!(s.game().mod_menus.viewers(None), [], "{case}: gone at once");
                 }
             }

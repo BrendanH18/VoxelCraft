@@ -1213,7 +1213,7 @@ impl Game {
     ) {
         let message = message.into();
         if owner == voxelcraft::entity::PlayerId::HOST
-            || self.agents.players.iter().any(|(n, b)| b.id == owner && self.pad_view(n).is_some())
+            || self.spot_of(owner).is_some_and(|(_, name)| self.pads.seated(name))
         {
             self.chat_line(message);
             return;

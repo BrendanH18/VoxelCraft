@@ -46,7 +46,7 @@ pub(super) struct Level {
     pub entities: crate::entity::Entities,
     pub tickets: Tickets,
     pub empty: EmptyTime,
-    /// v1.10 Track 1: the LAN guests playing in this level, as Java's
+    /// The players in this level, as Java's
     /// `ServerLevel.players()`: swapped into `self.agents.players` with it.
     pub players: std::collections::BTreeMap<String, super::agents::Bot>,
     /// v1.10 Track 1: what this level's guests hear and see since their
@@ -425,13 +425,13 @@ impl Game {
         }
     }
 
-    /// The guests' own input, moves, vitals and portals (`ServerPlayer.tick`).
+    /// This level's input, moves, vitals and portals (`ServerPlayer.tick`).
     fn tick_level_players(&mut self, dt: f64) {
-        self.drive_lan(dt);
-        self.tick_agents();
+        self.tick_other_players(dt);
         self.guest_border_damage();
         self.guest_portals();
         self.finish_guest_advancements();
+        self.ride_minecarts(Default::default());
     }
 
     /// One `ServerLevel.tick` of a background level, swapped in by
@@ -441,6 +441,7 @@ impl Game {
     fn tick_unattended(&mut self) {
         let dt = crate::simulation::TICK_SECONDS;
         let frozen = !self.tick_rate.runs_normally();
+        self.set_interaction_rules();
         if frozen {
             // New arrivals and forced chunks still need terrain. Do not
             // age the level's timed tickets until simulation resumes.
@@ -490,12 +491,6 @@ impl Game {
             self.tick_level_players(dt);
         }
         self.sync_owned_pearls();
-        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
-        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
-        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
-        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
-        self.world.rules =
-            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
         self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
         self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
@@ -525,12 +520,7 @@ impl Game {
             })
             .map(|b| (b.agent.session.player.pos, b.agent.session.player.collision_shape(), source(&b.agent.session)));
         self.world.redstone_contacts_from(pressing, &self.mobs.entities);
-        let open: Vec<IVec3> = self.open_chests().collect();
-        self.world.set_shulker_viewers(&open);
-        self.world.set_container_viewers(&open);
-        self.world.set_chest_viewers(open);
-        let vehicles: Vec<u32> = self.open_vehicles().collect();
-        self.mobs.entities.set_vehicle_viewers(vehicles);
+        self.update_container_viewers();
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
@@ -661,7 +651,13 @@ impl Game {
             (!self.session.vitals.is_dead() && self.session.mode != voxelcraft::rules::GameMode::Spectator)
                 .then(|| (self.session.player.pos, self.session.player.forward().as_dvec3()))
         } else {
-            self.agents.targets().find(|t| t.id == owner && t.alive && !t.spectator).map(|t| (t.pos, t.look))
+            self.bot_anywhere(owner)
+                .filter(|b| {
+                    b.active
+                        && !b.agent.session.vitals.is_dead()
+                        && b.agent.session.mode != voxelcraft::rules::GameMode::Spectator
+                })
+                .map(|b| (b.agent.session.player.pos, b.agent.session.player.forward().as_dvec3()))
         };
         if let Some((at, look)) = thrower {
             let spawn_mobs = self.gamerules.bool("spawn_mobs");
@@ -671,8 +667,7 @@ impl Game {
         if owner == crate::entity::PlayerId::HOST {
             self.pearl_trip = Some((self.dimension, pos));
         } else {
-            // v1.10 Track 1: a LAN guest goes there alone; split-screen and
-            // agent players share the host's level and stay.
+            // This player travels after the levels finish ticking.
             self.guest_pearls.push((owner, self.dimension, pos));
         }
     }

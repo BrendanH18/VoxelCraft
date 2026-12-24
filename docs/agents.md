@@ -54,7 +54,7 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 
 | Command | Effect |
 |---|---|
-| `help`, `players` | Command reference or active agent list |
+| `help`, `players` | Command reference or active player profiles across all dimensions, with each player's ID, position and dimension |
 | `catalog [query]` | Search available items; returns names, command names, IDs and stack limits |
 | `observe [0..2]` | Position, dimension, health, hunger, inventory, target and optional nearby cells |
 | `look yaw pitch` | Set camera direction |
@@ -78,19 +78,20 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 | `anvil name <text>` | On the targeted anvil, rename the selected stack (Java's 50-character limit; blank text clears a custom name) for one level plus its prior-work penalty, at most 39 |
 | `enchanting 1..3` | Take that offer of the targeted enchanting table for one of the selected item, paying 1–3 levels and lapis from the inventory; `observe` lists the offers (cost and clue) under `target.enchanting_offers` |
 | `smithing` | At the targeted smithing table, upgrade the selected diamond tool or armor using one Netherite upgrade template and one Netherite ingot from the inventory |
-| `respawn`, `leave` | Respawn a dead agent or deactivate the named profile |
+| `respawn`, `leave` | Respawn a dead agent at its own spawn or deactivate the named profile |
 
 Agents stay active between CLI invocations until `leave` or host shutdown.
 Names are 1–24 ASCII letters, digits or underscores and identify saved
 profiles. The CLI can create a new profile while the world holds fewer
 than 32. Returning players can use their existing profiles even in a
-world with more [LAN guests](lan.md). Inventory, vitals, position and mode
-save with the world. Profiles start inactive after restarting. Two clients using the same name
+world with more [LAN guests](lan.md). Inventory, vitals, dimension, position,
+respawn point and mode save with the world. Profiles start inactive after
+restarting and rejoin in their saved dimension. Two clients using the same name
 control the same player. A player accepts one timed input at a time; observations
 can still be queried while it runs. Different names act concurrently. Chest
 transfers and crafting commit on the game thread, preventing simultaneous item
-duplication. Chunks load around the union of players; overlapping growth/fire
-ranges tick once. Agent-only chunks outside the host's view do not get meshes.
+duplication. Each dimension loads chunks around its own players. Overlapping
+growth and fire ranges tick once.
 
 For creative building, start the host with `--agent-cheats`, then run:
 
@@ -101,7 +102,8 @@ target/release/voxelcraft-agent --player builder fly on
 ```
 
 Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon`,
-`weather clear` and `defaultgamemode mode`. Cheats are disabled for agents unless explicitly enabled.
+`dimension nether`, `dimension end`, `dimension overworld`, `weather clear` and
+`defaultgamemode mode`. Cheats are disabled for agents unless explicitly enabled.
 Agents are other players on the host's world, so, as Java's permission
 levels have it (v1.0 R17d), `--agent-cheats` gives them Java's
 gamemaster commands only while the world's **Allow Cheats** is on: a world
@@ -235,7 +237,7 @@ drop out of the layout until they reconnect.
 Press Start on a connected gamepad to join as a local player. Each controller
 gets its own view and plays the profile it used last in this world (or the
 first free one from Player2 to Player8), keeping that profile's inventory,
-position and respawn bed for next time. New profiles
+position, dimension and respawn point for next time. New profiles
 start next to the host, on free ground, in the world's game mode; below a host in the air,
 or at the world spawn if that is lava or the void. Up to three controllers can
 play beside the keyboard player. A command-line agent can't take over a
@@ -274,18 +276,40 @@ and statistics (saved with their profile). The D-pad or left stick moves
 between tabs, advancements, rows and buttons; A presses, and B, Start or Done
 goes back to the pause menu (to the game, for the screen Back opened). Each
 view shows its own player's advancement toasts down its right edge, with
-their sounds. A command that sends a controller player or LAN guest to
-another dimension takes the whole game there, since every player shares the
-host's world: see [v1.5 Track 5](verification/2026-12-04-v1.5-track-5-split-screen-lan.md).
+their sounds.
 
-Placing a sign, or using one, opens its editor in the player's view, with an
-on-screen keyboard (Java's sign screen needs a keyboard). Move over the keys
-with the D-pad or left stick; A types, X deletes, Y switches to capitals and
-symbols, and LB/RB move between the four lines. B, Start or the Done key
-writes the text, as closing Java's screen does. Lines stop at the sign's width.
+Placing a sign or using one opens its editor in the player's view, with an
+on-screen keyboard. Move over the keys with the D-pad or left stick. A types,
+X deletes, Y switches to capitals and symbols, and LB/RB move between the
+four lines. B, Start or the Done key writes the text, as closing Java's
+screen does. Lines stop at the sign's width.
+
+An unplugged controller freezes its player until it reconnects.
+`/splitscreen off` keeps controller views.
+
+### Travelling independently
+
+The keyboard player, controller players, agents and LAN guests can each
+travel alone. When one steps through a portal, uses an End gateway or
+follows an ender pearl, everyone else can keep playing where they are.
+Commands move the players they target. For example, with cheats on,
+`/execute in the_nether run tp Player2 8 80 8` sends just Player2 to the
+Nether. Use `/tp Player2 Host` to bring them back, replacing `Host` with
+your profile name. A spectator watching a travelling player follows them.
+
+Each player's controls, commands and menus act in their own dimension.
+Agents can walk through portals. A spectator can aim at one and use
+`place`. With cheats on, `dimension nether` uses the origin portal,
+`dimension end` uses the End platform and `dimension overworld` returns
+to the player's Overworld spawn. The agent gets a reply when a trip starts.
+The `players` command reports the destination during travel. Requests
+that need the player while they are between levels return a retry message.
+Use `observe` again after arrival and check `state.loaded` before moving.
+An agent's `respawn` waits for the destination ground before replying.
+See the [travel and input record](verification/2026-12-24-v1.15-independent-player-travel.md).
 
 Sleeping follows Java 26.4.1 ([v1.14 Track 4](verification/2026-12-22-v1.14-track-4-nights.md)).
-Each dimension counts its own players: the night, and any rain, passes once
+Each dimension counts its own players. Night and rain end once
 `players_sleeping_percentage` of those in the Overworld (everyone, by
 default) have been in bed for 100 ticks. Spectators, dead players and
 unplugged controllers don't count, nor does anyone in the Nether or the End,
@@ -293,12 +317,10 @@ the host included. Each change is told to everyone in that dimension above
 the hotbar ("1/2 players sleeping", then "Sleeping through this night"). A
 bed holds one sleeper, and A gets up. Each player, agents included,
 respawns at the bed they last used, even one they couldn't sleep in yet
-(`observe` reports it as `spawn_bed`). Controller players share the host's
-dimension, so one who dies in the Nether or the End comes back beside the
-host.
-
-An unplugged controller freezes its player until it reconnects.
-`/splitscreen off` keeps controller views.
+(`observe` reports it as `spawn_bed`). Using a charged respawn anchor in
+the Nether sets it as the player's spawn instead (`spawn_anchor`).
+Respawning there consumes one charge. An empty or obstructed anchor sends
+the player to the world spawn. Returning from the End alive costs no charge.
 
 Sound is shared: each sound plays as heard by whichever player in a view is
 nearest, so everyone hears what happens around them, including blocks that
@@ -322,18 +344,20 @@ Tools may bypass the CLI and send newline-terminated JSON over TCP:
 
 Requests are bounded to 4096 bytes, command text to 1024 bytes, concurrent
 connections to 16 and queued requests to 64. Each response contains `ok` and
-`version`; gameplay responses also include the host's tick, time, weather and
-player state. Unknown versions, malformed input and permission failures return
+`version`. Observations include the server tick, the agent's local time,
+weather and player state. Unknown versions, malformed input and permission failures return
 structured errors. Invalid JSON closes the connection after its error response;
 valid JSON requests with command or permission errors can continue using it.
 Timeouts and host shutdown end outstanding requests.
 
 ## Current limits
 
-Agents share the host's active dimension and relocate alongside it when the
-host travels. Agent simulation pauses during arrival and while its feet or
-supporting terrain are unloaded; timed commands resume after loading.
-Independent simultaneous dimensions remain future work.
+Agent movement waits for supporting terrain to load. A change of dimension
+ends the traveller's current movement and closes their open container.
+Local players other than the host leave the End without a credits screen.
+Take portals on foot. Vehicles cannot travel with a controller player or
+agent. If the game cannot keep levels loaded, local players still follow
+the host and independent `dimension` requests are unavailable.
 [Desktop LAN joining](lan.md) uses a separate versioned binary transport;
 the JSON-lines agent protocol remains unchanged. Every player has a stable ID (the host is 0; agent profiles
 keep theirs in the save and `players` reports them). Hostile mobs chase the
@@ -345,7 +369,6 @@ The CLI shares the desktop use path for `place`: blocks, doors, levers and other
 usable blocks, buckets and bottles, ender pearls, splash potions, eyes of ender,
 and equipping held armor. It also has crafting, chest and storage-vehicle
 transfers, anvil, enchanting, grindstone, trade, smithing, eating and sleeping
-commands. Blocks that open a screen without a command (furnaces, brewing
-stands, beacons and the like), bows and crossbows, riding controls, the
-inventory screen and portal travel by walking still require the desktop player
-or a controller player. Agents cannot mine multi-cell doors/beds.
+commands. Screens without a corresponding command, such as a beacon's,
+and riding controls still require the desktop player or a controller player.
+Agents cannot mine multi-cell doors or beds.

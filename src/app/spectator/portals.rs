@@ -105,14 +105,10 @@ impl Game {
         }
     }
 
-    /// The portal player `name` clicked since the last tick, if any: a
-    /// guest goes through it as the host does. A split-screen or agent
-    /// player shares the host's level, so it only takes a gateway, which
-    /// stays in the End.
+    /// The portal player `name` clicked since the last tick, if any.
     pub(in crate::app) fn take_portal_click(&mut self, name: &str) -> bool {
         let Some(bot) = self.agents.players.get_mut(name) else { return false };
         let Some(cell) = bot.clicked_portal.take() else { return false };
-        let alone = bot.lan_guest;
         if bot.agent.session.mode != GameMode::Spectator {
             return false;
         }
@@ -134,7 +130,6 @@ impl Game {
                 }
                 None
             }
-            _ if !alone => return true,
             PortalKind::Nether => {
                 let Some((to, trip)) = self.spectator_nether_trip(&self.agents.players[name].agent.session, cell)
                 else {

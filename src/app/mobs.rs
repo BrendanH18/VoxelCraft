@@ -491,20 +491,12 @@ impl Game {
         // level (`ServerPlayer.showEndCredits`: `removePlayerImmediately`),
         // so no mob, projectile or spawn rule finds them.
         // v1.11 Track 0: nor is a dedicated server's absent host.
-        if self.credits.is_some() || !self.has_host() {
+        if self.credits.is_some() || !self.host_here() {
             players.clear();
         }
-        // Agents keep source-dimension positions until arrival relocates them.
-        if self.arrival.is_none() {
-            players.extend(self.agents.targets());
-        }
-        // v1.0 final F11: nobody is in a background level, and nothing
-        // spawns there (natural and custom spawning need a player near).
-        // v1.10 Track 1: but the LAN guests playing in it are.
-        if !self.host_here() {
-            players.clear();
-            players.extend(self.agents.targets());
-        }
+        // Those already in the destination keep playing as the host
+        // arrives. Only followers in the single-level fallback wait.
+        players.extend(self.agents.targets());
         for p in &mut players {
             p.difficulty = self.difficulty;
             // v1.5 Track 2: teams decide friendly fire for projectiles.
@@ -683,12 +675,10 @@ impl Game {
             .map(|v| v.id)
             .collect();
         for id in stopped {
-            if attended {
-                if self.inventory_open && self.body.container == super::Container::Trading(id) {
-                    self.toggle_inventory();
-                }
-                self.close_pad_trading(id);
+            if attended && self.inventory_open && self.body.container == super::Container::Trading(id) {
+                self.toggle_inventory();
             }
+            self.close_pad_trading(id);
             self.close_lan_trading(id);
         }
         self.bullet_portals();
@@ -2183,9 +2173,9 @@ impl Game {
         // doesn't hold back the LAN guests of this one.
         let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
             if self.credits.is_none() && self.host_here() { vec![&mut self.session] } else { Vec::new() };
-        if self.arrival.is_none() || self.unattended {
-            sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
-        }
+        sessions.extend(
+            self.agents.players.values_mut().filter(|b| b.active && !b.follows_host).map(|b| &mut b.agent.session),
+        );
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
         // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
         // Charged effect's burst (`WindChargedMobEffect`) play
@@ -2312,8 +2302,7 @@ impl Game {
             Some(crate::entity::trident::Owner::Mob(uid)) => Some(uid),
             _ => None,
         };
-        // A player watching the credits isn't in the level (v1.0 gap Track 8e),
-        // and nobody is in a background one (v1.0 final F11).
+        // The host is absent while watching the credits or in another level.
         if self.credits.is_none()
             && self.host_here()
             && let Some((damage, push)) = self.session.blast(&self.world, center, power)
@@ -2329,20 +2318,18 @@ impl Game {
             self.session.player.vel += push;
             self.session.blown_by("explosion");
         }
-        if self.unattended || self.arrival.is_none() {
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                    let taken =
-                        bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
-                    if taken > 0.0
-                        && let Some(uid) = blamed
-                    {
-                        self.mobs.entities.mob_hurt_player(bot.id, uid);
-                        self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
-                    }
-                    bot.agent.session.player.vel += push;
-                    bot.agent.session.blown_by("explosion");
+        for bot in self.agents.players.values_mut().filter(|b| b.active && !b.follows_host) {
+            if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
+                let taken =
+                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                if taken > 0.0
+                    && let Some(uid) = blamed
+                {
+                    self.mobs.entities.mob_hurt_player(bot.id, uid);
+                    self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                 }
+                bot.agent.session.player.vel += push;
+                bot.agent.session.blown_by("explosion");
             }
         }
         if blast.destroys_blocks {

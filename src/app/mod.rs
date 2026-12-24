@@ -2359,7 +2359,7 @@ impl Game {
     fn ride_minecarts(&mut self, input: crate::player::MoveInput) {
         // v1.11 Track 0: a dedicated server has no host riding or pushing,
         // and a host a desktop save left seated rides nothing there.
-        let host = self.has_host();
+        let host = self.host_here();
         for m in &mut self.mobs.entities.mobs {
             if let Some(s) = &mut m.mount
                 && let Some(id) = s.rider

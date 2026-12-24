@@ -82,9 +82,9 @@ struct TravelPlan {
     dropped: bool,
 }
 
-/// Java moves only the players sent. Here every player shares the host's
-/// level, as a portal trip of the host's takes everyone along, so the
-/// whole game goes: to the host's destination, or else the first player's.
+/// The host's own trip, plus any players sharing it when levels can't
+/// stay loaded. In that fallback the whole game goes to the host's
+/// destination, or else the first player's.
 /// The host arrives where it was sent, or else where the first other player
 /// sent was; each other player sent arrives where it was sent, and the rest
 /// stand beside the host ([`Game::relocate_agents`]). A player sent to a
@@ -579,13 +579,11 @@ impl Game {
         self.command_travel(travels);
     }
 
-    /// v1.5 Track 5: the players commands sent to another dimension
-    /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
-    /// whole game goes ([`plan_travel`]).
+    /// The players commands sent to another dimension
+    /// (`TeleportCommand.performTeleport` with another `ServerLevel`).
     pub(super) fn command_travel(&mut self, travels: Vec<Travel>) {
-        // v1.10 Track 1: a LAN guest sent to another level goes there
-        // alone (`ServerPlayer.teleport`), as Java moves only the players
-        // sent. The host's party's trip waits for the host's level.
+        // Each player leaves from their own level. The host's trip and
+        // the single-level fallback wait for the host's level.
         let mut together = Vec::new();
         for (id, to, pos) in travels {
             if to != self.dimension && self.travels_alone(id) {
@@ -669,7 +667,7 @@ impl Game {
         }
         // v1.12 Track 1: a LAN guest's in any level.
         let Some((spot, name)) = self.spot_of(id) else { return Screen::None };
-        if spot == super::across_levels::Spot::Here && self.pad_view(name).is_some() {
+        if !matches!(spot, super::across_levels::Spot::Trip(_)) && self.pads.seated(name) {
             return Screen::Here;
         }
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)

@@ -448,12 +448,6 @@ impl Game {
         self.or_world_spawn(own, mode)
     }
 
-    /// [`Game::respawn_point_of`] for a session that isn't in its place.
-    pub(super) fn respawn_point_in(&mut self, session: &mut PlayerSession) -> (DVec3, f32, bool) {
-        let own = own_spawn(session, &mut self.world);
-        self.or_world_spawn(own, session.mode)
-    }
-
     fn or_world_spawn(&mut self, own: voxelcraft::session::PersonalSpawn, mode: GameMode) -> (DVec3, f32, bool) {
         match own.position {
             Some(at) => (at, own.yaw, own.missing_bed),

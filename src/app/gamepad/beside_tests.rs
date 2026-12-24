@@ -59,7 +59,7 @@ fn nobody_the_game_stands_beside_the_host_smothers() {
         assert!(at.distance(game.session.player.pos) < 3.0, "{how}: {name} at {at}");
     };
     check(&game, &name, "a new controller player");
-    // The host goes through a portal and its companion with it.
+    // The single-level fallback takes a companion along.
     game.agents.players.get_mut(&name).unwrap().follows_host = true;
     game.relocate_agents();
     check(&game, &name, "following the host");
@@ -97,6 +97,8 @@ fn a_command_that_sends_a_companion_along_keeps_its_fall() {
     // `TeleportCommand.performTeleport` keeps `fallDistance`; following the
     // host is this game's own and starts afresh.
     let (mut game, dir, name) = in_a_tunnel("fall");
+    game.settings_path = Some(dir.join("settings"));
+    assert!(!game.keeps_levels(), "the single-level fallback");
     let host = game.session.player.pos;
     for (sent, fallen) in [(Some(host + DVec3::Z), 9.0), (None, 0.0)] {
         let bot = game.agents.players.get_mut(&name).unwrap();

@@ -697,7 +697,7 @@ impl Game {
             }
             self.session.end_level_actions(&mut self.mobs.entities);
             for (name, bot) in &mut self.agents.players {
-                if bot.active && !(keep && bot.lan_guest) {
+                if bot.active && !keep {
                     bot.agent.leave_level(&mut self.mobs.entities);
                     if bot.lan_guest {
                         self.lan.forget_menu(name);
@@ -737,7 +737,7 @@ impl Game {
             log::info!("travelling to the {}, which runs in the background", to.name());
             let mut level = self.levels.remove(i);
             self.swap_level(&mut level);
-            // v1.10 Track 1: the LAN guests stay in the level left.
+            // The other players stay in the level left.
             self.part_players(&mut level.players, from, to, keep);
             level.world.set_background(true);
             self.world.set_background(false);
@@ -760,7 +760,7 @@ impl Game {
             let region_notice =
                 attach_regions(&mut self.world, &self.storage, to, &props, self.settings_path.is_some());
             let entities = std::mem::replace(&mut self.mobs.entities, crate::entity::Entities::new(seed));
-            // v1.10 Track 1: the LAN guests stay in the level left.
+            // The other players stay in the level left.
             let mut staying = std::mem::take(&mut self.agents.players);
             self.part_players(&mut staying, from, to, keep);
             if keep {

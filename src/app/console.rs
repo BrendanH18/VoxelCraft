@@ -783,17 +783,9 @@ impl Game {
                 }
             }
             Command::Players => {
-                return Ok(format!(
-                    "Host + {} agents: {}",
-                    self.agents.players.values().filter(|b| b.active).count(),
-                    self.agents
-                        .players
-                        .iter()
-                        .filter(|(_, b)| b.active)
-                        .map(|(n, _)| n.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+                let mut names: Vec<_> = self.online_bots().map(|(name, _)| name.as_str()).collect();
+                names.sort_unstable();
+                return Ok(format!("Host + {} agents: {}", names.len(), names.join(", ")));
             }
             Command::Xp(change) => {
                 if let Some(chime) = change.apply(&mut self.session.vitals.xp) {
