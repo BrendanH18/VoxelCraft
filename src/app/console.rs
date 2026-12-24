@@ -6,7 +6,7 @@ use crate::render::ui::Ui;
 use crate::world::custom_dimension::Clock as WorldClock;
 use crate::world::terrain::Dimension;
 use std::collections::VecDeque;
-use voxelcraft::agent::{Command, TimeQuery, WeatherKind};
+use voxelcraft::agent::{Command, TimeQuery, WeatherKind, command::TimeSet};
 use voxelcraft::rules::GameRules;
 use voxelcraft::text::Text;
 use winit::event::KeyEvent;
@@ -693,28 +693,28 @@ impl Game {
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
             Command::Time(time) => {
-                let ticks = (time * 24_000.0).round().max(0.0) as i64;
-                match self.command_clock()? {
-                    WorldClock::End => self.end_clock = ticks,
-                    WorldClock::Overworld => self.day_time = time.rem_euclid(1.0),
-                }
+                let clock = self.command_clock()?;
+                let ticks = self.set_command_time(clock, time)?;
                 return Ok(format!("Set time to {ticks}"));
             }
             Command::TimeAdd(ticks) => {
-                match self.command_clock()? {
-                    WorldClock::End => self.end_clock = self.end_clock.saturating_add(ticks).max(0),
-                    WorldClock::Overworld => self.add_time_ticks(ticks),
+                let clock = self.command_clock()?;
+                if clock == WorldClock::Overworld && self.dimension.builtin_code().is_some() {
+                    self.add_time_ticks(ticks);
+                } else {
+                    self.apply_clock_ticks(clock, self.command_clock_ticks(clock).saturating_add(ticks).max(0));
                 }
                 return Ok(format!("Added {ticks} ticks"));
             }
             // Game time counts server ticks independently of the level's clock.
-            Command::TimeQuery(TimeQuery::Gametime) => return Ok(self.world.maps.game_ticks.to_string()),
             Command::TimeQuery(query) => {
-                let (day, tick) = match self.command_clock()? {
-                    WorldClock::End => (self.end_clock / 24_000, self.end_clock % 24_000),
-                    WorldClock::Overworld => (self.day_count, (self.day_time * 24_000.0).round() as i64),
-                };
-                return Ok(if matches!(query, TimeQuery::Day) { day } else { tick }.to_string());
+                let ticks = || self.command_clock().map(|clock| self.command_clock_ticks(clock));
+                return Ok(match query {
+                    TimeQuery::Absolute => ticks()?.to_string(),
+                    TimeQuery::Day => ticks()?.div_euclid(24_000).to_string(),
+                    TimeQuery::Daytime => ticks()?.rem_euclid(24_000).to_string(),
+                    TimeQuery::Gametime => self.world.maps.game_ticks.to_string(),
+                });
             }
             Command::Weather(kind, duration) => {
                 self.apply_weather(kind, duration);
@@ -837,6 +837,56 @@ impl Game {
             return Ok(WorldClock::Overworld);
         }
         self.dimension.default_clock().ok_or_else(|| format!("No default clock for {}", self.dimension.id()))
+    }
+
+    fn command_clock_ticks(&self, clock: WorldClock) -> i64 {
+        match clock {
+            WorldClock::End => self.end_clock,
+            WorldClock::Overworld => {
+                self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
+            }
+        }
+    }
+
+    fn apply_clock_ticks(&mut self, clock: WorldClock, ticks: i64) {
+        match clock {
+            WorldClock::End => self.end_clock = ticks,
+            WorldClock::Overworld => {
+                self.day_count = ticks.div_euclid(24_000);
+                self.day_time = ticks.rem_euclid(24_000) as f64 / 24_000.0;
+            }
+        }
+    }
+
+    fn set_command_time(&mut self, clock: WorldClock, time: TimeSet) -> Result<i64, String> {
+        if self.dimension.builtin_code().is_some() {
+            // Existing worlds set a time of day and retain the day count.
+            let tick = match time {
+                TimeSet::Absolute(tick) | TimeSet::Marker { tick, .. } => tick % 24_000,
+            };
+            match clock {
+                WorldClock::End => self.end_clock = i64::from(tick),
+                WorldClock::Overworld => self.day_time = f64::from(tick) / 24_000.0,
+            }
+            return Ok(i64::from(tick));
+        }
+
+        let now = self.command_clock_ticks(clock);
+        let ticks = match time {
+            TimeSet::Absolute(ticks) => i64::from(ticks),
+            TimeSet::Marker { name, tick } => {
+                if clock != WorldClock::Overworld {
+                    return Err(format!("No time marker minecraft:{name} for minecraft:the_end"));
+                }
+                let advance = (i64::from(tick) - now.rem_euclid(24_000)).rem_euclid(24_000);
+                now.saturating_add(advance)
+            }
+        };
+        if ticks == now {
+            return Err(format!("Clock already at {ticks}"));
+        }
+        self.apply_clock_ticks(clock, ticks);
+        Ok(ticks)
     }
 
     pub(super) fn add_time_ticks(&mut self, ticks: i64) {
