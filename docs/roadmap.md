@@ -1134,7 +1134,9 @@ the audit on the owner's instruction, and the owner may move it.
 | Furnace minecart | v0.17 | FOO-04b | With rails and carts |
 | Spawn eggs | v0.18 | UX-03c | Creative inventory work |
 | Pottery sherds beyond the seven the ocean ruins give | v1.0 (trail ruins) and v1.4 | DEF-02 | Archaeology, finished by [v1.4 Track 4](verification/2026-12-03-v1.4-track-4-archaeology.md) |
-| Barrier, light, command, jigsaw, structure and test blocks, debug stick, knowledge book, petrified oak slab, air variants | None | — | Technical or creative-only, with no survival role |
+| Command blocks and their minecart | v1.5 | DEF-03 | [Command blocks](verification/2026-12-04-v1.5-track-4-command-blocks.md) |
+| Barrier, light, structure block, structure void, jigsaw and debug stick | v1.15 | DEF-03, UX-03c | [Map making](map-making.md) |
+| Test blocks, knowledge book, petrified oak slab, air variants | None | — | Technical or creative-only, with no survival role |
 
 Build-5000 wave 1 ([record](verification/2026-11-12-build-5000/wave-1.md))
 delivered part of this list early, and it ships in v0.14, Implemented,
