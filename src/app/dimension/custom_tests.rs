@@ -270,6 +270,7 @@ fn the_observatory_uses_its_named_type_and_builds_only_in_empty_space() {
     let d = game.dimension;
     assert_eq!(d.name(), "high_meadow:observatory");
     assert!(d.has_fixed_time());
+    assert_eq!(d.visual_moon_phase(17), 7);
     assert!(d.bed_rule(false).can_set_spawn(false));
     assert!(!d.bed_rule(false).can_sleep(true));
     assert_eq!(d.bed_rule(false).error_message.as_deref(), Some("The moon stays still here."));

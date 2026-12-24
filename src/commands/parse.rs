@@ -126,7 +126,7 @@ pub enum Step {
 }
 
 /// A particle type and its options.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Particle {
     Plain(ParticleKind),
     Block(BlockArg),

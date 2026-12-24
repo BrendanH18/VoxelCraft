@@ -19,7 +19,7 @@ use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
 use crate::entity::{Entities, PlayerId};
 use crate::inventory::Stack;
-use crate::particles::{Burst, Request};
+use crate::particles::Request;
 use crate::rules::GameMode;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::effects::Active;
@@ -1426,62 +1426,29 @@ impl Server<'_> {
         let speed = f64::from(*speed);
         let still = *count == 0;
         let n = (*count).clamp(1, 16_384) as u16;
-        let request = |pos: DVec3, vel: DVec3| match particle {
-            Particle::Explosion(large) => Request::Explosion { pos, large: *large },
-            Particle::GustEmitter(large) => Request::GustEmitter { pos, large: *large },
-            Particle::Event(event, data) => Request::Event { pos, event: *event, data: *data },
-            Particle::Item(item) => Request::Item { pos, vel, item: *item },
-            Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
-            // v1.12 Track 6.
-            Particle::BlockOption(kind, block) => Request::BlockOption { kind: *kind, pos, vel, block: *block },
-            Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..) => {
-                let mut detail = None;
-                let (kind, color) = match particle {
-                    // v1.12 Track 6: `FallingDustParticle.Provider`, in the
-                    // block's dust colour.
-                    Particle::FallingDust(b) => {
-                        (crate::particles::Kind::FallingDust, Some(crate::particles::dust_color(*b)))
-                    }
-                    Particle::Plain(kind) => (*kind, None),
-                    // v1.14 Track 8.
-                    Particle::Detailed(kind, d, color) => {
-                        detail = Some(*d);
-                        (*kind, *color)
-                    }
-                    _ => unreachable!("a burst"),
-                };
-                let mut burst = Burst::new(kind, pos, n);
-                burst.color = color;
-                burst.detail = detail;
+        let mut made = Vec::new();
+        match particle.request(pos, *delta * speed) {
+            Some(Request::Burst(mut burst)) => {
+                burst.count = n;
                 burst.forced = *force;
-                if still {
-                    burst.velocity = vel;
-                } else {
+                if !still {
                     // v1.14 Track 8: a standard deviation, as Java's is.
+                    burst.velocity = DVec3::ZERO;
                     burst.gaussian = true;
                     burst.spread = *delta;
                     burst.velocity_spread = DVec3::splat(speed);
                 }
-                Request::Burst(burst)
+                made.push(Request::Burst(burst));
             }
-        };
-        let mut made = Vec::new();
-        // v1.12 Track 6: `FallingDustParticle.Provider` draws nothing for a
-        // block with an invisible render shape other than air.
-        let invisible = |b: crate::world::block::Block| {
-            b != crate::world::block::Block::AIR && (b == crate::world::redstone_blocks::MOVING || b.is_fluid())
-        };
-        let hidden = matches!(particle, Particle::FallingDust(b) if invisible(*b));
-        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..)) {
-            if !hidden {
-                made.push(request(pos, *delta * speed));
+            Some(one) if still => made.push(one),
+            Some(_) => {
+                // The level's particle mailbox holds 1,024 requests.
+                for _ in 0..n.min(256) {
+                    let offset = self.gaussian() * *delta;
+                    made.extend(particle.request(pos + offset, self.gaussian() * speed));
+                }
             }
-        } else {
-            // The level's particle mailbox holds 1,024 requests.
-            for _ in 0..n.min(256) {
-                let offset = self.gaussian() * *delta;
-                made.push(request(pos + offset, self.gaussian() * speed));
-            }
+            None => {}
         }
         let particles = &mut self.levels[level].entities.particles;
         made.into_iter().for_each(|request| particles.push(request));

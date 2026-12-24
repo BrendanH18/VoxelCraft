@@ -2,7 +2,8 @@
 //! mirrors ClientLevel's 667 attempts at both 16- and 32-block ranges.
 
 use super::types::random_vec;
-use super::{Burst, Detail, Kind, Setting, System};
+use super::{Burst, Detail, Kind, Request, Setting, System};
+use crate::commands::parse::Particle as Provider;
 use crate::entity::{Entities, MobKind};
 use crate::simulation::{
     effects::Effects,
@@ -26,7 +27,7 @@ const BIOME_WIDTH: usize = 2 * BIOME_REACH as usize + 1;
 /// to another quart, so ambient sampling never runs the biome noise per
 /// block.
 pub struct BiomeWindow {
-    center: Option<IVec2>,
+    center: Option<(crate::world::terrain::Dimension, IVec2)>,
     biomes: [[NetherBiome; BIOME_WIDTH]; BIOME_WIDTH],
 }
 
@@ -39,10 +40,11 @@ impl Default for BiomeWindow {
 impl BiomeWindow {
     fn update(&mut self, world: &World, camera: IVec3) {
         let center = IVec2::new(camera.x, camera.z).div_euclid(IVec2::splat(4));
-        if self.center == Some(center) {
+        let key = (world.generator.dimension, center);
+        if self.center == Some(key) {
             return;
         }
-        self.center = Some(center);
+        self.center = Some(key);
         for (dz, row) in self.biomes.iter_mut().enumerate() {
             for (dx, b) in row.iter_mut().enumerate() {
                 let q = center + IVec2::new(dx as i32, dz as i32) - BIOME_REACH;
@@ -52,7 +54,7 @@ impl BiomeWindow {
     }
 
     fn at(&self, cell: IVec3) -> Option<NetherBiome> {
-        let l = IVec2::new(cell.x, cell.z).div_euclid(IVec2::splat(4)) - self.center? + BIOME_REACH;
+        let l = IVec2::new(cell.x, cell.z).div_euclid(IVec2::splat(4)) - self.center?.1 + BIOME_REACH;
         let w = BIOME_WIDTH as i32;
         (l.x >= 0 && l.y >= 0 && l.x < w && l.y < w).then(|| self.biomes[l.y as usize][l.x as usize])
     }
@@ -85,14 +87,13 @@ impl System {
         if nether {
             self.biomes.update(world, center);
         }
+        let particles = &world.generator.dimension.visuals().particles;
+        let edits = !world.biome_edits.is_empty();
         for _ in 0..667 {
             for range in [16, 32] {
                 let mut offset =
                     || (self.rng.next_f32() * range as f32) as i32 - (self.rng.next_f32() * range as f32) as i32;
                 let cell = center + IVec3::new(offset(), offset(), offset());
-                if ambient {
-                    self.animate_block(world, cell, setting);
-                }
                 if let Some((viewer, held)) = marker
                     && let Some(block) = world.get_block(cell)
                     && (block.is_light() || block.is_barrier())
@@ -101,8 +102,32 @@ impl System {
                     let pos = cell.as_dvec3() + DVec3::splat(0.5);
                     self.pool.spawn(super::Particle::block_marker(pos, super::Texture::Marker { block, viewer }));
                 }
-                if nether {
-                    self.biome_ambient(world, cell, setting);
+                if !ambient {
+                    continue;
+                }
+                self.animate_block(world, cell, setting);
+                // Dimension providers run first. Nether biomes append to
+                // this list, including a biome placed with /fillbiome.
+                if setting != Setting::Minimal {
+                    for (provider, probability) in particles {
+                        if self.rng.chance(*probability)
+                            && world.get_block(cell).is_some()
+                            && !crate::physics::full_collision(world, cell)
+                        {
+                            let pos = cell.as_dvec3() + random_vec(&mut self.rng);
+                            self.ambient_provider(provider, pos, setting, world);
+                        }
+                    }
+                }
+                if nether || edits {
+                    let biome = match world.biome_edits.get(cell) {
+                        Some(name) => NetherBiome::from_name(name),
+                        None if nether => self.biomes.at(cell),
+                        None => None,
+                    };
+                    if let Some((ambient, chance)) = biome.and_then(NetherBiome::ambient) {
+                        self.biome_ambient(world, cell, setting, ambient, chance);
+                    }
                 }
             }
         }
@@ -110,19 +135,30 @@ impl System {
 
     /// `ClientLevel.doAnimateTick`'s biome particles: in any cell that isn't
     /// a full block, the biome's ambient particle with its probability.
-    fn biome_ambient(&mut self, world: &World, cell: IVec3, setting: Setting) {
-        let Some((ambient, chance)) = self.biomes.at(cell).and_then(NetherBiome::ambient) else { return };
+    fn biome_ambient(&mut self, world: &World, cell: IVec3, setting: Setting, ambient: Ambient, chance: f32) {
         if !self.rng.chance(chance) || world.get_block(cell).is_none_or(|b| b.is_opaque()) {
             return;
         }
         let pos = cell.as_dvec3() + random_vec(&mut self.rng);
-        let mut burst = match ambient {
+        let burst = match ambient {
             Ambient::CrimsonSpore => Burst::new(Kind::CrimsonSpore, pos, 1),
             Ambient::WarpedSpore => Burst::new(Kind::WarpedSpore, pos, 1),
             Ambient::Ash => Burst::new(Kind::Ash, pos, 1),
             Ambient::WhiteAsh => Burst::new(Kind::WhiteAsh, pos, 1),
         };
-        if ambient == Ambient::WhiteAsh {
+        self.ambient_burst(burst, setting);
+    }
+
+    fn ambient_provider(&mut self, provider: &Provider, pos: DVec3, setting: Setting, world: &World) {
+        match provider.request(pos, DVec3::ZERO) {
+            Some(Request::Burst(burst)) => self.ambient_burst(burst, setting),
+            Some(other) => self.request(other, setting, world),
+            None => {}
+        }
+    }
+
+    fn ambient_burst(&mut self, mut burst: Burst, setting: Setting) {
+        if burst.kind == Kind::WhiteAsh {
             // WhiteAshParticle.Provider: a drift down and against +x/+z.
             let mut drift = || self.rng.next_f32() as f64 * self.rng.next_f32() as f64;
             let d = DVec2::new(drift() * -0.19, drift() * -0.19);
@@ -215,10 +251,9 @@ impl System {
                 }
             }
             crate::world::biome_plants::FIREFLY_BUSH => {
-                // `FIREFLY_BUSH_SOUNDS`: the overworld's night (ticks 12600
-                // to 23401), open to the sky.
+                // FIREFLY_BUSH_SOUNDS depends on the day timeline and the type.
                 if self.rng.next_int(30) == 0
-                    && world.creaking_night == Some(true)
+                    && world.generator.dimension.firefly_bush_sounds(self.day_ticks)
                     && world.surface_height(cell.x, cell.z).is_none_or(|h| h <= cell.y)
                 {
                     self.block_sound(centre, C::FireflyBushIdle, 1.0, 1.0);
@@ -382,18 +417,25 @@ impl System {
             // with nothing there 2% drip the dimension's default.
             let roll = self.rng.next_f32();
             if roll <= 0.12 && (roll < 0.02 || fluid.is_some_and(|(_, source)| source)) {
-                let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
-                let lava = fluid.map_or(nether, |(lava, _)| lava);
+                let provider = match fluid {
+                    Some((true, _)) => &Provider::Plain(Kind::LavaDrip),
+                    Some((false, _)) => &Provider::Plain(Kind::WaterDrip),
+                    None => &world.generator.dimension.visuals().dripstone,
+                };
                 // `spawnDripParticle`: from the tip's offset centre, 4/16 up
                 // (its shape's bottom, 5/16, less a pixel).
                 let offset = crate::world::offset::offset_of(crate::world::offset::Kind::XzSpeleothem, cell.x, cell.z);
                 let pos = base + DVec3::new(0.5 + offset.x, 0.25, 0.5 + offset.z);
                 // v1.0 gap track 6e: both are dripstone drops, which sound
                 // as they land (`DripstoneLavaHangProvider` and the water's).
-                if self.accept(setting, false, false) {
-                    let mut drop = self.make(if lava { Kind::LavaDrip } else { Kind::WaterDrip }, pos, DVec3::ZERO);
-                    drop.dripstone = true;
-                    self.pool.spawn(drop);
+                if let Provider::Plain(kind @ (Kind::WaterDrip | Kind::LavaDrip)) = provider {
+                    if self.accept(setting, false, false) {
+                        let mut drop = self.make(*kind, pos, DVec3::ZERO);
+                        drop.dripstone = true;
+                        self.pool.spawn(drop);
+                    }
+                } else {
+                    self.ambient_provider(provider, pos, setting, world);
                 }
             }
             return;
@@ -819,7 +861,7 @@ impl System {
     /// Java rain uses 100 * strength² candidate columns per tick (half on
     /// Decreased), within ten blocks of the camera, and the normal limiter.
     pub fn rain(&mut self, world: &World, center: DVec3, strength: f32, setting: Setting, fancy: bool) {
-        if strength <= 0.0 || setting == Setting::Minimal || !world.generator.dimension.has_sky() {
+        if strength <= 0.0 || setting == Setting::Minimal || !world.generator.dimension.can_have_weather() {
             return;
         }
         let strength = strength * if fancy { 1.0 } else { 0.5 };
@@ -1091,10 +1133,10 @@ fn dripstone_drip(world: &World, cell: IVec3, block: Block) -> Option<Option<(bo
         }
     }
     let above = world.get_block(root + IVec3::Y)?;
-    let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
+    let evaporates = world.generator.dimension.water_evaporates();
     Some(if above.is_lava() {
         Some((true, above == Block::LAVA))
-    } else if crate::world::waterlog::holds_source(above) || (above == ob::MUD && !nether) {
+    } else if crate::world::waterlog::holds_source(above) || (above == ob::MUD && !evaporates) {
         Some((false, true))
     } else if above.holds_water() {
         Some((false, false))
@@ -1160,6 +1202,49 @@ mod tests {
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn dimension_particles_keep_dripstone_fluids_and_the_biomes_own_particles() {
+        use crate::world::{
+            custom_dimension::Visuals,
+            overworld_blocks::{self as ob, Thickness},
+            terrain::{Generation, Generator},
+        };
+        let d = Visuals::test_level(serde_json::json!({"attributes":{
+            "visual/ambient_particles":[{"particle":{"type":"flame"},"probability":1.0}],
+            "visual/default_dripstone_particle":{"type":"white_ash"}
+        }}));
+        let generator = Generator::with_generation(42, d, Generation::LATEST);
+        let mut w = World::new_headless(std::sync::Arc::new(generator), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 64);
+        let mut system = System::new(11);
+        let tip = IVec3::new(16, 150, 16);
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 30..46 {
+                    w.biome_edits.set(IVec3::new(x, y, z), "basalt_deltas");
+                }
+            }
+        }
+        system.animate_blocks(&w, tip.as_dvec3(), Setting::All);
+        assert!(system.pool.iter().any(|p| p.style == Kind::Flame));
+        assert!(system.pool.iter().any(|p| p.style == Kind::WhiteAsh));
+        let hanging = ob::pointed_dripstone(true, Thickness::Tip);
+        assert!(w.set_block(tip + IVec3::Y, Block::STONE));
+        assert!(w.set_block(tip, hanging));
+        assert_eq!(w.get_block(tip), Some(hanging));
+        for (above, expected) in
+            [(Block::AIR, Kind::WhiteAsh), (Block::WATER, Kind::WaterDrip), (Block::LAVA, Kind::LavaDrip)]
+        {
+            w.set_block(tip + IVec3::Y * 2, above);
+            system.clear();
+            for _ in 0..1000 {
+                system.animate_block(&w, tip, Setting::All);
+            }
+            assert!(system.pool.iter().any(|p| p.style == expected), "above={above:?}, expected={expected:?}");
+            assert!(system.pool.iter().all(|p| p.style == expected));
         }
     }
 

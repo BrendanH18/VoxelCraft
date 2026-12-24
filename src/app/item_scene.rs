@@ -14,16 +14,15 @@ impl Game {
         }
         let session = &self.session;
         let selected = self.body.actions.selected;
-        // `EnvironmentAttributes.SUN_ANGLE` (the Overworld's; 0 elsewhere).
+        // Both properties use the same dimension attributes as the sky.
         let ticks = (self.day_time.rem_euclid(1.0) * 24_000.0).floor() as u32;
-        let overworld = self.dimension == crate::world::terrain::Dimension::Overworld;
-        let sun_angle = if overworld { crate::simulation::lighting::sun_angle(ticks) } else { 0.0 };
+        let sun_angle = self.dimension.visual_sun_angle(ticks);
         let viewer = self.lan.profile.as_str();
         set_scene(Scene {
             tick: self.clock.ticks(),
             dial: Some(self.dial_of(&session.player)),
             sun_angle,
-            moon_phase: self.day_count.rem_euclid(8) as u8,
+            moon_phase: self.dimension.visual_moon_phase(self.day_count),
             selected: session.inventory.get(selected),
             offhand: session.inventory.offhand,
             carried: session.inventory.cursor,

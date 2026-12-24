@@ -40,6 +40,7 @@ struct Uniforms {
     block_tint: Vec3,
     sky_light: Vec3,
     ambient: Vec3,
+    night_vision_color: Vec3,
     night_vision: f32,
     brightness: f32,
     /// `g.effects.z`: Darkness's lightmap scale.
@@ -70,7 +71,7 @@ fn lightmap_texel(u: &Uniforms, block: f32, sky: f32) -> Vec3 {
     let (block_level, sky_level) = (block / 15.0, sky / 15.0);
     let block_brightness = brightness(block_level) * u.block_factor;
     let sky_brightness = brightness(sky_level) * u.sky_factor;
-    let mut color = u.ambient.max(Vec3::splat(153.0 / 255.0 * u.night_vision));
+    let mut color = u.ambient.max(u.night_vision_color * u.night_vision);
     color += u.sky_light * sky_brightness;
     let p = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
     color += u.block_tint.lerp(Vec3::ONE, 0.9 * p) * block_brightness;
@@ -106,7 +107,7 @@ fn java_texel(u: &Uniforms, x: usize, y: usize) -> [u8; 3] {
     let sky_level = (tex(y) * 16.0).floor() / 15.0;
     let block_brightness = get_brightness(block_level) * u.block_factor;
     let sky_brightness = get_brightness(sky_level) * u.sky_factor;
-    let night_vision_color = Vec3::splat(153.0 / 255.0) * u.night_vision;
+    let night_vision_color = u.night_vision_color * u.night_vision;
     let mut color = u.ambient.max(night_vision_color);
     color += u.sky_light * sky_brightness;
     let parabolic = (2.0 * block_level - 1.0) * (2.0 * block_level - 1.0);
@@ -158,8 +159,8 @@ fn the_mirror_follows_the_shaders() {
         }
     }
     for line in [
-        "const NIGHT_VISION_COLOR: f32 = 153.0 / 255.0;",
-        "return max(g.ambient.rgb, vec3<f32>(NIGHT_VISION_COLOR * g.effects.x));",
+        "night_vision_color: vec4<f32>",
+        "return max(g.ambient.rgb, g.night_vision_color.rgb * g.effects.x);",
         "return brightness(raw - vec3<f32>(g.effects.z));",
         "out.lightmap = sample_lightmap(block_level, sky_level);",
         "let light = from_srgb(in.lightmap) * in.shade * in.sun_tint;",
@@ -195,6 +196,7 @@ fn settings() -> Vec<Uniforms> {
                         block_tint: TINT,
                         sky_light,
                         ambient,
+                        night_vision_color: Vec3::splat(153.0 / 255.0),
                         night_vision,
                         brightness,
                         darkness,
@@ -267,6 +269,7 @@ fn darkness_night_vision_and_the_wither_follow_lightmap_fsh() {
         block_tint: TINT,
         sky_light: Vec3::ONE,
         ambient: Vec3::ZERO,
+        night_vision_color: Vec3::splat(153.0 / 255.0),
         night_vision: 0.0,
         brightness: 0.0,
         darkness: 0.0,
@@ -276,6 +279,10 @@ fn darkness_night_vision_and_the_wither_follow_lightmap_fsh() {
     assert_eq!(lightmap_texel(&peak, 15.0, 15.0), Vec3::ONE);
     let dark = Uniforms { night_vision: 1.0, sky_factor: 0.0, ..base };
     assert_eq!(lightmap_texel(&dark, 0.0, 0.0), Vec3::splat(153.0 / 255.0));
+    let custom = Uniforms { night_vision_color: Vec3::Y, block_tint: Vec3::Z, ..dark };
+    assert_eq!(lightmap_texel(&custom, 0.0, 0.0), Vec3::Y);
+    let color = lightmap_texel(&custom, 7.0, 0.0);
+    assert_eq!(color.to_array().map(|v| (v * 255.0).round() as u8), java_texel(&custom, 7, 0));
     let low = Uniforms { night_vision: 0.4, ..dark };
     assert_eq!(lightmap_texel(&low, 0.0, 0.0), Vec3::splat(61.0 / 255.0));
     let day = Uniforms { night_vision: 1.0, ..base };

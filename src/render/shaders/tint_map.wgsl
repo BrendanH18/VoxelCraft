@@ -26,7 +26,7 @@ fn tint_through(color: vec3<f32>, alpha: f32, strength: f32) -> vec3<f32> {
 
 @fragment
 fn fs_tint_map(in: VsOut) -> @location(0) vec4<f32> {
-    let light = select(g.sun.xyz, -g.sun.xyz, g.sun.y < 0.0);
+    let light = select(g.sun.xyz, g.moon.xyz, g.sun.y < 0.0);
     if dot(in.normal, light) <= 0.0 || in.layer == PORTAL_LAYER { discard; }
     let depth = in.clip.z - TINT_MAP_EYE;
     // Lava stops the light.

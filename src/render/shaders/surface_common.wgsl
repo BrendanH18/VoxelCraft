@@ -173,7 +173,7 @@ struct Beam {
 };
 fn sky_beam() -> Beam {
     let moon = g.sun.y < 0.0;
-    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
+    let dir = select(g.sun.xyz, g.moon.xyz, moon);
     let dusk = 1.0 - smoothstep(0.05, 0.45, dir.y);
     var color = mix(vec3<f32>(1.0, 0.96, 0.86), vec3<f32>(1.1, 0.72, 0.42), dusk);
     if moon { color = vec3<f32>(0.16, 0.21, 0.32); }

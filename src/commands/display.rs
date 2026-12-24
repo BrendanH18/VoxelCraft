@@ -502,12 +502,18 @@ pub fn particle(r: &mut Reader, start: usize, id: &str) -> Parse<Particle> {
         },
         _ => None,
     };
-    let option = |key: &str| options.as_ref()?.get(key);
+    match particle_options(id, options.as_ref()) {
+        Ok(p) => Ok(p),
+        Err(e) => r.error_at(start, e),
+    }
+}
+
+/// Shared by the command's SNBT and the dimension type's JSON providers.
+pub(crate) fn particle_options(id: &str, options: Option<&Value>) -> Result<Particle, String> {
+    let option = |key: &str| options?.get(key);
     use crate::particles::{Event, leaf_data};
-    match detailed(id, options.as_ref()) {
-        Some(Ok(particle)) => return Ok(particle),
-        Some(Err(e)) => return r.error_at(start, format!("Can't parse particle options: {e}")),
-        None => {}
+    if let Some(result) = detailed(id, options) {
+        return result.map_err(|e| format!("Can't parse particle options: {e}"));
     }
     Ok(match id {
         "explosion" => Particle::Explosion(false),
@@ -529,8 +535,8 @@ pub fn particle(r: &mut Reader, start: usize, id: &str) -> Parse<Particle> {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
             let block = match option("block_state").map(|v| super::blocks::state_codec(v, "block_state")) {
                 Some(Ok(block)) => block,
-                Some(Err(e)) => return r.error_at(start, format!("Can't parse particle options: {e}")),
-                None => return r.error_at(start, "Can't parse particle options: No key block_state"),
+                Some(Err(e)) => return Err(format!("Can't parse particle options: {e}")),
+                None => return Err("Can't parse particle options: No key block_state".into()),
             };
             use crate::particles::BlockOption;
             match id {
@@ -545,21 +551,57 @@ pub fn particle(r: &mut Reader, start: usize, id: &str) -> Parse<Particle> {
             let id = match option("item") {
                 Some(Value::String(id)) => id.as_str(),
                 Some(Value::Object(o)) => o.get("id").and_then(Value::as_str).unwrap_or_default(),
-                _ => return r.error_at(start, "Can't parse particle options: No key item"),
+                _ => return Err("Can't parse particle options: No key item".into()),
             };
-            match crate::java_registry::item(id, "") {
+            // Some Java IDs differ from VoxelCraft's item names, e.g.
+            // slime_ball is registered here as "slimeball".
+            let name = &crate::java_registry::registry_names()["items"][crate::datapack::bare(id)];
+            match crate::java_registry::item(id, name.as_str().unwrap_or_default()) {
                 Some(item) => Particle::Item(item),
-                None => return r.error_at(start, format!("Can't parse particle options: Unknown item '{id}'")),
+                None => return Err(format!("Can't parse particle options: Unknown item '{id}'")),
             }
         }
         _ => match kind(id) {
             Some(kind) => Particle::Plain(kind),
             None if PARTICLES.contains(&id) || OPTIONS.contains(&id) => {
-                return r.error_at(start, format!("The game doesn't draw minecraft:{id} particles yet"));
+                return Err(format!("The game doesn't draw minecraft:{id} particles yet"));
             }
-            None => return r.error_at(start, format!("Unknown particle: minecraft:{id}")),
+            None => return Err(format!("Unknown particle: minecraft:{id}")),
         },
     })
+}
+
+impl Particle {
+    /// One instance of the decoded provider. Dimension particles use this
+    /// directly. The command can additionally spread multiple instances.
+    pub(crate) fn request(&self, pos: DVec3, vel: DVec3) -> Option<crate::particles::Request> {
+        use crate::particles::{Burst, Request, dust_color};
+        let mut burst = match self {
+            Self::Plain(kind) => Burst::new(*kind, pos, 1),
+            Self::Detailed(kind, detail, color) => {
+                Burst { detail: Some(*detail), color: *color, ..Burst::new(*kind, pos, 1) }
+            }
+            Self::FallingDust(b) => {
+                // FallingDustParticle.Provider skips invisible states except air.
+                if *b != crate::world::block::Block::AIR
+                    && (*b == crate::world::redstone_blocks::MOVING || b.is_fluid())
+                {
+                    return None;
+                }
+                Burst { color: Some(dust_color(*b)), ..Burst::new(Kind::FallingDust, pos, 1) }
+            }
+            Self::Explosion(large) => return Some(Request::Explosion { pos, large: *large }),
+            Self::GustEmitter(large) => return Some(Request::GustEmitter { pos, large: *large }),
+            Self::Event(event, data) => return Some(Request::Event { pos, event: *event, data: *data }),
+            Self::Item(item) => return Some(Request::Item { pos, vel, item: *item }),
+            Self::Block(b) => return Some(Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 }),
+            Self::BlockOption(kind, block) => {
+                return Some(Request::BlockOption { kind: *kind, pos, vel, block: *block });
+            }
+        };
+        burst.velocity = vel;
+        Some(Request::Burst(burst))
+    }
 }
 
 /// v1.13 Track 7: a particle as `/particle` names it, with its options.

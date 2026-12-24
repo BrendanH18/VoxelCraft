@@ -11,6 +11,7 @@ use super::agents::Bot;
 use crate::entity::model::flying::line::{self, Lens};
 use crate::render::ui::{Ui, UiVertex, WHITE};
 use crate::render::{Frame, FrameParams, Viewport};
+use crate::world::terrain::Dimension;
 use voxelcraft::session::PlayerSession;
 
 /// Most views in one window, like Bedrock's four-player split-screen.
@@ -28,9 +29,53 @@ pub(super) struct Split {
     pub boss_bar_lerps: std::cell::RefCell<std::collections::BTreeMap<String, voxelcraft::bossbar::Lerping>>,
 }
 
+/// EndFlashState belongs to the level, including a sound pending when
+/// travelling between two different levels with an End sky.
+#[derive(Default)]
+pub(super) struct LevelFlash {
+    level: Option<Dimension>,
+    state: voxelcraft::atmosphere::EndFlash,
+    delay: u8,
+}
+
+impl LevelFlash {
+    fn tick(&mut self, level: Dimension, end: i64, day: i64, time: f64, credits: bool) -> Option<[f32; 3]> {
+        use crate::world::custom_dimension::Clock;
+        if self.level != Some(level) {
+            *self = Self { level: Some(level), ..Self::default() };
+        }
+        if level.skybox() != Dimension::End {
+            return None;
+        }
+        let clock = match level.default_clock() {
+            Some(Clock::End) => end,
+            Some(Clock::Overworld) => {
+                day.saturating_mul(24_000).saturating_add((time.rem_euclid(1.0) * 24_000.0) as i64)
+            }
+            None => 0,
+        };
+        self.state.tick(clock);
+        // ClientLevel.tick queues WEATHER_END_FLASH for a flash starting
+        // outside the credits. A change of level cancels the queue.
+        if self.state.started() && !credits {
+            self.delay = 30;
+        }
+        if self.delay == 0 {
+            return None;
+        }
+        self.delay -= 1;
+        (self.delay == 0).then(|| self.state.sound_direction())
+    }
+
+    fn intensity(&self, level: Dimension, partial: f32) -> f32 {
+        if self.level == Some(level) { self.state.intensity(partial) } else { 0.0 }
+    }
+}
+
 /// Lighting and sky shared by every view of a frame.
 pub(super) struct Scene {
     pub sky: super::SkyState,
+    pub celestials: Option<voxelcraft::atmosphere::Celestials>,
     pub rain: f32,
     pub time: f32,
     pub alpha: f64,
@@ -51,7 +96,7 @@ impl Scene {
             && settings.entity_shadows
             && settings.sun_shadows != crate::render::Quality::Off
             && self.rain < 1.0)
-            .then(|| crate::render::shadow_light(self.sky.sun_dir))
+            .then(|| crate::render::shadow_light(self.sky.sun_dir, self.celestials))
             .flatten()
             .map(|light| (camera, light))
     }
@@ -62,6 +107,7 @@ impl Scene {
 #[derive(Default)]
 pub(super) struct ViewAtmosphere {
     sampler: voxelcraft::atmosphere::Sampler,
+    layer: Option<(crate::world::terrain::Dimension, i32, u32)>,
     rain: voxelcraft::atmosphere::RainFog,
     water_ticks: f32,
     reveal: crate::render::horizon::Reveal,
@@ -77,6 +123,8 @@ pub(super) struct Atmosphere {
     /// `visual/sky_light_factor` and `visual/sky_light_color`.
     pub sky_light: (f32, [f32; 3]),
     pub cloud_color: [f32; 4],
+    celestials: Option<voxelcraft::atmosphere::Celestials>,
+    sky_flash: bool,
     /// The lightmap's night-vision strength (`Effects::lightmap_vision`):
     /// Night Vision's scale, or Conduit Power's underwater vision.
     pub night_vision: f32,
@@ -124,6 +172,8 @@ impl Atmosphere {
         let [r, g, b] = linear([self.fog.sunrise[0], self.fog.sunrise[1], self.fog.sunrise[2]]);
         p.sunrise = [r, g, b, self.fog.sunrise[3]];
         p.sky_light_color = self.sky_light.1;
+        p.lightmap.celestials = self.celestials;
+        p.lightmap.sky_flash = self.sky_flash;
         p.cloud_color = self.cloud_color;
     }
 }
@@ -217,38 +267,24 @@ impl Game {
     pub(super) fn tick_lightmap_clock(&mut self) {
         let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
         self.lightmap_clock.tick(voxelcraft::enchant::roll, darken);
-        // `ClientLevel.tick`: the End's flashes run on its clock
-        // (`WorldClocks.THE_END`, R15c).
-        if self.dimension == crate::world::terrain::Dimension::End {
-            self.end_flash.tick(self.end_clock);
-            // R16c: `ClientLevel.tick`: a flash starting (not under the
-            // credits) plays `WEATHER_END_FLASH` 30 ticks later, from its
-            // way ten blocks off the camera, without falling off.
-            if self.end_flash.started() && self.credits.is_none() {
-                self.end_flash_sound = Some(30);
-            }
-        }
-        if let Some(left) = self.end_flash_sound {
-            if left <= 1 {
-                self.end_flash_sound = None;
-                let [x, y, z] = self.end_flash.sound_direction();
-                let at = self.session.player.eye() + glam::DVec3::new(f64::from(x), f64::from(y), f64::from(z)) * 10.0;
-                self.audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at);
-            } else {
-                self.end_flash_sound = Some(left - 1);
-            }
+        if let Some(direction) =
+            self.end_flash.tick(self.dimension, self.end_clock, self.day_count, self.day_time, self.credits.is_some())
+        {
+            let at = self.session.player.eye() + DVec3::from_array(direction.map(f64::from)) * 10.0;
+            self.audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at);
         }
     }
 
     /// v1.0 R15b: the lightmap inputs for a frame `partial` ticks on.
     pub(super) fn lightmap_inputs(&self, partial: f32) -> crate::render::LightmapInputs {
-        let end = self.dimension == crate::world::terrain::Dimension::End;
-        let flash = if end { self.end_flash.intensity(partial) } else { 0.0 };
+        let flash = self.end_flash.intensity(self.dimension, partial);
         crate::render::LightmapInputs {
             block_factor: self.lightmap_clock.block_factor(),
+            celestials: None,
+            sky_flash: false,
             boss_darkening: self.lightmap_clock.boss_darkening(partial),
             end_flash: (flash > 1.0e-5).then(|| {
-                let [x, y, z] = self.end_flash.direction();
+                let [x, y, z] = self.end_flash.state.direction();
                 [x, y, z, flash]
             }),
         }
@@ -258,10 +294,10 @@ impl Game {
     /// factor (unless Hide Sky Flashes is on): all of it, or a third under
     /// a boss bar that fogs the world (the dragon's).
     pub(super) fn end_flash_light(&self, partial: f32) -> f32 {
-        if self.dimension != crate::world::terrain::Dimension::End || self.settings.hide_lightning_flashes {
+        if self.settings.hide_lightning_flashes || self.dimension.skybox() != Dimension::End {
             return 0.0;
         }
-        let flash = self.end_flash.intensity(partial);
+        let flash = self.end_flash.intensity(self.dimension, partial);
         let fog = self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
         if fog { flash / 3.0 } else { flash }
     }
@@ -279,7 +315,6 @@ impl Game {
         vitals: &voxelcraft::simulation::survival::Vitals,
         spectator: bool,
     ) -> Atmosphere {
-        use crate::world::terrain::Dimension;
         use voxelcraft::atmosphere::{self as atm, Medium};
         use voxelcraft::simulation::effects::Effect;
         let cell = camera.floor().as_ivec3();
@@ -299,20 +334,30 @@ impl Game {
         };
         let dimension = self.dimension;
         let base = atm::dimension(dimension);
-        let generator = &self.world.generator;
         let world = &self.world;
-        let visuals = |p: glam::IVec3| match dimension.shape() {
-            Dimension::Overworld | Dimension::Custom(_) => atm::overworld_biome(world.biome_at(p)),
-            Dimension::Nether => atm::nether_biome(
-                generator.nether_biome(p.x, p.z).unwrap_or(crate::world::nether_biome::NetherBiome::NetherWastes),
-            ),
-            Dimension::End => atm::biome_visuals("the_end").expect("the End biome"),
+        // Read the biome at the camera's height, including fixed biomes
+        // and /fillbiome edits. End biomes carry their own sky and fog.
+        let visuals = |p: glam::IVec3| {
+            let name = world.biome_name_at(p);
+            if let Some(nether) = crate::world::nether_biome::NetherBiome::from_name(name) {
+                atm::nether_biome(nether)
+            } else {
+                atm::overworld_biome(crate::world::terrain::Biome::from_name(name).unwrap_or_else(|| world.biome_at(p)))
+            }
         };
         let mut views = self.atmosphere_views.borrow_mut();
         if views.len() <= view {
             views.resize_with(view + 1, Default::default);
         }
         let state = &mut views[view];
+        let layer = (dimension, cell.y.div_euclid(4), world.biome_edits.revision());
+        if state.layer != Some(layer) {
+            if state.layer.is_some_and(|old| old.0 != dimension) {
+                *state = ViewAtmosphere::default();
+            }
+            state.sampler = Default::default();
+            state.layer = Some(layer);
+        }
         let local = state.sampler.sample(camera.x, camera.z, |qx, qz| {
             atm::Local::resolve(base, visuals(glam::IVec3::new(qx * 4, cell.y, qz * 4)))
         });
@@ -326,7 +371,7 @@ impl Game {
         // `DarknessFogEnvironment` applies while the effect is on, scaled by
         // its blend factor (`getEffectBlendFactor`), which fades in and out.
         let darkness = effects.has(Effect::Darkness).then(|| effects.darkness_blend(scene.alpha as f32));
-        let weather = if dimension == Dimension::Overworld {
+        let weather = if dimension.can_have_weather() {
             atm::Weather { rain: self.weather.rain_level(), thunder: self.weather.thunder_level() }
         } else {
             atm::Weather::default()
@@ -342,7 +387,7 @@ impl Game {
             self.settings.enhanced_graphics
                 && self.settings.improved_fog
                 && medium == Medium::Air
-                && dimension == Dimension::Overworld
+                && dimension.skybox() == Dimension::Overworld
                 && darkness.is_none()
                 && !effects.has(Effect::Blindness),
         );
@@ -350,11 +395,10 @@ impl Game {
             dimension,
             flat: self.world.generator.is_flat(),
             local,
-            precipitation: dimension == Dimension::Overworld
-                && atm::overworld_biome(self.world.biome_at(cell)).precipitation,
+            precipitation: dimension.can_have_weather() && visuals(cell).precipitation,
             day_ticks: self.day_time * atm::DAY_TICKS,
             weather,
-            sky_flash: dimension == Dimension::Overworld
+            sky_flash: dimension.can_have_weather()
                 && !self.settings.hide_lightning_flashes
                 && self.mobs.entities.lightning.iter().any(|b| b.visible()),
             render_distance,
@@ -387,6 +431,8 @@ impl Game {
             fog: atm::fog(&eye, state.rain),
             sky_light: atm::sky_light(&eye),
             cloud_color: atm::cloud_color(&eye),
+            celestials: scene.celestials,
+            sky_flash: eye.sky_flash,
             night_vision: effects.lightmap_vision(scene.alpha as f32, eye.water_vision),
         }
     }
@@ -614,7 +660,7 @@ impl Game {
             ) * bot.view.distortion.warp(alpha, self.settings.distortion);
             let fov_y = fov.to_radians();
             let caster_light =
-                scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
+                scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sun());
             let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
             let light = |pos| super::fishing_lines::light_at(&self.world, pos);
             let sight = crate::entity::model::MobView { forward, visible: Some(&visible), light: Some(&light) };
@@ -721,11 +767,7 @@ impl Game {
                 sky_light_color: [1.0; 3],
                 clouds: self.cloud_params(scene, atmosphere.cloud_color),
                 cloud_color: [0.0; 4],
-                daylight: if self.dimension.has_sky() {
-                    atmosphere.sky_light.0
-                } else {
-                    scene.sky.daylight + self.end_flash_light(scene.alpha as f32)
-                },
+                daylight: atmosphere.sky_light.0 + self.end_flash_light(scene.alpha as f32),
                 zenith_color: [0.0; 3],
                 sun_dir: scene.sky.sun_dir,
                 dimension: self.dimension,
@@ -947,6 +989,64 @@ static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLo
 mod tests {
     use crate::world::{nether_biome::NetherBiome, terrain::Dimension};
     use voxelcraft::atmosphere::{Local, Sampler, biome_visuals, dimension, nether_biome};
+
+    #[test]
+    fn the_flash_and_delayed_sound_stay_in_the_level_that_started_them() {
+        use crate::world::custom_dimension::Registry;
+        let text = serde_json::json!({"sky:other":{
+            "type":"minecraft:the_end",
+            "generator":{"type":"noise", "settings":"end", "biome_source":{"type":"the_end"}}
+        }})
+        .to_string();
+        let other = Registry::from_text(&text).unwrap().custom()[0];
+        let mut flash = super::LevelFlash::default();
+        let start = (600..1200)
+            .find(|&t| {
+                assert_eq!(flash.tick(other, t, 0, 0.0, false), None);
+                flash.state.started()
+            })
+            .unwrap();
+        assert!(flash.intensity(other, 1.0) > 0.0);
+        assert_eq!(flash.intensity(Dimension::End, 1.0), 0.0);
+        // The destination clock hasn't seen a flash yet.
+        for t in 0..40 {
+            assert_eq!(flash.tick(Dimension::End, t, 0, 0.0, false), None);
+            assert_eq!(flash.intensity(Dimension::End, 0.5), 0.0);
+        }
+        let heard = (start..start + 60).filter(|&t| flash.tick(other, t, 0, 0.0, false).is_some()).collect::<Vec<_>>();
+        assert_eq!(heard, [start + 29]);
+    }
+
+    #[test]
+    fn an_end_sky_uses_its_declared_clock_and_can_have_no_clock() {
+        use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+        use serde_json::json;
+        let level = |clock: Option<&str>| {
+            let mut ty = json!({
+                "skybox":"end", "min_y":-64, "height":384, "logical_height":384,
+                "has_ceiling":false, "has_skylight":true, "has_ender_dragon_fight":false,
+                "coordinate_scale":1, "ambient_light":0, "infiniburn":"#minecraft:infiniburn_end",
+                "monster_spawn_light_level":7, "monster_spawn_block_light_limit":0
+            });
+            if let Some(clock) = clock {
+                ty["default_clock"] = json!(clock);
+            }
+            let text = json!({"sky:room":{"type":ty, "generator":WorldKind::Default.to_json()}}).to_string();
+            Registry::from_text(&text).unwrap().custom()[0]
+        };
+        let mut flashes = super::LevelFlash::default();
+        let mut count = |d, end, day| {
+            (600..1200)
+                .filter(|&t| {
+                    let time = if day { t as f64 / 24_000.0 } else { 0.0 };
+                    flashes.tick(d, if end { t } else { 0 }, 0, time, false).is_some()
+                })
+                .count()
+        };
+        assert_eq!(count(level(None), true, true), 0);
+        assert_eq!(count(level(Some("minecraft:overworld")), false, true), 1);
+        assert_eq!(count(level(Some("minecraft:the_end")), true, false), 1);
+    }
 
     #[test]
     fn each_split_screen_view_blends_the_fog_around_its_own_eye() {

@@ -60,7 +60,8 @@ impl Game {
 
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
-        self.particles.thundering = self.weather.is_thundering();
+        self.particles.thundering = self.dimension.can_have_weather() && self.weather.is_thundering();
+        self.particles.day_ticks = (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32;
         self.particles.tick(&self.world, setting);
         self.bubble_column_entry_sound();
         self.tick_table_books();

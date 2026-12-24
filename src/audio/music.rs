@@ -128,10 +128,6 @@ impl Situation {
             NetherBiome::BasaltDeltas => Self::BasaltDeltas,
         }
     }
-
-    fn from_id(id: u8) -> Self {
-        Self::ALL.get(id as usize).copied().unwrap_or(Self::Menu)
-    }
 }
 
 /// v1.7 Track 4 (DEF-05): Java 26.3's music sound events (`SoundEvents`),
@@ -202,6 +198,60 @@ pub struct Rules {
     pub replace: bool,
 }
 
+/// An existing sound event and the scheduling rules supplied by its
+/// environment attribute. Several events share a VoxelCraft situation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub event: &'static str,
+    pub rules: Rules,
+}
+
+/// One coherent request for the music worker. The event selects a resource
+/// pack entry, the situation selects the existing VoxelCraft fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Selection {
+    situation: Situation,
+    track: Track,
+    custom: bool,
+}
+
+impl Selection {
+    fn builtin(context: Context, situation: Situation) -> Self {
+        Self {
+            situation,
+            track: Track { event: context.java_event(situation), rules: situation.rules() },
+            custom: false,
+        }
+    }
+}
+
+impl Track {
+    /// All accepted events come from EVENTS. Some Java biomes share one
+    /// VoxelCraft situation while keeping separate pack overrides.
+    fn situation(self) -> Situation {
+        match self.event {
+            "music.menu" => Situation::Menu,
+            "music.creative" => Situation::Creative,
+            "music.under_water" => Situation::Underwater,
+            "music.end" => Situation::End,
+            "music.dragon" => Situation::Dragon,
+            "music.credits" => Situation::Credits,
+            "music.overworld.old_growth_taiga" => Situation::Forest,
+            event => {
+                if let Some(nether) =
+                    event.strip_prefix("music.nether.").and_then(crate::world::nether_biome::NetherBiome::from_name)
+                {
+                    return Situation::nether(nether);
+                }
+                let Some(biome) = event.strip_prefix("music.overworld.").and_then(Biome::from_name) else {
+                    return Situation::Game;
+                };
+                Context { title: false, biome, ..Context::default() }.select(None)
+            }
+        }
+    }
+}
+
 /// Primary player's situation. Split-screen shares this selection and one
 /// stream, just as it shares the device. Future Nether biome/credits callers
 /// can supply those situations directly through `MusicStream::set_situation`.
@@ -233,10 +283,76 @@ impl Default for Context {
 }
 
 impl Context {
+    /// Biome attributes replace the entire background music object, so
+    /// an absent creative/underwater choice falls back to *its* default.
+    fn dimension_track(self) -> Option<Track> {
+        let preset = |s: Situation| Track { event: self.builtin_event(s), rules: s.rules() };
+        if self.biome == Biome::PaleGarden {
+            return None;
+        }
+        if let Some(biome) = self.biome.nether() {
+            return Some(preset(Situation::nether(biome)));
+        }
+        if let Some(event) = biome_music(self.biome) {
+            return Some(Track { event, rules: Situation::Game.rules() });
+        }
+        if self.biome.is_river()
+            || (self.biome.is_ocean() && !matches!(self.biome, Biome::FrozenOcean | Biome::DeepFrozenOcean))
+        {
+            let situation = if self.underwater {
+                Situation::Underwater
+            } else if self.creative {
+                Situation::Creative
+            } else {
+                Situation::Game
+            };
+            return Some(preset(situation));
+        }
+        self.dimension.visuals().background_music.select(self.creative, self.underwater)
+    }
+
+    fn selection(self) -> Option<Selection> {
+        // Minecraft.getSituationalMusic gates boss music on the End's
+        // actual level key. A custom "end" skybox uses its attributes.
+        if matches!(self.dimension, Dimension::Custom(_)) && !self.title && !self.credits {
+            return self.dimension_track().map(|track| Selection { situation: track.situation(), track, custom: true });
+        }
+        Some(Selection::builtin(self, self.select(None)))
+    }
+
+    /// The complete music attribute after the biome and screen choices.
+    /// A missing event lets the current track finish without starting another.
+    pub fn track(self) -> Option<Track> {
+        self.selection().map(|s| s.track)
+    }
+
+    /// The gain chosen by the player's environment, separate from the slider.
+    pub fn music_volume(self) -> f32 {
+        if self.title || self.credits {
+            1.0
+        } else if self.biome == Biome::PaleGarden {
+            0.0
+        } else {
+            self.dimension.visuals().music_volume
+        }
+    }
+
     /// v1.7 Track 4: the sound event Java plays for `situation` here
     /// (`BackgroundMusic.select`: underwater music, then a biome's own,
     /// then creative or game music).
     pub fn java_event(self, situation: Situation) -> &'static str {
+        if matches!(self.dimension, Dimension::Custom(_))
+            && !self.title
+            && !self.credits
+            && let Some(track) = self.dimension_track()
+            && track.situation() == situation
+        {
+            return track.event;
+        }
+        self.builtin_event(situation)
+    }
+
+    fn builtin_event(self, situation: Situation) -> &'static str {
         match situation {
             Situation::Menu => "music.menu",
             Situation::Credits => "music.credits",
@@ -252,6 +368,8 @@ impl Context {
         }
     }
 
+    /// The existing VoxelCraft situation. Use [Self::track] when silence
+    /// and the exact event matter, including the music worker.
     pub fn select(self, current: Option<Situation>) -> Situation {
         if self.credits {
             return Situation::Credits;
@@ -259,7 +377,10 @@ impl Context {
         if self.title {
             return Situation::Menu;
         }
-        match self.dimension.environment() {
+        if matches!(self.dimension, Dimension::Custom(_)) {
+            return self.dimension_track().map_or_else(|| current.unwrap_or(Situation::Game), Track::situation);
+        }
+        match self.dimension {
             Dimension::End => {
                 if self.dragon {
                     Situation::Dragon
@@ -325,6 +446,12 @@ impl Manager {
     }
 
     pub fn tick_info(&mut self, info: MusicInfo, finished: bool) -> Action {
+        self.tick_request(info, finished, None)
+    }
+
+    /// Attribute requests compare the actual event for replacement. The
+    /// built-in scheduler has a situation-only public API.
+    fn tick_request(&mut self, info: MusicInfo, finished: bool, request: Option<(Rules, bool)>) -> Action {
         let volume = info.volume.clamp(0.0, 1.0);
         if self.current.is_some() && self.gain != volume {
             self.gain = stream::fade_gain(self.gain, volume);
@@ -338,7 +465,7 @@ impl Manager {
             self.delay = self.delay.max(100);
             return Action::None;
         };
-        let action = self.tick(desired, finished);
+        let action = self.schedule(desired, finished, request);
         if matches!(action, Action::Start(_) | Action::Replace(_)) {
             self.gain = volume;
         }
@@ -346,8 +473,15 @@ impl Manager {
     }
 
     pub fn tick(&mut self, desired: Situation, finished: bool) -> Action {
-        let rules = desired.rules();
-        let replaced = self.current.is_some_and(|s| s != desired) && rules.replace;
+        self.schedule(desired, finished, None)
+    }
+
+    fn schedule(&mut self, desired: Situation, finished: bool, request: Option<(Rules, bool)>) -> Action {
+        // Java 26.4.1 counts the current tick in a pack's delay. Preserve
+        // the existing full-tick convention of the built-in situations.
+        let last_tick = u32::from(request.is_some());
+        let (rules, changed) = request.unwrap_or_else(|| (desired.rules(), self.current != Some(desired)));
+        let replaced = self.current.is_some() && changed && rules.replace;
         if replaced {
             self.current = None;
             self.delay = self.rng.range(0, rules.min / 2);
@@ -356,7 +490,7 @@ impl Manager {
         }
         self.delay = self.delay.min(rules.max);
         if self.current.is_none() {
-            if self.delay == 0 {
+            if self.delay <= last_tick {
                 self.current = Some(desired);
                 self.delay = u32::MAX;
                 return if replaced { Action::Replace(desired) } else { Action::Start(desired) };

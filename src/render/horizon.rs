@@ -14,7 +14,7 @@ pub(super) fn aerial_haze(p: &super::FrameParams) -> f32 {
     if !p.enhanced_graphics
         || !p.improved_fog
         || p.medium != voxelcraft::atmosphere::Medium::Air
-        || p.dimension != Dimension::Overworld
+        || p.dimension.skybox() != Dimension::Overworld
         || p.fog_end <= p.fog_render[1]
         || p.fog_render[1] <= 0.0
     {

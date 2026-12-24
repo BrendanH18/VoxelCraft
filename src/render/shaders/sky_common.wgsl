@@ -24,6 +24,18 @@ fn sky_background(dir: vec3<f32>) -> vec3<f32> {
     return java_sky(dir);
 }
 
+// In named presets the moon is opposite the sun. An inline dimension
+// can move the moon independently, including onto the same side of the sky.
+fn moon_coords(dir: vec3<f32>, facing: f32) -> vec2<f32> {
+    let right = normalize(cross(-g.moon.xyz, vec3<f32>(0.0, 0.0, 1.0)));
+    let top = cross(right, -g.moon.xyz);
+    return vec2<f32>(dot(dir, right), dot(dir, top)) / max(facing, 0.0001);
+}
+
+fn moon_phase() -> f32 {
+    return select(g.extra[EXTRA_SKY].w, g.moon.w, g.stars.w > 0.5);
+}
+
 // Classic's sky, and Enhanced's with Detailed Sky off.
 fn java_sky(dir: vec3<f32>) -> vec3<f32> {
     if g.environment.x > 0.5 {
@@ -65,17 +77,15 @@ fn java_sky(dir: vec3<f32>) -> vec3<f32> {
 
     // Java's sunrise/sunset glow (`visual/sunrise_sunset_color`) around the
     // sun's side of the horizon.
-    let toward_sun = max(dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(0.0, 1e-4, 0.0)), normalize(vec3<f32>(sun.x, 0.0, sun.z))), 0.0);
+    let toward_sun = max(dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(0.0, 1e-4, 0.0)), normalize(vec3<f32>(sun.x, 1e-6, sun.z))), 0.0);
     let horizon = 1.0 - smoothstep(0.0, 0.45, abs(dir.y));
     color = srgb_mix(color, g.sunrise.rgb, g.sunrise.w * pow(toward_sun, 3.0) * horizon);
 
-    // Stars rotate with the sun and fade in at night.
+    // An inline type supplies star brightness after its weather layer.
     let rain = g.params.w;
-    let night = (1.0 - smoothstep(0.15, 0.5, daylight)) * (1.0 - rain);
-    if night > 0.0 && dir.y > -0.1 {
-        // Rotate into a frame that turns with the sun (around Z).
-        // Keep the celestial grid rigid, including the tilt of the sun.
-        let spin = sun.xy / max(length(sun.xy), 0.0001);
+    let night = select((1.0 - smoothstep(0.15, 0.5, daylight)) * (1.0 - rain), g.stars.z, g.stars.w > 0.5);
+    if night > 0.0 && (dir.y > -0.1 || g.stars.w > 0.5) {
+        let spin = g.stars.xy;
         let c = spin.x;
         let s = spin.y;
         let sd = vec3<f32>(c * dir.x + s * dir.y, -s * dir.x + c * dir.y, dir.z);
@@ -110,19 +120,27 @@ fn java_sky(dir: vec3<f32>) -> vec3<f32> {
         let disk = mix(vec3<f32>(1.0, 0.95, 0.75), vec3<f32>(1.0, 1.0, 0.9), rim) * 1.2;
         color += vec3<f32>(1.0, 0.8, 0.5) * pow(ds, 200.0) * 0.4;
         color = mix(color, disk, 1.0 - smoothstep(0.06 - edge, 0.06 + edge, d));
-    } else if ds < -0.99 {
-        let p = vec2<f32>(dot(dir, right), dot(dir, top)) / -ds;
+    }
+    let moon_facing = dot(dir, g.moon.xyz);
+    if moon_facing > 0.99 {
+        let p = moon_coords(dir, moon_facing);
         let d = max(abs(p.x), abs(p.y));
         let cell = floor((p + 0.045) / 0.005625);
         let plain = vec3<f32>(0.84, 0.88, 0.96);
         let sea = hash2(floor((cell + 1.0) / 3.0) + 7.0);
         let fine = hash2(cell * 3.0 + 6.0);
         let albedo = mix(0.68, 1.0, smoothstep(0.1, 0.55, sea)) + 0.10 * (fine - 0.5);
-        let disk = plain * albedo * select(1.0, 0.82, d > 0.039375);
+        let phase = select(1.0, moon_lit(cell), g.stars.w > 0.5);
+        let disk = plain * albedo * phase * select(1.0, 0.82, d > 0.039375);
         color = mix(color, disk, 1.0 - smoothstep(0.045 - edge, 0.045 + edge, d));
     }
     color = mix(color, clear, rain);
 
+    return occlude_sky(dir, color);
+}
+
+fn occlude_sky(dir: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+    var color = sky;
     // v1.9 Track 8: Java 26.4's sky occluder (`sky_occluder.fsh`), drawn
     // last in the fog colour: clear above the start angle, opaque below the
     // end angle, `smoothstep` between. Start is above end, where WGSL's
@@ -135,6 +153,7 @@ fn java_sky(dir: vec3<f32>) -> vec3<f32> {
         let t = clamp((angle - start) / (end - start), 0.0, 1.0);
         color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));
     }
+    if g.stars.w > 0.5 { return color; }
     // A high view can see a large unbroken field of fog below the
     // horizon. Let the same skylight colour reach that haze in both
     // the sky pass and the outermost terrain. Preserve the horizon.
@@ -168,6 +187,7 @@ fn sky_sunlight(height: f32) -> vec3<f32> {
 
 // Sunset's strength, and the colour of its brightest part.
 fn sky_sunset() -> vec4<f32> {
+    if g.stars.w > 0.5 { return g.sunrise; }
     let h = g.sun.y;
     let low = smoothstep(-0.24, -0.05, h) * (1.0 - smoothstep(0.05, 0.40, h));
     let strength = max(g.sunrise.w * 0.95, 0.65 * low) * (1.0 - 0.85 * g.params.w);
@@ -225,9 +245,9 @@ fn overworld_air(dir: vec3<f32>) -> vec3<f32> {
     let around = exp(-(1.0 - mu) * vec2<f32>(7.0, 45.0));
     let risen = smoothstep(-0.20, 0.06, h) * clear;
     color += sky_sunlight(h) * (risen * (0.10 * around.x + 0.20 * around.y));
-    if h < 0.0 {
-        let moon = exp(-(1.0 + mu) * vec2<f32>(10.0, 110.0));
-        color += vec3<f32>(0.55, 0.72, 1.0) * (clear * smoothstep(0.02, 0.3, -h) * moon_bright() * (0.006 * moon.x + 0.020 * moon.y));
+    if g.moon.y > 0.0 {
+        let moon = exp(-(1.0 - dot(dir, g.moon.xyz)) * vec2<f32>(10.0, 110.0));
+        color += vec3<f32>(0.55, 0.72, 1.0) * (clear * smoothstep(0.02, 0.3, g.moon.y) * moon_bright() * (0.006 * moon.x + 0.020 * moon.y));
     }
     // A bolt lights the cloud deck more than the horizon, and most round
     // itself.
@@ -239,7 +259,7 @@ fn overworld_air(dir: vec3<f32>) -> vec3<f32> {
 // Java's moon phase, 0 full to 4 new and back (g.extra[EXTRA_SKY].w, 0
 // without the inputs), as the moon's light: Java's own 1, 0.75, ... 0.
 fn moon_bright() -> f32 {
-    return abs(g.extra[EXTRA_SKY].w - 4.0) * 0.25;
+    return abs(moon_phase() - 4.0) * 0.25;
 }
 
 // The light of a bolt in the sky round it, for `overworld_air`. The bolt is
@@ -256,7 +276,7 @@ fn bolt_glow(dir: vec3<f32>) -> f32 {
 fn moon_lit(cell: vec2<f32>) -> f32 {
     let uv = (cell + 0.5) / 8.0 - 1.0;
     let n = normalize(vec3<f32>(uv, sqrt(max(1.0 - 0.5 * dot(uv, uv), 0.0))));
-    let phase = g.extra[EXTRA_SKY].w * 0.7853982;
+    let phase = moon_phase() * 0.7853982;
     return smoothstep(-0.06, 0.06, dot(n, vec3<f32>(0.0, sin(phase), cos(phase))));
 }
 
@@ -347,6 +367,8 @@ fn aurora(dir: vec3<f32>, dark: f32) -> vec3<f32> {
 // The Nether's air at the end of a ray: the biome's fog, lit from below
 // near the lava sea. Past the fog's end every point has the same colour.
 fn nether_air(rel: vec3<f32>) -> vec3<f32> {
+    // A type with skybox "none" gets its fog, without Nether lava haze.
+    if g.ambient.w > 0.5 { return g.fog_color.rgb; }
     let far = max(length(rel), 1e-3);
     let height = g.end_flash.x + rel.y * min(1.0, g.fog.y / far);
     let fog = g.fog_color.rgb;
@@ -474,9 +496,10 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
     if g.environment.x > 1.5 { return end_sky(dir); }
     if g.environment.x > 0.5 { return nether_air(dir * 1024.0); }
     var color = overworld_air(dir) + rainbow(dir);
-    // The sun and moon sink behind the horizon's haze.
-    let above = smoothstep(-0.022, 0.008, dir.y) * (1.0 - g.params.w);
-    if above <= 0.0 { return color; }
+    // Inline types control the lower sky with the same occluder as Classic.
+    let horizon = select(smoothstep(-0.022, 0.008, dir.y), 1.0, g.stars.w > 0.5);
+    let above = horizon * (1.0 - g.params.w);
+    if horizon <= 0.0 { return color; }
     let sun = g.sun.xyz;
     let facing = dot(dir, sun);
     let right = normalize(cross(sun, vec3<f32>(0.0, 0.0, 1.0)));
@@ -486,15 +509,20 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
     let edge = clamp(0.65 * g.effects.w, 0.00008, 0.004);
 
     let dark = 1.0 - smoothstep(-0.34, -0.10, sun.y);
-    if dark > 0.0 && !(facing < 0.0 && d < 0.045) {
-        let spin = sun.xy / max(length(sun.xy), 0.0001);
+    let moon_facing = dot(dir, g.moon.xyz);
+    let moon_p = moon_coords(dir, moon_facing);
+    let moon_d = max(abs(moon_p.x), abs(moon_p.y));
+    let star_gain = select(dark * above, g.stars.z * horizon, g.stars.w > 0.5);
+    if star_gain > 0.0 && !(moon_facing > 0.0 && moon_d < 0.045) {
+        let spin = g.stars.xy;
         let turned = vec3<f32>(spin.x * dir.x + spin.y * dir.y, spin.x * dir.y - spin.y * dir.x, dir.z);
         // The air near the horizon and the moon's own light drown faint
         // stars. Without the moon more show.
         let bright = moon_bright();
-        let moonlit = (1.0 - 0.75 * bright * exp(-(1.0 + facing) * 60.0)) * (1.0 + 0.25 * (1.0 - bright));
-        color += sky_night(turned) * (dark * above * moonlit * smoothstep(-0.02, 0.30, dir.y));
-        color += (shooting_star(dir) + aurora(dir, dark)) * (dark * above);
+        let moonlit = (1.0 - 0.75 * bright * exp(-(1.0 - moon_facing) * 60.0)) * (1.0 + 0.25 * (1.0 - bright));
+        let clear = select(smoothstep(-0.02, 0.30, dir.y), 1.0, g.stars.w > 0.5);
+        color += sky_night(turned) * (star_gain * moonlit * clear);
+        color += (shooting_star(dir) + aurora(dir, dark)) * star_gain;
     }
     if facing > 0.0 {
         // The disc is far brighter than the display, so Bloom takes it.
@@ -505,8 +533,9 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
         let corona = exp(-(1.0 - facing) * vec2<f32>(160.0, 900.0));
         color += light * (above * (0.30 * corona.x + 0.85 * corona.y));
         color = mix(color, disc, above * (1.0 - smoothstep(0.06 - edge, 0.06 + edge, d)));
-    } else if facing < -0.99 {
-        let cell = floor((p + 0.045) / 0.005625);
+    }
+    if moon_facing > 0.99 {
+        let cell = floor((moon_p + 0.045) / 0.005625);
         let sea = hash2(floor((cell + 1.0) / 3.0) + 7.0);
         let fine = hash2(cell * 3.0 + 6.0);
         let albedo = mix(0.42, 1.0, smoothstep(0.1, 0.55, sea)) + 0.12 * (fine - 0.5);
@@ -518,8 +547,9 @@ fn detailed_sky(dir: vec3<f32>) -> vec3<f32> {
         // Java's phase: the unlit cells keep a trace of earthshine, so the
         // disc still hides the stars behind it.
         let phase = 1.0 - 0.985 * (1.0 - moon_lit(cell));
-        let disc = vec3<f32>(0.84, 0.89, 1.0) * (albedo * select(1.0, 0.82, d > 0.039375) * mix(0.9, 1.12, dark) * haze * phase);
-        color = mix(color, max(color, disc), above * (1.0 - smoothstep(0.045 - edge, 0.045 + edge, d)));
+        let disc = vec3<f32>(0.84, 0.89, 1.0) * (albedo * select(1.0, 0.82, moon_d > 0.039375) * mix(0.9, 1.12, dark) * haze * phase);
+        color = mix(color, max(color, disc), above * (1.0 - smoothstep(0.045 - edge, 0.045 + edge, moon_d)));
     }
+    if g.stars.w > 0.5 { return occlude_sky(dir, color); }
     return color;
 }

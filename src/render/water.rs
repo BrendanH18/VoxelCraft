@@ -413,7 +413,7 @@ impl Renderer {
             // The whole part stays the Enhanced flag chunk.wgsl tests.
             globals.water[3] = 1.0 + self.openness(slot, camera.eye, p.time);
         }
-        if !p.enhanced_graphics || p.reflections == Quality::Off || !p.dimension.has_sky() {
+        if !p.enhanced_graphics || p.reflections == Quality::Off || !p.dimension.has_sun() {
             self.clear_water();
             return false;
         }

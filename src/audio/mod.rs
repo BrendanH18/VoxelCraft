@@ -13,6 +13,7 @@
 //! to the mixer; the device callback never synthesizes. Walking onto a block
 //! asks for its sounds ahead of time ([`Audio::prefetch_block`]).
 
+mod ambience;
 pub mod block_sounds;
 mod breeze;
 pub mod building;
@@ -133,6 +134,7 @@ pub struct Audio {
     /// The block underfoot, whose step sound footsteps play.
     ground: Option<Block>,
     ambience_timer: f64,
+    dimension_ambience: [ambience::State; mixer::MAX_OTHERS + 1],
     /// Eyes of the listeners deep in caves, where drips play.
     caves: Vec<DVec3>,
     drip_timer: f64,
@@ -220,6 +222,9 @@ impl Audio {
         if changed || self.listener_count != count {
             self.caves.clear();
             self.ambience_timer = 0.0;
+        }
+        if count < self.listener_count {
+            self.dimension_ambience[count..self.listener_count].fill_with(Default::default);
         }
         self.listener_count = count;
         self.send(Command::Listeners { count: count as u8, ears });
@@ -316,6 +321,7 @@ impl Audio {
             steps: StepState::default(),
             ground: None,
             ambience_timer: 0.0,
+            dimension_ambience: Default::default(),
             caves: Vec::new(),
             drip_timer: 5.0,
             hit_timer: 0.0,
@@ -704,6 +710,9 @@ impl Audio {
         let event = voxelcraft::resource_pack::sounds::full(event);
         // Several of the game's sounds can stand for one event.
         if let Some(java) = event.strip_prefix("minecraft:") {
+            if let Some(sound) = ambience::fallback(java) {
+                self.stop(source, Some(sound));
+            }
             for sound in Sound::all().filter(|s| s.java_event().as_deref() == Some(java)) {
                 self.stop(source, Some(sound));
             }
@@ -902,6 +911,7 @@ impl Audio {
         self.tap = None;
         self.subtitles.clear();
         self.music.set_context(Context::default());
+        self.dimension_ambience = Default::default();
         self.muffle = 0.0;
         self.send(Command::Muffle(0.0));
         self.send(Command::Ambience { wind: 0.0, cave: 0.0, rain: 0.0 });
@@ -957,31 +967,24 @@ impl Audio {
         }
     }
 
-    /// Update once per frame even while the simulation is paused. The host
-    /// chooses the shared stream; underwater music requires an ocean biome.
+    /// The primary player's biome and dimension choose the shared stream.
     pub fn update_music(&self, player: &Player, world: &World, creative: bool, dragon: bool, credits: bool) {
-        let column = world.generator.column(player.pos.x.floor() as i32, player.pos.z.floor() as i32);
-        self.music.set_context(Context {
+        use crate::world::terrain::Biome;
+        let at = player.eye().floor().as_ivec3();
+        let biome = Biome::from_name(world.biome_name_at(at)).unwrap_or_else(|| world.biome_at(at));
+        let context = Context {
             title: false,
             credits,
             dimension: world.generator.dimension,
             creative,
             underwater: player.head_in_water(world),
-            biome: column.biome,
-            nether: world
-                .generator
-                .nether_biome_at(player.pos.floor().as_ivec3())
+            biome,
+            nether: biome
+                .nether()
                 .map_or(voxelcraft::music::Situation::NetherWastes, voxelcraft::music::Situation::nether),
             dragon,
-        });
-        // v1.0 final Track F4: `Minecraft.getMusicVolume`, the camera's
-        // `EnvironmentAttributes.MUSIC_VOLUME` (26.3: 0 in the pale garden,
-        // `OverworldBiomes.darkForest(.., true)`, 1 elsewhere), which
-        // `MusicManager.fadePlaying` fades the current track towards.
-        // Nothing else (a playing jukebox included) changes it.
-        let pale = world.generator.dimension == crate::world::terrain::Dimension::Overworld
-            && column.biome == crate::world::terrain::Biome::PaleGarden;
-        self.music.set_gain(if pale { 0.0 } else { 1.0 });
+        };
+        self.music.set_context(context);
     }
 
     /// Toggles mute; returns whether sound is now muted.
@@ -1233,15 +1236,22 @@ fn ground_block(player: &Player, world: &World) -> Option<Block> {
 /// Wind and cave ambience levels (0..1) at the listener, and whether
 /// something overhead shelters it.
 fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
-    // The Nether is one huge cave.
-    if world.generator.dimension == crate::world::terrain::Dimension::End {
+    // Inline types choose their ambient sounds explicitly, including
+    // silence. Shelter still changes the sound of the rain.
+    let d = world.generator.dimension;
+    if d == crate::world::terrain::Dimension::End {
         return (0.0, 0.0, false);
     }
-    if world.generator.dimension == crate::world::terrain::Dimension::Nether {
+    if d == crate::world::terrain::Dimension::Nether {
         return (0.0, 1.0, true);
     }
     let p = eye.floor().as_ivec3();
     let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
+    // Named Nether levels already have their biome loops. A named End
+    // type can still have weather outside the End, so keep its shelter.
+    if d.visuals().inline || d.skybox() != crate::world::terrain::Dimension::Overworld {
+        return (0.0, 0.0, covered);
+    }
     let surface = world.generator.column(p.x, p.z).height;
     let depth = (surface - p.y) as f32;
     let cave = if covered { ((depth - 4.0) / 12.0).clamp(0.0, 1.0) } else { 0.0 };

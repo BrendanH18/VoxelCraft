@@ -92,12 +92,13 @@ const SURFACE_REACH: i32 = 48;
 /// air still is after rain, how much of the land round the eye is cold and
 /// the nearest lightning bolt. All of them belong to the Overworld's sky.
 fn sky(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Sky {
-    if params.dimension != Dimension::Overworld {
+    if params.dimension.skybox() != Dimension::Overworld {
         return Default::default();
     }
     let mut memory = game.sky_memory.get();
-    let rain = game.weather.rain_level();
-    let wet = memory.wetness(game.clock.ticks(), rain);
+    memory.enter(params.dimension, game.world.biome_edits.revision());
+    let rain = if params.dimension.can_have_weather() { game.weather.rain_level() } else { 0.0 };
+    let wet = if params.dimension.can_have_weather() { memory.wetness(game.clock.ticks(), rain) } else { 0.0 };
     let cell = params.camera.floor().as_ivec3();
     let cell = IVec3::new(cell.x, cell.y.clamp(SURFACE.0, SURFACE.1), cell.z);
     // Rain that fell as rain, where it falls at all.
@@ -110,7 +111,7 @@ fn sky(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Sky 
     // The aurora shows only in the dark; the sun is well down by then.
     let snowy = if params.sun_dir.y < 0.2 { memory.snowy(cell, |p| game.world.biome_at(p).is_cold()) } else { 0.0 };
     game.sky_memory.set(memory);
-    let bolt = if game.settings.hide_lightning_flashes {
+    let bolt = if game.settings.hide_lightning_flashes || !params.dimension.can_have_weather() {
         None
     } else {
         game.mobs
@@ -122,7 +123,7 @@ fn sky(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Sky 
             .min_by(|a, b| (a.x * a.x + a.z * a.z).total_cmp(&(b.x * b.x + b.z * b.z)))
             .map(|d| [d.x as f32, d.z as f32])
     };
-    look::Sky { moon_phase: game.day_count.rem_euclid(8) as u8, rainbow, snowy, bolt }
+    look::Sky { moon_phase: params.dimension.visual_moon_phase(game.day_count), rainbow, snowy, bolt }
 }
 
 /// The ticks the air takes to dry after rain. The rainbow holds for the
@@ -140,6 +141,8 @@ const AROUND: [(i32, i32); 5] = [(0, 0), (48, 0), (-48, 0), (0, 48), (0, -48)];
 /// cold share of the land round the last 16-block cell it was read in.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct SkyMemory {
+    level: Option<Dimension>,
+    biome_revision: u32,
     tick: u64,
     wet: f32,
     snowy_at: Option<IVec3>,
@@ -147,6 +150,17 @@ pub(super) struct SkyMemory {
 }
 
 impl SkyMemory {
+    /// Two levels can put different weather and biomes at the same position.
+    fn enter(&mut self, dimension: Dimension, revision: u32) {
+        if self.level != Some(dimension) {
+            *self = Self { level: Some(dimension), ..Self::default() };
+        }
+        if self.biome_revision != revision {
+            self.biome_revision = revision;
+            self.snowy_at = None;
+        }
+    }
+
     /// Wet through while it rains (Java's `isRaining`, above 0.2), then
     /// drying over [`DRYING_TICKS`] of game time.
     fn wetness(&mut self, tick: u64, rain: f32) -> f32 {
@@ -194,11 +208,11 @@ fn camera(game: &Game, params: &FrameParams, player: &PlayerSession) -> look::Ca
     camera.blindness = blind.map_or(0.0, |e| (e.ticks as f32 / 20.0).min(1.0));
     let eye = params.camera.floor().as_ivec3();
     camera.sky_light = game.world.sky_light(eye).map_or(1.0, |l| f32::from(l) / 15.0);
-    if params.dimension == Dimension::Overworld {
+    if params.dimension.can_have_weather() {
         camera.thunder = game.weather.thunder_level();
-        if params.effects.color_grading != crate::render::Quality::Off {
-            moods(game, params.camera, &mut camera);
-        }
+    }
+    if params.dimension.shape() == Dimension::Overworld && params.effects.color_grading != crate::render::Quality::Off {
+        moods(game, params.camera, &mut camera);
     }
     camera
 }
@@ -378,7 +392,7 @@ fn linear(c: [f32; 4]) -> [f32; 3] {
 /// 24 blocks apart. Only the Overworld has swamps.
 fn swamp(game: &Game, eye: DVec3) -> f32 {
     use voxelcraft::world::terrain::Biome;
-    if !game.dimension.has_sky() {
+    if game.dimension.shape() != Dimension::Overworld {
         return 0.0;
     }
     let at = eye.floor().as_ivec3();
@@ -395,7 +409,7 @@ fn swamp(game: &Game, eye: DVec3) -> f32 {
 /// T7: surfaces: how wet and snowy the weather has made open ground, and
 /// where it rains and snows round the eye.
 fn surfaces(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Surfaces {
-    if !params.dimension.has_sky() {
+    if !params.dimension.can_have_weather() {
         return Default::default();
     }
     look::Surfaces::new(&game.weathering, params.camera, |x, z| game.world.snow_line_at(x, z))
@@ -403,13 +417,27 @@ fn surfaces(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look:
 
 /// T8: contact and coloured shadows, and the moon's phase for its light:
 /// Java's count from the day, as `moon_brightness` in mobs.rs has it.
-fn shadows(game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Shadows {
-    look::Shadows { moon_phase: game.day_count.rem_euclid(8) as u8 }
+fn shadows(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look::Shadows {
+    look::Shadows { moon_phase: params.dimension.visual_moon_phase(game.day_count) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_biome_edit_refreshes_the_sky_and_a_new_level_clears_the_rain() {
+        let mut sky = SkyMemory::default();
+        sky.enter(Dimension::Overworld, 0);
+        assert_eq!(sky.wetness(10, 1.0), 1.0);
+        assert_eq!(sky.snowy(IVec3::ZERO, |_| true), 1.0);
+        sky.enter(Dimension::Overworld, 1);
+        assert_eq!(sky.snowy(IVec3::ZERO, |_| false), 0.0);
+        assert_eq!(sky.wetness(10, 0.0), 1.0);
+        sky.enter(Dimension::End, 1);
+        assert_eq!(sky.wetness(10, 0.0), 0.0);
+        assert_eq!(sky.snowy(IVec3::ZERO, |_| true), 1.0);
+    }
 
     /// The air stays wet through the rain and dries over two minutes of
     /// game time after it; the bow shows only once the rain has stopped.

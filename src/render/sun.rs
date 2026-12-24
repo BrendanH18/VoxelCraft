@@ -63,10 +63,11 @@ pub(super) fn moon_light(phase: u8) -> f32 {
     NEW_MOON + (1.0 - NEW_MOON) * MOON_PHASES[usize::from(phase % 8)]
 }
 
-/// The way to the body that lights the world: the sun, or the moon across
-/// from it at night. None while either is at the horizon.
-pub fn shadow_light(sun: Vec3) -> Option<Vec3> {
-    (sun.y.abs() > HORIZON).then(|| if sun.y > 0.0 { sun } else { -sun })
+/// The sun lights the day, the moon the night. An inline type can
+/// leave both below the horizon.
+pub fn shadow_light(sun: Vec3, celestials: Option<voxelcraft::atmosphere::Celestials>) -> Option<Vec3> {
+    let light = if sun.y < 0.0 { celestials.map_or(-sun, |c| Vec3::from_array(c.moon)) } else { sun };
+    (light.y > HORIZON).then_some(light)
 }
 
 /// One bit per possible block texture. Keep the full set only on the
@@ -894,14 +895,16 @@ impl Renderer {
         self.sun.shining = false;
         let level = if p.enhanced_graphics && self.sun_supported { p.sun_shadows } else { Quality::Off };
         let moon = moon_light(p.look.shadows.moon_phase);
-        let strength = strength(p.enhanced_graphics, p.dimension.has_sky(), p.sun_dir.y, p.rain, p.night_vision, moon);
         // The dimension, time, rain, and quality are shared. Night vision
         // and visibility, in contrast, can differ from one eye to another.
-        let light = shadow_light(p.sun_dir).filter(|_| level != Quality::Off && p.dimension.has_sky() && p.rain < 1.0);
+        let light = shadow_light(p.sun_dir, p.lightmap.celestials)
+            .filter(|_| level != Quality::Off && p.dimension.has_sun() && p.rain < 1.0);
         let Some(light) = light else {
             self.clear_sun();
             return None;
         };
+        let height = light.y.copysign(p.sun_dir.y);
+        let strength = strength(p.enhanced_graphics, p.dimension.has_sun(), height, p.rain, p.night_vision, moon);
         if strength < 0.001 || self.visible.is_empty() {
             return None;
         }
@@ -1474,7 +1477,7 @@ mod tests {
         assert_eq!(strength(true, true, -1.0, 0.0, 1.0, 1.0), 0.0);
         for horizon in [0.0, HORIZON, -HORIZON] {
             assert_eq!(strength(true, true, horizon, 0.0, 0.0, 1.0), 0.0);
-            assert_eq!(shadow_light(Vec3::new(1.0, horizon, 0.2)), None);
+            assert_eq!(shadow_light(Vec3::new(1.0, horizon, 0.2), None), None);
         }
         assert_eq!(strength(true, false, 1.0, 0.0, 0.0, 1.0), 0.0);
         assert_eq!(strength(false, true, 1.0, 0.0, 0.0, 1.0), 0.0);

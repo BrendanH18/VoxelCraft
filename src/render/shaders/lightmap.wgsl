@@ -1,10 +1,9 @@
 // v1.0 gap Track 5c: lightmap.fsh's ambient term, added before sky and
 // block light: the dimension's `visual/ambient_light_color`, or Night
-// Vision's `visual/night_vision_color` (#999999, in every dimension) times
+// Vision's `visual/night_vision_color` (default #999999) times
 // its strength (g.effects.x), whichever is brighter.
-const NIGHT_VISION_COLOR: f32 = 153.0 / 255.0;
 fn ambient_light() -> vec3<f32> {
-    return max(g.ambient.rgb, vec3<f32>(NIGHT_VISION_COLOR * g.effects.x));
+    return max(g.ambient.rgb, g.night_vision_color.rgb * g.effects.x);
 }
 // The lightmap of an unclamped light sum, as lightmap.fsh finishes it:
 // Darkness's pulsing `DarknessScale` (g.effects.z) comes off before the
@@ -76,8 +75,9 @@ fn daylight_tint(normal: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(1.0);
     }
     let moon = g.sun.y < 0.0;
-    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
-    let elevation = abs(dir.y);
+    let dir = select(g.sun.xyz, g.moon.xyz, moon);
+    if dir.y < 0.0 { return vec3<f32>(1.0); }
+    let elevation = dir.y;
     let dusk = 1.0 - smoothstep(0.05, 0.45, elevation);
     let warm = mix(vec3<f32>(1.0), vec3<f32>(1.12, 0.80, 0.58), dusk);
     // Moonlight takes its blue from `visual/sky_light_color` (the lightmap).

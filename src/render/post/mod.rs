@@ -77,7 +77,7 @@ pub(super) fn inputs(p: &FrameParams, globals: &mut Globals) {
         globals.end_flash = super::air::inputs(p);
     }
     // A light breeze that rain strengthens, from the west-north-west.
-    let wet = if p.dimension.has_sky() { p.rain } else { 0.0 };
+    let wet = if p.dimension.can_have_weather() { p.rain } else { 0.0 };
     globals.wind = [0.928, 0.371, 0.35 + 0.65 * wet, wet];
     globals.hue = super::hue::eye(p.camera);
     // Round 2's settings: a level is 0 off, 1 Medium, 2 High; a switch 0

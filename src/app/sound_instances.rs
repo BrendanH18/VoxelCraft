@@ -194,14 +194,15 @@ impl Game {
         let others = self.levels.iter_mut().map(|l| (&mut l.players, &l.world, &l.entities));
         for (players, world, entities) in std::iter::once(current).chain(others) {
             for bot in players.values_mut() {
-                if !viewers.contains(&bot.id) {
+                let Some(view) = viewers.iter().position(|id| *id == bot.id) else {
                     bot.elytra_sound.interrupt();
                     continue;
-                }
+                };
                 let s = &bot.agent.session;
                 let own =
                     Own { world, entities, id: bot.id, player: &s.player, dead: s.vitals.is_dead(), replica: false };
                 own_sound_instances(own, &mut bot.elytra_sound, &mut wanted);
+                self.audio.dimension_ambience(view + 1, bot.id, s.player.eye(), world, &mut wanted);
             }
         }
         self.audio.tick_instances(&mut wanted);
@@ -278,6 +279,7 @@ impl Game {
             replica,
         };
         own_sound_instances(ctx, &mut self.elytra_sound, wanted);
+        self.audio.dimension_ambience(0, self.session.id, self.session.player.eye(), &self.world, wanted);
     }
 }
 

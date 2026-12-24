@@ -279,10 +279,8 @@ struct Game {
     /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
     /// bar's world darkening.
     lightmap_clock: voxelcraft::atmosphere::LightmapClock,
-    /// v1.0 R15b: the End's flashes (`EndFlashState`).
-    end_flash: voxelcraft::atmosphere::EndFlash,
-    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
-    end_flash_sound: Option<u8>,
+    /// The current level's End sky flashes and their delayed sound.
+    end_flash: split::LevelFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -3465,19 +3463,26 @@ impl Game {
         self.poll_region_storage();
 
         // --- Render ---------------------------------------------------------
-        // v0.18 Track 8: the sky, fog and clouds are Java 26.3's environment
-        // attributes (`voxelcraft::atmosphere`); `sky_state` keeps the sun's
-        // direction. Both other dimensions set `visual/sky_light_factor` to 0,
-        // so their terrain is lit by block light and the dimension's ambient
-        // light term only (see `Dimension::ambient_light`).
+        // Weather, the two sky timelines and the skybox are independent.
         let mut sky = sky_state(self.day_time);
-        let nether = !self.dimension.has_sky();
-        if nether {
-            sky.daylight = self.dimension.visual_sky_light_factor();
+        let celestials = self.dimension.visuals().inline.then(|| {
+            voxelcraft::atmosphere::celestials(
+                self.dimension,
+                (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32,
+                self.day_count,
+                voxelcraft::atmosphere::Weather {
+                    rain: self.weather.rain_level(),
+                    thunder: self.weather.thunder_level(),
+                },
+            )
+        });
+        if let Some(c) = celestials {
+            sky.sun_dir = glam::Vec3::from_array(c.sun);
         }
         let scene = split::Scene {
             sky,
-            rain: if nether { 0.0 } else { self.weather.strength },
+            celestials,
+            rain: if self.dimension.can_have_weather() { self.weather.strength } else { 0.0 },
             time: self.animation_time.unwrap_or_else(|| (now - self.started).as_secs_f32()),
             alpha,
             now,
@@ -3554,7 +3559,7 @@ impl Game {
             alpha: alpha as f32,
         }));
         let caster_light =
-            scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
+            scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sun());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         // v1.14 Track 19: what flies takes the light of its place, and a
         // hook hangs from its rod.
@@ -3695,11 +3700,7 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() {
-                atmosphere.sky_light.0
-            } else {
-                scene.sky.daylight + self.end_flash_light(alpha as f32)
-            },
+            daylight: atmosphere.sky_light.0 + self.end_flash_light(alpha as f32),
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,

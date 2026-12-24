@@ -250,7 +250,7 @@ fn fs_water(in: Full) -> @location(0) vec4<f32> {
     let tint = g.extra[EXTRA_WATER + 1u].xyz;
 
     // Light falling through the surface.
-    let sun = select(g.sun.xyz, -g.sun.xyz, g.sun.y < 0.0);
+    let sun = select(g.sun.xyz, g.moon.xyz, g.sun.y < 0.0);
     let warm = mix(vec3<f32>(1.0, 0.62, 0.32), vec3<f32>(1.0, 0.95, 0.85), smoothstep(0.05, 0.5, sun.y));
     let tone = select(warm, vec3<f32>(0.28, 0.36, 0.55), g.sun.y < 0.0);
     let light = rays_here(pixel, min(s.distance, 1000.0));

@@ -130,15 +130,15 @@ fn lit_cloud(in: VsOut) -> vec3<f32> {
     }
     // Moonlight on tops and borders, so the night deck has a shape.
     // The moon lights them by its phase (T4; full, the default, is 1).
-    let moon = clear * smoothstep(0.02, 0.30, -h) * (1.0 - 0.95 * (1.0 - moon_bright()));
-    color += vec3<f32>(0.011, 0.015, 0.026) * (moon * (0.35 + 0.65 * max(-facing, 0.0)) * (0.4 + 0.6 * border));
+    let moon = clear * smoothstep(0.02, 0.30, g.moon.y) * (1.0 - 0.95 * (1.0 - moon_bright()));
+    color += vec3<f32>(0.011, 0.015, 0.026) * (moon * (0.35 + 0.65 * max(dot(normal, g.moon.xyz), 0.0)) * (0.4 + 0.6 * border));
 
     // Thin borders let light straight through: a bright rim round the sun
     // and a fainter one round the moon.
     let thin = select(border * border * border, 0.55 * border + 0.25, dir >= 2u);
     let through = exp(-(1.0 - mu) * vec2<f32>(9.0, 60.0));
     color += sun * (thin * (0.16 * through.x + 1.1 * through.y));
-    color += vec3<f32>(0.10, 0.13, 0.19) * (moon * thin * exp(-(1.0 + mu) * 70.0));
+    color += vec3<f32>(0.10, 0.13, 0.19) * (moon * thin * exp(-(1.0 - dot(view, g.moon.xyz)) * 70.0));
 
     color += vec3<f32>(0.42, 0.48, 0.68) * (g.end_flash.w * (0.35 + 0.65 * border));
     // Java's clouds let a fifth of the sky through. Night Vision brightens

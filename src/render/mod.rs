@@ -155,7 +155,7 @@ struct Globals {
     environment: [f32; 4],
     /// x: night vision strength 0..1, w: vertical angular pixel size.
     effects: [f32; 4],
-    /// rgb: `visual/ambient_light_color`; w: use the skyless dimension lightmap.
+    /// rgb: `visual/ambient_light_color`, w: inline dimension type.
     ambient: [f32; 4],
     /// Java 26.3's fog (`FogData`): environmental start and end on
     /// spherical distance, render-distance start and end on cylindrical.
@@ -177,9 +177,13 @@ struct Globals {
     /// reads: x: `BlockFactor`, y: `BossOverlayWorldDarkeningFactor`.
     /// z/w enable variation on the built-in grass side and lava only.
     lightmap: [f32; 4],
-    /// rgb: `visual/block_light_tint` (#FFD88C; no 26.3 dimension or biome
-    /// sets another).
+    /// rgb: `visual/block_light_tint`, w: Nether cardinal lighting.
     block_tint: [f32; 4],
+    night_vision_color: [f32; 4],
+    /// xyz: direction to the moon, w: phase.
+    moon: [f32; 4],
+    /// xy: rotation, z: brightness, w: use the dimension's sky attributes.
+    stars: [f32; 4],
     /// xyz: the way to the End's flash, w: its intensity (0 when none).
     end_flash: [f32; 4],
     sun_matrix: [[f32; 4]; 4],
@@ -411,20 +415,19 @@ pub struct LightmapInputs {
     /// The End's flash (`EndFlashState`): the way to its sprite and its
     /// intensity, while one shows.
     pub end_flash: Option<[f32; 4]>,
+    /// Inline dimension types can set each sky angle independently.
+    pub celestials: Option<voxelcraft::atmosphere::Celestials>,
+    pub sky_flash: bool,
 }
 
 impl Default for LightmapInputs {
     fn default() -> Self {
-        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None }
+        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None, celestials: None, sky_flash: false }
     }
 }
 
 /// `LightmapRenderStateExtractor`'s base `blockFactor`.
 pub const BLOCK_FACTOR: f32 = 1.4;
-
-/// `visual/block_light_tint`'s default, `DimensionDefaults.BLOCK_LIGHT_TINT`
-/// (-10100, #FFD88C).
-const BLOCK_LIGHT_TINT: [f32; 3] = [1.0, 216.0 / 255.0, 140.0 / 255.0];
 
 /// The two numbers Darkness gives Java 26.3's lightmap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2154,13 +2157,14 @@ impl Renderer {
             self.draws.push(Eye::View, mesh, i as u32, |kind| mesh.mask(faces, kind));
         }
         let cloud_offset = self.clouds.prepare(&self.device, &self.queue, p.camera, p.clouds);
+        let visual = p.dimension.visuals();
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             fog_color: [p.fog_color[0], p.fog_color[1], p.fog_color[2], 1.0],
             zenith_color: [p.zenith_color[0], p.zenith_color[1], p.zenith_color[2], 1.0],
             environment: [
-                f32::from(p.dimension.environment().builtin_code().unwrap_or_default()),
+                f32::from(p.dimension.skybox().builtin_code().unwrap_or_default()),
                 f32::from(p.enhanced_graphics),
                 p.camera.x.rem_euclid(128.0) as f32,
                 p.camera.z.rem_euclid(128.0) as f32,
@@ -2176,7 +2180,7 @@ impl Renderer {
             ],
             ambient: {
                 let [r, g, b] = p.dimension.ambient_light_color();
-                [r, g, b, if p.dimension.has_sky() { 0.0 } else { 1.0 }]
+                [r, g, b, f32::from(visual.inline)]
             },
             clouds: [cloud_offset[0], cloud_offset[1], cloud_offset[2], 0.0],
             fog: [p.fog_start, p.fog_end, p.fog_render[0], p.fog_render[1]],
@@ -2197,7 +2201,25 @@ impl Renderer {
                 f32::from(p.enhanced_graphics && self.pack_art.average(tex::GRASS_SIDE).is_none()),
                 f32::from(p.enhanced_graphics && self.pack_art.average(tex::LAVA).is_none()),
             ],
-            block_tint: [BLOCK_LIGHT_TINT[0], BLOCK_LIGHT_TINT[1], BLOCK_LIGHT_TINT[2], 0.0],
+            block_tint: {
+                let [r, g, b] = visual.block_light_tint;
+                [r, g, b, f32::from(visual.nether_cardinal_light)]
+            },
+            night_vision_color: {
+                let [r, g, b] = visual.night_vision_color;
+                [r, g, b, 0.0]
+            },
+            moon: p.lightmap.celestials.map_or_else(
+                || (-p.sun_dir).extend(0.0).to_array(),
+                |c| [c.moon[0], c.moon[1], c.moon[2], f32::from(c.phase)],
+            ),
+            stars: p.lightmap.celestials.map_or_else(
+                || {
+                    let spin = p.sun_dir.truncate().normalize_or_zero();
+                    [spin.x, spin.y, 0.0, 0.0]
+                },
+                |c| [c.stars[0], c.stars[1], c.brightness, 1.0],
+            ),
             end_flash: p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
             sun_matrix: Mat4::IDENTITY.to_cols_array_2d(),
             shadows: [0.0; 4],
@@ -2235,10 +2257,10 @@ impl Renderer {
             && p.enhanced_graphics
             && p.entity_shadows
             && p.sun_shadows != Quality::Off
-            && p.dimension.has_sky()
+            && p.dimension.has_sun()
             && p.rain < 1.0
             && p.night_vision < 1.0)
-            .then(|| shadow_light(p.sun_dir))
+            .then(|| shadow_light(p.sun_dir, p.lightmap.celestials))
             .flatten()
             .map(|light| sun::Projection::new(camera.eye, light));
         self.block_models.set(
@@ -2594,6 +2616,9 @@ mod tests {
             fog_srgb,
             lightmap,
             block_tint,
+            night_vision_color,
+            moon,
+            stars,
             end_flash,
             sun_matrix,
             shadows,

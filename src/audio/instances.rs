@@ -39,6 +39,8 @@ pub enum Kind {
     RidingEntity,
     /// `SnifferSoundInstance`.
     Sniffer,
+    /// Local biome loop. Never sent as an entity instance.
+    Ambience,
 }
 
 /// One tick of a sound instance the game wants playing.

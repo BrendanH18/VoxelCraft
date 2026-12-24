@@ -58,6 +58,120 @@ pub(super) fn scene() -> FrameParams {
     }
 }
 
+/// Flat land underneath a sky chosen separately from the generator.
+pub(super) fn custom_sky(skybox: &str, moon: f32, phase: &str) -> FrameParams {
+    custom_frame(
+        skybox,
+        "default",
+        serde_json::json!({
+            "visual/sky_color":"#102030", "visual/fog_color":"#102030",
+            "visual/sun_angle":180, "visual/moon_angle":moon,"visual/moon_phase":phase,
+            "visual/star_brightness":0
+        }),
+    )
+}
+
+fn custom_frame(skybox: &str, cardinal: &str, attributes: serde_json::Value) -> FrameParams {
+    use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+    use serde_json::json;
+    use voxelcraft::atmosphere::{celestials, linear};
+    let level = json!({"look:sky":{
+        "type":{
+            "min_y":-64,"height":384,"logical_height":384,
+            "has_ceiling":false,"has_skylight":true,"has_ender_dragon_fight":false,
+            "coordinate_scale":1,"ambient_light":0,"infiniburn":"#minecraft:infiniburn_overworld",
+            "monster_spawn_light_level":7,"monster_spawn_block_light_limit":0,
+            "skybox":skybox,"cardinal_light":cardinal,"attributes":attributes
+        },
+        "generator":WorldKind::Flat(Default::default()).to_json()
+    }});
+    let d = Registry::from_text(&level.to_string()).unwrap().custom()[0];
+    let mut p = scene();
+    let sky = celestials(d, 6000, 0, Default::default());
+    p.flat = true;
+    p.dimension = d;
+    p.lightmap.celestials = Some(sky);
+    p.sun_dir = Vec3::from_array(sky.sun);
+    p.forward = Vec3::new(1.0, 1.0, 0.0).normalize();
+    p.zenith_color = linear(d.visuals().sky_color);
+    p.fog_color = linear(d.visuals().fog_color);
+    p.sky_color = p.fog_color.map(f64::from);
+    p.effects = Effects::all(Quality::Off);
+    p.enhanced_graphics = false;
+    p
+}
+
+/// Only the moon or the skybox changes between these views. In particular
+/// the stationary sun never points at the camera, even through midnight.
+fn custom_sky_pixels(r: &mut Renderer) {
+    for detailed in [false, true] {
+        let mut center = |skybox, moon, phase| {
+            let mut p = custom_sky(skybox, moon, phase);
+            p.enhanced_graphics = detailed;
+            p.effects.sky = detailed;
+            pixel(&capture(r, &p), 192, 96, 54)
+        };
+        let full = center("overworld", 315.0, "full_moon");
+        let shifted = center("overworld", 45.0, "full_moon");
+        let new = center("overworld", 315.0, "new_moon");
+        let none = center("none", 315.0, "full_moon");
+        let end = center("end", 315.0, "full_moon");
+        for dark in [shifted, new, none, end] {
+            assert!(full[2].saturating_sub(dark[2]) > 60, "detailed={detailed} full={full:?} dark={dark:?}");
+        }
+
+        let mut below = custom_sky("overworld", 225.0, "full_moon");
+        below.forward = Vec3::new(1.0, -1.0, 0.0).normalize();
+        below.enhanced_graphics = detailed;
+        below.effects.sky = detailed;
+        below.sky_occluder = None;
+        let visible = pixel(&capture(r, &below), 192, 96, 54);
+        below.sky_occluder = Some([0.0, -5.0]);
+        let hidden = pixel(&capture(r, &below), 192, 96, 54);
+        assert!(visible[2].saturating_sub(hidden[2]) > 60, "detailed={detailed} visible={visible:?} hidden={hidden:?}");
+    }
+}
+
+/// A stone ceiling with no sky light. Only the selected light and the
+/// shade on its downward-facing side can affect the centre sample.
+fn custom_light_pixels(r: &mut Renderer) {
+    use serde_json::json;
+    let ceiling = |light: u8| {
+        let mut mesh = MeshData::default();
+        mesh.quads.push([
+            8 | 19 << 6 | 5 << 12 | 3 << 18 | 15 << 21 | 15 << 26,
+            u32::from(tex::STONE) | 0xff00,
+            u32::from_le_bytes([light << 4; 4]),
+            0,
+        ]);
+        mesh.face_quads[OPAQUE][group(OPAQUE, 3)] = 1;
+        mesh
+    };
+    let sample = |r: &mut Renderer, cardinal, attributes, vision| {
+        let mut p = custom_frame("none", cardinal, attributes);
+        p.forward = Vec3::new(0., 0.52, -1.).normalize();
+        p.night_vision = vision;
+        pixel(&capture(r, &p), 192, 96, 54)
+    };
+    r.upload_mesh(IVec3::ZERO, ceiling(0));
+    let white = json!({"visual/ambient_light_color":"#ffffff"});
+    let default = sample(r, "default", white.clone(), 0.0);
+    let nether = sample(r, "nether", white, 0.0);
+    assert!(nether[0].saturating_sub(default[0]) > 5, "default={default:?} nether={nether:?}");
+    let red = sample(r, "default", json!({"visual/ambient_light_color":"#ff0000"}), 0.0);
+    let green = sample(r, "default", json!({"visual/night_vision_color":"#00ff00"}), 1.0);
+    r.upload_mesh(IVec3::ZERO, ceiling(7));
+    let blue = sample(r, "default", json!({"visual/block_light_tint":"#0000ff"}), 0.0);
+    for (channel, pixel) in [red, green, blue].into_iter().enumerate() {
+        for c in 0..3 {
+            if c != channel {
+                assert!(pixel[channel].saturating_sub(pixel[c]) > 5, "channel={channel} pixel={pixel:?}");
+            }
+        }
+    }
+    r.remove_mesh(IVec3::ZERO);
+}
+
 #[test]
 fn aerial_haze_is_limited_to_high_clear_enhanced_views() {
     use crate::world::terrain::{Dimension, SEA_LEVEL};
@@ -1114,6 +1228,8 @@ fn window_and_reduced_device() {
             r.ui_format,
             r.gpu_timestamps()
         );
+        custom_sky_pixels(&mut r);
+        custom_light_pixels(&mut r);
         profiles(&mut r, seam as u16);
         sparse_pages(&mut r);
         world_edges(&mut r);

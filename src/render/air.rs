@@ -12,7 +12,7 @@ use voxelcraft::atmosphere::{self, Medium};
 
 /// The height of the sea the Overworld's air is laid over.
 pub(super) fn sea_level(p: &FrameParams) -> f64 {
-    f64::from(if p.flat && p.dimension == Dimension::Overworld { FLAT_SEA_LEVEL } else { SEA_LEVEL })
+    f64::from(if p.flat && p.dimension.shape() == Dimension::Overworld { FLAT_SEA_LEVEL } else { SEA_LEVEL })
 }
 
 /// How far the void's darkness has closed in on the eye, 0 to 1.
@@ -44,7 +44,7 @@ pub(super) fn detail(p: &FrameParams) -> f32 {
 /// lightning flash. The Nether's starts with the eye's height over the lava
 /// sea. The End keeps its flash.
 pub(super) fn inputs(p: &FrameParams) -> [f32; 4] {
-    match p.dimension.environment() {
+    match p.dimension.skybox() {
         Dimension::Overworld | Dimension::Custom(_) => {
             [(p.camera.y - sea_level(p)) as f32, mist(p), 0.0, f32::from(lightning_flash(p))]
         }
@@ -72,6 +72,10 @@ pub(super) fn mist(p: &FrameParams) -> f32 {
 /// flash gives the Overworld noon's sky light (`atmosphere::sky_light`)
 /// when the hour or the rain would give less. Hide Sky Flashes hides both.
 fn lightning_flash(p: &FrameParams) -> bool {
+    // A fixed sun and a bright lightmap are valid even at midnight.
+    if p.lightmap.celestials.is_some() {
+        return p.lightmap.sky_flash;
+    }
     if p.daylight < 1.0 {
         return false;
     }
@@ -174,6 +178,25 @@ mod tests {
         }
         assert_eq!(at(0.0, 1.0, 80.0), 0.0);
         assert_eq!(at(0.0, 0.0, 40.0), 0.0);
+    }
+
+    #[test]
+    fn flat_custom_levels_take_their_sea_from_the_land_and_their_flashes_from_the_type() {
+        use super::super::surface_tests::custom_sky;
+        let mut p = custom_sky("overworld", 315.0, "full_moon");
+        assert_eq!(sea_level(&p), f64::from(FLAT_SEA_LEVEL));
+        assert_eq!(inputs(&p)[3], 0.0);
+        p.lightmap.sky_flash = true;
+        assert_eq!(inputs(&p)[3], 1.0);
+        let moon = p.lightmap.celestials.unwrap().moon;
+        assert_eq!(crate::render::shadow_light(p.sun_dir, p.lightmap.celestials), Some(Vec3::from_array(moon)));
+        let dark = custom_sky("overworld", 180.0, "full_moon");
+        assert_eq!(crate::render::shadow_light(dark.sun_dir, dark.lightmap.celestials), None);
+        let mut end = custom_sky("end", 315.0, "full_moon");
+        end.lightmap.end_flash = Some([0.6, 0.8, 0.0, 0.4]);
+        assert_eq!(inputs(&end), [0.6, 0.8, 0.0, 0.4]);
+        assert_eq!(sea_level(&end), f64::from(FLAT_SEA_LEVEL));
+        assert_eq!(super::super::horizon::aerial_haze(&end), 0.0);
     }
 
     /// The End's flash reaches its shader as it did without the setting.

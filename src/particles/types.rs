@@ -530,6 +530,8 @@ pub struct System {
     /// v1.14 Track 8: whether it thunders, as the game last said, for
     /// lightning rods.
     pub thundering: bool,
+    /// Overworld clock for dimension timelines sampled by animateTick.
+    pub day_ticks: u32,
     /// v1.14 Track 8: the ticks counted here, for what happens every few.
     pub(super) game_time: u64,
     /// v1.14 Track 8: how long a perched dragon has been breathing.
@@ -569,6 +571,7 @@ impl System {
             block_sounds: Vec::new(),
             bubble_sounds: Vec::new(),
             thundering: false,
+            day_ticks: 0,
             game_time: 0,
             flame_ticks: 0,
             in_bubble_column: None,
