@@ -373,3 +373,105 @@ fn an_explicit_infiniburn_floor_and_the_portal_piglin_switch_work_in_the_world()
         assert_eq!(!world.portal_piglins.is_empty(), enabled);
     }
 }
+
+#[test]
+fn pack_infiniburn_is_expanded_for_named_and_inline_types_before_guest_transfer() {
+    let mut v = inline();
+    v["infiniburn"] = json!("#test:hot");
+    let lower = LoadedPack::from_files(
+        "file/lower",
+        [
+            ("test/tags/block/hot.json".into(), json!({"values":["#test:ground", "stone"]}).to_string().into_bytes()),
+            ("test/tags/block/ground.json".into(), json!({"values":["dirt"]}).to_string().into_bytes()),
+        ],
+    );
+    let upper = LoadedPack::from_files("file/upper", [
+        ("test/dimension_type/rules.json".into(), v.to_string().into_bytes()),
+        ("test/dimension/inline.json".into(),stem(&v).to_string().into_bytes()),
+        ("test/dimension/named.json".into(),stem(&json!("test:rules")).to_string().into_bytes()),
+        ("test/tags/block/ground.json".into(),json!({"replace":true,"values":["minecraft:bedrock"]}).to_string().into_bytes()),
+        ("test/tags/block/hot.json".into(),json!({"values":[
+            "stone","magma_block","#test:ground",{"id":"test:missing","required":false},{"id":"#test:absent","required":false}
+        ]}).to_string().into_bytes()),
+    ]);
+    let host = Registry::from_packs(&DataPacks::from_packs(vec![lower, upper])).unwrap();
+    let text = host.text();
+    assert!(!text.contains("#test:") && !text.contains("test:rules"));
+    let guest = Registry::from_text(text).unwrap();
+    assert_eq!(guest.custom(), host.custom());
+    assert_eq!(guest.custom().len(), 2);
+    for &d in guest.custom() {
+        assert!(d.infiniburn(Block::BEDROCK) && d.infiniburn(Block::STONE) && d.infiniburn(Block::MAGMA));
+        assert!(!d.infiniburn(Block::DIRT) && !d.infiniburn(Block::NETHERRACK));
+    }
+    let data: Value = serde_json::from_str(text).unwrap();
+    for id in ["test:inline", "test:named"] {
+        assert_eq!(
+            data[id]["type"]["infiniburn"],
+            json!(["minecraft:bedrock", "minecraft:magma_block", "minecraft:stone"])
+        );
+    }
+}
+
+#[test]
+fn bad_infiniburn_tags_fail_before_publication_and_name_the_reference() {
+    let mut v = inline();
+    v["infiniburn"] = json!("#test:hot");
+    let check = |bytes: Vec<u8>| {
+        let pack = LoadedPack::from_files(
+            "file/bad",
+            [
+                ("test/dimension_type/flame.json".into(), v.to_string().into_bytes()),
+                ("test/tags/block/hot.json".into(), bytes),
+                ("test/tags/block/nested.json".into(), json!({"values":["#test:hot"]}).to_string().into_bytes()),
+            ],
+        );
+        Registry::from_packs(&DataPacks::from_packs(vec![pack])).unwrap_err()
+    };
+    for (tag, why) in [
+        (json!({"values":["test:unknown_block"]}), "unknown block test:unknown_block"),
+        (
+            json!({"values":[{"id":"#test:lost","required":false},"#test:lost"]}),
+            "missing required block tag #test:lost",
+        ),
+        (json!({"values":["#test:nested"]}), "recursive block tag"),
+        (json!({"values":[{"id":"#test:hot","required":false}]}), "recursive block tag"),
+        (json!({"values":["INVALID"]}), "invalid block tag"),
+    ] {
+        let err = check(tag.to_string().into_bytes());
+        assert!(
+            err.contains("dimension_type test:flame") && err.contains("infiniburn #test:hot") && err.contains(why),
+            "{err}"
+        );
+    }
+    let err = check(vec![b' '; crate::world::custom_dimension::MAX_TEXT + 1]);
+    assert!(err.contains("block tag #test:hot exceeds"), "{err}");
+}
+
+#[test]
+fn guest_snapshot_limit_applies_after_expanding_shared_tags() {
+    use crate::world::custom_dimension::{MAX_CUSTOM, MAX_TEXT};
+
+    let mut rules = inline();
+    rules["infiniburn"] = json!("#test:hot");
+    let ids = crate::java_registry::registry_names()["blocks"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, value)| value.is_string())
+        .map(|(key, _)| key)
+        .take(400)
+        .collect::<Vec<_>>();
+    let tag = json!({"values":ids}).to_string().into_bytes();
+    assert!(tag.len() < MAX_TEXT);
+    let mut files = vec![
+        ("test/dimension_type/rules.json".into(), rules.to_string().into_bytes()),
+        ("test/tags/block/hot.json".into(), tag),
+    ];
+    for i in 0..MAX_CUSTOM {
+        files.push((format!("test/dimension/level{i}.json"), stem(&json!("test:rules")).to_string().into_bytes()));
+    }
+    let pack = LoadedPack::from_files("file/oversize", files);
+    let error = Registry::from_packs(&DataPacks::from_packs(vec![pack])).unwrap_err();
+    assert!(error.contains("definitions exceed"), "{error}");
+}

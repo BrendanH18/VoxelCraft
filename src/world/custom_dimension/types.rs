@@ -2,6 +2,7 @@
 //! a generator. Java 26.4.1 sources and boundaries are in the verification note.
 mod gameplay;
 mod monster_light;
+pub(super) mod pack_tags;
 
 use serde_json::Value;
 
@@ -285,6 +286,11 @@ enum Infiniburn {
     Blocks(Vec<String>),
 }
 
+fn known_block(id: &str) -> bool {
+    crate::java_registry::registry_names()["blocks"].get(id).is_some_and(Value::is_string)
+        || crate::mods::content::find_block(id).is_some()
+}
+
 impl Infiniburn {
     fn parse(v: &Value) -> Result<Self, String> {
         if let Some(tag) = v.as_str().and_then(|s| s.strip_prefix('#')).map(bare) {
@@ -300,9 +306,7 @@ impl Infiniburn {
         let mut blocks = Vec::new();
         for id in v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice) {
             let id = id.as_str().map(bare).ok_or("infiniburn: expected a block id, list or #tag")?;
-            if !crate::java_registry::registry_names()["blocks"].get(id).is_some_and(Value::is_string)
-                && crate::mods::content::find_block(id).is_none()
-            {
+            if !known_block(id) {
                 return Err(format!("unknown infiniburn block {id:?}"));
             }
             blocks.push(id.to_owned());

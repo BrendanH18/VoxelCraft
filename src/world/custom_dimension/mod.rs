@@ -102,15 +102,17 @@ impl Catalog {
         if ids.len() > MAX_CUSTOM {
             return Err(format!("at most {MAX_CUSTOM} custom dimensions may be enabled"));
         }
+        let tags = types::pack_tags::BlockTags::new(packs);
         let mut types = BTreeMap::new();
         for id in packs.ids("dimension_type") {
             if built_in(&id) || id == "minecraft:overworld_caves" {
                 return Err(format!("dimension_type {id}: replacing a built-in type isn't supported"));
             }
-            let value = json(packs, "dimension_type", &id)?;
+            let mut value = json(packs, "dimension_type", &id)?;
             if !value.is_object() {
                 return Err(format!("dimension_type {id}: expected a dimension type object"));
             }
+            tags.resolve_infiniburn(&mut value).map_err(|e| format!("dimension_type {id}: {e}"))?;
             DimensionType::parse(&value).map_err(|e| format!("dimension_type {id}: {e}"))?;
             types.insert(id, value);
         }
@@ -130,6 +132,8 @@ impl Catalog {
                 && let Some(rules) = types.get(&name)
             {
                 stem["type"] = rules.clone();
+            } else if let Some(inline) = stem.get_mut("type") {
+                tags.resolve_infiniburn(inline).map_err(|e| format!("dimension {id}: {e}"))?;
             }
             entries.insert(id, stem);
         }
