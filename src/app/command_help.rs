@@ -132,7 +132,7 @@ fn forms(root: &str, level: PermissionLevel, caller: Caller<'_>) -> &'static [&'
 
         // Desktop commands.
         "catalog" => &["[<query>]"],
-        "dimension" => &["(overworld|nether|end)"],
+        "dimension" => &["(overworld|nether|end|<namespace:path>)"],
         "observe" => &["[0..2]"],
         "players" => &[""],
         "pvp" => &["(on|off)"],

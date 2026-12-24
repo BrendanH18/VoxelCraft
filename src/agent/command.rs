@@ -680,6 +680,10 @@ pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
             complete_options(&["survival", "creative", "adventure", "spectator"], partial)?
         }
         "difficulty" if stem.len() <= 1 => complete_options(&["peaceful", "easy", "normal", "hard"], partial)?,
+        "dimension" if stem.len() == 1 => {
+            let names: Vec<_> = crate::world::custom_dimension::all().into_iter().map(Dimension::name).collect();
+            complete_options(&names, partial)?
+        }
         "weather" if stem.len() <= 1 => complete_options(&["clear", "rain", "thunder"], partial)?,
         "time" if stem.len() <= 1 => {
             complete_options(&["set", "add", "query", "day", "noon", "night", "midnight"], partial)?

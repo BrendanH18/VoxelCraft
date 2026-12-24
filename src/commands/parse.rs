@@ -628,8 +628,10 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
 
 fn dimension(r: &mut Reader) -> Parse<Dimension> {
     let at = r.at;
-    let levels = crate::world::custom_dimension::all();
-    r.suggest(at, levels.iter().map(|d| crate::datapack::bare(d.id())));
+    if r.offers(at) {
+        let levels = crate::world::custom_dimension::all();
+        r.suggest(at, levels.iter().map(|d| crate::datapack::bare(d.id())));
+    }
     let id = r.id()?;
     match Dimension::from_id(id) {
         Some(d) => Ok(d),

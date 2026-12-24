@@ -48,6 +48,9 @@ fn keys_survive_world_switch_pack_removal_and_restore() {
     assert_eq!(Dimension::from_name(ID), Some(d));
     assert_eq!(Dimension::from_id(ID), Some(d));
     assert_eq!(voxelcraft::mods::events::level_named(ID), Some(d));
+    let complete = || voxelcraft::agent::command::tab_options("/dimension example_maps:rooms/");
+    assert_eq!(complete(), Some(("/dimension ".len(), vec![ID.to_owned()])));
+    assert_eq!(voxelcraft::commands::complete("/execute in example_m", &[]), Some(format!("/execute in {ID}")));
     assert!(voxelcraft::commands::parses(&format!("/execute in {ID} run tp @s 0 72 0"), &[]));
     assert!(voxelcraft::commands::parses(&format!("/execute if dimension {ID} run say hello"), &[]));
     assert_eq!(Registry::from_text(&custom_dimension::active_text()).unwrap().custom(), [d]);
@@ -87,6 +90,7 @@ fn keys_survive_world_switch_pack_removal_and_restore() {
     assert!(Generator::for_dimension(7, d).is_flat(), "old handle keeps its original generator");
     Registry::default().install();
     assert_eq!(Dimension::from_name(ID), None);
+    assert_eq!(complete(), None);
     assert!(!voxelcraft::commands::parses(&format!("/execute in {ID} run tp @s 0 72 0"), &[]));
     let dormant = Inventory::deserialize(&text).unwrap();
     assert_eq!(dormant.slots[0], inventory.slots[0]);
