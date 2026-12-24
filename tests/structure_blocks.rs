@@ -341,6 +341,63 @@ fn placing_a_nested_structure_block_keeps_its_data_and_invalidates_the_old_edito
 }
 
 #[test]
+fn a_template_gives_a_command_block_a_fresh_identity_and_first_tick() {
+    use voxelcraft::world::command_block::{Kind, State, encode};
+
+    let mut g = Game::new("command-activation");
+    let src = P + IVec3::X;
+    let dst = P + IVec3::Z;
+    let state = |kind, facing| encode(State { kind, facing, conditional: false });
+    assert!(g.world.set_block(src, state(Kind::Repeating, 2)));
+    g.world.command_block_mut(src).unwrap().base.set_command("say fresh");
+    g.world.set_command_block_auto(src, true);
+    assert!(g.edit(Action::Save, save()).unwrap().starts_with("Structure saved"));
+    g.world.set_block(src, Block::AIR);
+    assert!(g.world.set_block(dst, state(Kind::Chain, 3)));
+    let old = g.world.command_block(dst).unwrap();
+    assert!(old.auto);
+    let old_id = old.serial;
+    g.place(dst);
+    let fresh = g.world.command_block(dst).unwrap();
+    assert!(!fresh.serial.is(old_id));
+    assert!(fresh.auto);
+    for _ in 0..2 {
+        g.world.tick_redstone();
+        g.server().run_command_blocks(0);
+        let fresh = g.world.command_block(dst).unwrap();
+        assert_eq!(fresh.base.success_count, 1);
+        assert_eq!(fresh.base.last_execution, g.world.command_game_time());
+    }
+}
+
+#[test]
+fn a_command_loading_a_template_over_itself_cannot_write_to_its_replacement() {
+    use voxelcraft::world::command_block::{Kind, State, encode};
+
+    let mut g = Game::new("command-replace");
+    let src = P + IVec3::X;
+    let dst = P + IVec3::Z;
+    let block = encode(State { kind: Kind::Impulse, facing: 2, conditional: false });
+    assert!(g.world.set_block(src, block));
+    let saved = &mut g.world.command_block_mut(src).unwrap().base;
+    saved.set_command("say new");
+    saved.success_count = 5;
+    assert!(g.edit(Action::Save, save()).unwrap().starts_with("Structure saved"));
+    assert!(g.world.set_block(dst, block));
+    let original = g.world.command_block_mut(dst).unwrap();
+    original.base.set_command(&format!("place template {NAME} ~ ~ ~ 180"));
+    let old_id = original.serial;
+    g.world.set_command_block_auto(dst, true);
+    g.world.tick_redstone();
+    g.server().run_command_blocks(0);
+    let replacement = g.world.command_block(dst).unwrap();
+    assert!(!replacement.serial.is(old_id));
+    assert_eq!(replacement.base.command, "say new");
+    assert_eq!(replacement.base.success_count, 5);
+    assert_eq!(replacement.base.last_execution, g.world.command_block(src).unwrap().base.last_execution);
+}
+
+#[test]
 fn entities_use_relative_positions_and_a_new_identity_and_respect_both_switches() {
     let mut g = Game::new("entities");
     let at = (P + IVec3::X).as_dvec3() + 0.5;
