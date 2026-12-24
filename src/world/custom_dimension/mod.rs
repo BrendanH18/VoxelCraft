@@ -102,6 +102,15 @@ impl Catalog {
         if ids.len() > MAX_CUSTOM {
             return Err(format!("at most {MAX_CUSTOM} custom dimensions may be enabled"));
         }
+        let mut entries = Map::new();
+        let mut referenced = std::collections::BTreeSet::new();
+        for id in ids {
+            let stem = json(packs, "dimension", &id)?;
+            if let Some(name) = stem["type"].as_str().and_then(crate::datapack::files::full_id) {
+                referenced.insert(name);
+            }
+            entries.insert(id, stem);
+        }
         let tags = types::pack_tags::BlockTags::new(packs);
         let mut types = BTreeMap::new();
         for id in packs.ids("dimension_type") {
@@ -114,18 +123,20 @@ impl Catalog {
             }
             tags.resolve_infiniburn(&mut value).map_err(|e| format!("dimension_type {id}: {e}"))?;
             DimensionType::parse(&value).map_err(|e| format!("dimension_type {id}: {e}"))?;
-            types.insert(id, value);
+            // Validate every definition but retain the expanded block
+            // tags for at most one type per enabled dimension.
+            if referenced.contains(&id) {
+                types.insert(id, value);
+            }
         }
-        if !ids.is_empty()
+        if !entries.is_empty()
             && let Some(file) = packs.unsupported_terrain()
         {
             return Err(format!(
                 "Custom dimensions require built-in terrain. Unsupported world generation file: {file}"
             ));
         }
-        let mut entries = Map::new();
-        for id in ids {
-            let mut stem = json(packs, "dimension", &id)?;
+        for (id, stem) in &mut entries {
             // Send resolved type data. A guest has no access to the
             // server's pack files, nor should it need them.
             if let Some(name) = stem["type"].as_str().and_then(crate::datapack::files::full_id)
@@ -135,7 +146,6 @@ impl Catalog {
             } else if let Some(inline) = stem.get_mut("type") {
                 tags.resolve_infiniburn(inline).map_err(|e| format!("dimension {id}: {e}"))?;
             }
-            entries.insert(id, stem);
         }
         Self::parse(entries)
     }

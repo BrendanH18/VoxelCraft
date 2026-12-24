@@ -206,6 +206,13 @@ impl Game {
         // v1.11 integration: a background level's failed write stays
         // reported though the level swapped in saves.
         let background_saved = self.save_background_levels(seed);
+        if let Some(error) = dimension::blocked_folder(&self.storage, self.dimension) {
+            log::error!("save failed: {error}");
+            self.show_popup(&format!("Could not save the world: {error}"));
+            self.save_error = Some(error);
+            self.last_save = Instant::now();
+            return;
+        }
         if self.world.writes_records() {
             self.save_regions(seed, props, mods, wait, background_saved);
             self.saving.follow(&self.world);
@@ -401,6 +408,9 @@ impl Game {
         let writable = self.settings_path.is_some() || self.server.is_some() || self.world.writes_records();
         for i in 0..self.levels.len() {
             let result = self.with_level(i, |g| {
+                if let Some(error) = dimension::blocked_folder(&g.storage, g.dimension) {
+                    return Err(std::io::Error::other(error));
+                }
                 if !g.world.writes_records() {
                     // Like the foreground save, never claim success when
                     // a level with region storage failed to open. Otherwise

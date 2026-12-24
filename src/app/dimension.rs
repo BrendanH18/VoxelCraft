@@ -239,7 +239,7 @@ fn same_block(b: Block, block: Block) -> bool {
 /// (`PortalForcer.findClosestPortalPosition`: 16 blocks into the Nether,
 /// 128 out of it). Only a player who turned spectator on the count's last
 /// tick asks.
-pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) -> bool {
+fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3, border: &WorldBorder) -> bool {
     use crate::world::region::{REGION_DIR, RegionStore};
     if blocked_folder(root, to).is_some() {
         return false;
@@ -257,16 +257,7 @@ pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) ->
         Dimension::Nether => crate::world::portal::NETHER_PORTAL_RADIUS,
         _ => crate::world::portal::OVERWORLD_PORTAL_RADIUS,
     };
-    let border = saved_border(&storage);
-    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y(), &border).is_some()
-}
-
-fn saved_border(storage: &Storage) -> WorldBorder {
-    storage
-        .load_level()
-        .or_else(|_| storage.load_level_old())
-        .map(|l| WorldBorder::from_props(&l.props))
-        .unwrap_or_default()
+    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y(), border).is_some()
 }
 
 /// Where a dimension's save lives inside the world folder.
@@ -274,7 +265,7 @@ pub(super) fn storage_for(root: &Storage, dim: Dimension) -> Storage {
     Storage::new(voxelcraft::optimize::dimension_dir(root.dir(), dim))
 }
 
-fn blocked_folder(root: &Storage, dim: Dimension) -> Option<String> {
+pub(super) fn blocked_folder(root: &Storage, dim: Dimension) -> Option<String> {
     (matches!(dim, Dimension::Custom(_)) && storage::custom_dimension_dir(root.dir(), dim.name()).is_none())
         .then(|| format!("Can't safely open the save folder for dimension {}.", dim.name()))
 }
@@ -838,14 +829,17 @@ impl Game {
         if let Some(level) = self.levels.iter().chain(&self.across.held).find(|l| l.dimension == to) {
             return level.world.border.clamp_to_block(p);
         }
-        let border = if to == Dimension::Overworld {
-            WorldBorder::from_props(&self.overworld_props)
-        } else if blocked_folder(&self.storage, to).is_none() {
-            saved_border(&storage_for(&self.storage, to))
-        } else {
-            WorldBorder::default()
-        };
-        border.clamp_to_block(p)
+        self.unopened_portal_border(to).clamp_to_block(p)
+    }
+
+    /// Nether portals only lead to one of these two level keys, even
+    /// when the portal itself was built in a custom dimension.
+    fn unopened_portal_border(&self, to: Dimension) -> WorldBorder {
+        match to {
+            Dimension::Overworld => WorldBorder::from_props(&self.overworld_props),
+            Dimension::Nether => self.unopened_nether_border.clone(),
+            _ => WorldBorder::default(),
+        }
     }
 
     /// `NetherPortalBlock.getPortalDestination`'s trip to `to` from where the
@@ -897,7 +891,7 @@ impl Game {
                 };
                 level.world.find_portal(target, radius).is_some()
             }
-            None => saved_portal_near(&self.storage, to, target),
+            None => saved_portal_near(&self.storage, to, target, &self.unopened_portal_border(to)),
         }
     }
 
@@ -1812,21 +1806,30 @@ mod tests {
         };
         // The portal block is at (42, 70, 44).
         let near = IVec3::new(40, 70, 40);
-        assert!(!saved_portal_near(&root, Dimension::Nether, near), "no save, no portal");
+        assert!(!saved_portal_near(&root, Dimension::Nether, near, &WorldBorder::default()), "no save, no portal");
         let nether = storage_for(&root, Dimension::Nether);
         let level = LevelInfo { seed: 9, player: None, props: BTreeMap::new() };
         nether.save(&level, &[(IVec3::new(1, 2, 1), with_portal(AXIS_Z))]).unwrap();
-        assert!(saved_portal_near(&root, Dimension::Nether, near));
-        assert!(!saved_portal_near(&root, Dimension::Nether, near + IVec3::new(20, 0, 0)), "16 into the Nether");
-        assert!(!saved_portal_near(&root, Dimension::Overworld, near), "each dimension its own");
+        assert!(saved_portal_near(&root, Dimension::Nether, near, &WorldBorder::default()));
+        assert!(
+            !saved_portal_near(&root, Dimension::Nether, near + IVec3::new(20, 0, 0), &WorldBorder::default()),
+            "16 into the Nether"
+        );
+        assert!(
+            !saved_portal_near(&root, Dimension::Overworld, near, &WorldBorder::default()),
+            "each dimension its own"
+        );
         {
             let (store, _) = RegionStore::open(dir.join(REGION_DIR), true).unwrap();
             let record = ChunkRecord { blocks: Some(with_portal(AXIS_X)), ..Default::default() };
             store.queue([(IVec3::new(1, 2, 1), Patch::replace(record))]);
             store.flush().unwrap();
         }
-        assert!(saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(120, 0, 0)), "128 out of it");
-        assert!(!saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(140, 0, 0)));
+        assert!(
+            saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(120, 0, 0), &WorldBorder::default()),
+            "128 out of it"
+        );
+        assert!(!saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(140, 0, 0), &WorldBorder::default()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

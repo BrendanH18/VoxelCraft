@@ -728,6 +728,7 @@ impl Game {
             updates,
             packs,
             dimension,
+            unopened_nether_border: Default::default(),
             overworld_props: if dimension != Dimension::Overworld { overworld_props } else { Default::default() },
             arrival,
             portal: Default::default(),

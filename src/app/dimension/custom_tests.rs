@@ -204,7 +204,9 @@ fn command_conditions_prepare_the_source_and_a_travellers_destination() {
     game.with_command_server(None, |server, runner| {
         server.player_levels[runner] = (Dimension::Nether, false);
         assert!(server.level_of(Dimension::Nether).is_none());
-        let reply = server.run(runner, PermissionLevel::Owners, "execute in overworld at @s unless loaded 0 64 0");
+        server.players[runner].name = "Traveller".into();
+        let reply =
+            server.run_as_server(PermissionLevel::Owners, IVec3::ZERO, "execute at Traveller unless loaded 0 64 0");
         assert!(reply.errors.is_empty(), "{:?}", reply.errors);
         assert!(server.level_of(Dimension::Nether).is_some());
     })

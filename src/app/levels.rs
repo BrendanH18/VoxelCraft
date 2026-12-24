@@ -304,8 +304,17 @@ impl Game {
             let ticketed = match d {
                 Dimension::Overworld => keeps(&self.overworld_props),
                 _ => {
+                    if dimension::blocked_folder(&self.storage, d).is_some() {
+                        continue;
+                    }
                     let storage = dimension::storage_for(&self.storage, d);
-                    storage.exists() && storage.load_level().is_ok_and(|l| keeps(&l.props))
+                    storage.exists()
+                        && storage.load_level().or_else(|_| storage.load_level_old()).is_ok_and(|l| {
+                            if d == Dimension::Nether {
+                                self.unopened_nether_border = crate::world::border::WorldBorder::from_props(&l.props);
+                            }
+                            keeps(&l.props)
+                        })
                 }
             };
             if ticketed {

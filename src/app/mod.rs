@@ -500,6 +500,9 @@ struct Game {
     /// The overworld's furnaces, chests and items while the player is in
     /// the Nether (saved in the root level file).
     overworld_props: std::collections::BTreeMap<String, String>,
+    /// Read once along with saved tickets. A loaded level's live border
+    /// always takes precedence, even during a background tick.
+    unopened_nether_border: crate::world::border::WorldBorder,
     /// Travelling: where the player goes once the ground there has loaded.
     arrival: Option<dimension::Arrival>,
     /// v1.0 gap Track 8b: the server's Nether portal countdown (Java's
