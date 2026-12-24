@@ -403,8 +403,9 @@ impl Game {
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
         let mut travels = Vec::new();
-        // v1.13 Track 4: the last sound played here, and for whom.
-        let mut played: Option<(PlayerId, PlayedSound)> = None;
+        // Split-screen views in one level share a play. Two levels may
+        // have the same coordinates but different listeners.
+        let mut played: Vec<(Dimension, PlayerId, PlayedSound)> = Vec::new();
         let mut outputs = std::mem::take(&mut self.command_outputs);
         // v1.12 Track 1: what waited for the top level goes first.
         if !self.unattended && !self.across.deferred.is_empty() {
@@ -428,21 +429,35 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].show(title_to_json(&change)),
                     Screen::None => {}
                 },
-                Output::Sound(id, sound) => match self.screen_of(id) {
-                    // v1.13 Track 4: split-screen players share the
-                    // speakers, which play a sound for all of them once.
-                    Screen::Here if played.as_ref().is_some_and(|(who, last)| *who != id && *last == sound) => {}
-                    Screen::Here => {
+                Output::Sound(id, sound) => match self.sound_screen(id) {
+                    (Screen::Here, level) => {
+                        let last = played.iter_mut().find(|(d, ..)| *d == level);
+                        if let Some((_, who, previous)) = &last
+                            && *who != id
+                            && *previous == sound
+                        {
+                            continue;
+                        }
+                        self.audio.set_level(level);
                         self.play_command_sound(&sound);
-                        played = Some((id, sound));
+                        self.audio.set_level(self.dimension);
+                        if let Some(last) = last {
+                            *last = (level, id, sound);
+                        } else {
+                            played.push((level, id, sound));
+                        }
                     }
-                    Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
-                    Screen::None => {}
+                    (Screen::Guest(i), _) => self.lan.peers[i].show(sound_to_json(&sound)),
+                    (Screen::None, _) => {}
                 },
-                Output::StopSound(id, source, sound) => match self.screen_of(id) {
-                    Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
-                    Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
-                    Screen::None => {}
+                Output::StopSound(id, source, sound) => match self.sound_screen(id) {
+                    (Screen::Here, level) => {
+                        self.audio.set_level(level);
+                        self.stop_command_sounds(source, sound.as_deref());
+                        self.audio.set_level(self.dimension);
+                    }
+                    (Screen::Guest(i), _) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    (Screen::None, _) => {}
                 },
                 // v1.8 Track 6: `/swing`. The game draws its own swing; a
                 // `none` animation shows nothing.
@@ -650,6 +665,19 @@ impl Game {
             return Screen::Here;
         }
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)
+    }
+
+    /// The local ear for a targeted sound may be in a background level.
+    /// A LAN guest still gets the event through their own connection.
+    fn sound_screen(&self, id: PlayerId) -> (Screen, Dimension) {
+        if id != PlayerId::HOST
+            && let Some((super::across_levels::Spot::Level(i), name)) = self.spot_of(id)
+            && self.split.follow.iter().any(|view| view == name)
+            && !self.levels[i].players[name].lan_guest
+        {
+            return (Screen::Here, self.levels[i].dimension);
+        }
+        (self.screen_of(id), self.dimension)
     }
 
     /// `/playsound` on this computer alone. v1.13 Track 4: of any event the

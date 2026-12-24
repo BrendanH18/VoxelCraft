@@ -471,7 +471,7 @@ struct Game {
     dropped: Vec<std::path::PathBuf>,
     /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
     /// (the game's tune stays silent there).
-    pack_records: Vec<glam::IVec3>,
+    pack_records: Vec<(Dimension, glam::IVec3)>,
     /// v1.8 Track 4 (DEF-05): Java's `SystemToast` over the game (a pack
     /// copy failure from the pause menu's Resource Packs screen).
     system_toast: Option<gui::SystemToast>,
@@ -1441,7 +1441,9 @@ impl Game {
         shell
     }
 
-    fn release_world(self) -> Shell {
+    fn release_world(mut self) -> Shell {
+        // No split-screen views remain on the title screen.
+        self.audio.listen([(self.dimension, &self.session.player)]);
         let Game {
             mut renderer,
             mut audio,
@@ -2508,35 +2510,37 @@ impl Game {
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
         // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
         // pack's choice instead, until its jukebox stops.
-        // v1.10 Track 1: a level the host isn't in (one its LAN guests play
-        // in) leaves the host's record streams alone; its guests get the
-        // notes through the level's own tap.
+        // A pack stream belongs to the jukebox in this particular level.
+        // Guests still get the notes through their level's own LAN tap.
         let host_here = !self.unattended;
-        for (pos, song) in self.world.records_started.iter().filter(|_| host_here) {
+        let here = self.dimension;
+        let viewed = self.audio.listens_to(here);
+        for (pos, song) in self.world.records_started.iter().filter(|_| viewed) {
             let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
-            self.pack_records.retain(|p| p != pos);
+            self.pack_records.retain(|&key| key != (here, *pos));
             if self.audio.start_record(*pos, id) {
-                self.pack_records.push(*pos);
+                self.pack_records.push((here, *pos));
             }
         }
         let world = &self.world;
         let audio = &mut self.audio;
-        if host_here {
-            self.pack_records.retain(|&p| {
-                let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
-                if !playing {
-                    audio.stop_record(p);
-                }
-                playing
-            });
-        }
+        self.pack_records.retain(|&(level, p)| {
+            if !audio.listens_to(level) {
+                return false;
+            }
+            if level != here || world.jukebox(p).is_some_and(|j| j.playing.is_some()) {
+                return true;
+            }
+            audio.stop_record(p);
+            false
+        });
         for note in std::mem::take(&mut self.world.records) {
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
             // A record the packs replaced plays its stream here; LAN guests
             // still get the notes the tap feeds them.
-            if host_here && self.pack_records.contains(&note.pos) {
+            if self.pack_records.contains(&(here, note.pos)) {
                 self.audio.tap_only(sound, at, note.gain, (hz, hz));
             } else {
                 self.audio.play(sound, at, note.gain, (hz, hz));
@@ -3398,16 +3402,6 @@ impl Game {
             self.mobs.entities.snapshot_positions();
             self.world.snapshot_falling_positions();
         }
-        let rain_here = weather::rain_at(&self.world, &self.weather, self.session.player.pos);
-        // `followed()`, spelled out so `audio` can be borrowed mutably.
-        let others: Vec<_> = (self.split.follow.iter())
-            .filter_map(|name| self.agents.players.get(name))
-            .filter(|b| b.active)
-            .take(split::MAX_VIEWS - 1)
-            .map(|b| {
-                (&b.agent.session.player, weather::rain_at(&self.world, &self.weather, b.agent.session.player.pos))
-            })
-            .collect();
         let dragon_music =
             self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
         self.audio.update_music(
@@ -3417,9 +3411,8 @@ impl Game {
             dragon_music,
             self.credits.is_some(),
         );
-        self.audio.update(&self.session.player, &self.world, rain_here, &others, dt);
-        self.agent_sounds();
         let alpha = if paused { 1.0 } else { self.clock.alpha() };
+        self.update_audio(dt, alpha, paused);
         self.mobs.entities.frozen = !self.tick_rate.runs_normally();
         let eye = self.view_eye(alpha);
         self.rendered_eye = eye;

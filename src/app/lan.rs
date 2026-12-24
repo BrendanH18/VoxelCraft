@@ -3463,6 +3463,8 @@ impl Game {
         self.arrival = None;
         self.view.arrive();
         self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
+        self.sync_listeners();
+        self.sound_instances.clear();
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;

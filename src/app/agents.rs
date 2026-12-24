@@ -25,6 +25,8 @@ pub(super) struct Bot {
     pub drawn_feet: DVec3,
     /// v1.0 second gap round R16: their `Entity.move` sound state.
     pub stride: crate::audio::StepState,
+    /// Glide timing for a split-screen listener away from the host.
+    pub elytra_sound: super::sound_instances::ElytraSound,
     /// v1.0 gap Track 8f: this death's message has gone out (a death from
     /// a blast or another player's hit lands outside the agent's own tick).
     pub announced: bool,
@@ -86,6 +88,7 @@ impl Bot {
             seen_swings,
             drawn_feet,
             stride: Default::default(),
+            elytra_sound: Default::default(),
             announced,
             look: Default::default(),
             respawning: false,

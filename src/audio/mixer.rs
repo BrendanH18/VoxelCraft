@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use crate::world::terrain::Dimension;
 use crossbeam_channel::Receiver;
 
 use super::dsp::{OnePole, RATE};
@@ -56,9 +57,21 @@ impl From<Sound> for Event {
     }
 }
 
+/// One split-screen listener, including the level its coordinates belong to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ear {
+    pub level: Dimension,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+}
+
+/// An entity ID or a block position is only unique within its level.
+pub type LevelId = (Dimension, u64);
+
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
     Play {
+        level: Dimension,
         sound: Sound,
         /// Random number used to pick the variant.
         variant: u32,
@@ -76,16 +89,9 @@ pub enum Command {
         /// v1.13 Track 4: the event it plays for, when not its own.
         event: Option<Event>,
     },
-    Listener {
-        pos: [f32; 3],
-        yaw: f32,
-    },
-    /// Split-screen players' ears (x, y, z, yaw); the first `count` are used.
-    /// Each positional sound is heard by whichever ear hears it loudest.
-    Others {
-        count: u8,
-        ears: [[f32; 4]; MAX_OTHERS],
-    },
+    /// Replace all ears at once so a dropped command can't leave a mix of
+    /// old and new levels after a trip. The host is first.
+    Listeners { count: u8, ears: [Ear; MAX_OTHERS + 1] },
     /// A category's volume, 0..1 (Master up to 2). The mixer multiplies the
     /// master volume and the sound's category on every sound.
     Volume(SoundSource, f32),
@@ -93,18 +99,14 @@ pub enum Command {
     /// whose head is underwater.
     Muffle(f32),
     /// Target levels of the wind, cave and rain loops, 0..1.
-    Ambience {
-        wind: f32,
-        cave: f32,
-        rain: f32,
-    },
+    Ambience { wind: f32, cave: f32, rain: f32 },
     /// R18: one tick of a sound instance (Java's `TickableSoundInstance`):
     /// its volume, pitch and position for this tick. `start` begins it (a
     /// variant picked with `variant`); without it an instance the mixer
     /// doesn't have is begun only if it loops (its start was dropped), so a
     /// one-shot instance that has finished stays finished.
     Instance {
-        id: u64,
+        id: LevelId,
         sound: Sound,
         variant: u32,
         gain: f32,
@@ -117,7 +119,7 @@ pub enum Command {
         start: bool,
     },
     /// R18: stops a sound instance (it fades over one block).
-    StopInstance(u64),
+    StopInstance(LevelId),
     /// R18: stops every sound instance (leaving a world).
     StopInstances,
     /// v1.7 Track 6: `/stopsound` (`SoundEngine.stop`): the voices and
@@ -126,6 +128,8 @@ pub enum Command {
     /// event it played for, and a pack's records with a stop of every
     /// sound or of the records category.
     Stop {
+        /// A resource reload stops sounds in every level.
+        level: Option<Dimension>,
         source: Option<SoundSource>,
         sound: Option<Event>,
     },
@@ -138,6 +142,7 @@ pub enum Command {
     /// of the pack buffers of apply `generation` (see
     /// [`Mixer::with_pack_sounds`]); a play of an older apply is dropped.
     PlayPack {
+        level: Dimension,
         buf: u16,
         generation: u32,
         gain: f32,
@@ -157,15 +162,23 @@ pub type PackBuffers = (u32, Arc<Vec<Vec<f32>>>);
 /// their own decoders ([`super::record`]).
 pub enum RecordCommand {
     /// Plays `feed` at `pos` (`Records`, heard to `range` blocks).
-    Start { id: u64, feed: super::record::Feed, gain: f32, pos: [f32; 3], range: f32 },
+    Start { id: LevelId, feed: super::record::Feed, gain: f32, pos: [f32; 3], range: f32 },
     /// v1.13 Track 4: plays `feed` for an event named by a command, in its
     /// category; `None` at the listener.
-    Play { feed: super::record::Feed, gain: f32, source: SoundSource, pos: Option<[f32; 3]>, range: f32, event: Event },
+    Play {
+        level: Dimension,
+        feed: super::record::Feed,
+        gain: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+        event: Event,
+    },
     /// v1.13 Track 4: `/stopsound` for those plays ([`Command::Stop`]). It
     /// comes this way so that one played after it isn't stopped with them.
-    StopPlayed { source: Option<SoundSource>, event: Option<Event> },
+    StopPlayed { level: Option<Dimension>, source: Option<SoundSource>, event: Option<Event> },
     /// Stops record `id` (it fades over one block).
-    Stop(u64),
+    Stop(LevelId),
     /// Stops every record (leaving a world).
     StopAll,
 }
@@ -176,7 +189,7 @@ const MAX_RECORDS: usize = 8;
 /// A playing record: its feed, resampled from [`RATE`] to the output.
 struct Record {
     /// Its jukebox's ([`super::record::id`]).
-    id: Option<u64>,
+    id: Option<LevelId>,
     feed: super::record::Feed,
     voice: Voice,
     /// The two samples the output lies between, and where.
@@ -188,6 +201,7 @@ struct Record {
 
 #[derive(Clone, Copy)]
 struct Voice {
+    level: Dimension,
     buf: u16,
     /// v1.6 Track 4: `buf` is one of the resource packs' buffers.
     pack: bool,
@@ -221,7 +235,7 @@ struct Ears {
 /// R18: a playing sound instance.
 #[derive(Clone, Copy)]
 struct Instance {
-    id: u64,
+    id: LevelId,
     buf: u16,
     pos: f64,
     pitch: f32,
@@ -239,6 +253,7 @@ struct Instance {
 impl Instance {
     fn voice(&self) -> Voice {
         Voice {
+            level: self.id.0,
             buf: self.buf,
             pack: false,
             event: None,
@@ -356,23 +371,19 @@ fn voice_gains(v: &Voice, listener: [f32; 3], yaw: f32, directional: bool) -> ((
     ((l * a, r * a), None)
 }
 
-/// A voice as heard by whichever ear (the host's or another player's) hears
-/// it loudest, with that ear's [`Binaural`] cues when Directional Audio is on.
-fn heard(
-    v: &Voice,
-    listener: [f32; 3],
-    yaw: f32,
-    others: &[[f32; 4]],
-    directional: bool,
-) -> ((f32, f32), Option<Binaural>) {
-    let mut best = voice_gains(v, listener, yaw, directional);
-    for ear in others {
-        let g = voice_gains(v, [ear[0], ear[1], ear[2]], ear[3], directional);
+/// Choose the loudest ear in the source level, keeping the first ear on
+/// ties. Even unattenuated sounds need a listener in their level.
+fn heard(v: &Voice, ears: &[Ear], directional: bool) -> Option<((f32, f32), Option<Binaural>)> {
+    let mut matching = ears.iter().filter(|ear| ear.level == v.level);
+    let first = matching.next()?;
+    let mut best = voice_gains(v, first.pos, first.yaw, directional);
+    for ear in matching {
+        let g = voice_gains(v, ear.pos, ear.yaw, directional);
         if g.0.0.max(g.0.1) > best.0.0.max(best.0.1) {
             best = g;
         }
     }
-    best
+    Some(best)
 }
 
 /// v1.10 Track 2: sets `ears`' filters for this block and returns each
@@ -430,10 +441,8 @@ pub struct Mixer {
     out_rate: f32,
     voices: [Option<Voice>; MAX_VOICES],
     last_variant: [u16; Sound::COUNT],
-    listener: [f32; 3],
-    yaw: f32,
-    others: [[f32; 4]; MAX_OTHERS],
-    other_count: usize,
+    ears: [Ear; MAX_OTHERS + 1],
+    ear_count: usize,
     music: Option<voxelcraft::music::MusicReader>,
     /// Each category's volume: where it is heading and where it is now
     /// (smoothed so dragging a slider doesn't click). Master is index 0 and
@@ -477,10 +486,8 @@ impl Mixer {
             out_rate,
             voices: [None; MAX_VOICES],
             last_variant: [u16::MAX; Sound::COUNT],
-            listener: [0.0; 3],
-            yaw: 0.0,
-            others: [[0.0; 4]; MAX_OTHERS],
-            other_count: 0,
+            ears: [Ear::default(); MAX_OTHERS + 1],
+            ear_count: 1,
             music: None,
             volume_target: volume,
             volume,
@@ -535,15 +542,18 @@ impl Mixer {
                     for r in self.records.iter_mut().filter(|r| r.id == Some(id)) {
                         r.stopping = true;
                     }
-                    Some((Some(id), feed, gain, SoundSource::Records, Some(pos), range, None))
+                    Some((id.0, Some(id), feed, gain, SoundSource::Records, Some(pos), range, None))
                 }
-                RecordCommand::Play { feed, gain, source, pos, range, event } => {
-                    Some((None, feed, gain, source, pos, range, Some(event)))
+                RecordCommand::Play { level, feed, gain, source, pos, range, event } => {
+                    Some((level, None, feed, gain, source, pos, range, Some(event)))
                 }
-                RecordCommand::StopPlayed { source, event } => {
+                RecordCommand::StopPlayed { level, source, event } => {
                     for r in self.records.iter_mut().filter(|r| r.id.is_none()) {
                         let v = &r.voice;
-                        if source.is_none_or(|s| s.index() as u8 == v.source) && (event.is_none() || event == v.event) {
+                        if level.is_none_or(|d| d == v.level)
+                            && source.is_none_or(|s| s.index() as u8 == v.source)
+                            && (event.is_none() || event == v.event)
+                        {
                             r.stopping = true;
                         }
                     }
@@ -562,11 +572,12 @@ impl Mixer {
                     None
                 }
             };
-            let Some((id, feed, gain, source, pos, range, event)) = start else { continue };
+            let Some((level, id, feed, gain, source, pos, range, event)) = start else { continue };
             if self.records.len() >= MAX_RECORDS || gain.is_nan() {
                 continue;
             }
             let voice = Voice {
+                level,
                 buf: 0,
                 pack: false,
                 event,
@@ -651,16 +662,12 @@ impl Mixer {
 
     pub fn apply(&mut self, cmd: Command) {
         match cmd {
-            Command::Play { sound, variant, gain, pitch, source, pos, range, event } => {
-                self.play(sound, variant, gain, pitch, source, pos, range, event)
+            Command::Play { level, sound, variant, gain, pitch, source, pos, range, event } => {
+                self.play(level, sound, variant, gain, pitch, source, pos, range, event)
             }
-            Command::Listener { pos, yaw } => {
-                self.listener = pos;
-                self.yaw = yaw;
-            }
-            Command::Others { count, ears } => {
-                self.others = ears;
-                self.other_count = (count as usize).min(MAX_OTHERS);
+            Command::Listeners { count, ears } => {
+                self.ears = ears;
+                self.ear_count = (count as usize).min(ears.len());
             }
             Command::Volume(source, g) => {
                 let max = if source == SoundSource::Master { 2.0 } else { 1.0 };
@@ -689,9 +696,9 @@ impl Mixer {
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
             Command::Directional(on) => self.directional = on,
-            Command::Stop { source, sound } => self.stop(source, sound),
-            Command::PlayPack { buf, generation, gain, pitch, source, pos, range, event } => {
-                self.play_pack(buf, generation, gain, pitch, source, pos, range, event)
+            Command::Stop { level, source, sound } => self.stop(level, source, sound),
+            Command::PlayPack { level, buf, generation, gain, pitch, source, pos, range, event } => {
+                self.play_pack(level, buf, generation, gain, pitch, source, pos, range, event)
             }
         }
     }
@@ -702,6 +709,7 @@ impl Mixer {
     #[allow(clippy::too_many_arguments)]
     fn play_pack(
         &mut self,
+        level: Dimension,
         buf: u16,
         generation: u32,
         gain: f32,
@@ -718,6 +726,7 @@ impl Mixer {
             return;
         }
         let mut voice = Voice {
+            level,
             buf,
             pack: true,
             event: Some(event),
@@ -731,7 +740,7 @@ impl Mixer {
             ears: Ears::default(),
         };
         let category = self.volume[source.index()];
-        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
+        let Some((g, _)) = heard(&voice, &self.ears[..self.ear_count], self.directional) else { return };
         let g = (g.0 * category, g.1 * category);
         if g.0.max(g.1) < 1e-4 || self.channels_used() >= STATIC_CHANNELS {
             return;
@@ -742,7 +751,7 @@ impl Mixer {
     }
 
     /// [`Command::Stop`].
-    fn stop(&mut self, source: Option<SoundSource>, sound: Option<Event>) {
+    fn stop(&mut self, level: Option<Dimension>, source: Option<SoundSource>, sound: Option<Event>) {
         let bufs = sound.map(|e| match e {
             Event::Own(s) => {
                 let (first, count) = self.bank.variants(s);
@@ -751,7 +760,8 @@ impl Mixer {
             Event::Named(_) => 0..0,
         });
         let hit = |v: &Voice| {
-            source.is_none_or(|s| s.index() as u8 == v.source)
+            level.is_none_or(|d| d == v.level)
+                && source.is_none_or(|s| s.index() as u8 == v.source)
                 && match (&bufs, v.event) {
                     (None, _) => true,
                     (Some(_), Some(event)) => sound == Some(event),
@@ -771,7 +781,7 @@ impl Mixer {
         // A pack's records name no game sound; what a command streamed
         // stops by [`RecordCommand::StopPlayed`].
         if sound.is_none() && source.is_none_or(|s| s == SoundSource::Records) {
-            for r in self.records.iter_mut().filter(|r| r.id.is_some()) {
+            for r in self.records.iter_mut().filter(|r| r.id.is_some() && level.is_none_or(|d| d == r.voice.level)) {
                 r.stopping = true;
             }
         }
@@ -782,7 +792,7 @@ impl Mixer {
     #[allow(clippy::too_many_arguments)]
     fn instance(
         &mut self,
-        id: u64,
+        id: LevelId,
         sound: Sound,
         variant: u32,
         gain: f32,
@@ -841,6 +851,7 @@ impl Mixer {
     #[allow(clippy::too_many_arguments)]
     fn play(
         &mut self,
+        level: Dimension,
         sound: Sound,
         variant: u32,
         gain: f32,
@@ -867,6 +878,7 @@ impl Mixer {
         }
         self.last_variant[key] = idx;
         let mut voice = Voice {
+            level,
             buf: start as u16 + idx,
             pack: false,
             event,
@@ -881,7 +893,7 @@ impl Mixer {
         };
         // A category turned right down takes no voice at all.
         let category = self.volume[source.index()];
-        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
+        let Some((g, _)) = heard(&voice, &self.ears[..self.ear_count], self.directional) else { return };
         let g = (g.0 * category, g.1 * category);
         if g.0.max(g.1) < 1e-4 {
             return; // out of earshot
@@ -915,7 +927,10 @@ impl Mixer {
         // --- One-shot voices ------------------------------------------------
         for slot in 0..MAX_VOICES {
             let Some(mut v) = self.voices[slot] else { continue };
-            let (target, cues) = heard(&v, self.listener, self.yaw, &self.others[..self.other_count], self.directional);
+            let Some((target, cues)) = heard(&v, &self.ears[..self.ear_count], self.directional) else {
+                self.voices[slot] = None;
+                continue;
+            };
             let category = ramp[v.source as usize].1;
             let target = (target.0 * category, target.1 * category);
             let buf: &[f32] = if v.pack { &self.pack.1[v.buf as usize] } else { &self.bank.buffers[v.buf as usize] };
@@ -971,8 +986,10 @@ impl Mixer {
         for slot in 0..MAX_INSTANCES {
             let Some(mut inst) = self.instances[slot] else { continue };
             let silent = inst.stopping || self.instances_paused;
-            let (g, cues) =
-                heard(&inst.voice(), self.listener, self.yaw, &self.others[..self.other_count], self.directional);
+            let Some((g, cues)) = heard(&inst.voice(), &self.ears[..self.ear_count], self.directional) else {
+                self.instances[slot] = None;
+                continue;
+            };
             let target = if silent {
                 (0.0, 0.0)
             } else {
@@ -1049,11 +1066,14 @@ impl Mixer {
         // stopped ones fade out over the block.
         let step = RATE as f64 / self.out_rate as f64;
         for r in &mut self.records {
+            let Some((g, _)) = heard(&r.voice, &self.ears[..self.ear_count], self.directional) else {
+                r.stopping = true;
+                continue;
+            };
             let silent = r.stopping || self.instances_paused;
             let target = if silent {
                 (0.0, 0.0)
             } else {
-                let g = heard(&r.voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
                 let category = ramp[r.voice.source as usize].1;
                 (g.0 * category, g.1 * category)
             };

@@ -75,7 +75,7 @@ impl Drop for Pack {
 
 /// What an [`Audio`] with no device would have sent to one.
 pub(crate) struct Ear {
-    rx: Receiver<Command>,
+    pub(crate) rx: Receiver<Command>,
     synth: Receiver<Synth>,
     streams: Receiver<RecordCommand>,
     buffers: Receiver<PackBuffers>,
@@ -84,6 +84,7 @@ pub(crate) struct Ear {
 /// One play that reached the mixer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Heard {
+    pub(crate) level: Dimension,
     /// `None` for a pack's file.
     pub(crate) sound: Option<Sound>,
     pub(crate) stream: bool,
@@ -122,16 +123,26 @@ impl Ear {
     pub(crate) fn heard(&self) -> Vec<Heard> {
         let later = self.synth.try_iter().filter_map(|s| s.play);
         let plays = self.rx.try_iter().chain(later).filter_map(|c| match c {
-            Command::Play { sound, gain, pitch, source, pos, range, event, .. } => {
-                Some(Heard { sound: Some(sound), stream: false, source, pos, gain, range, buf: 0, pitch, event })
+            Command::Play { level, sound, gain, pitch, source, pos, range, event, .. } => {
+                Some(Heard { level, sound: Some(sound), stream: false, source, pos, gain, range, buf: 0, pitch, event })
             }
-            Command::PlayPack { buf, gain, pitch, source, pos, range, event, .. } => {
-                Some(Heard { sound: None, stream: false, source, pos, gain, range, buf, pitch, event: Some(event) })
-            }
+            Command::PlayPack { level, buf, gain, pitch, source, pos, range, event, .. } => Some(Heard {
+                level,
+                sound: None,
+                stream: false,
+                source,
+                pos,
+                gain,
+                range,
+                buf,
+                pitch,
+                event: Some(event),
+            }),
             _ => None,
         });
         let streams = self.streams.try_iter().filter_map(|c| match c {
-            RecordCommand::Play { gain, source, pos, range, event, .. } => Some(Heard {
+            RecordCommand::Play { level, gain, source, pos, range, event, .. } => Some(Heard {
+                level,
                 sound: None,
                 stream: true,
                 source,
@@ -326,6 +337,28 @@ fn stopsound_stops_a_packs_event_and_nothing_else() {
     let registry = sounds::load(&pack.stack());
     a.set_pack_sounds(pack::PackSounds::new(&pack.stack(), registry.clone(), 2));
     a.set_pack_streams(pack.stack(), registry);
+    assert_eq!(playing(&mut mixer), (0, 0));
+
+    // The same pack file, streamed event and block position in two views.
+    // Neither a targeted stop nor replacing a block in one reaches the other.
+    let (here, there) = (Dimension::Overworld, Dimension::Nether);
+    let player = Player::new(DVec3::ZERO);
+    a.listen([(here, &player), (there, &player)]);
+    for level in [here, there] {
+        a.set_level(level);
+        play(&mut a, "mypack:hiss", SoundSource::Blocks);
+        play(&mut a, "mypack:theme", SoundSource::Blocks);
+        assert!(a.start_record(IVec3::ZERO, "cat"));
+    }
+    assert_eq!(playing(&mut mixer), (2, 4));
+    a.stop_record(IVec3::ZERO);
+    assert_eq!(playing(&mut mixer), (2, 3));
+    a.stop(Some(SoundSource::Blocks), None);
+    assert_eq!(playing(&mut mixer), (1, 2));
+    a.stop(None, None);
+    assert_eq!(playing(&mut mixer), (1, 2));
+    a.set_level(here);
+    a.stop(None, None);
     assert_eq!(playing(&mut mixer), (0, 0));
 }
 

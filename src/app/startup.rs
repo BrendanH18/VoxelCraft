@@ -828,6 +828,7 @@ impl Game {
                 stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
             }
         }
+        game.sync_listeners();
         game.restore_dimension(&dimension_props, args.server.is_none() && args.join.is_none());
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still

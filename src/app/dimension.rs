@@ -774,11 +774,13 @@ impl Game {
                 self.owned_pearls.leave_level(&mut { entities }, from);
             }
             self.dimension = to;
+            self.audio.set_level(to);
             self.restore_dimension(&props, false);
             if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
                 self.report_load_damage(&notice);
             }
         }
+        self.sync_listeners();
         if let Some(renderer) = self.renderer.get_mut() {
             renderer.clear_world();
         }
@@ -1228,6 +1230,7 @@ impl Game {
         self.session.player.flying = self.session.player.flying && self.session.mode.can_fly();
         self.session.vitals.arrive_at(self.session.player.pos.y);
         self.arrival = None;
+        self.sync_listeners();
         if let Some(at) = ticket_at {
             self.place_portal_ticket(at);
         } else if ticket_here {

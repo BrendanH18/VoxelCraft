@@ -179,6 +179,7 @@ impl Game {
         // v1.10 Track 1: its players, and what they hear and see.
         std::mem::swap(&mut self.agents.players, &mut level.players);
         std::mem::swap(&mut self.audio.tap, &mut level.tap);
+        self.audio.set_level(self.dimension);
         std::mem::swap(&mut self.lan.effects, &mut level.effects);
         std::mem::swap(&mut self.lan.horns, &mut level.horns);
         // R13: each level's entities know their dimension (portal tags).
@@ -188,9 +189,8 @@ impl Game {
 
     /// Runs `f` with background level `i` swapped in as the current one,
     /// unattended: the host and the players in the host's level aren't
-    /// there. v1.10 Track 1: the LAN guests playing in it are
-    /// (`self.agents.players` is the level's), and they alone hear what it
-    /// plays; a level nobody is in plays nothing.
+    /// there. The level's own players hear it through their LAN tap or
+    /// local view. A level nobody is in plays nothing.
     pub(super) fn with_level<R>(&mut self, i: usize, f: impl FnOnce(&mut Self) -> R) -> R {
         let mut level = self.levels.remove(i);
         let attended = level.attended();
@@ -199,7 +199,6 @@ impl Game {
         let was = std::mem::replace(&mut self.unattended, true);
         let host_was = self.host_dimension.replace(host);
         let muted = self.audio.suppress(!attended);
-        let away = self.audio.away(true);
         // v1.10 Track 1: the players held aside keep their IDs reserved,
         // and those of them in the game are still online.
         self.agents.reserve_away(level.players.values().map(|b| (b.id, b.active)));
@@ -208,7 +207,6 @@ impl Game {
         self.across.held.push(level);
         let r = f(self);
         let mut level = self.across.held.pop().unwrap();
-        self.audio.away(away);
         self.audio.suppress(muted);
         self.host_dimension = host_was;
         self.unattended = was;

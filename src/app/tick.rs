@@ -34,6 +34,11 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        // A view can close between frames. Drop its ear before any
+        // level plays sounds, including when the last extra view closed.
+        if self.has_host() {
+            self.sync_listeners();
+        }
         self.settle_bonus_chest();
         self.begin_mod_tick();
         // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a

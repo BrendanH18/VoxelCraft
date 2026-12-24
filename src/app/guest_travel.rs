@@ -248,7 +248,14 @@ impl Game {
 
     /// Takes player `name` out of the level swapped in, on a trip to `to`.
     pub(super) fn depart_player(&mut self, name: &str, to: Dimension, route: TripRoute) {
+        // Queued actions belong to the level the player is leaving.
+        if self.agents.players.get(name).is_some_and(|b| !b.agent.events.is_empty()) {
+            self.agent_sounds();
+        }
         let Some(mut bot) = self.agents.players.remove(name) else { return };
+        if self.split.follow.iter().any(|n| n == name) {
+            self.sync_listeners();
+        }
         bot.agent.leave_level(&mut self.mobs.entities);
         self.lan.forget_menu(name);
         bot.agent.session.vitals.depart(match route {
@@ -396,6 +403,9 @@ impl Game {
             if missing && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())) {
                 peer.chat("Your home bed was missing");
             }
+        }
+        if self.split.follow.contains(&name) {
+            self.sync_listeners();
         }
         if let TripRoute::Pearl { pos } = route {
             // As a pearl landing in the player's own level

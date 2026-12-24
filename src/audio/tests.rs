@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::dsp::{self, RATE};
 use super::export::{stats, wav_bytes};
-use super::mixer::{Command, MAX_OTHERS, MAX_VOICES, Mixer, linear_attenuation, pan_gains};
+use super::mixer::{Command, Ear, MAX_OTHERS, MAX_VOICES, Mixer, linear_attenuation, pan_gains};
 use super::sounds::{Call, ContainerCue, Material, Voice, material};
 use super::*;
 use crate::world::gadgets::Instrument;
@@ -125,12 +125,22 @@ fn test_mixer(buf: Vec<f32>) -> (Mixer, crossbeam_channel::Sender<Command>) {
     (Mixer::new(Arc::new(Bank::uniform(buf)), rx, RATE, 1.0), tx)
 }
 
+fn listeners(list: &[Ear]) -> Command {
+    let mut ears = [Ear::default(); MAX_OTHERS + 1];
+    ears[..list.len()].copy_from_slice(list);
+    Command::Listeners { count: list.len() as u8, ears }
+}
+
 fn play(gain: f32, pos: Option<[f32; 3]>) -> Command {
     play_in(SoundSource::Ui, gain, pos)
 }
 
 fn play_in(source: SoundSource, gain: f32, pos: Option<[f32; 3]>) -> Command {
-    Command::Play { sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0, event: None }
+    play_at(Dimension::default(), source, gain, pos)
+}
+
+fn play_at(level: Dimension, source: SoundSource, gain: f32, pos: Option<[f32; 3]>) -> Command {
+    Command::Play { level, sound: Sound::Click, variant: 0, gain, pitch: 1.0, source, pos, range: 0.0, event: None }
 }
 
 #[test]
@@ -181,7 +191,7 @@ fn mixer_limits_and_caps_voices() {
 fn mixer_master_and_distance() {
     let buf = vec![0.5; 48_000];
     let (mut mixer, tx) = test_mixer(buf);
-    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+    tx.send(listeners(&[Ear::default()])).unwrap();
     // Out of earshot: never becomes a voice.
     tx.send(play(1.0, Some([17.0, 0.0, 0.0]))).unwrap();
     let mut out = vec![0.0; 2 * 512];
@@ -213,9 +223,10 @@ fn horns_and_discs_reach_java_s_linear_range() {
     assert_eq!(linear_attenuation(300.0, 256.0), 0.0);
     for (sound, dist) in [(Sound::Horn(0), 200.0f32), (Sound::Disc(Instrument::ALL[0]), 48.0)] {
         let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
-        tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+        tx.send(listeners(&[Ear::default()])).unwrap();
         let pos = Some([dist, 0.0, 0.0]);
         tx.send(Command::Play {
+            level: Dimension::default(),
             sound,
             variant: 0,
             gain: 1.0,
@@ -235,9 +246,10 @@ fn horns_and_discs_reach_java_s_linear_range() {
     }
     // A disc out of its range takes no voice.
     let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
-    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+    tx.send(listeners(&[Ear::default()])).unwrap();
     let sound = Sound::Disc(Instrument::ALL[0]);
     tx.send(Command::Play {
+        level: Dimension::default(),
         sound,
         variant: 0,
         gain: 1.0,
@@ -289,10 +301,8 @@ fn horns_discs_and_own_voices_have_their_own_buffers() {
 fn split_screen_players_hear_nearby_sounds() {
     let buf = vec![0.5; 48_000];
     let (mut mixer, tx) = test_mixer(buf);
-    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
-    let mut ears = [[0.0; 4]; MAX_OTHERS];
-    ears[0] = [500.0, 0.0, 0.0, 0.0];
-    tx.send(Command::Others { count: 1, ears }).unwrap();
+    let other = Ear { pos: [500.0, 0.0, 0.0], ..Default::default() };
+    tx.send(listeners(&[Ear::default(), other])).unwrap();
     // Far from the host but beside the other player: heard at their ear.
     tx.send(play(1.0, Some([500.0, 0.0, 2.0]))).unwrap();
     let mut out = vec![0.0; 2 * 512];
@@ -302,10 +312,68 @@ fn split_screen_players_hear_nearby_sounds() {
     let a = linear_attenuation(2.0, 16.0) * 0.5;
     assert!((out[1000] - pl * a).abs() < 1e-4 && (out[1001] - pr * a).abs() < 1e-4);
     // Once that player is gone, a new sound there is out of earshot.
-    tx.send(Command::Others { count: 0, ears }).unwrap();
+    tx.send(listeners(&[Ear::default()])).unwrap();
     tx.send(play(1.0, Some([500.0, 0.0, 2.0]))).unwrap();
     mixer.render(&mut out, 2);
     assert!(mixer.active_voices() <= 1);
+}
+
+#[test]
+fn split_screen_voices_use_only_the_ears_in_their_level() {
+    let host = Ear::default();
+    let other = Ear { level: Dimension::Nether, yaw: std::f32::consts::PI, ..host };
+    let pos = Some([0.0, 0.0, 2.0]);
+    for directional in [false, true] {
+        let (mut mixer, _) = test_mixer(vec![0.25; 4096]);
+        mixer.apply(Command::Directional(directional));
+        let mut out = [0.0; 1024];
+        // Coincident ears face opposite directions. Only the Nether ear
+        // should pan this source, even with the host first on a tie.
+        mixer.apply(listeners(&[host, other]));
+        mixer.apply(play_at(other.level, SoundSource::Blocks, 1.0, pos));
+        mixer.render(&mut out, 2);
+        assert!(out[1022] > out[1023] && out[1023] > 0.0);
+        // No Nether view left. Neither the playing voice, a new one nor
+        // a sound with no distance falloff can leak to the host.
+        mixer.apply(listeners(&[host]));
+        for at in [pos, None] {
+            mixer.apply(play_at(other.level, SoundSource::Blocks, 1.0, at));
+        }
+        mixer.render(&mut out, 2);
+        assert!(out.iter().all(|&sample| sample == 0.0));
+        assert_eq!(mixer.active_voices(), 0);
+        // The host's sound has no listener nearby in its own level.
+        mixer.apply(listeners(&[Ear { pos: [100.0; 3], ..host }, other]));
+        mixer.apply(play_at(host.level, SoundSource::Blocks, 1.0, pos));
+        mixer.render(&mut out, 2);
+        assert_eq!(mixer.active_voices(), 0);
+    }
+}
+
+#[test]
+fn split_screen_matching_instance_ids_update_and_stop_independently() {
+    let (mut mixer, _) = test_mixer(vec![0.25; 4096]);
+    let host = Ear::default();
+    let other = Ear { level: Dimension::Nether, ..host };
+    mixer.apply(listeners(&[host, other]));
+    let mut out = [0.0; 1024];
+    mixer.apply(instance(7, 0.25, true, true));
+    mixer.apply(instance_at(other.level, 7, 1.0, true, true));
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 2);
+    assert_eq!(out[1023], 0.3125);
+    mixer.apply(instance_at(other.level, 7, 0.5, true, false));
+    mixer.apply(Command::StopInstance((host.level, 7)));
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 1);
+    assert_eq!(out[1023], 0.125);
+    mixer.apply(Command::Stop { level: Some(host.level), source: None, sound: None });
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 1);
+    mixer.apply(listeners(&[host]));
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_instances(), 0);
+    assert!(out.iter().all(|&sample| sample == 0.0));
 }
 
 #[test]
@@ -427,6 +495,7 @@ fn mix_a_busy_second(mut each: impl FnMut(&Mixer, &[f32])) -> std::time::Duratio
         for i in 0..MAX_VOICES {
             let pos = Some([i as f32 - 16.0, 0.0, 3.0]);
             let _ = tx.try_send(Command::Play {
+                level: Dimension::default(),
                 sound: Sound::Break(Material::Glass),
                 variant: i as u32,
                 gain: 1.0,
@@ -437,7 +506,7 @@ fn mix_a_busy_second(mut each: impl FnMut(&Mixer, &[f32])) -> std::time::Duratio
                 event: None,
             });
         }
-        tx.send(Command::Listener { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3 }).unwrap();
+        tx.send(listeners(&[Ear { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3, ..Default::default() }])).unwrap();
         mixer.render(&mut out, 2);
         each(&mixer, &out);
     }
@@ -873,6 +942,7 @@ fn the_audio_thread_renders_a_first_use_then_plays_it() {
     // A prefetch renders without playing.
     synth_tx.send(Synth { sound: brk, play: None }).unwrap();
     let play = Command::Play {
+        level: Dimension::default(),
         sound: step,
         variant: 0,
         gain: 1.0,
@@ -904,6 +974,7 @@ fn the_mixer_skips_a_lazy_sound_that_isnt_ready() {
     let (tx, rx) = crossbeam_channel::bounded(4);
     let mut mixer = Mixer::new(bank, rx, RATE, 1.0);
     tx.send(Command::Play {
+        level: Dimension::default(),
         sound: step,
         variant: 0,
         gain: 1.0,
@@ -996,8 +1067,12 @@ fn voices_and_instances_share_javas_static_channels() {
 
 /// R18: a sound instance's tick for the test mixer's sound.
 fn instance(id: u64, gain: f32, looping: bool, start: bool) -> Command {
+    instance_at(Dimension::default(), id, gain, looping, start)
+}
+
+fn instance_at(level: Dimension, id: u64, gain: f32, looping: bool, start: bool) -> Command {
     Command::Instance {
-        id,
+        id: (level, id),
         sound: Sound::Click,
         variant: 0,
         gain,
@@ -1033,7 +1108,7 @@ fn sound_instances_loop_follow_their_ticks_and_stop() {
     tx.send(instance(9, 0.0, true, false)).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_instances(), 2);
-    tx.send(Command::StopInstance(9)).unwrap();
+    tx.send(Command::StopInstance((Dimension::default(), 9))).unwrap();
     // Paused: silent but kept; resumed: heard again.
     tx.send(Command::PauseInstances(true)).unwrap();
     mixer.render(&mut out, 2);
@@ -1044,7 +1119,7 @@ fn sound_instances_loop_follow_their_ticks_and_stop() {
     mixer.render(&mut out, 2);
     assert!((out[out.len() - 1] - 0.125).abs() < 1e-5, "{}", out[out.len() - 1]);
     // Stopped: fades out over a block and frees its slot.
-    tx.send(Command::StopInstance(7)).unwrap();
+    tx.send(Command::StopInstance((Dimension::default(), 7))).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_instances(), 0);
     assert_eq!(out[out.len() - 1], 0.0);
@@ -1137,13 +1212,13 @@ fn stop_takes_a_sources_voices_then_a_sounds() {
     let mut out = vec![0.0; 2 * 64];
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 2);
-    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
+    tx.send(Command::Stop { level: None, source: Some(SoundSource::Ui), sound: None }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click.into()) }).unwrap();
+    tx.send(Command::Stop { level: None, source: Some(SoundSource::Ui), sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "the Blocks voice isn't a UI sound");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
+    tx.send(Command::Stop { level: None, source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
@@ -1159,6 +1234,7 @@ fn stop_takes_a_pack_file_by_its_event() {
     let mut out = vec![0.0; 2 * 64];
     mixer.render(&mut out, 2);
     let pack = || Command::PlayPack {
+        level: Dimension::default(),
         buf: 0,
         generation: 1,
         gain: 0.8,
@@ -1171,17 +1247,18 @@ fn stop_takes_a_pack_file_by_its_event() {
     tx.send(pack()).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1);
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder.into()) }).unwrap();
+    tx.send(Command::Stop { level: None, source: None, sound: Some(Sound::Thunder.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another event's stop");
-    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click.into()) }).unwrap();
+    tx.send(Command::Stop { level: None, source: Some(SoundSource::Blocks), sound: Some(Sound::Click.into()) })
+        .unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 1, "another category's stop");
-    tx.send(Command::Stop { source: None, sound: Some(Sound::Click.into()) }).unwrap();
+    tx.send(Command::Stop { level: None, source: None, sound: Some(Sound::Click.into()) }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
     tx.send(pack()).unwrap();
-    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
+    tx.send(Command::Stop { level: None, source: Some(SoundSource::Ui), sound: None }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
@@ -1316,7 +1393,7 @@ fn the_mixer_applies_directional_audio() {
     // Well after the voice's gains have settled.
     buf[300] = 1.0;
     let (mut mixer, tx) = test_mixer(buf);
-    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+    tx.send(listeners(&[Ear::default()])).unwrap();
     tx.send(Command::Directional(true)).unwrap();
     tx.send(play(1.0, Some([0.0, 0.0, 2.0]))).unwrap();
     let mut out = vec![0.0; 2 * 512];
