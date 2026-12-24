@@ -3,7 +3,7 @@
 //! A rising edge is consumed in the server pass, where templates, entities
 //! and the other dimensions are all available.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::World;
 use super::block::Block;
 use super::chunk::chunk_of;
+use super::chunk_records::Owned;
 use super::command_block::Serial;
 use crate::commands::block_nbt::BlockEntityNbt;
 use crate::commands::template::{Mirror, Rotation};
@@ -20,6 +21,8 @@ pub const LIMIT: i32 = 48;
 pub const TEXT_LIMIT: usize = 128;
 pub const RANGE: i32 = 96;
 const MAX_BOXES: usize = 128;
+const MAX_EDGES: usize = 4096;
+const EDGES_PER_PASS: usize = 8;
 
 /// Coordinates only. A spectator never needs the block's private text
 /// or a copy of the template to see its outline.
@@ -250,6 +253,10 @@ impl Entity {
         Some(Self::load(tag.as_compound()?))
     }
 
+    fn fires(&self) -> bool {
+        self.powered && self.mode != Mode::Data && !self.name.is_empty()
+    }
+
     /// Inclusive block bounds, including the origin after reflection.
     pub fn bounds(&self, cell: IVec3) -> Option<(IVec3, IVec3)> {
         if self.size.min_element() < 1 || self.size.max_element() > LIMIT {
@@ -281,27 +288,80 @@ impl BlockEntityNbt for Nbt {
     }
 }
 
+/// The save generation and the order of arrival within the session. The
+/// generation keeps even a pulse still on disk ahead of new ones on restart.
+type Order = (u64, u64);
+
 #[derive(Debug)]
-pub(super) struct Record {
+struct Record {
     entity: Entity,
     /// An evicted chunk can have newer settings than the level file
     /// even if the block itself has not moved.
     changed: u64,
     serial: Serial,
+    /// Snapshots belong to this block entity, never its replacement or a clone.
+    pending: BTreeMap<Order, Entity>,
 }
 
 #[derive(Default, Debug)]
 pub(super) struct StructureBlocks {
-    pub(super) map: BTreeMap<[i32; 3], Record>,
-    edges: VecDeque<(IVec3, Serial, Entity)>,
+    map: BTreeMap<[i32; 3], Record>,
+    /// Index the pending snapshots across blocks in firing order.
+    edges: BTreeMap<Order, IVec3>,
+    last_sequence: u64,
     remote: Vec<Preview>,
+}
+
+impl StructureBlocks {
+    fn unindex(&mut self, record: &Record) {
+        for order in record.pending.keys() {
+            self.edges.remove(order);
+        }
+    }
+
+    fn remove(&mut self, p: [i32; 3]) {
+        if let Some(old) = self.map.remove(&p) {
+            self.unindex(&old);
+        }
+    }
+
+    fn replace(&mut self, p: [i32; 3], entity: Entity, changed: u64) {
+        let record = Record { entity, changed, serial: Serial::default(), pending: BTreeMap::new() };
+        if let Some(old) = self.map.insert(p, record) {
+            self.unindex(&old);
+        }
+    }
+
+    /// The optional fourth field extends the original version-1 row. A
+    /// pulse's owner and generation are implicit in the row, like its latch.
+    fn encode(map: &BTreeMap<[i32; 3], Record>) -> String {
+        let blocks: Vec<_> = map
+            .iter()
+            .map(|(p, r)| {
+                if r.pending.is_empty() {
+                    return json!([p, r.entity.to_snbt(), r.changed]);
+                }
+                let pending: Vec<_> = r.pending.iter().map(|(order, e)| (order, e.to_snbt())).collect();
+                json!([p, r.entity.to_snbt(), r.changed, pending])
+            })
+            .collect();
+        json!({"version": 1, "blocks": blocks}).to_string()
+    }
+
+    pub(super) fn take_chunks(&mut self, at: &dyn Fn(IVec3) -> bool) -> impl Iterator<Item = (IVec3, String)> {
+        let taken = self.map.take_where(at);
+        for record in taken.values() {
+            self.unindex(record);
+        }
+        taken.by_chunk().into_iter().map(|(c, records)| (c, Self::encode(&records)))
+    }
 }
 
 impl World {
     fn structure_record_mut(&mut self, p: IVec3) -> Option<&mut Record> {
         let generation = self.save_generation().saturating_add(1);
         let record = self.structure_blocks.map.get_mut(&p.to_array())?;
-        record.changed = generation;
+        record.changed = record.changed.max(generation);
         Some(record)
     }
 
@@ -316,9 +376,9 @@ impl World {
             }
             let changed = self.save_generation().saturating_add(1);
             let entity = Entity { mode, ..Entity::default() };
-            self.structure_blocks.map.insert(p.to_array(), Record { entity, changed, serial: Serial::default() });
+            self.structure_blocks.replace(p.to_array(), entity, changed);
         } else if old.is_structure_block() {
-            self.structure_blocks.map.remove(&p.to_array());
+            self.structure_blocks.remove(p.to_array());
         }
     }
 
@@ -357,6 +417,9 @@ impl World {
             && let Some(record) = self.structure_blocks.map.get_mut(&p.to_array())
         {
             record.serial = Serial::default();
+            for order in std::mem::take(&mut record.pending).into_keys() {
+                self.structure_blocks.edges.remove(&order);
+            }
         }
     }
 
@@ -365,29 +428,48 @@ impl World {
             return;
         }
         let power = self.redstone_power(p) > 0;
-        let room = self.structure_blocks.edges.len() < 4096;
+        let room = self.structure_blocks.edges.len() < MAX_EDGES;
+        let next = self.structure_blocks.last_sequence.checked_add(1);
         let Some(record) = self.structure_record_mut(p) else { return };
         if power == record.entity.powered {
             return;
         }
         record.entity.powered = power;
-        if power && room && record.entity.mode != Mode::Data && !record.entity.name.is_empty() {
+        if room
+            && record.entity.fires()
+            && let Some(seq) = next
+        {
             // A command can change the mode or name before the server
             // processes this pulse. Run the action the rising edge saw.
-            let fired = (p, record.serial, record.entity.clone());
-            self.structure_blocks.edges.push_back(fired);
+            let order = (record.changed, seq);
+            record.pending.insert(order, record.entity.clone());
+            self.structure_blocks.edges.insert(order, p);
+            self.structure_blocks.last_sequence = seq;
         }
     }
 
     pub fn has_structure_edges(&self) -> bool {
-        !self.structure_blocks.edges.is_empty()
+        self.structure_blocks.edges.values().any(|&p| self.chunk_loaded(chunk_of(p)))
     }
 
     pub(crate) fn take_structure_edges(&mut self) -> Vec<(IVec3, Serial, Entity)> {
-        // Edges caused by loading a template wait for the next pass. Limit
-        // the work of a clock triggering many large structures at once.
-        let count = self.structure_blocks.edges.len().min(8);
-        self.structure_blocks.edges.drain(..count).collect()
+        // The level file can arrive before the blocks. Skip sleeping chunks
+        // without losing their place or holding up work in loaded chunks.
+        let changed = self.save_generation().saturating_add(1);
+        let blocks = &mut self.structure_blocks;
+        blocks
+            .edges
+            .extract_if(.., |_, p| self.chunks.contains_key(&chunk_of(*p)))
+            .take(EDGES_PER_PASS)
+            .filter_map(|(order, p)| {
+                let record = blocks.map.get_mut(&p.to_array())?;
+                let entity = record.pending.remove(&order)?;
+                // Consumption is a change even if the action fails or leaves
+                // the settings alone. A later eviction must supersede the save.
+                record.changed = record.changed.max(changed);
+                Some((p, record.serial, entity))
+            })
+            .collect()
     }
 
     pub fn has_structure_blocks(&self) -> bool {
@@ -454,9 +536,7 @@ impl World {
     }
 
     pub fn structure_blocks_to_string(&self) -> String {
-        let blocks: Vec<_> =
-            self.structure_blocks.map.iter().map(|(p, r)| (p, r.entity.to_snbt(), r.changed)).collect();
-        json!({"version": 1, "blocks": blocks}).to_string()
+        StructureBlocks::encode(&self.structure_blocks.map)
     }
 
     pub fn load_structure_blocks(&mut self, text: &str) {
@@ -474,8 +554,20 @@ impl World {
             if changed <= after || self.structure_blocks.map.get(&p).is_some_and(|r| r.changed > changed) {
                 continue;
             }
-            if let Some(entity) = row[1].as_str().and_then(Entity::from_snbt) {
-                self.structure_blocks.map.insert(p, Record { entity, changed, serial: Serial::default() });
+            let Some(entity) = row[1].as_str().and_then(Entity::from_snbt) else { continue };
+            let blocks = &mut self.structure_blocks;
+            blocks.replace(p, entity, changed);
+            let record = blocks.map.get_mut(&p).unwrap();
+            let room = MAX_EDGES - blocks.edges.len();
+            for edge in row[3].as_array().into_iter().flatten().take(room) {
+                let Ok(order) = serde_json::from_value::<Order>(edge[0].clone()) else { continue };
+                if order.0 == 0 || order.0 > changed || order.1 == 0 || blocks.edges.contains_key(&order) {
+                    continue;
+                }
+                let Some(fired) = edge[1].as_str().and_then(Entity::from_snbt).filter(Entity::fires) else { continue };
+                blocks.last_sequence = blocks.last_sequence.max(order.1);
+                blocks.edges.insert(order, IVec3::from_array(p));
+                record.pending.insert(order, fired);
             }
         }
     }

@@ -22,12 +22,13 @@ use voxelcraft::nbt::{Compound, Tag, binary};
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::session::PlayerSession;
 use voxelcraft::session::interact::{UseContext, Used};
-use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
 use voxelcraft::world::redstone_blocks::REDSTONE_BLOCK;
 use voxelcraft::world::region::RegionStore;
+use voxelcraft::world::storage::{LevelInfo, Storage};
 use voxelcraft::world::structure_block::{Action, Entity, Mode, template_id};
 use voxelcraft::world::terrain::{Dimension, Generator};
+use voxelcraft::world::{GENERATION_KEY, REGION_KEY, World};
 
 const P: IVec3 = IVec3::new(8, 80, 8);
 const D: Dimension = Dimension::Overworld;
@@ -78,6 +79,55 @@ impl Game {
         self.world.set_block(P - IVec3::X, REDSTONE_BLOCK);
         self.server().run_command_blocks(0);
         self.world.set_block(P - IVec3::X, Block::AIR);
+    }
+
+    fn with_disk_template(name: &str) -> Self {
+        let mut game = Self::new(name);
+        let (store, _) = RegionStore::open(game.root.join("region"), true).unwrap();
+        game.world.attach_regions(store, Some(Default::default()), 0, true);
+        game.world.set_block(P + IVec3::X, Block::STONE);
+        assert!(game.edit(Action::Save, save()).unwrap().starts_with("Structure saved"));
+        game
+    }
+
+    fn queue_load(&mut self, p: IVec3, target: IVec3) {
+        let load = Entity { mode: Mode::Load, offset: target - p, ..save() };
+        assert!(self.world.set_structure_block(p, load));
+        self.queue_pulse(p);
+    }
+
+    fn queue_pulse(&mut self, p: IVec3) {
+        assert!(self.world.set_block(p - IVec3::X, REDSTONE_BLOCK));
+        assert!(self.world.structure_block(p).unwrap().powered);
+        assert!(self.world.set_block(p - IVec3::X, Block::AIR));
+    }
+
+    fn checkpoint(&mut self) {
+        self.world.save_records(Vec::new());
+        self.world.flush_regions().unwrap();
+        let mut level = LevelInfo { seed: 1, player: None, props: Default::default() };
+        level.props.insert(REGION_KEY.into(), self.world.region_chunks_to_string());
+        level.props.insert(GENERATION_KEY.into(), self.world.save_generation().to_string());
+        if self.world.has_structure_blocks() {
+            level.props.insert("structure_blocks".into(), self.world.structure_blocks_to_string());
+        }
+        Storage::new(&self.root).save_level(&level).unwrap();
+    }
+
+    fn reopen(&mut self) {
+        self.world.flush_regions().unwrap();
+        let level = Storage::new(&self.root).load_level().unwrap();
+        self.world = World::new_headless(Arc::new(Generator::new(level.seed)), Default::default(), 2);
+        self.entities = Entities::new(level.seed);
+        let (store, damage) = RegionStore::open(self.root.join("region"), true).unwrap();
+        assert!(damage.is_empty());
+        let chunks = World::parse_region_chunks(&level.props[REGION_KEY]);
+        let generation = level.props[GENERATION_KEY].parse().unwrap();
+        self.world.attach_regions(store, Some(chunks), generation, true);
+        if let Some(blocks) = level.props.get("structure_blocks") {
+            self.world.load_structure_blocks(blocks);
+        }
+        self.packs = PackManager::open(Some(&self.root), &DataPackConfig::default());
     }
 
     fn file(&self) -> PathBuf {
@@ -515,6 +565,187 @@ fn a_short_pulse_keeps_its_action_and_a_later_edit_and_falling_edge_survive() {
     g.world.set_block(P, Block::STRUCTURE_BLOCK);
     g.server().run_command_blocks(0);
     assert_eq!(g.world.get_block(target), Some(Block::AIR));
+}
+
+#[test]
+fn a_saved_pulse_waits_for_its_chunk_and_uses_the_settings_at_the_edge() {
+    let mut g = Game::with_disk_template("saved-pulse");
+    let target = P + 3 * IVec3::Z;
+    g.queue_load(P, target);
+    g.edit(Action::Update, Entity { mode: Mode::Data, name: "test:later".into(), ..save() });
+    let edited = g.settings();
+    let serial = g.world.structure_serial(P).unwrap();
+    let far = P + 32 * IVec3::X;
+    g.world.load_test_column(IVec2::X, 64);
+    g.world.set_block(far, Block::STRUCTURE_BLOCK);
+    g.world.set_structure_block(far, Entity { mode: Mode::Load, offset: IVec3::Z, ..save() });
+    g.world.set_block(far - IVec3::X, REDSTONE_BLOCK);
+    g.checkpoint();
+    g.reopen();
+    // A pass can run in another part of the level before this column streams in.
+    g.world.load_test_column(IVec2::X, 64);
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(P), None);
+    assert_eq!(g.world.get_block(far + IVec3::Z), Some(Block::STONE));
+    assert!(g.world.structure_block(far).unwrap().powered);
+    // Autosaving now moves the waiting pulse from the level to its region.
+    g.world.set_block(far + IVec3::Z, Block::AIR);
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::X, 64);
+    assert!(!g.world.has_structure_edges(), "a saved high latch must not retrigger");
+    g.world.load_test_column(IVec2::ZERO, 64);
+    assert!(!g.world.structure_serial(P).unwrap().is(serial));
+    assert_eq!(g.world.get_block(target), Some(Block::AIR));
+    assert!(g.world.has_structure_edges());
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(target), Some(Block::STONE));
+    assert_eq!(g.settings(), edited);
+    assert!(!g.world.has_structure_edges());
+}
+
+#[test]
+fn evicted_pulses_rejoin_in_firing_order_and_only_eight_run_per_pass() {
+    let mut g = Game::with_disk_template("evicted-pulses");
+    g.world.load_test_column(IVec2::X, 64);
+    let far = P + 32 * IVec3::X;
+    g.world.set_block(far, Block::STRUCTURE_BLOCK);
+    let target = |i| P + (i + 2) * IVec3::Z;
+    for i in 0..9 {
+        g.queue_load(if i % 2 == 0 { far } else { P }, target(i));
+    }
+    g.world.unload_test_column(IVec2::X);
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::ZERO, 64);
+    // The next pulse follows the ninth even though it is still on disk.
+    g.queue_load(P, target(9));
+    g.world.load_test_column(IVec2::X, 64);
+    g.server().run_command_blocks(0);
+    for i in 0..10 {
+        assert_eq!(g.world.get_block(target(i)), Some(if i < 8 { Block::STONE } else { Block::AIR }));
+    }
+    assert!(g.world.has_structure_edges());
+    // Save between passes. Clearing the first target makes a replay visible.
+    g.world.set_block(target(0), Block::AIR);
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::ZERO, 64);
+    g.world.load_test_column(IVec2::X, 64);
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(target(0)), Some(Block::AIR));
+    assert_eq!(g.world.get_block(target(8)), Some(Block::STONE));
+    assert_eq!(g.world.get_block(target(9)), Some(Block::STONE));
+    assert!(!g.world.has_structure_edges());
+}
+
+#[test]
+fn restored_save_load_and_corner_pulses_run_in_order_with_a_fresh_cache() {
+    let mut g = Game::with_disk_template("ordered-pulses");
+    let disk = fs::read(g.file()).unwrap();
+    let loader = P + 8 * IVec3::X;
+    g.world.set_block(loader, Block::STRUCTURE_BLOCK);
+    let first = loader + 3 * IVec3::Z;
+    let second = loader + 6 * IVec3::Z;
+
+    // Save dirt in memory, load it, forget it, then load stone from disk.
+    // Grouping actions by source would run the Corner before both Loads.
+    g.world.set_block(P + IVec3::X, Block::DIRT);
+    g.queue_pulse(P);
+    g.queue_load(loader, first);
+    g.edit(Action::Update, Entity { mode: Mode::Corner, ..save() });
+    g.queue_pulse(P);
+    g.queue_load(loader, second);
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::ZERO, 64);
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(first), Some(Block::DIRT));
+    assert_eq!(g.world.get_block(second), Some(Block::STONE));
+    assert_eq!(fs::read(g.file()).unwrap(), disk);
+    assert!(!g.world.has_structure_edges());
+}
+
+#[test]
+fn recovery_keeps_new_pulses_and_does_not_replay_consumed_or_cancelled_ones() {
+    let mut g = Game::with_disk_template("recovered-pulses");
+    let cloned = P + 4 * IVec3::X;
+    let replaced = P + 8 * IVec3::X;
+    let later = P + 12 * IVec3::X;
+    let target = |p| p + 3 * IVec3::Z;
+    for p in [cloned, replaced, later] {
+        g.world.set_block(p, Block::STRUCTURE_BLOCK);
+    }
+    for p in [P, cloned, replaced] {
+        g.queue_load(p, target(p));
+    }
+    // Consuming this Load won't update the preview or otherwise edit its owner.
+    g.edit(Action::Update, Entity { mode: Mode::Data, ..save() });
+    g.checkpoint();
+
+    let copy = g.world.contents(cloned);
+    g.world.set_contents(cloned, &copy);
+    g.world.set_block(replaced, Block::AIR);
+    g.world.set_block(replaced, Block::STRUCTURE_BLOCK);
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(target(P)), Some(Block::STONE));
+    g.world.set_block(target(P), Block::AIR);
+    g.queue_load(later, target(later));
+    g.world.unload_test_column(IVec2::ZERO);
+
+    // The newer region record reached disk but the next level file didn't.
+    g.reopen();
+    g.world.load_test_column(IVec2::ZERO, 64);
+    g.server().run_command_blocks(0);
+    for p in [P, cloned, replaced] {
+        assert_eq!(g.world.get_block(target(p)), Some(Block::AIR));
+    }
+    assert_eq!(g.world.get_block(target(later)), Some(Block::STONE));
+    assert!(!g.world.has_structure_edges());
+}
+
+#[test]
+fn version_one_latches_and_invalid_snapshots_do_not_invent_pulses() {
+    let mut g = Game::new("legacy-pulses");
+    let load = Entity { mode: Mode::Load, powered: true, ..save() };
+    let p = P.to_array();
+    let snbt = load.to_snbt();
+    let legacy = serde_json::json!({"version": 1, "blocks": [[p, snbt, 1]]});
+    g.world.load_structure_blocks(&legacy.to_string());
+    assert_eq!(g.settings(), load);
+    assert!(!g.world.has_structure_edges());
+
+    let data = Entity { mode: Mode::Data, ..load.clone() };
+    let low = Entity { powered: false, ..load.clone() };
+    let invalid = serde_json::json!({"version": 1, "blocks": [[p, snbt, 1, [
+        [[1, 1], data.to_snbt()], [[1, 2], low.to_snbt()], [[1, 3], "broken"],
+        [[2, 4], snbt], [[1, 0], snbt]
+    ]]]});
+    g.world.load_structure_blocks(&invalid.to_string());
+    assert!(!g.world.has_structure_edges());
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&g.world.structure_blocks_to_string()).unwrap(), legacy);
+}
+
+#[test]
+fn restored_pulses_share_the_level_limit_and_are_cancelled_when_cloned_over() {
+    let mut g = Game::new("pulse-limit");
+    let other = P + 4 * IVec3::X;
+    g.world.set_block(other, Block::STRUCTURE_BLOCK);
+    let snbt = Entity { powered: true, mode: Mode::Load, ..save() }.to_snbt();
+    let pulses = |start| (start..start + 2050).map(|i| ((1, i), &snbt)).collect::<Vec<_>>();
+    for (p, start) in [(P, 1), (other, 2051)] {
+        let text = serde_json::json!({"version": 1, "blocks": [[p.to_array(), snbt, 1, pulses(start)]]});
+        g.world.load_structure_blocks(&text.to_string());
+    }
+    let saved: serde_json::Value = serde_json::from_str(&g.world.structure_blocks_to_string()).unwrap();
+    let counts: Vec<_> =
+        saved["blocks"].as_array().unwrap().iter().map(|row| row[3].as_array().unwrap().len()).collect();
+    assert_eq!(counts, [2050, 2046]);
+    for p in [P, other] {
+        let copy = g.world.contents(p);
+        g.world.set_contents(p, &copy);
+    }
+    assert!(!g.world.has_structure_edges());
 }
 
 #[test]

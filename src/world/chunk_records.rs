@@ -293,7 +293,17 @@ fn systems() -> [System; 24] {
             load_command_blocks,
             [a b: command_blocks.map, c d: command_blocks.placed]
         ),
-        system!("structure_blocks", structure_blocks_to_string, load_structure_blocks, [a b: structure_blocks.map]),
+        // The records own their pending pulses. Update the level-wide order
+        // index as they leave and rejoin, sharing one queue limit on load.
+        System {
+            key: "structure_blocks",
+            take: |w, at, out| {
+                for (c, text) in w.structure_blocks.take_chunks(at) {
+                    out.entry(c).or_default().push(("structure_blocks".into(), text));
+                }
+            },
+            load: World::load_structure_blocks,
+        },
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
         system!("legacy_walls", legacy_walls_to_string, load_legacy_walls, [a b: legacy_walls]),
