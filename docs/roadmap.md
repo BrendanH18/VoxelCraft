@@ -4597,8 +4597,12 @@ track this build. Work is in progress on three parts.
   are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
-  can run after a reload. Commands can now summon [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
-  and set [entity flags](verification/2026-12-24-v1.15-entity-flags.md).
+  can run after a reload. Commands cover all 161 summonable IDs in the
+  26.4.1 registry, including [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
+  and the [giant](verification/2026-12-24-v1.15-giant.md).
+  [Entity flags](verification/2026-12-24-v1.15-entity-flags.md) also apply
+  to [projectiles and short-lived objects](verification/2026-12-24-v1.15-object-flags.md).
+  Each type supports a subset of the reference NBT fields.
   Projectile owners keep their UUID through portal travel and saves.
   `execute on origin` can follow that UUID into another loaded level.
   [Mods](mods.md#entity) can find falling blocks, projectiles and clouds

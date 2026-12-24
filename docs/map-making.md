@@ -130,6 +130,12 @@ shows flames without lighting the entity on fire. See the
 and the [summon examples](verification/2026-12-24-v1.15-summon-objects.md)
 for projectiles, vehicles and other objects.
 
+For a larger landmark, stand in the open on a difficulty above Peaceful
+and run `/summon giant ~6 ~ ~ {Tags:["landmark"],PersistenceRequired:true}`.
+The [giant](verification/2026-12-24-v1.15-giant.md) stands twelve blocks
+tall. It can fall and take damage, but it has no attack or pursuit goals.
+Use `/kill @e[type=giant,tag=landmark]` to remove the ones you tagged.
+
 With the workshop enabled, these two lines in a function light a path
 before anyone visits. The first sets a location in the room. The second
 places a sea lantern there if the space is empty.
