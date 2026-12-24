@@ -167,8 +167,8 @@ pub struct Args {
     pub hardcore: bool,
     /// `--gamerule name=value`: rules set on the world once loaded (repeatable).
     pub gamerules: Vec<(String, String)>,
-    /// `--dimension`: start in the Overworld, Nether or End.
-    pub dimension: Option<world::terrain::Dimension>,
+    /// Resolved against the world's packs after opening its selection.
+    pub dimension: Option<String>,
     /// Blocks to set once the world has loaded (debugging/screenshots).
     pub place: Vec<(glam::IVec3, world::block::Block)>,
     /// `--command`: console lines to run once the scene is placed
@@ -506,8 +506,8 @@ voxelcraft [options]
   --time <0..1>     starting time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight)
   --weather <w>     start with clear skies, rain or a thunderstorm (clear,
                     rain, thunder)
-  --dimension <d>   start in overworld, nether or end (arriving through a
-                    portal unless --pose is given)
+  --dimension <d>   start in overworld, nether, end or a pack's namespace:path
+                    (custom levels keep your position unless --pose is given)
   --screenshot <f>  wait for the world to load, save a PNG and exit
   --camera <first|third|front>  starting camera perspective (F5 cycles in game)
   --pose x,y,z,yaw,pitch  start flying at this position (degrees)
@@ -1306,8 +1306,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--gamerule" => args.gamerules.push(voxelcraft::capture::parse_gamerule(&value("--gamerule")?)?),
             "--dimension" => {
                 let v = value("--dimension")?;
-                let dim = world::terrain::Dimension::from_name(&v);
-                args.dimension = Some(dim.ok_or(format!("--dimension: expected overworld, nether or end, got {v}"))?);
+                if !world::terrain::Dimension::BUILTINS.iter().any(|d| d.name() == v)
+                    && (v.len() > world::custom_dimension::MAX_ID || !world::storage::valid_custom_dimension_id(&v))
+                {
+                    return Err(format!("--dimension: expected overworld, nether, end or namespace:path, got {v}"));
+                }
+                args.dimension = Some(v);
             }
             "--health" => args.health = Some(value("--health")?.parse().map_err(|_| "bad --health")?),
             "--air" => args.air = Some(value("--air")?.parse().map_err(|_| "bad --air")?),
@@ -1415,7 +1419,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
     }
     // The Nether benchmark scene starts there, arriving through a portal.
     if args.benchmark_scene.as_deref() == Some("nether") {
-        args.dimension = Some(world::terrain::Dimension::Nether);
+        args.dimension = Some("nether".to_owned());
     }
     Ok(args)
 }

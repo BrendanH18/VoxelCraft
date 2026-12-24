@@ -421,6 +421,21 @@ impl World {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_lodestone_in_a_nested_level_never_splits_a_slot() {
+        // A pack recipe can put even a compass on a campfire.
+        let level = crate::world::custom_dimension::saved_reference("example_maps:rooms/blue_box").unwrap();
+        let mut slots = Slots::default();
+        slots.items[0] = Some(Stack {
+            lodestone: Some(crate::inventory::Lodestone { target: Some((IVec3::new(5, -13, 10), level)) }),
+            ..Stack::new(Item::COMPASS, 1)
+        });
+        slots.items[2] = Some(Stack::new(Item::POTATO, 1));
+        slots.progress[0] = 17;
+        slots.total[0] = 41;
+        assert_eq!(Slots::deserialize(&slots.serialize()), Some(slots));
+    }
+
     /// v1.7 Track 1: a slot's recipe time (`CookingTotalTimes`) is saved
     /// when it isn't the built-in 600; older saves read as 600.
     #[test]

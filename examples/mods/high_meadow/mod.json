@@ -1,0 +1,9 @@
+{
+  "id": "high_meadow",
+  "name": "High Meadow",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A second landscape with a single meadow biome.",
+  "authors": ["The VoxelCraft contributors"],
+  "license": "MIT OR Apache-2.0"
+}

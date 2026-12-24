@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:overworld",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:plains",
+      "layers": [
+        {"height": 1, "block": "minecraft:bedrock"},
+        {"height": 126, "block": "minecraft:stone"},
+        {"height": 1, "block": "minecraft:light_blue_concrete"}
+      ],
+      "features": false,
+      "lakes": false,
+      "structure_overrides": []
+    }
+  }
+}

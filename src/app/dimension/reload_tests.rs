@@ -61,7 +61,7 @@ fn flying(game: &Game) -> BTreeMap<String, String> {
 }
 
 /// Waits for the chunk at `at`, with the game standing still.
-fn load(game: &mut Game, at: DVec3) {
+pub(super) fn load(game: &mut Game, at: DVec3) {
     let until = Instant::now() + Duration::from_secs(60);
     while game.world.get_block(at.floor().as_ivec3()).is_none() {
         assert!(Instant::now() < until, "the chunk loads");

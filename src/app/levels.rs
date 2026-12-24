@@ -84,6 +84,50 @@ impl Level {
     }
 }
 
+/// Inputs needed to open another level without borrowing any player, or
+/// the current world's mutable state. A command may need these while it
+/// already holds both.
+pub(super) struct Loader {
+    generator: std::sync::Arc<crate::world::terrain::Generator>,
+    mods: voxelcraft::mods::Mods,
+    render_distance: i32,
+    simulation_distance: i32,
+    writable: bool,
+}
+
+impl Loader {
+    pub(super) fn new(game: &Game) -> Self {
+        Self {
+            generator: game.world.generator.clone(),
+            mods: game.mods.server.clone(),
+            render_distance: game.settings.render_distance,
+            simulation_distance: game.settings.simulation_distance,
+            // The dedicated server's main world is writable before Game::server
+            // is installed. Scripted runs stay read-only.
+            writable: game.settings_path.is_some() || game.world.writes_records(),
+        }
+    }
+
+    pub(super) fn open(
+        &self,
+        root: &crate::world::storage::Storage,
+        overworld: &std::collections::BTreeMap<String, String>,
+        d: Dimension,
+    ) -> (Level, Option<String>) {
+        let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
+        let mut world = World::new(std::sync::Arc::new(self.generator.sibling(d)), chunks, self.render_distance);
+        world.set_simulation_distance(self.simulation_distance);
+        world.set_background(true);
+        let regions = dimension::attach_regions(&mut world, root, d, &props, self.writable);
+        let mut entities = crate::entity::Entities::new(self.generator.seed);
+        let mut tickets = Tickets::default();
+        dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
+        let level = Level::new(d, world, entities, tickets, EmptyTime::default());
+        log::info!("the {} runs in the background", d.name());
+        (level, notice.into_iter().chain(regions).reduce(|a, b| format!("{a} {b}")))
+    }
+}
+
 /// `MinecraftServer.getAllLevels`' order: the Overworld, then the Nether,
 /// then the End, followed by the packs' resource keys.
 pub(super) fn order(d: Dimension) -> (u8, &'static str) {
@@ -108,7 +152,7 @@ pub(super) fn waiting_levels(
     let wanted =
         arrivals.iter().map(|a| a.to).chain(owed_portals.then_some(Dimension::Nether)).chain(pearls.iter().copied());
     for d in wanted {
-        if !live.contains(&d) && !out.contains(&d) {
+        if !live.contains(&d) && !out.contains(&d) && Dimension::from_name(d.name()) == Some(d) {
             out.push(d);
         }
     }
@@ -201,28 +245,14 @@ impl Game {
         if let Some(i) = self.level_index(d) {
             return i;
         }
-        let (chunks, props, notice) = dimension::load_dimension(&self.storage, d, &self.overworld_props);
-        let seed = self.world.generator.seed;
-        let mut world =
-            World::new(std::sync::Arc::new(self.world.generator.sibling(d)), chunks, self.settings.render_distance);
-        world.set_simulation_distance(self.settings.simulation_distance);
-        world.set_background(true);
-        // A dedicated server has no desktop settings path. Its main world
-        // is already writable when startup opens levels with saved tickets,
-        // before Game::server is installed. Scripted runs stay read-only.
-        let writable = self.settings_path.is_some() || self.world.writes_records();
-        let region_notice = dimension::attach_regions(&mut world, &self.storage, d, &props, writable);
-        log::info!("the {} runs in the background", d.name());
-        self.levels.push(Level::new(
-            d,
-            world,
-            crate::entity::Entities::new(seed),
-            Tickets::default(),
-            EmptyTime::default(),
-        ));
-        let i = self.levels.len() - 1;
-        self.with_level(i, |g| g.restore_dimension(&props, false));
-        if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
+        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, d))
+    }
+
+    pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
+        let i = self.levels.len();
+        self.levels.push(level);
+        self.with_level(i, |g| g.restore_rides(false));
+        if let Some(notice) = notice {
             self.report_load_damage(&notice);
         }
         i
@@ -657,6 +687,16 @@ mod tests {
     use super::super::portal_travel::{PortalArrival, Route, arrivals_text, parse_arrivals};
     use super::*;
     use crate::world::portal::PortalTrip;
+
+    #[test]
+    fn missing_packs_keep_travellers_without_opening_a_level() {
+        let text = r#"[{"to":"demo:away/land","route":"at","pos":[1,2,3],"batch":[["items","[]"]]}]"#;
+        let arrivals = parse_arrivals(text);
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].to.name(), "demo:away/land");
+        assert!(waiting_levels(&arrivals, false, &[], &[]).is_empty());
+        assert_eq!(parse_arrivals(&arrivals_text(&arrivals)), arrivals);
+    }
 
     /// v1.0 final F11: a save from before F11 with entities waiting for
     /// other dimensions (Track F2's `portal_arrivals`), portals owed to the

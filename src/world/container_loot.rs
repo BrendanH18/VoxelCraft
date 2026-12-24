@@ -65,7 +65,7 @@ impl World {
         let loot = self.take_container_loot(p)?;
         // At a generated bastion site the explicit table supersedes the
         // old first-open marker, even when automation got here first.
-        if self.generator.dimension == super::terrain::Dimension::Nether {
+        if self.generator.shape == super::terrain::Dimension::Nether {
             self.unpack_loot(p);
         }
         let size = super::chest::block_slots(block);

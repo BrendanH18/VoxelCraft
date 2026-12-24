@@ -77,6 +77,9 @@ fn keys_survive_world_switch_pack_removal_and_restore() {
     let mut client = Default::default();
     maps::apply(&mut client, &received);
     assert_eq!(client[&1], *map);
+    let mut invalid = received;
+    invalid.dimension = "minecraft:the_nether".into();
+    assert!(Packet::Map(invalid).encode().is_err(), "a built-in cannot use a custom map tag");
 
     let changed = registry(ID, stem(WorldKind::Amplified));
     changed.install();
@@ -96,6 +99,13 @@ fn keys_survive_world_switch_pack_removal_and_restore() {
     assert_eq!(Inventory::deserialize(&dormant.serialize()).unwrap().slots, inventory.slots);
     assert_eq!(MapStorage::load(&dormant_maps.serialize()), Some(saved));
     Registry::default().install();
+
+    // Even if an untrusted save fills the missing-key table, a new
+    // world can still intern real definitions, and old keys still load.
+    assert!((0..=4096).any(|n| custom_dimension::saved_reference(&format!("missing:map_{n}")).is_none()));
+    let independent = registry("other:room", stem(WorldKind::Default));
+    assert_eq!(independent.custom()[0].name(), "other:room");
+    assert_eq!(Inventory::deserialize(&text).unwrap().slots, dormant.slots);
 }
 
 #[test]
@@ -136,11 +146,18 @@ fn sibling_levels_keep_their_own_land_even_in_a_debug_world() {
         assert_eq!(custom.coordinate_scale(), shape.coordinate_scale());
         assert_eq!(custom.has_skylight(), shape.has_skylight());
         assert_eq!(custom.other(), Dimension::Nether);
+        assert_eq!(original.tint_biomes(0, 0), g.tint_biomes(0, 0));
+        assert_eq!(original.snow_lines(0, 0), g.snow_lines(0, 0));
         for y in [0, 2, 4] {
             let c = IVec3::new(1, y, -1);
             assert!(ChunkData::diff(&original.generate(c), &g.generate(c), 0).is_some(), "{shape:?} at {c}");
         }
     }
+    let mut cave = stem(WorldKind::Default);
+    cave["type"] = "minecraft:overworld_caves".into();
+    let cave = root.sibling(registry("garden:caves", cave).custom()[0]);
+    assert!(cave.dimension.has_ceiling());
+    assert_eq!(cave.tint_biomes(0, 0), Generator::new(42).tint_biomes(0, 0));
 }
 
 #[test]

@@ -140,6 +140,23 @@ impl Game {
         let no_host = !self.has_host();
         // v1.13 Track 7: what a mod sees when a command calls it.
         let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
+        // Each new level occupies one stable slot until all borrowed
+        // LevelRefs are returned. The slots start empty and only a
+        // command targeting an unopened dimension creates a World.
+        const SLOTS: usize = crate::world::custom_dimension::MAX_CUSTOM + Dimension::BUILTINS.len();
+        let mut opened = [const { None }; SLOTS];
+        let mut vacant = opened.iter_mut();
+        let loader = self.runs_levels().then(|| levels::Loader::new(self));
+        let mut open = |dimension: Dimension| {
+            let loader = loader.as_ref()?;
+            if Dimension::from_name(dimension.name()) != Some(dimension) {
+                return None;
+            }
+            let slot = vacant.next()?;
+            let loaded = slot.insert(Box::new(loader.open(&self.storage, &self.overworld_props, dimension)));
+            let level = &mut loaded.0;
+            Some(LevelRef { dimension, world: &mut level.world, entities: &mut level.entities })
+        };
         // v1.11 Track 2: its `max-players` and `function-permission-level`.
         let limits = self.server.as_ref().map(|s| {
             let config = &s.config;
@@ -199,6 +216,7 @@ impl Game {
         };
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, current, loaded, &self.gamerules, self.command_seed);
+        server.open_level = Some(&mut open);
         server.player_levels = places;
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
@@ -250,6 +268,10 @@ impl Game {
         // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
         // is its log; the desktop game keeps none.
         let logged = std::mem::take(&mut server.logged);
+        drop(server);
+        for level in opened.into_iter().flatten() {
+            self.add_level(*level);
+        }
         if self.server.is_some() {
             for line in logged {
                 self.console.push(line);

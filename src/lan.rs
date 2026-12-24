@@ -766,9 +766,7 @@ impl Packet {
                 out.push(m.scale);
                 if let Some(i) = Dimension::BUILTINS.iter().position(|d| d.name() == m.dimension) {
                     out.push(i as u8);
-                } else if m.dimension.len() <= crate::world::custom_dimension::MAX_ID
-                    && crate::world::storage::valid_custom_dimension_id(&m.dimension)
-                {
+                } else if crate::world::custom_dimension::valid_key(&m.dimension) {
                     out.push(3);
                     string(&mut out, &m.dimension);
                 } else {
@@ -953,7 +951,7 @@ impl Packet {
                     i @ 0..=2 => Dimension::BUILTINS[usize::from(i)].name().to_owned(),
                     3 => {
                         let id = r.text(crate::world::custom_dimension::MAX_ID)?;
-                        if !crate::world::storage::valid_custom_dimension_id(&id) {
+                        if !crate::world::custom_dimension::valid_key(&id) {
                             return Err(bad("invalid map dimension"));
                         }
                         id

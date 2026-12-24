@@ -217,7 +217,7 @@ impl Game {
         // and a level file without `region_chunks`, and the next launch
         // would move the region files aside as unsaved: refuse instead.
         let regions = dimension::storage_for(&self.storage, self.dimension).dir().join(REGION_DIR);
-        if may_hold_regions(&regions) {
+        if matches!(self.dimension, Dimension::Custom(_)) || may_hold_regions(&regions) {
             let e = "this dimension's region files couldn't be opened, so nothing was written over them";
             log::error!("save failed: {e} ({})", regions.display());
             self.show_popup(&format!("Could not save the world: {e}"));
@@ -338,6 +338,7 @@ impl Game {
         let records = self.world.save_records(stored);
         let player = self.host_place();
         let dimension = dimension::storage_for(&self.storage, self.dimension);
+        let legacy = self.dimension.builtin_code().is_some();
         let root = Storage::new(self.storage.dir());
         let (own, player_level) = match self.dimension {
             Dimension::Overworld => {
@@ -359,7 +360,9 @@ impl Game {
             if let Some(level) = player_level {
                 root.save_level(&level)?;
             }
-            dimension.retire_chunks_file()?;
+            if legacy {
+                dimension.retire_chunks_file()?;
+            }
             mods
         });
         let result = if wait { self.world.flush_regions() } else { Ok(()) };
@@ -408,11 +411,15 @@ impl Game {
                     return g.world.flush_regions().map(|()| Some(props));
                 }
                 let dimension = dimension::storage_for(&g.storage, g.dimension);
+                let legacy = g.dimension.builtin_code().is_some();
                 let own = LevelInfo { seed, player: None, props };
                 if let Some(store) = g.world.regions() {
                     store.after_writes(move || {
                         dimension.save_level(&own)?;
-                        dimension.retire_chunks_file()
+                        if legacy {
+                            dimension.retire_chunks_file()?;
+                        }
+                        Ok(())
                     });
                 }
                 g.world.flush_regions().map(|()| None)

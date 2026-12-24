@@ -320,6 +320,11 @@ pub struct LevelRef<'a> {
     pub entities: &'a mut Entities,
 }
 
+/// Lend a previously unopened level for the rest of this command batch.
+/// The game keeps ownership and installs it alongside the other levels
+/// once the batch releases its player and world borrows.
+pub type OpenLevel<'a> = dyn FnMut(Dimension) -> Option<LevelRef<'a>> + 'a;
+
 /// An entity a command acts on: a player, or an entity of a level.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Target {
@@ -556,6 +561,7 @@ pub struct Server<'a> {
     /// (a LAN guest's): the host, `players[0]`, is there.
     pub host_dimension: Option<Dimension>,
     pub levels: Vec<LevelRef<'a>>,
+    pub open_level: Option<&'a mut OpenLevel<'a>>,
     pub rules: &'a GameRules,
     pub peaceful: bool,
     /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
@@ -661,6 +667,7 @@ impl<'a> Server<'a> {
             dimension,
             host_dimension: None,
             levels,
+            open_level: None,
             rules,
             peaceful: false,
             difficulty: None,
@@ -896,6 +903,18 @@ impl<'a> Server<'a> {
 
     pub fn level_of(&self, dimension: Dimension) -> Option<usize> {
         self.levels.iter().position(|l| l.dimension == dimension)
+    }
+
+    /// Make the level available without generating a chunk. In particular,
+    /// a function can use `forceload` before anyone has visited this level.
+    /// Keep existing indices stable for selectors already being evaluated.
+    pub(crate) fn prepare_level(&mut self, dimension: Dimension) {
+        if self.level_of(dimension).is_none()
+            && let Some(open) = &mut self.open_level
+            && let Some(level) = open(dimension)
+        {
+            self.levels.push(level);
+        }
     }
 
     pub fn exists(&self, t: Target) -> bool {

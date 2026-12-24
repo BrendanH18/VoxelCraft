@@ -1977,7 +1977,7 @@ impl Entities {
                 v.potential_job = pos(&a["potential_job"]);
                 if let Some(dims) = a["memory_dims"].as_array() {
                     for (slot, d) in v.dims.iter_mut().zip(dims) {
-                        *slot = d.as_str().and_then(crate::world::terrain::Dimension::from_name);
+                        *slot = d.as_str().and_then(crate::world::custom_dimension::saved_reference);
                     }
                 }
                 v.reputation = i16::try_from(a["reputation"].as_i64().unwrap_or(0)).unwrap_or(0);
@@ -2346,6 +2346,28 @@ mod tests {
             assert!((head - pillow).length() < 1e-5, "{foot:?}: {head:?}");
         }
     }
+    #[test]
+    fn a_parked_dimension_keeps_its_villager_home_and_unloaded_claim() {
+        use crate::entity::villager_poi::Memory;
+        let key = "example_maps:rooms/blue_box";
+        let level = crate::world::custom_dimension::saved_reference(key).unwrap();
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Villager, DVec3::new(1.0, 2.0, 3.0));
+        let v = e.mobs[0].villager.as_mut().unwrap();
+        let home = IVec3::new(1, 4, 7);
+        v.home = Some(home);
+        v.tag_memories(level);
+        let mut loaded = Entities::new(3);
+        loaded.load_villagers(&e.villagers_to_string());
+        let v = loaded.mobs[0].villager.as_ref().unwrap();
+        assert_eq!(v.home, Some(home));
+        assert!(!v.local(Memory::Home));
+        assert_eq!(v.dims[Memory::Home as usize], Some(level));
+        let claim = format!("A{key},0,1,4,7x1");
+        loaded.load_stored_index(&claim);
+        assert_eq!(loaded.stored_index_to_string(), claim);
+    }
+
     #[test]
     fn saved_stock_claims_and_natural_birth_receipts_survive_unloading() {
         let mut w = grid();

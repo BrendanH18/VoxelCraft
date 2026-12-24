@@ -67,10 +67,6 @@ pub(super) struct PortalArrival {
     pub batch: Props,
 }
 
-fn dim_code(d: Dimension) -> &'static str {
-    d.name()
-}
-
 fn v3(v: DVec3) -> serde_json::Value {
     serde_json::json!([v.x, v.y, v.z])
 }
@@ -88,7 +84,7 @@ fn read_i3(v: &serde_json::Value) -> Option<IVec3> {
 pub(super) fn arrivals_text(arrivals: &[PortalArrival]) -> String {
     let one = |a: &PortalArrival| {
         let mut v = serde_json::json!({
-            "to": dim_code(a.to),
+            "to": a.to.name(),
             "width": a.width,
             "height": a.height,
             "yaw": a.yaw,
@@ -133,7 +129,9 @@ pub(super) fn arrivals_text(arrivals: &[PortalArrival]) -> String {
 pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
     let root: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let one = |v: &serde_json::Value| {
-        let to = Dimension::from_name(v["to"].as_str()?)?;
+        // An in-flight entity is already absent from its source. Keep
+        // the batch parked when its target pack is temporarily missing.
+        let to = crate::world::custom_dimension::saved_reference(v["to"].as_str()?)?;
         let vel = read_v3(&v["vel"]).unwrap_or(DVec3::ZERO);
         let route = match v["route"].as_str()? {
             "nether" => {
@@ -215,7 +213,7 @@ impl Game {
         vel: DVec3,
         (width, height): (f64, f64),
     ) -> PortalTrip {
-        let scale = if to == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
+        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
         let target = BORDER.clamp(DVec3::new(pos.x * scale, pos.y, pos.z * scale));
         let mut trip = PortalTrip::without_portal(target);
         if self.world.get_block(entry).is_some_and(|b| b.is_nether_portal()) {

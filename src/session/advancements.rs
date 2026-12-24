@@ -759,7 +759,7 @@ fn in_structure(world: &World, s: Structure, p: IVec3) -> bool {
         Structure::Bastion => g.bastions_near(p, 0).iter().any(|b| b.pieces.iter().any(|q| q.bounds.contains(p))),
         Structure::TrialChambers => g.trial_chambers.holds(g, p),
         Structure::Stronghold => {
-            g.dimension == Dimension::Overworld
+            g.shape == Dimension::Overworld
                 && g.strongholds
                     .near(&**g, column, column)
                     .iter()

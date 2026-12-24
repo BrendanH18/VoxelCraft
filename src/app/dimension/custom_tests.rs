@@ -1,0 +1,175 @@
+//! The example pack and mod through the same world, command and save paths
+//! the desktop game uses. Each running world gets its own pack registries.
+
+use std::fs;
+use std::path::Path;
+
+use super::*;
+use crate::app::App;
+use crate::app::mods::tests::Folder;
+use crate::world::maps::MapData;
+use voxelcraft::agent::PermissionLevel;
+use voxelcraft::inventory::{Lodestone, Stack};
+use voxelcraft::item::Item;
+use voxelcraft::mods::Installed;
+
+const ROOM: &str = "workshop:rooms/blue_floor";
+const AT: DVec3 = DVec3::new(0.5, 64.0, 0.5);
+const STEM: &str = "data/workshop/dimension/rooms/blue_floor.json";
+const MEADOW: &str = "high_meadow:meadow";
+
+fn workshop(f: &Folder) -> std::path::PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
+    let pack = f.0.join("world/datapacks/workshop");
+    for file in ["pack.mcmeta", STEM, "data/workshop/function/visit.mcfunction"] {
+        let to = pack.join(file);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(src.join(file), to).unwrap();
+    }
+    pack
+}
+
+fn app(f: &Folder, options: &[&str]) -> App {
+    let args = ["--screenshot", "unused.png", "--seed", "42", "--world-type", "flat"];
+    let args = crate::parse_args_from(args.into_iter().chain(options.iter().copied()).map(String::from)).unwrap();
+    App::new(args, f.0.clone())
+}
+
+fn open(f: &Folder, options: &[&str], safe: bool, mods: Arc<Installed>) -> Game {
+    let mut app = app(f, options);
+    let (data, lock) = app.prepare_world("world", None, safe, false, &mods).unwrap();
+    let mut game = Game::start(f.shell(mods, true), &app.args, &f.0, "world", None, data);
+    game.session_lock = lock;
+    game
+}
+
+fn run(game: &mut Game, text: &str) {
+    let reply = game.run_server_command(None, PermissionLevel::Owners, text);
+    assert!(reply.errors.is_empty(), "{text}: {:?}", reply.errors);
+    game.apply_command_outputs();
+}
+
+#[test]
+fn function_travel_unvisited_level_edits_and_pack_removal() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-world");
+    let pack = workshop(&f);
+    let vanilla = || Arc::new(Installed::none());
+    let mut game = open(&f, &[], false, vanilla());
+    let room = Dimension::from_id(ROOM).unwrap();
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert!(game.level_index(room).is_none());
+    // The first reference to the room comes from a nested command. Opening
+    // it must not generate terrain or change the main level's border.
+    run(&mut game, &format!("execute in {ROOM} run worldborder set 1024"));
+    let i = game.level_index(room).unwrap();
+    assert_eq!(game.levels[i].world.border.size(), 1024.0);
+    assert_ne!(game.world.border.size(), 1024.0);
+    assert!(!game.levels[i].world.is_loaded(AT.as_ivec3()));
+    run(&mut game, &format!("execute in {ROOM} run forceload add 0 0"));
+    assert!(game.levels[i].world.forced.contains(&(0, 0)));
+    assert!(game.world.forced.is_empty());
+    run(&mut game, "function workshop:visit");
+    assert_eq!(game.dimension, room);
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    assert_eq!(game.session.player.pos, AT);
+    assert_eq!(game.world.get_block(IVec3::new(0, 63, 0)), Block::from_name("light_blue_concrete"));
+    let marker = IVec3::new(2, 64, 2);
+    run(&mut game, "setblock 2 64 2 diamond_block");
+    let block = game.world.get_block(marker).unwrap();
+    assert_ne!(block, Block::AIR);
+    game.session.inventory.slots[0] = Some(Stack::new(Item::DIAMOND, 17));
+    let compass = Stack { lodestone: Some(Lodestone { target: Some((marker, room)) }), ..Stack::new(Item::COMPASS, 1) };
+    game.session.inventory.slots[1] = Some(compass);
+    game.session.last_death = Some((marker, room));
+    for level in [Dimension::Overworld, room] {
+        game.world.maps.create(MapData::fresh(0, 0, 0, level, true, false), Item::FILLED_MAP);
+    }
+    // Changing the pack while playing does not replace the level.
+    fs::rename(&pack, f.0.join("disabled")).unwrap();
+    run(&mut game, "reload");
+    assert_eq!(Dimension::from_name(ROOM), Some(room));
+    assert_eq!(game.world.get_block(marker), Some(block));
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    assert!(f.0.join("world/dimensions/workshop/rooms/blue_floor/level.txt").is_file());
+
+    let mut missing = open(&f, &[], false, vanilla());
+    assert_eq!(missing.dimension, Dimension::Overworld);
+    assert_eq!(missing.session.player.pos, AT);
+    assert_eq!(Dimension::from_name(ROOM), None);
+    assert_eq!(missing.session.inventory.slots[0], Some(Stack::new(Item::DIAMOND, 17)));
+    assert_eq!(missing.world.maps.maps[&0].dimension, Dimension::Overworld);
+    assert_eq!(missing.world.maps.maps[&1].dimension.name(), ROOM);
+    assert_eq!(missing.session.last_death.unwrap().1.name(), ROOM);
+    missing.save();
+    assert_eq!(missing.save_error, None);
+    drop(missing);
+
+    fs::rename(f.0.join("disabled"), &pack).unwrap();
+    let mut restored = open(&f, &[], false, vanilla());
+    assert_eq!(Dimension::from_id(ROOM), Some(room));
+    assert_eq!(restored.session.inventory.slots[1], Some(compass));
+    assert_eq!(restored.session.last_death, Some((marker, room)));
+    assert_eq!(restored.world.maps.maps[&1].dimension, room);
+    let i = restored.level_index(room).expect("the forced ticket opens it at startup");
+    assert!(restored.levels[i].world.forced.contains(&(0, 0)));
+    assert_eq!(restored.levels[i].world.border.size(), 1024.0);
+    run(&mut restored, "function workshop:visit");
+    super::reload_tests::load(&mut restored, AT);
+    restored.update_arrival();
+    assert_eq!(restored.world.get_block(marker), Some(block));
+    restored.save();
+    assert_eq!(restored.save_error, None);
+    drop(restored);
+
+    let reopened = open(&f, &[], false, vanilla());
+    assert_eq!(reopened.dimension, room);
+    assert_eq!(reopened.session.player.pos, AT);
+    drop(reopened);
+    let safe = open(&f, &[], true, vanilla());
+    assert_eq!(safe.dimension, Dimension::Overworld);
+    assert_eq!(safe.session.inventory.slots[0], Some(Stack::new(Item::DIAMOND, 17)));
+    assert_eq!(safe.world.maps.maps[&1].dimension.name(), ROOM);
+    assert_eq!(Dimension::from_name(ROOM), None);
+}
+
+#[test]
+fn the_launch_argument_uses_only_the_selected_world_and_mods() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("dimension-argument");
+    let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
+    assert!(installed.refused().is_empty(), "{:?}", installed.refused());
+    let game = open(&f, &["--dimension", MEADOW, "--pose", "1,110,2,0,0"], false, installed);
+    assert_eq!(game.dimension.id(), MEADOW);
+    assert!(!game.world.generator.is_flat());
+    assert_eq!(game.session.player.pos, DVec3::new(1.0, 110.0, 2.0));
+    drop(game);
+    let old = f.0.join("world/dimensions/old/deep/level.txt");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "old").unwrap();
+    let mut wrong = app(&f, &["--new", "--dimension", MEADOW]);
+    let failure = wrong.prepare_world("world", None, false, false, &Installed::none()).err().unwrap();
+    assert!(failure.message().contains(MEADOW));
+    assert!(wrong.args.dimension.is_none() && !wrong.args.new_world);
+    assert!(old.is_file(), "validation precedes destructive replacement");
+    let pack = workshop(&f);
+    let mut replace = app(&f, &["--new", "--dimension", ROOM]);
+    drop(replace.prepare_world("world", None, false, true, &Installed::none()).unwrap());
+    assert!(old.is_file(), "scripted runs leave old data alone");
+    let game = open(&f, &["--new", "--dimension", ROOM], false, Arc::new(Installed::none()));
+    assert_eq!(game.dimension.name(), ROOM);
+    assert!(matches!(game.arrival, Some(Arrival::Command { .. })));
+    assert!(!old.exists());
+    assert!(pack.join(STEM).is_file());
+    assert!(Dimension::from_id(MEADOW).is_none());
+    for bad in ["bad", "demo:../test", "demo:x//y"] {
+        assert!(crate::parse_args_from(["--dimension", bad].map(String::from)).is_err());
+    }
+}

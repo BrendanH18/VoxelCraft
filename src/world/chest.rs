@@ -200,7 +200,7 @@ impl World {
     /// structures, which no advancement asks for, aren't tracked.
     pub fn unpack_loot(&mut self, p: IVec3) -> Option<String> {
         let block = self.get_block(p).filter(|_| !self.remote)?;
-        if self.generator.dimension != super::terrain::Dimension::Nether || self.looted.contains(&p.to_array()) {
+        if self.generator.shape != super::terrain::Dimension::Nether || self.looted.contains(&p.to_array()) {
             return None;
         }
         let features = self.generator.structure_features(super::chunk::chunk_of(p));

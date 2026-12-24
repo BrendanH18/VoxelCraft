@@ -29,6 +29,9 @@ pub const MAX_ID: usize = 192;
 /// size of the definitions it retains, independently of the per-world limit.
 const CAPACITY: usize = 4096;
 const MAX_RETAINED: usize = 8 * 1024 * 1024;
+// Maps and item stacks can name missing packs, even on the wire. They
+// must never consume slots required to open an actual world.
+const DORMANT: usize = 4096;
 
 #[derive(Debug, PartialEq)]
 pub struct Definition {
@@ -54,7 +57,8 @@ impl Custom {
     }
 }
 
-static DEFINITIONS: [OnceLock<Box<Definition>>; CAPACITY] = [const { OnceLock::new() }; CAPACITY];
+static DEFINITIONS: [OnceLock<Box<Definition>>; CAPACITY + DORMANT] = [const { OnceLock::new() }; CAPACITY + DORMANT];
+static REFERENCES: Mutex<BTreeMap<&'static str, Custom>> = Mutex::new(BTreeMap::new());
 
 #[derive(Default)]
 struct Pool {
@@ -84,6 +88,12 @@ fn built_in(id: &str) -> bool {
     Dimension::BUILTINS.iter().any(|d| d.id() == id)
 }
 
+/// A resource key in the extension space. Built-ins have their own name
+/// and wire encoding, and replacing them isn't supported.
+pub(crate) fn valid_key(id: &str) -> bool {
+    id.len() <= MAX_ID && super::storage::valid_custom_dimension_id(id) && !built_in(id)
+}
+
 impl Catalog {
     pub(crate) fn read(packs: &DataPacks) -> Result<Self, String> {
         let ids = packs.ids("dimension");
@@ -96,6 +106,9 @@ impl Catalog {
                 return Err(format!("dimension_type {id}: replacing a built-in type isn't supported"));
             }
             let value = json(packs, "dimension_type", &id)?;
+            if !value.is_object() {
+                return Err(format!("dimension_type {id}: expected a dimension type object"));
+            }
             DimensionType::parse(&value).map_err(|e| format!("dimension_type {id}: {e}"))?;
             types.insert(id, value);
         }
@@ -156,6 +169,8 @@ impl Catalog {
         if text.len() > MAX_TEXT {
             return Err(format!("Custom dimension definitions exceed {MAX_TEXT} bytes"));
         }
+        // Resource-key order is independent of JSON object iteration order.
+        out.sort_unstable_by(|(a, _), (b, _)| a.id.cmp(&b.id));
         Ok(Self { entries: out, text })
     }
 
@@ -225,6 +240,16 @@ impl Registry {
         &self.levels
     }
 
+    /// Resolve a launch argument without consulting any previous world's
+    /// active registry. Built-ins accept both save names and resource ids.
+    pub fn named(&self, name: &str) -> Option<Dimension> {
+        Dimension::BUILTINS.into_iter().find(|d| d.name() == name || d.id() == name).or_else(|| self.find_custom(name))
+    }
+
+    fn find_custom(&self, id: &str) -> Option<Dimension> {
+        self.levels.binary_search_by_key(&id, |d| d.name()).ok().map(|i| self.levels[i])
+    }
+
     pub fn install(&self) {
         *ACTIVE.write().unwrap() = self.clone();
     }
@@ -244,8 +269,7 @@ pub fn all() -> Vec<Dimension> {
 }
 
 pub(super) fn lookup(id: &str) -> Option<Dimension> {
-    let registry = ACTIVE.read().unwrap();
-    registry.levels.binary_search_by_key(&id, |d| d.name()).ok().map(|i| registry.levels[i])
+    ACTIVE.read().unwrap().find_custom(id)
 }
 
 /// A saved reference (for example a map) may point into a pack that was
@@ -255,7 +279,14 @@ pub fn saved_reference(name: &str) -> Option<Dimension> {
     if let Some(level) = Dimension::from_name(name) {
         return Some(level);
     }
-    if name.len() > MAX_ID || !super::storage::valid_custom_dimension_id(name) || built_in(name) {
+    if !valid_key(name) {
+        return None;
+    }
+    let mut names = REFERENCES.lock().unwrap();
+    if let Some(&stored) = names.get(name) {
+        return Some(Dimension::Custom(stored));
+    }
+    if names.len() == DORMANT {
         return None;
     }
     let placeholder = Definition {
@@ -263,6 +294,9 @@ pub fn saved_reference(name: &str) -> Option<Dimension> {
         rules: DimensionType::parse(&Value::from("overworld")).ok()?,
         terrain: Terrain { shape: Dimension::Overworld, kind: Default::default() },
     };
-    let catalog = Catalog { entries: vec![(placeholder, name.len())], text: String::new() };
-    catalog.register().ok()?.levels.first().copied()
+    let index = CAPACITY + names.len();
+    let slot = DEFINITIONS[index].get_or_init(|| Box::new(placeholder));
+    let stored = Custom(index as u16);
+    names.insert(&slot.id, stored);
+    Some(Dimension::Custom(stored))
 }

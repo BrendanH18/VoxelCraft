@@ -259,6 +259,11 @@ pub(super) fn storage_for(root: &Storage, dim: Dimension) -> Storage {
     Storage::new(voxelcraft::optimize::dimension_dir(root.dir(), dim))
 }
 
+fn blocked_folder(root: &Storage, dim: Dimension) -> Option<String> {
+    (matches!(dim, Dimension::Custom(_)) && storage::custom_dimension_dir(root.dir(), dim.name()).is_none())
+        .then(|| format!("Can't safely open the save folder for dimension {}.", dim.name()))
+}
+
 /// A dimension's saved chunks and properties. The overworld's properties
 /// live in the root level file, which the caller already has. The third
 /// value tells the player about damage the load worked around (v1.0
@@ -271,12 +276,18 @@ pub(super) fn load_dimension(
     dim: Dimension,
     overworld_props: &BTreeMap<String, String>,
 ) -> (SavedChunks, BTreeMap<String, String>, Option<String>) {
+    if let Some(error) = blocked_folder(root, dim) {
+        return (Default::default(), Default::default(), Some(error));
+    }
     let storage = storage_for(root, dim);
-    if !storage.exists() && !storage.has_chunks_without_level() {
+    // Custom levels have always used region files. Never treat a stray
+    // chunks.bin there as a legacy save to recover, migrate or retire.
+    let legacy = dim.builtin_code().is_some();
+    if !storage.exists() && (!legacy || !storage.has_chunks_without_level()) {
         return Default::default();
     }
     let mut notices = Vec::new();
-    let chunks = match storage.load_chunks_recovering() {
+    let chunks = match if legacy { storage.load_chunks_recovering() } else { Ok((Default::default(), None)) } {
         Ok((chunks, None)) => chunks,
         Ok((chunks, Some(damage))) => {
             let kept = damage.kept_as.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -348,10 +359,18 @@ pub(super) fn attach_regions(
     writable: bool,
 ) -> Option<String> {
     use crate::world::region::{REGION_DIR, RegionStore};
+    if let Some(error) = blocked_folder(root, dim) {
+        return Some(error);
+    }
     let storage = storage_for(root, dim);
     let dir = storage.dir().join(REGION_DIR);
     let owned = props.get(crate::world::REGION_KEY).map(|t| World::parse_region_chunks(t));
-    if writable && owned.is_none() && storage.dir().join(crate::world::storage::CHUNKS_FILE).is_file() && dir.is_dir() {
+    if writable
+        && dim.builtin_code().is_some()
+        && owned.is_none()
+        && storage.dir().join(crate::world::storage::CHUNKS_FILE).is_file()
+        && dir.is_dir()
+    {
         let to = storage.dir().join(format!("{REGION_DIR}.unsaved-{}", storage::unix_secs()));
         log::warn!("moving region files no level file names aside to {}", to.display());
         if let Err(e) = std::fs::rename(&dir, &to) {
@@ -384,11 +403,134 @@ pub(super) fn dimension_props(props: &BTreeMap<String, String>) -> BTreeMap<Stri
     props.iter().filter(|(k, _)| DIMENSION_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// Read level-local state. A command can open an unattended level while
+/// the command server borrows the players. Reconnect any saved riders once
+/// the new level has joined the game's list.
+pub(super) fn restore_contents(
+    world: &mut World,
+    entities: &mut crate::entity::Entities,
+    tickets: &mut voxelcraft::world::tickets::Tickets,
+    props: &BTreeMap<String, String>,
+    mods: &voxelcraft::mods::Mods,
+) {
+    entities.dimension = world.generator.dimension;
+    world.mods = mods.clone();
+    entities.mods = mods.clone();
+    *tickets = props
+        .get(super::levels::TICKETS_KEY)
+        .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
+    // v1.7 Track 5: an old world's level has the default border.
+    world.load_level_extras(props);
+    if let Some(r) = props.get("redstone") {
+        world.load_redstone(r);
+    }
+    if let Some(a) = props.get("automation") {
+        world.load_automation(a);
+    }
+    if let Some(f) = props.get("falling") {
+        world.load_falling_with_motion(f, props.get("falling_motion").map_or("", String::as_str));
+    }
+    if let Some(b) = props.get("brewing") {
+        world.load_brewing_stands(b);
+    }
+    if let Some(f) = props.get("furnaces") {
+        world.load_furnaces(f);
+    }
+    if let Some(c) = props.get("chests") {
+        world.load_chests(c);
+    }
+    if let Some(l) = props.get("looted_chests") {
+        world.load_looted(l);
+    }
+    if let Some(a) = props.get("archaeology") {
+        world.load_archaeology(a);
+    }
+    if let Some(j) = props.get("jukeboxes") {
+        world.load_jukeboxes(j);
+    }
+    if let Some(h) = props.get("beehives") {
+        world.load_beehives(h);
+    }
+    if let Some(s) = props.get("creaking_hearts") {
+        world.load_creaking_hearts(s);
+    }
+    if let Some(s) = props.get("sculk") {
+        world.load_sculk(s);
+    }
+    if let Some(s) = props.get("copper_golem_statues") {
+        world.load_copper_golem_statues(s);
+    }
+    if let Some(s) = props.get("kept") {
+        world.load_kept(s);
+    }
+    if let Some(s) = props.get("trial") {
+        world.load_trial(s);
+    }
+    if let Some(w) = props.get("wood") {
+        world.load_wood(w);
+    }
+    if let Some(s) = props.get("spawners") {
+        world.load_spawners(s);
+    }
+    if let Some(u) = props.get("utilities") {
+        world.load_utilities(u);
+    }
+    if let Some(w) = props.get("workstations") {
+        world.load_workstations(w);
+    }
+    if let Some(b) = props.get("beacons") {
+        world.load_beacons(b);
+    }
+    if let Some(c) = props.get("conduits") {
+        world.load_conduits(c);
+    }
+    if let Some(c) = props.get("crafters") {
+        world.load_crafters(c);
+    }
+    if let Some(c) = props.get("command_blocks") {
+        world.load_command_blocks(c);
+    }
+    if let Some(g) = props.get("potent_sulfur") {
+        world.load_potent_sulfur(g);
+    }
+    if let Some(w) = props.get("legacy_walls") {
+        world.load_legacy_walls(w);
+    }
+    // R18: older saves have none: every chunk starts at 0.
+    if let Some(t) = props.get(crate::world::INHABITED_KEY) {
+        world.load_inhabited(t);
+    }
+    if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
+        world.load_fluid_ticks(f);
+    }
+    // Entities in chunks that haven't streamed in yet move to per-chunk
+    // storage on the first tick; ridden vehicles stay with their riders.
+    // Ids saved after the level file in region records are reserved
+    // first (see `Entities::recover_ids`).
+    entities.recover_ids(world);
+    entities.load_props(props);
+    entities.sample_cushion_lights(world);
+    if let Some(t) = props.get("stored_index") {
+        entities.load_stored_index(t);
+    }
+    if let Some(t) = props.get("entity_ids") {
+        entities.load_entity_ids(t);
+    }
+    entities.fight = world
+        .generator
+        .end()
+        .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
+    // v0.16 Track G: older saves kept the pillar crystals in the fight.
+    if let Some(fight) = &mut entities.fight {
+        fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
+    }
+}
+
 impl Game {
     /// The save belongs to the vehicle's level. Only a living player
     /// saved in this level can still own a seat. In particular, travelling
     /// back to a previously unloaded level is not a host login.
-    fn restore_rides(&mut self, resume_host: bool) {
+    pub(super) fn restore_rides(&mut self, resume_host: bool) {
         use crate::entity::PlayerId;
         let seats = self.mobs.entities.saved_player_seats();
         if seats.is_empty() {
@@ -509,120 +651,8 @@ impl Game {
 
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
-        self.mobs.entities.dimension = self.dimension;
-        self.world.mods = self.mods.server.clone();
-        self.mobs.entities.mods = self.mods.server.clone();
-        self.tickets = props
-            .get(super::levels::TICKETS_KEY)
-            .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
-        // v1.7 Track 5: an old world's level has the default border.
-        self.world.load_level_extras(props);
-        if let Some(r) = props.get("redstone") {
-            self.world.load_redstone(r);
-        }
-        if let Some(a) = props.get("automation") {
-            self.world.load_automation(a);
-        }
-        if let Some(f) = props.get("falling") {
-            self.world.load_falling_with_motion(f, props.get("falling_motion").map_or("", String::as_str));
-        }
-        if let Some(b) = props.get("brewing") {
-            self.world.load_brewing_stands(b);
-        }
-        if let Some(f) = props.get("furnaces") {
-            self.world.load_furnaces(f);
-        }
-        if let Some(c) = props.get("chests") {
-            self.world.load_chests(c);
-        }
-        if let Some(l) = props.get("looted_chests") {
-            self.world.load_looted(l);
-        }
-        if let Some(a) = props.get("archaeology") {
-            self.world.load_archaeology(a);
-        }
-        if let Some(j) = props.get("jukeboxes") {
-            self.world.load_jukeboxes(j);
-        }
-        if let Some(h) = props.get("beehives") {
-            self.world.load_beehives(h);
-        }
-        if let Some(s) = props.get("creaking_hearts") {
-            self.world.load_creaking_hearts(s);
-        }
-        if let Some(s) = props.get("sculk") {
-            self.world.load_sculk(s);
-        }
-        if let Some(s) = props.get("copper_golem_statues") {
-            self.world.load_copper_golem_statues(s);
-        }
-        if let Some(s) = props.get("kept") {
-            self.world.load_kept(s);
-        }
-        if let Some(s) = props.get("trial") {
-            self.world.load_trial(s);
-        }
-        if let Some(w) = props.get("wood") {
-            self.world.load_wood(w);
-        }
-        if let Some(s) = props.get("spawners") {
-            self.world.load_spawners(s);
-        }
-        if let Some(u) = props.get("utilities") {
-            self.world.load_utilities(u);
-        }
-        if let Some(w) = props.get("workstations") {
-            self.world.load_workstations(w);
-        }
-        if let Some(b) = props.get("beacons") {
-            self.world.load_beacons(b);
-        }
-        if let Some(c) = props.get("conduits") {
-            self.world.load_conduits(c);
-        }
-        if let Some(c) = props.get("crafters") {
-            self.world.load_crafters(c);
-        }
-        if let Some(c) = props.get("command_blocks") {
-            self.world.load_command_blocks(c);
-        }
-        if let Some(g) = props.get("potent_sulfur") {
-            self.world.load_potent_sulfur(g);
-        }
-        if let Some(w) = props.get("legacy_walls") {
-            self.world.load_legacy_walls(w);
-        }
-        // R18: older saves have none: every chunk starts at 0.
-        if let Some(t) = props.get(crate::world::INHABITED_KEY) {
-            self.world.load_inhabited(t);
-        }
-        if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
-            self.world.load_fluid_ticks(f);
-        }
-        // Entities in chunks that haven't streamed in yet move to per-chunk
-        // storage on the first tick; ridden vehicles stay with their riders.
-        // Ids saved after the level file in region records are reserved
-        // first (see `Entities::recover_ids`).
-        self.mobs.entities.recover_ids(&mut self.world);
-        self.mobs.entities.load_props(props);
-        self.mobs.entities.sample_cushion_lights(&self.world);
-        if let Some(t) = props.get("stored_index") {
-            self.mobs.entities.load_stored_index(t);
-        }
-        if let Some(t) = props.get("entity_ids") {
-            self.mobs.entities.load_entity_ids(t);
-        }
+        restore_contents(&mut self.world, &mut self.mobs.entities, &mut self.tickets, props, &self.mods.server);
         self.restore_rides(resume_host);
-        self.mobs.entities.fight = self
-            .world
-            .generator
-            .end()
-            .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
-        // v0.16 Track G: older saves kept the pillar crystals in the fight.
-        let entities = &mut self.mobs.entities;
-        if let Some(fight) = &mut entities.fight {
-            fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
-        }
     }
 
     /// Saves this dimension and swaps in `to`, with the player waiting at
@@ -768,7 +798,7 @@ impl Game {
     /// and the traveller arrives where they stood in it
     /// (`getRelativePortalPosition`), keeping their motion.
     fn portal_trip(&self, to: Dimension) -> PortalTrip {
-        let scale = if to == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
+        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
         let player = &self.session.player;
         let target = BORDER.clamp(DVec3::new(player.pos.x * scale, player.pos.y, player.pos.z * scale));
         let (width, height) = java_size(player.collision_shape());
@@ -1812,3 +1842,6 @@ mod tests {
 
 #[cfg(test)]
 mod reload_tests;
+
+#[cfg(test)]
+mod custom_tests;

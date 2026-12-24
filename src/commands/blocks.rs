@@ -676,6 +676,9 @@ impl Server<'_> {
 
     pub(super) fn clone_blocks(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
         let Cmd::Clone { from, to, corners, mask, mode, strict } = cmd else { unreachable!("a clone") };
+        for d in [from, to].into_iter().flatten() {
+            self.prepare_level(*d);
+        }
         let level = |d: &Option<Dimension>| self.loaded_level(d.unwrap_or(source.dimension));
         let (from, to) = (level(from)?, level(to)?);
         let area =

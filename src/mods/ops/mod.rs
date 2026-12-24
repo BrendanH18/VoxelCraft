@@ -256,7 +256,9 @@ impl<'c, 'g> Ctx<'c, 'g> {
 
     /// A loaded level.
     pub fn level(&mut self, level: Dimension) -> Result<&mut LevelRef<'g>, OpError> {
-        let found = self.server()?.levels.iter_mut().find(|l| l.dimension == level);
+        let server = self.server()?;
+        server.prepare_level(level);
+        let found = server.levels.iter_mut().find(|l| l.dimension == level);
         found.ok_or_else(|| format!("{} isn't loaded", super::events::level_name(level)).into())
     }
 
@@ -395,7 +397,7 @@ impl Args {
         }
     }
 
-    /// `minecraft:overworld`, `minecraft:the_nether` or `minecraft:the_end`.
+    /// A level key in the running world's dimension registry.
     pub fn level(&self, name: &str) -> Result<Dimension, OpError> {
         self.opt_str(name)?.and_then(super::events::level_named).ok_or_else(|| Self::wrong(name, "a level's id"))
     }

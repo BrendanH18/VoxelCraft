@@ -89,6 +89,29 @@ impl WorldData {
         } else {
             Self::open(&storage, existing, new, mods).map_err(|error| OpenFailure::Packs { error, can_recover })?
         };
+        if app.args.join.is_none() && app.args.server.is_none() {
+            if let Some(name) = &app.args.dimension
+                && data.data_packs.dimensions.named(name).is_none()
+            {
+                return Err(OpenFailure::Access(format!(
+                    "--dimension: {name} isn't defined by the packs enabled in \"{world_dir}\"."
+                )));
+            }
+            // A new save must never reuse a disabled pack's terrain. Clear
+            // the whole subtree *after* checking the selection and before
+            // opening any writable region. Captures never change the save.
+            if app.args.new_world && !scripted {
+                let dimensions = storage.dir().join(crate::world::storage::CUSTOM_DIMENSIONS_DIR);
+                if let Err(e) = std::fs::remove_dir_all(&dimensions)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(OpenFailure::Access(format!(
+                        "Can't replace the old dimension saves in {}: {e}",
+                        dimensions.display()
+                    )));
+                }
+            }
+        }
         Ok((data, lock))
     }
 
@@ -175,12 +198,6 @@ impl Game {
                     log::error!("failed to remove the old dimension save {}: {e}", nether.dir().display());
                 }
             }
-            let dimensions = storage.dir().join(crate::world::storage::CUSTOM_DIMENSIONS_DIR);
-            if dimensions.is_dir()
-                && let Err(e) = std::fs::remove_dir_all(&dimensions)
-            {
-                log::error!("failed to remove the old dimension saves {}: {e}", dimensions.display());
-            }
             // v1.0 Track 3b: the old world's overworld records too.
             let regions = storage.dir().join(crate::world::region::REGION_DIR);
             if regions.is_dir()
@@ -206,7 +223,10 @@ impl Game {
                 },
             );
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
-        data_packs.dimensions.install();
+        // Guests receive their host's registry during the handshake.
+        if args.join.is_none() {
+            data_packs.dimensions.install();
+        }
         data_packs.install();
         // v1.11 Track 0: a dedicated server's main level is always the
         // Overworld; the host's saved level doesn't apply (it has no host).
@@ -215,7 +235,12 @@ impl Game {
             .and_then(|d| Dimension::from_name(d))
             .filter(|_| args.server.is_none())
             .unwrap_or_default();
-        let dimension = args.dimension.filter(|_| args.server.is_none()).unwrap_or(saved_dimension);
+        let dimension = args
+            .dimension
+            .as_deref()
+            .filter(|_| args.server.is_none() && args.join.is_none())
+            .and_then(|name| data_packs.dimensions.named(name))
+            .unwrap_or(saved_dimension);
         let overworld_props = dimension::dimension_props(&root_props);
         let (saved, dimension_props, load_notice) = if existing.is_some() {
             dimension::load_dimension(&storage, dimension, &overworld_props)
@@ -391,13 +416,16 @@ impl Game {
             player.yaw = yaw;
             player.pitch = pitch;
         }
-        // `--dimension` into the other world: arrive by portal, as if the
-        // player had walked through one where they stood.
+        // A custom level has no portal of its own. Start there like a
+        // command teleport rather than placing a Nether portal in it.
         let arrival = (dimension != saved_dimension && args.pose.is_none()).then(|| {
+            if matches!(dimension, Dimension::Custom(_)) {
+                return dimension::Arrival::Command { pos: player.pos };
+            }
             if dimension == Dimension::End {
                 return dimension::Arrival::EndSpawn { vel: DVec3::ZERO };
             }
-            let scale = if dimension == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
+            let scale = saved_dimension.coordinate_scale() / dimension.coordinate_scale();
             let p = (player.pos * DVec3::new(scale, 0.0, scale)).floor().as_ivec3();
             dimension::Arrival::Portal(crate::world::portal::PortalTrip::without_portal(
                 p.with_y(if dimension == Dimension::Nether { 64 } else { 100 }),

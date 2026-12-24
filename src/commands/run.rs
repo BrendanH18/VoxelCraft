@@ -209,6 +209,9 @@ impl Server<'_> {
         if self.allowance.is_some() {
             self.toll(cmd)?;
         }
+        if source.dimension != self.dimension {
+            self.prepare_level(source.dimension);
+        }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
             Cmd::Function(f) => self.function_command(source, f),
@@ -624,6 +627,7 @@ impl Server<'_> {
             }
             Step::Anchored(eyes) => one(Source { eyes: *eyes, ..*s }),
             Step::In(dimension) => {
+                self.prepare_level(*dimension);
                 // `DimensionType.getTeleportationScale`.
                 let k = s.dimension.coordinate_scale() / dimension.coordinate_scale();
                 one(Source { pos: s.pos * DVec3::new(k, 1.0, k), dimension: *dimension, ..*s })

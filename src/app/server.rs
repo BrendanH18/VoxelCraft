@@ -936,6 +936,8 @@ impl Game {
         self.log_level_saves();
         self.save_all();
         self.close_lan("Server closed");
+        voxelcraft::world::custom_dimension::Registry::default().install();
+        voxelcraft::datapack::active::reset();
         match self.save_error.take() {
             Some(e) => {
                 log::error!("The world couldn't be saved: {e}");
