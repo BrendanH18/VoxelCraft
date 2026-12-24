@@ -137,7 +137,9 @@ impl Game {
     /// them even when the general removal sweep is waiting for travellers.
     pub(super) fn settle_conversion_scores(&mut self) {
         self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
-        for level in &mut self.levels {
+        // with_level keeps the original level in held. A command issued
+        // in the other level can already select its replacement mobs.
+        for level in self.levels.iter_mut().chain(&mut self.across.held) {
             level.entities.apply_conversion_scores(&mut self.scoreboard);
         }
     }
@@ -182,7 +184,7 @@ impl Game {
         let mut kept = rustc_hash::FxHashSet::default();
         self.mobs.entities.holder_uuids(&mut kept);
         kept.extend(self.world.falling_uuids());
-        for level in &self.levels {
+        for level in self.levels.iter().chain(&self.across.held) {
             level.entities.holder_uuids(&mut kept);
             kept.extend(level.world.falling_uuids());
         }

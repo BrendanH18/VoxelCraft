@@ -155,6 +155,8 @@ fn shearing_and_lightning_keep_links_but_never_reuse_the_scoreboard_uuid() {
     mark(m);
     m.flags.set(Flag::NoAi, true);
     m.uid = 88;
+    m.effects.add(Effect::Absorption, 1, 400);
+    m.effects.set_absorption(3.);
     m.age = 993;
     m.age_locked = true;
     m.forced_age = 22;
@@ -178,6 +180,7 @@ fn shearing_and_lightning_keep_links_but_never_reuse_the_scoreboard_uuid() {
     check_common(m);
     check_team(&b, m);
     assert_eq!((m.kind, m.uid, m.age, m.forced_age), (MobKind::Cow, 88, 993, 22));
+    assert_eq!(m.effects.absorption(), 8., "the copied Absorption II effect starts at full strength");
     assert!(m.attributes.is_none() && m.waypoint_icon.is_none());
     assert_eq!((m.damage_cooldown, m.fall_distance), (9, 3.25));
     assert!(m.no_ai() && !m.age_locked && !m.can_pick_up_loot && m.equipment.is_empty());

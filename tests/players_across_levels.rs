@@ -161,6 +161,22 @@ fn player_selectors_read_the_whole_player_list() {
 }
 
 #[test]
+fn native_drops_and_pearls_lose_their_origin_during_travel_and_regain_it_on_arrival() {
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+    let mut g = Game::new();
+    g.here.throw_by(PlayerId::HOST, Stack::new(Item::STICK, 1), ADA, DVec3::X);
+    g.here.throw_pearl(PlayerId::HOST, ADA, DVec3::Z, DVec3::ZERO);
+    for (level, inside) in [(Overworld, true), (End, false), (Nether, true)] {
+        g.levels[0] = (level, inside);
+        for kind in ["item", "ender_pearl"] {
+            g.run_as(3, &format!("execute as @e[type={kind}] on origin run tag @s add seen"));
+            assert_eq!(g.players[0].1.tags.remove("seen"), inside, "{kind} at {level:?}");
+        }
+    }
+}
+
+#[test]
 fn a_mount_follows_its_owners_profile_into_another_level_but_not_the_credits() {
     use voxelcraft::entity::holder::Uuid;
     let mut g = Game::new();

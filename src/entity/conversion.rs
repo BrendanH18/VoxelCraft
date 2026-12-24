@@ -35,9 +35,11 @@ impl Mob {
         if old.uuid.is_some() {
             self.uuid = new_uuid();
         }
-        // MobEffectInstance's copy constructor copies the visible instance,
-        // without its hidden chain. The new kind's immunities apply.
-        self.effects.set_absorption(old.effects.absorption());
+        // ConversionType.convertCommon sets absorption before effects,
+        // when the replacement's cap is still zero. Starting Absorption
+        // then grants its full amount. Copy only the visible instance
+        // and respect the new kind's immunities.
+        debug_assert_eq!(self.effects.max_absorption(), 0.);
         for effect in old.effects.iter() {
             if self.kind.accepts_potion_effect(effect.effect) {
                 self.effects.add_lasting(*effect);

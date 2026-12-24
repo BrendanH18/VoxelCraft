@@ -530,6 +530,7 @@ mod tests {
         use voxelcraft::scoreboard::Criterion;
 
         let (mut game, dir) = open_test_server("conversion-scores");
+        let other = game.open_level(super::Dimension::Nether);
         let spawn = game.world_spawn;
         game.world.load_ground_now(spawn, 0);
         let e = &mut game.mobs.entities;
@@ -544,7 +545,13 @@ mod tests {
         game.scoreboard.set(&old, "points", 17, None);
         assert!(e.use_mooshroom(i, Item::SHEARS).is_some());
         let cow = e.mobs[i].uuid.to_string();
-        game.run_console_command("scoreboard players set @e[type=cow,team=farm,tag=orchard] points 3");
+        // A second level can run a command while the level containing
+        // the replacement is held aside, before another scoreboard tick.
+        game.with_level(other, |g| {
+            g.run_console_command(
+                "execute in overworld run scoreboard players set @e[type=cow,team=farm,tag=orchard] points 3",
+            );
+        });
         assert_eq!(game.scoreboard.score(&cow, "points").unwrap().value, 3);
         assert!(game.scoreboard.team_of(&old).is_none() && game.scoreboard.score(&old, "points").is_none());
 

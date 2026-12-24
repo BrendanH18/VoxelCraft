@@ -462,9 +462,10 @@ impl Server<'_> {
         found
             .into_iter()
             .filter_map(|r| match r {
-                Related::Player(id) => {
-                    player(id).filter(|&p| rel != Relation::Owner || self.in_level(p, self.dimension_of(p)))
-                }
+                // ExecuteCommand excludes removed entities. A native
+                // player link, like a UUID, can follow a player across
+                // levels only once the player is present again.
+                Related::Player(id) => player(id).filter(|&p| self.in_level(p, self.dimension_of(p))),
                 Related::Profile(uuid) if rel == Relation::Owner => self.referenced_living(level, uuid),
                 // Interaction uses Level.getPlayerByUUID, restricted to
                 // current members of the interaction's own level.
