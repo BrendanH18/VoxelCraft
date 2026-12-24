@@ -87,8 +87,14 @@ impl LightTest {
                 let span = max.checked_sub(min).filter(|&n| n < i32::MAX).ok_or("integer range is too large")?;
                 let width = span as u32 + 1;
                 if kind == "trapezoid" {
-                    let plateau = integer(v, "plateau", 0, span)?;
-                    let right = ((span - plateau) / 2) as u32;
+                    // Java bounds only the upper end. A negative plateau
+                    // can still yield two valid, non-negative draw widths.
+                    let plateau = integer(v, "plateau", i32::MIN, span)?;
+                    let half = span.checked_sub(plateau).ok_or("trapezoid span is too large")? / 2;
+                    if half > span {
+                        return Err("trapezoid plateau gives a negative draw width".into());
+                    }
+                    let right = half as u32;
                     Self::Trapezoid { min, left: width - right, right: right + 1 }
                 } else {
                     let draws = match kind {

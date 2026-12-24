@@ -97,9 +97,11 @@ impl DimensionType {
         if min_y % 16 != 0 || height % 16 != 0 || max_y > 2032 {
             return Err("min_y and height must be multiples of 16 and their sum at most 2032".into());
         }
+        // DimensionType uses a single-precision lower endpoint promoted
+        // to a double in its coordinate scale codec.
         let scale = v["coordinate_scale"]
             .as_f64()
-            .filter(|x| (1e-5..=3e7).contains(x))
+            .filter(|x| (f64::from(1e-5f32)..=3e7).contains(x))
             .ok_or("coordinate_scale: expected a number in 0.00001..=30000000")?;
         let environment = match v.get("skybox").map(Value::as_str) {
             None | Some(Some("overworld")) => Dimension::Overworld,
@@ -293,7 +295,11 @@ fn known_block(id: &str) -> bool {
 
 impl Infiniburn {
     fn parse(v: &Value) -> Result<Self, String> {
-        if let Some(tag) = v.as_str().and_then(|s| s.strip_prefix('#')).map(bare) {
+        if let Some(raw) = v.as_str().and_then(|s| s.strip_prefix('#')) {
+            if crate::datapack::files::full_id(raw).is_none() {
+                return Err(format!("infiniburn: invalid block tag #{raw}"));
+            }
+            let tag = bare(raw);
             let d = match tag {
                 "infiniburn_overworld" => Dimension::Overworld,
                 "infiniburn_nether" => Dimension::Nether,
@@ -305,8 +311,9 @@ impl Infiniburn {
         }
         let mut blocks = Vec::new();
         for id in v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice) {
-            let id = id.as_str().map(bare).ok_or("infiniburn: expected a block id, list or #tag")?;
-            if !known_block(id) {
+            let raw = id.as_str().ok_or("infiniburn: expected a block id, list or #tag")?;
+            let id = bare(raw);
+            if crate::datapack::files::full_id(raw).is_none() || !known_block(id) {
                 return Err(format!("unknown infiniburn block {id:?}"));
             }
             blocks.push(id.to_owned());

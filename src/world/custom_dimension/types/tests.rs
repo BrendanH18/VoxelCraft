@@ -134,6 +134,15 @@ fn end_weather_uses_the_level_key_beds_and_timelines_use_the_type() {
 }
 
 #[test]
+fn coordinate_scale_accepts_both_java_double_range_endpoints() {
+    let mut rules = inline();
+    for endpoint in [f64::from(1e-5f32), 3e7] {
+        rules["coordinate_scale"] = json!(endpoint);
+        assert_eq!(DimensionType::parse(&rules).unwrap().scale, endpoint);
+    }
+}
+
+#[test]
 fn invalid_types_name_the_bad_field_and_level() {
     for (name, value) in [
         ("coordinate_scale", json!(0.0)),
@@ -150,6 +159,8 @@ fn invalid_types_name_the_bad_field_and_level() {
         ("monster_spawn_light_level", json!(16)),
         ("monster_spawn_block_light_limit", json!(-1)),
         ("infiniburn", json!("#test:unknown")),
+        ("infiniburn", json!("##minecraft:logs")),
+        ("infiniburn", json!("minecraft:minecraft:stone")),
         ("infiniburn", json!(["#minecraft:infiniburn_end"])),
         ("default_clock", json!("foo:clock")),
         ("timelines", json!(["foo:day"])),
@@ -187,6 +198,7 @@ fn light_providers_have_checked_bounds_and_include_the_endpoints() {
         json!({"type":"biased_to_bottom","min_inclusive":2,"max_inclusive":4}),
         json!({"type":"very_biased_to_bottom","min_inclusive":2,"max_inclusive":4}),
         json!({"type":"trapezoid","min":2,"max":4,"plateau":0}),
+        json!({"type":"trapezoid","min":2,"max":4,"plateau":-2}),
         json!({"type":"clamped_normal","min_inclusive":2,"max_inclusive":4,"mean":3,"deviation":2}),
         json!({"type":"clamped","min_inclusive":2,"max_inclusive":4,
             "source":{"type":"uniform","min_inclusive":-10,"max_inclusive":20}}),
@@ -206,6 +218,7 @@ fn light_providers_have_checked_bounds_and_include_the_endpoints() {
         json!({"type":"uniform","min_inclusive":1,"max_inclusive":0}),
         json!({"type":"weighted_list","distribution":[{"data":1,"weight":0}]}),
         json!({"type":"trapezoid","min":2,"max":3,"plateau":4}),
+        json!({"type":"trapezoid","min":2,"max":3,"plateau":-4}),
     ] {
         assert!(LightTest::parse(&bad).is_err(), "{bad}");
     }

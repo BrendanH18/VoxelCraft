@@ -445,8 +445,11 @@ impl Mob {
         brightness > 0.5
             && rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
             && !self.in_water
-            && !world.rains_on(eye)
+            // `Entity.isInRain` checks both feet and the top of the box.
+            && !world.rains_on(self.pos.floor().as_ivec3())
+            && !world.rains_on((self.pos + glam::DVec3::Y * self.shape().height).floor().as_ivec3())
             && !self.was_in_powder_snow
+            && !self.in_powder_snow(world)
             && world.sky_light_level(eye) == Some(15)
             && !self.wear_sun_blocker(rng)
     }
@@ -779,6 +782,59 @@ mod tests {
             m.physics_step(0.05, &world, None, 0.0);
         }
         assert_eq!(m.pending_fall, 0.0, "the fall ends in the web");
+    }
+
+    #[test]
+    fn custom_undead_need_the_burn_attribute_light_and_dry_exposure() {
+        use crate::entity::Ctx;
+        use crate::simulation::lighting::SpawnLight;
+        use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+        use serde_json::json;
+
+        let dimension = |burn, sky| {
+            let stem = json!({"test:burn":{
+                "generator":WorldKind::Default.to_json(),
+                "type":{
+                    "has_skylight":sky, "has_ceiling":false, "has_ender_dragon_fight":false,
+                    "min_y":-64, "height":384, "logical_height":384, "coordinate_scale":1,
+                    "infiniburn":[], "ambient_light":0,
+                    "monster_spawn_block_light_limit":0, "monster_spawn_light_level":7,
+                    "attributes":{"gameplay/monsters_burn":burn}
+                }
+            }});
+            Registry::from_text(&stem.to_string()).unwrap().custom()[0]
+        };
+        let mut world = Grid::flat(1);
+        let mut c = Ctx {
+            dimension: dimension(true, true),
+            spawn_light: SpawnLight::DAY,
+            players: vec![],
+            daylight: 0.0,
+            raining: false,
+            spawning: false,
+        };
+        let mut mob = Mob::new(MobKind::Zombie, DVec3::new(0.5, 1.0, 0.5), 0.0);
+        let burns = |world: &Grid, c: &Ctx, mob: &mut Mob| {
+            let mut rng = Rng::new(4);
+            (0..500).any(|_| mob.burns_outside(world, c, glam::IVec3::Y * 2, &mut rng))
+        };
+        assert!(burns(&world, &c, &mut mob));
+        c.dimension = dimension(false, true);
+        assert!(!burns(&world, &c, &mut mob));
+        c.dimension = dimension(true, false);
+        assert!(!burns(&world, &c, &mut mob));
+        c.dimension = dimension(true, true);
+        c.spawn_light = SpawnLight::NIGHT;
+        assert!(!burns(&world, &c, &mut mob));
+        c.spawn_light = SpawnLight::DAY;
+        mob.in_water = true;
+        assert!(!burns(&world, &c, &mut mob));
+        mob.in_water = false;
+        mob.was_in_powder_snow = true;
+        assert!(!burns(&world, &c, &mut mob));
+        mob.was_in_powder_snow = false;
+        world.set(glam::IVec3::Y, crate::world::scaffolding::POWDER_SNOW);
+        assert!(!burns(&world, &c, &mut mob));
     }
 
     /// `Mob.burnUndead`: a helmet keeps the sun off and wears instead.
