@@ -397,6 +397,27 @@ fn spectator_agent_uses_its_own_portal_without_moving_the_host() {
 }
 
 #[test]
+fn only_the_local_credits_expire_on_their_own_timer() {
+    use crate::app::credits::GuestCredits;
+    let mut c = Couch::travelling("local-credits");
+    c.cli("observe");
+    for (name, credits) in [(SEAT, GuestCredits::Controller(0.0)), (CLI, GuestCredits::Network)] {
+        c.depart_player(name, Dimension::Nether, TripRoute::At { pos: FEET });
+        c.player_trips.last_mut().unwrap().credits = Some(credits);
+    }
+    c.update_credits(1.0);
+    assert_eq!(c.player_trips[0].credits, Some(GuestCredits::Controller(1.0)));
+    c.resolve_player_trips();
+    assert_eq!(c.player_trips.len(), 2);
+    c.update_credits(180.0);
+    c.resolve_player_trips();
+    assert_eq!(c.level_of(SEAT), Dimension::Nether);
+    assert_eq!(c.player_trips.len(), 1);
+    assert_eq!(c.player_trips[0].credits, Some(GuestCredits::Network));
+    assert!(c.credits.is_none());
+}
+
+#[test]
 fn seat_and_agent_can_travel_through_nether_and_end_portals_on_their_own() {
     let mut c = Couch::travelling("away-portals");
     let host = c.session.player.pos;

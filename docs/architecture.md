@@ -283,8 +283,10 @@ natural spawning). Levels tick in Java's order around the host's: those
 before it, the host's own tick, those after it. Travelling to a loaded
 background level swaps it in for good; the level left becomes a
 background level. Saving writes every level's records and level file.
-A LAN client runs no background levels (the host's world is its world);
-guests stay in the host's dimension.
+A LAN client runs just the level its player is in. Since v1.10 the
+server keeps each guest with the level they occupy, even when the host
+travels. In this code `unattended` means the host is elsewhere. A level
+can still have players, their own interactions and their own sound queue.
 
 v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
 `Game::with_level` keeps the level it holds aside in `Game::across`
@@ -296,7 +298,57 @@ another level wait in `Across::deferred` until the top level, where
 every level is in place and every guest is among the peers. Levels the
 host isn't in read the host's position only through `Game::host_here`.
 The game time and `/schedule` go forward once a tick in the Overworld's
-tick (`ServerLevel.tickTime`), whichever level the host is in.
+tick (`ServerLevel.tickTime`). The host's level does that work if the
+Overworld hasn't opened yet.
+
+### Pack levels and independent players (v1.15)
+
+A [dimension definition](custom-dimensions.md) answers three questions.
+
+- Which level owns this position? Use the exact `Dimension` for player
+  locations, tickets, maps, commands, save paths and packets. A host and
+  an agent can edit the same coordinates in two different worlds.
+- Which terrain makes this column? A sibling generator keeps the seed,
+  generation version and root options. Its own `terrain_options` and
+  `Dimension::shape()` select the land and biome source.
+- What happens here? Read the dimension type's rules. For example a
+  portal scales coordinates between types and then clamps them against
+  the **destination** level's border. Only the built-in Overworld gets
+  its special spawners.
+
+The [catalog](../src/world/custom_dimension/mod.rs) validates the whole
+selection before opening a world. A running world has at most 16 extra
+levels and 60,000 bytes of resolved definitions. Changing these requires
+reopening the world. The immutable handles used in memory belong to
+the process. Files and packets use names for custom levels. Separate
+storage for references to a missing pack lets a map or compass outlive
+that pack without making the level available to a command. The title
+screen can validate a proposed selection without allocating handles.
+
+[Level loading](../src/app/levels.rs) and [the command
+adapter](../src/app/server_commands.rs) use the same loader. A command
+can open a level while the server already borrows the live ones. The
+adapter holds newly opened levels in stable slots until the command
+returns, then moves them into the game. Tickets and players determine
+which columns load. Ticks and selectors visit the three built-in levels
+first, then resource keys ordered by path and namespace. A level opened
+after its turn waits until the next tick.
+
+Sibling worlds share [one worker pool](../src/workers.rs). Each level
+owns its generator and result queue. A queued job carries a weak
+reference, so closing a level discards pending work without closing
+the queues of its siblings. A save waits for each background level's
+region writes before replacing the level file. Any failure reaches the
+game's save error even when the host's own level saved successfully.
+
+[Player travel](../src/app/guest_travel.rs) moves a player and their
+session from the source into a pending trip, then into the destination
+when the ground is ready. Commands, controller input and CLI observations
+look up the player's level first. During travel, world interactions wait.
+[Sound listeners](../src/app/sound_instances.rs) pair each local view
+with the level that owns it. A network guest gets events from that
+level's queue. The player can leave the host's view and continue to
+hear the world they occupy.
 
 ## Code layout
 

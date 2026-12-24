@@ -164,7 +164,7 @@ impl Game {
 
         if let Some(t) = self.credits {
             self.toasts_frame(None);
-            self.credits_ui(&mut ui, t);
+            super::credits::panel(&mut ui, t, "Press Escape to skip");
             return (ui.verts, None, None);
         }
         // v1.0 gap track 6: `--item-review` labels its tiles and nothing else.

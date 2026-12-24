@@ -150,14 +150,14 @@ impl Game {
         }
         self.set_grab(true);
     }
-
-    pub(super) fn credits_ui(&self, ui: &mut Ui, t: f32) {
-        let (sw, sh) = ui.size();
-        ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 1.0]);
-        draw(ui, t);
-        let hint = "Press Escape to skip";
-        ui.text(sw - Ui::text_width(hint) - 6.0, sh - 12.0, hint, DIM);
-    }
+}
+/// Each local player sees the scroll in their own viewport. The main
+/// menu's version uses just the text over its own background.
+pub(super) fn panel(ui: &mut Ui, t: f32, hint: &str) {
+    let (sw, sh) = ui.size();
+    ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 1.0]);
+    draw(ui, t);
+    ui.text(sw - Ui::text_width(hint) - 6.0, sh - 12.0, hint, DIM);
 }
 
 /// Height of a line: headings are drawn twice as big.
