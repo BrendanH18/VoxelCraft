@@ -85,12 +85,26 @@ pub(in crate::entity) fn pick(
     own: Option<&spawning::List>,
     rng: &mut Rng,
 ) -> Option<Entry> {
-    let Some(own) = own else { return monster_spawns::pick(java, rng).map(Entry::Java) };
-    let ours = spawning::total(own);
+    if own.is_none() {
+        return monster_spawns::pick(java, rng).map(Entry::Java);
+    }
+    pick_with(java, own, |bound| rng.next_int(bound))
+}
+
+/// World generation has a separate random stream for choosing the herd.
+pub(in crate::entity) fn pick_with(
+    java: &'static [MonsterSpawn],
+    own: Option<&spawning::List>,
+    draw: impl FnOnce(u32) -> u32,
+) -> Option<Entry> {
+    let ours = own.map_or(0, |list| spawning::total(list));
     let theirs: u32 = java.iter().map(|e| e.weight).sum();
-    let mut roll = rng.next_int((ours + theirs).max(1));
+    if ours + theirs == 0 {
+        return None;
+    }
+    let mut roll = draw(ours + theirs);
     if roll >= theirs {
-        return spawning::at(own, roll - theirs).map(Entry::Custom);
+        return spawning::at(own?, roll - theirs).map(Entry::Custom);
     }
     java.iter()
         .find(|e| {

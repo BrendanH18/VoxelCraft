@@ -53,7 +53,11 @@ pub(super) fn fixed_biome(options: &WorldOptions, dimension: Dimension) -> Optio
 pub(super) fn structure_sets(options: &WorldOptions, dimension: Dimension) -> StructureSets {
     let sets = options.structure_sets(dimension);
     let Some(biome) = fixed_biome(options, dimension) else { return sets };
-    let here = StructureSet::ALL.into_iter().filter(|&s| sets.contains(s) && starts_in(s, biome));
+    sets_for_biomes(sets, &[biome])
+}
+
+pub(super) fn sets_for_biomes(sets: StructureSets, biomes: &[Biome]) -> StructureSets {
+    let here = sets.iter().filter(|&s| biomes.iter().any(|&b| starts_in(s, b)));
     StructureSets::of(&here.collect::<Vec<_>>())
 }
 
@@ -179,8 +183,8 @@ impl Generator {
         }
     }
 
-    /// The Overworld's surface biome in a climate. With the three functions
-    /// below it, the only place that chooses an Overworld's biomes.
+    /// The Overworld's default or fixed biome. Explicit sources sample
+    /// the quart grid separately once a column has a height.
     pub(in crate::world) fn biome_in(&self, climate: &Climate) -> Biome {
         self.fixed_biome.unwrap_or_else(|| self.natural_biome(climate))
     }
@@ -240,6 +244,9 @@ impl Generator {
     /// `/locate biome`: the nearest place of `target`, or, where one biome is
     /// everywhere, the place itself (`FixedBiomeSource.findClosestBiome3d`).
     pub fn locate_biome(&self, from: IVec3, target: Biome, max_blocks: i32) -> Option<IVec3> {
+        if let Some(source) = self.biome_source {
+            return source.locate(self, from, target, max_blocks);
+        }
         match self.shape {
             Dimension::Overworld if self.fixed_biome.is_some() => {
                 (self.fixed_biome == Some(target)).then(|| from.with_y(from.y.clamp(WORLD_MIN_Y + 1, WORLD_MAX_Y)))
@@ -309,7 +316,7 @@ impl Generator {
     /// ocean's list may start over ground this high. No sea is of another
     /// biome in a world of one, and Java asks for nothing else.
     pub(in crate::world) fn dry_start(&self, height: i32) -> bool {
-        height > self.sea_level() || self.fixed_biome.is_some()
+        height > self.sea_level() || self.sea_floor.is_some()
     }
 
     /// The noise an Overworld's climate and land are shaped from.

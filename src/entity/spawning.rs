@@ -1,5 +1,131 @@
 //! Natural population and cage activation; independent of rendering and input.
 use super::*;
+
+#[cfg(test)]
+mod tests;
+
+/// NoiseBasedChunkGenerator uses a separate legacy decoration random for
+/// a chunk's herd. Entity-specific rolls don't advance it. Built-in saves
+/// retain their existing shared stream and draw order.
+struct HerdRolls(Option<crate::enchant::JavaRandom>);
+
+impl HerdRolls {
+    fn new(dimension: Dimension, seed: u64, origin: glam::IVec2) -> Self {
+        use crate::enchant::JavaRandom;
+        Self(matches!(dimension, Dimension::Custom(_)).then(|| {
+            let seed = seed as i64;
+            let mut rng = JavaRandom::new(seed);
+            let x = i64::from(origin.x).wrapping_mul(rng.next_long() | 1);
+            let z = i64::from(origin.y).wrapping_mul(rng.next_long() | 1);
+            JavaRandom::new(x.wrapping_add(z) ^ seed)
+        }))
+    }
+
+    fn int(&mut self, rng: &mut Rng, bound: u32) -> u32 {
+        self.0.as_mut().map_or_else(|| rng.next_int(bound), |r| r.next_bounded(bound as i32) as u32)
+    }
+
+    fn float(&mut self, rng: &mut Rng) -> f32 {
+        self.0.as_mut().map_or_else(|| rng.next_f32(), |r| r.next_float())
+    }
+}
+
+/// NoiseBasedChunkGenerator.spawnOriginalMobs follows the noise settings,
+/// independently of the dimension type. Keep the built-in tick gates.
+pub(super) fn generation_enabled(dimension: Dimension) -> bool {
+    use crate::world::world_type::WorldKind;
+    match dimension {
+        Dimension::Custom(level) => {
+            let terrain = &level.definition().terrain;
+            terrain.shape != Dimension::End && !matches!(terrain.kind, WorldKind::Flat(_) | WorldKind::Debug)
+        }
+        _ => dimension == Dimension::Overworld,
+    }
+}
+
+/// Creature entries with NO_RESTRICTIONS or no registered placement.
+fn unrestricted(kind: MobKind) -> bool {
+    use MobKind::*;
+    matches!(kind, Fox | Panda | TraderLlama | Sniffer | Tadpole | Bee | Allay)
+}
+
+/// SpawnPlacements.isSpawnPositionOk runs at the unadjusted x/z. Failing
+/// this test moves the walk, unlike failing the species rules afterwards.
+fn generation_placement<W: MobWorld + ?Sized>(world: &W, kind: MobKind, cell: IVec3) -> bool {
+    if unrestricted(kind) {
+        return true;
+    }
+    if !world.spawn_inside_border(cell) {
+        return false;
+    }
+    if kind == MobKind::Strider {
+        return world.block(cell).is_some_and(Block::is_lava);
+    }
+    world.block(cell - IVec3::Y).is_some_and(|b| monster_spawns::valid_spawn_floor(b, kind))
+        && [cell, cell + IVec3::Y]
+            .into_iter()
+            .all(|p| world.block(p).is_some_and(|b| monster_spawns::valid_empty_cell(b, kind)))
+}
+
+/// NaturalSpawner.getTopNonCollidingPos. In a roofed level, pass
+/// *through* the roof and its first air gap. The search ends in the
+/// first non-air cell, which can be lava for a strider.
+fn generation_cell<W: MobWorld + ?Sized>(
+    world: &W,
+    dimension: Dimension,
+    kind: MobKind,
+    x: i32,
+    z: i32,
+) -> Option<IVec3> {
+    let min = dimension.min_y();
+    let mut top = world.world_surface(x, z)?;
+    if !matches!(dimension, Dimension::Custom(_)) {
+        // Preserve the original Overworld heightmap for existing worlds.
+        while top > min
+            && world.block(IVec3::new(x, top, z)).is_some_and(|b| b.is_leaves() || (!b.is_solid() && !b.is_fluid()))
+        {
+            top -= 1;
+        }
+        return Some(IVec3::new(x, top + 1, z));
+    }
+    let leaves = matches!(kind, MobKind::Ocelot | MobKind::Parrot);
+    top = top.min(dimension.max_y() - 1);
+    loop {
+        if top < min {
+            return None;
+        }
+        let b = world.block(IVec3::new(x, top, z))?;
+        if crate::world::precipitation::motion_blocking(b) && (leaves || !b.is_leaves() || b.holds_water()) {
+            break;
+        }
+        top -= 1;
+    }
+    let mut p = IVec3::new(x, top + 1, z);
+    if dimension.has_ceiling() {
+        loop {
+            p.y -= 1;
+            if p.y <= min {
+                return None;
+            }
+            if world.block(p)? == Block::AIR {
+                break;
+            }
+        }
+        p.y -= 1;
+        while p.y > min && world.block(p)? == Block::AIR {
+            p.y -= 1;
+        }
+    }
+    // ON_GROUND.adjustSpawnPosition. IN_LAVA retains the scan's result.
+    if !unrestricted(kind)
+        && kind != MobKind::Strider
+        && world.block(p - IVec3::Y).is_some_and(path::pathfindable_on_land)
+    {
+        p.y -= 1;
+    }
+    (p.y >= min && p.y < dimension.max_y()).then_some(p)
+}
+
 impl Entities {
     pub(super) fn natural_spawn<W: MobWorld + ?Sized>(
         &mut self,
@@ -83,7 +209,7 @@ impl Entities {
     /// Generation is asynchronous and uses 32-block voxel chunks. Consume
     /// each 16-block column when it first becomes fully loaded, with a saved
     /// marker so unload/reload and cleared herds cannot regenerate animals.
-    pub(super) fn populate_generation<W: MobWorld + ?Sized>(&mut self, world: &W) {
+    pub(super) fn populate_generation<W: MobWorld + ?Sized>(&mut self, world: &W, dimension: Dimension) {
         let revision = world.generation_columns_revision();
         if revision.is_some() && revision == self.generation_seen {
             return;
@@ -98,88 +224,127 @@ impl Entities {
         ready.sort_unstable_by_key(|c| (c.y, c.x));
         for c in ready {
             self.generation_populated.insert(c);
-            self.spawn_mobs_for_chunk_generation(world, c);
+            self.generation_chunk(world, c, dimension);
         }
     }
 
     /// `NaturalSpawner.spawnMobsForChunkGeneration`: uncapped creature
     /// herds, weighted by the source biome, up to four attempts per member.
     pub fn spawn_mobs_for_chunk_generation<W: MobWorld + ?Sized>(&mut self, world: &W, chunk: glam::IVec2) {
+        let dimension = world.generation_dimension();
+        if generation_enabled(dimension) {
+            self.generation_chunk(world, chunk, dimension);
+        }
+    }
+
+    fn generation_chunk<W: MobWorld + ?Sized>(&mut self, world: &W, chunk: glam::IVec2, dimension: Dimension) {
         use category::MobCategory;
         let origin = chunk * 16;
-        let biome = world.biome(origin.x, origin.y);
+        let biome = if matches!(dimension, Dimension::Custom(_)) {
+            // 26.4.1 reads SPAWN_MOBS independently of player presence.
+            // Preserve existing built-in herd behavior across upgrades.
+            if !self.generation_spawning {
+                return;
+            }
+            // NoiseBasedChunkGenerator reads the biome at the uppermost
+            // block, even when the surface lies in a different biome.
+            let p = IVec3::new(origin.x, dimension.max_y() - 1, origin.y);
+            let Some(b) = crate::world::terrain::Biome::from_name(world.biome_id(p)) else { return };
+            b
+        } else {
+            world.biome(origin.x, origin.y)
+        };
         let list = spawn_lists::biome_list(biome, MobCategory::Creature);
         // v1.13 Track 3: custom mobs join the herds.
         let own = custom::spawning::list(MobCategory::Creature, || biome.name());
         if list.is_empty() && own.is_none() {
             return;
         }
-        // Java seeds each chunk's herds from the world seed (`setDecorationSeed`),
-        // so a column's herd doesn't depend on when or in what order it loaded.
+        // The entity rolls also stay local to the chunk, independent of
+        // population order and of the active level's simulation random.
         let seed = world.seed()
             ^ (chunk.x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ (chunk.y as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
         let shared = std::mem::replace(&mut self.rng, Rng::new(seed));
-        self.generation_herds(world, chunk, biome, (list, own));
+        self.generation_herds(world, dimension, chunk, biome, (list, own));
         self.rng = shared;
     }
 
     fn generation_herds<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
+        dimension: Dimension,
         chunk: glam::IVec2,
         biome: crate::world::terrain::Biome,
         (list, own): (&'static [monster_spawns::MonsterSpawn], Option<crate::mods::mobs::spawning::List>),
     ) {
         let origin = chunk * 16;
+        let mut rolls = HerdRolls::new(dimension, world.seed(), origin);
         let rules = monster_spawns::SpawnRules {
-            dimension: Dimension::Overworld,
+            dimension,
             light: crate::simulation::lighting::SpawnLight::DAY,
             moon: self.moon_brightness,
         };
-        while self.rng.next_f32() < spawn_lists::generation_probability(biome) {
-            let Some(entry) = custom::spawning::pick(list, own.as_ref(), &mut self.rng) else { break };
+        while rolls.float(&mut self.rng) < spawn_lists::generation_probability(biome) {
+            let Some(entry) = custom::spawning::pick_with(list, own.as_ref(), |n| rolls.int(&mut self.rng, n)) else {
+                break;
+            };
             let (min, max) = entry.group();
-            let count = min + self.rng.next_int(max - min + 1);
-            let (mut x, mut z) = (origin.x + self.rng.next_int(16) as i32, origin.y + self.rng.next_int(16) as i32);
+            // A ConstantInt takes no draw, unlike a UniformInt.
+            let count =
+                if min == max && rolls.0.is_some() { min } else { min + rolls.int(&mut self.rng, max - min + 1) };
+            let mut x = origin.x + rolls.int(&mut self.rng, 16) as i32;
+            let mut z = origin.y + rolls.int(&mut self.rng, 16) as i32;
             let (start_x, start_z) = (x, z);
             let Some(kind) = entry.kind() else { continue };
             let mut group = monster_spawns::PackGroup::default();
             for _ in 0..count {
                 for _ in 0..4 {
-                    // MOTION_BLOCKING_NO_LEAVES: leaves don't become the herd's ground.
-                    let Some(mut top) = world.world_surface(x, z) else { break };
-                    while top > Dimension::Overworld.min_y()
-                        && world
-                            .block(IVec3::new(x, top, z))
-                            .is_some_and(|b| b.is_leaves() || (!b.is_solid() && !b.is_fluid()))
-                    {
-                        top -= 1;
-                    }
-                    let cell = IVec3::new(x, top + 1, z);
-                    let width = kind.shape().half_width * 2.0;
-                    let pos = DVec3::new(
-                        (x as f64).clamp(origin.x as f64 + width, (origin.x + 16) as f64 - width),
-                        cell.y as f64,
-                        (z as f64).clamp(origin.y as f64 + width, (origin.y + 16) as f64 - width),
-                    );
-                    let feet = pos.floor().as_ivec3();
-                    let ok = match entry.custom() {
-                        None => spawn_rules::spot_ok(world, kind, feet, rules, &mut self.rng),
-                        Some(def) => custom::spawning::spot_ok(world, def, feet, rules, &mut self.rng),
-                    } && !physics::overlaps_solid(world, pos, kind.shape());
-                    if ok {
-                        let before = self.mobs.len();
-                        self.spawn_natural(kind, pos, biome, &mut group);
-                        if let Some(def) = entry.custom() {
-                            self.dress_natural(before, def);
+                    let candidate = generation_cell(world, dimension, kind, x, z)
+                        .filter(|&p| rolls.0.is_none() || generation_placement(world, kind, p));
+                    let ok = if let Some(cell) = candidate {
+                        let width = kind.shape().half_width * 2.0;
+                        let pos = DVec3::new(
+                            (x as f64).clamp(origin.x as f64 + width, (origin.x + 16) as f64 - width),
+                            cell.y as f64,
+                            (z as f64).clamp(origin.y as f64 + width, (origin.y + 16) as f64 - width),
+                        );
+                        let feet = pos.floor().as_ivec3();
+                        let ok = match entry.custom() {
+                            None => spawn_rules::spot_ok(world, kind, feet, rules, &mut self.rng),
+                            Some(def) => custom::spawning::spot_ok(world, def, feet, rules, &mut self.rng),
+                        } && !physics::overlaps_solid(world, pos, kind.shape());
+                        if !ok && rolls.0.is_some() {
+                            // This attempt reached the species and collision
+                            // checks. Java retries without a position draw.
+                            continue;
                         }
-                    }
-                    x += self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
-                    z += self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
+                        if ok {
+                            let before = self.mobs.len();
+                            if let Some(r) = &mut rolls.0 {
+                                let yaw = (r.next_float() * 360.0 + 90.0).to_radians();
+                                self.spawn_natural_facing(kind, pos, biome, &mut group, yaw);
+                            } else {
+                                self.spawn_natural(kind, pos, biome, &mut group);
+                            }
+                            if let Some(def) = entry.custom() {
+                                self.dress_natural(before, def);
+                            }
+                        }
+                        ok
+                    } else if matches!(dimension, Dimension::Custom(_)) {
+                        // A sealed roof or a void column still gets the
+                        // remaining attempts at neighbouring positions.
+                        false
+                    } else {
+                        break;
+                    };
+                    let mut step = || rolls.int(&mut self.rng, 5) as i32 - rolls.int(&mut self.rng, 5) as i32;
+                    x += step();
+                    z += step();
                     while x < origin.x || x >= origin.x + 16 || z < origin.y || z >= origin.y + 16 {
-                        x = start_x + self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
-                        z = start_z + self.rng.next_int(5) as i32 - self.rng.next_int(5) as i32;
+                        x = start_x + step();
+                        z = start_z + step();
                     }
                     if ok {
                         break;
@@ -266,10 +431,12 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
     structures: &[std::sync::Arc<crate::world::temples::Built>],
     biome: Option<crate::world::terrain::Biome>,
 ) -> &'static [monster_spawns::MonsterSpawn] {
-    let dimension = dimension.shape();
     if let Some(list) = structure_list(world, category, dimension, cell, structures) {
         return list;
     }
+    // Custom levels resolve every family through the block biome,
+    // including per-block edits. The shape only decides which structures
+    // can override that biome's list.
     match dimension {
         Dimension::Nether => spawn_lists::dimension_list(
             world.nether_biome_at(cell).unwrap_or(crate::world::nether_biome::NetherBiome::NetherWastes),
@@ -309,6 +476,7 @@ pub(super) fn structure_list<W: MobWorld + ?Sized>(
         e(J::Skeleton, 2, 5, 5),
         e(J::Known(MobKind::MagmaCube), 3, 4, 4),
     ];
+    let dimension = dimension.shape();
     if dimension != Dimension::End {
         // `fortress.json`'s monster override holds inside a piece
         // (`BoundingBoxType.PIECE`); `NaturalSpawner.isInNetherFortressBounds`

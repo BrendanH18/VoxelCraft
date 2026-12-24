@@ -392,7 +392,7 @@ impl RuinedPortals {
             return None;
         }
         let column = |x, z| g.structure_column(x, z);
-        let biome = |p| g.biome_at(p);
+        let biome = |p| g.structure_biome(p);
         let (min_y, snow_level) = (g.dimension.min_y(), g.snow_level());
         let site = Site { nether, min_y, snow_level, column: &column, biome: &biome };
         let layout = self.layout(&site, chunk, variant)?;

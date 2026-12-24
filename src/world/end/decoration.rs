@@ -169,6 +169,10 @@ impl EndGen {
     /// `LevelReader.getBiome` at block `p`, as the `biome` filter reads it:
     /// the biome of the quart `BiomeManager`'s zoom picks.
     pub fn biome_at(&self, p: IVec3) -> EndBiome {
+        if let Some(source) = self.source {
+            let q = source.zoomed_quart(p);
+            return self.biome(q.x * 4, q.z * 4);
+        }
         let (qx, _, qz) = self.zoom.quart(p.x, p.y, p.z);
         self.biome(qx * 4, qz * 4)
     }
@@ -176,6 +180,11 @@ impl EndGen {
     /// Whether `biome` is in the chunk `chunk` or one beside it: the zoom
     /// reads no farther, so a `biome` filter for anything else fails.
     fn near_biome(&self, chunk: IVec2, biome: EndBiome) -> bool {
+        if let Some(source) = self.source {
+            // Explicit sources can change within a chunk. Every feature
+            // below also checks its actual origin through the zoom.
+            return source.terrain().possible().iter().any(|b| b.name() == biome.name());
+        }
         (-1..=1).any(|dz| (-1..=1).any(|dx| self.biome((chunk.x + dx) * 16, (chunk.y + dz) * 16) == biome))
     }
 

@@ -241,27 +241,33 @@ pub struct Layout {
 /// hold either way).
 pub fn biomes_allow(g: &Generator, chunk: IVec2) -> bool {
     let (cx, cz) = (chunk.x * 16 + 8, chunk.y * 16 + 8);
-    if !g.column(cx, cz).biome.is_deep_ocean() {
+    if g.explicit_biomes().is_none() && !g.column(cx, cz).biome.is_deep_ocean() {
         return false;
     }
     let (x, z) = (chunk.x * 16 + BIOME_CHECK_OFFSET, chunk.y * 16 + BIOME_CHECK_OFFSET);
-    // `BiomeSource.getBiomesWithin`: the quart grid from (x - r) >> 2 to
-    // (x + r) >> 2 at sea level must hold oceans and rivers only.
+    // NoiseBiomeResolver.getBiomesWithin covers a cube centred at sea
+    // level. Only an explicit Overworld parameter list can introduce
+    // another biome above or below a custom source's sea-level quart.
+    let sea = g.sea_level();
+    let ys =
+        if g.vertical_biome_list() { ((sea - BIOME_CHECK_RADIUS) & !3)..=sea + BIOME_CHECK_RADIUS } else { sea..=sea };
     let (lo, hi) = (
         IVec2::new(x - BIOME_CHECK_RADIUS, z - BIOME_CHECK_RADIUS).div_euclid(IVec2::splat(4)),
         IVec2::new(x + BIOME_CHECK_RADIUS, z + BIOME_CHECK_RADIUS).div_euclid(IVec2::splat(4)),
     );
     for qz in lo.y..=hi.y {
         for qx in lo.x..=hi.x {
-            let b = g.biome_at(IVec3::new(qx * 4, g.sea_level(), qz * 4));
-            if !(b.is_ocean() || matches!(b, Biome::River | Biome::FrozenRiver)) {
-                return false;
+            for y in ys.clone().step_by(4) {
+                let b = g.structure_biome(IVec3::new(qx * 4, y, qz * 4));
+                if !(b.is_ocean() || matches!(b, Biome::River | Biome::FrozenRiver)) {
+                    return false;
+                }
             }
         }
     }
     // `onTopOfChunkCenter(OCEAN_FLOOR_WG)`, then `isValidBiome` at the stub.
     let floor = g.structure_column(cx, cz).top(true);
-    g.biome_at(IVec3::new(cx, floor, cz)).is_deep_ocean()
+    g.structure_biome(IVec3::new(cx, floor, cz)).is_deep_ocean()
 }
 
 /// `OceanMonumentStructure.createTopPiece` and `MonumentBuilding`'s

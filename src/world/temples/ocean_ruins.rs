@@ -103,7 +103,7 @@ fn layout(g: &Generator, centre: IVec2, seed: u64) -> (Built, Vec<Site>) {
 /// generations read the column's surface biome.
 pub(super) fn start_is_warm(g: &Generator, start: IVec2) -> bool {
     let c = start * 16 + IVec2::splat(8);
-    if g.generation >= super::super::terrain::Generation::V7 {
+    if g.generation >= super::super::terrain::Generation::V7 || g.explicit_biomes().is_some() {
         warm(super::scattered::stub_biome(g, start, g.column(c.x, c.y).height))
     } else {
         warm(g.column(c.x, c.y).biome)

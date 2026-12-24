@@ -504,8 +504,12 @@ impl Fortresses {
     /// Whether `region` has a fortress. Where no bastion can be, Java's
     /// `ChunkGenerator.createStructures` goes on to the set's fortress.
     fn chosen(&self, region: IVec2) -> bool {
-        super::nether_complexes::placement(self.seed, region).1 == super::nether_complexes::Complex::Fortress
+        let (corner, choice) = super::nether_complexes::placement(self.seed, region);
+        choice == super::nether_complexes::Complex::Fortress
             || self.everywhere.is_some_and(|b| !b.has_bastions())
+            // Existing Nether worlds leave these regions empty. An explicit
+            // source retries the other structure as Java does.
+            || self.bastions.biomes.source.is_some() && !self.bastions.biome_allows(corner)
     }
 
     fn rng(&self, region: IVec2) -> Rng {

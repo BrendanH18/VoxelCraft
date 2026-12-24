@@ -1,4 +1,4 @@
-//! v1.14 Track 15: the ground under the sea in a world of one biome.
+//! The ground under the sea when a source can put any biome there.
 //!
 //! Where many biomes meet, the sea has the floor its own biomes give it. A
 //! single biome lies under the sea as well, and there Java's rules for it
@@ -34,11 +34,18 @@ pub(super) fn under_sea(y: i32) -> bool {
 
 impl Generator {
     /// The block `under` blocks below the top one of the sea floor at height
-    /// `floor`, in a world of one biome. `None` where Java's surface rules
+    /// `floor`, with the biome at this block. `None` where Java's surface rules
     /// give none: bare rock, or whatever the caves' own strata make of it.
-    pub(super) fn sea_floor(&self, floor: i32, under: i32, (x, z): (i32, i32), steep: bool) -> Option<Block> {
+    pub(super) fn sea_floor(
+        &self,
+        biome: Biome,
+        floor: i32,
+        under: i32,
+        (x, z): (i32, i32),
+        steep: bool,
+    ) -> Option<Block> {
         use Biome::*;
-        let (biome, SeaFloor(surface)) = (self.fixed_biome?, self.sea_floor.as_ref()?);
+        let SeaFloor(surface) = self.sea_floor.as_ref()?;
         if under == 0 && self.swamp_pool(biome, floor, x, z) {
             return Some(Block::WATER);
         }
@@ -83,8 +90,7 @@ impl Generator {
             MangroveSwamp => crate::world::overworld_blocks::MUD,
             JaggedPeaks | DripstoneCaves | SulfurCaves | IceCaves => Block::STONE,
             SnowySlopes if steep => Block::STONE,
-            // Java has a noise of its own for each of the next three; one
-            // noise does here, as no two of them are ever in one world.
+            // VoxelCraft uses its own shared surface noise for these rules.
             FrozenPeaks if steep || (-0.5..=0.2).contains(&noise) => crate::world::gadgets::PACKED_ICE,
             StonyPeaks if noise.abs() <= 0.0125 => Block::CALCITE,
             StonyShore if noise.abs() <= 0.05 => Block::GRAVEL,

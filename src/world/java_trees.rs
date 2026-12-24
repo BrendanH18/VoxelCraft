@@ -335,13 +335,21 @@ impl Generator {
         // The features of the biomes in the Java chunk, sampled on its
         // 4 × 4 biome grid as Java collects them.
         let mut present: Vec<Feature> = Vec::new();
-        for qz in 0..4 {
-            for qx in 0..4 {
-                let biome = self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
-                for &f in features_of(biome) {
-                    if !present.contains(&f) {
-                        present.push(f);
-                    }
+        let mut include = |biome| {
+            for &f in features_of(biome) {
+                if !present.contains(&f) {
+                    present.push(f);
+                }
+            }
+        };
+        if let Some(biomes) = self.explicit_biomes() {
+            for &biome in biomes {
+                include(biome);
+            }
+        } else {
+            for qz in 0..4 {
+                for qx in 0..4 {
+                    include(self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome);
                 }
             }
         }
@@ -360,10 +368,23 @@ impl Generator {
 
     fn place_tree_v7(&self, level: &mut Overlay, f: Feature, at: IVec2, rng: &mut Rng) -> Option<()> {
         let col = self.terrain_column(at.x, at.y);
-        if !features_of(col.biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
+        let v12 = self.generation >= super::Generation::V12;
+        let biome = self.biome_source.map_or(col.biome, |source| {
+            let y = if !v12 {
+                col.height + 1
+            } else {
+                let heightmap = match f {
+                    Feature::CactusDesert | Feature::CactusDecorated => "WORLD_SURFACE_WG",
+                    Feature::Waterlily | Feature::ForestRock => "MOTION_BLOCKING",
+                    _ => "OCEAN_FLOOR",
+                };
+                level.heightmap(heightmap, at.x, at.y)
+            };
+            source.block(self, IVec3::new(at.x, y, at.y))
+        });
+        if !features_of(biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
             return None;
         }
-        let v12 = self.generation >= super::Generation::V12;
         if matches!(f, Feature::CactusDesert | Feature::CactusDecorated) {
             if v12 {
                 self.cactus_patch_v12(level, at, rng);

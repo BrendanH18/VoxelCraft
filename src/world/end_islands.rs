@@ -57,13 +57,13 @@ const CELL_Y: i32 = 4;
 const CORNERS_Y: usize = (HEIGHT / CELL_Y) as usize + 1;
 
 /// `GradientNoise`'s permutation table and offsets.
-struct Gradient {
+pub(super) struct Gradient {
     perms: [u8; 256],
     offset: [f64; 3],
 }
 
 impl Gradient {
-    fn new(rng: &mut JavaRandom, offset_scale: f64) -> Self {
+    pub(super) fn new(rng: &mut JavaRandom, offset_scale: f64) -> Self {
         let offset =
             [rng.next_double() * offset_scale, rng.next_double() * offset_scale, rng.next_double() * offset_scale];
         let mut perms: [u8; 256] = std::array::from_fn(|i| i as u8);
@@ -171,19 +171,31 @@ impl Smeared {
 
     /// `SmearedPerlinNoise.addToVolume` for one point.
     fn sample(&self, (bx, by, bz): (i32, i32, i32), xz_scale: f64, y_scale: f64, amplitude: f32) -> f32 {
-        let n = &self.noise;
-        let z = wrap(f64::from(bz) * xz_scale) + n.offset[2];
+        let y = f64::from(by) * y_scale;
+        amplitude * self.noise.perlin(f64::from(bx) * xz_scale, y, f64::from(bz) * xz_scale, |r| self.fudge(y, r))
+    }
+}
+
+impl Gradient {
+    /// Ordinary Perlin, as the Nether climate samples it. It shares the
+    /// End's gradient tables and interpolation, without the vertical smear.
+    pub(super) fn horizontal(&self, x: f64, z: f64) -> f32 {
+        self.perlin(x, 0., z, |_| 0.)
+    }
+
+    fn perlin(&self, x: f64, y: f64, z: f64, smear: impl FnOnce(f64) -> f64) -> f32 {
+        let n = self;
+        let z = wrap(z) + n.offset[2];
         let floor_z = z.floor() as i32;
         let rz = (z - f64::from(floor_z)) as f32;
         let alpha_z = smoothstep(rz);
-        let x = wrap(f64::from(bx) * xz_scale) + n.offset[0];
+        let x = wrap(x) + n.offset[0];
         let floor_x = x.floor() as i32;
         let rx = (x - f64::from(floor_x)) as f32;
         let x0 = n.permute(floor_x);
         let x1 = n.permute(floor_x.wrapping_add(1));
         let alpha_x = smoothstep(rx);
-        let original_y = f64::from(by) * y_scale;
-        let y = wrap(original_y) + n.offset[1];
+        let y = wrap(y) + n.offset[1];
         let floor_y = y.floor() as i32;
         let relative_y = y - f64::from(floor_y);
         let alpha_y = smoothstep(relative_y as f32);
@@ -192,7 +204,7 @@ impl Smeared {
         let xy10 = n.permute(x1 + floor_y);
         let xy11 = n.permute(x1 + floor_y + 1);
         let dot_xz = |g: [i32; 3], x: f32, z: f32| g[0] as f32 * x + g[2] as f32 * z;
-        let fy = (relative_y - self.fudge(original_y, relative_y)) as f32;
+        let fy = (relative_y - smear(relative_y)) as f32;
         let corner = |hash: i32, x: f32, z: f32, y: f32| {
             let g = n.grad(hash);
             dot_xz(g, x, z) + g[1] as f32 * y
@@ -207,7 +219,7 @@ impl Smeared {
             corner(xy01 + floor_z + 1, rx, rz - 1.0, fy - 1.0),
             corner(xy11 + floor_z + 1, rx - 1.0, rz - 1.0, fy - 1.0),
         ];
-        amplitude * lerp3(alpha_x, alpha_y, alpha_z, v)
+        lerp3(alpha_x, alpha_y, alpha_z, v)
     }
 }
 

@@ -214,9 +214,10 @@ impl Entities {
         self.spawn_timer += dt.max(0.0);
         while self.spawn_timer >= 0.05 - 1e-9 {
             self.spawn_timer -= 0.05;
-            // Generation herds belong to chunk generation, which `doMobSpawning` doesn't gate.
-            if ctx.dimension == Dimension::Overworld && world.light_settled() {
-                self.populate_generation(world);
+            // A newly generated column is consumed even with spawn_mobs
+            // off. Changing the rule later mustn't repopulate it.
+            if spawning::generation_enabled(ctx.dimension) && world.light_settled() {
+                self.populate_generation(world, ctx.dimension);
             }
             if ctx.spawning {
                 self.natural_spawn(world, ctx, difficulty);

@@ -513,7 +513,7 @@ impl AncientCities {
         }
         let at = self.start_chunk(region) * 16;
         let stub = IVec3::new(at.x, START_Y, at.y);
-        allowed(g.biome_at(stub)).then_some(stub)
+        allowed(g.structure_biome(stub)).then_some(stub)
     }
 
     /// The city of a placement region, if one generates there.

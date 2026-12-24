@@ -191,7 +191,7 @@ impl TrailRuins {
         let start = self.start_chunk(region);
         let start_box = jigsaw::start_box(jigsaw::trail_ruins(), START_POOL, start * 16, self.layout_seed(start * 16))?;
         let centre = (start_box.min + start_box.max) / 2;
-        allowed(g.surface_biome(centre.x, centre.z)).then_some(start)
+        allowed(g.projected_biome(centre.x, centre.z, -15)).then_some(start)
     }
 
     fn layout_seed(&self, at: IVec2) -> u64 {
@@ -215,7 +215,7 @@ impl TrailRuins {
         pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
-            allowed(g.surface_biome(at.x, at.z)).then(|| {
+            allowed(g.projected_biome(at.x, at.z, -15)).then(|| {
                 // Generations 3 to 5 keep their plain gravel, so their
                 // chunks stay identical (the golden hashes); suspicious
                 // gravel comes with generation 6 (v1.0 integration).

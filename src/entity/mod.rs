@@ -1153,6 +1153,14 @@ pub trait MobWorld: BlockSource {
     /// Fully loaded 16-block columns eligible for the one-time generation pass.
     /// Synthetic worlds opt in explicitly rather than inventing new chunks every tick.
     fn generation_columns(&self, _visit: &mut dyn FnMut(glam::IVec2)) {}
+    /// The level for direct chunk-population calls outside the entity tick.
+    fn generation_dimension(&self) -> Dimension {
+        Dimension::Overworld
+    }
+    /// SpawnPlacements checks the candidate block before centring a herd member.
+    fn spawn_inside_border(&self, _cell: IVec3) -> bool {
+        true
+    }
     /// While this stays the same, [`MobWorld::generation_columns`] has no
     /// column it didn't have before. `None` always asks it.
     fn generation_columns_revision(&self) -> Option<u64> {
@@ -1326,6 +1334,12 @@ impl MobWorld for World {
     fn generation_columns_revision(&self) -> Option<u64> {
         Some(self.spawn_columns_revision())
     }
+    fn generation_dimension(&self) -> Dimension {
+        self.generator.dimension
+    }
+    fn spawn_inside_border(&self, cell: IVec3) -> bool {
+        self.border.contains_block(cell)
+    }
     fn navigation_updates(&self, since: u64, visit: &mut dyn FnMut(IVec3)) -> (u64, bool) {
         World::navigation_updates(self, since, visit)
     }
@@ -1361,6 +1375,11 @@ impl MobWorld for World {
         self.generator.nether_biome(x, z)
     }
     fn nether_biome_at(&self, p: IVec3) -> Option<crate::world::nether_biome::NetherBiome> {
+        if matches!(self.generator.dimension, Dimension::Custom(_))
+            && let Some(name) = self.biome_edits.get(p)
+        {
+            return crate::world::terrain::Biome::from_name(name)?.nether();
+        }
         self.generator.nether_biome_at(p)
     }
     fn rains_on(&self, p: IVec3) -> bool {
@@ -1973,6 +1992,9 @@ pub struct Entities {
     pub trader_spawning: bool,
     /// The spawn_monsters gamerule: hostile categories join natural spawning.
     pub monster_spawning: bool,
+    /// The spawn_mobs rule for first-time chunk population. A custom
+    /// level can generate chunks even when no player is there.
+    pub generation_spawning: bool,
     /// The tnt_explodes gamerule: primed TNT and lit carts detonate.
     pub tnt_explodes: bool,
     /// v1.2 Track 4 (GEN-04c): the `allow_entering_nether_using_portals`
@@ -2271,6 +2293,7 @@ impl Entities {
             trader_hurt_by: Default::default(),
             trader_spawning: true,
             monster_spawning: true,
+            generation_spawning: true,
             tnt_explodes: true,
             nether_trips: true,
             refused_trips: Vec::new(),
@@ -2439,6 +2462,10 @@ impl Entities {
 
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
+        self.spawn_facing(kind, pos, yaw);
+    }
+
+    fn spawn_facing(&mut self, kind: MobKind, pos: DVec3, yaw: f32) {
         let mut mob = Mob::new(kind, pos, yaw);
         mob.persistent = kind.has_animal_state() && kind != MobKind::TraderLlama
             || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);

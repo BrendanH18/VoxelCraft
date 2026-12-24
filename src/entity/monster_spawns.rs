@@ -822,11 +822,23 @@ impl Entities {
 
     /// Spawns one natural mob as the next member of `group`, Java's `SpawnGroupData`.
     pub(super) fn spawn_natural(&mut self, kind: MobKind, pos: DVec3, biome: Biome, group: &mut PackGroup) {
+        let yaw = self.rng.range(0.0, std::f32::consts::TAU);
+        self.spawn_natural_facing(kind, pos, biome, group, yaw);
+    }
+
+    pub(super) fn spawn_natural_facing(
+        &mut self,
+        kind: MobKind,
+        pos: DVec3,
+        biome: Biome,
+        group: &mut PackGroup,
+        yaw: f32,
+    ) {
         if kind == MobKind::ZombieVillager {
-            self.spawn(MobKind::Zombie, pos);
+            self.spawn_facing(MobKind::Zombie, pos, yaw);
             self.make_zombie_villager();
         } else {
-            self.spawn(kind, pos);
+            self.spawn_facing(kind, pos, yaw);
         }
         // Natural spawns never require persistence (axolotls and hoglins included),
         // so they count toward caps. Animal.removeWhenFarAway keeps creatures anyway.

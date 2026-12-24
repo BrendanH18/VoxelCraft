@@ -495,6 +495,7 @@ impl Generator {
                         })
                         .unwrap_or(BOTTOM);
                     col.height = height;
+                    self.set_surface_biome(col, wx, wz);
                 }
             }
             let vegetation = (0..W * W)

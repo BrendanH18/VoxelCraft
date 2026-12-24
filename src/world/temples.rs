@@ -645,16 +645,26 @@ impl Temples {
         }
         let centre = start * 16 + IVec2::splat(8);
         let col = g.column(centre.x, centre.y);
-        kind.allowed(col.biome)
+        let biome = if g.explicit_biomes().is_none() {
+            col.biome
+        } else if kind == Kind::Outpost && g.generation >= super::terrain::Generation::V3 {
+            // The same rotation draw and layout seed as get / build.
+            let mut rng = Rng(hash3(start.x, start.y, kind as i32, self.seed ^ 0x7E3D));
+            rng.below(4);
+            outpost_templates::start_biome(g, centre, rng.next_u64())
+        } else {
+            g.structure_biome(IVec3::new(centre.x, col.height, centre.y))
+        };
+        kind.allowed(biome)
             // Outposts keep away from villages, and stay on dry land where
             // the sea has biomes of its own.
             && (kind != Kind::Outpost
                 || (self.outpost_frequency(start) && g.dry_start(col.height) && !self.near_village(g, centre)))
             && match kind {
                 Kind::OceanRuin if g.generation >= super::terrain::Generation::V3 => true,
-                Kind::Shipwreck | Kind::OceanRuin => col.height < SEA_LEVEL - 4 || col.biome.is_beach(),
+                Kind::Shipwreck | Kind::OceanRuin => col.height < SEA_LEVEL - 4 || biome.is_beach(),
                 Kind::Monument => col.height < SEA_LEVEL - 18 && self.monument_biomes(g, centre),
-                _ => g.fixed_biome().is_some() || col.height >= g.sea_level() - 1,
+                _ => g.fixed_biome().is_some() || g.explicit_biomes().is_some() || col.height >= g.sea_level() - 1,
             }
     }
 
@@ -693,7 +703,12 @@ impl Temples {
     fn monument_biomes(&self, g: &Generator, centre: IVec2) -> bool {
         for dz in (-32..=28).step_by(4) {
             for dx in (-32..=28).step_by(4) {
-                let biome = g.column(centre.x + dx, centre.y + dz).biome;
+                let (x, z) = (centre.x + dx, centre.y + dz);
+                let biome = if g.explicit_biomes().is_some() {
+                    g.structure_biome(IVec3::new(x, g.sea_level(), z))
+                } else {
+                    g.column(x, z).biome
+                };
                 if !biome.is_ocean() && !matches!(biome, Biome::River | Biome::FrozenRiver) {
                     return false;
                 }
@@ -982,18 +997,26 @@ impl Temples {
                         continue;
                     }
                     let region = home + IVec2::new(dx, dz);
-                    let c = self.start(kind, region) * 16 + IVec2::splat(8);
+                    let start = self.start(kind, region);
+                    let c = start * 16 + IVec2::splat(8);
                     let d =
                         (i64::from(c.x) - i64::from(origin.x)).pow(2) + (i64::from(c.y) - i64::from(origin.y)).pow(2);
                     if d > radius_squared || best.is_some_and(|(bd, _)| d >= bd) {
                         continue;
                     }
-                    if ocean_warm.is_some_and(|want| ocean_ruins::warm(g.column(c.x, c.y).biome) != want) {
-                        continue;
+                    if let Some(want) = ocean_warm {
+                        let warm = if g.explicit_biomes().is_some() {
+                            self.ocean_ruin_is_warm(g, start)
+                        } else {
+                            ocean_ruins::warm(g.column(c.x, c.y).biome)
+                        };
+                        if warm != want {
+                            continue;
+                        }
                     }
                     // A mansion's start is known without laying it out.
                     if kind == Kind::Mansion {
-                        if let Some(s) = super::mansion::start(g, self.start(kind, region)) {
+                        if let Some(s) = super::mansion::start(g, start) {
                             best = Some((d, IVec3::new(c.x, s.origin.y, c.y)));
                         }
                         continue;
@@ -1545,7 +1568,7 @@ fn outpost_plate(centre: IVec2, ground: i32) -> Bounds {
 pub const OUTPOST_PLATE: IVec3 = IVec3::new(16, 30, 16);
 
 fn shipwreck(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mut Rng) -> Built {
-    let beached = g.column(centre.x, centre.y).biome.is_beach();
+    let beached = legacy_start_biome(g, centre).is_beach();
     let upside_down = !beached && rng.below(4) == 0;
     let wood = if rng.below(2) == 0 { Block::SPRUCE_PLANKS } else { Block::PLANKS };
     let inside = if beached { Block::AIR } else { Block::WATER };
@@ -1589,11 +1612,19 @@ fn shipwreck(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng:
     b.finish(Kind::Shipwreck, 0)
 }
 
+/// Shipwreck and ruin variants in older saves use the same label as
+/// the placement check, even where an explicit source varies by quart.
+fn legacy_start_biome(g: &Generator, centre: IVec2) -> Biome {
+    let col = g.column(centre.x, centre.y);
+    if g.explicit_biomes().is_some() {
+        g.structure_biome(IVec3::new(centre.x, col.height, centre.y))
+    } else {
+        col.biome
+    }
+}
+
 fn ocean_ruin(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mut Rng) -> Built {
-    let warm = matches!(
-        g.column(centre.x, centre.y).biome,
-        Biome::WarmOcean | Biome::LukewarmOcean | Biome::DeepLukewarmOcean
-    );
+    let warm = ocean_ruins::warm(legacy_start_biome(g, centre));
     let big = rng.below(10) < 3;
     let size = if big { 12 } else { 7 };
     let origin = IVec3::new(centre.x - size / 2, ground, centre.y - size / 2);

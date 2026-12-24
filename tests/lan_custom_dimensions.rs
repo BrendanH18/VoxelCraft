@@ -23,10 +23,13 @@ const CAVE: &str = "demo:rooms/other_nether";
 const SEED: u64 = 12345;
 
 fn definitions() -> Registry {
-    let cave = json!({"type":"minecraft:the_nether","generator":{
-        "type":"minecraft:noise","settings":"minecraft:nether",
-        "biome_source":{"type":"minecraft:multi_noise","preset":"minecraft:nether"}
-    }});
+    let cave = include_str!("../docs/custom-dimensions.md")
+        .split("```json")
+        .skip(1)
+        .filter_map(|f| f.split("```").next())
+        .find(|s| s.contains("minecraft:checkerboard"))
+        .expect("documented checkerboard level");
+    let cave: serde_json::Value = serde_json::from_str(cave).unwrap();
     Registry::from_text(&json!({CAVE:cave}).to_string()).unwrap()
 }
 
@@ -175,6 +178,17 @@ fn the_harness_streams_a_scaled_custom_level_and_restores_it_without_local_packs
     assert_eq!(guest.shape, Dimension::Nether);
     assert!(!guest.is_debug());
     let own = host.world.generator.sibling(cave);
+    // Use the transmitted definition even when the guest has no copy on disk.
+    for (x, z, biome) in [
+        (0, 0, "crimson_forest"),
+        (63, 63, "crimson_forest"),
+        (64, 63, "warped_forest"),
+        (-1, 0, "warped_forest"),
+        (64, -1, "crimson_forest"),
+    ] {
+        assert_eq!(guest.nether_biome(x, z).unwrap().name(), biome);
+        assert_eq!(own.nether_biome(x, z), guest.nether_biome(x, z));
+    }
     assert!(land::alike(&own, &guest, &chunks) * 2 > chunks.len());
     assert_eq!(images[&id], host.world.maps.maps[&id]);
     host.world.maps.maps.get_mut(&id).unwrap().colors[77] = 54;

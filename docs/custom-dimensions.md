@@ -75,6 +75,34 @@ This is the whole [definition](../examples/mods/high_meadow/data/high_meadow/dim
 }
 ```
 
+To alternate two Nether forests in 64-block squares, use this definition
+for a second level. With a checkerboard, scale 0 gives 16-block squares
+and each increment doubles the width up to the limits of the coordinate
+system. The order of the biomes matters. Repeated entries repeat in the
+pattern too.
+
+```json
+{
+  "type": "minecraft:the_nether",
+  "generator": {
+    "type": "minecraft:noise",
+    "settings": "minecraft:nether",
+    "biome_source": {
+      "type": "minecraft:checkerboard",
+      "scale": 2,
+      "biomes": ["minecraft:crimson_forest", "minecraft:warped_forest"]
+    }
+  }
+}
+```
+
+The other way to mix biomes is `minecraft:multi_noise`. Choose a built-in
+preset matching the terrain or give it a list of biomes with climate
+parameters. Lists must use the terrain's biome family. The End also has
+the `minecraft:the_end` source. See the [source and terrain compatibility
+table](verification/2026-12-24-v1.15-dimension-generators.md#what-a-definition-can-select)
+for details. VoxelCraft uses its own Overworld climate and terrain.
+
 The generator makes the land. The type controls the environment. A
 second Overworld-shaped level has its own identity, so it gets neither
 the original Overworld's saved buildings nor its special wandering
@@ -83,7 +111,7 @@ checks the exact level as well as its coordinates.
 
 | Generator | Suitable built-in type | Vertical range |
 | --- | --- | --- |
-| Overworld noise or flat | `minecraft:overworld` or `minecraft:overworld_caves` | −64 through 319 |
+| Overworld noise, flat or debug | `minecraft:overworld` or `minecraft:overworld_caves` | −64 through 319 |
 | Nether noise | `minecraft:the_nether` | 0 through 255 |
 | End noise | `minecraft:the_end` | 0 through 255 |
 

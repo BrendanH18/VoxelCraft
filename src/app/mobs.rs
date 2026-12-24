@@ -566,6 +566,7 @@ impl Game {
         self.mobs.entities.raids.enabled = self.gamerules.bool("raids");
         self.mobs.entities.raids.patrols = self.gamerules.bool("spawn_patrols");
         self.mobs.entities.monster_spawning = self.gamerules.bool("spawn_monsters");
+        self.mobs.entities.generation_spawning = self.gamerules.bool("spawn_mobs");
         self.mobs.entities.spawner_blocks = self.gamerules.bool("spawner_blocks_work");
         self.mobs.entities.villager_griefing = self.gamerules.bool("mob_griefing");
         self.mobs.entities.max_entity_cramming = self.gamerules.int("max_entity_cramming");

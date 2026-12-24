@@ -76,7 +76,7 @@ fn motion_blocking(g: &Generator, x: i32, z: i32) -> i32 {
 /// chunk's middle block: the noise biome of that quart.
 pub(in crate::world) fn stub_biome(g: &Generator, start: IVec2, y: i32) -> Biome {
     let c = start * 16 + IVec2::splat(8);
-    g.biome_at(IVec3::new(c.x, y.div_euclid(4) * 4, c.y))
+    g.structure_biome(IVec3::new(c.x, y.div_euclid(4) * 4, c.y))
 }
 
 /// `Structure.getLowestY` from the start chunk's corner: the lowest of the

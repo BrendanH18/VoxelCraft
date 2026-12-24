@@ -461,7 +461,7 @@ impl TrialChambers {
         let lib = if g.generation >= Generation::V4 { catalogue::library() } else { jigsaw::trial_chambers() };
         let start_box = jigsaw::start_box(lib, START_POOL, start * 16, seed)?;
         let centre = (start_box.min + start_box.max) / 2;
-        allowed(g.biome_at(centre.with_y(start_y))).then_some(start)
+        allowed(g.structure_biome(centre.with_y(start_y))).then_some(start)
     }
 
     /// The seed of the layout started at column `at`, and `start_height`:
@@ -491,7 +491,7 @@ impl TrialChambers {
         pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
-            allowed(g.biome_at(at)).then(|| {
+            allowed(g.structure_biome(at)).then(|| {
                 let extent = pieces.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b));
                 Arc::new(Chamber { at, pieces, aliases, seed, v4, extent, marked: OnceLock::new() })
             })

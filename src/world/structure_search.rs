@@ -156,6 +156,9 @@ impl Target {
         if let Some(biome) = g.fixed_biome() {
             return self.grows_in(biome);
         }
+        if let Some(biomes) = g.explicit_biomes() {
+            return biomes.iter().any(|&b| self.grows_in(b));
+        }
         let dimension = match self {
             Self::Fortress | Self::Bastion | Self::NetherFossil => Dimension::Nether,
             Self::EndCity => Dimension::End,
@@ -178,7 +181,7 @@ impl Target {
             Self::AncientCity => ancient_city::allowed(biome),
             Self::TrailRuins => trail_ruins::allowed(biome),
             Self::TrialChambers => trial_chambers::allowed(biome),
-            Self::Mineshaft { mesa } => biome.is_overworld() && biome.is_badlands() == mesa,
+            Self::Mineshaft { mesa } => biome.is_overworld() && biome != Biome::DeepDark && biome.is_badlands() == mesa,
             Self::BuriedTreasure => biome.is_beach(),
             Self::Stronghold => biome.is_overworld(),
             Self::RuinedPortal => biome.is_overworld() || biome.nether().is_some(),

@@ -449,7 +449,8 @@ impl Generator {
                 let (lx, lz) = (sx as i32 - M as i32, sz as i32 - M as i32);
                 let (x, z) = (origin.x + lx, origin.y + lz);
                 let (biome, base) = (col.biome, relief.base[sz][sx]);
-                let extra = if biome == Biome::ErodedBadlands && base > SEA_LEVEL as f32 + 6.0 {
+                let eroded = self.biome_source.map_or(biome, |s| s.block(self, IVec3::new(x, base.floor() as i32, z)));
+                let extra = if eroded == Biome::ErodedBadlands && base > SEA_LEVEL as f32 + 6.0 {
                     let n = self.feature.fbm2(x as f32 / 11.0, z as f32 / 11.0, 2);
                     ((n - 0.18) * 70.0).clamp(0.0, 16.0)
                 } else {
@@ -506,7 +507,7 @@ impl Generator {
         } else {
             self.relief_columns_v2(pos)
         };
-        Self::column_heights_v2(&mut columns);
+        self.column_heights_v2(pos, &mut columns);
         columns
     }
 
@@ -617,7 +618,7 @@ impl Generator {
     }
 
     /// Heights of generation 2's columns: the topmost solid block of each.
-    fn column_heights_v2(columns: &mut ChunkColumns) {
+    fn column_heights_v2(&self, pos: IVec2, columns: &mut ChunkColumns) {
         let ChunkColumns { cols, max_h: out_max, min_h: out_min, relief } = columns;
         let relief = relief.as_deref().expect("generation 2 columns");
         let (mut max_h, mut min_h) = (i32::MIN, i32::MAX);
@@ -626,6 +627,7 @@ impl Generator {
                 let (lx, lz) = (sx as i32 - M as i32, sz as i32 - M as i32);
                 let height = relief.rock.top((sx, sz));
                 col.height = height;
+                self.set_surface_biome(col, pos.x * CHUNK_SIZE_I + lx, pos.y * CHUNK_SIZE_I + lz);
                 if (0..CHUNK_SIZE_I).contains(&lx) && (0..CHUNK_SIZE_I).contains(&lz) {
                     max_h = max_h.max(height);
                     min_h = min_h.min(height);
@@ -665,15 +667,22 @@ impl Generator {
                 Block::STONE
             }
         };
+        // Below both the surface mask and the lowest badlands stratum
+        // every biome leaves the same rock. Skip the block zoom there.
+        if up > MASK_BELOW as u32 && wy < SEA_LEVEL - 6 {
+            return rock();
+        }
+        let col =
+            if let Some(source) = self.biome_source { Column { biome: source.block(self, p), ..col } } else { col };
         let b = if up > MASK_BELOW as u32 {
             if col.biome.is_badlands() && wy >= SEA_LEVEL - 6 { self.stratum(wy) } else { rock() }
         } else {
             // The face this block lies under, as a column of that height.
             let face = Column { height: wy + up as i32 - 1, ..col };
-            if up > 1 && self.fixed_biome.is_some() && sea_floor::under_sea(face.height) {
+            if up > 1 && self.sea_floor.is_some() && sea_floor::under_sea(face.height) {
                 let steep = matches!(col.biome, Biome::SnowySlopes | Biome::FrozenPeaks)
                     && relief.steepness(lx, face.height, lz) >= 4;
-                self.sea_floor(face.height, up as i32 - 1, (wx, wz), steep).unwrap_or_else(rock)
+                self.sea_floor(col.biome, face.height, up as i32 - 1, (wx, wz), steep).unwrap_or_else(rock)
             } else if up as i32 - 1 > Self::soil_depth(face) {
                 if col.biome.is_badlands() && wy >= SEA_LEVEL - 6 { self.stratum(wy) } else { rock() }
             } else if up == 1 {

@@ -28,6 +28,12 @@ fn surface(g: &Generator, x: i32, z: i32) -> i32 {
     g.column(x, z).height.max(g.sea_surface())
 }
 
+pub(super) fn start_biome(g: &Generator, centre: IVec2, seed: u64) -> Biome {
+    let b = jigsaw::start_box(jigsaw::outposts(), SETTINGS.start_pool, centre, seed).expect("outpost start");
+    let c = (b.min + b.max) / 2;
+    g.projected_biome(c.x, c.z, 0)
+}
+
 pub(super) fn build(g: &Generator, centre: IVec2, seed: u64) -> Built {
     let lib = jigsaw::outposts();
     let surface = |x, z| surface(g, x, z);

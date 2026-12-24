@@ -830,6 +830,13 @@ impl Generator {
     /// and the ice spikes' pillars the furthest down).
     fn java_cell_span(&self, cx: i32, cz: i32, group: Group) -> (i32, i32) {
         let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        // A custom source can put cave biomes at any height, including
+        // a band between two of the built-in generator's samples.
+        if group == Group::Cave
+            && let Some(biomes) = self.explicit_biomes()
+        {
+            return if biomes.iter().any(|b| b.is_cave()) { (WORLD_MIN_Y, WORLD_MAX_Y - 1) } else { (lo, hi) };
+        }
         for qz in 0..4 {
             for qx in 0..4 {
                 let col = self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2);
@@ -1000,6 +1007,12 @@ impl Generator {
     /// The biomes of a Java chunk: its 4 × 4 surface biome grid and the
     /// cave biomes under those columns, every 8 blocks.
     fn java_cell_biomes(&self, base: &mut Base, cx: i32, cz: i32) -> FxHashSet<Biome> {
+        if let Some(biomes) = self.explicit_biomes() {
+            // Just a prefilter. Every feature checks its origin and has
+            // an independent random stream. Sparse probes would miss
+            // zoomed edges, and lists can even put a forest underground.
+            return biomes.iter().copied().collect();
+        }
         let mut out = FxHashSet::default();
         for qz in 0..4 {
             for qx in 0..4 {
@@ -1020,6 +1033,9 @@ impl Generator {
     /// The biome Java's `BiomeFilter` reads at `p`: the cave biome there,
     /// else the surface biome.
     fn biome_3d(&self, base: &mut Base, p: IVec3) -> Biome {
+        if let Some(source) = self.biome_source {
+            return source.block(self, p);
+        }
         let col = base.column(p.x, p.z);
         self.cave_biome_in(&col.climate, col.height, p.y).unwrap_or(col.biome)
     }

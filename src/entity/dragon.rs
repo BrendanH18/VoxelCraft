@@ -495,7 +495,7 @@ impl Fight {
     pub fn new(end: &EndGen) -> Self {
         let mut fight = Self::empty(end);
         fight.dragon = Some(fight.new_dragon(SPAWN));
-        fight.legacy_crystals = Some((1 << 10) - 1);
+        fight.legacy_crystals = Some(u32::from(end.initial_pillar_mask()));
         fight
     }
 

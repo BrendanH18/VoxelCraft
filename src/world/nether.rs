@@ -275,6 +275,14 @@ impl NetherGen {
         self.structures.contains(set)
     }
 
+    pub(super) fn with_biomes(mut self, source: Option<super::terrain::CustomBiomes>) -> Self {
+        if let Some(source) = source {
+            self.biomes.set_source(source);
+            self.fortresses.bastions.biomes.set_source(source);
+        }
+        self
+    }
+
     /// The salted seed every Nether feature and placement hashes from.
     pub(super) fn seed(&self) -> u64 {
         self.seed
@@ -531,7 +539,7 @@ impl NetherGen {
                 Block::AIR
             };
         }
-        let biome = corners.c[0].biome;
+        let biome = if self.biomes.source.is_some() { self.biomes.zoomed(wx, wy, wz) } else { corners.c[0].biome };
         let floor = solid_run(bits, wy, true);
         let ceiling = solid_run(bits, wy, false);
         // Java's surface depth: a few blocks, varying by column.

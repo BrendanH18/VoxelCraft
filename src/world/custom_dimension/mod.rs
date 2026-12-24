@@ -312,7 +312,7 @@ pub fn saved_reference(name: &str) -> Option<Dimension> {
     let placeholder = Definition {
         id: name.to_owned(),
         rules: DimensionType::parse(&Value::from("overworld")).ok()?,
-        terrain: Terrain { shape: Dimension::Overworld, kind: Default::default() },
+        terrain: Terrain::default(),
     };
     let index = CAPACITY + names.len();
     let slot = DEFINITIONS[index].get_or_init(|| Box::new(placeholder));

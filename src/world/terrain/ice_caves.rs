@@ -52,16 +52,12 @@ pub(crate) fn band_of(n: f64) -> Option<Block> {
 }
 
 impl Generator {
-    /// Whether the cell at height `y` of column `(x, z)` of this chunk lies
-    /// in the ice caves.
-    fn ice_cell(&self, columns: &ChunkColumns, x: usize, y: i32, z: usize) -> bool {
-        let c = columns.at(x, z);
-        self.cave_biome_in(&c.climate, c.height, y) == Some(Biome::IceCaves)
-    }
-
     /// Whether any column of this chunk can hold ice caves (the climate
     /// test alone, before depths).
     fn any_ice_column(&self, columns: &ChunkColumns) -> bool {
+        if let Some(biomes) = self.explicit_biomes() {
+            return biomes.contains(&Biome::IceCaves);
+        }
         let ice = |x, z| self.cave_biome_under(&columns.at(x, z).climate, 40) == Some(Biome::IceCaves);
         (0..CHUNK_SIZE).any(|z| (0..CHUNK_SIZE).any(|x| ice(x, z)))
     }
@@ -79,11 +75,8 @@ impl Generator {
                     if !matches!(blocks[i], Block::STONE | Block::DEEPSLATE) {
                         continue;
                     }
-                    let wy = base.y + y as i32;
-                    if !self.ice_cell(columns, x, wy, z) {
-                        continue;
-                    }
-                    if let Some(band) = self.ice_band_at(base + IVec3::new(x as i32, y as i32, z as i32)) {
+                    let p = base + IVec3::new(x as i32, y as i32, z as i32);
+                    if let Some(band) = self.ice_band(columns.at(x, z), p) {
                         blocks[i] = band;
                     }
                 }
@@ -99,9 +92,7 @@ impl Generator {
     /// [`Generator::ice_cave_bands`] at one block of stone or deepslate in
     /// column `col`: what the biome's features see of the strata.
     pub(super) fn ice_band(&self, col: &super::Column, p: IVec3) -> Option<Block> {
-        if self.generation < super::Generation::V11
-            || self.cave_biome_in(&col.climate, col.height, p.y) != Some(Biome::IceCaves)
-        {
+        if self.generation < super::Generation::V11 || self.column_biome_at(col, p) != Biome::IceCaves {
             return None;
         }
         self.ice_band_at(p)

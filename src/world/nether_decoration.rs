@@ -244,11 +244,17 @@ impl<'a> Probe<'a> {
         self.column(g).map_or_else(|| self.nether.grid_column(g).biome, |c| c.biome)
     }
 
+    /// The ordered feature pass used the grid directly in earlier
+    /// saves. Only new sources opt in to its block-resolution filter.
+    pub(super) fn ordered_biome(&self, p: IVec3) -> NetherBiome {
+        if self.nether.biomes.source.is_some() { self.filter_biome(p) } else { self.biome(p.x, p.z) }
+    }
+
     /// R8b (GEN-04a): the biome a placed feature's `BiomeFilter` reads at
     /// `p`: `WorldGenLevel.getBiome`, through the fuzzy zoom, from
     /// generation 7 on (the quart column's before).
     pub(super) fn filter_biome(&self, p: IVec3) -> NetherBiome {
-        if self.nether.generation >= super::terrain::Generation::V7 {
+        if self.nether.biomes.source.is_some() || self.nether.generation >= super::terrain::Generation::V7 {
             self.nether.biomes.zoomed(p.x, p.y, p.z)
         } else {
             self.biome(p.x, p.z)
@@ -363,6 +369,13 @@ fn cell_bounds(base: IVec3) -> (IVec2, IVec2) {
 
 fn cell_biomes(probe: &Probe, cell: IVec2) -> [bool; 5] {
     let mut present = [false; 5];
+    if let Some(source) = probe.nether.biomes.source {
+        // A zoomed origin at the edge can read the next cell's quart.
+        for b in source.terrain().possible() {
+            present[b.nether().expect("validated Nether biome") as usize] = true;
+        }
+        return present;
+    }
     for qz in 0..CELL / STEP {
         for qx in 0..CELL / STEP {
             present[probe.biome(cell.x * CELL + qx * STEP, cell.y * CELL + qz * STEP) as usize] = true;
@@ -452,7 +465,7 @@ impl Painter<'_, '_, '_> {
             && origin.z - r < b.z + CHUNK_SIZE_I
             && origin.y + y_hi >= b.y
             && origin.y + y_lo < b.y + CHUNK_SIZE_I;
-        if !reaches || self.canvas.probe.biome(origin.x, origin.z) != kind.biome() {
+        if !reaches || self.canvas.probe.filter_biome(origin) != kind.biome() {
             return;
         }
         let mut rng = Rng(hash3(origin.x, origin.y, origin.z, seed ^ SALT_FEATURE ^ (kind as u64) << 40));

@@ -655,11 +655,15 @@ impl Generator {
             for cx in cells(base.x, base.x + CHUNK_SIZE_I - 1) {
                 // The patches of the biomes on the Java chunk's 4 × 4 grid.
                 let mut biomes: Vec<Biome> = Vec::new();
-                for qz in 0..4 {
-                    for qx in 0..4 {
-                        let biome = r.carved.column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
-                        if !biomes.contains(&biome) {
-                            biomes.push(biome);
+                if let Some(possible) = self.explicit_biomes() {
+                    biomes.extend_from_slice(possible);
+                } else {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            let biome = r.carved.column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
+                            if !biomes.contains(&biome) {
+                                biomes.push(biome);
+                            }
                         }
                     }
                 }
@@ -760,7 +764,8 @@ impl Generator {
                 next(self, q, rng, r);
             }
             Step::Biome => {
-                if patch.biomes.contains(&r.carved.column(p.x, p.z).biome) {
+                let biome = self.biome_source.map_or_else(|| r.carved.column(p.x, p.z).biome, |s| s.block(self, p));
+                if patch.biomes.contains(&biome) {
                     next(self, p, rng, r);
                 }
             }

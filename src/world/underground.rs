@@ -51,6 +51,10 @@ impl Ctx<'_> {
 
     /// Whether local cell `(x, y, z)` is in the deep dark.
     pub fn deep(&self, x: usize, y: usize, z: usize) -> bool {
+        if self.generator.explicit_biomes().is_some() {
+            let p = self.base + IVec3::new(x as i32, y as i32, z as i32);
+            return self.generator.biome_at(p) == super::biome::Biome::DeepDark;
+        }
         let wy = self.base.y + y as i32;
         self.deep_columns[x + z * CHUNK_SIZE]
             && wy <= super::deep_dark::TOP_Y
@@ -103,6 +107,9 @@ pub(super) fn decorate(
     // Nothing here is under ground by enough for lichen or springs.
     if base.y > max_h {
         return;
+    }
+    if let Some(biomes) = generator.explicit_biomes() {
+        any_deep = biomes.contains(&super::biome::Biome::DeepDark);
     }
     let mut ctx = Ctx {
         generator,
@@ -174,10 +181,19 @@ fn glow_lichen(ctx: &Ctx, blocks: &mut [Block; CHUNK_VOLUME]) {
                 let i = index(x, y, z);
                 let here = ctx.snapshot[i];
                 // Only cells nothing else has taken this pass.
-                if !open(here) || blocks[i] != here || ctx.deep(x, y, z) {
+                if !open(here) || blocks[i] != here {
                     continue;
                 }
                 let p = ctx.base + IVec3::new(x as i32, y as i32, z as i32);
+                // Explicit biomes bring their own feature lists. Like a
+                // fixed Deep Dark, they can grow lichen there.
+                if ctx.generator.explicit_biomes().is_some() {
+                    if ctx.generator.biome_at(p) == super::biome::Biome::IceCaves {
+                        continue;
+                    }
+                } else if ctx.deep(x, y, z) {
+                    continue;
+                }
                 let mut faces = 0u8;
                 // Up, north, south, west and east: walls and the ceiling.
                 for (face, &d) in DIRS.iter().enumerate().skip(1) {

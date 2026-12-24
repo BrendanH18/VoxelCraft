@@ -220,6 +220,10 @@ fn magma(g: &Generator, r: &mut Reader, cx: i32, cz: i32) {
             continue;
         }
         let origin = IVec3::new(x, y, z);
+        // A custom list can put ice caves in an otherwise eligible chunk.
+        if g.explicit_biomes().is_some() && g.biome_at(origin) == Biome::IceCaves {
+            continue;
+        }
         // `Column.scan` needs water at the origin; the floor is the first
         // block that isn't water within five below.
         if r.carved.block(origin) != Block::WATER {
@@ -228,9 +232,6 @@ fn magma(g: &Generator, r: &mut Reader, cx: i32, cz: i32) {
         let Some(floor) = (1..=5).map(|d| origin - IVec3::Y * d).find(|&p| r.carved.block(p) != Block::WATER) else {
             continue;
         };
-        // Every Overworld biome but the ice caves lists `underwater_magma`,
-        // so there is no filter here: `paint` leaves out the worlds of a
-        // biome that doesn't.
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
