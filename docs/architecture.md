@@ -259,34 +259,22 @@ tickets ([record](verification/2026-11-28-v1.0-final-f11-dimensions.md)).
 `ENDER_PEARL`, and a loading-only ticket for work waiting on ground) and
 its `emptyTime`. `World::set_tickets` makes their simulation levels part
 of the world's activity (`is_entity_ticking`, `is_block_ticking`) and
-their loading levels part of what streams. `World::set_background(true)`
-takes the host's view out of the world: nothing outside the tickets
-loads or stays loaded, nothing is meshed, and `World::update_background`
-streams it without a host position. `simulation::tick_unattended_world_rules`
-is the world part of a tick with no players.
+their loading levels part of what streams. A background world has no
+host camera. In an empty level only tickets keep chunks loaded.
+`simulation::tick_unattended_world_rules` runs the world part of its tick.
 
-The game keeps the host's level where it always was (`Game::world`,
-`Game::mobs.entities`) and every other dimension that has been loaded as
-a background `app::levels::Level` with its own `World`, `Entities`,
-tickets and empty time. The choice was between factoring a level tick out
-of `Game::tick` and swapping each background level into those fields
-around a player-free tick; the swap was taken because the entity events
-(explosions, mob griefing, villagers' doors and farms, the dragon, pearls,
-portal departures) are handled by `Game` methods that read and write
-`self.world` and `self.mobs.entities`, and a swap runs exactly the code the
-host's level runs. `Game::with_level` swaps a level in (the game-wide maps
-and loot sequences stay put), sets `Game::unattended` and suppresses the
-audio; `Game::tick_unattended` runs the level's tick; every use of the host
-or the other players in that path is gated on `unattended` (nobody is
-targeted, hurt by blasts, given beacon or conduit power, or seated; no
-natural spawning). Levels tick in Java's order around the host's: those
-before it, the host's own tick, those after it. Travelling to a loaded
-background level swaps it in for good; the level left becomes a
-background level. Saving writes every level's records and level file.
-A LAN client runs just the level its player is in. Since v1.10 the
-server keeps each guest with the level they occupy, even when the host
-travels. In this code `unattended` means the host is elsewhere. A level
-can still have players, their own interactions and their own sound queue.
+The host's level lives in `Game::world` and `Game::mobs.entities`.
+Each other open [level](../src/app/levels.rs) owns its own world,
+entities, players, tickets and empty timer. `Game::with_level` swaps
+the selected level into those fields so the same code can handle
+explosions, mob griefing, villagers, portals and other events everywhere.
+The map store and loot sequences belong to the whole game and stay put.
+
+`Game::unattended` means the host is elsewhere. A level can still have
+controller, CLI or LAN players. They interact, ride vehicles and receive
+events there. A host trip makes the swap permanent, leaving the old
+level running in the background. Saving covers all open levels. A LAN
+client only runs the level occupied by its player.
 
 v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
 `Game::with_level` keeps the level it holds aside in `Game::across`
@@ -345,6 +333,9 @@ game's save error even when the host's own level saved successfully.
 session from the source into a pending trip, then into the destination
 when the ground is ready. Commands, controller input and CLI observations
 look up the player's level first. During travel, world interactions wait.
+For a [mounted party](../src/app/guest_travel/vehicles.rs), the source
+holds the vehicle, passengers and cargo until the destination is ready.
+Saving while they wait records the party together at the entrance.
 [Sound listeners](../src/app/sound_instances.rs) pair each local view
 with the level that owns it. A network guest gets events from that
 level's queue. The player can leave the host's view and continue to

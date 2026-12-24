@@ -399,6 +399,39 @@ fn the_end_checks_every_passenger_then_returns_the_boat_to_world_spawn() {
 }
 
 #[test]
+fn moving_world_spawn_back_to_the_end_redirects_the_waiting_party_in_place() {
+    let mut c = Couch::travelling("guest-ride-moved-spawn");
+    let party = [SEAT, CLI];
+    c.cli("observe");
+    let i = c.open_level(Dimension::End);
+    flat(&mut c.levels[i].world, IVec2::ZERO);
+    let travellers = party.map(|n| (c.agents.players[n].id, Dimension::End, FEET));
+    c.command_travel(travellers.into());
+    c.resolve_player_trips();
+    let id = c.with_level(i, |g| {
+        let id = board(g, BOAT, FEET, &party);
+        for name in party {
+            g.agents.players.get_mut(name).unwrap().seen_credits = true;
+        }
+        g.world.set_block(FEET.as_ivec3(), Block::END_PORTAL);
+        g.guest_portals();
+        id
+    });
+    assert_eq!(c.player_trips.len(), 2);
+    assert!(c.player_trips.iter().all(|t| t.to == Dimension::Overworld));
+    c.run_console_command("execute in the_end run setworldspawn 12 64 5");
+    assert_eq!(c.world_spawn_dimension, Dimension::End);
+    c.resolve_player_trips();
+    assert!(c.player_trips.is_empty());
+    assert!(c.mobs.entities.minecarts.is_empty());
+    c.with_level(i, |g| {
+        assert_eq!(check_seats(g, &party), id);
+        assert_eq!(g.mobs.entities.minecarts.len(), 1);
+        assert_eq!(g.mobs.entities.cart(id).unwrap().pos, DVec3::new(12.5, 64., 5.5));
+    });
+}
+
+#[test]
 fn a_gateway_preserves_the_boat_and_mob_and_removal_rolls_back_a_waiting_trip() {
     let mut c = Couch::travelling("guest-ride-gateway");
     let i = c.open_level(Dimension::End);

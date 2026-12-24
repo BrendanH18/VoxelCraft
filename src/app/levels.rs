@@ -1,29 +1,19 @@
 //! v1.0 final F11: the dimensions the host isn't in, run as Java 26.3 runs
 //! them ([verification record](../../docs/verification/2026-11-28-v1.0-final-f11-dimensions.md)).
 //!
-//! Java ticks every `ServerLevel` each server tick, in the order the levels
-//! were registered (the Overworld, the Nether, the End). A level nobody is
-//! in does only what its chunk tickets let it ([`voxelcraft::world::tickets`]):
-//! a `PORTAL` ticket for 300 ticks where something came through a portal,
-//! an `ENDER_PEARL` ticket around a flying pearl. Scheduled block and fluid
-//! ticks, random ticks and block events run in the chunks they reach; its
-//! entities and block entities run too, until `emptyTime` reaches 300 ticks
-//! after the last ticket that keeps the level active went. Nothing spawns
-//! (natural and custom spawning need a player nearby). Chunks no ticket
-//! reaches unload, their entities with them.
+//! Each server tick visits the Overworld, Nether and End in order, then
+//! open pack levels in registry order. A level with no players only loads
+//! what its chunk tickets reach ([`voxelcraft::world::tickets`]). Portal
+//! arrivals hold a ticket for 300 ticks, flying pearls hold their own.
+//! Entities and block entities stop after 300 empty ticks.
 //!
-//! Here the host's level is `self.world` and `self.mobs.entities`, as it
-//! always was. Every other dimension that has been loaded is a background
-//! [`Level`] with its own `World` (streaming only what its tickets reach,
-//! meshing nothing) and `Entities`. Each game tick, a background level is
-//! swapped into `self.world` and `self.mobs.entities` ([`Game::with_level`])
-//! and ticked by [`Game::tick_unattended`], the parts of the game's own tick
-//! that a level runs without players: `self.unattended` gates every use of
-//! the host and the other players, and the audio is suppressed so nothing
-//! it plays reaches anyone. Its particles and presentation queues are
-//! dropped. Then it is swapped back. Travelling to a background level
-//! swaps it in for good ([`Game::switch_dimension`]); the level left
-//! becomes a background level.
+//! The host uses `self.world` and `self.mobs.entities`. Every other open
+//! dimension is a [`Level`] with its own world, entities and players.
+//! [`Game::with_level`] swaps one into those fields so the same game code
+//! can handle commands, interactions and events. During that swap,
+//! `self.unattended` means the host is elsewhere. Guests, controller
+//! seats and agents in this level still act and hear its sounds. A host
+//! trip swaps the destination in permanently ([`Game::switch_dimension`]).
 
 use glam::{DVec3, IVec3};
 
