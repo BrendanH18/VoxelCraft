@@ -115,14 +115,18 @@ impl Game {
     /// LAN, a CLI agent from `--agent-cheats`, and either only while the
     /// world allows commands. On a dedicated server, its operator level.
     pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
-        // v1.11 Track 2: on a dedicated server, the player's operator level
-        // (`MinecraftServer.getProfilePermissions`), not Open to LAN's rule.
-        if let Some(server) = &self.server {
-            return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
-        }
         // During poll_lan the peers are out of self.lan. The online
         // profile still identifies a guest, even while changing levels.
         let guest = self.online_bots().any(|(n, bot)| n == name && bot.lan_guest);
+        self.profile_level(name, guest)
+    }
+
+    /// Also used while ticking a level with its players temporarily taken
+    /// out of the map, when looking up a LAN profile by name would fail.
+    pub(super) fn profile_level(&self, name: &str, guest: bool) -> PermissionLevel {
+        if let Some(server) = &self.server {
+            return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
+        }
         let access = if guest { self.lan.cheats } else { self.agents.cheats };
         PermissionLevel::guest(self.allow_commands, access)
     }

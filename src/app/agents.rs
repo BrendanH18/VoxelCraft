@@ -666,12 +666,21 @@ impl Game {
         }
     }
 
+    /// The CLI listener's explicit access limit also applies on dedicated
+    /// servers. Supplying an operator's name cannot lift that limit, and
+    /// revoking their operator level must take effect for held actions.
+    fn cli_level(&self, name: &str) -> PermissionLevel {
+        self.profile_level(name, false).min(PermissionLevel::guest(self.allow_commands, self.agents.cheats))
+    }
+
     /// Check permissions and the command's syntax before activating a
     /// profile. Only after the join do we know which level to run it in.
     fn agent_request(&mut self, req: &Request) -> Result<Option<Value>, String> {
-        let level = PermissionLevel::guest(self.allow_commands, self.agents.cheats);
+        let level = self.cli_level(&req.player);
         if !level.allows(&req.command) {
-            let hint = if self.allow_commands {
+            let hint = if self.server.is_some() && self.agents.cheats && self.allow_commands {
+                "the server has not granted this profile permission"
+            } else if self.allow_commands {
                 "agent cheats disabled; host needs --agent-cheats"
             } else {
                 "the world's Allow Cheats is off"
@@ -921,14 +930,26 @@ impl Game {
                 }
             }
             bot.agent.session.protected_spawn = self.spawn_protection_for(name);
-            if bot.reply.is_some() && bot.agent.session.holds_debug_stick(bot.agent.selected) {
-                bot.agent.session.operator =
-                    PermissionLevel::guest(self.allow_commands, self.agents.cheats) >= PermissionLevel::Gamemasters;
-            }
+            let cli = !bot.lan_guest && !self.pads.seated(name);
+            let level = if cli { self.cli_level(name) } else { self.profile_level(name, bot.lan_guest) };
+            bot.agent.session.operator = level >= PermissionLevel::Gamemasters;
             let cover = covers.iter().find_map(|&(id, cover)| (id == bot.id).then_some(cover));
             self.mobs.entities.with_interaction_cover(cover, |entities| {
                 bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules);
             });
+            // A delayed destroy can finish after a tool switch, outside
+            // the hand button callback. Send its feedback to the owner.
+            if !cli && let Some(text) = bot.agent.debug_stick_message.take() {
+                if bot.lan_guest {
+                    if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name)) {
+                        peer.show(super::server_commands::title_to_json(
+                            &voxelcraft::commands::TitleChange::ActionBar(text.into()),
+                        ));
+                    }
+                } else {
+                    bot.view.bar.show(voxelcraft::text::Text::plain(text));
+                }
+            }
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.
             // v1.0 gap Track 8g: any attacker, mob or player.
@@ -957,7 +978,6 @@ impl Game {
             bot.agent.session.record_death(&self.world);
             // Local seats and LAN clients can use their death screen in
             // Hardcore. CLI players have no screen and spectate at once.
-            let cli = !bot.lan_guest && !self.pads.seated(name);
             if self.hardcore && cli {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(self.hardcore) && bot.agent.session.vitals.is_dead() {
@@ -1159,6 +1179,43 @@ mod tests {
         let use_denied = cli_request(&mut game, "place");
         assert!(use_denied.get("message").is_none());
         assert_eq!(game.world.get_block(cell), Some(Block::LOG));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_dedicated_cli_mine_rechecks_the_operator_list_and_the_listener_limit() {
+        use crate::app::server::tests::{open_test_server, start_cli_request};
+        use crate::{inventory::Stack, item::Item, world::block::Block};
+
+        let (mut game, dir) = open_test_server("debug-stick-permissions");
+        game.allow_commands = true;
+        game.agents.cheats = true;
+        game.world.load_test_column(glam::IVec2::ZERO, 63);
+        let cell = IVec3::new(6, 65, 4);
+        assert!(game.world.set_block(cell, Block::LOG));
+        let mut agent = Agent::new(DVec3::new(4.5, 64., 4.5));
+        agent.set_mode(voxelcraft::rules::GameMode::Creative);
+        agent.session.inventory.slots[0] = Some(Stack::new(Item::DEBUG_STICK, 1));
+        game.agents.insert("Agent".into(), agent);
+        game.agents.players.get_mut("Agent").unwrap().active = true;
+        game.run_console_command("op Agent");
+        assert_eq!(game.cli_level("Agent"), PermissionLevel::Gamemasters);
+        let pending = start_cli_request(&mut game, "mine 1");
+        game.run_console_command("deop Agent");
+        game.tick_agents();
+        let reply = pending();
+        assert!(reply.get("message").is_none(), "{reply}");
+        assert!(!game.agents.players["Agent"].agent.session.operator);
+        assert_eq!(game.world.get_block(cell), Some(Block::LOG));
+        game.run_console_command("op Agent");
+        game.agents.cheats = false;
+        assert_eq!(game.cli_level("Agent"), PermissionLevel::All);
+        game.agents.cheats = true;
+        let pending = start_cli_request(&mut game, "mine 1");
+        game.tick_agents();
+        let reply = pending();
+        assert_eq!(reply["message"], r#"selected "axis" (y)"#, "{reply}");
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

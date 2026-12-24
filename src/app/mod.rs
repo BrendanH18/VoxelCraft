@@ -3219,9 +3219,12 @@ impl Game {
 
     /// Runs `f` on the acting player's hands and resolves what it requests.
     fn with_hands<R>(&mut self, f: impl FnOnce(&mut hands::Actor) -> R) -> R {
-        if self.lan.client.is_none() && self.session.holds_debug_stick(self.body.actions.selected) {
-            self.session.operator = self.host_level() >= voxelcraft::agent::PermissionLevel::Gamemasters;
-        }
+        // Hand input can run before this tick's general operator sync.
+        self.session.operator = if self.lan.client.is_some() {
+            self.lan.operator
+        } else {
+            self.host_level() >= voxelcraft::agent::PermissionLevel::Gamemasters
+        };
         let sneaking = self.sneak_building();
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();

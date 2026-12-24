@@ -2739,7 +2739,7 @@ impl Game {
                         // v1.5 Track 4: the guest opens the edit screen with
                         // the host's block entity or cart
                         // (`ClientboundBlockEntityDataPacket`).
-                        Request::Open(Used::EditCommandBlock { cell }) => {
+                        Request::Open(Used::EditCommandBlock { cell }) if self.game_master_now(&name) => {
                             let target = super::command_block_edit::Edited::Block(cell);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
@@ -2764,7 +2764,7 @@ impl Game {
                         })) if block.is_structure_block() => {
                             self.world.structure_author(cell, &name);
                         }
-                        Request::Open(Used::EditCommandCart(id)) => {
+                        Request::Open(Used::EditCommandCart(id)) if self.game_master_now(&name) => {
                             let target = super::command_block_edit::Edited::Cart(id);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));

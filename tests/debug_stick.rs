@@ -176,7 +176,7 @@ fn editing_map_blocks_keeps_their_saved_settings_and_normal_use_still_opens_the_
         assert!(record.mode.name().eq_ignore_ascii_case(value));
         assert_eq!(w.get_block(AT), Some(record.mode.block()));
         assert_eq!(record.author, "Ada");
-        assert_eq!(w.structure_serial(AT), Some(original));
+        assert!(w.structure_serial(AT).unwrap().is(original));
     }
     assert_eq!(w.get_block(AT), Some(Block::STRUCTURE_BLOCK));
     assert!(w.set_block(AT, Block::JIGSAW));
@@ -195,9 +195,41 @@ fn editing_map_blocks_keeps_their_saved_settings_and_normal_use_still_opens_the_
         assert!(visited.insert(value));
         assert!(properties(w.get_block(AT).unwrap()).contains(&("orientation", value)));
         assert_eq!(w.jigsaw_block(AT), Some(&data));
-        assert_eq!(w.jigsaw_serial(AT), Some(original));
+        assert!(w.jigsaw_serial(AT).unwrap().is(original));
     }
     assert_eq!(w.get_block(AT), Some(Block::JIGSAW));
+}
+
+#[test]
+fn editing_a_command_block_keeps_its_command_and_identity() {
+    use voxelcraft::world::command_block::{Kind, State, encode};
+
+    let block = encode(State { kind: Kind::Impulse, facing: 2, conditional: false });
+    let (mut w, mut s, mut e) = scene(block);
+    let original = w.command_block_mut(AT).unwrap();
+    original.base.set_command("say hello");
+    let serial = original.serial;
+    assert!(matches!(click(&mut s, &mut w, &mut e, false), Used::EditCommandBlock { cell: AT }));
+    assert!(matches!(update(&mut s, &mut w, &mut e, true), Feedback::Updated(..)));
+    assert_ne!(w.get_block(AT), Some(block));
+    let edited = w.command_block(AT).unwrap();
+    assert!(edited.serial.is(serial));
+    assert_eq!(edited.base.command, "say hello");
+}
+
+#[test]
+fn a_debug_stick_picks_a_barrier_through_a_light_but_a_held_light_hides_it() {
+    let (mut w, mut s, mut e) = scene(Block::BARRIER);
+    let light = AT - IVec3::X;
+    assert!(w.set_block(light, Block::LIGHT));
+    assert_eq!(s.block_target_with(&w, 0).unwrap().0, AT);
+    assert_eq!(select(&mut s, &mut w, &mut e, false), Feedback::Selected("waterlogged", "false"));
+    assert_eq!(update(&mut s, &mut w, &mut e, false), Feedback::Updated("waterlogged", "true"));
+    assert_eq!(w.get_block(AT), Some(Block::BARRIER.with_water(true)));
+    assert_eq!(w.get_block(light), Some(Block::LIGHT));
+    s.inventory.swap_offhand(0);
+    s.inventory.slots[0] = Some(Stack::new(Block::LIGHT, 1));
+    assert_eq!(s.block_target_with(&w, 0).unwrap().0, light);
 }
 
 #[test]
@@ -397,6 +429,44 @@ fn debug_stick_reload_worker() {
         Used::DebugStick { cell, feedback: Feedback::Updated("lit", "true") }
     );
     assert_eq!(w.get_block(AT), with_property(Block::LOG, "axis", "z"));
+}
+
+#[test]
+fn delayed_server_mining_with_a_changed_tool_reports_the_stick_result_to_the_agent() {
+    use voxelcraft::{
+        enchant::{Enchantment, Enchants},
+        item::{Tier, ToolKind},
+    };
+
+    let (mut w, mut s, mut e) = scene(Block::DIRT);
+    let rules = Default::default();
+    s.set_mode(GameMode::Survival);
+    let mut shovel = Stack::new(Item::tool(ToolKind::Shovel, Tier::Diamond), 1);
+    shovel.enchants = Enchants::NONE.with(Enchantment::Efficiency, 2);
+    s.inventory.slots[0] = Some(shovel);
+    // The client thinks it finished. The server applied the in-air
+    // penalty and will finish it later, even after releasing Attack.
+    assert!(matches!(s.tick_mining(0, &mut w, &mut e, &rules), Ok(Outcome::Hit { .. })));
+    assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
+    s.player.on_ground = false;
+    s.tick_mining(0, &mut w, &mut e, &rules).unwrap();
+    s.cancel_mining();
+    assert_eq!(s.delayed_destroy(), Some(AT));
+    let mut agent = Agent::new(s.player.pos);
+    agent.session = s;
+    agent.session.mode = GameMode::Creative;
+    agent.session.player.on_ground = true;
+    agent.session.inventory.slots[0] = Some(stick());
+    for _ in 0..40 {
+        agent.tick(&mut w, &mut e);
+        if agent.session.delayed_destroy().is_none() {
+            break;
+        }
+    }
+    assert!(agent.session.delayed_destroy().is_none());
+    assert_eq!(agent.debug_stick_message, Feedback::Empty("dirt").message());
+    assert_eq!(w.get_block(AT), Some(Block::DIRT));
+    assert!(w.drops.is_empty());
 }
 
 #[test]
