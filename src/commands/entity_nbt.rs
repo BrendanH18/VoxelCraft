@@ -40,6 +40,7 @@
 //! equipment, full health).
 
 mod flags;
+mod occupant;
 
 pub(crate) use flags::write_mob_flags;
 

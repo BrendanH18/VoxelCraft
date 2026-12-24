@@ -4594,7 +4594,8 @@ track this build. Work is in progress on three parts.
   voids, jigsaws, the debug stick, `/summon` across entity types, entity
   flags and displays. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
   and [display entities](verification/2026-12-24-v1.15-display-entities.md)
-  are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md)
+  are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
+  [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. Commands can now summon [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
   and set [entity flags](verification/2026-12-24-v1.15-entity-flags.md).

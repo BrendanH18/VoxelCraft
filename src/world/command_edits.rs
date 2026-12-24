@@ -7,6 +7,7 @@ use super::World;
 use super::block::Block;
 use super::redstone_order::flags;
 use super::wood::entities::SignEntity;
+use super::workstations::BannerEntity;
 use crate::inventory::Stack;
 
 mod inventory;
@@ -19,6 +20,8 @@ pub struct Contents {
     // off the per-cell record until there is one to copy.
     chest: Option<Box<super::chest::Chest>>,
     inventory: Option<Box<Inventory>>,
+    banner: Option<BannerEntity>,
+    hive: Option<Box<super::bees::HiveContents>>,
     lectern: Option<Box<super::workstations::Lectern>>,
     kept: super::kept::Kept,
     sign: Option<SignEntity>,
@@ -34,6 +37,8 @@ impl Contents {
     pub fn is_empty(&self) -> bool {
         self.chest.is_none()
             && self.inventory.is_none()
+            && self.banner.is_none()
+            && self.hive.is_none()
             && self.lectern.is_none()
             && self.kept.is_empty()
             && self.sign.is_none()
@@ -51,6 +56,8 @@ impl Contents {
         let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
         self.chest.iter().flat_map(|c| c.slots.iter().flatten()).map(stack).sum::<usize>()
             + self.inventory.as_deref().map_or(0, Inventory::saved_bytes)
+            + self.banner.map_or(0, |b| b.name.to_hex().len() + b.patterns.map_or(0, |p| p.field().len()))
+            + self.hive.as_deref().map_or(0, super::bees::HiveContents::saved_bytes)
             + self.lectern.as_ref().map_or(0, |l| stack(&l.book))
             + kept
             + self.sign.as_ref().map_or(0, SignEntity::saved_bytes)
@@ -122,6 +129,11 @@ impl World {
         Contents {
             chest: self.block_chest(p).copied().map(Box::new),
             inventory: Inventory::capture(self, p).map(Box::new),
+            banner: self
+                .get_block(p)
+                .and_then(|b| super::colour_blocks::banner::decode(b.0))
+                .map(|_| self.banner_entity(p).copied().unwrap_or_default()),
+            hive: self.hive_contents(p).map(Box::new),
             lectern: self.lectern_at(p).copied().map(Box::new),
             kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
@@ -138,6 +150,12 @@ impl World {
         }
         if let Some(inventory) = contents.inventory.as_deref() {
             inventory.restore(self, p);
+        }
+        if let Some(banner) = contents.banner {
+            self.load_banner(p, banner);
+        }
+        if let Some(hive) = contents.hive.as_deref() {
+            self.load_hive(p, hive.clone());
         }
         // The lock, custom name and pending loot table share one record.
         // Cloning a plain chest over a named one must clear it, too.
@@ -173,6 +191,8 @@ impl World {
     pub fn same_contents(&self, a: IVec3, b: IVec3) -> bool {
         self.block_chest(a) == self.block_chest(b)
             && Inventory::capture(self, a) == Inventory::capture(self, b)
+            && self.banner_entity(a) == self.banner_entity(b)
+            && self.same_hive_contents(a, b)
             && self.kept(a) == self.kept(b)
             && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)

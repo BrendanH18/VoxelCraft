@@ -58,6 +58,22 @@ pub struct HiveItem {
     pub bees: [Option<Occupant>; 3],
     pub honey: u8,
 }
+
+/// Block-only data. Honey and facing come from the placed state. The
+/// remembered flower belongs to the hive, not to a Silk Touch item.
+#[derive(Clone)]
+pub(crate) struct HiveContents {
+    pub bees: [Option<Occupant>; 3],
+    pub flower: Option<[i32; 3]>,
+}
+
+impl HiveContents {
+    pub(super) fn saved_bytes(&self) -> usize {
+        self.bees.iter().flatten().map(|o| o.save().to_string().len()).sum::<usize>()
+            + std::mem::size_of_val(&self.flower)
+    }
+}
+
 impl HiveItem {
     /// Stacks are Copy throughout the engine. Immutable hive components are
     /// interned at acquisition/load, so ordinary stacks retain pointer-sized
@@ -159,10 +175,13 @@ impl World {
                 }
             }
         }
+        // Old region records included flowers from other chunks. Only
+        // the hives in this record can own a flower from it.
         if let Some(values) = value["flowers"].as_array() {
             for v in values {
                 if let (Ok(p), Ok(f)) =
                     (serde_json::from_value::<[i32; 3]>(v[0].clone()), serde_json::from_value::<[i32; 3]>(v[1].clone()))
+                    && self.beehives.hives.contains_key(&p)
                 {
                     self.beehives.flowers.insert(p, f);
                 }
@@ -193,6 +212,41 @@ impl World {
     }
     pub fn beehive(&self, p: IVec3) -> Option<&HiveItem> {
         self.beehives.hives.get(&p.to_array())
+    }
+
+    pub(crate) fn hive_contents(&self, p: IVec3) -> Option<HiveContents> {
+        hive(self.get_block(p)?)?;
+        Some(HiveContents {
+            bees: self.beehive(p).map(|h| h.bees.clone()).unwrap_or_default(),
+            flower: self.beehives.flowers.get(&p.to_array()).copied(),
+        })
+    }
+
+    /// Loading is a replacement. No entry sounds, random flower draws
+    /// or emergency releases of the previous occupants.
+    pub(crate) fn load_hive(&mut self, p: IVec3, contents: HiveContents) {
+        let Some((_, _, honey)) = self.get_block(p).and_then(hive) else { return };
+        let key = p.to_array();
+        self.beehives.hives.insert(key, HiveItem { honey, bees: contents.bees });
+        if let Some(flower) = contents.flower {
+            self.beehives.flowers.insert(key, flower);
+        } else {
+            self.beehives.flowers.remove(&key);
+        }
+    }
+
+    pub(super) fn same_hive_contents(&self, a: IVec3, b: IVec3) -> bool {
+        let (left, right) = (self.beehive(a), self.beehive(b));
+        if left.is_none() && right.is_none() {
+            return true;
+        }
+        // Java has an ordered list. A bee leaving can leave a hole in
+        // our array, and its old position and identity aren't hive data.
+        fn occupants(hive: Option<&HiveItem>) -> impl Iterator<Item = &Occupant> {
+            hive.into_iter().flat_map(|h| h.bees.iter().flatten())
+        }
+        self.beehives.flowers.get(&a.to_array()) == self.beehives.flowers.get(&b.to_array())
+            && (left == right || occupants(left).map(Occupant::hive_tag).eq(occupants(right).map(Occupant::hive_tag)))
     }
     pub(in crate::world) fn unload_beehives(&mut self, pos: IVec3) {
         self.beehives.active.retain(|p| super::chunk::chunk_of(IVec3::from_array(*p)) != pos);
@@ -309,7 +363,11 @@ impl World {
         }
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
         let mut restored = o.mob()?;
-        let age = if restored.age < 0 {
+        // Occupant.updateBeeAge skips locked bees. The love timer below
+        // still counts down for them.
+        let age = if restored.age_locked {
+            restored.age
+        } else if restored.age < 0 {
             restored.age.saturating_add(o.ticks.min(i32::MAX as u32) as i32).min(0)
         } else {
             (restored.age - o.ticks.min(i32::MAX as u32) as i32).max(0)
@@ -321,6 +379,11 @@ impl World {
         entities.spawn(MobKind::Bee, at);
         let uid = entities.mobs.last().unwrap().uid;
         restored.uid = uid;
+        // A native copy or an old save can still contain fields that
+        // BeehiveBlockEntity discards again when creating the bee.
+        restored.uuid = Default::default();
+        restored.equipment = Default::default();
+        restored.can_pick_up_loot = false;
         restored.pos = at;
         restored.previous_pos = at;
         restored.age = age;

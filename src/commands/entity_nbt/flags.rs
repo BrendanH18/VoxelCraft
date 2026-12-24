@@ -26,6 +26,11 @@ const MOB: &[Field] =
     &[("NoAI", Flag::NoAi, false), ("LeftHanded", Flag::LeftHanded, true), ("Invisible", Flag::Invisible, false)];
 const INVISIBLE: &[Field] = &[("Invisible", Flag::Invisible, true)];
 
+/// The subset left after BeehiveBlockEntity strips ignored bee tags.
+pub(super) fn hive_fields() -> impl Iterator<Item = Field> {
+    COMMON.iter().chain(MOB).copied().filter(|(_, flag, _)| !matches!(flag, Flag::NoGravity | Flag::LeftHanded))
+}
+
 fn fields(entities: &Entities, key: Key) -> impl Iterator<Item = Field> {
     let specific = match key {
         Key::Mob(_) | Key::Dragon | Key::Passing(Passing::Dragon(_)) => MOB,

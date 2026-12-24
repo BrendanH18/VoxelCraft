@@ -86,7 +86,7 @@ fn float(c: &Compound, key: &str, fallback: f32) -> f32 {
     c.number(key).map(|v| v as f32).filter(|v| v.is_finite()).unwrap_or(fallback)
 }
 
-fn block_pos(tag: &Tag) -> Option<IVec3> {
+pub(super) fn block_pos(tag: &Tag) -> Option<IVec3> {
     if tag.collection_len()? != 3 {
         return None;
     }

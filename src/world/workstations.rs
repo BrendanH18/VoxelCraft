@@ -155,11 +155,16 @@ impl World {
     /// the item's patterns (and the ominous banner's other components) and
     /// custom name.
     pub fn restore_banner_item(&mut self, p: IVec3, item: &Stack) {
+        let entity =
+            BannerEntity { patterns: item.payload.filter(|p| matches!(p.get(), Payload::Banner(_))), name: item.name };
+        self.load_banner(p, entity);
+    }
+
+    /// A plain banner has no entry, but can replace a patterned one.
+    pub(crate) fn load_banner(&mut self, p: IVec3, entity: BannerEntity) {
         if !self.get_block(p).is_some_and(|b| banner::decode(b.0).is_some()) {
             return;
         }
-        let entity =
-            BannerEntity { patterns: item.payload.filter(|p| matches!(p.get(), Payload::Banner(_))), name: item.name };
         if entity.is_empty() {
             self.workstations.banners.remove(&p);
         } else {
@@ -215,13 +220,19 @@ impl World {
         } else {
             self.book_lecterns.remove(&p);
         }
-        let banner_old = banner::decode(old.0);
-        let banner_new = banner::decode(new.0);
-        if banner_old.is_some()
-            && banner_new.is_none_or(|n| Some(n.colour) != banner_old.map(|o| o.colour))
-            && let Some(e) = self.workstations.banners.remove(&p)
-        {
-            self.workstations.removed.insert(p, e);
+        let banner_old = banner::decode(old.0).map(|b| b.colour);
+        let banner_new = banner::decode(new.0).map(|b| b.colour);
+        if banner_old != banner_new {
+            // A command move or replacement must not leave a second copy
+            // for the next banner broken at this cell in the same tick.
+            if let Some(e) = self.workstations.banners.remove(&p)
+                && banner_new.is_none()
+                && side_effects
+            {
+                self.workstations.removed.insert(p, e);
+            } else {
+                self.workstations.removed.remove(&p);
+            }
         }
         if is_lectern(old) && !is_lectern(new) {
             if let Some(l) = self.workstations.lecterns.remove(&p)
@@ -420,7 +431,7 @@ impl World {
             .iter()
             .filter(|(p, _)| keep(p))
             .map(|(p, e)| {
-                let name: String = e.name.as_str().unwrap_or("").bytes().map(|b| format!("{b:02x}")).collect();
+                let name = e.name.to_hex();
                 format!("b:{}={name};{}", pos(p), e.patterns.map_or("-", |f| f.field()))
             })
             .collect();
@@ -449,7 +460,7 @@ impl World {
             let Some((a, b)) = body.split_once(';') else { continue };
             match tag {
                 "b" => {
-                    let Some(name) = unhex(a).and_then(|n| StackName::new(&n)) else { continue };
+                    let Some(name) = StackName::from_hex(a) else { continue };
                     let patterns = match b {
                         "-" => None,
                         f => match Payload::from_field(f) {
@@ -478,14 +489,6 @@ impl World {
         self.load_workstations(text);
         self.workstations.pending_books.clear();
     }
-}
-
-fn unhex(s: &str) -> Option<String> {
-    if !s.is_ascii() || !s.len().is_multiple_of(2) {
-        return None;
-    }
-    let bytes: Option<Vec<u8>> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect();
-    String::from_utf8(bytes?).ok()
 }
 
 #[cfg(test)]

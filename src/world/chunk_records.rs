@@ -253,7 +253,12 @@ fn systems() -> [System; 24] {
         system!("chests", chests_to_string, load_chests, [a b: chests, c d: chest_positions]),
         system!("archaeology", archaeology_to_string, load_archaeology, [a b: archaeology]),
         system!("jukeboxes", jukeboxes_to_string, load_jukeboxes, [a b: jukeboxes.boxes]),
-        system!("beehives", beehives_to_string, load_beehives, [a b: beehives.hives, c d: beehives.released]),
+        system!(
+            "beehives",
+            beehives_to_string,
+            load_beehives,
+            [a b: beehives.hives, c d: beehives.released, e f: beehives.flowers]
+        ),
         system!("creaking_hearts", creaking_hearts_to_string, load_creaking_hearts, [a b: creaking_hearts]),
         system!("sculk", sculk_to_string, load_sculk, [a b: sculk.entities]),
         system!(

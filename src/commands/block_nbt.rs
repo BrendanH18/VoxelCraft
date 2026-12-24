@@ -17,7 +17,8 @@
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
 //! `UpdateLastExecution`, `LastExecution`, `powered`, `auto` and
 //! `conditionMet` (v1.5 integration), lecterns' `Book` and `Page`, and
-//! (v1.13 Track 6) monster spawners' `SpawnData`.
+//! (v1.13 Track 6) monster spawners' `SpawnData`. Banners, heads and
+//! hives have providers even when their saved fields are empty.
 //! Other block entities
 //! answer "The target block is not a block entity".
 
@@ -32,6 +33,8 @@ use crate::world::command_edits::{Inventory, InventoryKind};
 use crate::world::wood::entities::SignText;
 use crate::world::{self, World};
 
+mod decorations;
+mod hives;
 mod inventory;
 
 /// One kind of block entity, as `/data` sees it.
@@ -49,6 +52,9 @@ pub trait BlockEntityNbt: Sync {
 /// Every kind, in the order they are asked.
 pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[
     &Containers,
+    &decorations::Banners,
+    &decorations::Heads,
+    &hives::Hives,
     &Signs,
     &CommandBlocks,
     &world::structure_block::Nbt,
@@ -61,6 +67,9 @@ pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[
 /// rejecting data on unsupported blocks before changing the world.
 pub(super) fn accepts_input(block: Block) -> bool {
     Containers::accepts(block)
+        || world::colour_blocks::banner::decode(block.0).is_some()
+        || world::skulls::owns(block.0)
+        || world::bees::hive(block).is_some()
         || world::wood::signs::sign(block).is_some()
         || world::command_block::owns(block.0)
         || block.is_structure_block()

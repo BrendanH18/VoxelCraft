@@ -190,6 +190,22 @@ fn stacks_list<'a>(stacks: impl Iterator<Item = &'a Stack>) -> Tag {
     Tag::List(stacks.map(|s| Tag::Compound(stack_tag(s))).collect())
 }
 
+/// BannerPatternLayers.Layer uses the same form on an item and a placed banner.
+pub(super) fn banner_layer_tag(layer: &BannerLayer) -> Tag {
+    let mut c = Compound::new();
+    c.put("pattern", Tag::String(full_id(layer.pattern.name())));
+    c.put("color", Tag::String(dye_id(layer.color)));
+    Tag::Compound(c)
+}
+
+pub(super) fn banner_layer(tag: &Tag) -> Option<BannerLayer> {
+    let layer = tag.as_compound()?;
+    Some(BannerLayer {
+        pattern: BannerPattern::from_name(bare(layer.string("pattern")?))?,
+        color: dye_from_id(layer.string("color")?)?,
+    })
+}
+
 /// The payload's component, by its Java id (without `minecraft:`).
 fn payload_components(p: &Payload, out: &mut Compound) {
     let mut put = |k: &str, t: Tag| {
@@ -222,13 +238,7 @@ fn payload_components(p: &Payload, out: &mut Compound) {
             put("written_book_content", Tag::Compound(c));
         }
         Payload::Banner(b) => {
-            let layers = b.layers.iter().map(|l| {
-                let mut c = Compound::new();
-                c.put("pattern", Tag::String(full_id(l.pattern.name())));
-                c.put("color", Tag::String(dye_id(l.color)));
-                Tag::Compound(c)
-            });
-            put("banner_patterns", Tag::List(layers.collect()));
+            put("banner_patterns", Tag::List(b.layers.iter().map(banner_layer_tag).collect()));
             if let Some(base) = b.base {
                 put("base_color", Tag::String(dye_id(base)));
             }
@@ -322,16 +332,7 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
         .and_then(|v| v.boolean("ominous_banner"))
         .unwrap_or(false);
     if let Some(Tag::List(layers)) = get("banner_patterns") {
-        let layers = layers
-            .iter()
-            .filter_map(|t| {
-                let l = t.as_compound()?;
-                Some(BannerLayer {
-                    pattern: BannerPattern::from_name(bare(l.string("pattern")?))?,
-                    color: dye_from_id(l.string("color")?)?,
-                })
-            })
-            .collect();
+        let layers = layers.iter().filter_map(banner_layer).collect();
         return Some(Payload::Banner(BannerPatterns { base, layers, ominous }));
     }
     if base.is_some() || ominous {
