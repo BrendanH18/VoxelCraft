@@ -292,6 +292,15 @@ impl BlockEntityNbt for Nbt {
 /// generation keeps even a pulse still on disk ahead of new ones on restart.
 type Order = (u64, u64);
 
+/// Only acknowledge a pulse once its entire operation fits the current
+/// pass. The original snapshot remains serializable while it is deferred.
+pub(crate) struct Pulse {
+    order: Order,
+    pub cell: IVec3,
+    pub serial: Serial,
+    pub settings: Entity,
+}
+
 #[derive(Debug)]
 struct Record {
     entity: Entity,
@@ -452,24 +461,35 @@ impl World {
         self.structure_blocks.edges.values().any(|&p| self.chunk_loaded(chunk_of(p)))
     }
 
-    pub(crate) fn take_structure_edges(&mut self) -> Vec<(IVec3, Serial, Entity)> {
+    pub(crate) fn structure_edges(&self) -> Vec<Pulse> {
         // The level file can arrive before the blocks. Skip sleeping chunks
         // without losing their place or holding up work in loaded chunks.
-        let changed = self.save_generation().saturating_add(1);
-        let blocks = &mut self.structure_blocks;
+        let blocks = &self.structure_blocks;
         blocks
             .edges
-            .extract_if(.., |_, p| self.chunks.contains_key(&chunk_of(*p)))
+            .iter()
+            .filter(|&(_, p)| self.chunk_loaded(chunk_of(*p)))
             .take(EDGES_PER_PASS)
-            .filter_map(|(order, p)| {
-                let record = blocks.map.get_mut(&p.to_array())?;
-                let entity = record.pending.remove(&order)?;
-                // Consumption is a change even if the action fails or leaves
-                // the settings alone. A later eviction must supersede the save.
-                record.changed = record.changed.max(changed);
-                Some((p, record.serial, entity))
+            .filter_map(|(&order, &cell)| {
+                let record = blocks.map.get(&cell.to_array())?;
+                let settings = record.pending.get(&order)?.clone();
+                Some(Pulse { order, cell, serial: record.serial, settings })
             })
             .collect()
+    }
+
+    pub(crate) fn finish_structure_edge(&mut self, pulse: &Pulse) {
+        // Replacing this block during the operation already cancelled its
+        // old pulses. Never touch its replacement.
+        if !self.structure_serial(pulse.cell).is_some_and(|s| s.is(pulse.serial)) {
+            return;
+        }
+        self.structure_blocks.edges.remove(&pulse.order);
+        if let Some(record) = self.structure_record_mut(pulse.cell) {
+            // Consumption is a change even if the action failed, so a later
+            // eviction supersedes the saved version carrying the pulse.
+            record.pending.remove(&pulse.order);
+        }
     }
 
     pub fn has_structure_blocks(&self) -> bool {

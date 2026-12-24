@@ -479,6 +479,19 @@ fn an_unreadable_container_lock_refuses_the_entire_template_before_any_writes() 
     assert_eq!(g.world.get_block(dst), Some(Block::DIRT));
     assert_eq!(block_data(&g.world, chest), Some(before));
     assert!(g.world.drops.is_empty());
+
+    // A failed redstone load must not change the size or author or bring
+    // the new, still untouched destination into memory.
+    let at = P + 40 * IVec3::X;
+    let mut load = Entity { mode: Mode::Load, offset: at - P, ..save() };
+    load.author = "Ada".into();
+    g.world.set_structure_block(P, load);
+    let before = g.settings();
+    assert!(!g.world.is_loaded(at));
+    g.pulse();
+    assert!(!g.world.is_loaded(at));
+    assert_eq!(g.settings(), before);
+    assert!(!g.world.has_structure_edges());
 }
 
 #[test]
@@ -790,6 +803,57 @@ fn a_saved_pulse_waits_for_its_chunk_and_uses_the_settings_at_the_edge() {
     g.server().run_command_blocks(0);
     assert_eq!(g.world.get_block(target), Some(Block::STONE));
     assert_eq!(g.settings(), edited);
+    assert!(!g.world.has_structure_edges());
+}
+
+#[test]
+fn simultaneous_structure_pulses_share_the_missing_chunk_limit_without_partial_loads() {
+    let mut g = Game::new("pulse-budget");
+    let (store, _) = RegionStore::open(g.root.join("region"), true).unwrap();
+    g.world.attach_regions(store, Some(Default::default()), 0, true);
+    fs::create_dir_all(g.file().parent().unwrap()).unwrap();
+    // One sparse block in each of 3 x 3 x 3 chunks. Only the control
+    // column (3 chunks) starts loaded, leaving 24 to load per pulse.
+    let mut blocks = Vec::new();
+    for x in [0, 16, 47] {
+        for y in [0, 16, 47] {
+            for z in [0, 16, 47] {
+                blocks.push(format!("{{state:0,pos:[{x},{y},{z}]}}"));
+            }
+        }
+    }
+    let text =
+        format!(r#"{{size:[48,48,48],palette:[{{Name:"minecraft:gold_block"}}],blocks:[{}]}}"#, blocks.join(","));
+    let (tag, _) = voxelcraft::nbt::parse_compound_prefix(&text).unwrap();
+    fs::write(g.file(), binary::write_compressed(&tag)).unwrap();
+
+    let controller = |i| IVec3::new(8 + i * 96, 208, 8);
+    let first = |i| controller(i) + IVec3::new(12, 4, 12);
+    let last = |i| first(i) + IVec3::splat(47);
+    for i in 0..3 {
+        if i > 0 {
+            g.world.load_test_column(IVec2::X * (i * 3), 64);
+        }
+        assert!(g.world.set_block(controller(i), Block::STRUCTURE_BLOCK));
+        g.queue_load(controller(i), first(i));
+    }
+    g.server().run_command_blocks(0);
+    for i in 0..2 {
+        assert_eq!(g.world.get_block(first(i)), Some(Block::GOLD_BLOCK));
+        assert_eq!(g.world.get_block(last(i)), Some(Block::GOLD_BLOCK));
+    }
+    // Loading the third operation would need 72 chunks this pass. Even
+    // its first, already resident block must still be untouched.
+    assert_eq!(g.world.get_block(first(2)), Some(Block::AIR));
+    assert!(!g.world.is_loaded(last(2)));
+    assert_eq!(g.world.structure_block(controller(2)).unwrap().size, IVec3::ONE);
+    assert!(g.world.has_structure_edges());
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::X * 6, 64);
+    g.server().run_command_blocks(0);
+    assert_eq!(g.world.get_block(first(2)), Some(Block::GOLD_BLOCK));
+    assert_eq!(g.world.get_block(last(2)), Some(Block::GOLD_BLOCK));
     assert!(!g.world.has_structure_edges());
 }
 

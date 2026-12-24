@@ -496,6 +496,15 @@ fn position_seed(p: IVec3) -> i64 {
     seed >> 16
 }
 
+/// Keep the chosen palette and its random source together while checking
+/// all destination chunks. Never reroll the palette between check and use.
+struct Placement<'a> {
+    blocks: &'a [BlockInfo],
+    entities: &'a [EntityInfo],
+    rot: Option<JavaRandom>,
+    seed: i64,
+}
+
 impl Server<'_> {
     pub(super) fn place_template(&mut self, source: &Source, cmd: &TemplateCmd) -> Result<i32, String> {
         let level = self.source_level(source)?;
@@ -514,7 +523,9 @@ impl Server<'_> {
                 + 100 * template.entities.len() as u64
                 + 3 * data.map(Compound::weight).sum::<u64>()
         })?;
-        self.put_with(level, pos, template, cmd, i64::from(cmd.seed), false)?;
+        let (placement, chunks) = self.plan_template(level, pos, template, cmd, i64::from(cmd.seed), false)?;
+        chunks.load(self, level)?;
+        self.put_prepared(level, pos, cmd, placement);
         self.say(format!("Loaded template \"{}\" at {}, {}, {}", cmd.id, pos.x, pos.y, pos.z));
         Ok(1)
     }
@@ -545,15 +556,15 @@ impl Server<'_> {
         self.load_block_data(level, p, nbt);
     }
 
-    fn put_with(
-        &mut self,
+    fn plan_template<'a>(
+        &self,
         level: usize,
         origin: IVec3,
-        t: &Template,
+        t: &'a Template,
         cmd: &TemplateCmd,
         seed: i64,
         ignore_entities: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(Placement<'a>, preflight::Missing), String> {
         if t.palettes.is_empty() {
             return Err("Failed to place template".into());
         }
@@ -570,7 +581,12 @@ impl Server<'_> {
             return Err("Failed to place template".into());
         }
         let entities = if ignore_entities { &[][..] } else { &t.entities };
-        self.prepare_template(level, origin, t.size, cmd, blocks, entities)?;
+        let chunks = self.template_chunks(level, origin, t.size, cmd, blocks, entities)?;
+        Ok((Placement { blocks, entities, rot, seed }, chunks))
+    }
+
+    fn put_prepared(&mut self, level: usize, origin: IVec3, cmd: &TemplateCmd, placement: Placement<'_>) {
+        let Placement { blocks, entities, mut rot, seed } = placement;
         // PlaceCommand and StructureBlockEntity use a separate source for
         // the loot seeds. Palette and integrity draws must not advance it.
         let mut loot = create_random(seed);
@@ -619,7 +635,6 @@ impl Server<'_> {
                 self.put_template_entity(level, at, &e.nbt, cmd);
             }
         }
-        Ok(())
     }
 }
 

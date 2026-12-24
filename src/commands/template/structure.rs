@@ -7,6 +7,7 @@ use std::sync::Arc;
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
+use super::preflight::{Budget, Missing};
 use super::{BlockInfo, HERE, Server, State, Target, Template, TemplateCmd, entities, files, full_block};
 use crate::agent::PermissionLevel;
 use crate::commands::{block_nbt, blocks};
@@ -343,28 +344,31 @@ impl Template {
 
 /// Load only the touched chunks. A newly generated chunk is installed by
 /// the normal level path, including its stored block entities, if any.
-fn load_box(world: &mut World, lo: IVec3, hi: IVec3) -> bool {
-    if [lo, hi].iter().any(|p| p.x.unsigned_abs().max(p.z.unsigned_abs()) >= 30_000_000) {
-        return false;
+fn box_chunks(world: &World, lo: IVec3, hi: IVec3) -> Option<Missing> {
+    if outside_world(lo, hi) {
+        return None;
     }
+    let mut missing = Missing::default();
     // Java's BlockScanUtils treats the parts above and below the
     // world as air. Keep the full size and load only existing sections.
     let lo = lo.with_y(lo.y.max(world.min_y()));
     let hi = hi.with_y(hi.y.min(world.max_y() - 1));
     if lo.y > hi.y {
-        return true;
+        return Some(missing);
     }
     let (a, b) = (chunk_of(lo), chunk_of(hi));
     for z in a.z..=b.z {
         for y in a.y..=b.y {
             for x in a.x..=b.x {
-                if !world.load_chunk_now(IVec3::new(x, y, z)) {
-                    return false;
-                }
+                missing.require(world, IVec3::new(x, y, z)).ok()?;
             }
         }
     }
-    true
+    Some(missing)
+}
+
+fn outside_world(lo: IVec3, hi: IVec3) -> bool {
+    [lo, hi].iter().any(|p| p.x.unsigned_abs().max(p.z.unsigned_abs()) >= 30_000_000)
 }
 
 impl Server<'_> {
@@ -384,15 +388,14 @@ impl Server<'_> {
         entry
     }
 
-    fn capture_structure(&mut self, l: usize, origin: IVec3, e: &Entity) -> Option<Stored> {
+    fn capture_structure(&mut self, l: usize, origin: IVec3, e: &Entity, budget: &mut Budget) -> Option<Stored> {
         let size = e.size;
         if size.min_element() < 1 || size.max_element() > LIMIT {
             return None;
         }
+        let chunks = box_chunks(self.levels[l].world, origin, origin + size - IVec3::ONE)?;
+        chunks.load_within(self, l, budget).ok()?;
         let world = &mut *self.levels[l].world;
-        if !load_box(world, origin, origin + size - IVec3::ONE) {
-            return None;
-        }
         let mut weight = 1;
         let mut full_states = FxHashMap::default();
         let (mut full, mut other, mut with_data) = (Vec::new(), Vec::new(), Vec::new());
@@ -459,8 +462,8 @@ impl Server<'_> {
         template.fits_block().then(|| Stored { template, weight, author: e.author.clone(), memory_only: true })
     }
 
-    fn save_structure(&mut self, l: usize, p: IVec3, e: &Entity, disk: bool) -> bool {
-        let Some(mut saved) = self.capture_structure(l, p + e.offset, e) else { return false };
+    fn save_structure(&mut self, l: usize, p: IVec3, e: &Entity, disk: bool, budget: &mut Budget) -> bool {
+        let Some(mut saved) = self.capture_structure(l, p + e.offset, e, budget) else { return false };
         let Some(manager) = self.packs.as_deref_mut() else { return false };
         if disk {
             let root = saved.template.encode();
@@ -485,7 +488,14 @@ impl Server<'_> {
         manager.templates.remember(&e.name, Some(Arc::new(saved))) || disk
     }
 
-    fn load_structure(&mut self, l: usize, p: IVec3, mut e: Entity, manual: bool) -> Result<bool, String> {
+    fn load_structure(
+        &mut self,
+        l: usize,
+        p: IVec3,
+        mut e: Entity,
+        manual: bool,
+        budget: &mut Budget,
+    ) -> Result<bool, String> {
         let unavailable = || format!("Structure '{}' is not available", full_id(&e.name));
         let saved = self.lookup_structure(&e.name).ok_or_else(unavailable)?;
         let t = &saved.template;
@@ -501,18 +511,12 @@ impl Server<'_> {
         let prepare = manual && e.size != t.size;
         e.size = t.size;
         e.author.clone_from(&saved.author);
-        if update {
-            world.set_structure_block(p, e.clone());
-        }
-        if prepare {
-            return Ok(false);
-        }
         let (lo, hi) = e.bounds(p).ok_or_else(unavailable)?;
-        if !load_box(world, lo, hi) {
+        if outside_world(lo, hi) {
             return Err(unavailable());
         }
         let cmd = TemplateCmd {
-            id: e.name,
+            id: e.name.clone(),
             pos: HERE,
             rotation: e.rotation,
             mirror: e.mirror,
@@ -520,7 +524,21 @@ impl Server<'_> {
             seed: 0,
             strict: e.strict,
         };
-        self.put_with(l, p + e.offset, t, &cmd, e.seed, e.ignore_entities)?;
+        // Validate the actual palette, transformed blocks and entities
+        // together. In particular a sparse template can leave most of its
+        // bounding box untouched. Preparing a preview needs no chunks.
+        let origin = p + e.offset;
+        let (placement, chunks) = self.plan_template(l, origin, t, &cmd, e.seed, e.ignore_entities)?;
+        if !prepare {
+            chunks.load_within(self, l, budget)?;
+        }
+        if update {
+            self.levels[l].world.set_structure_block(p, e);
+        }
+        if prepare {
+            return Ok(false);
+        }
+        self.put_prepared(l, origin, &cmd, placement);
         Ok(true)
     }
 
@@ -568,13 +586,13 @@ impl Server<'_> {
         Some(match action {
             Action::Update => return None,
             Action::Save => {
-                if self.save_structure(l, p, &e, true) {
+                if self.save_structure(l, p, &e, true, &mut Budget::default()) {
                     format!("Structure saved as '{id}'")
                 } else {
                     format!("Unable to save structure '{id}'")
                 }
             }
-            Action::Load => match self.load_structure(l, p, e, true) {
+            Action::Load => match self.load_structure(l, p, e, true, &mut Budget::default()) {
                 Ok(true) => format!("Structure loaded from '{id}'"),
                 Ok(false) => format!("Structure '{id}' position prepared"),
                 Err(error) => error,
@@ -590,19 +608,23 @@ impl Server<'_> {
     }
 
     pub(crate) fn run_structure_edges(&mut self, l: usize) {
-        for (p, serial, e) in self.levels[l].world.take_structure_edges() {
+        let mut budget = Budget::default();
+        for pulse in self.levels[l].world.structure_edges() {
+            let (p, serial, e) = (pulse.cell, pulse.serial, &pulse.settings);
             let world = &*self.levels[l].world;
             if !world.structure_serial(p).is_some_and(|s| s.is(serial)) {
                 continue;
             }
             match e.mode {
                 Mode::Save => {
-                    if !self.save_structure(l, p, &e, false) {
+                    if !self.save_structure(l, p, e, false, &mut budget) && !budget.deferred {
                         log::debug!("Could not save structure '{}' at {p}", e.name);
                     }
                 }
                 Mode::Load => {
-                    if let Err(error) = self.load_structure(l, p, e, false) {
+                    if let Err(error) = self.load_structure(l, p, e.clone(), false, &mut budget)
+                        && !budget.deferred
+                    {
                         log::debug!("Could not load structure at {p}: {error}");
                     }
                 }
@@ -613,6 +635,10 @@ impl Server<'_> {
                 }
                 Mode::Data => {}
             }
+            if budget.deferred {
+                break;
+            }
+            self.levels[l].world.finish_structure_edge(&pulse);
         }
     }
 }
