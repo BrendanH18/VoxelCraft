@@ -378,8 +378,8 @@ impl Server<'_> {
             level.entities.sync_chunk_entities(level.world);
             let all = &*self.levels[l].entities;
             let (min, max) = (origin.as_dvec3(), (origin + size).as_dvec3());
-            for key in all.targets() {
-                let Some(at) = all.target_placement(key) else { continue };
+            for key in all.command_targets(self.levels[l].world.falling_blocks().len()) {
+                let at = self.placement(Target::Entity(l, key));
                 if !at.aabb.1.cmpgt(min).all() || !at.aabb.0.cmplt(max).all() || !all.target_alive(key) {
                     continue;
                 }

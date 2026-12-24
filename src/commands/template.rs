@@ -601,42 +601,6 @@ impl Server<'_> {
         }
         true
     }
-
-    /// `placeEntities` for one entity, keeping the destination identity.
-    fn put_template_entity(&mut self, level: usize, at: DVec3, nbt: &Compound, cmd: &TemplateCmd) {
-        let Some(id) = nbt.string("id") else { return };
-        let Some(key) = entities::spawn(self.levels[level].entities, at, id, nbt, cmd) else { return };
-        let mut data = nbt.clone();
-        data.remove("Pos");
-        data.remove("UUID");
-        data.remove("id");
-        // `Entity.rotate` then `Entity.mirror`, from the saved facing.
-        let rotation = data.list("Rotation").unwrap_or(&[]);
-        let yaw = rotation.first().and_then(Tag::as_f64).unwrap_or(0.0) as f32;
-        let pitch = rotation.get(1).and_then(Tag::as_f64).unwrap_or(0.0) as f32;
-        let wrapped = wrap_degrees(yaw);
-        let turned = wrapped + [0.0, 90.0, 180.0, 270.0][cmd.rotation.turns()];
-        let mirrored = match cmd.mirror {
-            Mirror::FrontBack => -wrapped,
-            Mirror::LeftRight => 180.0 - wrapped,
-            Mirror::None => wrapped,
-        };
-        let yaw = turned + mirrored - yaw;
-        data.put("Rotation", Tag::floats(&[yaw, pitch]));
-        if let crate::entity::targets::Key::Display(i) = key {
-            // Use the new UUID and transformed origin from spawn. A placed
-            // display starts at its saved pose, even with interpolation.
-            self.apply_display(level, i, &data, true);
-            return;
-        }
-        let t = Target::Entity(level, key);
-        let old = self.entity_data(t);
-        let mut new = old.clone();
-        new.merge(&data);
-        if self.set_entity_data(t, &old, &new).is_err() {
-            log::warn!("Couldn't load a template's {id} data");
-        }
-    }
 }
 
 #[cfg(test)]

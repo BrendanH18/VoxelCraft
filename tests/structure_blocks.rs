@@ -353,6 +353,62 @@ fn entities_use_relative_positions_and_a_new_identity_and_respect_both_switches(
 }
 
 #[test]
+fn templates_share_summon_fields_and_rotate_hanging_objects_once() {
+    use voxelcraft::entity::flags::Flag;
+    let mut g = Game::new("summon-copies");
+    for (id, data) in [
+        (
+            "armor_stand",
+            "{UUID:[I;1,2,3,4],Silent:1b,Small:1b,ShowArms:1b,Pose:{RightArm:[-90f,0f,0f]},equipment:{mainhand:{id:'minecraft:stick'}}}",
+        ),
+        ("glow_item_frame", "{Facing:5b,Glowing:1b,Fixed:1b,ItemRotation:4b,Item:{id:'minecraft:apple'}}"),
+        ("chest_minecart", "{Invulnerable:1b,Items:[{Slot:2b,id:'minecraft:bread',count:3}]}"),
+        ("snowball", "{Tags:[missile],Motion:[0.1d,0.2d,0.3d]}"),
+        ("falling_block", "{BlockState:'minecraft:stone',Time:9}"),
+        ("tnt", "{fuse:40s,explosion_power:2f}"),
+        ("lightning_bolt", "{}"),
+    ] {
+        let cmd = format!("summon {id} 9.5 80.5 8.5 {data}");
+        let reply = g.server().run(0, OP, &cmd);
+        assert!(reply.errors.is_empty(), "{cmd} {:?}", reply.errors);
+    }
+    let copy = Entity { ignore_entities: false, ..save() };
+    g.edit(Action::Save, copy.clone());
+    let root = binary::read(&fs::read(g.file()).unwrap()).unwrap();
+    assert_eq!(root.list("entities").unwrap().len(), 6);
+    g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
+    let offset = IVec3::Z * 5;
+    let load = Entity { mode: Mode::Load, rotation: Rotation::Clockwise90, offset, ..copy };
+    let result = g.edit(Action::Load, load);
+    assert!(result.is_some_and(|s| s.starts_with("Structure loaded")));
+    assert_eq!(g.entities.decor.len(), 4);
+    let stand = &g.entities.decor[2];
+    assert_ne!(stand.uuid, g.entities.decor[0].uuid);
+    assert!(stand.settings().small && stand.settings().show_arms && stand.map_data.has(Flag::Silent));
+    assert_eq!(stand.settings().hands[0].unwrap().item, Item::STICK);
+    assert_eq!(stand.settings().joints, g.entities.decor[0].settings().joints);
+    let frame = &g.entities.decor[3];
+    assert_eq!((frame.cell, frame.facing, frame.rotation), (P + offset, IVec3::Z, 4));
+    assert!(frame.settings().fixed && frame.map_data.has(Flag::Glowing));
+    let cart = &g.entities.minecarts[1];
+    assert!(cart.map_data.has(Flag::Invulnerable));
+    assert_eq!(cart.slots[2], Some(Stack::new(Item::BREAD, 3)));
+    assert_eq!(g.entities.thrown.len(), 2);
+    assert!(g.entities.thrown[1].identity.tags.has("missile"));
+    assert_eq!(g.world.falling_blocks().len(), 2);
+    assert_eq!(g.world.falling_blocks()[1].block, Block::STONE);
+    assert_eq!(g.entities.tnt[1].fuse, 2.0);
+    for (id, field, value) in
+        [("snowball", "Motion[0]", "0.1d"), ("falling_block", "Time", "9"), ("tnt", "explosion_power", "2.0f")]
+    {
+        let cmd = format!("data get entity @e[type={id},x=8.5,y=80.5,z=13.5,distance=..2,limit=1] {field}");
+        let reply = g.server().run(0, OP, &cmd);
+        assert!(reply.feedback.join("\n").ends_with(&format!(": {value}")), "{cmd} gave {reply:?}");
+    }
+    assert_eq!(g.entities.lightning.len(), 1);
+}
+
+#[test]
 fn displays_and_triggers_copy_to_a_fresh_identity_in_their_saved_pose() {
     use voxelcraft::entity::display::Kind;
     let mut g = Game::new("display-entities");
