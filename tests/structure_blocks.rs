@@ -665,12 +665,28 @@ fn detect_uses_one_corner_or_the_full_box_of_matching_corners_even_after_evictio
     mark(&mut g.world, P + IVec3::splat(9), "other");
     assert!(g.edit(Action::Scan, save()).unwrap().starts_with("Unable"));
     let hi = P + IVec3::new(27, 8, 7);
+    g.world.set_block(hi, Block::STONE);
+    g.world.unload_test_column(IVec2::X);
+    assert!(g.edit(Action::Scan, save()).unwrap().starts_with("Unable"));
+    assert!(!g.world.is_loaded(hi));
+    // Reopening an edited region must invalidate the negative result.
+    g.world.load_test_column(IVec2::X, 64);
     mark(&mut g.world, hi, NAME);
     g.world.unload_test_column(IVec2::X);
     assert!(g.world.structure_block(hi).is_none());
     assert!(g.edit(Action::Scan, save()).unwrap().starts_with("Size successfully"));
     assert_eq!(g.settings().offset, IVec3::ONE);
     assert_eq!(g.settings().size, IVec3::new(26, 7, 6));
+    assert!(!g.world.is_loaded(hi), "scanning a corner must not wake the chunk");
+    // After a checkpoint with the corner loaded, the level owns the
+    // settings on reopen, even before this column is streamed.
+    g.world.load_test_column(IVec2::X, 64);
+    g.checkpoint();
+    g.reopen();
+    g.world.load_test_column(IVec2::ZERO, 64);
+    assert!(g.edit(Action::Scan, save()).unwrap().starts_with("Size successfully"));
+    assert_eq!(g.settings().size, IVec3::new(26, 7, 6));
+    assert!(!g.world.is_loaded(hi));
     mark(&mut g.world, P + IVec3::new(2, 5, 4), NAME);
     g.edit(Action::Scan, g.settings());
     assert_eq!(g.settings().offset, IVec3::new(3, 6, 5));

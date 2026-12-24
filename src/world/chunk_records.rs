@@ -398,6 +398,7 @@ impl World {
         generation: u64,
         writable: bool,
     ) {
+        self.structure_blocks.no_corners.clear();
         let stored = store.stored_at_open();
         if !self.saved.is_empty() && !stored.is_empty() {
             let newer: Vec<IVec3> = self

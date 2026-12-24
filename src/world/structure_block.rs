@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::World;
 use super::block::Block;
-use super::chunk::chunk_of;
+use super::chunk::{ChunkData, chunk_of, local_of};
 use super::chunk_records::Owned;
 use super::command_block::Serial;
 use crate::commands::block_nbt::BlockEntityNbt;
@@ -319,9 +319,21 @@ pub(super) struct StructureBlocks {
     edges: BTreeMap<Order, IVec3>,
     last_sequence: u64,
     remote: Vec<Preview>,
+    // Repeated Detect presses in an explored area need not decode all
+    // the region records again. Forget a negative as soon as its chunk
+    // comes back into the world, before any new corner can be placed.
+    pub(super) no_corners: rustc_hash::FxHashSet<IVec3>,
 }
 
 impl StructureBlocks {
+    fn rows(text: &str) -> impl Iterator<Item = Value> {
+        let rows = serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(|data| data["version"] == 1)
+            .and_then(|mut data| data.get_mut("blocks")?.as_array_mut().map(std::mem::take));
+        rows.into_iter().flatten()
+    }
+
     fn unindex(&mut self, record: &Record) {
         for order in record.pending.keys() {
             self.edges.remove(order);
@@ -564,11 +576,7 @@ impl World {
     }
 
     pub(super) fn load_structures_after(&mut self, text: &str, after: u64) {
-        let Ok(data) = serde_json::from_str::<Value>(text) else { return };
-        if data["version"] != 1 {
-            return;
-        }
-        for row in data["blocks"].as_array().into_iter().flatten() {
+        for row in StructureBlocks::rows(text) {
             let Ok(p) = serde_json::from_value::<[i32; 3]>(row[0].clone()) else { continue };
             let Some(changed) = row[2].as_u64() else { continue };
             if changed <= after || self.structure_blocks.map.get(&p).is_some_and(|r| r.changed > changed) {
@@ -592,32 +600,88 @@ impl World {
         }
     }
 
-    /// Only a saved chunk can hold an unloaded corner. Avoid generating
-    /// hundreds of untouched chunks just to find two markers.
-    fn load_corner_chunks(&mut self, cell: IVec3) {
-        if self.remote {
-            return;
-        }
+    /// Inspect saved block entities without installing chunks or waking
+    /// their mobs, scheduled ticks and redstone pulses. The 161 by 161
+    /// search covers six by six columns of 32-block chunks and at most
+    /// twelve rows in a supported dimension.
+    fn visit_corners(&mut self, cell: IVec3, name: &str, mut visit: impl FnMut(IVec3)) {
         let corner = Mode::Corner.block();
+        let in_range = |p: IVec3| cell.x.abs_diff(p.x) <= 80 && cell.z.abs_diff(p.z) <= 80;
+        let present = |data: &ChunkData, p| {
+            let q = local_of(p).as_usizevec3();
+            data.get(q.x, q.y, q.z) == corner
+        };
+        // Some unloaded chunks still have their settings in the level
+        // file. Their region record can have obsolete settings.
+        let mut pending = rustc_hash::FxHashMap::<IVec3, Vec<IVec3>>::default();
+        let min = [cell.x - 80, i32::MIN, i32::MIN];
+        let max = [cell.x + 80, i32::MAX, i32::MAX];
+        for (&coords, r) in self.structure_blocks.map.range(min..=max) {
+            let p = IVec3::from_array(coords);
+            if r.entity.mode != Mode::Corner || r.entity.name != name || !in_range(p) {
+                continue;
+            }
+            if let Some(block) = self.get_block(p) {
+                if block == corner {
+                    visit(p);
+                }
+            } else if let Some(data) = self.saved.get(&chunk_of(p)) {
+                if present(data, p) {
+                    visit(p);
+                }
+            } else if self.level_owns(chunk_of(p)) {
+                pending.entry(chunk_of(p)).or_default().push(p);
+            }
+        }
+        let Some(reader) = self.regions().map(|store| store.reader()) else { return };
+        if self.structure_blocks.no_corners.len() > 512 {
+            self.structure_blocks.no_corners.clear();
+        }
         let low = chunk_of(IVec3::new(cell.x - 80, self.min_y(), cell.z - 80));
         let high = chunk_of(IVec3::new(cell.x + 80, self.max_y() - 1, cell.z + 80));
         for x in low.x..=high.x {
             for z in low.z..=high.z {
                 for y in low.y..=high.y {
                     let c = IVec3::new(x, y, z);
-                    if self.chunk_loaded(c) {
+                    if self.chunk_loaded(c)
+                        || self.saved.contains_key(&c)
+                        || self.structure_blocks.no_corners.contains(&c)
+                    {
                         continue;
                     }
-                    // Same precedence as load_chunk_now. Reuse the record
-                    // we just decoded, including its saved block entities.
-                    if let Some(data) = self.saved.get(&c) {
-                        if data.contains(corner) {
-                            self.load_chunk_now(c);
+                    let owned = self.level_owns(c);
+                    if owned && !pending.contains_key(&c) {
+                        continue;
+                    }
+                    let Some(record) = reader.read(c) else { continue };
+                    let Some(data) = record.blocks else { continue };
+                    if !data.contains(corner) {
+                        self.structure_blocks.no_corners.insert(c);
+                        continue;
+                    }
+                    if owned {
+                        for &p in &pending[&c] {
+                            if present(&data, p) {
+                                visit(p);
+                            }
                         }
-                    } else if let Some(record) = self.regions().and_then(|s| s.read(c))
-                        && record.blocks.as_ref().is_some_and(|d| d.contains(corner))
-                    {
-                        self.insert_record(c, record, super::InstallLight::Now);
+                        continue;
+                    }
+                    for (_, text) in record.state.iter().filter(|(key, _)| key == "structure_blocks") {
+                        for row in StructureBlocks::rows(text) {
+                            let Ok(coords) = serde_json::from_value::<[i32; 3]>(row[0].clone()) else { continue };
+                            let p = IVec3::from_array(coords);
+                            if chunk_of(p) == c
+                                && in_range(p)
+                                && present(&data, p)
+                                && row[2].as_u64().is_some_and(|g| g > 0)
+                                && let Some(e) = row[1].as_str().and_then(Entity::from_snbt)
+                                && e.mode == Mode::Corner
+                                && e.name == name
+                            {
+                                visit(p);
+                            }
+                        }
                     }
                 }
             }
@@ -626,19 +690,17 @@ impl World {
 
     pub(crate) fn detect_structure(&mut self, cell: IVec3) -> bool {
         let Some(mut save) = self.structure_block(cell).filter(|e| e.mode == Mode::Save).cloned() else { return false };
-        self.load_corner_chunks(cell);
-        let mut corners = self.structure_blocks.map.iter().filter_map(|(p, r)| {
-            let p = IVec3::from_array(*p);
-            (r.entity.mode == Mode::Corner
-                && r.entity.name == save.name
-                && cell.x.abs_diff(p.x) <= 80
-                && cell.z.abs_diff(p.z) <= 80
-                && self.get_block(p) == Some(Mode::Corner.block()))
-            .then_some(p)
+        let mut corners = None;
+        self.visit_corners(cell, &save.name, |p| {
+            let (lo, hi) = corners.get_or_insert((p, p));
+            *lo = (*lo).min(p);
+            *hi = (*hi).max(p);
         });
-        let Some(first) = corners.next() else { return false };
-        let second = corners.next().unwrap_or(cell);
-        let (lo, hi) = corners.fold((first.min(second), first.max(second)), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let Some((mut lo, mut hi)) = corners else { return false };
+        if lo == hi {
+            lo = lo.min(cell);
+            hi = hi.max(cell);
+        }
         save.offset = lo - cell + IVec3::ONE;
         save.size = hi - lo - IVec3::ONE;
         if save.size.min_element() < 1 || save.size.max_element() > LIMIT || save.offset.abs().max_element() > LIMIT {

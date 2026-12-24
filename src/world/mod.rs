@@ -2798,6 +2798,7 @@ impl World {
         generated: Option<GeneratedFeatures>,
         light: InstallLight,
     ) {
+        self.structure_blocks.no_corners.remove(&pos);
         // Saved portal blocks from before the `axis` state get theirs.
         let mut data = if modified { self.axis_legacy_portals(pos, data) } else { data };
         // And tall dry grass from before v1.14 loses its upper half, as what
