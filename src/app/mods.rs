@@ -686,15 +686,8 @@ impl Game {
                     () if self.pads.seated(name) => Kind::Seat,
                     () => Kind::Agent,
                 };
-                // `player_level`, without looking for the player again.
-                let level = match &self.server {
-                    Some(server) => server.lists.op_level(name).unwrap_or(0),
-                    None => {
-                        let access = if bot.lan_guest { self.lan.cheats } else { self.agents.cheats };
-                        voxelcraft::agent::PermissionLevel::guest(self.allow_commands, access).number()
-                    }
-                };
-                Person { id: bot.id, name: name.clone(), kind, permission: level }
+                let permission = self.connected_level(name, bot.lan_guest).number();
+                Person { id: bot.id, name: name.clone(), kind, permission }
             })
             .collect();
         others.sort_by(|a, b| a.name.cmp(&b.name));

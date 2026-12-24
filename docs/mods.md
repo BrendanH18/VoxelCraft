@@ -1797,8 +1797,10 @@ the short form of `player.get`:
 ```
 
 The first block is the short form. `kind` is `host`, `seat` (split screen),
-`guest` (over the network, so also every player of a dedicated server) or
-`agent`. `permission` is Java's permission level, 0 to 4. `in_level` is false
+`guest` (over the network) or `agent` (through the CLI listener).
+`permission` is the player's current command level, 0 to 4. A CLI agent
+gets at most level 2, even with a higher entry on a dedicated server's
+operator list. Turning off agent cheats limits it to level 0. `in_level` is false
 between levels, when `level` is where they go. `rotation` is yaw and pitch in
 Java's degrees. `experience.points` are those since the last level, `progress`
 the bar from 0 to 1. `selected` is the hotbar slot, 0 to 8.

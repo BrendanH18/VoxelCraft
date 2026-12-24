@@ -669,7 +669,7 @@ impl Game {
     /// The CLI listener's explicit access limit also applies on dedicated
     /// servers. Supplying an operator's name cannot lift that limit, and
     /// revoking their operator level must take effect for held actions.
-    fn cli_level(&self, name: &str) -> PermissionLevel {
+    pub(super) fn cli_level(&self, name: &str) -> PermissionLevel {
         self.profile_level(name, false).min(PermissionLevel::guest(self.allow_commands, self.agents.cheats))
     }
 
@@ -1201,6 +1201,14 @@ mod tests {
         game.agents.players.get_mut("Agent").unwrap().active = true;
         game.run_console_command("op Agent");
         assert_eq!(game.cli_level("Agent"), PermissionLevel::Gamemasters);
+        assert_eq!(game.player_level("Agent"), PermissionLevel::Gamemasters);
+        let permission = |game: &mut Game| {
+            let view = game.mod_view();
+            let level = view.people.iter().find(|p| p.name == "Agent").unwrap().permission;
+            game.take_mod_view(view);
+            level
+        };
+        assert_eq!(permission(&mut game), 2);
         let pending = start_cli_request(&mut game, "mine 1");
         game.run_console_command("deop Agent");
         game.tick_agents();
@@ -1211,6 +1219,10 @@ mod tests {
         game.run_console_command("op Agent");
         game.agents.cheats = false;
         assert_eq!(game.cli_level("Agent"), PermissionLevel::All);
+        game.sync_operators();
+        assert!(!game.agents.players["Agent"].agent.session.operator);
+        assert_eq!(game.player_level("Agent"), PermissionLevel::All);
+        assert_eq!(permission(&mut game), 0);
         game.agents.cheats = true;
         let pending = start_cli_request(&mut game, "mine 1");
         game.tick_agents();

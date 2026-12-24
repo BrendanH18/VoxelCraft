@@ -113,12 +113,22 @@ impl Game {
 
     /// Another player's level: a LAN guest has command access from Open to
     /// LAN, a CLI agent from `--agent-cheats`, and either only while the
-    /// world allows commands. On a dedicated server, its operator level.
+    /// world allows commands. Dedicated servers also check the operator list.
     pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
         // During poll_lan the peers are out of self.lan. The online
         // profile still identifies a guest, even while changing levels.
-        let guest = self.online_bots().any(|(n, bot)| n == name && bot.lan_guest);
-        self.profile_level(name, guest)
+        if let Some((_, bot)) = self.online_bots().find(|(n, _)| *n == name) {
+            return self.connected_level(name, bot.lan_guest);
+        }
+        // An offline profile has no listener. For example, the console
+        // can change a server operator's level before they join.
+        self.profile_level(name, false)
+    }
+
+    /// The same permission for actions, operator items, and mod queries.
+    /// The caller already knows which connection owns this profile.
+    pub(super) fn connected_level(&self, name: &str, guest: bool) -> PermissionLevel {
+        if guest || self.pads.seated(name) { self.profile_level(name, guest) } else { self.cli_level(name) }
     }
 
     /// Also used while ticking a level with its players temporarily taken
