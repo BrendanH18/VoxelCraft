@@ -476,7 +476,9 @@ mod tests {
     #[test]
     fn the_moon_follows_javas_phases() {
         let sky = include_str!("../shaders/sky_common.wgsl");
-        assert!(sky.contains("return abs(g.extra[EXTRA_SKY].w - 4.0) * 0.25;"));
+        // Inline sky attributes can supply a phase independent of the day.
+        assert!(sky.contains("return select(g.extra[EXTRA_SKY].w, g.moon.w, g.stars.w > 0.5);"));
+        assert!(sky.contains("return abs(moon_phase() - 4.0) * 0.25;"));
         let java = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
         for (phase, want) in java.into_iter().enumerate() {
             assert_eq!((phase as f32 - 4.0).abs() * 0.25, want, "phase {phase}");

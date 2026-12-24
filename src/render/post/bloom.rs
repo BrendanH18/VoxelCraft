@@ -144,16 +144,23 @@ mod tests {
             .collect()
     }
 
-    /// Every block bright enough to read by shines from at least one of its
+    /// Every visible block bright enough to read by shines from at least one of its
     /// layers, and nothing that gives no light is drawn with a lamp's.
     #[test]
     fn lamps_are_the_blocks_that_give_light() {
-        use crate::world::block::{Block, STATE_CAPACITY};
+        use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
         let lamps = lamps();
         assert!(lamps.len() > 30);
         let (mut dark, mut stray) = (Vec::new(), Vec::new());
         for block in (1..STATE_CAPACITY).map(|id| Block(id as u16)).filter(|b| b.canonical() == *b) {
             let tex = block.info().tex;
+            // The map maker's light illuminates neighbours without a
+            // surface of its own. Its marker must not become a lamp.
+            if block.is_light() {
+                assert_eq!(block.kind(), RenderKind::Undrawn);
+                assert!(tex.iter().all(|t| !lamps.contains(t)));
+                continue;
+            }
             // Candles have a model whose wick shines, not a face.
             let wick = block.name().ends_with("candle") && lamps.contains(&4108);
             if block.emission() >= 10 && !wick && !tex.iter().any(|t| lamps.contains(t)) {

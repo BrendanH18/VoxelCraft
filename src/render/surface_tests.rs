@@ -148,21 +148,22 @@ fn ceiling(light: u8) -> MeshData {
 
 fn custom_light_pixels(r: &mut Renderer) {
     use serde_json::json;
-    let sample = |r: &mut Renderer, cardinal, attributes, vision| {
+    let sample = |r: &mut Renderer, cardinal, attributes, vision, light| {
         let mut p = custom_frame("none", cardinal, attributes);
         p.forward = Vec3::new(0., 0.52, -1.).normalize();
         p.night_vision = vision;
+        // Each inline definition has its own terrain store.
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, ceiling(light));
         pixel(&capture(r, &p), 192, 96, 54)
     };
-    r.upload_mesh(IVec3::ZERO, ceiling(0));
     let white = json!({"visual/ambient_light_color":"#ffffff"});
-    let default = sample(r, "default", white.clone(), 0.0);
-    let nether = sample(r, "nether", white, 0.0);
+    let default = sample(r, "default", white.clone(), 0.0, 0);
+    let nether = sample(r, "nether", white, 0.0, 0);
     assert!(nether[0].saturating_sub(default[0]) > 5, "default={default:?} nether={nether:?}");
-    let red = sample(r, "default", json!({"visual/ambient_light_color":"#ff0000"}), 0.0);
-    let green = sample(r, "default", json!({"visual/night_vision_color":"#00ff00"}), 1.0);
-    r.upload_mesh(IVec3::ZERO, ceiling(7));
-    let blue = sample(r, "default", json!({"visual/block_light_tint":"#0000ff"}), 0.0);
+    let red = sample(r, "default", json!({"visual/ambient_light_color":"#ff0000"}), 0.0, 0);
+    let green = sample(r, "default", json!({"visual/night_vision_color":"#00ff00"}), 1.0, 0);
+    let blue = sample(r, "default", json!({"visual/block_light_tint":"#0000ff"}), 0.0, 7);
     for (channel, pixel) in [red, green, blue].into_iter().enumerate() {
         for c in 0..3 {
             if c != channel {
@@ -170,7 +171,7 @@ fn custom_light_pixels(r: &mut Renderer) {
             }
         }
     }
-    r.remove_mesh(IVec3::ZERO);
+    r.clear_world();
 }
 
 /// One white underside, four views. Only the two inline types take the
@@ -230,9 +231,12 @@ fn custom_model_light_pixels(r: &mut Renderer) {
     let item = BlockModel { loose: None, ..display };
     let cardinal = [0.5, 0.9, 0.55, 0.55];
     let diffuse = [0.4, 0.4 + 0.6 / 1.53f32.sqrt(), 0.55, 0.55];
-    r.upload_mesh(IVec3::ZERO, ceiling(15));
+    for p in &views {
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, ceiling(15));
+    }
     check(r, &views, "terrain", cardinal);
-    r.remove_mesh(IVec3::ZERO);
+    r.clear_world();
     for (name, model, shades) in
         [("moving", moving, cardinal), ("display", display, diffuse), ("item", item, [0.55; 4])]
     {
