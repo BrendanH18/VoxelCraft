@@ -467,6 +467,40 @@ fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
 }
 
 #[test]
+fn the_map_guide_function_lights_an_unvisited_room_and_leaves_host_markers_alone() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-path");
+    let pack = workshop(&f);
+    // Load the guide's function as a pack author would, to cover both
+    // function compilation and its live level and selector context.
+    let guide = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/map-making.md")).unwrap();
+    let example = guide
+        .split("```mcfunction")
+        .skip(1)
+        .filter_map(|s| s.split_once("```"))
+        .map(|(body, _)| body.trim())
+        .find(|body| body.contains("lantern_site"))
+        .expect("lantern site example in the map-making guide");
+    fs::write(pack.join("data/workshop/function/path.mcfunction"), example).unwrap();
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    let room = Dimension::from_id(ROOM).unwrap();
+    assert!(game.level_index(room).is_none());
+    run(&mut game, "summon marker 8.5 120 1.5 {Tags:[lantern_site]}");
+    let host = IVec3::new(8, 120, 1);
+    assert_eq!(game.world.get_block(host), Some(Block::AIR));
+    run(&mut game, "function workshop:path");
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert_eq!(game.world.get_block(host), Some(Block::AIR));
+    let level = &game.levels[game.level_index(room).unwrap()];
+    let light = crate::world::overworld_blocks::SEA_LANTERN;
+    assert_eq!(level.world.get_block(IVec3::new(8, 64, 1)), Some(light));
+    assert_eq!(level.entities.displays.len(), 1);
+    assert!(level.world.forced.is_empty());
+}
+
+#[test]
 fn summoning_in_a_dormant_room_restores_its_entities_before_testing_an_id() {
     if !crate::app::isolated_pack_test() {
         return;
