@@ -62,7 +62,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
         Dimension::Overworld => -13408734i32 as u32,
         Dimension::Nether => -10075085i32 as u32,
         Dimension::End => -8943531i32 as u32,
-        Dimension::Custom(_) => 0xff00_0000,
+        Dimension::Custom(_) => CUSTOM_DIMENSION_COLOUR,
     }
 }
 

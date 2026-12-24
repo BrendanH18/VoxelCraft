@@ -172,7 +172,12 @@ fn invalid_or_unsupported_stems_are_refused_before_play() {
     {
         assert!(parse(json!({id:valid})).is_err(), "{id}");
     }
-    assert!(parse(json!({"demo:a":valid, "demo:a/b":valid})).is_err());
+    let nested = parse(json!({"demo:a":valid, "demo:a/b":valid})).unwrap();
+    let [parent, child] = nested.custom() else { panic!("expected both nested levels") };
+    assert_ne!(parent, child);
+    for &d in nested.custom() {
+        assert_eq!(voxelcraft::optimize::dimension_colour(d), voxelcraft::optimize::CUSTOM_DIMENSION_COLOUR);
+    }
     let mut bad = valid.clone();
     bad["generator"]["settings"] = "pack:own_noise".into();
     let error = parse(json!({ID:bad})).unwrap_err();

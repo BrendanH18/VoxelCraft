@@ -165,9 +165,6 @@ impl Catalog {
             if built_in(id) {
                 return Err(format!("dimension {id}: replacing a built-in level isn't supported"));
             }
-            if id.match_indices('/').any(|(i, _)| entries.contains_key(&id[..i])) {
-                return Err(format!("dimension {id}: its path is inside another dimension"));
-            }
             let err = |e: String| format!("dimension {id}: {e}");
             let fields = stem.as_object().ok_or_else(|| err("expected type and generator fields".into()))?;
             if let Some(extra) = fields.keys().find(|key| !matches!(key.as_str(), "type" | "generator")) {

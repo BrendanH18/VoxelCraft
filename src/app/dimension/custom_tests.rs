@@ -144,6 +144,32 @@ fn function_travel_unvisited_level_edits_and_pack_removal() {
 }
 
 #[test]
+fn nested_levels_save_and_reopen_independently() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("nested-rooms");
+    let pack = workshop(&f);
+    fs::copy(pack.join(STEM), pack.join("data/workshop/dimension/rooms.json")).unwrap();
+    let vanilla = || Arc::new(Installed::none());
+    let mut game = open(&f, &[], false, vanilla());
+    let rooms = [(ROOM, 1008.0), ("workshop:rooms", 2048.0)];
+    for (id, size) in rooms {
+        run(&mut game, &format!("execute in {id} run worldborder set {size}"));
+        run(&mut game, &format!("execute in {id} run forceload add 0 0"));
+    }
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let game = open(&f, &[], false, vanilla());
+    for (id, size) in rooms {
+        let level = &game.levels[game.level_index(Dimension::from_id(id).unwrap()).unwrap()];
+        assert_eq!(level.world.border.size(), size, "{id}");
+        assert!(level.world.forced.contains(&(0, 0)));
+    }
+}
+
+#[test]
 fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     if !crate::app::isolated_pack_test() {
         return;
