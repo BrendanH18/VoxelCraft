@@ -231,8 +231,14 @@ fn a_new_dedicated_server_also_has_a_seed_before_the_first_save() {
     config.generate_structures = false;
     let game = start_test_server_with(config);
     let storage = Storage::new(f.0.join("world"));
-    let first = storage.load_level().unwrap();
+    // Dedicated startup performs a full save before accepting commands.
+    // Its backup is the initial record that preceded all chunk writes.
+    let first = storage.load_level_old().unwrap();
+    let saved = storage.load_level().unwrap();
     assert_eq!(first.seed, game.world.generator.seed);
+    assert_eq!(first.seed, saved.seed);
+    assert!(!saved.props.contains_key("initial_level"));
+    assert_eq!(first.props["datapacks"], saved.props["datapacks"]);
     assert_eq!(first.props["initial_level"], "1");
     assert!(first.props["datapacks"].contains("file/workshop"));
     drop(game);
