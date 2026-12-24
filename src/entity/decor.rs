@@ -258,6 +258,20 @@ impl Decor {
         matches!(self.kind, Kind::Frame { .. } | Kind::Painting(_))
     }
 
+    /// ItemFrame.getVisualRotationYInDegrees in the game's +X yaw
+    /// convention. The frame's centre is slightly behind its sprite.
+    pub fn frame_dial(&self, level: crate::item::Dial) -> crate::item::Dial {
+        let quarters = match self.facing {
+            IVec3::Z | IVec3::Y => -1,
+            IVec3::NEG_Z | IVec3::NEG_Y => 1,
+            IVec3::X => 2,
+            _ => 0,
+        };
+        let eighths = 2 * quarters + i32::from(self.rotation);
+        let (lo, hi) = self.aabb();
+        level.on_entity((lo + hi) * 0.5, eighths as f32 * std::f32::consts::FRAC_PI_4)
+    }
+
     /// v1.14 Track 19: lights it for a view `alpha` of the way through the
     /// tick: at a frame's cell, before each block of a painting
     /// (`PaintingRenderer.extractRenderState`), at a stand's eyes, 1.7775

@@ -3488,6 +3488,7 @@ impl Game {
         // v1.6 Track 5: mobs' outlines in their teams' colours.
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
         let players = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        self.mobs.entities.set_display_dial(dial);
         self.mobs.entities.set_name_view(
             &self.world,
             &self.session,
@@ -3996,7 +3997,7 @@ impl Game {
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
             .chain(self.pot_wobble_models(alpha))
-            .chain(self.decor_models(camera, view, through))
+            .chain(self.decor_models(camera, dial, view, through))
             .collect()
     }
 }

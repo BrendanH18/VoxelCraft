@@ -99,6 +99,7 @@ impl Game {
     pub(super) fn decor_models<'a>(
         &'a self,
         camera: DVec3,
+        dial: crate::item::Dial,
         view: &'a voxelcraft::entity::draw_distance::DrawDistance,
         through: Option<voxelcraft::entity::targets::Key>,
     ) -> impl Iterator<Item = crate::render::BlockModel> + 'a {
@@ -181,7 +182,7 @@ impl Game {
                     };
                 }
                 let size = 0.5;
-                let icon = crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
+                let icon = crate::item::own_dial_layer(&stack, frame.frame_dial(dial))
                     .or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
                     outline,

@@ -169,6 +169,7 @@ pub struct EntityMesh {
     display_outlines: Vec<(displays::Model, [u8; 3])>,
     pub(super) display_shadows: Vec<super::shadow::Caster>,
     display_background: Option<f32>,
+    display_dial: crate::item::Dial,
     pointed_interaction: Option<usize>,
     drawn_displays: usize,
     /// v1.6 Track 5: the outline colour (`Entity.getTeamColor`) of the

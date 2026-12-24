@@ -831,6 +831,7 @@ impl Game {
         let host = self.host_present().then_some(&self.session);
         let players = self.agents.players.iter().filter(|(n, b)| *n != name && b.active);
         let sessions = host.into_iter().chain(players.map(|(_, b)| &b.agent.session));
+        self.mobs.entities.set_display_dial(dial);
         self.mobs.entities.set_name_view(
             &self.world,
             &a.session,

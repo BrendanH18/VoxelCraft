@@ -235,7 +235,12 @@ impl Game {
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
             let light = pos + DVec3::Y * 0.25;
             let start = out.len();
-            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, dial, light, &mut out);
+            let spin = item.age + item.phase;
+            // ItemEntity.getVisualRotationYInDegrees samples the turn
+            // halfway through the tick, measured back from Java's 180°.
+            let yaw = -std::f32::consts::FRAC_PI_2 - (spin + 0.5 / 20.);
+            let owner = dial.on_entity(item.pos, yaw);
+            self.dropped_models(item.stack, pos, spin, bob, camera, Some(owner), light, &mut out);
             if let Some(rgb) = self.model_outline(item.map_data, item.uuid) {
                 for model in &mut out[start..] {
                     model.outline = Some(rgb);
@@ -251,12 +256,14 @@ impl Game {
                 // Lit as the vault's block is (`lightCoords`): from the open
                 // cell above, not the vault's own solid cell.
                 let light = p.as_dvec3() + DVec3::new(0.5, 1.5, 0.5);
-                self.dropped_models(stack, pos, spin, 0.0, camera, dial, light, &mut out);
+                // VaultRenderer passes no item owner. NeedleDirectionHelper
+                // supplies a constant zero rather than a player's bearing.
+                self.dropped_models(stack, pos, spin, 0.0, camera, None, light, &mut out);
             }
         }
         // v1.0 gap track 6: `--item-review`'s staged item, at rest.
         if let Some((stack, pos, spin)) = self.item_review_drop() {
-            self.dropped_models(stack, pos, spin, 0.0, camera, dial, pos + DVec3::Y * 0.25, &mut out);
+            self.dropped_models(stack, pos, spin, 0.0, camera, Some(dial), pos + DVec3::Y * 0.25, &mut out);
         }
         out
     }
@@ -273,7 +280,7 @@ impl Game {
         spin: f32,
         bob: f64,
         camera: DVec3,
-        dial: crate::item::Dial,
+        dial: Option<crate::item::Dial>,
         light: DVec3,
         out: &mut Vec<BlockModel>,
     ) {

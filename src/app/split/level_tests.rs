@@ -166,9 +166,12 @@ fn rain_wets_the_overworld_when_only_the_controller_can_see_it() {
 }
 
 #[test]
-fn a_dropped_compass_uses_the_viewers_distance_and_last_death_in_each_level() {
+fn framed_and_dropped_compasses_use_their_own_bearing_in_each_view() {
+    use crate::entity::draw_distance::DrawDistance;
     use crate::inventory::Stack;
     use crate::item::Item;
+    use crate::world::block::Block;
+    use glam::IVec3;
 
     desktop("split-level-items", |g, seat| {
         let pos = DVec3::new(108.5, 65., 8.5);
@@ -183,10 +186,15 @@ fn a_dropped_compass_uses_the_viewers_distance_and_last_death_in_each_level() {
             player.last_death = Some((glam::IVec3::new(128, 65, 8), g.dimension));
             g.mobs.entities.pop_item_at(stack, pos);
             g.mobs.entities.pop_item_at(Stack::new(Item::BREAD, 1), host);
-            let first = g.dial_of(&g.session.player);
-            let second = g.dial_of(&g.agents.players[seat].agent.player);
-            let expected = stack.item.dial_layer(second);
+            let mut first = g.dial_of(&g.session.player);
+            let mut second = g.dial_of(&g.agents.players[seat].agent.player);
+            // The players have different deaths. A non-player gets the
+            // lost needle in both views, regardless of who is closer.
+            first.spin = 0.25;
+            second.spin = first.spin;
+            let expected = stack.item.dial_layer(crate::item::Dial { death: None, ..second });
             assert_ne!(expected, stack.item.dial_layer(first));
+            assert_ne!(expected, stack.item.dial_layer(second));
             let visible = g.item_models(1., pos, second, None);
             assert_eq!(visible.len(), 1);
             assert_eq!(visible[0].icon, expected);
@@ -194,6 +202,31 @@ fn a_dropped_compass_uses_the_viewers_distance_and_last_death_in_each_level() {
             let here = g.item_models(1., host, first, None);
             assert_eq!(here.len(), 1);
             assert_eq!(here[0].icon, crate::item::stack_flat_layer(&Stack::new(Item::BREAD, 1)));
+
+            let wall = IVec3::new(110, 65, 8);
+            if g.world.get_block(wall).is_none() {
+                g.world.load_test_column(IVec2::new(3, 0), 63);
+            }
+            g.world.set_block(wall, Block::STONE);
+            g.place_scripted_decor(wall, IVec3::NEG_X, Item::ITEM_FRAME, Some(stack.item));
+            let draw = DrawDistance::fog_only(64.);
+            let frame = |g: &Game, dial| g.decor_models(pos, dial, &draw, None).next().unwrap().icon;
+            assert_eq!(frame(g, first), expected);
+            assert_eq!(frame(g, second), expected);
+            g.mobs.entities.decor.last_mut().unwrap().item = Some(Stack::new(Item::COMPASS, 1));
+            // Facing west, the frame's zero turn looks east. The spawn
+            // is east of the frame and the player is looking elsewhere.
+            second.spawn_dimension = g.dimension;
+            second.spawn_x = 122.5;
+            second.spawn_z = 8.5;
+            second.yaw = std::f32::consts::PI;
+            let east = second.at(0., 109.96875, 8.5);
+            assert_eq!(frame(g, second), Item::COMPASS.dial_layer(east));
+            g.mobs.entities.decor.last_mut().unwrap().rotation = 2;
+            assert_eq!(
+                frame(g, second),
+                Item::COMPASS.dial_layer(east.at(std::f32::consts::FRAC_PI_2, east.x, east.z))
+            );
         };
         check(g);
         g.place_capture_pad(Dimension::End);

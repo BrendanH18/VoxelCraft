@@ -35,6 +35,11 @@ impl Entities {
         self.mesh.display_background = Some(opacity.clamp(0.0, 1.0));
         self.mesh.pointed_interaction = pointed;
     }
+
+    /// The active level's time, compass spawn and lost-needle wobble.
+    pub fn set_display_dial(&mut self, dial: crate::item::Dial) {
+        self.mesh.display_dial = dial;
+    }
 }
 
 fn orientation(mode: Billboard, [yaw, pitch]: [f64; 2], forward: Vec3) -> Mat4 {
@@ -186,13 +191,17 @@ pub(in crate::entity) fn build(
                 let view = View::new(*context, Holder::Thing).of("item_display");
                 let _view = enter(view);
                 let local = item_transform(*context, stack);
+                // ItemDisplayRenderer uses the entity for compass and clock
+                // properties, independently of its billboard transform.
+                let yaw = (entity.rotation[0] as f32 + 90.).to_radians();
+                let dial = out.display_dial.on_entity(entity.pos, yaw).for_stack(stack);
                 out.push_held(HeldItemModel {
                     stack: *stack,
                     transform: pose * Mat4::from_rotation_y(std::f32::consts::PI) * local,
                     sky_light,
                     block_light,
                     block: None,
-                    icon: None,
+                    icon: stack.item.dial_layer(dial),
                     tint: None,
                     view,
                 });
@@ -403,6 +412,37 @@ mod tests {
         let Tag::Compound(data) = nbt::parse(data).unwrap() else { panic!() };
         e.displays.last_mut().unwrap().apply(&data, None, true);
         key
+    }
+
+    #[test]
+    fn displayed_dials_use_the_items_level_and_facing_even_on_a_billboard() {
+        use crate::item::{Dial, Item};
+        let mut e = Entities::new(31);
+        let pos = DVec3::new(4.5, 65., 8.5);
+        for name in ["compass", "recovery_compass", "clock"] {
+            add(&mut e, Kind::Item, pos, &format!(r#"{{item:{{id:"minecraft:{name}"}},billboard:"center"}}"#));
+        }
+        e.displays[0].rotation = [-90., 0.];
+        let dial = Dial {
+            spawn_x: 17.5,
+            spawn_z: 8.5,
+            day_time: 0.5,
+            spin: 0.25,
+            death: Some((glam::IVec3::new(17, 65, 8), Default::default())),
+            ..Default::default()
+        };
+        e.set_display_dial(dial);
+        let owner = dial.on_entity(pos, 0.);
+        assert_eq!(owner.compass_frame(), 0);
+        assert_eq!(owner.recovery_frame(), 8);
+        for forward in [Vec3::X, Vec3::NEG_Z] {
+            let camera = pos - forward.as_dvec3() * 4.;
+            let mesh = e.mesh(&Default::default(), camera, forward, 64., 0., 1.);
+            let [compass, recovery, clock] = mesh.held_items() else { panic!() };
+            assert_eq!(compass.icon, Item::COMPASS.dial_layer(owner));
+            assert_eq!(recovery.icon, Item::RECOVERY_COMPASS.dial_layer(owner));
+            assert_eq!(clock.icon, Item::CLOCK.dial_layer(owner));
+        }
     }
 
     #[test]

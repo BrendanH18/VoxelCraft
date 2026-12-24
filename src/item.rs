@@ -2567,6 +2567,12 @@ impl Dial {
     pub fn at(self, yaw: f32, x: f64, z: f64) -> Self {
         Self { yaw, x, z, ..self }
     }
+
+    /// ItemModelResolver.updateForNonLiving uses the item's own entity
+    /// as the owner. Only a player can have a recovery target.
+    pub fn on_entity(self, position: glam::DVec3, yaw: f32) -> Self {
+        Self { yaw, x: position.x, z: position.z, death: None, lodestone: None, ..self }
+    }
 }
 
 impl Item {
@@ -2602,12 +2608,13 @@ pub fn model_block(stack: &crate::inventory::Stack) -> Option<crate::world::bloc
 
 /// v1.8 Track 3: the animated compass or clock frame the game's own model
 /// of `stack` shows ([`Item::dial_layer`]); none when a resource pack
-/// draws the stack (its definition picks the frame itself).
-pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: Dial) -> Option<u16> {
+/// draws the stack (its definition picks the frame itself). With no
+/// owner, even a bound lodestone compass has a fixed dial.
+pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: impl Into<Option<Dial>>) -> Option<u16> {
     if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own {
         return None;
     }
-    stack.item.dial_layer(dial.for_stack(stack))
+    stack.item.dial_layer(dial.into().map(|d| d.for_stack(stack)).unwrap_or_default())
 }
 
 /// v1.0 gap track 6b: whether a stack is drawn in 3D (a block model or an
