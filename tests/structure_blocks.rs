@@ -857,6 +857,23 @@ fn restored_pulses_share_the_level_limit_and_are_cancelled_when_cloned_over() {
 }
 
 #[test]
+fn a_memory_save_survives_a_full_cache_of_unknown_names() {
+    let mut g = Game::new("miss-pressure");
+    for i in 0..1024 {
+        let reply = g.server().run(0, OP, &format!("place template demo:missing_{i} 8 80 9"));
+        assert!(reply.errors.iter().any(|e| e.contains("There is no template")), "{reply:?}");
+    }
+    g.world.set_block(P + IVec3::X, Block::STONE);
+    g.edit(Action::Update, save());
+    g.pulse();
+    assert!(!g.file().exists());
+    g.world.set_block(P + IVec3::X, Block::DIRT);
+    g.edit(Action::Update, Entity { mode: Mode::Load, offset: IVec3::Z, ..save() });
+    g.pulse();
+    assert_eq!(g.world.get_block(P + IVec3::Z), Some(Block::STONE));
+}
+
+#[test]
 fn a_cached_miss_is_local_to_one_server_and_can_be_evicted_by_a_corner() {
     let mut first = Game::new("miss-one");
     let mut second = Game::new("miss-two");

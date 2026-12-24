@@ -46,6 +46,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn redstone_saves_reclaim_misses_and_files_but_keep_the_only_copy() {
+        let saved = |memory_only, weight| {
+            Some(Arc::new(Stored {
+                template: Template::load(&Compound::new()),
+                weight,
+                author: "Ada".into(),
+                memory_only,
+            }))
+        };
+        let mut cache = Templates::default();
+        assert!(cache.remember("demo:disk", saved(false, 2 * MAX_WEIGHT)));
+        for i in 1..1024 {
+            assert!(cache.remember(&format!("demo:missing_{i}"), None));
+        }
+        assert!(cache.remember("demo:first", saved(true, MAX_WEIGHT)));
+        assert!(cache.entries.contains_key("demo:disk"));
+        assert!(cache.remember("demo:second", saved(true, MAX_WEIGHT - 1)));
+        // Growing an existing capture under weight pressure can release
+        // the disk-backed template, without losing the other capture.
+        assert!(cache.remember("demo:third", saved(true, 1)));
+        assert!(cache.remember("demo:second", saved(true, MAX_WEIGHT)));
+        assert!(!cache.entries.contains_key("demo:disk"));
+        assert_eq!(cache.weight, 2 * MAX_WEIGHT + 1);
+        assert!(cache.remember("demo:fourth", saved(true, MAX_WEIGHT)));
+        assert!(cache.remember("demo:fifth", saved(true, MAX_WEIGHT - 1)));
+        let before = cache.entries["demo:third"].clone().unwrap();
+        assert!(!cache.remember("demo:third", saved(true, 2)));
+        assert!(Arc::ptr_eq(&before, cache.entries["demo:third"].as_ref().unwrap()));
+        assert_eq!(cache.weight, 4 * MAX_WEIGHT);
+        cache.forget("demo:first");
+        assert!(cache.remember("demo:third", saved(true, MAX_WEIGHT)));
+        assert_eq!(cache.weight, 4 * MAX_WEIGHT - 1);
+    }
+
+    #[test]
     fn a_pack_can_exceed_the_editor_limit_without_enlarging_generated_files() {
         // A full 64³ pack template crosses both the 48³ block count
         // and the generated-file reader's 1.5 million tags.
@@ -80,6 +115,7 @@ pub(super) struct Stored {
     pub(super) template: Template,
     author: String,
     weight: u64,
+    memory_only: bool,
 }
 
 #[derive(Debug, Default)]
@@ -104,13 +140,41 @@ impl Templates {
         }
     }
 
-    // A full cache must not silently evict a redstone-only save. Refuse
-    // new memory saves at the limit. Files still load without caching.
+    // Misses and re-readable files can give way to a redstone save. Never
+    // discard an existing capture until its replacement is known to fit.
     fn remember(&mut self, name: &str, entry: Option<Arc<Stored>>) -> bool {
         let old = self.entries.get(name);
-        let retained = self.weight - old.and_then(Option::as_ref).map_or(0, |s| s.weight);
-        let total = retained + entry.as_ref().map_or(0, |s| s.weight);
-        if total > 4 * MAX_WEIGHT || (old.is_none() && self.entries.len() >= 1024) {
+        let mut count = self.entries.len() + usize::from(old.is_none());
+        let old_weight = old.and_then(Option::as_ref).map_or(0, |s| s.weight);
+        let mut total = self.weight - old_weight + entry.as_ref().map_or(0, |s| s.weight);
+        let full = |n, w| n > 1024 || w > 4 * MAX_WEIGHT;
+        if full(count, total) && entry.as_ref().is_some_and(|s| s.memory_only) {
+            if count > 1024 {
+                self.entries.retain(|id, item| {
+                    if count > 1024 && id != name && item.is_none() {
+                        count -= 1;
+                        return false;
+                    }
+                    true
+                });
+            }
+            if full(count, total) {
+                self.entries.retain(|id, item| {
+                    if full(count, total)
+                        && id != name
+                        && let Some(s) = item
+                        && !s.memory_only
+                    {
+                        count -= 1;
+                        total -= s.weight;
+                        self.weight -= s.weight;
+                        return false;
+                    }
+                    true
+                });
+            }
+        }
+        if full(count, total) {
             return false;
         }
         self.entries.insert(name.to_owned(), entry);
@@ -207,7 +271,7 @@ fn decode(id: &str, bytes: &[u8], source: Source) -> Option<Arc<Stored>> {
     let template = Template::load(&tag);
     // The template format omits author. Like Java, an author is known
     // while a captured template is cached, and '?' on reading a file.
-    Some(Arc::new(Stored { template, weight, author: "?".into() }))
+    Some(Arc::new(Stored { template, weight, author: "?".into(), memory_only: false }))
 }
 
 fn vec_tag(p: IVec3) -> Tag {
@@ -392,11 +456,11 @@ impl Server<'_> {
             }
         }
         let template = Template { size, palettes: vec![full], entities };
-        template.fits_block().then(|| Stored { template, weight, author: e.author.clone() })
+        template.fits_block().then(|| Stored { template, weight, author: e.author.clone(), memory_only: true })
     }
 
     fn save_structure(&mut self, l: usize, p: IVec3, e: &Entity, disk: bool) -> bool {
-        let Some(saved) = self.capture_structure(l, p + e.offset, e) else { return false };
+        let Some(mut saved) = self.capture_structure(l, p + e.offset, e) else { return false };
         let Some(manager) = self.packs.as_deref_mut() else { return false };
         if disk {
             let root = saved.template.encode();
@@ -416,6 +480,7 @@ impl Server<'_> {
             }
             manager.templates.generated.take();
             manager.templates.forget(&e.name);
+            saved.memory_only = false;
         }
         manager.templates.remember(&e.name, Some(Arc::new(saved))) || disk
     }
@@ -532,7 +597,9 @@ impl Server<'_> {
             }
             match e.mode {
                 Mode::Save => {
-                    self.save_structure(l, p, &e, false);
+                    if !self.save_structure(l, p, &e, false) {
+                        log::debug!("Could not save structure '{}' at {p}", e.name);
+                    }
                 }
                 Mode::Load => {
                     if let Err(error) = self.load_structure(l, p, e, false) {
