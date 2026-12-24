@@ -157,7 +157,10 @@ impl Entities {
     fn owner(&self, owner: Owner) -> Option<Related> {
         match owner {
             Owner::Player(id) => Some(Related::Player(id)),
-            Owner::Mob(uid) => self.mob_by_uid(uid).map(Related::Entity),
+            // TraceableEntity.getOwner rejects removed entities. A dying
+            // shooter is still the origin until its death animation ends.
+            Owner::Mob(0) => None,
+            Owner::Mob(uid) => self.mobs.iter().position(|m| m.uid == uid).map(|i| Related::Entity(Key::Mob(i))),
         }
     }
 

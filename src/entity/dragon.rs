@@ -3404,6 +3404,16 @@ mod tests {
     }
 
     #[test]
+    fn entity_selectors_exclude_a_fight_dragon_at_zero_health() {
+        use crate::entity::{Entities, targets::Key};
+        let mut entities = Entities::new(7);
+        entities.fight = Some(Fight::new(&EndGen::new(7)));
+        assert!(entities.target_alive(Key::Dragon));
+        assert!(entities.kill_target(Key::Dragon));
+        assert!(!entities.target_alive(Key::Dragon));
+    }
+
+    #[test]
     fn a_new_fight_has_a_crystal_on_every_pillar_and_saves() {
         let end = EndGen::new(3);
         let (fight, crystals) = fresh(&end);

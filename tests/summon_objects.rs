@@ -408,6 +408,32 @@ fn supplied_uuids_share_one_namespace_and_only_summoning_can_set_them() {
 }
 
 #[test]
+fn a_dying_shooter_is_still_the_origin_until_removed_with_or_without_a_uuid() {
+    let mut g = Game::new();
+    g.entities.spawn(MobKind::Cow, FEET);
+    g.entities.ensure_mob_ids();
+    g.entities.arrows.push(voxelcraft::entity::Arrow::mob_shot(
+        FEET + DVec3::Y * 3.,
+        DVec3::X,
+        voxelcraft::simulation::damage::Cause::ARROW,
+        g.entities.mobs[0].uid,
+    ));
+    g.ok("kill @e[type=cow]");
+    assert!(!g.entities.target_alive(Key::Mob(0)));
+    assert!(g.ok("execute unless entity @e[type=cow]").starts_with("Test passed"));
+    let current = "execute as @e[type=arrow] on origin if entity @s[type=cow]";
+    // A numeric shooter and one read back from NBT must agree.
+    assert!(g.ok(current).starts_with("Test passed"));
+    g.ok("data get entity @e[type=arrow,limit=1] Owner");
+    assert!(g.entities.mobs[0].uuid.is_some());
+    assert!(g.ok(current).starts_with("Test passed"));
+    g.ok("execute as @e[type=arrow] on origin run tp 9.5 152 9.5");
+    assert_eq!(g.entities.mobs[0].pos, DVec3::new(9.5, 152., 9.5));
+    g.entities.remove_targets(vec![Key::Mob(0)]);
+    assert!(g.ok("execute as @e[type=arrow] on origin run data get entity @s UUID").is_empty());
+}
+
+#[test]
 fn reading_a_native_arrow_gives_its_shooter_a_persistent_uuid() {
     let mut g = Game::new();
     g.entities.spawn(MobKind::Cow, FEET);

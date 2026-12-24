@@ -342,6 +342,7 @@ impl Entities {
     pub fn target_alive(&self, key: Key) -> bool {
         match key {
             Key::Mob(i) => self.mobs.get(i).is_some_and(Mob::alive),
+            Key::Dragon => self.fight.as_ref().and_then(|f| f.dragon.as_ref()).is_some_and(|d| d.health > 0.0),
             Key::Passing(Passing::Dragon(i)) => self.wild_dragons.dragons.get(i).is_some_and(|w| w.dragon.health > 0.0),
             _ => true,
         }

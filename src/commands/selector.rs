@@ -105,7 +105,8 @@ const OPTIONS: [&str; 21] = [
 /// `@s`: what most commands act on when no target is typed.
 pub fn itself() -> Selector {
     let mut s = Selector::bare();
-    (s.limit, s.current, s.alive, s.entities) = (1, true, true, true);
+    // Match explicit @s, including the source during its death animation.
+    (s.limit, s.current, s.entities) = (1, true, true);
     s
 }
 
