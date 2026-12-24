@@ -161,7 +161,8 @@ fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
         assert!(map.has(Flag::Glowing) && uuid.is_some());
         assert_eq!(guest.scoreboard.outline_rgb(&uuid.to_string()), [85, 255, 255]);
     }
-    let models = guest.block_models(1., viewer, &DrawDistance::fog_only(64.), None);
+    let models =
+        guest.block_models(1., viewer, guest.dial_of(&guest.session.player), &DrawDistance::fog_only(64.), None);
     assert!(models.iter().any(|b| b.block == Block::SAND && b.outline == Some([85, 255, 255])));
     for line in [
         "execute as @e[tag=guide] run data remove entity @s CustomName",
