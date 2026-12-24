@@ -219,7 +219,8 @@ The command style follows [Minecraft's slash command interface](https://www.mine
 Watch agents play in split-screen next to your own view. Start the host with
 `--split-screen builder` (up to three comma-separated names), or type
 `/splitscreen builder` in the console; run it again with the same name to
-stop following that player. `/splitscreen off` closes every extra view, and
+stop following that player. `/splitscreen off` stops following agents.
+Controllers keep their own views until they leave.
 `/splitscreen side` or `/splitscreen stacked` (the default) arranges two
 views left/right or top/bottom. `--split-layout side` sets this at launch.
 
@@ -301,7 +302,11 @@ Each player's controls, commands and menus act in their own dimension.
 Agents can walk through portals. A spectator can aim at one and use
 `place`. With cheats on, `dimension nether` uses the origin portal,
 `dimension end` uses the End platform and `dimension overworld` returns
-to the player's Overworld spawn. The agent gets a reply when a trip starts.
+to the player's Overworld spawn. With the [workshop pack](custom-dimensions.md)
+enabled, `dimension workshop:rooms/blue_floor` takes the agent to the same
+coordinates in the workshop. To land on the floor, use
+`execute in workshop:rooms/blue_floor run tp @s 0.5 64 0.5`.
+The agent gets a reply when a trip starts.
 The `players` command reports the destination during travel. Requests
 that need the player while they are between levels return a retry message.
 Use `observe` again after arrival and check `state.loaded` before moving.
@@ -322,9 +327,11 @@ the Nether sets it as the player's spawn instead (`spawn_anchor`).
 Respawning there consumes one charge. An empty or obstructed anchor sends
 the player to the world spawn. Returning from the End alive costs no charge.
 
-Sound is shared: each sound plays as heard by whichever player in a view is
-nearest, so everyone hears what happens around them, including blocks that
-agents and controller players break, place or eat, and their footsteps.
+The speakers carry a shared mix. A sound uses the nearest listener in a
+view of the level it came from. If you and a controller player stand at
+the same coordinates in different levels, each hears footsteps and block
+changes from their own level. Close the last view of a level and its
+sounds stop.
 Wind, cave and rain ambience play at the loudest level any viewed player would
 hear, and the mix is muffled in proportion to how many of them have their head
 underwater.
@@ -354,7 +361,9 @@ Timeouts and host shutdown end outstanding requests.
 
 Agent movement waits for supporting terrain to load. A change of dimension
 ends the traveller's current movement and closes their open container.
-Local players other than the host leave the End without a credits screen.
+On a first trip home through the End portal, a controller player sees
+the credits in their own panel and can skip them with Start, A or B.
+CLI agents return immediately.
 Take portals on foot. Vehicles cannot travel with a controller player or
 agent. If the game cannot keep levels loaded, local players still follow
 the host and independent `dimension` requests are unavailable.

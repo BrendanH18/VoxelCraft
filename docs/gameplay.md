@@ -412,16 +412,14 @@ Hardcore's Spectate World leads here too.
   show you nothing. Your own inventory opens too.
 - **Portals.** Flying through one does nothing, but a right-click goes
   through it: a Nether portal if there is a portal on the other side, an End
-  portal, and an End gateway. A split-screen player shares the host's level,
-  so only a gateway takes it.
+  portal, and an End gateway. A [split-screen player](agents.md#split-screen-views)
+  can take a portal while the host stays where they are.
 - **Another's eyes.** Left-click a mob, a player, a cart, a boat, an item
   frame or other decoration, lit TNT, an End crystal, a falling block, a
   large fireball, a wind charge, a shulker's bullet or the dragon to see what
   it sees, and click again to go on to another. Through a player you also
   see their speed and drawn bow in the width of the view. Sneak to let go;
-  the view ends by itself when the thing does or the player dies. A player
-  who goes to another dimension takes you along, but not a split-screen
-  player, who shares the host's level. A creeper sees in
+  the view ends by itself when the thing does or the player dies. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
   colours; F4 turns that off. When a player you watch goes to another
   dimension you go there too, and let go of them.
