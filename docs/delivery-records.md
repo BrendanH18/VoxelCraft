@@ -23,13 +23,42 @@ requirement's current state.
 - [Release plan status of v0.8 to v0.13](#release-plan-status-of-v08-to-v013),
   as the roadmap's table recorded it before the cells were shortened.
 
+## 1.14 release preparation
+
+On 2026-12-24 the owner asked for a new release. The [1.14 tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14)
+points to `9ae5c4f8`, the merge of [#214](https://github.com/BrendanH18/VoxelCraft/pull/214).
+It includes [1.13's mod support and Java 26.4.1 changes](verification/2026-12-22-v1.13-integration.md)
+and [1.14's world types, mob textures and survival changes](verification/2026-12-23-v1.14-integration.md).
+There was no separate 1.13 download.
+
+The tag check on a clean checkout reported 1.14.0.
+[CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/51539341879)
+and [CodeQL](https://github.com/BrendanH18/VoxelCraft/actions/runs/51539341874)
+passed on the tagged commit. The
+[release notes](https://github.com/BrendanH18/VoxelCraft/blob/1.14/packaging/RELEASE-NOTES.md)
+name both installers and cover the upgrade from 1.12. Hosts and guests
+must update together for protocol 24. Back up worlds before upgrading,
+especially before using mods or a new world type.
+
+The [package workflow](https://github.com/BrendanH18/VoxelCraft/actions/runs/51542274830)
+passed on both platforms. Windows tested installation, upgrade, rollback
+and uninstall with saves preserved. macOS verified the disk image and app
+integrity signatures and launched the game and agent client. The draft
+notes matched the tag. On Boat, OpenSSL verified the checksum signature
+against the game's trusted key. Both SHA-256 hashes matched the digests
+GitHub reported for the uploaded packages.
+
+The owner asked to keep 1.14 as a private draft for review. The public
+updater still offered 1.12 at that point. No owner play or playtest
+waiver was reported for this build.
+
 ## 1.12 release preparation
 
 The [v1.12 tracks](roadmap.md#v112-plan-2026-12-14) and the
 [three-month build](verification/2026-12-21-three-month-build.md)
 are implementation records. The latter follows up on pack replacement,
 save upgrades, shared player actions and the gameplay gaps found after
-the December 14 integration. The [release notes](../packaging/RELEASE-NOTES.md)
+the December 14 integration. The [1.12 release notes](https://github.com/BrendanH18/VoxelCraft/blob/1.12/packaging/RELEASE-NOTES.md)
 also cover the [loading](verification/2026-12-16-loading-ticks-and-drawing.md)
 and [launch and menu](verification/2026-12-17-launch-and-menus.md) changes and
 the [first](verification/2026-12-20-enhanced-graphics.md) and
@@ -37,13 +66,11 @@ the [first](verification/2026-12-20-enhanced-graphics.md) and
 Enhanced graphics.
 
 The owner asked on 2026-12-22 for the release to be cut. The `1.12` tag
-belongs on the merge of this change, and its build creates a private
-draft. [CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/50993757485)
-and [CodeQL](https://github.com/BrendanH18/VoxelCraft/actions/runs/50993757423)
-passed on `f20fbd59`, the last code change before it. Publishing is a
-separate owner decision. With the request, the owner didn't say to publish
-or that they had played 1.12. Players have 1.12 only once it's listed
-under [Published updates](#published-updates).
+points to the merge of [#208](https://github.com/BrendanH18/VoxelCraft/pull/208).
+[CI](https://github.com/BrendanH18/VoxelCraft/actions/runs/51013844260)
+and [CodeQL](https://github.com/BrendanH18/VoxelCraft/actions/runs/51013844359)
+passed on the tagged commit. The [package build](https://github.com/BrendanH18/VoxelCraft/actions/runs/51014186597)
+created a private draft before [publication](#published-updates).
 
 The records above leave these unchecked: Enhanced's new effects on Metal,
 Direct3D 12 and integrated graphics, frame times on the reference Mac, and
@@ -60,6 +87,7 @@ and play separately.
 
 | Public release | Published (UTC) | Commit | First public download for |
 | --- | --- | --- | --- |
+| [1.12](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.12) | 2026-12-24 08:04:29 | `af4618ba` | v1.12 shared worlds, faster loading, Enhanced graphics and the three-month build |
 | [1.11](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.11) | 2026-12-12 02:55:46 | `0b4b511e` | v1.11 dedicated server and reliability fixes |
 | [1.10](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.10) | 2026-12-12 01:20:17 | `ea24cb59` | v1.9 and v1.10 |
 | [1.8](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.8) | 2026-12-09 14:13:59 | `242c1f31` | v1.1 through v1.8 |
@@ -77,6 +105,22 @@ The `v0.15` tag has no separate release. The `1.10` tag and its
 [draft build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48764995168)
 date from December 11. Players still received 1.8 until publication on
 December 12 UTC.
+
+**1.12** went live on December 24, two days after the
+[draft build](https://github.com/BrendanH18/VoxelCraft/actions/runs/51014186597).
+The [live updater check](releases.md#confirm-publication) ran on Boat
+from the `1.12` tag. It found 1.12 at the public endpoint and verified
+both downloads against their sizes, SHA-256 hashes and Ed25519-signed
+checksums.
+
+The [1.12 save](../tests/fixtures/saves/1.12/manifest.json) came from
+the tagged dedicated server on Boat. It recorded 33 guests, a returning
+player in the Nether and a piston partway through a push. In 1.12 the
+server wrote 0.5 for both progress fields, where 1.11 wrote 1.0 and 0.5.
+The [1.14 upgrade test](../tests/save_compat/game.rs) opened the world,
+changed the player's experience, score, anchor and chest contents, then
+saved and reopened it. The piston finished its push and the chest kept
+its gold “Supplies” name after its chunk unloaded.
 
 **1.11** shipped the [dedicated server](https://github.com/BrendanH18/VoxelCraft/pull/183)
 and [server reliability fixes](https://github.com/BrendanH18/VoxelCraft/pull/186).

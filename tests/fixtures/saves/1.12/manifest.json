@@ -1,0 +1,15 @@
+{
+  "tag": "1.12",
+  "commit": "af4618ba05e64ba59d168053767733027af32488",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "worldgen": 12,
+  "sha256": {
+    "world/level.txt": "4fac4f27d16fd7ab777821403d41f4b19422cbba40a7975a5e38bc2ad168b627",
+    "world/region/r.0.0.vxr": "ff569c7ad1dbda2ed19c81597e62d8bbdc39f4107d177422467b8ebd10ea7298",
+    "server.properties": "8139b53820d749876c6fefbd85fdb39af7db8357695b735ffbc98300316e7d1c",
+    "ops.json": "5f78aee81ecd2eab7658d01f0c8753fd6b11b7e691a681eabf3e5fe6631e0e6d",
+    "whitelist.json": "b5b181080d1b1a9b696ffe946f63c32fc30adc342e74060d9e385b4b2db72216",
+    "world/nether/level.txt": "4179724dd7d3a05b45f8cc389cfdbb51a45d401b19f038dadc3efadb859c9d2a",
+    "world/nether/region/r.0.0.vxr": "8755b505c746f50bd0aa16e371858c4556d16281eec2634506013a08112cdc73"
+  }
+}

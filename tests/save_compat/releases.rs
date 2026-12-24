@@ -23,6 +23,7 @@ pub const RELEASES: &[Release] = &[
     Release { tag: "1.8", generation: Generation::V10, scores: true, nether: false, server: false },
     Release { tag: "1.10", generation: Generation::V12, scores: true, nether: true, server: false },
     Release { tag: "1.11", generation: Generation::V12, scores: true, nether: true, server: true },
+    Release { tag: "1.12", generation: Generation::V12, scores: true, nether: true, server: true },
 ];
 
 /// Only open writable stores on a private copy, including the server's
@@ -56,6 +57,11 @@ pub fn check_overworld(release: Release, world: &mut World, entities: &mut Entit
         assert_eq!(world.chest(pos).unwrap().slots.iter().flatten().count(), 1);
     }
     assert_eq!(world.chest(NEAR).unwrap().slots[5], Some(Stack::new(Item::EMERALD, emeralds)));
+    if release.tag == "1.12" {
+        use voxelcraft::text::{GOLD, Text};
+        assert_eq!(world.custom_name(NEAR), Some("Supplies"));
+        assert_eq!(world.kept(NEAR).name.text(), Some(Text::plain("Supplies").in_color(GOLD)));
+    }
     let book = world.chest(FAR).unwrap().slots[22].unwrap();
     assert_eq!((book.item, book.count), (Item::WRITABLE_BOOK, 1));
     assert_eq!(book.payload(), Some(&Payload::WritableBook(vec!["Route | 7,9".into(), "North\n雪".into()])));

@@ -90,18 +90,23 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The owner accepted the 62
 known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
-**1.12 is being cut (owner, 2026-12-22).** The owner asked for the v1.12
-release. It carries the [v1.12 plan](#v112-plan-2026-12-14), the
+**1.14 was tagged on 2026-12-24.** The owner asked for a new release.
+The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
+bundles [1.13's mods](#v113-plan-2026-12-22) with
+[1.14's world types, textured mobs and survival changes](#v114-plan-2026-12-22).
+The owner asked to keep the [release](delivery-records.md#114-release-preparation)
+as a private draft for review. No requirement changed state.
+
+**1.12 was published on 2026-12-24 UTC.** The
+[public release](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.12)
+at `af4618ba` carries the [v1.12 plan](#v112-plan-2026-12-14), the
 [graphics overhaul](#graphics-overhaul-2026-12-13), faster
 [loading](verification/2026-12-16-loading-ticks-and-drawing.md) and
 [launch](verification/2026-12-17-launch-and-menus.md),
 [command discovery](#v112-command-discovery), both rounds of
 [Enhanced graphics](#enhanced-graphics-2026-12-20) and the
-[three-month build](#three-month-build). The tag's build makes a private
-draft. Publishing it is a separate owner decision, and the owner hasn't
-said they have played this build
-([record](delivery-records.md#112-release-preparation)). No requirement
-moved to Verified.
+[three-month build](#three-month-build). The [delivery record](delivery-records.md#published-updates)
+tracks publication separately from play. No requirement moved to Verified.
 
 **1.11 was published on 2026-12-12 UTC.** The [public release](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.11)
 at `0b4b511e` includes the dedicated server and the
@@ -153,7 +158,7 @@ commands they can use, chat offers a choice of completions, and clicking
 coordinates prepares a teleport for the player to confirm.
 
 **Plan (2026-12-22): v1.13 is mods.** The release plan ended at v1.12,
-which waits for the owner's play. The owner asked for "the next big
+which was awaiting the owner's play. The owner asked for "the next big
 thing", built by many agents at once, and left the choice open. The
 integrator chose mod support (DEF-06), the only side feature of
 [§1.4](#14-what-can-follow-10) with nothing built, and wrote the
@@ -171,7 +176,7 @@ tracked, so the integrator put those first in the
 
 **Next three months (owner request, 2026-12-21).** The
 [three milestones](#three-month-build) pick up the open work on the
-unreleased 1.12 build. The release plan has no calendar dates, so the
+then-unreleased 1.12 build. The release plan has no calendar dates, so the
 months group work by dependency. They set no publication date.
 
 **Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
@@ -907,9 +912,9 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Included in [1.10](delivery-records.md#published-updates) before the owner's play |
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
-| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
-| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23 |
-| v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. It waits for the owner's play |
+| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 and [1.12](delivery-records.md#published-updates) shipped on 2026-12-24 UTC |
+| v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23. Included in the [1.14 tag](delivery-records.md#114-release-preparation) |
+| v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. Tagged [1.14](delivery-records.md#114-release-preparation) at `9ae5c4f8` on 2026-12-24 with v1.13. Publication and the owner's play remain separate |
 
 Notes:
 
@@ -4383,11 +4388,12 @@ the choice to the integrator. Java 26.4.1 is still the latest release (checked
 [gap audit](verification/2026-12-22-gap-audit.md) lists each gap with Java's
 behaviour and where the game stands, and names the track that takes it.
 
-v1.12 waits as a draft and v1.13 is merged but unplayed, so v1.14 is a third
-version the owner hasn't played. [§7](#7-feature-completion-and-release-policy)
-allows one. The integrator reads the owner's request as lifting that for
-v1.14, as on 2026-11-12, and starts nothing after it until the owner has
-played. That reading is the owner's to change.
+When work began, v1.12 was a draft and v1.13 was merged but unplayed, so
+v1.14 was a third version awaiting the owner's play.
+[§7](#7-feature-completion-and-release-policy) allows one.
+The integrator read the owner's request as lifting that limit for
+v1.14, as on 2026-11-12. Further work waits for the owner's play.
+That reading is the owner's to change.
 
 Each track works in its own worktree and Boat sandbox, checks every item
 against the Java 26.4.1 source before changing anything, allocates only from

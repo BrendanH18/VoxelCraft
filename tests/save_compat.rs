@@ -101,6 +101,9 @@ fn open_with_regions(
     if let Some(c) = props.get("chests") {
         world.load_chests(c);
     }
+    if let Some(kept) = props.get("kept") {
+        world.load_kept(kept);
+    }
     let mut entities = Entities::new(seed);
     entities.load_props(props);
     if let Some(t) = props.get("stored_index") {
@@ -405,6 +408,7 @@ fn save_unloaded(storage: &Storage, level: &LevelInfo, tag: &str) -> LevelInfo {
     world.save_records(stored);
     let mut props = level.props.clone();
     props.insert("chests".into(), world.chests_to_string());
+    props.insert("kept".into(), world.kept_to_string());
     entities.save_props(&mut props);
     props.insert(REGION_KEY.into(), world.region_chunks_to_string());
     props.insert(GENERATION_KEY.into(), world.save_generation().to_string());

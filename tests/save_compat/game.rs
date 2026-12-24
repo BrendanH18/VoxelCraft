@@ -187,8 +187,8 @@ fn check_game(game: &mut Game, release: Release, edited: bool) {
     }
     releases::check_overworld(release, &mut game.world, &mut game.mobs.entities, if edited { 12 } else { 13 });
     if release.server {
-        // The 1.11 record was at 1.0, with previous progress 0.5.
-        // Reload starts at that previous step, including after a resave.
+        // 1.11 wrote 1.0 and its previous step 0.5. From 1.12 the writer
+        // stores 0.5 for both. Both resume at 0.5, even after a resave.
         let pushed = IVec3::new(17, 70, 14);
         let moving = game.world.moving_piston(pushed).unwrap();
         assert_eq!((moving.moved, moving.progress, moving.progress_o), (Block::GOLD_BLOCK, 0.5, 0.5));
