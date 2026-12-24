@@ -514,7 +514,7 @@ pub fn build_bobbers(bobbers: &[bobber::Bobber], scene: &Scene<'_>, out: &mut En
     for b in bobbers {
         let one = Flier { previous: b.previous_pos, pos: b.pos, ticks: 2, burning: b.burning() };
         if let Some(at) = scene.place(&one, &HOOK, out) {
-            let torch = [at.light.1, skins::SKIN_MATERIAL, 0, 0];
+            let torch = [at.light.1, skins::SKIN_MATERIAL, 0, CAMERA_UP];
             out.verts.extend(picture(&hook, &facing, at.rel, at.light.0, [255, 255, 255, 0], torch));
         }
     }
@@ -551,7 +551,7 @@ pub fn build_orbs(orbs: &[XpOrb], scene: &Scene<'_>, out: &mut EntityMesh) {
         };
         let [r, g, b] = orb_colour(o.ticks as f32 + scene.alpha as f32);
         let torch = at.light.1.saturating_add(7 * 17);
-        let torch = [torch, blended::BLENDED_MATERIAL, blended::Mode::Mix as u8, 0];
+        let torch = [torch, blended::BLENDED_MATERIAL, blended::Mode::Mix as u8, CAMERA_UP];
         let quad = picture(&cell, &facing, at.rel + Vec3::Y * 0.1, at.light.0, [r, g, b, ORB_ALPHA], torch);
         let mark = out.glow_start().in_color(out.outline_of(o.uuid));
         out.translucent_mut().extend(quad);

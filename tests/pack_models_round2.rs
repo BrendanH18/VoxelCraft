@@ -3,7 +3,7 @@
 //! a fence, a wall and a pane from the connections the game derives, and
 //! `item_properties` draws items by their stack, holder and place. The
 //! game's item renderers ask the functions checked here, and falling and
-//! piston-moved blocks are drawn from `loose_quads`.
+//! piston-moved blocks are drawn from `visit_loose_quads`.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -97,6 +97,27 @@ fn joinery_rebuilds_fences_walls_and_panes_from_their_neighbours() {
     assert!(models::loose_quads(Block::STONE, &loose).is_none(), "stone is the game's own");
     models::install(None);
     assert!(models::loose_quads(fence, &loose).is_none());
+}
+
+#[test]
+fn moving_faces_keep_the_packs_shade_direction_separate_from_their_normal() {
+    let mut baked = load("joinery");
+    // As if the pack had set shade_direction_override to "down" on
+    // every element. Side faces still have horizontal geometric normals.
+    for face in &mut baked.blocks.faces {
+        face.shade = 3;
+    }
+    let _held = INSTALLED.lock().unwrap_or_else(|e| e.into_inner());
+    models::install(Some(Arc::new(baked)));
+    let loose = Loose { seed: [0; 3], biome: [0; 4] };
+    let mut sides = 0;
+    models::visit_loose_quads(Block::OAK_FENCE, &loose, |q, face| {
+        assert_eq!(face, 3);
+        sides += usize::from(q.normal.y.abs() < 1e-5);
+    })
+    .unwrap();
+    models::install(None);
+    assert!(sides > 0);
 }
 
 #[test]

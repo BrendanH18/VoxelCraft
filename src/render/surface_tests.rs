@@ -134,19 +134,20 @@ fn custom_sky_pixels(r: &mut Renderer) {
 
 /// A stone ceiling with no sky light. Only the selected light and the
 /// shade on its downward-facing side can affect the centre sample.
+fn ceiling(light: u8) -> MeshData {
+    let mut mesh = MeshData::default();
+    mesh.quads.push([
+        8 | 19 << 6 | 5 << 12 | 3 << 18 | 15 << 21 | 15 << 26,
+        u32::from(tex::STONE) | 0xff00,
+        u32::from_le_bytes([light << 4; 4]),
+        0,
+    ]);
+    mesh.face_quads[OPAQUE][group(OPAQUE, 3)] = 1;
+    mesh
+}
+
 fn custom_light_pixels(r: &mut Renderer) {
     use serde_json::json;
-    let ceiling = |light: u8| {
-        let mut mesh = MeshData::default();
-        mesh.quads.push([
-            8 | 19 << 6 | 5 << 12 | 3 << 18 | 15 << 21 | 15 << 26,
-            u32::from(tex::STONE) | 0xff00,
-            u32::from_le_bytes([light << 4; 4]),
-            0,
-        ]);
-        mesh.face_quads[OPAQUE][group(OPAQUE, 3)] = 1;
-        mesh
-    };
     let sample = |r: &mut Renderer, cardinal, attributes, vision| {
         let mut p = custom_frame("none", cardinal, attributes);
         p.forward = Vec3::new(0., 0.52, -1.).normalize();
@@ -170,6 +171,179 @@ fn custom_light_pixels(r: &mut Renderer) {
         }
     }
     r.remove_mesh(IVec3::ZERO);
+}
+
+/// One white underside, four views. Only the two inline types take the
+/// selected level light. Even in the Nether the built-in look stays put.
+fn custom_model_light_pixels(r: &mut Renderer) {
+    use crate::entity::{Mob, MobKind, model};
+    use crate::world::{block::Block, terrain::Dimension};
+    use model::skins;
+    use voxelcraft::atmosphere::encode;
+
+    let white =
+        |target, [w, h]: [usize; 2]| Override::still(target, String::new(), Image { w, h, px: vec![[255; 4]; w * h] });
+    r.set_pack_textures(
+        &[
+            white(Target::Layer(tex::STONE), [16, 16]),
+            white(Target::Layer(tex::POPPY), [16, 16]),
+            white(Target::Entity(skins::COW), skins::size(skins::COW)),
+        ],
+        0,
+    );
+    let frame = |cardinal| custom_frame("none", cardinal, serde_json::json!({"visual/ambient_light_color":"#ffffff"}));
+    let mut views = [frame("default"), frame("nether"), scene(), scene()];
+    views[3].dimension = Dimension::Nether;
+    let forward = Vec3::new(0., 0.8, -1.).normalize();
+    let camera = views[0].camera;
+    for p in &mut views {
+        p.enhanced_graphics = false;
+        p.effects = Effects::all(Quality::Off);
+        p.forward = forward;
+    }
+    let check = |r: &mut Renderer, views: &[FrameParams; 4], name: &str, shades: [f32; 4]| {
+        let rects = Viewport::split(r.size(), 4, false);
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for (p, &vp) in views.iter().zip(&rects) {
+            r.draw_view(&mut frame, p, vp, None);
+        }
+        r.end_frame(frame);
+        let (width, _, rgba) = r.take_readback().unwrap();
+        for (i, (vp, shade)) in rects.iter().zip(shades).enumerate() {
+            let x = vp.x + vp.width / 2;
+            let y = vp.y + vp.height / 2;
+            let got = pixel(&rgba, width as usize, x as usize, y as usize);
+            let want = (encode([shade; 3])[0] * 255.).round() as u8;
+            assert!(got[..3].iter().all(|c| c.abs_diff(want) <= 2), "{name} view {i}: {got:?}, expected {want}");
+        }
+    };
+    let at = Vec3::new(-0.5, 2., -3.);
+    let display = block_model::placed_model(&model::PlacedBlock {
+        block: Block::STONE,
+        transform: Mat4::from_translation(at),
+        sky_light: 1.,
+        block_light: 1.,
+        overlay: model::Overlay::None,
+    });
+    let moving = BlockModel { transform: None, min: camera + at.as_dvec3(), ..display };
+    let item = BlockModel { loose: None, ..display };
+    let cardinal = [0.5, 0.9, 0.55, 0.55];
+    let diffuse = [0.4, 0.4 + 0.6 / 1.53f32.sqrt(), 0.55, 0.55];
+    r.upload_mesh(IVec3::ZERO, ceiling(15));
+    check(r, &views, "terrain", cardinal);
+    r.remove_mesh(IVec3::ZERO);
+    for (name, model, shades) in
+        [("moving", moving, cardinal), ("display", display, diffuse), ("item", item, [0.55; 4])]
+    {
+        for p in &mut views {
+            p.block_models = vec![model];
+        }
+        check(r, &views, name, shades);
+    }
+    // +Z tilted halfway toward +Y. Both diffuse lights reach the face
+    // in default, only the first reaches it in nether. Cardinal samples
+    // alone cannot tell which of the two lights changed slope.
+    let tilt = Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_4);
+    let turn = tilt * Mat4::from_translation(Vec3::new(-0.5, -0.5, -3.));
+    for p in &mut views {
+        p.forward = tilt.transform_vector3(Vec3::NEG_Z);
+        p.block_models = vec![BlockModel { transform: Some(turn), ..display }];
+    }
+    check(r, &views, "tilted display", [1., 0.4 + 0.6 * 0.3 / 3.06f32.sqrt(), 0.84, 0.84]);
+    let plant = BlockModel { block: Block::POPPY, min: DVec3::new(16., 16., 17.), ..moving };
+    for p in &mut views {
+        p.forward = Vec3::new(0.5, 0.5, -2.5).normalize();
+        p.block_models = vec![plant];
+    }
+    let up = [1., 0.9, 0.9, 0.9];
+    check(r, &views, "moving plant", up);
+    for p in &mut views {
+        p.block_models.clear();
+    }
+    let mut cross = MeshData::default();
+    for face in [6, 7] {
+        cross.quads.push([16 | 16 << 6 | 17 << 12 | face << 18, u32::from(tex::POPPY) | 0xff00, u32::MAX, 0]);
+    }
+    cross.face_quads[CROSS][group(CROSS, 0)] = 2;
+    r.upload_mesh(IVec3::ZERO, cross);
+    check(r, &views, "planted", up);
+    r.remove_mesh(IVec3::ZERO);
+    // A face that looks south but asks for each of the six shades in
+    // turn. Recomputing the nearest axis would lose that override.
+    let corners = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0.5, 0.5, 0.], [-0.5, 0.5, 0.]];
+    for p in &mut views {
+        p.forward = Vec3::NEG_Z;
+        p.signs.push(signs::SignModel {
+            cell: camera.as_ivec3() - IVec3::Z * 3,
+            faces: vec![voxelcraft::mesh::JavaItemFace {
+                corners,
+                normal: [0., 0., 1.],
+                layer: tex::STONE,
+                uv: [[0.; 2]; 4],
+                shade: 3,
+            }],
+            sky_light: 1.,
+            block_light: 1.,
+        });
+    }
+    for (face, expected) in [
+        [0.6, 0.6, 0.8, 0.8],
+        [0.6, 0.6, 0.8, 0.8],
+        [1., 0.9, 1., 1.],
+        cardinal,
+        [0.8, 0.8, 0.68, 0.68],
+        [0.8, 0.8, 0.68, 0.68],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for p in &mut views {
+            p.signs[0].faces[0].shade = face;
+        }
+        check(r, &views, "sign", expected);
+    }
+    for p in &mut views {
+        p.signs.clear();
+    }
+    // The same south-facing picture with different materials. A sprite
+    // can use the camera's up vector even on the blended path.
+    const BLENDED: u8 = 12;
+    let south = 0.4 + 0.6 * 0.7 / 1.53f32.sqrt();
+    for (name, torch, shades) in [
+        ("ink", [255, 0, 0, 0], [1.; 4]),
+        ("plain", [255, 0, 0, 1], [south, south, 1., 1.]),
+        ("shaded blend", [255, BLENDED, 0, 1], [south, south, 1., 1.]),
+        ("wind", [255, BLENDED, 3, 0], [1.; 4]),
+        ("orb", [255, BLENDED, 0, 255], [1., diffuse[1], 1., 1.]),
+        ("camera up", [255, skins::SKIN_MATERIAL, 0, 255], [1., diffuse[1], 1., 1.]),
+    ] {
+        let mut mesh = model::EntityMesh::default();
+        let blended = torch[1] == BLENDED;
+        let verts: &mut Vec<_> = if blended { mesh.translucent_mut() } else { &mut mesh };
+        verts.extend([0, 1, 2, 2, 3, 0].map(|i| model::EntityVertex {
+            pos: [corners[i][0], corners[i][1], -3.],
+            uv: skins::ORIGINS[usize::from(skins::COW)].map(|c| f32::from(c) + 1.),
+            color: [255, 255, 255, if blended { 255 } else { 0 }],
+            light: [255, 255, 0, 0],
+            torch,
+        }));
+        r.set_entities(&mesh, None);
+        check(r, &views, name, shades);
+    }
+    for p in &mut views {
+        p.forward = forward;
+    }
+    let mut cow = Mob::new(MobKind::Cow, camera + DVec3::new(0., 1.25, -2.5), 0.);
+    cow.block_light = 1.;
+    for (name, mut mesh) in [("instanced", model::EntityMesh::default()), ("flat", model::EntityMesh::flat())] {
+        model::build(std::slice::from_ref(&cow), camera, forward, 64., 1., &mut mesh);
+        assert_eq!(mesh.skinned().is_empty(), name == "flat");
+        r.set_entities(&mesh, None);
+        check(r, &views, name, diffuse);
+    }
+    r.set_pack_textures(&[], 0);
+    r.clear_world();
 }
 
 #[test]
@@ -838,6 +1012,26 @@ fn equipped_portrait(r: &mut Renderer) {
     assert_eq!(r.stats.portrait_hits, 0);
     // One pass, two draws (the player and the translucent item).
     assert_eq!(r.stats.per_view[0].count(Phase::Portrait), 2);
+    // Force a fresh portrait in each dimension. The two level lighting
+    // presets leave both the inventory model and first-person hand alone.
+    let [default, nether] = ["default", "nether"].map(|cardinal| {
+        let mut view = custom_frame("none", cardinal, serde_json::json!({"visual/ambient_light_color":"#ffffff"}));
+        view.forward = Vec3::NEG_Z;
+        view.ui = p.ui.clone();
+        view.portrait = p.portrait;
+        r.portrait = None;
+        let portrait = capture(r, &view);
+        assert_eq!(r.stats.per_view[0].count(Phase::Portrait), 2);
+        view.hand = Some(hand::Hand {
+            item: Some(Item::from_block(Block::STONE)),
+            block: Some(Block::STONE),
+            ..Default::default()
+        });
+        let both = capture(r, &view);
+        assert!(both != portrait, "expected a held block");
+        both
+    });
+    assert!(default == nether, "level lighting changed the hand or portrait");
 }
 
 /// Rotate a dark square against the sky to produce a staircase. The
@@ -1344,6 +1538,7 @@ fn window_and_reduced_device() {
         );
         custom_sky_pixels(&mut r);
         custom_light_pixels(&mut r);
+        custom_model_light_pixels(&mut r);
         profiles(&mut r, seam as u16);
         sparse_pages(&mut r);
         world_edges(&mut r);

@@ -1742,6 +1742,18 @@ pub struct Loose {
 /// is drawn in its colour over the colour its layer is painted in (the
 /// block model pass multiplies; see [`LayerTint`]).
 pub fn loose_quads(b: Block, loose: &Loose) -> Option<Vec<crate::world::colour_blocks::banner::Quad>> {
+    let mut out = Vec::new();
+    visit_loose_quads(b, loose, |q, _| out.push(q))?;
+    Some(out)
+}
+
+/// As [`loose_quads`], with the baked shade direction of each face.
+/// A pack may override that direction independently of the geometry.
+pub fn visit_loose_quads(
+    b: Block,
+    loose: &Loose,
+    mut visit: impl FnMut(crate::world::colour_blocks::banner::Quad, usize),
+) -> Option<()> {
     let pack = installed()?;
     let model = pack.blocks.model_at(b, &|_| Block::AIR)?;
     let over = |colour: u32, painted: u32| {
@@ -1751,7 +1763,6 @@ pub fn loose_quads(b: Block, loose: &Loose) -> Option<Vec<crate::world::colour_b
         };
         [c(16), c(8), c(0), 255]
     };
-    let mut out = Vec::new();
     model.pick(loose.seed, |range, _| {
         for f in &pack.blocks.faces[range] {
             let corners = [0, 1, 2, 3].map(|k| f.vertex(k));
@@ -1760,16 +1771,19 @@ pub fn loose_quads(b: Block, loose: &Loose) -> Option<Vec<crate::world::colour_b
                 t if t & TINT_CONSTANT != 0 => Some(over(t & 0xFF_FFFF, TintKind::Grass.reference())),
                 t => TintKind::ALL.get(t as usize - 1).map(|k| over(loose.biome[k.index()], k.reference())),
             };
-            out.push(crate::world::colour_blocks::banner::Quad {
-                corners,
-                uv: f.uv.map(|t| t.map(|c| f32::from(c) / UNIT)),
-                layer: f.layer,
-                normal: (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or_zero(),
-                tint,
-            });
+            visit(
+                crate::world::colour_blocks::banner::Quad {
+                    corners,
+                    uv: f.uv.map(|t| t.map(|c| f32::from(c) / UNIT)),
+                    layer: f.layer,
+                    normal: (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or_zero(),
+                    tint,
+                },
+                usize::from(f.shade),
+            );
         }
     });
-    Some(out)
+    Some(())
 }
 
 static INSTALLED: RwLock<Option<Arc<Baked>>> = RwLock::new(None);

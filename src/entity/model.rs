@@ -32,9 +32,15 @@ pub struct EntityVertex {
     pub color: [u8; 4],
     /// x: sky light, y: face shade, z: hurt tint, w: emissive (flames).
     pub light: [u8; 4],
-    /// x: block light (torches); the rest is padding.
+    /// x: block light, y: material, zw: layer or material-specific data.
+    /// Plain and blended faces use w to opt into directional lighting.
     pub torch: [u8; 4],
 }
+
+/// A picture whose normal points up in the camera's frame. In a flat
+/// skin's `torch[3]` this lies beyond every atlas origin in sixteens.
+const CAMERA_UP: u8 = u8::MAX;
+const _: () = assert!(skins::ATLAS_W / 16 < CAMERA_UP as usize);
 
 /// One plain, opaque box for the GPU to expand into its six faces (`vs_box`
 /// in `entity.wgsl`), a twelfth of the bytes of its 36 vertices. Rebuilt
@@ -96,9 +102,11 @@ impl BoxInstance {
 
 /// A vertex's `torch` bytes for block light `torch` and pattern number
 /// `pattern`: material 6 and the pattern's layer, or plain material 0.
+/// A plain box takes directional lighting. Sign text, maps and ropes
+/// share its material and leave the last byte clear.
 fn pattern_torch(torch: u8, pattern: u8) -> [u8; 4] {
     if pattern == 0 {
-        return [torch, 0, 0, 0];
+        return [torch, 0, 0, 1];
     }
     let [lo, hi] = pattern_layer(pattern).to_le_bytes();
     [torch, PATTERN_MATERIAL, lo, hi]
@@ -1801,7 +1809,8 @@ fn tinted(c: &Cuboid, (to, amount): ([f32; 3], f32)) -> [u8; 4] {
     [ch(0), ch(1), ch(2), c.noise]
 }
 
-/// The same directional shading as terrain faces, for a world-space normal.
+/// The built-in and portrait shade for a world-space normal. Inline
+/// dimension types use the view's diffuse lights in `entity.wgsl`.
 fn face_shade(wn: Vec3) -> u8 {
     let shade = 0.8 * wn.x * wn.x + 0.68 * wn.z * wn.z + if wn.y > 0.0 { 1.0 } else { 0.55 } * wn.y * wn.y;
     (shade * 255.0) as u8
@@ -2083,6 +2092,7 @@ mod tests {
             push_cuboid(out, &c, &xf, rot, light, (FIRE, 0.3), 13.0);
         }
         assert_eq!((flat.len(), drawn.len(), drawn.boxes().len()), (36, 0, 1));
+        assert!(flat.iter().all(|v| v.torch == [77, 0, 0, 1]), "plain model faces take level lighting");
         // Here the order is the same too: the GPU walks the faces as the CPU did.
         for (i, (a, b)) in flat.iter().zip(drawn.expanded()).enumerate() {
             assert_eq!((a.uv, a.color, a.light, a.torch), (b.uv, b.color, b.light, b.torch), "vertex {i}");

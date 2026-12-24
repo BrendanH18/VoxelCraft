@@ -599,6 +599,7 @@ fn experience_orbs_are_java_s_eleven_pictures() {
         e.orbs.push(orb);
         let quad = seen(&mut e, Vec3::NEG_Z).translucent();
         assert_eq!(quad.len(), 6);
+        assert!(quad.iter().all(|v| v.torch[3] == super::CAMERA_UP));
         let low = |i: usize| quad.iter().map(|v| v.uv[i]).fold(f32::MAX, f32::min);
         let cell = [ox + (icon % 4 * 16) as f32, oy + (icon / 4 * 16) as f32];
         assert_eq!([low(0), low(1)], cell, "{value}");
@@ -631,6 +632,7 @@ fn the_hook_is_a_picture_turned_to_the_camera() {
         // Upright: the picture's top row is the higher one.
         assert_eq!(v.pos[1] > 0.0, v.uv[1] < oy + 1.0);
         assert_eq!(v.torch[1], skins::SKIN_MATERIAL);
+        assert_eq!(v.torch[3], super::CAMERA_UP);
     }
 }
 

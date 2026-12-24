@@ -123,7 +123,7 @@ pub(in crate::entity::model) fn push(
         uv: [uv[0] + origin[0], uv[1] + origin[1]],
         color: layer.color,
         light: [light[0], if layer.shaded { frame.shade[face] } else { 255 }, flash, emissive],
-        torch: [torch, BLENDED_MATERIAL, layer.mode as u8, 0],
+        torch: [torch, BLENDED_MATERIAL, layer.mode as u8, u8::from(layer.shaded)],
     };
     // The camera is at the origin. A flat list keeps one winding.
     let away = |face: usize| {
@@ -236,7 +236,7 @@ mod tests {
                     && s.light == v.light
             });
             assert!(same, "{v:?}");
-            assert_eq!(v.torch, [90, BLENDED_MATERIAL, 0, 0]);
+            assert_eq!(v.torch, [90, BLENDED_MATERIAL, 0, 1]);
         }
         let mut depth = Vec::new();
         for t in verts.as_chunks::<3>().0 {
@@ -247,6 +247,8 @@ mod tests {
         // Seen from the front (+z here), the back (-z) face is drawn first.
         let at = |shade| depth.iter().position(|&s| s == shade).unwrap();
         assert!(at(50) < at(60), "{depth:?}");
+        let wind = draw(&c, &Blend { shaded: false, ..Blend::new(BREEZE_WIND, Mode::Over) });
+        assert!(wind.iter().all(|v| v.light[1] == 255 && v.torch == [90, BLENDED_MATERIAL, Mode::Over as u8, 0]));
     }
 
     /// A sliding texture wraps round its sheet: every texel read lies in

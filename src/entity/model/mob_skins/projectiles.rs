@@ -14,7 +14,7 @@
 
 use glam::{DVec3, Mat4};
 
-use super::super::rig::jtex;
+use super::super::{CAMERA_UP, rig::jtex};
 use super::*;
 use crate::content::item_display::{self, Context};
 use crate::entity::dragon::DragonFireball;
@@ -54,9 +54,9 @@ pub(in crate::entity) fn build_dragon_fireballs(
             // Kept off the next texture's texels.
             uv: [ox + (x * w).min(w - 1e-3), oy + ((1.0 - y) * h).min(h - 1e-3)],
             color: [255, 255, 255, 0],
-            // Java's normal points up: the full shade.
+            // Built-in types keep full shade. Inline types use camera up.
             light: [230, 255, 0, 0],
-            torch: [255, skins::SKIN_MATERIAL, 0, 0],
+            torch: [255, skins::SKIN_MATERIAL, 0, CAMERA_UP],
         });
         out.extend([0, 1, 2, 0, 2, 3].map(|i| corners[i]));
     }
@@ -232,7 +232,7 @@ mod tests {
                 assert!((y + 0.5).abs() < 1e-4 || (y - 1.5).abs() < 1e-4, "{y}");
                 let uv = [ox + if x > 0.0 { 16.0 } else { 0.0 }, oy + if y > 0.0 { 0.0 } else { 16.0 }];
                 assert!((v.uv[0] - uv[0]).abs() < 0.01 && (v.uv[1] - uv[1]).abs() < 0.01, "{:?} {uv:?}", v.uv);
-                assert_eq!((v.torch[0], v.torch[1]), (255, skins::SKIN_MATERIAL), "block light 15, the mob atlas");
+                assert_eq!(v.torch, [255, skins::SKIN_MATERIAL, 0, CAMERA_UP]);
             }
             for t in quad.as_chunks::<3>().0 {
                 let n = (at(&t[1]) - at(&t[0])).cross(at(&t[2]) - at(&t[0]));

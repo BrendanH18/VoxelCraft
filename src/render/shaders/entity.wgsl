@@ -158,7 +158,8 @@ struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
-    // x: sky light, y: face shade, z: hurt, w: emissive
+    // x: sky light, y: face shade (-1 uses the visible face's normal),
+    // z: hurt, w: emissive
     @location(2) light: vec4<f32>,
     @location(3) dist: vec3<f32>,
     @location(5) rel: vec3<f32>,
@@ -168,6 +169,12 @@ struct VsOut {
     // v1.2 Track 10: a textured box's layers' atlas origins (`NO_SKIN`: none).
     @location(8) @interpolate(flat) skins: vec4<u32>,
 };
+
+// Both kinds of instance and the flat mesh use the same geometric
+// normal in entity_color, including the back of a two-sided cutout.
+fn model_shade(baked: f32) -> f32 {
+    return select(baked, -1.0, g.ambient.w > 0.5 && g.shadows.w != PASS_PORTRAIT);
+}
 
 @vertex
 fn vs_main(
@@ -180,11 +187,28 @@ fn vs_main(
     var out: VsOut;
     out.torch = torch.x;
     out.material = u32(round(torch.y * 255.0));
-    out.layer = u32(round(torch.z * 255.0)) + u32(round(torch.w * 255.0)) * 256u;
+    let high = u32(round(torch.w * 255.0));
+    out.layer = u32(round(torch.z * 255.0)) + high * 256u;
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = uv;
     out.color = color;
     out.light = light;
+    // Plain geometry and blended layers opt in (EntityVertex::torch).
+    // Ropes, sign lettering, maps, cloud motes (4), wind and energy
+    // swirls keep their own shade. The high byte is separate from the
+    // blend mode.
+    let tagged = out.material == 0u || out.material == BLENDED;
+    if tagged { out.layer &= 255u; }
+    if (out.material == 11u || out.material == BLENDED) && high == 255u {
+        // CAMERA_UP: a hook, orb or dragon fireball uses the camera's
+        // up axis, even though its picture faces the eye.
+        if g.ambient.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
+            out.light.y = level_diffuse(normalize(g.inv_view_proj[1].xyz));
+        }
+    } else if (tagged && high != 0u) || (out.material >= 1u && out.material <= 3u)
+        || out.material == 6u || out.material == 11u {
+        out.light.y = model_shade(light.y);
+    }
     out.dist = fog_distances(pos);
     out.rel = pos;
     out.skins = vec4<u32>(NO_SKIN);
@@ -250,7 +274,7 @@ fn vs_box(
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = face_uv + vec2<f32>(lo.w + f32(axis) * 31.0 + f32(face & 1u) * 17.0, hi.w);
     out.color = color;
-    out.light = vec4<f32>(light.x, shade, light.z, light.w);
+    out.light = vec4<f32>(light.x, model_shade(shade), light.z, light.w);
     out.dist = fog_distances(pos);
     out.rel = pos;
     // Surface Detail: w is the box's highlight (`SHEEN_`, shade byte 7).
@@ -333,7 +357,7 @@ fn vs_skinned(
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = skin_uv(face, t, vec4<f32>(net.xyz, net.w - 2.0 * wrap), vec2<f32>(lo.w, hi.w));
     out.color = color;
-    out.light = vec4<f32>(light.x, shade, light.z, light.w);
+    out.light = vec4<f32>(light.x, model_shade(shade), light.z, light.w);
     out.dist = fog_distances(pos);
     out.rel = pos;
     out.skins = skins;
@@ -517,9 +541,10 @@ fn entity_color(in: VsOut) -> vec4<f32> {
     let block_level = in.torch * 15.0;
     let light_map = from_srgb(sample_lightmap(block_level, sky_level));
     let sun = sunlight(in.rel, normal, in.light.x, in.torch);
-    let shaded = light_map * in.light.y * sun_tint(block_level, sky_level, normal) * sun;
+    let shade = visible_shade(in.light.y, normal);
+    let shaded = light_map * shade * sun_tint(block_level, sky_level, normal) * sun;
     // Neutral light in the inventory retains each face's orientation.
-    let lit = mix(select(shaded, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT), vec3<f32>(1.0), in.light.w);
+    let lit = mix(select(shaded, vec3<f32>(shade), g.shadows.w == PASS_PORTRAIT), vec3<f32>(1.0), in.light.w);
     var c = base * lit;
     // Hurt (v1.0 gap Track 7): Java's `OverlayTexture` red row is
     // (255, 0, 0) at alpha 0xB2, and entity.fsh mixes it in sRGB over the
