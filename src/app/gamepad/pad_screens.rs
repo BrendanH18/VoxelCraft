@@ -113,7 +113,8 @@ impl Game {
         for line in lines {
             self.send_chat_to(id, line);
         }
-        self.apply_admin_outputs();
+        // pad_nav drains administrative effects after restoring any
+        // level held aside while this player was using their screen.
         self.apply_command_outputs();
     }
 

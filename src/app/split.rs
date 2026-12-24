@@ -198,7 +198,7 @@ impl Game {
                     self.sync_listeners();
                     return Ok(format!("Stopped following {name}"));
                 }
-                if !self.agents.players.contains_key(name) {
+                if self.place_of(name).is_none() {
                     return Err(format!("no player named {name}"));
                 }
                 if self.split.follow.len() >= MAX_VIEWS - 1 {

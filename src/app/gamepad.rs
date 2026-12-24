@@ -270,6 +270,12 @@ impl Seat {
     /// Opens a screen, dropping held gameplay input.
     fn open(&mut self, menu: Menu) {
         self.menu = Some(menu);
+        self.release_controls();
+    }
+
+    /// Opening a screen or disconnecting releases both physical presses
+    /// and latched toggles. Reconnecting starts with neither held.
+    fn release_controls(&mut self) {
         self.held = Held::default();
         self.presses.clear();
         self.nav = None;
@@ -451,13 +457,8 @@ impl Pads {
             seat.last_click = None;
             seat.last_quick = None;
             seat.throw_since = None;
-            seat.body.let_go();
-            seat.held = Held::default();
-            seat.nav = None;
+            seat.release_controls();
             seat.pick = None;
-            seat.presses.clear();
-            seat.drop_since = None;
-            seat.toggled = (false, false);
             seat.bundle = None;
         }
     }
@@ -735,11 +736,8 @@ impl Game {
                 }
                 (EventType::Disconnected, Some(seat)) => {
                     seat.id = None;
-                    seat.held = Held::default();
-                    seat.presses.clear();
+                    seat.release_controls();
                     seat.triggers = (false, false);
-                    seat.drop_since = None;
-                    seat.body.let_go();
                     closing.push((seat.name.clone(), seat.menu.take().is_some()));
                     popups.push(format!("{}'s controller disconnected", seat.name));
                 }
@@ -898,6 +896,7 @@ impl Game {
         if uuid != [0; 16] {
             self.pads.assigned.insert(uuid, name.clone());
         }
+        self.sync_listeners();
         Ok(name)
     }
 
@@ -974,6 +973,7 @@ impl Game {
         self.pads.seats.retain(|s| s.name != name);
         self.split.follow.retain(|n| n != name);
         self.leave_local_player(name);
+        self.sync_listeners();
     }
 
     /// The last controller's button goes down or up in the next tick:
@@ -1073,6 +1073,7 @@ impl Game {
     /// One menu press. Returns whether the player left the game.
     pub(super) fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
         let left = self.with_player_level(name, |g| g.pad_nav_here(name, nav)).unwrap_or(false);
+        self.apply_admin_outputs();
         self.flush_deferred_commands();
         left
     }
@@ -1977,6 +1978,19 @@ mod tests {
         s.trigger_edges(false, true, true, toggle, false);
         s.open(Menu::Pause { choice: 0 });
         assert_eq!(s.toggled, (false, false));
+    }
+
+    #[test]
+    fn a_disconnected_controller_releases_its_toggles_without_a_menu() {
+        let mut s = seat();
+        for attack in [false, true] {
+            s.trigger_edges(attack, !attack, true, (true, true), false);
+            s.trigger_edges(false, false, true, (true, true), false);
+            assert_ne!(s.toggled, (false, false));
+            s.release_controls();
+            assert!(s.tick_input().actions.is_empty());
+            assert_eq!(s.toggled, (false, false));
+        }
     }
 
     #[test]

@@ -502,16 +502,14 @@ mod tests {
             bot.dimension = Some(other);
             bot.id
         });
-        game.split.follow.push("Ada".into());
-        game.sync_listeners();
+        game.split_command("Ada").unwrap();
         assert!(game.audio.listens_to(from) && game.audio.listens_to(other));
         game.split_command("Ada").unwrap();
         assert!(!game.audio.listens_to(other));
-        game.split.follow.push("Ada".into());
-        game.sync_listeners();
+        game.split_command("Ada").unwrap();
         game.split_command("off").unwrap();
         assert!(!game.audio.listens_to(other));
-        game.split.follow.push("Ada".into());
+        game.split_command("Ada").unwrap();
         assert!(game.switch_dimension(to, Arrival::Command { pos }));
         assert!(!game.audio.listens_to(from));
         assert!(game.audio.listens_to(to) && game.audio.listens_to(other));
@@ -531,6 +529,30 @@ mod tests {
         } if d == other)));
         game.agents.players.get_mut("Ada").unwrap().active = false;
         assert_eq!(game.local_sound_level(id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn returning_peers_hear_their_first_tick_in_their_own_level() {
+        use voxelcraft::agent::Agent;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("sound-returning");
+        let pos = DVec3::new(8.5, 64.0, 8.5);
+        for (name, d) in [("Lin", None), ("Ren", Some(Dimension::Nether))] {
+            game.agents.insert(name.into(), Agent::new(pos));
+            let bot = game.agents.players.get_mut(name).unwrap();
+            bot.active = true;
+            bot.lan_guest = true;
+            bot.dimension = d;
+            game.place_returning_guest(name);
+            game.with_player_level(name, |g| {
+                g.audio.play_event(C::PlayerTeleport, Some(pos), None);
+                let first = g.audio.tap.as_ref().unwrap().first().unwrap();
+                assert_eq!(first.0, Sound::Event(C::PlayerTeleport));
+                assert_eq!(first.1, Some(pos));
+            })
+            .unwrap();
+        }
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -287,7 +287,7 @@ impl Game {
     }
 
     /// [`Game::level_sessions`], to change, with the level's world.
-    fn level_sessions_mut(&mut self) -> (impl Iterator<Item = &mut PlayerSession>, &crate::world::World) {
+    pub(super) fn level_sessions_mut(&mut self) -> (impl Iterator<Item = &mut PlayerSession>, &crate::world::World) {
         let host = (self.host_here() && self.credits.is_none()).then_some(&mut self.session);
         let others = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
         (host.into_iter().chain(others), &self.world)

@@ -224,21 +224,26 @@ impl Game {
     /// host's goes back into it (`PlayerList.placeNewPlayer` reads the
     /// player's `Dimension`). Returns the level it plays in.
     pub(super) fn place_returning_guest(&mut self, name: &str) -> Dimension {
-        let Some(d) = self.agents.players.get(name).and_then(|b| b.dimension) else { return self.dimension };
-        if d == self.dimension {
-            if let Some(bot) = self.agents.players.get_mut(name) {
-                bot.dimension = None;
+        let Some(bot) = self.agents.players.get(name) else { return self.dimension };
+        let d = bot.dimension.unwrap_or(self.dimension);
+        let listen = bot.active && bot.lan_guest;
+        // A login occurs before the next world tick. Capture events even
+        // when the level hasn't yet sent any network snapshots.
+        if d == self.dimension || !self.keeps_levels() || !self.runs_levels() {
+            if listen {
+                self.audio.tap.get_or_insert_with(Vec::new);
             }
-            return self.dimension;
-        }
-        // Without other levels kept, it joins the host's, beside the host
-        // ([`Game::tick_agents`]).
-        if !self.keeps_levels() || !self.runs_levels() {
+            if d == self.dimension {
+                self.agents.players.get_mut(name).unwrap().dimension = None;
+            }
             return self.dimension;
         }
         let i = self.open_level(d);
         if let Some(mut bot) = self.agents.players.remove(name) {
             bot.agent.session.player.vehicle = self.levels[i].entities.resume_vehicle(bot.id);
+            if listen {
+                self.levels[i].tap.get_or_insert_with(Vec::new);
+            }
             self.levels[i].players.insert(name.to_owned(), bot);
         }
         self.refresh_away_ids();

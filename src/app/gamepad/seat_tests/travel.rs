@@ -171,6 +171,56 @@ fn a_controller_runs_a_dialog_command_in_its_own_level_then_travels_back() {
 }
 
 #[test]
+fn melee_attacks_cannot_hit_a_host_at_the_same_position_in_another_level() {
+    use voxelcraft::session::combat::{JabReach, Smash};
+    let mut c = Couch::travelling("away-attack");
+    c.cli("observe");
+    c.send_to_nether(SEAT);
+    c.send_to_nether(CLI);
+    c.lan.pvp = true;
+    assert!(c.lan.host.is_some());
+    let target = FEET + DVec3::X;
+    c.session.set_mode(GameMode::Survival);
+    c.session.player.pos = target;
+    c.session.player.vel = DVec3::ZERO;
+    let health = c.session.vitals.health;
+    c.with_player_level(SEAT, |g| {
+        let id = g.agents.players[SEAT].id;
+        let other = &mut g.agents.players.get_mut(CLI).unwrap().agent.session;
+        other.set_mode(GameMode::Survival);
+        other.player.pos = target;
+        other.player.vel = DVec3::ZERO;
+        let before = other.vitals.health;
+        let hit = Smash {
+            cue: voxelcraft::weapons::Cue::SmashHeavy,
+            at: FEET,
+            wind_burst: None,
+            knockback: Some((FEET, true)),
+            target_player: None,
+            wind_multiplier: 0.0,
+        };
+        g.smash_players(id, &hit);
+        assert!(g.agents.players[CLI].agent.session.player.vel.x > 0.0);
+        let jab = JabReach {
+            from: FEET + DVec3::Y,
+            span: DVec3::X * 3.0,
+            margin: 0.0,
+            damage: 4.0,
+            origin: FEET,
+            yaw: -90.0,
+            extra: 0.0,
+            fire: 0.0,
+            slot: 0,
+        };
+        g.stab_players(id, &jab);
+        assert!(g.agents.players[CLI].agent.session.vitals.health < before);
+    })
+    .unwrap();
+    assert_eq!(c.session.vitals.health, health);
+    assert_eq!(c.session.player.vel, DVec3::ZERO);
+}
+
+#[test]
 fn two_seats_can_walk_place_and_drop_at_the_same_coordinates_in_different_levels() {
     let mut c = Couch::travelling("away-two-controllers");
     c.send_to_nether(SEAT);

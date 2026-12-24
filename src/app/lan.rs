@@ -4604,6 +4604,20 @@ impl Game {
         }
     }
 
+    /// All living players in this level. The keyboard player's session
+    /// remains in Game while a different level is swapped in or the
+    /// credits are rolling, but their body cannot be hit there.
+    fn combat_players(&self) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
+        let host = (self.host_here() && self.credits.is_none()).then_some((PlayerRef::Host, &self.session));
+        let agents = self
+            .agents
+            .players
+            .iter()
+            .filter(|(_, b)| b.active)
+            .map(|(name, b)| (PlayerRef::Agent(name.clone()), &b.agent.session));
+        host.into_iter().chain(agents).filter(|(_, s)| !s.vitals.is_dead())
+    }
+
     /// v1.0 round 2 R1: `MaceItem.knockback` and Wind Burst's blast on the
     /// players around a smash by `attacker` (the session already pushed the
     /// attacker and the mobs): not the attacker or the player struck, not
@@ -4614,10 +4628,8 @@ impl Game {
         smash: &voxelcraft::session::combat::Smash,
     ) {
         use voxelcraft::weapons::mace;
-        let world = &self.world;
-        let host = std::iter::once(&mut self.session);
-        let agents = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
-        for s in host.chain(agents) {
+        let (players, world) = self.level_sessions_mut();
+        for s in players {
             let flying = s.mode.is_creative() && s.player.flying;
             if s.id == attacker || s.vitals.is_dead() || s.mode == GameMode::Spectator || flying {
                 continue;
@@ -4652,16 +4664,9 @@ impl Game {
         if self.lan.host.is_none() || !self.lan.pvp {
             return;
         }
-        let host = std::iter::once((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active)
-            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
-        let struck: Vec<PlayerRef> = host
-            .chain(agents)
-            .filter(|(_, s)| s.id != attacker && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+        let struck: Vec<PlayerRef> = self
+            .combat_players()
+            .filter(|(_, s)| s.id != attacker && s.mode != GameMode::Spectator)
             .filter(|(_, s)| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
@@ -4692,16 +4697,9 @@ impl Game {
             return;
         }
         let Some(attacker_id) = self.player(attacker).map(|s| s.id) else { return };
-        let host = std::iter::once((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active)
-            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
-        let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = host
-            .chain(agents)
-            .filter(|(_, s)| s.id != attacker_id && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+        let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = self
+            .combat_players()
+            .filter(|(_, s)| s.id != attacker_id && s.mode != GameMode::Spectator)
             .filter(|(_, s)| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
@@ -4844,17 +4842,7 @@ impl Game {
                 reach = reach.min(distance);
             }
         }
-        // v1.11 Track 0: a dedicated server's absent host can't be hit.
-        // v1.12 Track 1: nor can a host in another level.
-        let host = (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-            .map(|(name, b)| (PlayerRef::Agent(name.clone()), &b.agent.session));
-        host.into_iter()
-            .chain(agents)
+        self.combat_players()
             .filter(|(who, _)| who != attacker)
             .filter_map(|(who, s)| {
                 let p = &s.player;
@@ -4959,17 +4947,8 @@ impl Game {
             Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
             None => knockback::sweep_damage(base, level, bonus, strength),
         };
-        let near_host =
-            (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-        let near: Vec<PlayerRef> = near_host
-            .into_iter()
-            .chain(
-                self.agents
-                    .players
-                    .iter()
-                    .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-                    .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
-            )
+        let near: Vec<PlayerRef> = self
+            .combat_players()
             // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
             .filter(|(who, _)| !self.allied_refs(who, attacker))
             .filter(|(who, s)| {
@@ -5086,17 +5065,8 @@ impl Game {
                 None => knockback::sweep_damage(base, level, enchant_bonus, strength),
             };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
-            let near_host =
-                (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-            let near: Vec<PlayerRef> = near_host
-                .into_iter()
-                .chain(
-                    self.agents
-                        .players
-                        .iter()
-                        .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-                        .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
-                )
+            let near: Vec<PlayerRef> = self
+                .combat_players()
                 // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
                 .filter(|(who, _)| !self.allied_refs(who, attacker))
                 .filter(|(who, s)| {
