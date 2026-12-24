@@ -2453,11 +2453,29 @@ impl Entities {
     /// v1.0 final F8: remembers `m`, leaving the level, for
     /// [`Entities::attacker`].
     pub(crate) fn depart(&mut self, m: &Mob) {
+        let attacker = crate::simulation::death_message::Attacker { alive: false, ..Self::attacker_of(m) };
+        self.remember_attacker(m.uid, attacker);
+    }
+
+    /// Commands can name an attacker in a different level. Reserve a
+    /// local identity for its name and weapon, just as a mob leaving
+    /// the level leaves those behind. Reusing the source uid could
+    /// instead credit or anger an unrelated mob in this level.
+    pub(crate) fn remote_attacker(&mut self, attacker: crate::simulation::death_message::Attacker) -> Option<u32> {
+        let uid = self.next_uid.max(1);
+        if uid >= mounts::MOB_VEHICLE {
+            return None;
+        }
+        self.next_uid = uid + 1;
+        self.remember_attacker(uid, attacker);
+        Some(uid)
+    }
+
+    fn remember_attacker(&mut self, uid: u32, attacker: crate::simulation::death_message::Attacker) {
         if self.departed.len() >= DEPARTED_MAX {
             self.departed.remove(0);
         }
-        let attacker = crate::simulation::death_message::Attacker { alive: false, ..Self::attacker_of(m) };
-        self.departed.push((m.uid, attacker, DEPARTED_MEMORY));
+        self.departed.push((uid, attacker, DEPARTED_MEMORY));
     }
 
     /// v1.0 final F8: forgets departed mobs [`DEPARTED_MEMORY`] seconds on.

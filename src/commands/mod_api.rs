@@ -252,7 +252,7 @@ impl Server<'_> {
 
     /// `/damage`: whether it took any.
     pub(crate) fn mod_hurt(&mut self, t: Target, amount: f32, kind: DamageType, by: Option<Target>) -> bool {
-        let by = by.and_then(|by| self.mod_owner(by));
+        let by = by.and_then(|by| self.damage_owner(by, self.dimension_of(t)));
         self.quietly(|s| s.hurt(t, amount, run::cause(kind, by)))
     }
 
@@ -275,14 +275,25 @@ impl Server<'_> {
         2 * seen * limits::SCAN_FUEL + (lines * limits::EXPLODE_LINE_FUEL as f64) as u64
     }
 
-    /// Who a target is as the one behind a hit or a blast.
-    pub(crate) fn mod_owner(&mut self, by: Target) -> Option<Owner> {
+    /// Resolve an attacker for a hit or blast in the affected level.
+    /// Player IDs span the server, but each level numbers its own mobs.
+    pub(crate) fn damage_owner(&mut self, by: Target, level: Dimension) -> Option<Owner> {
         match by {
             Target::Player(i) => Some(Owner::Player(self.players[i].session.id)),
-            Target::Entity(l, k) => {
-                self.levels[l].entities.ensure_mob_ids();
-                self.levels[l].entities.target_mob(k).map(|m| Owner::Mob(m.uid))
+            Target::Entity(l, Key::Mob(i)) => {
+                let entities = &mut *self.levels[l].entities;
+                if entities.mobs.get(i)?.uid == 0 {
+                    entities.ensure_mob_ids();
+                }
+                let uid = entities.mobs[i].uid;
+                let destination = self.level_of(level)?;
+                if destination == l {
+                    return Some(Owner::Mob(uid));
+                }
+                let attacker = self.levels[l].entities.attacker(uid)?;
+                self.levels[destination].entities.remote_attacker(attacker).map(Owner::Mob)
             }
+            Target::Entity(..) => None,
         }
     }
 

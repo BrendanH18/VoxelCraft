@@ -246,7 +246,10 @@ impl Server<'_> {
             Cmd::Damage { target, amount, kind, at: _, by } => {
                 let target = self.target(target, source)?;
                 let by = match by {
-                    Some(by) => self.owner(by, source)?,
+                    Some(by) => {
+                        let attacker = self.target(by, source)?;
+                        self.damage_owner(attacker, self.dimension_of(target))
+                    }
                     None => None,
                 };
                 if !self.hurt(target, *amount, cause(*kind, by)) {
@@ -898,14 +901,6 @@ impl Server<'_> {
     }
 
     // ---- Living things ------------------------------------------------------
-
-    /// The living entity a `by` argument blames.
-    fn owner(&mut self, who: &Selector, source: &Source) -> Result<Option<Owner>, String> {
-        Ok(match self.target(who, source)? {
-            Target::Player(i) => Some(Owner::Player(self.id(i))),
-            Target::Entity(l, k) => self.levels[l].entities.target_mob(k).map(|m| Owner::Mob(m.uid)),
-        })
-    }
 
     fn kill(&mut self, t: Target) {
         match t {

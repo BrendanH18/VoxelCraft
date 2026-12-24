@@ -214,6 +214,48 @@ fn nearest_compares_raw_distance_across_levels() {
 }
 
 #[test]
+fn damage_names_the_attacker_even_if_the_victims_level_reuses_its_local_id() {
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::inventory::StackName;
+
+    let mut g = Game::new();
+    g.here.spawn(MobKind::Cow, ADA + DVec3::X);
+    g.here.mobs[0].name = StackName::new("Visitor").unwrap();
+    g.there.mobs[0].name = StackName::new("Resident").unwrap();
+    g.here.ensure_mob_ids();
+    g.there.ensure_mob_ids();
+    let resident = g.there.mobs[0].uid;
+    assert_eq!(g.here.mobs[0].uid, resident);
+    g.console("damage Bo 100 mob_attack by @e[type=cow,limit=1]");
+    let vitals = &mut g.players[1].1.vitals;
+    let Owner::Mob(killer) = vitals.killer.as_ref().unwrap().owner else { panic!("expected a mob") };
+    assert_ne!(killer, resident);
+    vitals.name_killer(|_| g.there.attacker(killer));
+    assert_eq!(vitals.death.as_deref(), Some("was slain by Visitor"));
+    assert_eq!(g.there.attacker(resident).unwrap().name, "Resident");
+    assert_eq!(g.there.mobs.len(), 1);
+    g.there.spawn(MobKind::Pig, BO);
+    g.there.ensure_mob_ids();
+    assert_ne!(g.there.mobs[1].uid, killer, "attribution must survive another mob spawning");
+}
+
+#[test]
+fn execute_summon_can_blame_the_new_mob_before_either_mob_ticks() {
+    use voxelcraft::entity::trident::Owner;
+
+    let mut g = Game::new();
+    g.here.spawn(MobKind::Sheep, ADA);
+    g.run_as(0, "execute summon zombie run damage Di 100 mob_attack by @s");
+    let vitals = &mut g.players[3].1.vitals;
+    let Owner::Mob(killer) = vitals.killer.as_ref().unwrap().owner else { panic!("expected a mob") };
+    assert_ne!(killer, 0);
+    assert_ne!(killer, g.here.mobs[0].uid);
+    assert_eq!(killer, g.here.mobs[1].uid);
+    vitals.name_killer(|_| g.here.attacker(killer));
+    assert_eq!(vitals.death.as_deref(), Some("was slain by Zombie"));
+}
+
+#[test]
 fn teleports_and_messages_reach_other_levels() {
     let mut g = Game::new();
     // To a player in another level: into its level, at its place.
