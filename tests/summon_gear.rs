@@ -68,6 +68,21 @@ impl Game {
     }
 }
 
+#[test]
+fn cubes_load_size_before_health_and_keep_damage_when_resized() {
+    let mut g = Game::new();
+    for (kind, full, small) in [("slime", 25., 4.), ("magma_cube", 25., 4.), ("sulfur_cube", 20., 8.)] {
+        g.ok(&format!("summon {kind} ~ ~ ~ {{Size:4}}"));
+        assert_eq!((g.last().size, g.last().health), (5, full), "{kind}");
+        g.ok(&format!("data merge entity @e[type={kind},limit=1] {{Size:1}}"));
+        assert_eq!((g.last().size, g.last().health), (2, small));
+        g.ok(&format!("data merge entity @e[type={kind},limit=1] {{Size:3}}"));
+        assert_eq!((g.last().size, g.last().health), (4, small));
+        g.ok(&format!("summon {kind} ~ ~ ~ {{Size:3,Health:13f}}"));
+        assert_eq!((g.last().size, g.last().health), (4, 13.));
+    }
+}
+
 /// Coats, horns, strength, gear and age are rolled by the spawn: with NBT
 /// each mob is its kind's plain one, whatever the world's random numbers.
 #[test]

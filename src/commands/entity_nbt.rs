@@ -256,18 +256,6 @@ fn game_type(mode: GameMode) -> i32 {
     }
 }
 
-/// The most health a mob can have now.
-fn max_health(m: &Mob) -> f32 {
-    if m.custom_def().is_some() {
-        return m.max_health();
-    }
-    if m.kind.is_cube() {
-        f32::from(m.size).powi(2)
-    } else {
-        m.mount.as_ref().map_or(m.kind.max_health(), |s| s.max_health)
-    }
-}
-
 fn mob_tag(m: &Mob, out: &mut Compound) {
     out.put("Health", Tag::Float(m.health));
     out.put("HurtTime", Tag::Short((m.hurt * 20.0).round() as i16));
@@ -327,15 +315,21 @@ pub(super) fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
 }
 
 fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
-    if changed(old, new, "Health") {
-        let max = max_health(m);
-        m.health = new.number("Health").map_or(max, |h| h as f32).clamp(0.0, max);
+    // AbstractCubeMob loads its size before LivingEntity reads health.
+    // Changing the size alone keeps current health up to the new maximum.
+    let resize = m.kind.is_cube() && changed(old, new, "Size");
+    if resize {
+        m.size = new.int("Size").unwrap_or(0).wrapping_add(1).clamp(1, 127) as u8;
     }
     if changed(old, new, "active_effects") {
         m.effects.clear();
         for active in new.list("active_effects").unwrap_or_default().iter().filter_map(effect_from_tag) {
             m.effects.add_instance(active);
         }
+    }
+    if resize || changed(old, new, "Health") || changed(old, new, "active_effects") {
+        let max = m.max_health();
+        m.health = new.number("Health").map_or(max, |h| h as f32).clamp(0.0, max);
     }
     // After the effects, which bound it.
     if changed(old, new, "AbsorptionAmount") || changed(old, new, "active_effects") {
@@ -395,11 +389,6 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
             {
                 a.chicken_jockey = new.boolean("IsChickenJockey").unwrap_or(false);
             }
-        }
-        // `Slime.readAdditionalSaveData`: `setSize(Size + 1, false)`, the
-        // health kept.
-        k if k.is_cube() && changed(old, new, "Size") => {
-            m.size = new.int("Size").unwrap_or(0).wrapping_add(1).clamp(1, 127) as u8;
         }
         // An unknown coat keeps the wolf's, as Java's registry lookup does.
         MobKind::Wolf if changed(old, new, "variant") => {

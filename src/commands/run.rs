@@ -1213,6 +1213,11 @@ impl Server<'_> {
                     let old = self.entity_data(t);
                     let mut new = old.clone();
                     new.merge(&nbt);
+                    // A new cube defaults to full health at its requested
+                    // size. A /data edit instead retains its old health.
+                    if kind.is_cube() && nbt.contains("Size") && !nbt.contains("Health") {
+                        new.remove("Health");
+                    }
                     self.set_entity_data(t, &old, &new)?;
                 }
                 (self.levels[level].entities.target_name(key), Some(Target::Entity(level, key)))

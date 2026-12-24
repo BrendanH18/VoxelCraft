@@ -366,6 +366,7 @@ fn templates_share_summon_fields_and_rotate_hanging_objects_once() {
         ("snowball", "{Tags:[missile],Motion:[0.1d,0.2d,0.3d]}"),
         ("falling_block", "{BlockState:'minecraft:stone',Time:9}"),
         ("tnt", "{fuse:40s,explosion_power:2f}"),
+        ("slime", "{Size:3,Health:13f}"),
         ("lightning_bolt", "{}"),
     ] {
         let cmd = format!("summon {id} 9.5 80.5 8.5 {data}");
@@ -375,7 +376,7 @@ fn templates_share_summon_fields_and_rotate_hanging_objects_once() {
     let copy = Entity { ignore_entities: false, ..save() };
     g.edit(Action::Save, copy.clone());
     let root = binary::read(&fs::read(g.file()).unwrap()).unwrap();
-    assert_eq!(root.list("entities").unwrap().len(), 6);
+    assert_eq!(root.list("entities").unwrap().len(), 7);
     g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
     let offset = IVec3::Z * 5;
     let load = Entity { mode: Mode::Load, rotation: Rotation::Clockwise90, offset, ..copy };
@@ -398,6 +399,9 @@ fn templates_share_summon_fields_and_rotate_hanging_objects_once() {
     assert_eq!(g.world.falling_blocks().len(), 2);
     assert_eq!(g.world.falling_blocks()[1].block, Block::STONE);
     assert_eq!(g.entities.tnt[1].fuse, 2.0);
+    assert_eq!(g.entities.mobs.len(), 2);
+    let slime = &g.entities.mobs[1];
+    assert_eq!((slime.size, slime.health), (4, 13.));
     for (id, field, value) in
         [("snowball", "Motion[0]", "0.1d"), ("falling_block", "Time", "9"), ("tnt", "explosion_power", "2.0f")]
     {
