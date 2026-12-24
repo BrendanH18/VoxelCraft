@@ -67,6 +67,10 @@ through all four. Cancel discards the draft.
 - Use **Show Invisible Blocks** to distinguish ordinary air from structure
   voids, barriers and lights. **Include Entities** copies supported entities
   with fresh identities. It leaves players behind.
+- A saved container brings its inventory along. A machine can resume
+  partway through a recipe. A container with unopened loot rolls from
+  the table when opened. See the [inventory record](verification/2026-12-24-v1.15-structure-inventories.md)
+  for the fields saved with each kind of block.
 - In **Load**, set the offset, mirror or rotate the build and check the
   preview. A copy with lower integrity leaves some cells untouched. Use
   the same nonzero seed to repeat a pattern.
@@ -85,6 +89,20 @@ through all four. Cancel discards the draft.
 
 ## Labels and clickable objects
 
+In a clear workshop, run `/function workshop:visit`, then
+`/function workshop:lens`. Look east from the arrival point. Use the
+floating amethyst above the copper block. The base lights up and the
+amethyst becomes a glowing star. Use the star to turn the light off.
+
+The [setup function](../examples/datapacks/workshop/data/workshop/function/lens.mcfunction)
+puts an item and a label above the base at **3 64 0**. The item is a
+picture. A separate invisible interaction box catches the click. An
+[advancement](../examples/datapacks/workshop/data/workshop/advancement/use_lens.json)
+runs the [switch function](../examples/datapacks/workshop/data/workshop/function/toggle_lens.mcfunction)
+as the player who clicked. It clears the use record and revokes the
+advancement so the next click can switch the lamp back. No repeating
+command or tick function runs while the lamp is idle.
+
 The [working example](verification/2026-12-24-v1.15-display-entities.md#a-small-working-map)
 combines a floating diamond, a label, a block display, a marker that stores
 data and an invisible interaction box. Use the box and run the example's
@@ -94,3 +112,18 @@ diamond. Use and attack have separate histories.
 See the records for [block states](verification/2026-12-24-v1.15-map-blocks.md),
 [templates](verification/2026-12-24-v1.15-structure-blocks.md) and
 [display limits](verification/2026-12-24-v1.15-display-entities.md#limits).
+
+## Give an entity a role
+
+Stand beside an empty patch of ground and run
+`/summon sheep ~2 ~ ~ {Tags:["guide"],CustomName:"Guide",CustomNameVisible:true,NoAI:true,Silent:true,Invulnerable:true}`.
+The sheep holds still and shows its name. To let it walk again, run
+`/data merge entity @e[type=sheep,tag=guide,sort=nearest,limit=1] {NoAI:false}`.
+Its name and protection remain in place.
+
+`NoGravity` controls falling. `Glowing` adds an outline. `Invisible` can
+hide an armor stand while keeping its equipment visible. `HasVisualFire`
+shows flames without lighting the entity on fire. See the
+[entity flags](verification/2026-12-24-v1.15-entity-flags.md) for exceptions
+and the [summon examples](verification/2026-12-24-v1.15-summon-objects.md)
+for projectiles, vehicles and other objects.

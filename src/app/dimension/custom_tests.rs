@@ -27,6 +27,9 @@ fn workshop(f: &Folder) -> std::path::PathBuf {
         "data/workshop/function/visit.mcfunction",
         "data/workshop/function/lantern.mcfunction",
         "data/workshop/function/connector.mcfunction",
+        "data/workshop/function/lens.mcfunction",
+        "data/workshop/function/toggle_lens.mcfunction",
+        "data/workshop/advancement/use_lens.json",
         "data/workshop/worldgen/template_pool/lanterns.json",
     ] {
         let to = pack.join(file);
@@ -343,6 +346,57 @@ fn safe_mode_keeps_the_generator_selected_by_pack_order_and_exclusions() {
     repaired.apply_data_pack_reload();
     assert_eq!(repaired.data_packs.config(), &selection);
     assert_eq!(repaired.data_packs.config_for_save(), &selection);
+}
+
+#[test]
+fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload() {
+    use voxelcraft::commands::blocks::state_java_id;
+    use voxelcraft::entity::wither::NETHER_STAR;
+    use voxelcraft::session::interact::{UseContext, Used};
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-lens");
+    workshop(&f);
+    let start = || open(&f, &[], false, Arc::new(Installed::none()));
+    let mut game = start();
+    super::reload_tests::load(&mut game, AT);
+    run(&mut game, "function workshop:visit");
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    run(&mut game, "function workshop:lens");
+    let check = |g: &Game, lit: bool| {
+        assert_eq!(g.dimension.name(), ROOM);
+        let entities = &g.mobs.entities.displays;
+        assert_eq!(entities.len(), 3);
+        let shard = entities.iter().find_map(|e| e.slot()).flatten().unwrap();
+        assert_eq!(shard.item, if lit { NETHER_STAR } else { Item::AMETHYST_SHARD });
+        let pedestal = g.world.get_block(IVec3::new(3, 64, 0)).and_then(state_java_id);
+        assert_eq!(pedestal, Some(if lit { "ochre_froglight" } else { "waxed_cut_copper" }));
+        assert!(entities.iter().find_map(|e| e.interaction()).unwrap().interaction.is_none());
+    };
+    let click = |g: &mut Game| {
+        g.session.player.yaw = 0.;
+        g.session.player.pitch = 0.;
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        let reply = g.session.use_held(0, &mut g.world, &mut g.mobs.entities, &ctx).unwrap().unwrap();
+        assert_eq!(reply.used, Used::Interaction { response: true });
+        g.session.settle_deeds(&mut g.mobs.entities);
+        g.session.tick_progress(&g.world, &g.mobs.entities);
+        g.finish_advancements();
+    };
+    check(&game, false);
+    click(&mut game);
+    check(&game, true);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let mut game = start();
+    super::reload_tests::load(&mut game, AT);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    check(&game, true);
+    click(&mut game);
+    check(&game, false);
 }
 
 #[test]
