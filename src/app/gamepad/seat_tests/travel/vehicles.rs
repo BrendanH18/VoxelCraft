@@ -350,7 +350,12 @@ fn a_mounted_players_pearl_waits_for_the_gateway_and_dismounts_on_arrival() {
         g.agents.players.get_mut(SEAT).unwrap().agent.session.sleeping = Some(1.0);
         assert!(!g.guest_gateway(SEAT, entry));
         g.agents.players.get_mut(SEAT).unwrap().agent.session.sleeping = None;
-        assert!(g.guest_gateway(SEAT, entry));
+        g.world.set_simulation_players_with_host(None, [FEET], [false]);
+        let from = entry.as_dvec3() + DVec3::new(-0.5, 0.6, 0.5);
+        g.mobs.entities.throw_pearl(pad, from, DVec3::X, DVec3::ZERO);
+        g.update_mobs(0.05);
+        assert!(g.mobs.entities.pearls.is_empty());
+        assert!(g.mobs.entities.gateways().cooling(entry));
         g.guest_portals();
         assert_eq!(g.agents.players[SEAT].gateway, Some(entry));
         assert_eq!(check_seats(g, &[SEAT]), boat);
