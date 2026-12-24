@@ -252,6 +252,12 @@ fn a_dedicated_servers_first_join_and_protection_follow_its_saved_world_spawn() 
     let mut game = start();
     assert_eq!(game.dimension, Dimension::Overworld);
     assert_eq!(game.world_spawn_dimension, Dimension::End);
+    // The first command on restart has a source before anyone logs in.
+    // It must use the stored spawn's level, even if no player has opened it.
+    game.run_console_command("worldborder set 804");
+    let end = game.level_index(Dimension::End).unwrap();
+    assert_eq!(game.levels[end].world.border.size(), 804.0);
+    assert_ne!(game.world.border.size(), 804.0);
     game.run_console_command("op Ada");
     let mut guest = f.guest(&mut game, "Alex", Arc::new(Installed::none()));
     assert_eq!(game.spawn_protection_for("Alex"), None);
@@ -290,6 +296,36 @@ fn a_dedicated_servers_first_join_and_protection_follow_its_saved_world_spawn() 
     });
     assert_eq!((guest.session.player.yaw, guest.session.player.pitch), from_java_rotation(-120.0, 20.0));
     assert!(game.stop_server());
+}
+
+#[test]
+fn a_host_without_a_current_level_starts_in_the_shared_level() {
+    let f = Folder::new("spawn-new-host");
+    let mut game = open(&f);
+    command(&mut game, "execute in minecraft:the_end run setworldspawn 8 150 8 120 10");
+    game.default_mode = GameMode::Spectator;
+    game.save();
+    drop(game);
+
+    let storage = Storage::new(f.0.join("world"));
+    let mut level = storage.load_level().unwrap();
+    level.player = None;
+    storage.save_level(&level).unwrap();
+    let game = open(&f);
+    assert_eq!(game.dimension, Dimension::End);
+    assert_eq!(game.session.player.pos, at(END));
+    assert_eq!((game.session.player.yaw, game.session.player.pitch), from_java_rotation(120.0, 10.0));
+    assert!(game.arrival.is_none());
+    drop(game);
+
+    let pose = (DVec3::new(17.25, 91.3, 5.0), 1.0, 0.0);
+    level.player = Some(pose);
+    level.props.insert("dimension".into(), "lost:castle".into());
+    storage.save_level(&level).unwrap();
+    let game = open(&f);
+    assert_eq!(game.dimension, Dimension::End);
+    assert!(game.session.player.pos.distance(pose.0) < 1.0e-4);
+    assert!(game.arrival.is_none());
 }
 
 #[test]
