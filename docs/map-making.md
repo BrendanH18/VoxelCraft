@@ -78,8 +78,8 @@ through all four. Cancel discards the draft.
   remembers them, while **Save** always counts along positive X, Y and Z.
 - A redstone pulse on **Save** takes a temporary snapshot in memory.
   Use the editor's **Save** button for a file you can reopen. Powering
-  **Load** places the template immediately. **Corner** forgets a cached
-  template and **Data** records metadata.
+  **Load** skips the preview. A large batch of pulses can take several
+  ticks. **Corner** forgets a cached template and **Data** records metadata.
 
 ## Invisible blocks
 
@@ -88,6 +88,27 @@ through all four. Cancel discards the draft.
 | `/give @s barrier` | Blocks movement. Hold the item in Creative to see nearby barriers. |
 | `/give @s light[block_state={level:"6"}]` | Places a light at level 6. Hold a light in your main hand to target one. Use it as a Creative operator to cycle the brightness. |
 | `/give @s structure_void` | Tells a structure template to leave this cell untouched when placed. |
+
+## Edit a block with the debug stick
+
+In Creative with operator access, use `/give @s debug_stick` or take a
+stick from **Operator Utilities** if the Operator Items Tab is enabled.
+Point at a log and press **Attack** to select its axis. Press **Use** to
+turn the log. The action bar shows the property and its new value.
+
+- Attack cycles the stored properties, and Use cycles a property's values.
+  Hold **Sneak** to go backwards. Sneaking also lets you change a block
+  that would normally open an editor or container.
+- A stick remembers its selection for each kind of block. For example,
+  `/give @s debug_stick[debug_stick_state={furnace:lit}]` starts with
+  the furnace's `lit` property selected.
+- A nearer player or mob can block a click. A light is only targetable
+  while the light item is in your main hand. The stick cannot force a
+  connection that the game calculates from neighbours, such as the east
+  side of a fence.
+
+See the [debug stick record](verification/2026-12-24-v1.15-debug-stick.md)
+for the stored properties and limits.
 
 ## Labels and clickable objects
 

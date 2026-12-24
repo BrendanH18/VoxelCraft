@@ -4591,20 +4591,24 @@ track this build. Work is in progress on three parts.
   use known exits within their level. Only the built-in End creates
   missing exits.
 - **Map making** brings barriers, lights, structure blocks and structure
-  voids, jigsaws, the debug stick, `/summon` across entity types, entity
-  flags and displays. [Mounts](verification/2026-12-24-v1.15-structure-mounts.md)
+  voids, jigsaws, the [debug stick](map-making.md#edit-a-block-with-the-debug-stick),
+  `/summon` across entity types, entity flags and displays. [Mounts](verification/2026-12-24-v1.15-structure-mounts.md)
   keep their owners, equipment and cargo through commands and template
   placement. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
   and [display entities](verification/2026-12-24-v1.15-display-entities.md)
   are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
-  can run after a reload. Commands cover all 161 summonable IDs in the
+  can run after a reload. A pass admits up to eight pulses sharing a
+  64-chunk loading limit. Detect reads saved corners without starting
+  their redstone or entities. Commands cover all 161 summonable IDs in the
   26.4.1 registry, including [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
   and the [giant](verification/2026-12-24-v1.15-giant.md).
   [Entity flags](verification/2026-12-24-v1.15-entity-flags.md) also apply
   to [projectiles and short-lived objects](verification/2026-12-24-v1.15-object-flags.md).
-  Each type supports a subset of the reference NBT fields.
+  [Mob conversions and buckets](verification/2026-12-24-v1.15-conversions.md)
+  keep the fields the new mob or item can carry. Each type supports a
+  subset of the reference NBT fields.
   Projectile owners keep their UUID through portal travel and saves.
   `execute on origin` can follow that UUID into another loaded level.
   A player named by UUID can claim a restricted drop on arrival, and
@@ -4613,9 +4617,8 @@ track this build. Work is in progress on three parts.
   and change them using the UUIDs command selectors return.
   The test blocks remain outside this build.
 - **Independent controller and CLI players** can stay behind when the
-  host travels. The first changes route controls, menus, commands and
-  sounds through each player's own level and save that level with their
-  profile. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
+  host travels. Controls, menus, commands and sounds follow each player
+  into their own level. Each profile saves its last level. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
   can also travel without the host. [Split screens](verification/2026-12-24-v1.15-split-views.md)
   keep each player's place in the window through loading and credits.
   The game streams each visible level once, even when several players

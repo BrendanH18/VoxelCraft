@@ -114,6 +114,13 @@ command answers as Java's does, `Unknown or incomplete command. See below
 for error` followed by the command and `<--[HERE]`. A new agent starts in
 the world's default game mode.
 
+A Creative agent with operator access can use the
+[debug stick](map-making.md#edit-a-block-with-the-debug-stick). Face a
+block and run `attack` to select a property or `place` to change its
+value. Holding `mine` repeats the selection after the usual delay.
+The action reply carries the feedback in `message`. Observing the world
+again does not repeat that message.
+
 ## In-game console
 
 Press **/**, **T**, or **`** to open the console. `/help` lists the commands
@@ -185,6 +192,7 @@ for you, guests, split-screen players and CLI agents:
 
 | Component | What the stack does |
 | --- | --- |
+| `block_state`, `debug_stick_state` | Set a light's brightness or remember which property to edit on each block type |
 | `attribute_modifiers` | Changes damage, attack speed, armour, health, speed and any other attribute while it is in the slot it names, on players and mobs |
 | `potion_contents`, `potion_duration_scale`, `suspicious_stew_effects` | Effects, colour and name of a potion, tipped arrow or stew |
 | `consumable`, `food`, `use_remainder`, `use_cooldown` | Eaten or drunk, what it does then, what stays in the hand, how long until the next |

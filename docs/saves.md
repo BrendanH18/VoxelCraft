@@ -327,6 +327,10 @@ are saved with the stack, in the game's part of its `custom_data`: the
 key `voxelcraft`, then `components`, a JSON object with Java's ids and
 values, and `!minecraft:food` for one that is taken away.
 
+- A [debug stick](map-making.md#edit-a-block-with-the-debug-stick)
+  remembers a property name for each block ID in `debug_stick_state`.
+  A light item stores a selected brightness in `block_state`. The
+  normal stack codec carries both through containers and player saves.
 - A stack without them is written byte for byte as before
   ([test](../tests/save_bytes.rs)).
 - Versions before 1.14 leave that part of `custom_data` out. There the stack

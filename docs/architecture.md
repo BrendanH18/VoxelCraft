@@ -2260,7 +2260,7 @@ The three high test shapes at 32765–32767 and the mod ranges stay separate.
 | 32738 | — | — | — | Structure void |
 | 32739–32742 | — | — | 40 | Structure block, Save, Load, Corner and Data |
 | 32743–32754 | — | — | 41 | Jigsaw, twelve orientations |
-| — | 2296 | 5737 | — | Debug stick |
+| — | 2296 | 5737 reserved, unused | — | [Debug stick](verification/2026-12-24-v1.15-debug-stick.md), using the stick sprite |
 | — | — | — | 43 | Custom dimension definitions |
 
 Protocol 25 covers the new packets and entity data together. Entity shader
