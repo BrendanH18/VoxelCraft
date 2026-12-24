@@ -139,7 +139,7 @@ impl Generator {
     /// Java's `isFlat`: whether the world is a Superflat one. It holds in
     /// its Nether and End as well, whose land is as in any world.
     pub fn is_flat(&self) -> bool {
-        self.options.is_flat()
+        self.terrain_options.is_flat()
     }
 
     /// Whether structures of `set` may generate in this dimension. Every
@@ -173,7 +173,7 @@ impl Generator {
     /// Java's flat and debug generators say 0, although their land starts at
     /// the bottom of the world.
     pub fn lowest_y(&self) -> i32 {
-        match self.options.kind {
+        match self.terrain_options.kind {
             WorldKind::Flat(_) | WorldKind::Debug if self.shape == Dimension::Overworld => 0,
             _ => self.dimension.min_y(),
         }
@@ -285,7 +285,7 @@ impl Generator {
     /// a Large Biomes world, and the same hills twice as high over the sea
     /// in an Amplified one.
     pub(super) fn spawn_search(&self) -> (f32, i32) {
-        match self.options.kind {
+        match self.terrain_options.kind {
             WorldKind::LargeBiomes => (64.0, 120),
             WorldKind::Amplified => (16.0, 177),
             _ => (16.0, 120),
@@ -298,7 +298,7 @@ impl Generator {
     /// chunks look at the ground round them too. Other worlds go by their own
     /// ground, as they always have.
     pub(super) fn highest_root(&self, cpos: IVec3, own: i32) -> i32 {
-        if self.options.kind != WorldKind::Amplified {
+        if self.terrain_options.kind != WorldKind::Amplified {
             return own;
         }
         let round = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(cpos.x + x, cpos.z + z)));
@@ -331,7 +331,7 @@ impl Generator {
         if let Some(flat) = &self.flat {
             return Some(self.flat_chunk(flat, cpos, portals, treasure));
         }
-        match &self.options.kind {
+        match &self.terrain_options.kind {
             WorldKind::Debug => self.debug_chunk(cpos),
             _ => None,
         }
@@ -340,7 +340,7 @@ impl Generator {
     /// Whether this is Debug Mode's Overworld, in which nothing is made of
     /// noise and nothing grows, stands or spawns but its two grids.
     pub fn is_debug(&self) -> bool {
-        self.options.kind == WorldKind::Debug && self.shape == Dimension::Overworld
+        self.terrain_options.kind == WorldKind::Debug && self.shape == Dimension::Overworld
     }
 
     /// Debug Mode's chunk.

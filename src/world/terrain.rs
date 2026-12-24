@@ -539,7 +539,7 @@ pub struct Generator {
     root_options: Arc<WorldOptions>,
     /// What this dimension generates. A pack selects its own kind of land
     /// but respects the global Generate Structures switch.
-    options: Arc<WorldOptions>,
+    terrain_options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
     /// v1.14 Track 14: a Superflat Overworld's land.
@@ -741,7 +741,7 @@ impl Generator {
             powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
             ice_cave_gradient: ice_caves::gradient(seed),
             flat,
-            options,
+            terrain_options: options,
         }
     }
 
