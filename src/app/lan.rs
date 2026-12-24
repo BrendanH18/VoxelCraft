@@ -3465,6 +3465,8 @@ impl Game {
         self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
         self.sync_listeners();
         self.sound_instances.clear();
+        self.audio.stop_instances();
+        self.elytra_sound.interrupt();
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;

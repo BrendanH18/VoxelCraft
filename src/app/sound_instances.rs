@@ -7,7 +7,7 @@
 use glam::DVec3;
 
 use super::Game;
-use super::agents::Agents;
+use super::agents::{Agents, Bot};
 use super::levels::Level;
 use super::split::{MAX_VIEWS, Split};
 use crate::audio::instances::{Instance, Kind};
@@ -67,7 +67,7 @@ fn other_listeners<'a>(
     agents: &'a Agents,
     world: &'a World,
     levels: impl Iterator<Item = &'a Level> + Clone,
-) -> impl Iterator<Item = (&'a Player, &'a World)> {
+) -> impl Iterator<Item = (&'a Bot, &'a World)> {
     split
         .follow
         .iter()
@@ -75,7 +75,7 @@ fn other_listeners<'a>(
             std::iter::once((&agents.players, world)).chain(levels.clone().map(|l| (&l.players, &l.world))).find_map(
                 |(players, world)| {
                     let bot = players.get(name).filter(|b| b.active)?;
-                    Some((&bot.agent.session.player, world))
+                    Some((bot, world))
                 },
             )
         })
@@ -83,18 +83,30 @@ fn other_listeners<'a>(
 }
 
 impl Game {
+    /// Commands and sounds must use the same active, view-limited list.
+    /// LAN guests receive directed events over their connection.
+    pub(super) fn local_sound_level(&self, id: PlayerId) -> Option<Dimension> {
+        if id == PlayerId::HOST {
+            return Some(self.host_dimension_now());
+        }
+        let levels = self.levels.iter().chain(&self.across.held);
+        other_listeners(&self.split, &self.agents, &self.world, levels)
+            .find_map(|(b, w)| (b.id == id && !b.lan_guest).then_some(w.generator.dimension))
+    }
+
     /// Travel can complete inside `with_level`. The host may be in a
     /// level held aside, while sounds still come from the current one.
     pub(super) fn sync_listeners(&mut self) {
         let levels = self.levels.iter().chain(&self.across.held);
-        let others =
-            other_listeners(&self.split, &self.agents, &self.world, levels).map(|(p, w)| (w.generator.dimension, p));
+        let others = other_listeners(&self.split, &self.agents, &self.world, levels)
+            .map(|(bot, w)| (w.generator.dimension, &bot.agent.session.player));
         let host = (self.host_dimension_now(), &self.session.player);
         self.audio.listen(std::iter::once(host).chain(others));
         self.audio.set_level(self.dimension);
-        // A local traveller can be the first player in an empty level.
-        if self.unattended && self.audio.listens_to(self.dimension) {
-            self.audio.suppress(false);
+        // The current level's LAN tap starts with the first arrival and
+        // quiets with the last departure, including mid-tick.
+        if self.unattended {
+            self.audio.suppress(!self.agents.players.values().any(|b| b.active));
         }
     }
 
@@ -102,7 +114,10 @@ impl Game {
     pub(super) fn update_audio(&mut self, dt: f64, alpha: f64, paused: bool) {
         let rain = super::weather::rain_at(&self.world, &self.weather, self.session.player.pos);
         let others: Vec<_> = other_listeners(&self.split, &self.agents, &self.world, self.levels.iter())
-            .map(|(p, world)| (p, world, super::weather::rain_at(world, &self.weather, p.pos)))
+            .map(|(bot, world)| {
+                let p = &bot.agent.session.player;
+                (p, world, super::weather::rain_at(world, &self.weather, p.pos))
+            })
             .collect();
         self.audio.update(&self.session.player, &self.world, rain, &others, dt);
         self.agent_sounds();
@@ -135,7 +150,7 @@ impl Game {
     /// - a sniffer's dig: `SnifferSoundInstance`, begun by the dig's start
     ///   (entity event 63) and played once, stopped early when it stops
     ///   searching or digging;
-    /// - the host or a player viewing another level riding a minecart:
+    /// - the host or a followed player riding a minecart:
     ///   `RidingMinecartSoundInstance` for
     ///   `MINECART_INSIDE` and `_UNDERWATER`, the one matching their head's
     ///   water at `0.75 × clamp(speed, 0, 1)`, the other silent; riding a
@@ -151,10 +166,12 @@ impl Game {
         // One shared selection pass. Ticking the mixer once per level
         // would stop the previous level's loops on each call.
         let mut ears = [(self.dimension, self.session.player.pos); MAX_VIEWS];
+        let mut viewers = [PlayerId::HOST; MAX_VIEWS];
         let mut count = 1;
         let others = other_listeners(&self.split, &self.agents, &self.world, self.levels.iter());
-        for (slot, (player, world)) in ears[1..].iter_mut().zip(others) {
-            *slot = (world.generator.dimension, player.pos);
+        for (slot, (bot, world)) in ears[1..].iter_mut().zip(others) {
+            viewers[count] = bot.id;
+            *slot = (world.generator.dimension, bot.agent.session.player.pos);
             count += 1;
         }
         let ears = &ears[..count];
@@ -170,21 +187,21 @@ impl Game {
             collect(level.dimension, &level.entities);
         }
         self.player_sound_instances(&mut wanted);
-        // The host already supplies the local riding and gliding sounds
-        // in their own level. Elsewhere use each followed player's mount
-        // and glide timer, never a vehicle with the same ID near the host.
-        for level in &mut self.levels {
-            for name in self.split.follow.iter().take(MAX_VIEWS - 1) {
-                let Some(bot) = level.players.get_mut(name).filter(|b| b.active) else { continue };
+        // A view may change levels while a glide continues. Find the
+        // player's own mount and timer even in the host's level. Stop
+        // tracking glides when a player is no longer being followed.
+        let viewers = &viewers[1..count];
+        let current = (&mut self.agents.players, &self.world, &self.mobs.entities);
+        let others = self.levels.iter_mut().map(|l| (&mut l.players, &l.world, &l.entities));
+        for (players, world, entities) in std::iter::once(current).chain(others) {
+            for bot in players.values_mut() {
+                if !viewers.contains(&bot.id) {
+                    bot.elytra_sound.interrupt();
+                    continue;
+                }
                 let s = &bot.agent.session;
-                let own = Own {
-                    world: &level.world,
-                    entities: &level.entities,
-                    id: bot.id,
-                    player: &s.player,
-                    dead: s.vitals.is_dead(),
-                    replica: false,
-                };
+                let own =
+                    Own { world, entities, id: bot.id, player: &s.player, dead: s.vitals.is_dead(), replica: false };
                 own_sound_instances(own, &mut bot.elytra_sound, &mut wanted);
             }
         }
@@ -454,6 +471,13 @@ pub(super) struct ElytraSound {
     pub time: Option<u32>,
 }
 
+impl ElytraSound {
+    pub(super) fn interrupt(&mut self) {
+        self.was_gliding = false;
+        self.time = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +517,42 @@ mod tests {
         // Joining the agent swaps in an already loaded level.
         assert!(game.switch_dimension(other, Arrival::Command { pos }));
         assert!(!game.audio.listens_to(to) && game.audio.listens_to(other));
+        assert_eq!(game.play_named_sound(Some(id), None, &bell), Ok(1));
+        assert_eq!(ear.heard().iter().map(|s| s.level).collect::<Vec<_>>(), [other]);
+        game.stop_named_sound(Some(id), None, None);
+        assert!(ear.rx.try_iter().any(|c| matches!(c, crate::audio::mixer::Command::Stop {
+            level: Some(d), ..
+        } if d == other)));
+        game.agents.players.get_mut("Ada").unwrap().active = false;
+        assert_eq!(game.local_sound_level(id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_lan_arrival_starts_the_tap_and_the_last_departure_stops_it() {
+        use crate::app::guest_travel::TripRoute;
+        use voxelcraft::agent::Agent;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("sound-lan-trip");
+        let pos = DVec3::new(8.5, 64.0, 8.5);
+        let (from, to) = (game.dimension, Dimension::Nether);
+        let i = game.open_level(to);
+        game.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+        game.levels[i].tap = Some(Vec::new());
+        game.agents.insert("Lin".into(), Agent::new(pos));
+        let lin = game.agents.players.get_mut("Lin").unwrap();
+        lin.lan_guest = true;
+        lin.active = true;
+        game.depart_player("Lin", to, TripRoute::Pearl { pos });
+        game.resolve_player_trips();
+        let tap = game.levels[i].tap.as_ref().unwrap();
+        assert!(tap.iter().any(|s| s.0 == Sound::Event(C::PlayerTeleport)));
+        game.with_level(i, |g| {
+            g.depart_player("Lin", from, TripRoute::At { pos });
+            let before = g.audio.tap.as_ref().unwrap().len();
+            g.audio.play(Sound::Click, Some(pos), 1.0, (1.0, 1.0));
+            assert_eq!(g.audio.tap.as_ref().unwrap().len(), before);
+        });
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -576,6 +636,10 @@ mod tests {
         let other_cart = game.levels[other].entities.spawn_cart(CartKind::Rideable, pos);
         assert_eq!(cart, other_cart);
         game.levels[other].players.get_mut("Player2").unwrap().agent.session.player.vehicle = Some(other_cart);
+        // Profiles travelling or offline must not consume listening slots.
+        for n in 0..MAX_VIEWS {
+            game.split.follow.insert(0, format!("absent{n}"));
+        }
         game.tick_sound_instances();
         let key = Instance::id(Kind::Minecart, u64::from(cart));
         assert!(game.sound_instances.iter().any(|i| i.id == (here, key)));
@@ -595,12 +659,18 @@ mod tests {
 
         // A player in a level without a local view still hears its LAN
         // tap. That level's entities no longer take local mixer slots.
+        let seat = game.levels[other].players.get_mut("Player2").unwrap();
+        seat.agent.session.player.vehicle = None;
+        seat.agent.session.player.fall_flying = true;
+        game.tick_sound_instances();
+        assert_eq!(game.levels[other].players["Player2"].elytra_sound.time, Some(1));
         game.split.follow.clear();
         game.update_audio(0.0, 1.0, false);
         game.with_level(other, |g| g.audio.play(Sound::Click, Some(pos), 1.0, (1.0, 1.0)));
         assert!(ear.heard().is_empty());
         assert_eq!(game.levels[other].tap.as_ref().unwrap().len(), 3);
         game.tick_sound_instances();
+        assert_eq!(game.levels[other].players["Player2"].elytra_sound.time, None);
         assert!(game.sound_instances.iter().all(|i| i.id.0 == here));
         // Closing the last extra view before another frame also removes
         // the ear at the next tick.

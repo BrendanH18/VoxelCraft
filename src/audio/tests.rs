@@ -298,6 +298,30 @@ fn horns_discs_and_own_voices_have_their_own_buffers() {
 }
 
 #[test]
+fn split_screen_leaving_a_world_stops_voices_and_resets_the_mixer() {
+    let mut audio = Audio::silent();
+    let ear = super::named_tests::Ear::new(&mut audio, None);
+    let player = Player::new(DVec3::splat(100.0));
+    audio.listen([(Dimension::End, &player), (Dimension::Nether, &player)]);
+    audio.set_level(Dimension::End);
+    audio.prev_pos = Some(player.pos);
+    audio.tap = Some(vec![]);
+    audio.leave_world();
+    assert_eq!(audio.listener_count, 1);
+    assert_eq!(audio.level, Dimension::Overworld);
+    assert!(audio.listens_to(Dimension::Overworld));
+    assert_eq!(audio.prev_pos, None);
+    assert!(audio.tap.is_none());
+    let commands: Vec<_> = ear.rx.try_iter().collect();
+    assert!(commands.iter().any(|c| matches!(c, Command::Stop { level: None, source: None, sound: None })));
+    let last = commands.iter().rev().find_map(|c| match c {
+        Command::Listeners { count, ears } => Some((*count, ears[0].level)),
+        _ => None,
+    });
+    assert_eq!(last, Some((1, Dimension::Overworld)));
+}
+
+#[test]
 fn split_screen_players_hear_nearby_sounds() {
     let buf = vec![0.5; 48_000];
     let (mut mixer, tx) = test_mixer(buf);

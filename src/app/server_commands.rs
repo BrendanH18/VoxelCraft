@@ -444,7 +444,10 @@ impl Game {
                             continue;
                         }
                         self.audio.set_level(level);
+                        // The command's source can be an unattended level.
+                        let muted = self.audio.suppress(false);
                         self.play_command_sound(&sound);
+                        self.audio.suppress(muted);
                         self.audio.set_level(self.dimension);
                         if let Some(last) = last {
                             *last = (level, id, sound);
@@ -675,14 +678,13 @@ impl Game {
     /// The local ear for a targeted sound may be in a background level.
     /// A LAN guest still gets the event through their own connection.
     fn sound_screen(&self, id: PlayerId) -> (Screen, Dimension) {
-        if id != PlayerId::HOST
-            && let Some((super::across_levels::Spot::Level(i), name)) = self.spot_of(id)
-            && self.split.follow.iter().any(|view| view == name)
-            && !self.levels[i].players[name].lan_guest
-        {
-            return (Screen::Here, self.levels[i].dimension);
+        if let Some(level) = self.local_sound_level(id) {
+            return (Screen::Here, level);
         }
-        (self.screen_of(id), self.dimension)
+        match self.screen_of(id) {
+            Screen::Guest(i) => (Screen::Guest(i), self.dimension),
+            _ => (Screen::None, self.dimension),
+        }
     }
 
     /// `/playsound` on this computer alone. v1.13 Track 4: of any event the

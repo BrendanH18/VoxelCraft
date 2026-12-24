@@ -1444,9 +1444,7 @@ impl Game {
         shell
     }
 
-    fn release_world(mut self) -> Shell {
-        // No split-screen views remain on the title screen.
-        self.audio.listen([(self.dimension, &self.session.player)]);
+    fn release_world(self) -> Shell {
         let Game {
             mut renderer,
             mut audio,

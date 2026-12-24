@@ -253,7 +253,8 @@ impl Game {
             self.agent_sounds();
         }
         let Some(mut bot) = self.agents.players.remove(name) else { return };
-        if self.split.follow.iter().any(|n| n == name) {
+        bot.elytra_sound.interrupt();
+        if self.unattended || self.split.follow.iter().any(|n| n == name) {
             self.sync_listeners();
         }
         bot.agent.leave_level(&mut self.mobs.entities);
@@ -404,7 +405,7 @@ impl Game {
                 peer.chat("Your home bed was missing");
             }
         }
-        if self.split.follow.contains(&name) {
+        if self.unattended || self.split.follow.contains(&name) {
             self.sync_listeners();
         }
         if let TripRoute::Pearl { pos } = route {

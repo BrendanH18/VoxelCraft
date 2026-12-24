@@ -886,6 +886,20 @@ impl Audio {
     /// Fades out the world's ambience and lifts underwater muffling (back
     /// to the title screen).
     pub fn leave_world(&mut self) {
+        // The title screen reuses this mixer. The next save may open
+        // at identical coordinates and with the same level key.
+        self.stop_event(None, None, None);
+        self.level = Dimension::default();
+        self.listeners.fill((self.level, DVec3::ZERO));
+        self.listener_count = 1;
+        self.send(Command::Listeners { count: 1, ears: [mixer::Ear::default(); mixer::MAX_OTHERS + 1] });
+        self.prev_pos = None;
+        self.steps = StepState::default();
+        self.bubble_column = None;
+        self.caves.clear();
+        self.ambience_timer = 0.0;
+        self.suppressed = false;
+        self.tap = None;
         self.subtitles.clear();
         self.music.set_context(Context::default());
         self.muffle = 0.0;
