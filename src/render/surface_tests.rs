@@ -265,14 +265,17 @@ fn custom_model_light_pixels(r: &mut Renderer) {
     for p in &mut views {
         p.block_models.clear();
     }
-    let mut cross = MeshData::default();
-    for face in [6, 7] {
-        cross.quads.push([16 | 16 << 6 | 17 << 12 | face << 18, u32::from(tex::POPPY) | 0xff00, u32::MAX, 0]);
+    for p in &views {
+        let mut cross = MeshData::default();
+        for face in [6, 7] {
+            cross.quads.push([16 | 16 << 6 | 17 << 12 | face << 18, u32::from(tex::POPPY) | 0xff00, u32::MAX, 0]);
+        }
+        cross.face_quads[CROSS][group(CROSS, 0)] = 2;
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, cross);
     }
-    cross.face_quads[CROSS][group(CROSS, 0)] = 2;
-    r.upload_mesh(IVec3::ZERO, cross);
     check(r, &views, "planted", up);
-    r.remove_mesh(IVec3::ZERO);
+    r.clear_world();
     // A face that looks south but asks for each of the six shades in
     // turn. Recomputing the nearest axis would lose that override.
     let corners = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0.5, 0.5, 0.], [-0.5, 0.5, 0.]];
