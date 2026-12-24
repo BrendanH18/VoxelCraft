@@ -253,6 +253,46 @@ fn a_controller_and_cli_player_edit_the_same_cell_in_different_pack_levels() {
 }
 
 #[test]
+fn the_observatory_uses_its_named_type_and_builds_only_in_empty_space() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("observatory");
+    let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
+    let mut game = open(&f, &["--pose", "1.5,64,8.5,0,0"], false, installed.clone());
+    let at = DVec3::new(1.5, 64.0, 8.5);
+    let rim = IVec3::new(12, 73, 8);
+    let lamp = IVec3::new(7, 66, 5);
+    super::reload_tests::load(&mut game, at);
+    run(&mut game, "function high_meadow:build");
+    assert_eq!(game.world.get_block(rim), Some(Block::AIR));
+    run(&mut game, "function high_meadow:visit");
+    let d = game.dimension;
+    assert_eq!(d.name(), "high_meadow:observatory");
+    assert!(d.has_fixed_time());
+    assert!(d.bed_rule(false).can_set_spawn(false));
+    assert!(!d.bed_rule(false).can_sleep(true));
+    assert_eq!(d.bed_rule(false).error_message.as_deref(), Some("The moon stays still here."));
+    super::reload_tests::load(&mut game, at);
+    game.update_arrival();
+    assert_eq!(game.session.player.pos, at);
+    assert!((game.session.player.pitch.to_degrees() - 19.43).abs() < 0.001);
+    run(&mut game, "setblock 12 73 7 diamond_block");
+    run(&mut game, "function high_meadow:build");
+    assert_eq!(game.world.get_block(rim - IVec3::Z), Block::from_name("diamond_block"));
+    assert_eq!(game.world.get_block(rim), Block::from_name("waxed_cut_copper"));
+    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let mut game = open(&f, &[], false, installed);
+    assert_eq!(game.dimension, d);
+    super::reload_tests::load(&mut game, at);
+    assert_eq!(game.world.get_block(rim), Block::from_name("waxed_cut_copper"));
+    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+}
+
+#[test]
 fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     if !crate::app::isolated_pack_test() {
         return;

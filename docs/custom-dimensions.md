@@ -56,10 +56,10 @@ device names, empty parts, trailing dots and parent directory references
 are reserved. Both `workshop:rooms` and `workshop:rooms/blue_floor` can
 exist in the same world.
 
-For a second landscape, the [High Meadow mod](../examples/mods/high_meadow)
-contains just a manifest and a dimension file. Install that folder in
-`mods/`, restart the game and open a world. Its level is
-`high_meadow:meadow`. This is the whole [definition](../examples/mods/high_meadow/data/high_meadow/dimension/meadow.json).
+The [High Meadow mod](../examples/mods/high_meadow) adds two levels
+using data files alone. Install that folder in `mods/`, restart the
+game and open a world. Its first level is `high_meadow:meadow`.
+This is the whole [definition](../examples/mods/high_meadow/data/high_meadow/dimension/meadow.json).
 
 ```json
 {
@@ -98,6 +98,24 @@ Ordinary Nether portals light in the Overworld and the Nether. An active
 portal placed by a command in a custom level leads to the Nether. An End
 portal there leads to the built-in End. Use a function or a command block
 to make a return trip to your level.
+
+## Build a moonlit observatory
+
+High Meadow's [second level](../examples/mods/high_meadow/data/high_meadow/dimension/observatory.json)
+pairs a flat floor with a [type called moonrise](../examples/mods/high_meadow/data/high_meadow/dimension_type/moonrise.json).
+A bed sets your spawn there. Trying to sleep displays the message
+“The moon stays still here.” The type sets the moon's angle and phase
+and leaves the day and moon timelines off, so the view stays aligned
+while time passes in other levels.
+
+1. Run `/function high_meadow:visit`. Wait until the dark prismarine
+   floor appears.
+2. Run `/function high_meadow:build`. A ring of copper and sea lanterns
+   frames the moon. The [building commands](../examples/mods/high_meadow/data/high_meadow/function/build.mcfunction)
+   use `execute if dimension` to keep the work in the observatory and
+   `keep` to fill only empty spaces. The ring fits in one chunk.
+3. Walk through the ring, or run the [visit function](../examples/mods/high_meadow/data/high_meadow/function/visit.mcfunction)
+   again to return to the viewing spot.
 
 ## Limits and recovery
 

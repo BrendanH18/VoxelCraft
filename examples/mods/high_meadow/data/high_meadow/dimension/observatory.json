@@ -1,0 +1,17 @@
+{
+  "type": "high_meadow:moonrise",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:plains",
+      "layers": [
+        {"height": 1, "block": "minecraft:bedrock"},
+        {"height": 126, "block": "minecraft:stone"},
+        {"height": 1, "block": "minecraft:dark_prismarine"}
+      ],
+      "features": false,
+      "lakes": false,
+      "structure_overrides": []
+    }
+  }
+}

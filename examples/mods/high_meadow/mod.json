@@ -3,7 +3,7 @@
   "name": "High Meadow",
   "version": "1.0.0",
   "api": 1,
-  "description": "A second landscape with a single meadow biome.",
+  "description": "A meadow landscape and a moonlit observatory.",
   "authors": ["The VoxelCraft contributors"],
   "license": "MIT OR Apache-2.0"
 }
