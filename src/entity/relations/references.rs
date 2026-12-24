@@ -67,7 +67,7 @@ impl Reference {
             Self::Origin(Key::Trident(i)) => e.tridents[i].origin_uuid,
             Self::Origin(Key::Item(i)) => e.items[i].origin_uuid,
             Self::Origin(Key::Tnt(i)) => e.tnt[i].origin_uuid,
-            Self::Origin(Key::Passing(p)) => e.object_identity(p).map(|id| id.origin_uuid).unwrap_or_default(),
+            Self::Origin(Key::Passing(p)) => e.object_fields(p).map(|(id, _)| id.origin_uuid).unwrap_or_default(),
             Self::Origin(_) => Uuid::default(),
             Self::BulletTarget(i) => e.shulker_bullets[i].target_uuid,
             Self::Pickup(i) => e.items[i].pickup_uuid,
@@ -84,7 +84,7 @@ impl Reference {
                     Key::Item(i) => e.items[i].origin_uuid = id,
                     Key::Tnt(i) => e.tnt[i].origin_uuid = id,
                     Key::Passing(p) => {
-                        if let Some(identity) = e.object_identity_mut(p) {
+                        if let Some((identity, _)) = e.object_fields_mut(p) {
                             identity.origin_uuid = id;
                         }
                         if let Passing::DragonBall(i) = p {
