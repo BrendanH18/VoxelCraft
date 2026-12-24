@@ -317,9 +317,15 @@ impl Dimension {
         }
     }
 
-    /// Whether the dimension has a sky (and with it skylight, weather and
-    /// a day/night cycle).
+    /// Legacy renderer predicate. Gameplay chooses weather, timelines and
+    /// the skylight layer independently.
     pub fn has_sky(self) -> bool {
+        self.can_have_weather()
+    }
+
+    /// `Level.canHaveWeather` excludes the End level by key, even though
+    /// another level with its type can have weather.
+    pub fn can_have_weather(self) -> bool {
         self.has_skylight() && !self.has_ceiling() && self != Self::End
     }
 

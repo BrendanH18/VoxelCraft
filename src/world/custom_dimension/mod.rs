@@ -7,6 +7,7 @@
 
 mod terrain;
 mod types;
+mod visual;
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -17,7 +18,8 @@ use super::terrain::Dimension;
 use crate::datapack::DataPacks;
 
 pub use terrain::Terrain;
-pub use types::DimensionType;
+pub use types::{BedRule, Clock, DimensionType, Gameplay};
+pub use visual::Visuals;
 
 /// Limits on one world (also checked for a LAN host). A world may keep
 /// every level it visits open and each level owns a pool of workers.

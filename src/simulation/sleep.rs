@@ -44,7 +44,7 @@ pub enum BedProblem {
 
 impl BedProblem {
     /// The overlay message, as Java's English language file words it.
-    pub fn message(self) -> &'static str {
+    pub const fn message(self) -> &'static str {
         match self {
             Self::TooFarAway => "You may not rest now; the bed is too far away",
             Self::Obstructed => "This bed is obstructed",
@@ -60,7 +60,7 @@ impl BedProblem {
 /// the faded weather levels. Night alone, or a thunderstorm at any hour,
 /// is dark enough; plain rain only brings the evening forward.
 pub fn is_dark(dimension: Dimension, ticks: u32, rain: f32, thunder: f32) -> bool {
-    dimension == Dimension::Overworld && SpawnLight::for_dimension(dimension, ticks, rain, thunder).sky_darken >= 4
+    !dimension.has_fixed_time() && SpawnLight::for_dimension(dimension, ticks, rain, thunder).sky_darken >= 4
 }
 
 /// `ServerPlayer.isReachableBedBlock`: from the player's feet to the bottom
