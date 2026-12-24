@@ -478,13 +478,7 @@ impl Server<'_> {
     pub(super) fn summon_source(&mut self, s: &Source, kind: SummonType) -> Result<Source, String> {
         let level = self.source_level(s)?;
         let target = match kind {
-            SummonType::Mob(mob) => {
-                let (_, who) = self.summon_at(level, s.pos, mob, None)?;
-                who.unwrap_or_else(|| {
-                    let i = self.levels[level].entities.lightning.len() - 1;
-                    Target::Entity(level, Key::Passing(crate::entity::passing::Passing::Bolt(i)))
-                })
-            }
+            SummonType::Mob(mob) => self.summon_at(level, s.pos, mob, None)?.1,
             SummonType::Cart(cart) => {
                 self.summonable_at(level, s.pos)?;
                 let entities = &mut *self.levels[level].entities;

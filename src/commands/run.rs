@@ -1181,15 +1181,15 @@ impl Server<'_> {
         Ok(())
     }
 
-    /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
-    /// which it is unless it is lightning (`mob` is `None`).
+    /// `/summon` at a place. A lightning bolt is a command target too,
+    /// even though the mod operation returns no UUID for it.
     pub(super) fn summon_at(
         &mut self,
         level: usize,
         pos: DVec3,
         mob: Option<Summoned>,
         nbt: Option<&crate::nbt::Compound>,
-    ) -> Result<(String, Option<Target>), String> {
+    ) -> Result<(String, Target), String> {
         self.summonable_at(level, pos)?;
         let uuid = self.summon_uuid(level, nbt)?;
         let l = &mut self.levels[level];
@@ -1232,7 +1232,7 @@ impl Server<'_> {
                     }
                     self.set_entity_data(t, &old, &new)?;
                 }
-                (self.levels[level].entities.target_name(key), Some(Target::Entity(level, key)))
+                (self.levels[level].entities.target_name(key), Target::Entity(level, key))
             }
             None => {
                 l.entities.summon_lightning(pos, false);
@@ -1248,7 +1248,7 @@ impl Server<'_> {
                     new.put("Pos", crate::nbt::Tag::doubles(pos.to_array()));
                     self.set_entity_data(target, &old, &new)?;
                 }
-                (self.name(target), None)
+                (self.name(target), target)
             }
         })
     }

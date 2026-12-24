@@ -302,6 +302,24 @@ fn a_fill_is_the_commands_and_bounded() {
 /// What was read can be written back as it is, in either form, and onto a
 /// new block or mob it makes the same.
 #[test]
+fn a_refused_mod_summon_keeps_the_original_in_a_just_loaded_chunk() {
+    let mut s = Scene::new("mod-summon-reload");
+    let pos = [40.5, 60., 4.5];
+    let id = s.summon("pig", pos);
+    let nbt = s.ok(json!({"op":"entity.data", "entity":id, "as":"snbt"}));
+    let (_, world, entities) = &mut s.levels[0];
+    entities.sync_chunk_entities(world);
+    world.unload_test_column(IVec2::X);
+    entities.sync_chunk_entities(world);
+    assert!(entities.mobs.is_empty());
+    world.load_test_column(IVec2::X, 59);
+    // The command runs before the next normal entity sync.
+    s.no(json!({"op":"entity.summon", "level":HERE, "pos":pos, "type":"pig", "data":nbt}), "duplicate UUIDs");
+    assert_eq!(s.get(&id)["pos"], json!(pos));
+    assert_eq!(s.entities().mobs.len(), 1);
+}
+
+#[test]
 fn data_written_back_changes_nothing() {
     let mut s = Scene::new("w-data");
     let sword = r#"{Slot:0b,id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":5,"minecraft:enchantments":{"minecraft:sharpness":3},"minecraft:custom_name":"Stinger"}}"#;

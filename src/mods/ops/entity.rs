@@ -95,7 +95,11 @@ pub(super) fn room(server: &Server, i: usize) -> usize {
 
 /// Refuses to add to a level that is full of entities.
 pub(super) fn room_for_one(ctx: &mut Ctx, level: usize) -> Result<(), OpError> {
-    if ctx.server()?.levels[level].mod_targets().count() >= ENTITIES {
+    let level = &mut ctx.server()?.levels[level];
+    // Count restored entities before admitting another one. The normal
+    // streaming pass can still be due when a mod acts in a new chunk.
+    level.entities.load_command_entities(level.world);
+    if level.mod_targets().take(ENTITIES).count() >= ENTITIES {
         return Err(format!("the level has {ENTITIES} entities loaded, and mods can add no more").into());
     }
     Ok(())

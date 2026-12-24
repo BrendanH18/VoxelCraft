@@ -181,14 +181,10 @@ impl Server<'_> {
         rotation: Option<[f64; 2]>,
     ) -> Result<Option<Target>, String> {
         self.quietly(|s| {
-            let before = s.levels[level].entities.mobs.len();
-            let new = match s.summon_at(level, pos, mob, data) {
-                Ok((_, new)) => new,
-                Err(e) => {
-                    s.levels[level].entities.mobs.truncate(before);
-                    return Err(e);
-                }
-            };
+            // A failed UUID check can still have brought back the
+            // original owner from disk. It belongs to the level.
+            let (_, target) = s.summon_at(level, pos, mob, data)?;
+            let new = matches!(target, Target::Entity(_, Key::Mob(_))).then_some(target);
             s.levels[level].entities.ensure_mob_ids();
             if let (Some(t), Some(rotation)) = (new, rotation) {
                 s.rotate(t, rotation);
