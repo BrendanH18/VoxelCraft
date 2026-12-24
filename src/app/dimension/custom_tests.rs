@@ -348,10 +348,54 @@ fn safe_mode_keeps_the_generator_selected_by_pack_order_and_exclusions() {
     assert_eq!(repaired.data_packs.config_for_save(), &selection);
 }
 
+fn capture_scene(f: &Folder, name: &str, installed: Arc<Installed>) -> Game {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let catalogue: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("tools/capture_scenes.json")).unwrap()).unwrap();
+    let scene = catalogue["scenes"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap();
+    let pose = scene["pose"].as_array().unwrap().iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+    let mut options = vec!["--creative", "--pose", &pose];
+    if let Some(dimension) = scene["dimension"].as_str() {
+        options.extend(["--dimension", dimension]);
+    }
+    options.extend(scene["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
+    open(f, &options, false, installed)
+}
+
 #[test]
-fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload() {
+fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-lit");
+    workshop(&f);
+    let mut game = capture_scene(&f, "workshop-lit", Arc::new(Installed::none()));
+    let start = game.session.player.pos;
+    super::reload_tests::load(&mut game, start);
+    game.apply_placements();
+    check_crystal(&game, false);
+    game.press_scripted_keys();
+    game.session.settle_deeds(&mut game.mobs.entities);
+    game.session.tick_progress(&game.world, &game.mobs.entities);
+    game.finish_advancements();
+    check_crystal(&game, true);
+}
+
+fn check_crystal(g: &Game, lit: bool) {
     use voxelcraft::commands::blocks::state_java_id;
     use voxelcraft::entity::wither::NETHER_STAR;
+    assert_eq!(g.dimension.name(), ROOM);
+    let entities = &g.mobs.entities.displays;
+    assert_eq!(entities.len(), 3);
+    let shard = entities.iter().find_map(|e| e.slot()).flatten().unwrap();
+    assert_eq!(shard.item, if lit { NETHER_STAR } else { Item::AMETHYST_SHARD });
+    let pedestal = g.world.get_block(IVec3::new(3, 64, 0)).and_then(state_java_id);
+    assert_eq!(pedestal, Some(if lit { "ochre_froglight" } else { "waxed_cut_copper" }));
+    assert!(entities.iter().find_map(|e| e.interaction()).unwrap().interaction.is_none());
+}
+
+#[test]
+fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload() {
     use voxelcraft::session::interact::{UseContext, Used};
     if !crate::app::isolated_pack_test() {
         return;
@@ -365,16 +409,6 @@ fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload()
     super::reload_tests::load(&mut game, AT);
     game.update_arrival();
     run(&mut game, "function workshop:lens");
-    let check = |g: &Game, lit: bool| {
-        assert_eq!(g.dimension.name(), ROOM);
-        let entities = &g.mobs.entities.displays;
-        assert_eq!(entities.len(), 3);
-        let shard = entities.iter().find_map(|e| e.slot()).flatten().unwrap();
-        assert_eq!(shard.item, if lit { NETHER_STAR } else { Item::AMETHYST_SHARD });
-        let pedestal = g.world.get_block(IVec3::new(3, 64, 0)).and_then(state_java_id);
-        assert_eq!(pedestal, Some(if lit { "ochre_froglight" } else { "waxed_cut_copper" }));
-        assert!(entities.iter().find_map(|e| e.interaction()).unwrap().interaction.is_none());
-    };
     let click = |g: &mut Game| {
         g.session.player.yaw = 0.;
         g.session.player.pitch = 0.;
@@ -385,18 +419,18 @@ fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload()
         g.session.tick_progress(&g.world, &g.mobs.entities);
         g.finish_advancements();
     };
-    check(&game, false);
+    check_crystal(&game, false);
     click(&mut game);
-    check(&game, true);
+    check_crystal(&game, true);
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
     let mut game = start();
     super::reload_tests::load(&mut game, AT);
     game.mobs.entities.sync_chunk_entities(&mut game.world);
-    check(&game, true);
+    check_crystal(&game, true);
     click(&mut game);
-    check(&game, false);
+    check_crystal(&game, false);
 }
 
 #[test]
@@ -789,13 +823,7 @@ fn the_split_moonrise_scene_points_only_the_second_player_at_the_ring() {
     let f = Folder::new("split-moonrise");
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let installed = Arc::new(Installed::load(&root.join("examples/mods")));
-    let catalogue: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("tools/capture_scenes.json")).unwrap()).unwrap();
-    let scene = catalogue["scenes"].as_array().unwrap().iter().find(|s| s["name"] == "split-moonrise").unwrap();
-    let pose = scene["pose"].as_array().unwrap().iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-    let mut options = vec!["--creative", "--pose", &pose];
-    options.extend(scene["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()));
-    let mut game = open(&f, &options, false, installed);
+    let mut game = capture_scene(&f, "split-moonrise", installed);
     let start = game.session.player.pos;
     let pad = game.split.capture_dimension.unwrap();
     super::reload_tests::load(&mut game, start);
