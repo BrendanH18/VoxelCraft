@@ -144,6 +144,29 @@ fn a_repeating_block_runs_every_tick_while_powered_or_always_active() {
 }
 
 #[test]
+fn a_chain_can_replace_an_entity_and_address_the_new_object_by_the_same_uuid() {
+    let mut g = Game::new();
+    let commands = [
+        "summon falling_block ~ ~2 ~ {UUID:[I;1,2,3,4]}",
+        "kill 00000001-0000-0002-0000-000300000004",
+        "summon text_display ~ ~2 ~ {UUID:[I;1,2,3,4]}",
+        "tag 00000001-0000-0002-0000-000300000004 add sign",
+    ];
+    for (i, cmd) in commands.into_iter().enumerate() {
+        let kind = if i == 0 { Kind::Impulse } else { Kind::Chain };
+        g.block(P + IVec3::X * i as i32, kind, EAST, i > 0, cmd);
+    }
+    g.world.set_block(P - IVec3::Z, r::REDSTONE_BLOCK);
+    g.tick();
+    for i in 0..4 {
+        assert_eq!(g.success(P + IVec3::X * i), 1, "block {i}");
+    }
+    assert!(g.world.falling_blocks().is_empty());
+    assert_eq!(g.entities.displays.len(), 1);
+    assert!(g.entities.displays[0].tags.has("sign"));
+}
+
+#[test]
 fn chains_run_in_order_in_the_same_tick_up_to_the_sequence_limit() {
     let mut g = Game::new();
     g.block(P, Kind::Impulse, EAST, false, "say a");

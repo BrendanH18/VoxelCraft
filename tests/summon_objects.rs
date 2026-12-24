@@ -175,6 +175,22 @@ fn java_registry_covers_both_command_forms_and_real_targets() {
 }
 
 #[test]
+fn command_spawns_load_their_own_chunk_and_use_half_open_bounds() {
+    let mut g = Game::new();
+    let far = glam::IVec3::new(2000, 150, 2000);
+    assert!(!g.world.is_loaded(far));
+    g.ok("summon fireball 2000 150 2000");
+    assert!(g.world.is_loaded(far));
+    assert_eq!(g.entities.fireballs.len(), 1);
+    assert!(g.world.forced.is_empty());
+    g.ok("summon marker 8 -20000000 8");
+    g.err("summon marker 8 20000000 8");
+    g.err("summon marker 30000000 0 0");
+    g.err("summon marker -30000001 0 0");
+    assert_eq!(g.entities.displays.len(), 1);
+}
+
+#[test]
 fn failed_summons_append_nothing_and_invalid_types_have_a_diagnostic() {
     let mut g = Game::new();
     for id in ["player", "fishing_bobber"] {
@@ -196,7 +212,7 @@ fn failed_summons_append_nothing_and_invalid_types_have_a_diagnostic() {
         "summon falling_block ~ ~ ~ {BlockState:'minecraft:spawner',TileEntityData:{SpawnData:{entity:{id:'bad'}}}}",
         "summon spawner_minecart ~ ~ ~ {SpawnData:{entity:{id:'minecraft:no_such_mob'}}}",
         "summon end_crystal 40000000 0 0",
-        "summon fireball 2000 150 2000",
+        "summon fireball 0 -20000001 0",
     ] {
         g.err(line);
     }

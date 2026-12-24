@@ -36,6 +36,13 @@ pub(super) const BUDGET: u64 = 4_000_000;
 const BLOCK_COST: u64 = 16;
 pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped";
 
+/// `Level.isInSpawnableBounds(BlockPos.containing(pos))` includes each
+/// negative edge, and excludes the positive one.
+pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+    let extent = DVec3::new(30_000_000.0, 20_000_000.0, 30_000_000.0);
+    if pos.cmpge(-extent).all() && pos.cmplt(extent).all() { Ok(()) } else { Err("Invalid position for summon".into()) }
+}
+
 /// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
 pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
     if let Some(left) = allowance {
@@ -1158,14 +1165,24 @@ impl Server<'_> {
         Ok(1)
     }
 
-    /// Whether `/summon` can place anything at `pos`.
-    pub(super) fn summonable_at(&self, level: usize, pos: DVec3) -> Result<(), String> {
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
-            return Err("Invalid position for summon".into());
+    /// SummonCommand checks spawn bounds, including in an unvisited
+    /// dimension. Install just the destination storage chunk, charging
+    /// generation against the command chain's work limit.
+    pub(super) fn summonable_at(&mut self, level: usize, pos: DVec3) -> Result<(), String> {
+        check_spawn_bounds(pos)?;
+        let chunk = self.levels[level].world.entity_chunk(pos);
+        if !self.levels[level].world.chunk_loaded(chunk) {
+            const LOAD: u64 = crate::world::chunk::CHUNK_VOLUME as u64;
+            if self.within().min(BUDGET.saturating_sub(self.spent)) < LOAD {
+                return Err(TOO_MUCH.into());
+            }
+            self.spend(LOAD)?;
+            if !self.levels[level].world.load_chunk_now(chunk) {
+                return Err("Unable to summon entity".into());
+            }
         }
-        if !chunk_loaded(self.levels[level].world, pos.floor().as_ivec3()) {
-            return Err("Unable to summon entity".into());
-        }
+        let level = &mut self.levels[level];
+        level.entities.load_command_entities(level.world);
         Ok(())
     }
 

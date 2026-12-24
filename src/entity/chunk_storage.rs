@@ -413,12 +413,7 @@ impl Entities {
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
         self.drop_superseded();
-        for (_, batches) in world.take_entity_records() {
-            self.restore_batches(batches);
-        }
-        for chunk in world.take_entity_loads() {
-            self.restore_chunk(chunk);
-        }
+        self.restore_loaded_chunks(world);
         self.store_unloaded(world);
         // v1.0 Track 3b: with region storage, stored entities go on to their
         // chunk's record (Java's `EntityStorage.storeEntities`).
@@ -429,6 +424,27 @@ impl Entities {
             world.store_entities(batches);
         }
         self.tell_mods(true);
+    }
+
+    /// Make entities from a synchronously opened chunk visible to the
+    /// next selector and to UUID checks. The current command batch can
+    /// hold indices into any live list, so only append here. The ordinary
+    /// sync pass handles unloads and recovery outside the batch.
+    pub(crate) fn load_command_entities(&mut self, world: &mut World) {
+        if world.has_entity_loads() {
+            self.tell_mods(false);
+            self.restore_loaded_chunks(world);
+            self.tell_mods(true);
+        }
+    }
+
+    fn restore_loaded_chunks(&mut self, world: &mut World) {
+        for (_, batches) in world.take_entity_records() {
+            self.restore_batches(batches);
+        }
+        for chunk in world.take_entity_loads() {
+            self.restore_chunk(chunk);
+        }
     }
 
     /// Reads the mob uids and cart ids saved in the region records written

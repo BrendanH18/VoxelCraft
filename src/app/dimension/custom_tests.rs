@@ -467,6 +467,42 @@ fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
 }
 
 #[test]
+fn summoning_in_a_dormant_room_restores_its_entities_before_testing_an_id() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("summon-room");
+    workshop(&f);
+    let start = || open(&f, &[], false, Arc::new(Installed::none()));
+    let mut game = start();
+    let room = Dimension::from_id(ROOM).unwrap();
+    assert!(game.level_index(room).is_none());
+    let summon = format!("execute in {ROOM} run summon marker 1026.5 65 2.5 {{UUID:[I;1,2,3,4],data:{{saved:1b}}}}");
+    run(&mut game, &summon);
+    let i = game.level_index(room).unwrap();
+    let level = &game.levels[i];
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert!(game.mobs.entities.displays.is_empty());
+    assert_eq!(level.entities.displays.len(), 1);
+    assert!(level.world.is_loaded(IVec3::new(1026, 65, 2)));
+    assert!(!level.world.is_loaded(IVec3::new(0, 65, 2)));
+    assert!(level.world.forced.is_empty());
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = start();
+    let reply = game.run_server_command(None, PermissionLevel::Owners, &summon);
+    assert!(reply.errors.iter().any(|e| e.contains("duplicate UUIDs")), "{reply:?}");
+    run(&mut game, "execute if data entity 00000001-0000-0002-0000-000300000004 data.saved");
+    run(&mut game, &format!("execute in {ROOM} positioned -800 80 32 summon armor_stand run tag @s add remote"));
+    run(&mut game, &format!("execute in {ROOM} if entity @e[type=armor_stand,tag=remote,distance=0..]"));
+    let level = &game.levels[game.level_index(room).unwrap()];
+    assert_eq!(level.entities.displays.len(), 1);
+    assert_eq!(level.entities.decor.len(), 1);
+}
+
+#[test]
 fn function_travel_unvisited_level_edits_and_pack_removal() {
     if !crate::app::isolated_pack_test() {
         return;

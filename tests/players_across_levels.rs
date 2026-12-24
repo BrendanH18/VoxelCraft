@@ -117,6 +117,25 @@ impl Game {
 }
 
 #[test]
+fn explicit_summon_uuids_are_checked_in_the_destination_level() {
+    let mut g = Game::new();
+    for d in ["overworld", "the_nether"] {
+        let cmd = format!("execute in minecraft:{d} run summon marker 8 90 8 {{UUID:[I;1,2,3,4]}}");
+        g.console(&cmd);
+        let (reply, _) = g.with(|s| s.run_as_server(PermissionLevel::Owners, IVec3::ZERO, &cmd));
+        assert!(reply.errors.iter().any(|s| s.contains("duplicate UUIDs")), "{reply:?}");
+    }
+    // Java's bare UUID selector searches levels in server order.
+    g.console("tag 00000001-0000-0002-0000-000300000004 add first");
+    assert!(g.here.displays[0].tags.has("first"));
+    assert!(!g.there.displays[0].tags.has("first"));
+    g.console("kill 00000001-0000-0002-0000-000300000004");
+    g.console("tag 00000001-0000-0002-0000-000300000004 add second");
+    assert!(g.here.displays.is_empty());
+    assert!(g.there.displays[0].tags.has("second"));
+}
+
+#[test]
 fn player_selectors_read_the_whole_player_list() {
     let mut g = Game::new();
     // `findPlayers` without `isWorldLimited`: every online player, the one

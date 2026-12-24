@@ -27,7 +27,7 @@ impl Missing {
     }
 
     pub(super) fn load(self, server: &mut Server<'_>, level: usize) -> Result<(), String> {
-        server.mod_pays(|| self.0.len() as u64 * 32768)?;
+        server.mod_pays(|| self.0.len() as u64 * crate::world::chunk::CHUNK_VOLUME as u64)?;
         for pos in self.0 {
             if !server.levels[level].world.load_chunk_now(IVec3::from_array(pos)) {
                 return Err("That position is not loaded".into());
@@ -87,11 +87,8 @@ impl Server<'_> {
                 return Err("Invalid entity position in template".into());
             }
             let at = transform_vec(e.pos, cmd.mirror, cmd.rotation) + origin.as_dvec3();
-            if at.y.abs() >= 20_000_000.0 {
-                return Err("Invalid position for summon".into());
-            }
-            let p = at.floor().as_ivec3();
-            require(p.with_y(p.y.clamp(world.min_y(), world.max_y() - 1)))?;
+            run::check_spawn_bounds(at)?;
+            missing.require(world, world.entity_chunk(at))?;
         }
         missing.load(self, level)
     }

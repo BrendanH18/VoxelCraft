@@ -42,6 +42,14 @@ struct Game {
 }
 
 const FUNCTIONS: &[(&str, &str)] = &[
+    (
+        "test:replace",
+        concat!(
+            "kill 00000001-0000-0002-0000-000300000004\n",
+            "summon marker ~ ~ ~ {UUID:[I;1,2,3,4]}\n",
+            "tag 00000001-0000-0002-0000-000300000004 add replacement",
+        ),
+    ),
     ("test:hello", "say hi"),
     ("test:two", "say two"),
     ("test:five", "return 5"),
@@ -382,6 +390,23 @@ fn execute_on_follows_relations() {
     g.ok("execute as @e[type=zombie] on owner run say never");
     g.ok("execute on vehicle run say never");
     assert!(g.said().is_empty());
+}
+
+#[test]
+fn a_function_can_reuse_a_removed_objects_uuid_and_find_its_replacement() {
+    let mut g = Game::new();
+    g.ok("summon marker ~ ~ ~ {UUID:[I;1,2,3,4]}");
+    for _ in 0..2 {
+        g.ok("function test:replace");
+        assert_eq!(g.entities.displays.len(), 1);
+        assert!(g.entities.displays[0].tags.has("replacement"));
+        g.ok("tag 00000001-0000-0002-0000-000300000004 remove replacement");
+    }
+    // A living mob is still present during its death animation.
+    g.ok("kill 00000001-0000-0002-0000-000300000004");
+    g.ok("summon cow ~ ~ ~ {UUID:[I;1,2,3,4]}");
+    g.ok("kill 00000001-0000-0002-0000-000300000004");
+    assert!(g.err("summon marker ~ ~ ~ {UUID:[I;1,2,3,4]}").contains("duplicate UUIDs"));
 }
 
 #[test]

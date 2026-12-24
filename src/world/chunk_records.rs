@@ -507,6 +507,12 @@ impl World {
         );
     }
 
+    /// A command may need the identities of objects that just loaded
+    /// before the next regular entity pass.
+    pub(crate) fn has_entity_loads(&self) -> bool {
+        !self.entity_loads.is_empty() || !self.region_records.entities.is_empty()
+    }
+
     /// Entity batches of chunks that loaded from records since the last
     /// call, for the entity pass to bring back.
     pub fn take_entity_records(&mut self) -> Vec<(IVec3, Vec<Props>)> {

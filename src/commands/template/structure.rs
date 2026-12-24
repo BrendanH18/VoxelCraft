@@ -439,7 +439,7 @@ impl Server<'_> {
             // Loading blocks above can have queued entity records that
             // wouldn't otherwise become visible until the next tick.
             let level = &mut self.levels[l];
-            level.entities.sync_chunk_entities(level.world);
+            level.entities.load_command_entities(level.world);
             let all = &*self.levels[l].entities;
             let (min, max) = (origin.as_dvec3(), (origin + size).as_dvec3());
             for key in all.command_targets(self.levels[l].world.falling_blocks().len()) {
