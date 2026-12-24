@@ -5948,6 +5948,12 @@ mod tests {
         c.spawn_light = crate::simulation::lighting::SpawnLight::NIGHT;
         e.update(0.05, &world, &c);
         assert_eq!(raid::no_action_time(&e.mobs[0]), 4);
+        e.mobs[0].flags.set(flags::Flag::NoAi, true);
+        e.update(0.05, &world, &c);
+        assert_eq!(raid::no_action_time(&e.mobs[0]), 4);
+        c.spawn_light = crate::simulation::lighting::SpawnLight::DAY;
+        e.update(0.05, &world, &c);
+        assert_eq!(raid::no_action_time(&e.mobs[0]), 6);
         e.spawn(MobKind::Giant, at + DVec3::Z * 6.0);
         e.mobs[1].persistent = true;
         e.update(0.05, &world, &ctx(at + DVec3::X * 129.0));

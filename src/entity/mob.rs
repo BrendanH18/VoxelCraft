@@ -3253,10 +3253,11 @@ impl Mob {
         let dtf = dt as f32;
         if !self.no_ai() {
             self.idle += dtf;
-            // Monster.updateNoActionTime adds two more ticks in bright light.
-            if self.kind == MobKind::Giant && self.light_magic_value(world, ctx) > 0.5 {
-                self.idle += 2.0 * dtf;
-            }
+        }
+        // Monster.aiStep runs before the NoAI check in LivingEntity.aiStep.
+        // Only the one serverAiStep tick above depends on AI.
+        if self.kind == MobKind::Giant && self.light_magic_value(world, ctx) > 0.5 {
+            self.idle += 2.0 * dtf;
         }
         // R13b: a hit's player source never outlives its hit.
         self.hit_player = None;
