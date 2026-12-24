@@ -483,6 +483,23 @@ fn a_servers_load_function_can_prepare_an_unvisited_room() {
     assert!(reopened.stop_server());
 }
 
+fn end_room(f: &Folder, fight: bool) {
+    let rules = serde_json::json!({
+        "has_skylight":true, "has_ceiling":false, "has_ender_dragon_fight":fight,
+        "min_y":0, "height":256, "logical_height":256, "coordinate_scale":4.0,
+        "infiniburn":"#minecraft:infiniburn_end", "ambient_light":0,
+        "monster_spawn_block_light_limit":0, "monster_spawn_light_level":7
+    });
+    fs::write(
+        workshop(f).join(STEM),
+        serde_json::json!({"type":rules, "generator":{
+            "type":"minecraft:noise","settings":"minecraft:end","biome_source":{"type":"minecraft:the_end"}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_legacy_departure_keeps_the_new_border_for_the_return_portal() {
     if !crate::app::isolated_pack_test() {
@@ -512,26 +529,11 @@ fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
         return;
     }
     let f = Folder::new("custom-type-flags");
-    let pack = workshop(&f);
-    let stem = pack.join(STEM);
-    let mut rules = serde_json::json!({
-        "has_skylight":true, "has_ceiling":false, "has_ender_dragon_fight":false,
-        "min_y":0, "height":256, "logical_height":256, "coordinate_scale":4.0,
-        "infiniburn":"#minecraft:infiniburn_end", "ambient_light":0,
-        "monster_spawn_block_light_limit":0, "monster_spawn_light_level":7
-    });
-    let prepare = |rules: &serde_json::Value| {
-        fs::write(
-            &stem,
-            serde_json::json!({"type":rules, "generator":{
-                "type":"minecraft:noise","settings":"minecraft:end","biome_source":{"type":"minecraft:the_end"}
-            }})
-            .to_string(),
-        )
-        .unwrap();
+    let prepare = |fight| {
+        end_room(&f, fight);
         open(&f, &["--dimension", ROOM, "--pose", "800,67,-401,0,0"], false, Arc::new(Installed::none()))
     };
-    let mut game = prepare(&rules);
+    let mut game = prepare(false);
     assert!(game.world.generator.end().is_some());
     assert!(game.mobs.entities.fight.is_none());
     let pos = game.session.player.pos;
@@ -546,9 +548,10 @@ fn portals_scale_between_types_and_dragon_fights_follow_the_type() {
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
-    rules["has_ender_dragon_fight"] = true.into();
-    let game = prepare(&rules);
+    let game = prepare(true);
     assert!(game.mobs.entities.fight.is_some());
     assert!(game.level_index(Dimension::Nether).is_none());
     assert_eq!(game.portal_trip(Dimension::Nether).target, clamped);
 }
+
+mod gateways;

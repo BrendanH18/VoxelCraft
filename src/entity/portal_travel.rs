@@ -24,6 +24,7 @@
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
+use super::dragon::gateway::Gateways;
 use super::{Entities, MobKind, PlayerId, mounts::MOB_VEHICLE};
 use crate::world::World;
 use crate::world::block::Block;
@@ -152,20 +153,24 @@ pub fn step(
 
 /// v1.0 second gap round R8c: the End fight's dragon fireballs' portal steps
 /// (`AbstractHurtingProjectile.tick` calls `handlePortal`; a 1 × 1 box).
-/// The app holds the fight while gateways are checked, so they step here.
+/// These step separately from fireballs no fight owns.
 /// One that goes leaves as a `dragon_fireballs` batch and arrives as a
 /// fireball no fight owns; a refused Nether trip stays, on cooldown.
 pub fn fight_fireball_departures(
     world: &World,
     fireballs: &mut Vec<super::dragon::DragonFireball>,
     nether_allowed: bool,
-    open: &mut impl FnMut(IVec3) -> bool,
+    gateways: &mut Gateways,
 ) -> (Vec<Departure>, Vec<Refused>) {
     let (mut out, mut refused) = (Vec::new(), Vec::new());
     fireballs.retain_mut(|f| {
-        let Some((kind, entry)) = step(world, square(f.pos, 1.0), true, &mut f.portal_cooldown, open) else {
+        let mut open = |cell| gateways.try_trigger(cell);
+        let Some((kind, entry)) = step(world, square(f.pos, 1.0), true, &mut f.portal_cooldown, &mut open) else {
             return true;
         };
+        if kind == PortalKind::Gateway && !gateways.leads(world, entry) {
+            return true;
+        }
         if kind == PortalKind::Nether && !nether_allowed {
             refused.push(Refused { entry, pos: f.pos });
             return true;
@@ -241,14 +246,15 @@ impl Entities {
     /// that go leave the level (with their passengers) as [`Departure`]s;
     /// `nether_allowed` is the `allow_entering_nether_using_portals` rule
     /// for a trip from here, and a refused trip leaves the entity where it
-    /// is, on cooldown, and is listed as [`Refused`]. `open` is the End
-    /// gateway check. The player's vehicle is the player's to take.
+    /// is, on cooldown, and is listed as [`Refused`]. The player's vehicle
+    /// is the player's to take.
     pub fn portal_departures(
         &mut self,
         world: &World,
         nether_allowed: bool,
-        mut open: impl FnMut(IVec3) -> bool,
+        gateways: &mut Gateways,
     ) -> (Vec<Departure>, Vec<Refused>) {
+        let mut open = |cell| gateways.try_trigger(cell);
         let mut roots: Vec<(Root, PortalKind, IVec3)> = Vec::new();
         let ancestors = self.ridden_ancestors();
         for i in 0..self.mobs.len() {
@@ -376,19 +382,21 @@ impl Entities {
                 roots.push((Root::Stand(i), kind, cell));
             }
         }
-        if roots.is_empty() {
-            return Default::default();
-        }
         let mut refused = Vec::new();
         roots.retain(|&(root, kind, entry)| {
+            if kind == PortalKind::Gateway {
+                return gateways.leads(world, entry);
+            }
             if kind == PortalKind::Nether && !nether_allowed {
                 refused.push(Refused { entry, pos: self.root_pos(root) });
                 return false;
             }
             true
         });
-        let departures = self.take_roots(roots);
-        (departures, refused)
+        if roots.is_empty() {
+            return (Vec::new(), refused);
+        }
+        (self.take_roots(roots), refused)
     }
 
     /// v1.2 Track 4 (GEN-04c): the shulker bullets whose move this tick
@@ -411,19 +419,18 @@ impl Entities {
         (self.take_roots(roots), refused)
     }
 
-    /// v1.2 Track 4 (GEN-04c): `EndGatewayBlock.entityInside` for an entity
-    /// that meets a gateway inside its own tick: the gateway at `cell` lets
-    /// it in unless it is cooling down, and starts cooling. Only the End's
-    /// gateways, which the fight keeps, do.
-    pub(super) fn gateway_lets_in(&mut self, cell: IVec3) -> bool {
-        self.dimension == crate::world::terrain::Dimension::End
-            && self.fight.as_mut().is_some_and(|f| {
-                if f.gateway_entities.cooling(cell) {
-                    return false;
-                }
-                f.gateway_entities.trigger(cell);
-                true
-            })
+    /// A level with a fight still keeps its links and cooldowns there.
+    pub fn gateways(&self) -> &Gateways {
+        self.fight.as_ref().map_or(&self.standalone_gateways, |f| &f.gateway_entities)
+    }
+
+    pub fn gateways_mut(&mut self) -> &mut Gateways {
+        self.fight.as_mut().map_or(&mut self.standalone_gateways, |f| &mut f.gateway_entities)
+    }
+
+    /// `EndGatewayBlock.entityInside` for players and shulker bullets.
+    pub fn gateway_lets_in(&mut self, cell: IVec3) -> bool {
+        self.gateways_mut().try_trigger(cell)
     }
 
     fn root_pos(&self, root: Root) -> DVec3 {
@@ -964,17 +971,17 @@ mod tests {
         e.drop_from_block(Stack::new(Item::DIAMOND, 1), portal);
         e.items[0].pos = DVec3::new(4.5, 65.0, 4.5);
         e.ensure_mob_ids();
-        let (gone, refused) = e.portal_departures(&w, false, |_| true);
+        let (gone, refused) = e.portal_departures(&w, false, &mut Gateways::default());
         assert!(gone.is_empty(), "the rule refuses the trip into the Nether");
         assert_eq!(refused.len(), 2);
         assert_eq!(e.mobs[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN, "set again as it is refused");
         // On cooldown, standing inside only restarts it.
-        let (gone, _) = e.portal_departures(&w, true, |_| true);
+        let (gone, _) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(gone.is_empty());
         assert_eq!(e.mobs[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN - 1);
         e.mobs[0].portal_cooldown = 0;
         e.items[0].portal_cooldown = 0;
-        let (gone, _) = e.portal_departures(&w, true, |_| true);
+        let (gone, _) = e.portal_departures(&w, true, &mut Gateways::default());
         assert_eq!(gone.len(), 2);
         assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
         assert!(e.mobs.is_empty() && e.items.is_empty());
@@ -1012,7 +1019,7 @@ mod tests {
         e.decor.push(super::super::decor::Decor::dispensed_stand(portal, 90.0));
         let frame = super::super::decor::Decor::structure_frame(portal, IVec3::X, Stack::new(Item::DIAMOND, 1));
         e.decor.push(frame);
-        let (mut gone, refused) = e.portal_departures(&w, true, |_| true);
+        let (mut gone, refused) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(refused.is_empty());
         assert_eq!(gone.len(), 8, "the bullet isn't the start of tick's: {gone:?}");
         assert_eq!(e.shulker_bullets.len(), 1);
@@ -1090,7 +1097,7 @@ mod tests {
         e.wild_dragons.fireballs.push(ball);
         // Elsewhere, a crystal stays.
         e.crystals.place(DVec3::new(10.5, 66.0, 10.5));
-        let (gone, refused) = e.portal_departures(&w, true, |_| true);
+        let (gone, refused) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(refused.is_empty());
         assert_eq!(gone.len(), 2, "{gone:?}");
         assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
@@ -1098,12 +1105,12 @@ mod tests {
         assert!(e.wild_dragons.fireballs.is_empty());
         // The fight's fireballs step beside the gateways.
         let mut fight_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
-        let (more, kept) = fight_fireball_departures(&w, &mut fight_balls, true, &mut |_| true);
+        let (more, kept) = fight_fireball_departures(&w, &mut fight_balls, true, &mut Gateways::default());
         assert!(fight_balls.is_empty() && kept.is_empty());
         assert_eq!(more.len(), 1);
         // A refused Nether trip keeps it, on its cooldown.
         let mut refused_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
-        let (none, kept) = fight_fireball_departures(&w, &mut refused_balls, false, &mut |_| true);
+        let (none, kept) = fight_fireball_departures(&w, &mut refused_balls, false, &mut Gateways::default());
         assert!(none.is_empty() && kept.len() == 1 && refused_balls.len() == 1);
         assert_eq!(refused_balls[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN);
         let mut to = Entities::new(2);
@@ -1224,7 +1231,7 @@ mod tests {
         e.ensure_mob_ids();
         e.mobs[0].player_passenger = Some(PlayerId::HOST);
         let vehicle = e.mount_for_player(PlayerId::HOST).unwrap();
-        assert!(e.portal_departures(&w, true, |_| true).0.is_empty());
+        assert!(e.portal_departures(&w, true, &mut Gateways::default()).0.is_empty());
         // A host travelling with the vehicle receives its new level ID.
         let v = e.take_vehicle(vehicle).unwrap();
         let mut to = Entities::new(2);

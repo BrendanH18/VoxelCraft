@@ -169,7 +169,7 @@ impl Pearl {
     pub(super) fn update<W: super::MobWorld + ?Sized>(
         &mut self,
         tick: &mut ProjectileTick<'_, W>,
-        mut gateways: Option<&mut super::dragon::gateway::Gateways>,
+        gateways: &mut super::dragon::gateway::Gateways,
     ) -> bool {
         let (dt, world, mobs, rng, events, boss) =
             (tick.dt, tick.world, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events, tick.boss);
@@ -196,15 +196,12 @@ impl Pearl {
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
             let cell = next.floor().as_ivec3();
-            // Gateways take the thrower through, like Java's; one cooling
-            // down lets the pearl fly on through it (`entityInside` does
-            // nothing), and one it uses starts cooling (`triggerCooldown`).
+            // The game takes the thrower through directly. A gateway
+            // cooling down or without a destination lets the pearl fly on.
             if world.block(cell) == Some(crate::world::block::Block::END_GATEWAY)
-                && !gateways.as_deref().is_some_and(|g| g.cooling(cell))
+                && gateways.try_trigger(cell)
+                && gateways.leads(world, cell)
             {
-                if let Some(g) = gateways.as_deref_mut() {
-                    g.trigger(cell);
-                }
                 events.push(EntityEvent::PearlGateway { owner: self.owner, cell, pos: self.pos });
                 return false;
             }
@@ -283,7 +280,7 @@ mod tests {
         for _ in 0..400 {
             if !pearl.update(
                 &mut ProjectileTick::at(world, &ctx(vec![]), mobs, &Default::default(), &mut rng, &mut events),
-                None,
+                &mut Default::default(),
             ) {
                 break;
             }

@@ -695,7 +695,9 @@ impl Entities {
         if let Some((kind, cell)) = super::portal_travel::touched_portal(world, lo, hi)
             && (kind != crate::world::portal::PortalKind::Gateway || self.gateway_lets_in(cell))
         {
-            if b.portal_cooldown > 0 {
+            if b.portal_cooldown > 0
+                || (kind == crate::world::portal::PortalKind::Gateway && !self.gateways().leads(world, cell))
+            {
                 b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
             } else if kind == crate::world::portal::PortalKind::Nether && !self.nether_trips {
                 b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;

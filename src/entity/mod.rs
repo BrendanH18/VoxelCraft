@@ -1095,6 +1095,12 @@ pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) ->
 
 /// World queries mobs need beyond plain block access.
 pub trait MobWorld: BlockSource {
+    /// Whether a gateway without a saved link can use a generated return
+    /// destination or search for an exit in this level.
+    fn unlinked_gateway_leads(&self, _cell: IVec3) -> bool {
+        false
+    }
+
     /// Edits since this navigator's cursor, current cursor and history overflow.
     /// Immutable reads let all navigators consume changes independently.
     fn navigation_updates(&self, since: u64, _visit: &mut dyn FnMut(IVec3)) -> (u64, bool) {
@@ -1291,6 +1297,10 @@ pub trait MobWorld: BlockSource {
 }
 
 impl MobWorld for World {
+    fn unlinked_gateway_leads(&self, cell: IVec3) -> bool {
+        self.generator.dimension == crate::world::terrain::Dimension::End || self.return_gateway_exit(cell).is_some()
+    }
+
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
     }
@@ -1884,14 +1894,16 @@ pub struct Entities {
     decor_clock: u64,
     /// Entities of unloaded chunks, out of the level until their chunk loads.
     storage: chunk_storage::EntityStorage,
-    /// The dragon fight, in the End.
+    /// The dragon fight, in levels whose type enables it.
     pub fight: Option<dragon::Fight>,
+    /// Gateways of a level without a dragon fight. See [`Entities::gateways`].
+    standalone_gateways: dragon::gateway::Gateways,
     /// v1.0 Track 7: Ender Dragons no fight owns (spawn eggs), in any dimension.
     pub wild_dragons: dragon::Wild,
     /// v0.16 Track G: End crystals, in any dimension (the End's tick with
     /// the fight).
     pub crystals: crystal::Crystals,
-    /// Game time the crystals haven't run as whole ticks (outside the End).
+    /// Partial tick for crystals and gateways in levels without a fight.
     crystal_time: f64,
     /// Java `doMobLoot`; set by the world before each update.
     pub mob_loot: bool,
@@ -2246,6 +2258,7 @@ impl Entities {
             decor_clock: 0,
             storage: Default::default(),
             fight: None,
+            standalone_gateways: Default::default(),
             wild_dragons: dragon::Wild::default(),
             crystals: crystal::Crystals::default(),
             crystal_time: 0.0,

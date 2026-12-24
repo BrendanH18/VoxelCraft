@@ -4583,11 +4583,13 @@ track this build. Work is in progress on three parts.
   `/execute in`, portals, personal and world spawns, maps and the LAN login.
   A pack selection that adds dimensions with custom noise, features or
   biomes fails with a diagnostic. Changes to level definitions take effect
-  when the world reopens.
+  when the world reopens. [End gateways](verification/2026-12-24-v1.15-gateways.md)
+  use known exits within their level. Only the built-in End creates
+  missing exits.
 - **Map making** brings barriers, lights, structure blocks and structure
   voids, jigsaws, the debug stick, `/summon` across entity types, entity
-  flags and displays. The five blocks, invisible markers, saved templates
-  and structure editor have reached the integration branch. The test
+  flags and displays. The five blocks, saved templates, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
+  and [display entities](verification/2026-12-24-v1.15-display-entities.md) are integrated. The test
   blocks remain outside this build.
 - **Independent controller and CLI players** can stay behind when the
   host travels. The first changes route controls, menus, commands and

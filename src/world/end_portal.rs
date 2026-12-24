@@ -324,6 +324,11 @@ impl World {
     /// v0.16 Track G: the gateway exit search for the gateway at `entry`
     /// against the End as it stands (see [`gateway_exit`]).
     pub fn find_gateway_exit(&self, entry: IVec3) -> Option<GatewayExit> {
+        // TheEndGatewayBlockEntity.getPortalPosition checks the level key.
+        // A custom level can use the same terrain and still has no search.
+        if self.generator.dimension != super::terrain::Dimension::End {
+            return None;
+        }
         let end = self.generator.end()?;
         Some(gateway_exit(end, &|c| self.section_data(c), entry, self.max_y()))
     }

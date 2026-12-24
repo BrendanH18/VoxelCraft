@@ -540,15 +540,14 @@ impl Game {
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
+        // Register new return gateways at age 0 before a traveller can
+        // start their cooldown.
+        for g in std::mem::take(&mut self.world.generated_gateways) {
+            self.mobs.entities.gateways_mut().placed(g);
+        }
         // v1.0 final Track F2: entities through portals, before they move.
         self.entity_portals();
         self.mobs.entities.tell_mods(true);
-        // Return gateways generated since: new block entities, age 0.
-        for g in std::mem::take(&mut self.world.generated_gateways) {
-            if let Some(fight) = &mut self.mobs.entities.fight {
-                fight.gateway_entities.placed(g);
-            }
-        }
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
         let phase = match self.dimension {
             crate::world::terrain::Dimension::Custom(_) => self.dimension.visual_moon_phase(self.day_count),
@@ -1914,15 +1913,15 @@ impl Game {
                 EntityEvent::PearlGateway { owner, pos, .. } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
-                EntityEvent::PearlGateway { owner, cell, pos } => {
+                EntityEvent::PearlGateway { owner, cell, .. } => {
                     if owner == PlayerId::HOST {
                         if !self.session.vitals.is_dead() {
                             self.enter_gateway(cell);
                         }
-                    } else {
-                        // Agents can't travel by gateway yet: the pearl
-                        // lands at its mouth instead.
-                        self.pearl_landed(owner, pos);
+                    } else if let Some(name) =
+                        self.agents.players.iter().find(|(_, bot)| bot.id == owner).map(|(name, _)| name.clone())
+                    {
+                        self.guest_gateway(&name, cell);
                     }
                 }
                 EntityEvent::DragonKilled { first } => {

@@ -669,11 +669,12 @@ impl Entities {
             fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
             // The End's crystals tick with the fight.
             fight.update_beside(dt, world, ctx, &mut self.rng, &mut self.crystals, &self.wild_dragons, &mut events);
-        } else if !self.crystals.is_empty() {
+        } else if !self.crystals.is_empty() || !self.standalone_gateways.list.is_empty() {
             self.crystal_time += dt;
             while self.crystal_time >= 0.05 - 1e-9 {
                 self.crystal_time -= 0.05;
                 self.crystals.tick(world, false, &mut events);
+                self.standalone_gateways.tick(world);
             }
         } else {
             self.crystal_time = 0.0;
@@ -900,7 +901,7 @@ impl Entities {
                 keep
             });
             // Thrown things are removed when they hit (`Projectile.onHit`).
-            let mut gateways = self.fight.as_mut().map(|f| &mut f.gateway_entities);
+            let gateways = self.fight.as_mut().map_or(&mut self.standalone_gateways, |f| &mut f.gateway_entities);
             let pearl_tickets = &mut self.pearl_tickets;
             self.pearls.retain_mut(|p| {
                 // v1.0 final F11: a pearl ticks where its chunk is
@@ -912,7 +913,7 @@ impl Entities {
                 }
                 let from = tick.events.len();
                 sculk.flies("ender_pearl", Default::default());
-                let keep = p.update(&mut tick, gateways.as_deref_mut());
+                let keep = p.update(&mut tick, gateways);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
                 }

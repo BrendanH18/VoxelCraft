@@ -3,7 +3,7 @@
 //! vehicle taking them with it.
 //!
 //! [`crate::entity::portal_travel`] takes an entity that goes out of the
-//! level. Through an End gateway it stays in the End and arrives at once.
+//! level. An End gateway always leads within that same level.
 //! Bound for another dimension it is a [`PortalArrival`] until it gets
 //! there. v1.0 final F11: the destination runs whether or not the host is
 //! in it ([`super::levels`]), so that is at once, or as soon as the ground
@@ -38,6 +38,27 @@ const FALLING_MOTION_KEY: &str = "falling_block_motion";
 /// At most this many travellers wait; later ones stay where they are.
 const MAX_PORTAL_ARRIVALS: usize = 4096;
 
+/// How `TheEndGatewayBlockEntity.getPortalPosition` uses the destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GatewayKind {
+    /// A generated return gateway leads to this exact block's bottom centre.
+    Exact,
+    /// Find a place to stand near a previously linked gateway.
+    Linked,
+    /// Build and link a new gateway, with an island if the search found void.
+    New { entry: IVec3, island: Option<IVec3> },
+}
+
+impl GatewayKind {
+    pub(super) fn radius(self) -> i32 {
+        match self {
+            Self::Exact => 0,
+            Self::Linked | Self::New { island: None, .. } => 6,
+            Self::New { island: Some(_), .. } => 16,
+        }
+    }
+}
+
 /// Where a traveller to another dimension comes out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Route {
@@ -50,9 +71,9 @@ pub(super) enum Route {
     EndSpawn { vel: DVec3 },
     /// Out of the End: the world spawn's top (`Entity.adjustSpawnLocation`).
     WorldSpawn { vel: DVec3 },
-    /// A vehicle saved while the host it carries through an End gateway
-    /// waits to arrive: the gateway's exit, found already.
-    At { pos: DVec3, vel: DVec3 },
+    /// A known position. A linked gateway still needs a search for a
+    /// place to stand once the ground at that position has loaded.
+    At { pos: DVec3, vel: DVec3, linked_gateway: bool },
 }
 
 /// A traveller waiting for its dimension to load.
@@ -114,10 +135,13 @@ pub(super) fn arrivals_text(arrivals: &[PortalArrival]) -> String {
                 v["route"] = "world_spawn".into();
                 v["vel"] = v3(*vel);
             }
-            Route::At { pos, vel } => {
+            Route::At { pos, vel, linked_gateway } => {
                 v["route"] = "at".into();
                 v["pos"] = v3(*pos);
                 v["vel"] = v3(*vel);
+                if *linked_gateway {
+                    v["linked_gateway"] = true.into();
+                }
             }
         }
         v
@@ -149,7 +173,11 @@ pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
             }
             "end_spawn" => Route::EndSpawn { vel },
             "world_spawn" => Route::WorldSpawn { vel },
-            "at" => Route::At { pos: read_v3(&v["pos"])?, vel },
+            "at" => Route::At {
+                pos: read_v3(&v["pos"])?,
+                vel,
+                linked_gateway: v["linked_gateway"].as_bool().unwrap_or(false),
+            },
             _ => return None,
         };
         let batch = v["batch"]
@@ -190,12 +218,16 @@ impl Game {
                 Some(Arrival::PortalAt(at, trip)) => Some((self.dimension, Route::NetherAt(at, trip))),
                 Some(Arrival::EndSpawn { .. }) => Some((Dimension::End, Route::EndSpawn { vel: v.vel })),
                 Some(Arrival::SpawnTop { vel }) => Some((self.dimension, Route::WorldSpawn { vel })),
-                Some(Arrival::Gateway { exit, .. }) => {
-                    Some((self.dimension, Route::At { pos: exit.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), vel: v.vel }))
+                Some(Arrival::Gateway { exit, kind, .. }) => {
+                    let height = if matches!(kind, GatewayKind::New { .. }) { 1.0 } else { 0.0 };
+                    let pos = exit.as_dvec3() + DVec3::new(0.5, height, 0.5);
+                    let linked_gateway = kind == GatewayKind::Linked;
+                    Some((self.dimension, Route::At { pos, vel: v.vel, linked_gateway }))
                 }
                 _ => None,
             };
-            let (to, route) = route.unwrap_or((self.dimension, Route::At { pos: v.pos, vel: DVec3::ZERO }));
+            let fallback = Route::At { pos: v.pos, vel: DVec3::ZERO, linked_gateway: false };
+            let (to, route) = route.unwrap_or((self.dimension, fallback));
             out.push(PortalArrival { to, route, width: v.width, height: v.height, yaw: v.yaw, batch: v.batch.clone() });
         }
         out
@@ -235,38 +267,27 @@ impl Game {
         }
         self.resolve_waiting();
         let nether_allowed = self.gamerules.portal_allows_trip_from(self.dimension);
-        let in_end = self.dimension == Dimension::End;
-        let mut fight = self.mobs.entities.fight.take();
-        // R8c: the fight's dragon fireballs step below, beside the gateways.
-        let mut fireballs = fight.as_mut().map(|f| std::mem::take(&mut f.fireballs)).unwrap_or_default();
-        // `EndGatewayBlock.entityInside`: a gateway not cooling down starts
-        // its cooldown and lets the entity in.
-        let mut open = |cell: IVec3| {
-            in_end
-                && fight.as_mut().is_some_and(|f| {
-                    if f.gateway_entities.cooling(cell) {
-                        return false;
-                    }
-                    f.gateway_entities.trigger(cell);
-                    true
-                })
-        };
+        // Share the level's cooldowns with players, projectiles and falling blocks.
+        let mut gateways = std::mem::take(self.mobs.entities.gateways_mut());
         let (mut departures, mut refused) =
-            self.mobs.entities.portal_departures(&self.world, nether_allowed, &mut open);
+            self.mobs.entities.portal_departures(&self.world, nether_allowed, &mut gateways);
         // v1.0 second gap round R8c: the fight's dragon fireballs.
-        if !fireballs.is_empty() {
+        if let Some(fight) = &mut self.mobs.entities.fight
+            && !fight.fireballs.is_empty()
+        {
             let (gone, kept) = crate::entity::portal_travel::fight_fireball_departures(
                 &self.world,
-                &mut fireballs,
+                &mut fight.fireballs,
                 nether_allowed,
-                &mut open,
+                &mut gateways,
             );
             departures.extend(gone);
             refused.extend(kept);
         }
         // v1.0 second gap round R8b: falling blocks, which the world keeps.
         let falling = self.world.falling_portal_departures(|world, aabb, cooldown| {
-            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut open)
+            crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |cell| gateways.try_trigger(cell))
+                .filter(|&(kind, cell)| kind != PortalKind::Gateway || gateways.leads(world, cell))
         });
         for (kind, entry, f) in falling {
             let feet = f.pos + DVec3::new(0.5, 0.0, 0.5);
@@ -296,10 +317,7 @@ impl Game {
                 batch,
             });
         }
-        if let Some(f) = fight.as_mut() {
-            f.fireballs.append(&mut fireballs);
-        }
-        self.mobs.entities.fight = fight;
+        *self.mobs.entities.gateways_mut() = gateways;
         // A refused trip still owes the Nether its exit portal, as the
         // host's does (v1.0 gap Track 8c).
         for r in refused {
@@ -369,62 +387,64 @@ impl Game {
         });
     }
 
-    /// `EndGatewayBlock.getPortalDestination` for an entity: to the
-    /// gateway's exit, keeping its motion and facing (`Relative.DELTA`,
-    /// `ROTATION`), building the exit gateway (and its island) and linking
-    /// it the first time. An exit the game can't reach yet (its ground not
-    /// loaded) leaves the entity where it was.
+    /// `EndGatewayBlock.getPortalDestination` keeps motion and facing.
+    /// A return gateway's exact exit can be far outside the loaded area.
     fn entity_through_gateway(&mut self, d: Departure) {
-        let stay = |game: &mut Self, d: &Departure| {
-            game.arrive_batch(&d.batch, d.pos, Some(d.vel), 0.0);
-        };
-        if self.dimension != Dimension::End || self.world.get_block(d.entry) != Some(Block::END_GATEWAY) {
-            return stay(self, &d);
+        if let Some((exit, kind)) = self.gateway_destination(d.entry) {
+            if self.world.ground_loaded(exit, kind.radius()) {
+                let pos = self.finish_gateway(exit, kind);
+                self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
+                self.place_portal_ticket(pos.floor().as_ivec3());
+                return;
+            }
+            if !matches!(kind, GatewayKind::New { .. }) && self.portal_arrivals.len() < MAX_PORTAL_ARRIVALS {
+                self.place_portal_ticket(exit);
+                let pos = exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                self.portal_arrivals.push(PortalArrival {
+                    to: self.dimension,
+                    route: Route::At { pos, vel: d.vel, linked_gateway: kind == GatewayKind::Linked },
+                    width: d.width,
+                    height: d.height,
+                    yaw: d.yaw,
+                    batch: d.batch,
+                });
+                return;
+            }
         }
-        let Some(pos) = self.gateway_exit(d.entry) else { return stay(self, &d) };
-        self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
-        // v1.0 final F11: `PLACE_PORTAL_TICKET` where it comes out.
-        self.place_portal_ticket(pos.floor().as_ivec3());
+        self.arrive_batch(&d.batch, d.pos, Some(d.vel), 0.0);
     }
 
-    /// Where something going through the End gateway at `entry` comes out,
-    /// building the exit gateway (and its island) and linking it the first
-    /// time; `None` while that exit's ground hasn't loaded.
-    pub(super) fn gateway_exit(&mut self, entry: IVec3) -> Option<DVec3> {
-        let fight = self.mobs.entities.fight.as_ref()?;
-        let known = fight.gateway_exit(entry);
-        let exact = self.world.return_gateway_exit(entry);
-        let loaded = |game: &Self, at: IVec3, r: i32| {
-            [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
-                .iter()
-                .all(|&(dx, dz)| game.world.column_loaded(at.x + dx, at.z + dz))
-        };
-        match (known, exact) {
-            (Some(exit), _) if loaded(self, exit, 6) => {
-                if self.world.get_block(exit) != Some(Block::END_GATEWAY) {
-                    self.world.build_gateway(exit);
-                }
-                Some(self.world.gateway_arrival(exit))
-            }
-            (None, Some(exit)) if loaded(self, exit, 0) => Some(exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-            (None, None) => match self.world.find_gateway_exit(entry) {
-                Some(found) if loaded(self, found.exit, if found.island.is_some() { 16 } else { 6 }) => {
-                    if let Some(origin) = found.island {
-                        self.world.build_end_island(origin);
-                    }
-                    if self.world.get_block(found.exit) != Some(Block::END_GATEWAY) {
-                        self.world.build_gateway(found.exit);
-                    }
-                    if let Some(fight) = &mut self.mobs.entities.fight {
-                        fight.link_gateways(entry, found.exit);
-                        fight.link_gateways(found.exit, entry);
-                    }
-                    Some(self.world.gateway_arrival(found.exit))
-                }
-                _ => None,
-            },
-            _ => None,
+    /// All travellers consult the same level's saved links and generated
+    /// return gateways. Only the built-in End can search for a missing exit.
+    pub(super) fn gateway_destination(&self, entry: IVec3) -> Option<(IVec3, GatewayKind)> {
+        if self.world.get_block(entry) != Some(Block::END_GATEWAY) {
+            return None;
         }
+        if let Some(exit) = self.mobs.entities.gateways().exit(entry) {
+            return Some((exit, GatewayKind::Linked));
+        }
+        if let Some(exit) = self.world.return_gateway_exit(entry) {
+            return Some((exit, GatewayKind::Exact));
+        }
+        let found = self.world.find_gateway_exit(entry)?;
+        Some((found.exit, GatewayKind::New { entry, island: found.island }))
+    }
+
+    /// The destination's ground has loaded. Exact exits leave it untouched.
+    pub(super) fn finish_gateway(&mut self, exit: IVec3, kind: GatewayKind) -> DVec3 {
+        if kind == GatewayKind::Exact {
+            return exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        }
+        if let GatewayKind::New { island: Some(origin), .. } = kind {
+            self.world.build_end_island(origin);
+        }
+        if self.dimension == Dimension::End && self.world.get_block(exit) != Some(Block::END_GATEWAY) {
+            self.world.build_gateway(exit);
+        }
+        if let GatewayKind::New { entry, .. } = kind {
+            self.mobs.entities.gateways_mut().link(entry, exit);
+        }
+        self.world.gateway_arrival(exit)
     }
 
     /// Arriving in a dimension, the travellers waiting for it come first,
@@ -499,7 +519,9 @@ impl Game {
             Route::NetherAt(at, _) => (at, 2),
             Route::EndSpawn { .. } => (crate::world::end::SPAWN, 2),
             Route::WorldSpawn { .. } => (self.world_spawn, 0),
-            Route::At { pos, .. } => (pos.floor().as_ivec3(), 0),
+            Route::At { pos, linked_gateway, .. } => {
+                (pos.floor().as_ivec3(), if linked_gateway { GatewayKind::Linked.radius() } else { 0 })
+            }
         }
     }
 
@@ -550,7 +572,11 @@ impl Game {
                 (end_spawn_arrival(), vel, std::f32::consts::PI - yaw)
             }
             Route::WorldSpawn { vel } => (self.spawn_top(), vel, 0.0),
-            Route::At { pos, vel } => (pos, vel, 0.0),
+            Route::At { pos, vel, linked_gateway } => {
+                let at =
+                    if linked_gateway { self.finish_gateway(pos.floor().as_ivec3(), GatewayKind::Linked) } else { pos };
+                (at, vel, 0.0)
+            }
         };
         Some((pos, vel, turn, ticket_at))
     }

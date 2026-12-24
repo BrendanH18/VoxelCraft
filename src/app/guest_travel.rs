@@ -582,12 +582,8 @@ impl Game {
                 continue;
             }
             // A gateway whose exit is still loading.
-            if let Some(entry) = bot.gateway {
-                if self.guest_gateway(&name, entry)
-                    && let Some(bot) = self.agents.players.get_mut(&name)
-                {
-                    bot.gateway = None;
-                }
+            if let Some(entry) = bot.gateway.take() {
+                self.guest_gateway(&name, entry);
                 continue;
             }
             let s = &bot.agent.session;
@@ -595,11 +591,8 @@ impl Game {
             let aabb = s.player.collision_shape().aabb(s.player.pos);
             let mut inside = None;
             if touches {
-                if in_end && let Some(cell) = touching(&self.world, aabb, Block::END_GATEWAY, (0.0, 1.0)) {
-                    if let Some(fight) = &mut self.mobs.entities.fight
-                        && !fight.gateway_entities.cooling(cell)
-                    {
-                        fight.gateway_entities.trigger(cell);
+                if let Some(cell) = touching(&self.world, aabb, Block::END_GATEWAY, (0.0, 1.0)) {
+                    if s.sleeping.is_none() && s.player.vehicle.is_none() && self.mobs.entities.gateway_lets_in(cell) {
                         inside = Some((PortalKind::Gateway, cell));
                     }
                 } else if let Some(cell) = touching(&self.world, aabb, Block::END_PORTAL, (6.0 / 16.0, 0.75)) {
@@ -657,37 +650,30 @@ impl Game {
                     self.depart_player(&name, Dimension::End, TripRoute::Portal(Route::EndSpawn { vel }));
                 }
                 PortalKind::Gateway => {
-                    if !self.guest_gateway(&name, entry)
-                        && let Some(bot) = self.agents.players.get_mut(&name)
-                    {
-                        bot.gateway = Some(entry);
-                    }
+                    self.guest_gateway(&name, entry);
                 }
             }
         }
     }
 
-    /// `EndGatewayBlock.getPortalDestination` for guest `name`: within the
-    /// End to the exit of the gateway at `entry`, keeping motion and
-    /// facing. Returns false while the exit's ground is still loading (a
-    /// `PORTAL` ticket there loads it, as the host's `Arrival::Gateway`
-    /// waits), true once through or if the gateway went.
+    /// The guest stays in this level and keeps motion and facing. A valid
+    /// destination returns true even while its ticket loads the ground.
     pub(super) fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
-        let alive = self.agents.players.get(name).is_some_and(|b| !b.agent.session.vitals.is_dead());
-        if !alive || self.dimension != Dimension::End || self.world.get_block(entry) != Some(Block::END_GATEWAY) {
+        let Some(bot) = self.agents.players.get(name) else { return false };
+        if bot.agent.session.vitals.is_dead() {
+            return false;
+        }
+        let Some((exit, kind)) = self.gateway_destination(entry) else { return false };
+        if !self.world.ground_loaded(exit, kind.radius()) {
+            self.place_portal_ticket(exit);
+            if let Some(bot) = self.agents.players.get_mut(name) {
+                bot.gateway = Some(entry);
+            }
             return true;
         }
-        let Some(at) = self.gateway_exit(entry) else {
-            let Some(fight) = &self.mobs.entities.fight else { return true };
-            let target = fight
-                .gateway_exit(entry)
-                .or_else(|| self.world.return_gateway_exit(entry))
-                .or_else(|| self.world.find_gateway_exit(entry).map(|f| f.exit));
-            let Some(target) = target else { return true };
-            self.place_portal_ticket(target);
-            return false;
-        };
+        let at = self.finish_gateway(exit, kind);
         if let Some(bot) = self.agents.players.get_mut(name) {
+            bot.gateway = None;
             bot.agent.session.stop_riding(&mut self.mobs.entities);
             bot.agent.session.player.pos = at;
             bot.agent.previous_pos = at;

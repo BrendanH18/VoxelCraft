@@ -22,6 +22,7 @@ use crate::world::storage::{self, SavedChunks, Storage};
 use crate::world::terrain::Dimension;
 
 use super::Game;
+use super::portal_travel::GatewayKind;
 
 /// `Player.getDimensionChangingDelay`: 10 ticks, in seconds.
 const PORTAL_COOLDOWN: f64 = 10.0 / 20.0;
@@ -85,7 +86,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 74] = [
+pub(super) const DIMENSION_KEYS: [&str; 75] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
@@ -123,6 +124,7 @@ pub(super) const DIMENSION_KEYS: [&str; 74] = [
     "spawners",
     "brewing",
     "dragon",
+    "end_gateways",
     "villagers",
     "redstone",
     "automation",
@@ -212,13 +214,8 @@ pub(super) enum Arrival {
     /// player entered the portal with, turned to face west
     /// ([`crate::world::portal::end_arrival_motion`], v1.0 gap Track 4c).
     EndSpawn { vel: DVec3 },
-    /// Through an End gateway at `from` to the one at `exit`, which is
-    /// built (after the `EndIslandFeature` island at `island`, if any) and
-    /// linked back if it's new. The traveller keeps `vel` (Java's
-    /// `Relative.DELTA`). An `exact` exit (a generation 7 return gateway's,
-    /// `end_gateway_return`) is a spot, not a gateway: the traveller
-    /// arrives at its bottom centre and nothing is built.
-    Gateway { exit: IVec3, from: IVec3, island: Option<IVec3>, link: bool, vel: DVec3, exact: bool },
+    /// A same-level gateway keeps the traveller's motion (`Relative.DELTA`).
+    Gateway { exit: IVec3, kind: GatewayKind, vel: DVec3 },
     /// v1.0 final Track F2: riding out of the End through its exit portal:
     /// the vehicle's arrival, the world spawn's top
     /// (`Entity.adjustSpawnLocation`), keeping `vel`, with the player aboard.
@@ -540,6 +537,12 @@ pub(super) fn restore_contents(
     if let Some(fight) = &mut entities.fight {
         fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
     }
+    // A pack may enable or disable its fight between visits. Keep the
+    // gateway sections in either case, without starting a fight for them.
+    let gateways = props.get("end_gateways").or_else(|| props.get("dragon").filter(|_| entities.fight.is_none()));
+    if let Some(saved) = gateways {
+        entities.gateways_mut().load_sections(saved.split(';'));
+    }
 }
 
 /// The save belongs to the vehicle's level. Park offline riders and
@@ -676,6 +679,8 @@ impl Game {
         }
         if let Some(fight) = &self.mobs.entities.fight {
             props.insert("dragon".to_string(), fight.serialize(&self.mobs.entities.crystals));
+        } else if !self.mobs.entities.gateways().list.is_empty() {
+            props.insert("end_gateways".to_string(), self.mobs.entities.gateways().serialize());
         }
         // v1.0 final F11: `TicketStorage`'s persistent tickets, only when
         // there are some.
@@ -1048,7 +1053,7 @@ impl Game {
             Arrival::PortalAt(p, _) => (p, 2),
             Arrival::EndSpawn { .. } => (crate::world::end::SPAWN, 2),
             // Room for the gateway's arrival search and a new island.
-            Arrival::Gateway { exit, island, .. } => (exit, if island.is_some() { 16 } else { 6 }),
+            Arrival::Gateway { exit, kind, .. } => (exit, kind.radius()),
             Arrival::SpawnTop { .. } | Arrival::Respawn => {
                 if self.dimension != self.world_spawn_dimension {
                     return self.redirect_respawn(self.world_spawn_dimension, arrival);
@@ -1184,26 +1189,11 @@ impl Game {
                 self.session.player.pitch = self.session.take_respawn_pitch();
                 at
             }
-            Arrival::Gateway { exit, exact: true, .. } => {
-                // An end gateway teleports silently in Java (R16).
-                self.portal_cooldown = PORTAL_COOLDOWN;
-                exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
-            }
-            Arrival::Gateway { exit, from, island, link, .. } => {
-                if let Some(origin) = island {
-                    self.world.build_end_island(origin);
-                }
-                if self.world.get_block(exit) != Some(Block::END_GATEWAY) {
-                    self.world.build_gateway(exit);
-                }
-                if link && let Some(fight) = &mut self.mobs.entities.fight {
-                    fight.link_gateways(from, exit);
-                    fight.link_gateways(exit, from);
-                }
+            Arrival::Gateway { exit, kind, .. } => {
                 // An end gateway teleports silently in Java (R16).
                 // `handlePortal` sets the cooldown as it teleports.
                 self.portal_cooldown = PORTAL_COOLDOWN;
-                self.world.gateway_arrival(exit)
+                self.finish_gateway(exit, kind)
             }
         };
         self.relocate_agents();
@@ -1283,22 +1273,12 @@ impl Game {
     /// Takes the player through the End gateway at `cell`: to its known
     /// exit, or out to the outer islands the first time.
     pub(super) fn enter_gateway(&mut self, cell: IVec3) {
-        let Some(fight) = &self.mobs.entities.fight else { return };
+        let Some((exit, kind)) = self.gateway_destination(cell) else { return };
         // `EndGatewayBlock.getPortalDestination`: players keep their motion
         // and facing (`Relative.DELTA`, `ROTATION`).
         let vel = self.session.player.vel;
-        let arrival = match (fight.gateway_exit(cell), self.world.return_gateway_exit(cell)) {
-            (Some(exit), _) => Arrival::Gateway { exit, from: cell, island: None, link: false, vel, exact: false },
-            // A return gateway's exact exit (`getPortalPosition` with
-            // `exactTeleport`).
-            (None, Some(exit)) => Arrival::Gateway { exit, from: cell, island: None, link: false, vel, exact: true },
-            (None, None) => {
-                let Some(found) = self.world.find_gateway_exit(cell) else { return };
-                Arrival::Gateway { exit: found.exit, from: cell, island: found.island, link: true, vel, exact: false }
-            }
-        };
         // Entering an end gateway plays nothing in Java (R16).
-        self.arrival = Some(arrival);
+        self.arrival = Some(Arrival::Gateway { exit, kind, vel });
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall();
     }
@@ -1330,20 +1310,17 @@ impl Game {
         // already begun runs down as it does outside. (A rider never gets
         // here: the tick moves only a player on foot.)
         let touches = self.session.mode.uses_portals() && !self.session.vitals.is_dead();
-        if self.dimension == Dimension::End
-            && touches
+        if touches
+            && self.session.sleeping.is_none()
             && let Some(cell) = self.touched(Block::END_GATEWAY)
         {
             // `EndGatewayBlock.entityInside`: a gateway cooling down does
             // nothing; otherwise it starts its cooldown (and beam) and marks
             // the player inside it (`setAsInsidePortal`), and the next
             // tick's `handlePortal` takes them through (v1.0 gap Track 8c).
-            let Some(fight) = &mut self.mobs.entities.fight else { return };
-            if fight.gateway_entities.cooling(cell) {
-                return;
+            if self.mobs.entities.gateway_lets_in(cell) {
+                self.inside_portal(PortalKind::Gateway, cell);
             }
-            fight.gateway_entities.trigger(cell);
-            self.inside_portal(PortalKind::Gateway, cell);
             return;
         }
         // Java's End portal block spans 6..12 sixteenths: coming up from
@@ -1438,25 +1415,17 @@ impl Game {
             // `EndGatewayBlock.getPortalDestination`: nothing if the
             // gateway at the entry has gone.
             PortalKind::Gateway => {
-                if self.dimension == Dimension::End && self.world.get_block(entry) == Some(Block::END_GATEWAY) {
-                    // v1.0 final Track F2: the host's vehicle goes too, out
-                    // of the level until the exit has loaded.
-                    if let Some(id) = self.session.player.vehicle
-                        && self.lan.client.is_none()
-                    {
-                        self.carried_vehicle = self.mobs.entities.take_vehicle(id);
-                        if let Some(v) = &mut self.carried_vehicle {
-                            self.session.player.vel = v.vel;
-                            self.session.player.vehicle = None;
-                        }
-                    }
-                    self.enter_gateway(entry);
-                    if self.arrival.is_none()
-                        && let Some(v) = self.carried_vehicle.take()
-                    {
-                        self.session.player.vehicle =
-                            self.mobs.entities.arrive(&v.batch, v.pos, Some(v.vel), 0.0, true);
-                    }
+                self.enter_gateway(entry);
+                // Only take the vehicle out of the level once there is
+                // somewhere for it to go. It carries its own motion through.
+                if let Some(Arrival::Gateway { vel, .. }) = &mut self.arrival
+                    && let Some(id) = self.session.player.vehicle
+                    && self.lan.client.is_none()
+                    && let Some(vehicle) = self.mobs.entities.take_vehicle(id)
+                {
+                    *vel = vehicle.vel;
+                    self.session.player.vehicle = None;
+                    self.carried_vehicle = Some(vehicle);
                 }
             }
         }
@@ -1534,12 +1503,7 @@ impl Game {
         let Some(id) = self.session.player.vehicle else { return };
         let Some((min, max)) = self.mobs.entities.vehicle_aabb(id) else { return };
         match crate::entity::portal_travel::touched_portal(&self.world, min, max) {
-            Some((PortalKind::Gateway, cell)) if self.dimension == Dimension::End => {
-                let Some(fight) = &mut self.mobs.entities.fight else { return };
-                if fight.gateway_entities.cooling(cell) {
-                    return;
-                }
-                fight.gateway_entities.trigger(cell);
+            Some((PortalKind::Gateway, cell)) if self.mobs.entities.gateway_lets_in(cell) => {
                 self.inside_portal(PortalKind::Gateway, cell);
             }
             Some((PortalKind::End, cell)) if !self.portal_locked => self.inside_portal(PortalKind::End, cell),

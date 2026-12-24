@@ -387,9 +387,7 @@ pub struct Fight {
     gateways: usize,
     /// Indices into `gateway_order` waiting for their chunk to load.
     unbuilt: Vec<usize>,
-    /// Gateway pairs that lead to each other.
-    links: Vec<(IVec3, IVec3)>,
-    /// v1.0 gap Track 4: the gateways' block entities (age and cooldown).
+    /// Gateway links and block entities (age and cooldown).
     pub gateway_entities: gateway::Gateways,
     /// The `mobGriefing` game rule is off (the dragon breaks nothing and
     /// every block in its way slows it); set each tick by the entities.
@@ -464,7 +462,6 @@ impl Fight {
             gateway_order: [IVec3::ZERO; 20],
             gateways: 0,
             unbuilt: Vec::new(),
-            links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
             recent_mob_hurt: Vec::new(),
@@ -547,7 +544,6 @@ impl Fight {
             gateway_order: end.gateways(),
             gateways: 0,
             unbuilt: Vec::new(),
-            links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
             recent_mob_hurt: Vec::new(),
@@ -591,22 +587,12 @@ impl Fight {
                 .collect();
             Some((stage, time, at))
         });
-        fight.links = sections
-            .iter()
-            .filter_map(|link| {
-                let n: Vec<i32> = link.split(' ').filter_map(|v| v.parse().ok()).collect();
-                let [a, b, c, d, e, f] = n[..] else { return None };
-                Some((IVec3::new(a, b, c), IVec3::new(d, e, f)))
-            })
-            .collect();
-        for s in &sections {
-            fight.gateway_entities.load_section(s);
-        }
+        fight.gateway_entities.load_sections(sections.iter().copied());
         // Saves from before gateways kept their age: the gateways kills
         // opened and the exits built for them, at Java's missing `Age`, 0.
         let opened: Vec<IVec3> =
             (0..fight.gateways).filter(|i| !fight.unbuilt.contains(i)).map(|i| fight.gateway_order[i]).collect();
-        for p in opened.into_iter().chain(fight.links.iter().flat_map(|&(a, b)| [a, b])) {
+        for p in opened {
             fight.gateway_entities.known(p);
         }
         fight.previously_killed = previously == "1";
@@ -671,9 +657,6 @@ impl Fight {
         let unbuilt: u32 = self.unbuilt.iter().map(|i| 1 << i).sum();
         let mask = self.legacy_crystals.map_or("-".to_string(), |m| m.to_string());
         let mut out = format!("{state},{},{health},{mask},{},{unbuilt}", self.previously_killed as u8, self.gateways);
-        for (a, b) in &self.links {
-            out += &format!(";{} {} {} {} {} {}", a.x, a.y, a.z, b.x, b.y, b.z);
-        }
         out += &self.gateway_entities.serialize();
         if self.respawn_check {
             out += ";check_respawn";
@@ -718,24 +701,12 @@ impl Fight {
 
     /// Where the gateway at `cell` leads, once someone has used it.
     pub fn gateway_exit(&self, cell: IVec3) -> Option<IVec3> {
-        self.links.iter().find_map(|&(a, b)| {
-            if a == cell {
-                Some(b)
-            } else if b == cell {
-                Some(a)
-            } else {
-                None
-            }
-        })
+        self.gateway_entities.exit(cell)
     }
 
     /// Joins two gateways (an entrance and the exit built for it).
     pub fn link_gateways(&mut self, a: IVec3, b: IVec3) {
-        if self.gateway_exit(a).is_none() {
-            self.links.push((a, b));
-        }
-        // The exit built for a gateway is a new block entity.
-        self.gateway_entities.placed(b);
+        self.gateway_entities.link(a, b);
     }
 
     /// How far into the next tick the fight is, for drawing.

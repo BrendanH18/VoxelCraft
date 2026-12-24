@@ -94,9 +94,7 @@ impl Game {
                 self.through_end_portal();
             }
             PortalKind::Gateway => {
-                if self.dimension == Dimension::End {
-                    self.enter_gateway(cell);
-                }
+                self.enter_gateway(cell);
                 match self.arrival {
                     Some(_) => self.session.reset_camera(),
                     None => self.show_popup(&cannot_teleport()),
@@ -115,18 +113,9 @@ impl Game {
         let Some(kind) = self.portal_at(cell) else { return false };
         let route = match kind {
             PortalKind::Gateway => {
-                let there = match self.dimension {
-                    Dimension::End => self.gateway_leads(cell),
-                    _ => false,
-                };
-                if !there {
+                if !self.guest_gateway(name, cell) {
                     self.refuse_portal(name);
                     return true;
-                }
-                if !self.guest_gateway(name, cell)
-                    && let Some(bot) = self.agents.players.get_mut(name)
-                {
-                    bot.gateway = Some(cell);
                 }
                 None
             }
@@ -153,14 +142,6 @@ impl Game {
             self.depart_player(name, to, route);
         }
         true
-    }
-
-    /// Whether the End gateway at `cell` has an exit, or a place for one.
-    fn gateway_leads(&self, cell: IVec3) -> bool {
-        let Some(fight) = &self.mobs.entities.fight else { return false };
-        fight.gateway_exit(cell).is_some()
-            || self.world.return_gateway_exit(cell).is_some()
-            || self.world.generator.end().is_some()
     }
 
     fn refuse_portal(&mut self, name: &str) {
