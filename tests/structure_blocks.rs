@@ -294,6 +294,30 @@ fn saved_gzip_omits_void_keeps_air_and_places_container_data_after_preparing() {
 }
 
 #[test]
+fn save_previews_retain_load_transforms_but_capture_the_original_axes() {
+    // StructureBlockEntity.getRenderableBox uses the last mirror and
+    // rotation in both modes. saveStructure captures along positive axes.
+    let mut g = Game::new("save-axes");
+    let from = P + IVec3::X;
+    g.world.set_block(from + IVec3::X * 2, Block::GOLD_BLOCK);
+    let settings = Entity {
+        size: IVec3::new(3, 1, 1),
+        rotation: Rotation::Clockwise90,
+        mirror: Mirror::FrontBack,
+        show_air: true,
+        ..save()
+    };
+    g.edit(Action::Update, Entity { mode: Mode::Load, ..settings.clone() });
+    assert!(g.edit(Action::Save, settings).unwrap().starts_with("Structure saved"));
+    let preview = g.world.structure_previews(P.as_dvec3())[0];
+    assert_eq!((preview.lo, preview.hi), (from - IVec3::Z * 2, from));
+    assert!(preview.show_air);
+    let to = P + IVec3::Y * 3;
+    g.place(to);
+    assert_eq!(g.world.get_block(to + IVec3::X * 2), Some(Block::GOLD_BLOCK));
+}
+
+#[test]
 fn placing_a_nested_structure_block_keeps_its_data_and_invalidates_the_old_editor() {
     let mut g = Game::new("nested");
     let from = P + IVec3::X;

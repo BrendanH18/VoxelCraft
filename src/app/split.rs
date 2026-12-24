@@ -44,6 +44,9 @@ pub(super) struct Split {
     pub toasts: std::collections::BTreeMap<String, super::toasts::Toasts>,
     /// v1.6 Track 6: each view's custom boss bars' easing, by player.
     pub boss_bar_lerps: std::cell::RefCell<std::collections::BTreeMap<String, voxelcraft::bossbar::Lerping>>,
+    /// Followers submit their lines one view at a time. Keep the allocation
+    /// for a large structure preview across views and frames.
+    pub(super) markers: crate::render::debug_lines::Lines,
 }
 
 /// EndFlashState belongs to the level, including a sound pending when
@@ -928,10 +931,10 @@ impl Game {
         self.renderer.set_world_border(&border);
         // The debug keys belong to the keyboard player's view. Editing
         // outlines follow the game master who can see the structure.
-        let mut markers = crate::render::debug_lines::Lines::default();
+        let markers = &mut self.split.markers;
         markers.clear(camera);
         markers.structures(&self.world, &a.session);
-        self.renderer.set_debug_lines(Some(&markers));
+        self.renderer.set_debug_lines(Some(markers));
         let mut params = FrameParams {
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
             flat: self.world.generator.is_flat(),

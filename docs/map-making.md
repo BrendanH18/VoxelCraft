@@ -73,7 +73,9 @@ through all four. Cancel discards the draft.
   for the fields saved with each kind of block.
 - In **Load**, set the offset, mirror or rotate the build and check the
   preview. A copy with lower integrity leaves some cells untouched. Use
-  the same nonzero seed to repeat a pattern.
+  the same nonzero seed to repeat a pattern. If you reuse that block for
+  **Save**, reset the mirror and rotation in **Load** first. The outline
+  remembers them, while **Save** always counts along positive X, Y and Z.
 - A redstone pulse on **Save** takes a temporary snapshot in memory.
   Use the editor's **Save** button for a file you can reopen. Powering
   **Load** places the template immediately. **Corner** forgets a cached

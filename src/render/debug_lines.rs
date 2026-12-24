@@ -118,17 +118,33 @@ impl Lines {
             }
         }
         let colors = [0xFF7F_7FFF, 0xFFFF_BFBF, 0xFFFF_0000, 0xFFFF_FF00].map(linear);
+        use crate::world::chunk::{ChunkData, chunk_of, local_of};
+        let sky = ChunkData::Uniform(crate::world::block::Block::AIR);
         let mut left = MOST_MARKERS;
         for b in previews.into_iter().filter(|b| b.show_air) {
             for y in b.lo.y..=b.hi.y {
                 for z in b.lo.z..=b.hi.z {
+                    // Keep the same X-first marker budget for overlapping
+                    // boxes, with a single chunk lookup per span of a row.
+                    let mut blocks = None;
                     for x in b.lo.x..=b.hi.x {
                         if left == 0 {
                             return;
                         }
                         left -= 1;
                         let p = glam::IVec3::new(x, y, z);
-                        let Some(block) = world.get_block(p) else { continue };
+                        let local = local_of(p);
+                        if x == b.lo.x || local.x == 0 {
+                            blocks = if y >= world.max_y() {
+                                Some(&sky)
+                            } else if y < world.min_y() {
+                                None
+                            } else {
+                                world.section_blocks(chunk_of(p)).map(|s| s.as_ref())
+                            };
+                        }
+                        let Some(data) = blocks else { continue };
+                        let block = data.get(local.x as usize, local.y as usize, local.z as usize);
                         let Some((radius, color)) = marker(block) else { continue };
                         let center = (p.as_dvec3() + 0.5 - self.camera).as_vec3();
                         self.boxes.push(Line {
@@ -311,6 +327,40 @@ mod tests {
     use voxelcraft::entity::PlayerId;
     use voxelcraft::rules::GameMode;
     use voxelcraft::session::PlayerSession;
+
+    #[test]
+    fn invisible_markers_cross_chunk_edges_without_reusing_unloaded_blocks() {
+        let mut world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        world.load_test_column(IVec2::ZERO, 64);
+        let p = IVec3::new(0, 80, 8);
+        let eye = p.as_dvec3() + 0.5;
+        let mut session = PlayerSession::new(PlayerId::HOST, eye);
+        session.mode = GameMode::Spectator;
+        let mut lines = Lines::default();
+        world.set_block(p, Block::STRUCTURE_BLOCK);
+        let save = Entity {
+            mode: Mode::Save,
+            size: IVec3::new(34, 1, 1),
+            offset: IVec3::new(-1, 0, 1),
+            show_air: true,
+            ..Entity::default()
+        };
+        assert!(world.set_structure_block(p, save));
+        let draw = |world: &World, lines: &mut Lines| {
+            lines.clear(eye);
+            lines.structures(world, &session);
+            lines.boxes.iter().map(|b| b.color).collect::<Vec<_>>()
+        };
+        assert_eq!(draw(&world, &mut lines), vec![linear(0xFF7F_7FFF); 32]);
+        world.load_test_column(IVec2::NEG_X, 64);
+        world.load_test_column(IVec2::X, 64);
+        world.set_block(p + IVec3::new(-1, 0, 1), Block::BARRIER);
+        world.set_block(p + IVec3::new(32, 0, 1), Block::LIGHT);
+        let colors = draw(&world, &mut lines);
+        assert_eq!(colors.len(), 34);
+        assert_eq!(colors[0], linear(0xFFFF_0000));
+        assert_eq!(colors[33], linear(0xFFFF_FF00));
+    }
 
     #[test]
     fn structure_block_preview_permissions_range_outline_and_marker_colors() {

@@ -575,6 +575,10 @@ impl World {
     /// Only a saved chunk can hold an unloaded corner. Avoid generating
     /// hundreds of untouched chunks just to find two markers.
     fn load_corner_chunks(&mut self, cell: IVec3) {
+        if self.remote {
+            return;
+        }
+        let corner = Mode::Corner.block();
         let low = chunk_of(IVec3::new(cell.x - 80, self.min_y(), cell.z - 80));
         let high = chunk_of(IVec3::new(cell.x + 80, self.max_y() - 1, cell.z + 80));
         for x in low.x..=high.x {
@@ -584,15 +588,16 @@ impl World {
                     if self.chunk_loaded(c) {
                         continue;
                     }
-                    let corner = Mode::Corner.block();
-                    if self.saved.get(&c).is_some_and(|d| d.contains(corner))
-                        || self
-                            .regions()
-                            .and_then(|s| s.read(c))
-                            .and_then(|r| r.blocks)
-                            .is_some_and(|d| d.contains(corner))
+                    // Same precedence as load_chunk_now. Reuse the record
+                    // we just decoded, including its saved block entities.
+                    if let Some(data) = self.saved.get(&c) {
+                        if data.contains(corner) {
+                            self.load_chunk_now(c);
+                        }
+                    } else if let Some(record) = self.regions().and_then(|s| s.read(c))
+                        && record.blocks.as_ref().is_some_and(|d| d.contains(corner))
                     {
-                        self.load_chunk_now(c);
+                        self.insert_record(c, record, super::InstallLight::Now);
                     }
                 }
             }
