@@ -57,6 +57,130 @@ fn run(game: &mut Game, text: &str) {
 }
 
 #[test]
+fn the_seed_precedes_all_region_writes_even_when_a_custom_level_opens_first() {
+    use crate::world::terrain::Generation;
+    use crate::world::world_type::{WorldKind, WorldOptions};
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-level");
+    let vanilla = || Arc::new(Installed::none());
+    let pack = workshop(&f);
+    let storage = Storage::new(f.0.join("world"));
+    let mut owner = app(&f, &["--dimension", ROOM, "--no-structures"]);
+    owner.args.seed = None;
+    drop(owner.prepare_world("world", None, false, true, &Installed::none()).unwrap());
+    assert!(!storage.exists(), "a capture does not create a world");
+    let (data, lock) = owner.prepare_world("world", None, false, false, &Installed::none()).unwrap();
+    let first = storage.load_level().unwrap();
+    let options = WorldOptions::from_props(&first.props).unwrap();
+    assert!(matches!(options.kind, WorldKind::Flat(_)) && !options.structures);
+    assert_eq!(first.props["initial_level"], "1");
+    assert!(first.props["datapacks"].contains("file/workshop"));
+    assert!(!storage.dir().join("dimensions").exists());
+    let mut game = Game::start(f.shell(vanilla(), true), &owner.args, &f.0, "world", None, data);
+    game.session_lock = lock;
+    assert_eq!(game.world.generator.seed, first.seed);
+    assert_eq!(game.world.generator.generation, Generation::LATEST);
+    assert_eq!(game.dimension.name(), ROOM);
+    drop(game); // no save or autosave
+    let mut reopened = open(&f, &["--dimension", ROOM], false, vanilla());
+    assert_eq!(reopened.world.generator.seed, first.seed);
+    assert_eq!(**reopened.world.generator.options(), options);
+    reopened.save();
+    assert_eq!(reopened.save_error, None);
+    drop(reopened);
+    assert!(!storage.load_level().unwrap().props.contains_key("initial_level"));
+
+    // Replace a world with all three storage layouts, then interrupt it
+    // before a normal save. Even the previous recovery copy must be gone.
+    for folder in ["region", "nether/region", "end/region", "dimensions/other/old/island/region"] {
+        let path = storage.dir().join(folder);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("r.0.0.vxr"), b"old terrain").unwrap();
+    }
+    fs::write(storage.dir().join("chunks.bin"), b"old chunks").unwrap();
+    let game = open(&f, &["--new", "--dimension", ROOM], false, vanilla());
+    assert_eq!(game.world.generator.seed, 42);
+    assert_eq!(storage.load_level().unwrap().seed, 42);
+    assert!(!storage.dir().join("level.txt_old").exists());
+    for record in ["region/r.0.0.vxr", "nether", "end", "dimensions/other", "chunks.bin", ".replacing"] {
+        assert!(!storage.dir().join(record).exists(), "{record}");
+    }
+    assert!(pack.join(STEM).is_file());
+    drop(game);
+    let world = open(&f, &[], false, vanilla());
+    assert_eq!(world.world.generator.seed, 42);
+    assert!(world.world.generator.options().structures);
+}
+
+#[test]
+fn failed_initialization_keeps_the_world_closed_and_failed_replacement_restores_the_records() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-level-failure");
+    let dir = f.0.join("world");
+    let mut owner = app(&f, &[]);
+    fs::create_dir_all(dir.join("level.txt.tmp")).unwrap();
+    assert!(owner.prepare_world("world", None, false, false, &Installed::none()).is_err());
+    assert!(!dir.join("level.txt").exists() && !dir.join("region").exists());
+    fs::remove_dir(dir.join("level.txt.tmp")).unwrap();
+    // The final rename can't replace a directory. Everything moved
+    // aside up to that point must go back where the game found it.
+    fs::create_dir(dir.join("level.txt")).unwrap();
+    fs::create_dir(dir.join("region")).unwrap();
+    let record = dir.join("region/r.0.0.vxr");
+    fs::write(&record, b"old terrain").unwrap();
+    fs::write(dir.join("level.txt_old"), b"seed=321\n").unwrap();
+    let mut owner = app(&f, &["--new"]);
+    assert!(owner.prepare_world("world", None, false, false, &Installed::none()).is_err());
+    assert!(!owner.args.new_world);
+    assert_eq!(fs::read(&record).unwrap(), b"old terrain");
+    assert_eq!(fs::read(dir.join("level.txt_old")).unwrap(), b"seed=321\n");
+    assert!(!dir.join(".replacing").exists());
+    // A process could also be lost between the moves and the commit.
+    // The former seed must not be opened with part of its terrain hidden.
+    fs::remove_dir(dir.join("level.txt")).unwrap();
+    fs::rename(dir.join("level.txt_old"), dir.join("level.txt")).unwrap();
+    fs::create_dir(dir.join(".replacing")).unwrap();
+    fs::write(dir.join(".replacing/level.txt"), b"seed=123\n").unwrap();
+    fs::rename(dir.join("region"), dir.join(".replacing/region")).unwrap();
+    for options in [&[][..], &["--new"][..]] {
+        let mut owner = app(&f, options);
+        let failure = owner.prepare_world("world", None, false, false, &Installed::none()).err().unwrap();
+        assert!(failure.message().contains(".replacing"));
+    }
+    assert_eq!(fs::read(dir.join("level.txt")).unwrap(), b"seed=321\n");
+    assert_eq!(fs::read(dir.join(".replacing/region/r.0.0.vxr")).unwrap(), b"old terrain");
+}
+
+#[test]
+fn a_new_dedicated_server_also_has_a_seed_before_the_first_save() {
+    use crate::app::server::tests::{start_test_server_with, test_config};
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("first-server-level");
+    workshop(&f);
+    let mut config = test_config(&f.0);
+    config.seed = None;
+    config.generate_structures = false;
+    let game = start_test_server_with(config);
+    let storage = Storage::new(f.0.join("world"));
+    let first = storage.load_level().unwrap();
+    assert_eq!(first.seed, game.world.generator.seed);
+    assert_eq!(first.props["initial_level"], "1");
+    assert!(first.props["datapacks"].contains("file/workshop"));
+    drop(game);
+    let mut game = start_test_server_with(test_config(&f.0));
+    assert_eq!(game.world.generator.seed, first.seed);
+    assert!(!game.world.generator.options().structures);
+    assert!(game.stop_server());
+    assert!(!storage.load_level().unwrap().props.contains_key("initial_level"));
+}
+
+#[test]
 fn safe_mode_keeps_the_generator_selected_by_pack_order_and_exclusions() {
     use voxelcraft::datapack::DataPackConfig;
     if !crate::app::isolated_pack_test() {

@@ -1,6 +1,10 @@
 //! World startup and restoration; the application only coordinates screens.
 use super::*;
 
+mod initial;
+pub(super) use initial::STAGING;
+use initial::initial_rules;
+
 #[derive(Debug)]
 pub(super) enum OpenFailure {
     Access(String),
@@ -73,13 +77,16 @@ impl WorldData {
                 )));
             }
         };
-        let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
+        let replacing = app.args.new_world || app.args.join.is_some();
         let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        if new.is_some() && existing.is_some() {
+            return Err(OpenFailure::Access(format!("A world named \"{world_dir}\" already exists.")));
+        }
         // v1.14 Track 0: before anything is written.
         super::world_options::starting(existing.as_ref(), new, &app.args)
             .map_err(|e| OpenFailure::Access(format!("Can't open \"{world_dir}\": {e}")))?;
         let can_recover = existing.is_some();
-        let data = if app.args.join.is_some() {
+        let mut data = if app.args.join.is_some() {
             Self::guest()
         } else if safe_mode {
             if !can_recover {
@@ -97,19 +104,8 @@ impl WorldData {
                     "--dimension: {name} isn't defined by the packs enabled in \"{world_dir}\"."
                 )));
             }
-            // A new save must never reuse a disabled pack's terrain. Clear
-            // the whole subtree *after* checking the selection and before
-            // opening any writable region. Captures never change the save.
-            if app.args.new_world && !scripted {
-                let dimensions = storage.dir().join(crate::world::storage::CUSTOM_DIMENSIONS_DIR);
-                if let Err(e) = std::fs::remove_dir_all(&dimensions)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(OpenFailure::Access(format!(
-                        "Can't replace the old dimension saves in {}: {e}",
-                        dimensions.display()
-                    )));
-                }
+            if !scripted {
+                data.initialize(&storage, new, &app.args, mods).map_err(OpenFailure::Access)?;
             }
         }
         Ok((data, lock))
@@ -190,41 +186,8 @@ impl Game {
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
         let WorldData { existing, data_packs, loot, dialogs, safe_mode } = data;
-        // `--new` replaces the save, so the old world's Nether must not carry
-        // over into the new one. Scripted runs never write saves.
-        if args.join.is_none() && args.new_world && settings_path.is_some() {
-            for dimension in [Dimension::Nether, Dimension::End] {
-                let nether = dimension::storage_for(&storage, dimension);
-                if nether.exists()
-                    && let Err(e) = std::fs::remove_dir_all(nether.dir())
-                {
-                    log::error!("failed to remove the old dimension save {}: {e}", nether.dir().display());
-                }
-            }
-            // v1.0 Track 3b: the old world's overworld records too.
-            let regions = storage.dir().join(crate::world::region::REGION_DIR);
-            if regions.is_dir()
-                && let Err(e) = std::fs::remove_dir_all(&regions)
-            {
-                log::error!("failed to remove the old region files {}: {e}", regions.display());
-            }
-            // v1.13 Track 0: and what its mods stored.
-            let stored = storage.dir().join(voxelcraft::mods::storage::DIR);
-            if stored.is_dir()
-                && let Err(e) = std::fs::remove_dir_all(&stored)
-            {
-                log::error!("failed to remove the old mod data {}: {e}", stored.display());
-            }
-        }
-        let seed =
-            existing.as_ref().map(|l| l.seed).or(new.as_ref().and_then(|n| n.seed)).or(args.seed).unwrap_or_else(
-                || {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_nanos() as u64)
-                        .unwrap_or(1)
-                },
-            );
+        let seed = existing.as_ref().map_or_else(|| initial::new_seed(new.as_ref(), args), |level| level.seed);
+        let first_start = existing.as_ref().is_none_or(|level| level.props.contains_key(initial::INITIAL));
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
         // Guests receive their host's registry during the handshake.
         if args.join.is_none() {
@@ -309,17 +272,11 @@ impl Game {
                 .unwrap_or_default()
         };
         // A world made on the create screen starts with its More tab's rules.
-        let mut gamerules = starting_rules(root_props.get("gamerules").map(String::as_str), args);
-        if existing.is_none()
-            && let Some(new) = &new
-        {
-            gamerules = (*new.rules).clone();
-            for (name, value) in &args.gamerules {
-                if let Err(e) = gamerules.set(name, value) {
-                    log::warn!("--gamerule {name}={value}: {e}");
-                }
-            }
-        }
+        let gamerules = if first_start && new.is_some() {
+            initial_rules(new.as_ref(), args)
+        } else {
+            starting_rules(root_props.get("gamerules").map(String::as_str), args)
+        };
         let inventory = existing
             .as_ref()
             .and_then(|l| l.props.get("inventory"))
@@ -905,11 +862,11 @@ impl Game {
         }
         // A LAN guest gets the host's world for this one.
         if args.join.is_none() {
-            if existing.is_none() && game.dimension == Dimension::Overworld {
+            if first_start && game.dimension == Dimension::Overworld {
                 game.world_spawn = game.world.initial_spawn(game.world_spawn);
             }
             game.settle_bonus_chest();
-            game.set_up_debug_world(existing.is_none());
+            game.set_up_debug_world(first_start);
             // A saved host, one set down with `--pose` and one on a trip
             // have their place.
             let placed = args.server.is_some() || args.pose.is_some() || game.arrival.is_some();
@@ -938,12 +895,16 @@ fn starting_hardcore(
 /// already checked each name and value).
 fn starting_rules(saved: Option<&str>, args: &Args) -> GameRules {
     let mut rules = saved.map_or_else(GameRules::default, GameRules::deserialize);
+    apply_rules(&mut rules, args);
+    rules
+}
+
+fn apply_rules(rules: &mut GameRules, args: &Args) {
     for (name, value) in &args.gamerules {
         if let Err(e) = rules.set(name, value) {
             log::warn!("--gamerule {name}={value}: {e}");
         }
     }
-    rules
 }
 
 /// The saved weather, or `--weather`'s at full strength from the start.

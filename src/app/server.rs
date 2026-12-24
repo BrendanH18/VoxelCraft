@@ -641,7 +641,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         log::info!("Selecting global world spawn...");
     }
     let started = Instant::now();
-    let data = if args.safe_mode {
+    let mut data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
     } else {
         match super::startup::WorldData::open(&storage, existing, new.as_ref(), &mods) {
@@ -652,6 +652,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
             }
         }
     };
+    if let Err(e) = data.initialize(&storage, new.as_ref(), args, &mods) {
+        log::error!("{e}");
+        return None;
+    }
     // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
     // does (2–32); LAN guests also stop at `LAN_VIEW_MAX`.
     let mut settings = settings::Settings {

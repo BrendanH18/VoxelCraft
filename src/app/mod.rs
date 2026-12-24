@@ -788,6 +788,13 @@ fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
 /// Use the exact level we checked. A second read could fail after the
 /// check and turn a damaged save into a new world.
 fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, String> {
+    let stage = storage.dir().join(startup::STAGING);
+    if stage.join(crate::world::storage::LEVEL_FILE).try_exists().map_err(|e| e.to_string())? {
+        return Err(format!(
+            "a previous replacement stopped before finishing. Back up this folder and recover the files in {} before opening the world",
+            stage.display()
+        ));
+    }
     if replacing {
         return Ok(None);
     }
