@@ -587,8 +587,35 @@ impl Game {
         Ok(())
     }
 
+    /// A desktop newcomer joins beside the host. On a dedicated
+    /// server, PlayerSpawnFinder must inspect the terrain of the saved
+    /// spawn level, even on the first login after a restart.
+    pub(super) fn insert_new_player(&mut self, name: &str, mode: voxelcraft::rules::GameMode) -> &mut Bot {
+        let away = !self.has_host() && self.keeps_levels() && self.world_spawn_dimension != self.dimension;
+        let at = if self.has_host() {
+            self.beside_host(mode)
+        } else if away {
+            let level = self.open_level(self.world_spawn_dimension);
+            self.with_level(level, |g| g.first_spawn(mode, false))
+        } else {
+            self.first_spawn(mode, false)
+        };
+        let mut agent = Agent::new(at);
+        if !self.has_host() {
+            (agent.session.player.yaw, agent.session.player.pitch) = self.world_spawn_rotation();
+        }
+        agent.set_mode(mode);
+        self.agents.insert(name.to_owned(), agent);
+        let bot = self.agents.players.get_mut(name).unwrap();
+        bot.dimension = away.then_some(self.world_spawn_dimension);
+        bot
+    }
+
     /// The profile a request acts for, made if it is new.
     pub(super) fn find_agent(&mut self, name: &str) -> Result<(), String> {
+        if self.has_host() && name == self.lan.profile {
+            return Err("player is the local host".into());
+        }
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
@@ -606,9 +633,7 @@ impl Game {
                 return Err("profile limit reached".into());
             }
             // v1.0 R17d: a new player starts in the world's default game mode.
-            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
-            agent.set_mode(self.default_mode);
-            self.agents.insert(name.to_string(), agent);
+            self.insert_new_player(name, self.default_mode);
         }
         self.join_local_player(name);
         Ok(())
@@ -690,13 +715,13 @@ impl Game {
         }
         let server = voxelcraft::commands::handles(&req.command, &self.command_players());
         let command = if server { None } else { Some(Command::parse(&req.command)?) };
-        if let Some(Command::DefaultGameMode(mode)) = command {
-            let text = self.default_game_mode_command(mode);
-            return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
-        }
         self.find_agent(&req.player)?;
         // These replies need no current world, even between levels.
         match &command {
+            Some(Command::DefaultGameMode(mode)) => {
+                let text = self.default_game_mode_command(*mode);
+                return Ok(Some(json!({"ok":true,"version":VERSION,"message":text})));
+            }
             Some(Command::Help) => {
                 return Ok(Some(json!({"ok":true,"version":VERSION,"help":voxelcraft::agent::HELP})));
             }
@@ -1185,7 +1210,7 @@ mod tests {
 
     #[test]
     fn a_dedicated_cli_mine_rechecks_the_operator_list_and_the_listener_limit() {
-        use crate::app::server::tests::{open_test_server, start_cli_request};
+        use crate::app::server::tests::{cli_request, join_player, open_test_server, start_cli_request};
         use crate::{inventory::Stack, item::Item, world::block::Block};
 
         let (mut game, dir) = open_test_server("debug-stick-permissions");
@@ -1228,6 +1253,21 @@ mod tests {
         game.tick_agents();
         let reply = pending();
         assert_eq!(reply["message"], r#"selected "axis" (y)"#, "{reply}");
+        // The same profile joining as a guest takes its network
+        // permissions. A CLI command cannot borrow the live profile.
+        let id = game.agents.players["Agent"].id;
+        assert_eq!(cli_request(&mut game, "leave")["ok"], true);
+        game.agents.cheats = false;
+        let guest = join_player(&mut game, "Agent");
+        assert_eq!(game.agents.players["Agent"].id, id);
+        assert_eq!(game.player_level("Agent"), PermissionLevel::Owners);
+        assert_eq!(permission(&mut game), 4);
+        game.agents.cheats = true;
+        let before = game.default_mode;
+        let refused = cli_request(&mut game, "defaultgamemode adventure");
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert_eq!(game.default_mode, before);
+        drop(guest);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

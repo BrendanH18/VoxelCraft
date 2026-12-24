@@ -948,6 +948,39 @@ fn an_unwritable_background_level_reports_a_failed_save() {
 }
 
 #[test]
+fn a_dedicated_cli_player_first_joins_at_the_saved_workshop_spawn() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use crate::app::server::tests::{cli_request, start_test_server_with, test_config};
+    use voxelcraft::agent::command::from_java_rotation;
+    let f = Folder::new("cli-shared-spawn");
+    workshop(&f);
+    let start = || {
+        let mut config = test_config(&f.0);
+        config.level_type = "flat".into();
+        config.game_mode = voxelcraft::rules::GameMode::Spectator;
+        start_test_server_with(config)
+    };
+    let mut game = start();
+    game.run_console_command(&format!("execute in {ROOM} run setworldspawn 4 64 6 120 10"));
+    assert_eq!(game.world_spawn_dimension.name(), ROOM);
+    assert!(game.stop_server());
+    drop(game);
+
+    let mut game = start();
+    assert_eq!(game.dimension, Dimension::Overworld);
+    let reply = cli_request(&mut game, "observe");
+    assert_eq!(reply["state"]["dimension"], ROOM, "{reply}");
+    let room = game.level_index(Dimension::from_id(ROOM).unwrap()).unwrap();
+    let p = &game.levels[room].players["Agent"].agent.session.player;
+    assert_eq!(p.pos, glam::DVec3::new(4.5, 64., 6.5));
+    assert_eq!((p.yaw, p.pitch), from_java_rotation(120., 10.));
+    assert!(!game.agents.players.contains_key("Agent"));
+    assert!(game.stop_server());
+}
+
+#[test]
 fn a_servers_load_function_can_prepare_an_unvisited_room() {
     if !crate::app::isolated_pack_test() {
         return;

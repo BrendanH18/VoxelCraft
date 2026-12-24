@@ -177,7 +177,7 @@ the choice open. A [gap audit](verification/2026-12-22-gap-audit.md) that
 started from Java's own lists found everyday things missing that no row
 tracked, so the integrator put those first in the
 [v1.14 plan](#v114-plan-2026-12-22), and wrote down what would follow as a
-[v1.15 proposal](#v115-proposal). The owner hasn't reviewed either yet.
+[v1.15 proposal](#v115-proposal). Work on that proposal began December 24.
 
 **Next three months (owner request, 2026-12-21).** The
 [three milestones](#three-month-build) pick up the open work on the
@@ -4596,7 +4596,9 @@ track this build. Work is in progress on three parts.
   keep their owners, equipment and cargo through commands and template
   placement. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
   and [display entities](verification/2026-12-24-v1.15-display-entities.md)
-  are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
+  are integrated. Each Creative operator can use the
+  [Operator Utilities tab](verification/2026-12-24-v1.15-operator-seats.md)
+  on their own screen. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. A pass admits up to eight pulses sharing a

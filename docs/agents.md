@@ -86,8 +86,11 @@ profiles. The CLI can create a new profile while the world holds fewer
 than 32. Returning players can use their existing profiles even in a
 world with more [LAN guests](lan.md). Inventory, vitals, dimension, position,
 respawn point and mode save with the world. Profiles start inactive after
-restarting and rejoin in their saved dimension. Two clients using the same name
-control the same player. A player accepts one timed input at a time; observations
+restarting and rejoin in their saved dimension. New players start beside
+the desktop host. On a dedicated server they start at the shared spawn,
+including its level and facing. Two CLI clients using the same name
+control the same player. The host, controllers and network guests reserve
+their names while playing. A player accepts one timed input at a time. Observations
 can still be queried while it runs. Different names act concurrently. Chest
 transfers and crafting commit on the game thread, preventing simultaneous item
 duplication. Each dimension loads chunks around its own players. Overlapping

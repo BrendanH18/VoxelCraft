@@ -18,6 +18,15 @@ const FEET: DVec3 = DVec3::new(4.5, 64.0, 6.5);
 const SEAT: &str = "Player2";
 const CLI: &str = "Agent";
 
+#[test]
+fn the_hosts_profile_is_reserved_when_seats_and_cli_players_join() {
+    let mut c = Couch::new("host-name");
+    c.lan.profile = "Player3".into();
+    assert!(c.find_agent("Player3").is_err());
+    assert_eq!(c.join_pad(None).unwrap(), "Player4");
+    assert!(!c.agents.players.contains_key("Player3"));
+}
+
 /// Identical ground in the two worlds makes a click at the wrong chest
 /// or a block edit in the wrong world detectable.
 fn flat(world: &mut World, center: IVec2) {

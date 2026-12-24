@@ -3,6 +3,13 @@
 Use a world with commands enabled. In a shared world, the host decides who
 can use operator tools. Switch to Creative with `/gamemode creative`.
 
+To browse the tools, turn on **Operator Items Tab** under **Controls**.
+On a controller, open Inventory with **Y** and press **LB** twice from
+Building Blocks. The [Operator Utilities tab](verification/2026-12-24-v1.15-operator-seats.md)
+has all sixteen light strengths. With an empty cursor, take one item
+with **A** or a whole stack with **Y**. Each player needs Creative mode
+and operator access, even when another player in the same window has both.
+
 ## Copy a lantern
 
 Install the [blue workshop](custom-dimensions.md#try-the-blue-workshop).

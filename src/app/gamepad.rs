@@ -28,6 +28,7 @@ use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::player::MoveInput;
 use crate::world::block::Block;
+#[cfg(test)]
 use voxelcraft::agent::Agent;
 use voxelcraft::rules::GameMode;
 
@@ -874,8 +875,12 @@ impl Game {
             return Err("Split-screen is full".into());
         }
         let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
-        let free =
-            |n: &String| !self.pads.seated(n) && !self.lan_owns(n) && !self.online_bots().any(|(name, _)| name == n);
+        let free = |n: &String| {
+            !((self.has_host() && *n == self.lan.profile)
+                || self.pads.seated(n)
+                || self.lan_owns(n)
+                || self.online_bots().any(|(name, _)| name == n))
+        };
         // A controller gets the profile it played last, if that's free.
         let name = self
             .pads
@@ -887,11 +892,8 @@ impl Game {
             .ok_or("No free player profile")?;
         self.resume_profile(&name)?;
         if !self.agents.players.contains_key(&name) {
-            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
-            agent.session.player.yaw = self.session.player.yaw;
-            // v1.0 R17d: a new player starts in the world's default game mode.
-            agent.set_mode(self.default_mode);
-            self.agents.insert(name.clone(), agent);
+            let yaw = self.session.player.yaw;
+            self.insert_new_player(&name, self.default_mode).agent.session.player.yaw = yaw;
         }
         self.join_local_player(&name);
         if !self.split.follow.contains(&name) {
@@ -903,12 +905,6 @@ impl Game {
         }
         self.sync_listeners();
         Ok(name)
-    }
-
-    /// Where a new player in `mode` starts: beside the host, or without one,
-    /// on a dedicated server, at the world spawn (`PlayerSpawnFinder`).
-    pub(super) fn newcomer_place(&mut self, mode: GameMode) -> DVec3 {
-        if self.has_host() { self.beside_host(mode) } else { self.first_spawn(mode, false) }
     }
 
     /// A free standing spot next to the host, or the host's own (players

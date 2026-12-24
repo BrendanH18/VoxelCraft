@@ -1625,32 +1625,13 @@ impl Game {
                         self.admit_guest(&name, address)?;
                         self.resume_profile(&name)?;
                         if !self.agents.players.contains_key(&name) {
-                            // v1.11 Track 0: a dedicated server's new player
-                            // starts at the world spawn (`PlayerSpawnFinder`).
-                            let mode = self.lan.mode;
-                            let away =
-                                !self.has_host() && self.keeps_levels() && self.world_spawn_dimension != self.dimension;
-                            let at = if away {
-                                let level = self.open_level(self.world_spawn_dimension);
-                                self.with_level(level, |g| g.first_spawn(mode, false))
-                            } else {
-                                self.newcomer_place(mode)
-                            };
-                            let mut a = Agent::new(at);
-                            if !self.has_host() {
-                                (a.session.player.yaw, a.session.player.pitch) = self.world_spawn_rotation();
-                                if away || self.world_spawn_angle != [0.0; 2] {
-                                    peer.turn(a.session.player.yaw, a.session.player.pitch);
-                                }
+                            let turn = !self.has_host() && self.world_spawn_angle != [0.0; 2];
+                            let bot = self.insert_new_player(&name, self.lan.mode);
+                            if turn || bot.dimension.is_some() {
+                                peer.turn(bot.agent.session.player.yaw, bot.agent.session.player.pitch);
                             }
-                            a.set_mode(self.lan.mode);
-                            if a.creative {
-                                a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
-                            }
-                            self.agents.insert(name.clone(), a);
-                            if away {
-                                self.agents.players.get_mut(&name).unwrap().dimension =
-                                    Some(self.world_spawn_dimension);
+                            if bot.agent.creative {
+                                bot.agent.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
                             }
                         }
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
