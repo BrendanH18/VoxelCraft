@@ -138,6 +138,14 @@ fn build(game: &mut Game) {
     let far = IVec3::new(40, 70, 9);
     assert!(game.world.set_block(near, Block::CHEST));
     assert!(game.world.set_block(far, Block::CHEST));
+    #[cfg(feature = "fixture_styled_chest")]
+    {
+        // 1.12 saves the styled name alongside its plain-text fallback.
+        let chest =
+            voxelcraft::agent::item_argument::parse(r#"chest[custom_name={text:"Supplies",color:"gold"}]"#).unwrap();
+        game.world.apply_item_components(near, &chest);
+        assert!(game.world.kept(near).name.styled_json().is_some());
+    }
     game.world.chest_mut(near).unwrap().slots[5] = Some(Stack::new(Item::EMERALD, 13));
     let book = Stack::new(Item::WRITABLE_BOOK, 1)
         .with_payload(Payload::WritableBook(vec!["Route | 7,9".into(), "North\n雪".into()]));

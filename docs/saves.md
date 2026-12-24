@@ -438,7 +438,10 @@ ignored, a value that can't be read keeps its default, and values out of
 range are clamped. Key bindings saved under older names are migrated. The
 desktop fixtures from v0.8.0 through v0.18, 1.0, 1.8 and 1.10 keep their
 options across a save (`every_release_options_file_loads_and_resaves_stably`).
-The 1.11 fixture exercises dedicated server settings and player lists.
+The 1.11 and [1.12](../tests/fixtures/saves/1.12/manifest.json) fixtures
+exercise dedicated server settings and player lists. The 1.12 world
+also has a chest named “Supplies” in gold. The tests check its name
+and colour again after its contents move to a region file.
 
 ## Unknown data
 

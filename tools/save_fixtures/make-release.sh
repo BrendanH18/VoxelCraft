@@ -37,6 +37,7 @@ case "$tag" in
     1.8) features=(--features fixture_scores) ;;
     1.10) features=(--features fixture_dimensions) ;;
     1.11) features=(--features fixture_server); mod=src/app/server.rs ;;
+    1.12) features=(--features fixture_styled_chest); mod=src/app/server.rs ;;
     *) echo "select the new release's fixture scenario first" >&2; exit 2 ;;
 esac
 if [[ $mod == src/app/mod.rs ]]; then
@@ -54,7 +55,7 @@ fi
 cd "$src"
 compiler=$(rustc --version)
 if [[ ! -e src/app/release_fixture.rs ]]; then
-    sed -i '/^\[features\]$/a fixture_scores = []\nfixture_dimensions = ["fixture_scores"]\nfixture_server = ["fixture_dimensions"]' Cargo.toml
+    sed -i '/^\[features\]$/a fixture_scores = []\nfixture_dimensions = ["fixture_scores"]\nfixture_server = ["fixture_dimensions"]\nfixture_styled_chest = ["fixture_server"]' Cargo.toml
     printf '\n#[cfg(test)]\n#[path = "release_fixture.rs"]\nmod release_fixture;\n' >>"$mod"
 fi
 cmp -s "$here/release.rs" src/app/release_fixture.rs || cp "$here/release.rs" src/app/release_fixture.rs
