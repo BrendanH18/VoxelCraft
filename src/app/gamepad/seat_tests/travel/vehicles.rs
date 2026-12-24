@@ -279,6 +279,92 @@ fn a_redirect_or_disconnect_while_loading_returns_the_other_passenger_and_boat()
 }
 
 #[test]
+fn recalling_a_whole_party_dismounts_every_rider_in_the_original_level() {
+    let party = [SEAT, CLI];
+    let pos = DVec3::new(10.5, 80.0, 5.5);
+    for background in [false, true] {
+        let mut c = Couch::travelling(if background { "guest-recall-away" } else { "guest-recall-here" });
+        c.cli("observe");
+        if background {
+            for name in party {
+                c.send_to_nether(name);
+            }
+        }
+        let id = c
+            .with_player_level(SEAT, |g| {
+                let id = board(g, BOAT, FEET, &party);
+                g.world.set_block(FEET.as_ivec3(), AXIS_X);
+                g.guest_portals();
+                assert_eq!(g.player_trips.len(), 2);
+                id
+            })
+            .unwrap();
+        if background {
+            let recalls = c.player_trips.iter().map(|t| (t.bot.id, Dimension::Nether, pos)).collect();
+            c.command_travel(recalls);
+        } else {
+            c.run_console_command("tp @a 10.5 80 5.5");
+        }
+        assert!(c.player_trips.is_empty());
+        c.with_player_level(SEAT, |g| {
+            assert!(!g.mobs.entities.cart(id).unwrap().occupied());
+            for name in party {
+                let b = &g.agents.players[name];
+                assert_eq!(b.agent.session.player.vehicle, None);
+                assert_eq!(b.agent.session.player.pos, pos);
+                assert_eq!(b.agent.previous_pos, pos);
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn an_unlinked_gateway_does_not_close_a_mounted_players_menu() {
+    let mut c = Couch::travelling("guest-ride-unlinked");
+    let id = board(&mut c, BOAT, FEET, &[SEAT]);
+    let entry = FEET.as_ivec3();
+    c.world.set_block(entry, Block::END_GATEWAY);
+    c.pads.seats[0].menu = Some(Menu::Screens);
+    c.guest_portals();
+    assert!(!c.mobs.entities.gateway_lets_in(entry), "the block still started its cooldown");
+    assert!(c.player_trips.is_empty());
+    assert_eq!(check_seats(&c, &[SEAT]), id);
+    assert_eq!(c.menu(), Some(Menu::Screens));
+}
+
+#[test]
+fn a_mounted_players_pearl_waits_for_the_gateway_and_dismounts_on_arrival() {
+    let mut c = Couch::travelling("guest-ride-pearl");
+    let i = c.open_level(Dimension::End);
+    flat(&mut c.levels[i].world, IVec2::ZERO);
+    let pad = c.id;
+    c.command_travel(vec![(pad, Dimension::End, FEET)]);
+    c.resolve_player_trips();
+    c.with_level(i, |g| {
+        let boat = board(g, BOAT, FEET, &[SEAT]);
+        let entry = IVec3::new(12, 64, 2);
+        let exit = IVec3::new(512, 64, 2);
+        g.world.set_block(entry, Block::END_GATEWAY);
+        g.mobs.entities.fight.as_mut().unwrap().link_gateways(entry, exit);
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.sleeping = Some(1.0);
+        assert!(!g.guest_gateway(SEAT, entry));
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.sleeping = None;
+        assert!(g.guest_gateway(SEAT, entry));
+        g.guest_portals();
+        assert_eq!(g.agents.players[SEAT].gateway, Some(entry));
+        assert_eq!(check_seats(g, &[SEAT]), boat);
+        g.world.load_ground_now(exit, 6);
+        g.guest_portals();
+        let seat = &g.agents.players[SEAT];
+        assert_eq!(seat.gateway, None);
+        assert_eq!(seat.agent.session.player.pos, g.world.gateway_arrival(exit));
+        assert_eq!(seat.agent.session.player.vehicle, None);
+        assert!(!g.mobs.entities.cart(boat).unwrap().occupied());
+    });
+}
+
+#[test]
 fn the_end_checks_every_passenger_then_returns_the_boat_to_world_spawn() {
     let mut c = Couch::travelling("guest-ride-end");
     c.cli("observe");

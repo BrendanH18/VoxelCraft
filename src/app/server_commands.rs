@@ -593,8 +593,8 @@ impl Game {
         // the single-level fallback wait for the host's level.
         let mut together = Vec::new();
         for (id, to, pos) in travels {
-            if to != self.dimension && self.travels_alone(id) {
-                self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+            if self.travels_alone(id) {
+                self.send_player_to(id, to, pos);
             // v1.12 Track 1: one in another level or between levels (from
             // the top level, as `apply_command_outputs` waits for it).
             } else if !self.command_trip_elsewhere(id, to, pos) {

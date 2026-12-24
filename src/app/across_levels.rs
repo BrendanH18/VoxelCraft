@@ -251,7 +251,7 @@ impl Game {
         }
         match self.spot_of(id).map(|s| s.0) {
             Some(Spot::Level(i)) => {
-                self.with_level(i, |g| g.send_player(id, to, TripRoute::At { pos }));
+                self.with_level(i, |g| g.send_player_to(id, to, pos));
                 true
             }
             Some(Spot::Trip(i)) => {
@@ -259,7 +259,7 @@ impl Game {
                 if self.rollback_ride(i) {
                     // A teleport dismounts this player in the original
                     // level. Leave the rest of the party aboard there.
-                    self.with_player_level(&name, |g| g.depart_player(&name, to, TripRoute::At { pos }));
+                    self.with_player_level(&name, |g| g.send_player_to(id, to, pos));
                     return true;
                 }
                 let trip = &mut self.player_trips[i];

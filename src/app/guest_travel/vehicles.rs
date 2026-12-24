@@ -48,7 +48,12 @@ impl Game {
                 return;
             };
             let s = &b.agent.session;
-            if s.player.vehicle != Some(id) || !s.mode.uses_portals() || s.vitals.is_dead() || s.sleeping.is_some() {
+            if s.player.vehicle != Some(id)
+                || !s.mode.uses_portals()
+                || s.vitals.is_dead()
+                || s.sleeping.is_some()
+                || b.gateway.is_some()
+            {
                 return;
             }
             party.push((name.clone(), s.player.pos));
@@ -84,6 +89,9 @@ impl Game {
                 (to, route)
             }
             PortalKind::Gateway => {
+                if self.gateway_destination(entry).is_none() {
+                    return;
+                }
                 (self.dimension, Route::At { pos: vehicle.pos, vel: vehicle.vel, linked_gateway: false })
             }
         };
@@ -186,7 +194,7 @@ impl Game {
             self.player_trips.extract_if(.., |t| t.ride.is_some_and(|r| r.owner == ride.owner)).collect();
         for mut trip in party {
             trip.bot.agent.session.player.vehicle = Some(id);
-            self.finish_player_trip(trip, pos, DVec3::ZERO, turn, None, None);
+            self.finish_player_trip(trip, pos, DVec3::ZERO, turn, None);
         }
         true
     }

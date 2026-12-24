@@ -9,6 +9,17 @@ use crate::inventory::Inventory;
 use crate::world::vibration::GameEvent;
 
 impl PlayerSession {
+    /// Finish a same-level command teleport after dismounting. Applies to
+    /// direct commands and to a rider recalled from a pending crossing.
+    pub fn teleport_by_command(&mut self, pos: glam::DVec3) {
+        self.sleeping = None;
+        self.player.pos = pos;
+        if !self.player.fall_flying {
+            self.player.vel.y = 0.0;
+        }
+        self.vitals.arrive_at(pos.y);
+    }
+
     /// Leave both ends of a ride without moving to a dismount position.
     /// Teleports already have a destination and death keeps its location.
     pub fn stop_riding(&mut self, entities: &mut Entities) {

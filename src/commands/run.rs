@@ -878,12 +878,7 @@ impl Server<'_> {
                     self.players[i].session.stop_riding(self.levels[l].entities);
                 }
                 let s = &mut *self.players[i].session;
-                s.sleeping = None;
-                s.player.pos = pos;
-                if !s.player.fall_flying {
-                    s.player.vel.y = 0.0;
-                }
-                s.vitals.arrive_at(pos.y);
+                s.teleport_by_command(pos);
                 if let Some([yaw, pitch]) = rotation {
                     (s.player.yaw, s.player.pitch) = from_java_rotation(yaw, pitch);
                 }

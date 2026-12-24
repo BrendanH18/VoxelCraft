@@ -499,19 +499,11 @@ impl Game {
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos, DVec3::ZERO, 0.0, None),
         };
         let trip = self.player_trips.remove(i);
-        self.finish_player_trip(trip, pos, vel, turn, ticket, at_anchor);
+        self.finish_player_trip(trip, pos, vel, turn, ticket);
         true
     }
 
-    fn finish_player_trip(
-        &mut self,
-        trip: PlayerTrip,
-        pos: DVec3,
-        vel: DVec3,
-        turn: f32,
-        ticket: Option<IVec3>,
-        at_anchor: Option<(DVec3, f32)>,
-    ) {
+    fn finish_player_trip(&mut self, trip: PlayerTrip, pos: DVec3, vel: DVec3, turn: f32, ticket: Option<IVec3>) {
         let route = trip.route;
         let mut bot = trip.bot;
         bot.dimension = self.unattended.then_some(self.dimension);
@@ -580,13 +572,25 @@ impl Game {
         id != PlayerId::HOST && self.keeps_levels() && self.agents.players.values().any(|b| b.id == id && b.active)
     }
 
-    /// Sends player `id` in the level swapped in to `to`.
-    pub(super) fn send_player(&mut self, id: PlayerId, to: Dimension, route: TripRoute) {
+    /// A command can recall several passengers to their original level.
+    /// Rolling back the first passenger restores the whole party, so check
+    /// where each rider actually is when their teleport takes effect.
+    pub(super) fn send_player_to(&mut self, id: PlayerId, to: Dimension, pos: DVec3) {
         let Some(name) = self.agents.players.iter().find(|(_, b)| b.id == id).map(|(n, _)| n.clone()) else { return };
-        if to == self.dimension {
+        if to != self.dimension {
+            self.depart_player(&name, to, TripRoute::At { pos });
             return;
         }
-        self.depart_player(&name, to, route);
+        let bot = self.agents.players.get_mut(&name).unwrap();
+        bot.agent.session.stop_riding(&mut self.mobs.entities);
+        bot.agent.session.teleport_by_command(pos);
+        bot.agent.previous_pos = pos;
+        if bot.lan_guest
+            && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str()))
+        {
+            let player = &bot.agent.session.player;
+            peer.turn(player.yaw, player.pitch);
+        }
     }
 
     /// Each player's own portals in the level swapped in,
@@ -619,20 +623,20 @@ impl Game {
                 }
                 continue;
             }
+            // An accepted gateway can come from a pearl while mounted.
+            // Finish it before checking for new vehicle or foot contact.
+            if let Some(entry) = bot.gateway.take() {
+                self.guest_gateway(&name, entry);
+                continue;
+            }
             // Passengers never enter on foot, even if their own box hits
             // a gateway or the End exit before their vehicle does.
             if let Some(id) = bot.agent.session.player.vehicle {
-                bot.gateway = None;
                 bot.portal.process(false, 0);
                 if !vehicles.contains(&id) {
                     vehicles.push(id);
                     self.guest_vehicle_portal(id);
                 }
-                continue;
-            }
-            // A gateway whose exit is still loading.
-            if let Some(entry) = bot.gateway.take() {
-                self.guest_gateway(&name, entry);
                 continue;
             }
             let s = &bot.agent.session;
@@ -709,7 +713,7 @@ impl Game {
     /// destination returns true even while its ticket loads the ground.
     pub(super) fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
         let Some(bot) = self.agents.players.get(name) else { return false };
-        if bot.agent.session.vitals.is_dead() {
+        if bot.agent.session.vitals.is_dead() || bot.agent.session.sleeping.is_some() {
             return false;
         }
         let at = match self.guest_gateway_exit(entry) {

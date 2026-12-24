@@ -705,6 +705,16 @@ impl Entities {
             // `removeAfterChangingDimensions` removes a leash without a drop.
             m.leash = None;
             m.leash_pos = None;
+            // Saved anger can refer to a level-local mob ID. Reusing it
+            // after the crossing could pick an unrelated resident.
+            if m.kind == MobKind::Wolf {
+                m.set_wolf_angry_mob(None);
+            } else if m.kind == MobKind::Enderman && m.enderman_angry_mob().is_some() {
+                m.set_enderman_angry_mob(None);
+            }
+            if let Some(bee) = &mut m.bee {
+                bee.angry_mob = None;
+            }
             // A villager's POI memories are GlobalPoses in the old level.
             if let Some(v) = &mut m.villager {
                 v.tag_memories(from);
@@ -727,6 +737,20 @@ impl Entities {
         scratch.minecarts = parked.minecarts;
         scratch.mobs = parked.mobs;
         scratch.prepare_departing_mobs(from.dimension);
+        // Like take_roots/arrive, carry only saved mob state across levels.
+        // In particular the old path, attack goals and recent attacker IDs
+        // belong to the source. A direct /ride seat is tracked separately.
+        for m in &mut scratch.mobs {
+            if let Some(mut fresh) = super::nether::load_mob(&super::nether::save_mob(m)) {
+                fresh.player_passenger = m.player_passenger;
+                *m = fresh;
+            } else {
+                // Keep a live passenger even if its saved form is invalid.
+                m.goals = Default::default();
+                m.nav = Default::default();
+                m.hurt_by = None;
+            }
+        }
         for c in &mut scratch.minecarts {
             c.leash = None;
             c.leash_pos = None;
@@ -1341,6 +1365,30 @@ mod tests {
         alone.arrive(&v.batch, pos, None, 0.0, false);
         assert_eq!(alone.mobs.len(), 1);
         assert_eq!(alone.mount_for_player(PlayerId::HOST), None);
+    }
+
+    #[test]
+    fn a_parked_crossing_keeps_seats_but_forgets_targets_from_the_old_level() {
+        use crate::entity::mob::goals::Foe;
+        let mut from = Entities::new(1);
+        let rider = PlayerId(7);
+        let boat = from.spawn_cart(super::super::minecart::CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+        from.cart_mut(boat).unwrap().rider = Some(rider);
+        from.spawn(MobKind::Wolf, DVec3::ZERO);
+        from.ensure_mob_ids();
+        let wolf = &mut from.mobs[0];
+        wolf.riding = Some(boat);
+        wolf.hurt_by = Some((Foe::Mob(2), 1));
+        wolf.set_wolf_angry_mob(Some(2));
+        wolf.provoked = 10.0;
+        assert!(from.park_riders(boat, &[rider]));
+        let mut to = Entities::new(2);
+        let id = to.transfer_vehicle(&mut from, rider, DVec3::Y, DVec3::ZERO, 0.0).unwrap();
+        assert_eq!(to.vehicle_riders(id), [rider]);
+        let wolf = &to.mobs[0];
+        assert_eq!(wolf.riding, Some(id));
+        assert!(wolf.hurt_by.is_none());
+        assert_eq!(wolf.wolf_angry_mob(), None);
     }
 
     #[test]

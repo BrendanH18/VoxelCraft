@@ -1915,7 +1915,7 @@ impl Game {
                 }
                 EntityEvent::PearlGateway { owner, cell, .. } => {
                     if owner == PlayerId::HOST {
-                        if !self.session.vitals.is_dead() {
+                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() {
                             self.enter_gateway(cell);
                         }
                     } else if let Some(name) =
