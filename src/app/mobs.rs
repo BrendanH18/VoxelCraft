@@ -602,9 +602,6 @@ impl Game {
         self.mobs.entities.village_day = self.day_count;
         self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
         self.mobs.entities.dimension = self.dimension;
-        // v1.10 Track 3: the mobs' scoreboard teams (`Entity.getTeam`).
-        let board = &self.scoreboard;
-        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
         // v1.12 Track 1: not a host in another level's bed.
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
@@ -663,6 +660,11 @@ impl Game {
         let ticks = self.environment_day_tick();
         self.world.set_bee_clock(self.dimension, ticks);
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
+        // Include player interactions and lightning conversions before AI
+        // resolves team membership by UUID.
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
+        let board = &self.scoreboard;
+        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
@@ -685,6 +687,7 @@ impl Game {
         }
         self.tick_siege(&ctx);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen
         // (host, split-screen seat, or LAN guest) when the trader stops trading.

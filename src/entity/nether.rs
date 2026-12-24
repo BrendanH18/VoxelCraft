@@ -642,13 +642,17 @@ fn spear_roll(mob: &Mob, one_in: u32) -> bool {
     Rng::new(seed).next_int(one_in) == 0
 }
 
+/// `populateDefaultEquipmentSlots` for both spawns and lightning conversions.
+pub(super) fn zombified_weapon(mob: &Mob) -> Weapon {
+    if spear_roll(mob, ZOMBIFIED_SPEAR_ONE_IN) { Weapon::GoldenSpear } else { Weapon::GoldenSword }
+}
+
 /// Gear a freshly spawned piglin rolls (Java's `finalizeSpawn`).
 pub(super) fn on_spawn(mob: &mut Mob, rng: &mut Rng) {
     if mob.kind == MobKind::ZombifiedPiglin {
         // `populateDefaultEquipmentSlots`: a golden spear one time in 20,
         // else the golden sword (babies too, as in Java).
-        let spear = spear_roll(mob, ZOMBIFIED_SPEAR_ONE_IN);
-        mob.held = Some(if spear { Weapon::GoldenSpear } else { Weapon::GoldenSword });
+        mob.held = Some(zombified_weapon(mob));
         return;
     }
     let spear = spear_roll(mob, PIGLIN_SPEAR_ONE_IN);
@@ -1372,9 +1376,9 @@ impl Entities {
         }
     }
 
-    /// Java's `convertTo`: a piglin outside the Nether becomes a zombified
-    /// piglin in place, keeping its age, persistence and armor. Piglin
-    /// inventory and an admired item are dropped before conversion.
+    /// `AbstractPiglin.finishConversion` and `Hoglin.finishConversion`.
+    /// Piglin inventory and the admired item drop before the replacement
+    /// takes over the other gear.
     fn zombify(&mut self, index: usize, events: &mut Vec<EntityEvent>) {
         let old = &self.mobs[index];
         let into = match old.kind {
@@ -1385,21 +1389,7 @@ impl Entities {
         let carried: Vec<Stack> =
             old.nether.as_ref().map(|n| n.pocket.iter().copied().chain(n.offhand).collect()).unwrap_or_default();
         let pos = old.pos;
-        let mut mob = Mob::new(into, old.pos, old.yaw);
-        mob.baby = old.baby;
-        mob.persistent = old.persistent;
-        mob.uid = old.uid;
-        mob.vel = old.vel;
-        mob.previous_pos = old.previous_pos;
-        // `ConversionParams.single(this, true, true)` keeps every slot.
-        let mut old_equipment = old.equipment.clone();
-        mob.equipment.carry_from(&mut old_equipment);
-        // `convertTo` copies every equipment slot: a crossbow or axe stays.
-        // R12b: the weapon is the main-hand stack, which the zombified
-        // piglin keeps (and drops); its type is what it fights with.
-        if into == MobKind::ZombifiedPiglin {
-            mob.held = old.nether.is_some().then(|| old.nether_weapon());
-        }
+        let weapon = (into == MobKind::ZombifiedPiglin && old.nether.is_some()).then(|| old.nether_weapon());
         // R16c: `finishConversion`'s `makeSound(…_CONVERTED_TO_ZOMBIFIED)`
         // at the voice pitch (the new mob's call stood in).
         let cue = match old.kind {
@@ -1408,8 +1398,13 @@ impl Entities {
             _ => crate::event_cues::Cue::HoglinConvertedToZombified,
         };
         let sound = if old.baby { MobSound::EventWith(cue, 1000, 1500) } else { MobSound::Event(cue) };
-        events.push(EntityEvent::Sound { sound, pos: old.pos });
-        self.mobs[index] = mob;
+        if !old.silent() {
+            events.push(EntityEvent::Sound { sound, pos });
+        }
+        self.convert_mob(index, into);
+        let mob = &mut self.mobs[index];
+        mob.held = weapon;
+        mob.effects.add(crate::simulation::effects::Effect::Nausea, 0, 200);
         for stack in carried {
             self.items.push(ItemEntity::new(stack, pos + DVec3::Y * 0.5, DVec3::ZERO, PICKUP_DELAY, &mut self.rng));
         }
@@ -1457,8 +1452,11 @@ impl Entities {
                 // Breedable mobs (natural axolotls and hoglins too) keep being saved
                 // although natural ones no longer require persistence.
                 (m.persistent
+                    || m.came_from_bucket()
+                    || m.uuid.is_some()
                     // v1.4 Track 5: a tagged mob keeps its tags.
                     || !m.tags.is_empty()
+                    || m.custom_data.is_some()
                     || !m.flags.is_empty()
                     || m.name.as_str().is_some()
                     || m.can_pick_up_loot
@@ -2510,10 +2508,15 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     m.baby = v["baby"].as_bool().unwrap_or(false);
     m.age_locked = v["age_locked"] == true;
     m.exhibit = v["exhibit"] == true;
-    // Snifflets take twice as long as other babies to grow up.
-    let youngest = if kind == MobKind::Sniffer { -48000 } else { -24000 };
-    // A forced dolphin comes of age at up to 24000 (v1.0 gap Track 3b).
-    let oldest = if kind == MobKind::Dolphin { 24000 } else { 6000 };
+    let (youngest, oldest) = match kind {
+        // A map maker's bucket can carry the full signed Age.
+        MobKind::Axolotl | MobKind::SulfurCube => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        // Snifflets take twice as long as other babies to grow up.
+        MobKind::Sniffer => (-48000, 6000),
+        // A forced dolphin comes of age at up to 24000 (v1.0 gap Track 3b).
+        MobKind::Dolphin => (-24000, 24000),
+        _ => (-24000, 6000),
+    };
     m.age = v["age"].as_i64().unwrap_or(if m.baby && kind.is_breedable() { -24000 } else { 0 }).clamp(youngest, oldest)
         as i32;
     m.forced_age = v["forced_age"].as_i64().unwrap_or(0).clamp(0, 24000) as i32;
@@ -2603,7 +2606,8 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         let size = v["sulfur_cube"]["size"].as_u64().map_or(super::sulfur_cube::ADULT_SIZE, |n| n.min(1) as u8 + 1);
         let (baby, age) = (m.baby, m.age);
         m.set_sulfur_size(size);
-        if size == super::sulfur_cube::BABY_SIZE && baby {
+        if baby {
+            m.baby = true;
             m.age = age.min(-1);
         }
     }

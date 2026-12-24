@@ -177,7 +177,7 @@ pub fn use_bucket(
             if at.y < world.min_y() || at.y >= world.max_y() {
                 return None;
             }
-            entities.release_sulfur_cube(stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+            entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }
@@ -191,7 +191,7 @@ pub fn use_bucket(
                 _ => unreachable!("pouring only reports poured or evaporated fluid"),
             };
             // `MobBucketItem.checkExtraContent` spawns even where the water evaporated.
-            entities.release_water_creature(stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+            entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
             }

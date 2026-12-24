@@ -393,6 +393,22 @@ impl Mob {
 }
 
 impl Villager {
+    /// Infection and curing both transfer villager data, trades, XP and
+    /// gossip. Inventory and brain memories belong to the old villager.
+    pub(super) fn reset_for_conversion(&mut self) {
+        *self = Self {
+            profession: self.profession,
+            level: self.level,
+            xp: self.xp,
+            map_variant: self.map_variant.take(),
+            offers: self.offers,
+            trades_due: self.trades_due,
+            offers_wanted: self.offers_wanted,
+            gossip: std::mem::take(&mut self.gossip),
+            ..Self::new(self.id, self.seed)
+        };
+    }
+
     /// v1.14 Track 4: `SleepInBed.checkExtraStartConditions`' `LAST_WOKEN`.
     fn just_woken(&self, now: i64) -> bool {
         self.last_woken.is_some_and(|t| (0..super::bedside::UP_AFTER_WAKING).contains(&now.saturating_sub(t)))

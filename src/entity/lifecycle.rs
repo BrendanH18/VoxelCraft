@@ -369,6 +369,7 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                || m.came_from_bucket()
                 // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
                 || m.carried_block.is_some()
                 // v1.14 Track 5: `Mob.requiresCustomPersistence` on a lead.
@@ -488,10 +489,11 @@ impl Entities {
                         let offset =
                             DVec3::new((n % 2) as f64 - 0.5, 0.5, (n / 2) as f64 - 0.5) * dead.size as f64 * 0.25;
                         let mut child = Mob::new(dead.kind, dead.pos + offset, self.rng.range(0.0, TAU));
+                        child.inherit_conversion(&dead);
+                        self.conversions.record(dead.uuid, child.uuid);
                         if dead.kind == MobKind::SulfurCube {
                             // `setUpSplitCube`: `setBaby(true)`.
                             child.set_sulfur_size(dead.size / 2);
-                            child.persistent = dead.persistent;
                         } else {
                             child.set_size(dead.size / 2);
                         }
@@ -522,7 +524,10 @@ impl Entities {
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             super::solid::fill_mob_solids(i, &mut self.mobs[i], &solids);
+            let old = self.mobs[i].uuid;
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // Water and snow conversions and zombie villager cures run in Mob::update.
+            self.conversions.record(old, self.mobs[i].uuid);
             self.refresh_mob_solid(i, &mut solids);
             if self.mobs[i].honey_sliding {
                 let pos = self.mobs[i].pos;

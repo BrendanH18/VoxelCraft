@@ -51,7 +51,7 @@ impl Mob {
     pub(super) fn tick_water_conversion<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) {
         // v1.9 Track 4: the frostbite converts too (to a zombie, 1057).
         let Some((to, cue)) = super::frostbite::water_conversion(self.kind) else { return };
-        if !self.alive() {
+        if !self.alive() || self.no_ai() {
             return;
         }
         // Zombie.BABY_DIMENSIONS overrides its eye height to 0.775f.
@@ -62,19 +62,13 @@ impl Mob {
         self.water_conversion.remainder = (self.water_conversion.remainder - f64::from(ticks)).max(0.);
         for _ in 0..ticks {
             if self.water_conversion.tick(wet) {
-                // `ConversionParams.single(..., true, true)` keeps equipment,
-                // name, age, persistence, effects, identity and passengers.
+                self.convert_to(to);
                 // R16c: `Zombie.doUnderWaterConversion`'s level event 1040
                 // (`ZOMBIE_CONVERTED_TO_DROWNED`) or the husk's 1041
                 // (`HUSK_CONVERTED_TO_ZOMBIE`).
                 // v1.9 Track 4: the frostbite's 1057
                 // (`FROSTBITE_CONVERTED_TO_ZOMBIE`).
-                self.cry_after = Some(super::MobSound::Event(cue));
-                self.kind = to;
-                self.health = self.kind.max_health();
-                self.water_conversion = WaterConversion::default();
-                self.stop_navigation();
-                self.goals = Default::default();
+                self.cry_after = (!self.silent()).then_some(super::MobSound::Event(cue));
                 break;
             }
         }
@@ -295,7 +289,12 @@ impl super::Entities {
                                 self.claimed_jobs.remove(&p);
                             }
                         }
+                        let old = m.uuid;
                         if m.thunder_transform(bolt.id, world.rules.difficulty) {
+                            if m.kind == MobKind::Witch {
+                                m.roll_handedness(&mut self.rng);
+                            }
+                            self.conversions.record(old, m.uuid);
                             continue;
                         }
                         if m.kind == MobKind::Turtle {
@@ -497,27 +496,14 @@ impl Mob {
                 false
             }
             MobKind::Pig if difficulty != 0 => {
-                self.kind = MobKind::ZombifiedPiglin;
-                self.health = self.kind.max_health();
+                self.convert_to(MobKind::ZombifiedPiglin);
                 self.persistent = true;
-                self.held = Some(super::nether::Weapon::GoldenSword);
-                self.mount = None;
-                self.animal = None;
-                self.stop_navigation();
-                self.goals = Default::default();
+                self.held = Some(super::nether::zombified_weapon(self));
                 true
             }
             MobKind::Villager if difficulty != 0 => {
-                // `ConversionParams.single(this, false, false)`: no equipment kept.
-                self.equipment = Default::default();
-                self.kind = MobKind::Witch;
-                self.health = self.kind.max_health();
+                self.convert_to(MobKind::Witch);
                 self.persistent = true;
-                self.villager = None;
-                self.baby = false;
-                self.age = 0;
-                self.stop_navigation();
-                self.goals = Default::default();
                 true
             }
             _ => false,

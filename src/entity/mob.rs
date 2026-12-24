@@ -1393,6 +1393,9 @@ impl Illusion {
 pub struct Mob {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved with the identity.
     pub tags: super::tags::Tags,
+    /// `DataComponents.CUSTOM_DATA`, the mob's optional `data` compound.
+    /// Split children can share it until a command replaces their data.
+    pub(crate) custom_data: Option<std::sync::Arc<crate::nbt::Compound>>,
     pub flags: super::flags::Flags,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
@@ -1930,6 +1933,7 @@ impl Mob {
         let health = mount.as_ref().map_or(kind.max_health(), |s| s.max_health);
         let mut m = Self {
             tags: Default::default(),
+            custom_data: None,
             flags: Default::default(),
             uuid: Default::default(),
             team: None,
@@ -2251,17 +2255,13 @@ impl Mob {
     /// The cure finished: a villager again, with Java's major_positive discount.
     /// Returns the preserved equipment that drops (`ZombieVillager.finishConversion`).
     pub(super) fn finish_cure(&mut self) -> Vec<crate::inventory::Stack> {
-        self.kind = MobKind::Villager;
-        self.health = MobKind::Villager.max_health();
-        self.baby = self.age < 0;
-        self.weakness_left = 0.0;
-        self.convert_left = 0.0;
-        self.convert_tick = 0.0;
+        let cured_by = self.convert_by;
         // `ConversionParams.single(this, false, false)`: equipment is not
         // kept. `dropPreservedEquipment` drops preserved slots, except items
         // with Curse of Binding (`prevent_armor_change`), which go to the
         // villager's inventory at the slot's index.
         let mut old = std::mem::take(&mut self.equipment);
+        self.convert_to(MobKind::Villager);
         let mut kept = Vec::new();
         for slot in super::equipment::Slot::ALL {
             if old.get(slot).is_some_and(|s| s.enchants.has(crate::enchant::Enchantment::BindingCurse)) {
@@ -2273,21 +2273,12 @@ impl Mob {
             for (index, stack) in kept {
                 v.food[index] = Some(stack);
             }
-        }
-        if let Some(v) = &mut self.villager {
-            v.reputation = 0;
             // `ZOMBIE_VILLAGER_CURED`: major positive 20 and minor positive
             // 25; their caps keep repeat cures from stacking.
-            if let Some(owner) = self.convert_by {
+            if let Some(owner) = cured_by {
                 v.gossip.add(owner, super::villager_gossip::MAJOR_POSITIVE, 20);
                 v.gossip.add(owner, super::villager_gossip::MINOR_POSITIVE, 25);
             }
-            self.convert_by = None;
-            v.sleeping = false;
-            v.trading = false;
-            v.customer = None;
-            v.fleeing = false;
-            v.goal = None;
         }
         // `finishConversion`: the villager wakes with 200 ticks of Nausea.
         self.effects.add(crate::simulation::effects::Effect::Nausea, 0, 200);
@@ -3244,9 +3235,7 @@ impl Mob {
         self.advance_swing();
         self.sync_gear();
         let before = self.kind;
-        if !self.no_ai() {
-            self.tick_water_conversion(dt, world);
-        }
+        self.tick_water_conversion(dt, world);
         if self.kind != before {
             self.drowning_converted(before, rng);
         }
@@ -3512,8 +3501,6 @@ impl Mob {
         // attributes, as the drowning one does (`handleAttributes(CONVERSION)`).
         if let Some(before) = self.freeze_in_powder_snow(dtf, world) {
             self.drowning_converted(before, rng);
-            self.stop_navigation();
-            self.goals = Default::default();
         }
         if let Some(v) = &mut self.villager {
             v.bell_hide = (v.bell_hide - dtf).max(0.0);

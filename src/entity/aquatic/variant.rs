@@ -118,6 +118,12 @@ pub(in crate::entity) fn join_school(m: &mut Mob, group: &mut Option<Tropical>) 
 /// `DarkTicksRemaining`); older builds ignore them.
 pub(in crate::entity) fn save(m: &Mob, v: &mut Value) {
     let Some(a) = &m.aquatic else { return };
+    if a.from_bucket {
+        v["from_bucket"] = json!(true);
+    }
+    if let Some(ticks) = a.hunting_cooldown {
+        v["hunting_cooldown"] = json!(ticks);
+    }
     match m.kind {
         MobKind::Salmon => {
             if let Some(size) = a.salmon {
@@ -139,7 +145,9 @@ pub(in crate::entity) fn save(m: &Mob, v: &mut Value) {
 }
 
 pub(in crate::entity) fn load(kind: MobKind, a: &mut State, v: &Value) {
+    a.from_bucket = v["from_bucket"] == true && super::bucket_item(kind).is_some();
     match kind {
+        MobKind::Axolotl => a.hunting_cooldown = v["hunting_cooldown"].as_i64(),
         MobKind::Salmon => a.salmon = v["salmon_size"].as_str().and_then(SalmonSize::from_name),
         MobKind::TropicalFish => {
             let t = &v["tropical_fish"];
@@ -177,6 +185,16 @@ fn frog_climate(name: &str) -> Option<u8> {
 /// Java's saved keys for a water mob's looks (`addAdditionalSaveData`), as
 /// `/data` shows them and `/summon` takes them.
 pub(crate) fn nbt(m: &Mob, out: &mut Compound) {
+    if super::bucket_item(m.kind).is_some() {
+        out.put("FromBucket", Tag::bool(m.came_from_bucket()));
+    }
+    if m.kind == MobKind::Tadpole
+        && let Some(t) = &m.frog
+    {
+        out.put("Age", Tag::Int(t.age));
+        out.put("AgeLocked", Tag::bool(t.age_locked));
+        return;
+    }
     if m.kind == MobKind::Turtle {
         out.put("has_egg", Tag::bool(m.has_egg()));
     }
@@ -200,6 +218,17 @@ pub(crate) fn nbt(m: &Mob, out: &mut Compound) {
 pub(crate) fn apply_nbt(m: &mut Mob, old: &Compound, new: &Compound) {
     let changed = |key: &str| old.get(key) != new.get(key);
     let number = |key: &str, most: i32| new.int(key).unwrap_or(0).clamp(0, most) as u8;
+    if m.kind == MobKind::Tadpole
+        && let Some(t) = &mut m.frog
+    {
+        if changed("Age") {
+            t.age = new.int("Age").unwrap_or(0).min(crate::entity::frog::GROW_TICKS);
+        }
+        if changed("AgeLocked") {
+            t.age_locked = new.boolean("AgeLocked").unwrap_or(false);
+        }
+        return;
+    }
     if m.kind == MobKind::Turtle && changed("has_egg") {
         let laying = m.laying_egg();
         m.show_eggs(new.boolean("has_egg").unwrap_or(false), laying);
@@ -212,6 +241,9 @@ pub(crate) fn apply_nbt(m: &mut Mob, old: &Compound, new: &Compound) {
     }
     let kind = m.kind;
     let Some(a) = &mut m.aquatic else { return };
+    if super::bucket_item(kind).is_some() && changed("FromBucket") {
+        a.from_bucket = new.boolean("FromBucket").unwrap_or(false);
+    }
     match kind {
         MobKind::Salmon if changed("type") => {
             a.salmon = Some(new.string("type").and_then(SalmonSize::from_name).unwrap_or_default());
@@ -363,8 +395,8 @@ pub(super) fn to_bucket(m: &Mob) -> u32 {
             NEW | (code & 0xFF) << 1 | (code >> 8) << HIGH
         }
         (MobKind::Axolotl, ..) => {
-            let age = if m.is_baby() { ((-m.age + AGE_STEP - 1) / AGE_STEP).clamp(1, 120) } else { 0 };
-            u32::from(a.variant) << 1 | (age as u32) << HIGH | if m.age_locked { LOCKED } else { 0 }
+            let age = if m.is_baby() { m.age.unsigned_abs().div_ceil(AGE_STEP as u32).clamp(1, 120) } else { 0 };
+            u32::from(a.variant) << 1 | age << HIGH | if m.age_locked { LOCKED } else { 0 }
         }
         _ => u32::from(a.variant) << 1,
     };

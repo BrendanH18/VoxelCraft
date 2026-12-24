@@ -424,10 +424,15 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
         && let Value::Object(o) = extra.get().to_json()
     {
         for (k, v) in o.iter().filter(|(k, _)| *k != "custom_data") {
-            match k.strip_prefix('!') {
-                Some(gone) => out.put(format!("!{}", full_id(gone)), json_tag(v)),
-                None => out.put(full_id(k), json_tag(v)),
-            };
+            if let Some(gone) = k.strip_prefix('!') {
+                out.put(format!("!{}", full_id(gone)), json_tag(v));
+            } else if matches!(k.as_str(), "bucket_entity_data" | "sulfur_cube_content") {
+                if let Some(t) = v.as_str().and_then(|s| crate::nbt::parse(s).ok()) {
+                    out.put(full_id(k), t);
+                }
+            } else {
+                out.put(full_id(k), json_tag(v));
+            }
         }
     }
     let mut ours = Compound::new();
@@ -531,7 +536,13 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
         if id != "custom_data"
             && let Some(t) = get(id)
         {
-            let _ = extra.set_json(id, &tag_json(t));
+            match (id, t) {
+                ("bucket_entity_data", Tag::Compound(_)) => extra.bucket_entity_data = Some(t.to_snbt()),
+                ("sulfur_cube_content", Tag::Compound(_)) => extra.sulfur_cube_content = Some(t.to_snbt()),
+                _ => {
+                    let _ = extra.set_json(id, &tag_json(t));
+                }
+            }
         }
     }
     // v1.8 Track 1: `custom_data` keeps its tag types (a compound, or its

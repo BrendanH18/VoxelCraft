@@ -1142,9 +1142,7 @@ impl World {
         }
         for (p, stack) in std::mem::take(&mut self.automation.creatures) {
             let at = p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-            if !entities.release_sulfur_cube(stack, at) {
-                entities.release_water_creature(stack, at);
-            }
+            entities.release_mob_bucket(self, stack, at);
         }
         let mut rings = std::mem::take(&mut self.bell_rings);
         for &pos in &rings {
@@ -1852,11 +1850,32 @@ mod tests {
         assert_eq!(e.count(crate::entity::MobKind::Axolotl), 1);
         assert_eq!(e.mobs[0].health, 6.25);
         assert_eq!(e.mobs[0].aquatic.as_ref().unwrap().variant, 3);
-        assert!(e.mobs[0].persistent);
+        // Older packed buckets have no explicit PersistenceRequired flag.
+        assert!(e.mobs[0].came_from_bucket() && !e.mobs[0].persistent);
         assert_eq!(w.chest(P).unwrap().slots[0].unwrap().item, Item::BUCKET);
         w.tick_automation_entities(&mut e);
         assert_eq!(e.mobs.len(), 1);
     }
+
+    #[test]
+    fn a_pending_tadpole_bucket_keeps_its_components_across_a_dispenser_save() {
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, false));
+        let bucket = crate::agent::item_argument::parse(
+            "tadpole_bucket[custom_name='Pond, Lily',bucket_entity_data={Age:24001,Silent:true,Glowing:true}]",
+        )
+        .unwrap();
+        w.chest_mut(P).unwrap().slots[0] = Some(bucket);
+        put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 5);
+        w.load_automation(&w.automation_to_string());
+        let mut e = crate::entity::Entities::new(1);
+        w.tick_automation_entities(&mut e);
+        assert_eq!(e.count(crate::entity::MobKind::Frog), 1);
+        assert_eq!(e.mobs[0].name, bucket.name);
+        assert!(e.mobs[0].silent() && !e.mobs[0].glowing());
+    }
+
     #[test]
     fn dispensers_place_and_collect_source_buckets_shoot_arrows_and_light_fire() {
         let mut w = world();

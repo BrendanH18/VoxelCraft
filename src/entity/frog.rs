@@ -14,7 +14,7 @@ use crate::{
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 
-pub const GROW_TICKS: u32 = 24000;
+pub const GROW_TICKS: i32 = 24000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrogSound {
     Tongue,
@@ -32,7 +32,8 @@ impl FrogSound {
 pub struct State {
     /// 0 temperate, 1 cold, 2 warm. Saved independently of enum ordering.
     pub variant: u8,
-    pub age: u32,
+    /// Tadpole's signed `Age` can be negative in a map or command bucket.
+    pub age: i32,
     pub age_locked: bool,
     pub jump_cooldown: u16,
     pub pose: u8,
@@ -84,7 +85,7 @@ impl State {
     }
     pub fn load(&mut self, v: &Value) {
         self.variant = v["variant"].as_u64().unwrap_or(0).min(2) as u8;
-        self.age = v["age"].as_u64().unwrap_or(0).min(GROW_TICKS as u64) as u32;
+        self.age = v["age"].as_i64().unwrap_or(0).clamp(i32::MIN.into(), GROW_TICKS.into()) as i32;
         self.age_locked = v["age_locked"] == true;
         self.jump_cooldown = v["jump_cooldown"].as_u64().unwrap_or(100).min(140) as u16;
         self.initialized = true;
@@ -92,7 +93,7 @@ impl State {
     /// Tadpole bucket bits: present, 15 age bits, 10 health bits, age lock.
     /// This item's payload is independent of the older fish bucket encoding.
     pub fn bucket(&self, health: f32) -> u32 {
-        1 | (self.age.min(GROW_TICKS) << 1)
+        1 | ((self.age.clamp(0, GROW_TICKS) as u32) << 1)
             | (((health.clamp(0.01, 6.0) * 100.0).round() as u32) << 16)
             | (u32::from(self.age_locked) << 26)
     }
@@ -100,7 +101,7 @@ impl State {
         if data & 1 == 0 {
             return None;
         }
-        self.age = ((data >> 1) & 32767).min(GROW_TICKS);
+        self.age = (((data >> 1) & 32767) as i32).min(GROW_TICKS);
         self.age_locked = data & (1 << 26) != 0;
         Some((((data >> 16) & 1023) as f32 / 100.0).clamp(0.01, 6.0))
     }
@@ -164,14 +165,11 @@ pub fn prey(m: &Mob) -> bool {
 
 impl Entities {
     pub(crate) fn grow_tadpole<W: MobWorld + ?Sized>(&mut self, index: usize, world: &W, dimension: Dimension) {
-        let old = &self.mobs[index];
-        let mut frog = Mob::new(MobKind::Frog, old.pos, old.yaw);
-        frog.uid = old.uid;
-        frog.vel = old.vel;
-        frog.name = old.name;
+        let origin = self.mobs[index].pos;
+        self.convert_mob(index, MobKind::Frog);
+        let frog = &mut self.mobs[index];
+        frog.roll_handedness(&mut self.rng);
         frog.persistent = true;
-        frog.leash = old.leash;
-        frog.effects = old.effects.clone();
         // ConversionType/fudgePositionAfterSizeChange: the larger body may
         // need a small displacement to fit under a slab or low ceiling.
         if crate::physics::overlaps_solid(world, frog.pos, frog.shape()) {
@@ -180,7 +178,7 @@ impl Entities {
                 for z in -2..=2 {
                     for x in -2..=2 {
                         let offset = DVec3::new(f64::from(x) * 0.05, f64::from(y) * 0.05, f64::from(z) * 0.05);
-                        let pos = old.pos + offset;
+                        let pos = origin + offset;
                         if !crate::physics::overlaps_solid(world, pos, frog.shape())
                             && best.is_none_or(|(_, d)| offset.length_squared() < d)
                         {
@@ -195,13 +193,27 @@ impl Entities {
             }
         }
 
+        let silent = frog.silent();
         let state = frog.frog.as_mut().unwrap();
-        state.variant = at_variant(world, old.pos, dimension);
+        state.variant = at_variant(world, origin, dimension);
         state.initialized = true;
         state.jump_cooldown = 100 + self.rng.next_int(41) as u16;
-        state.sounds |= 1 << FrogSound::Grow as u8;
-        self.mobs[index] = frog;
+        if !silent {
+            state.sounds |= 1 << FrogSound::Grow as u8;
+        }
     }
+
+    /// `Tadpole.setAge` converts immediately, including ages supplied by
+    /// `/data` or a bucket before the next scheduled frog update.
+    pub(crate) fn grow_ready_tadpole(&mut self, index: usize, world: &World) -> bool {
+        let m = &self.mobs[index];
+        if m.kind != MobKind::Tadpole || m.frog.as_ref().unwrap().age < GROW_TICKS {
+            return false;
+        }
+        self.grow_tadpole(index, world, world.generator.dimension);
+        true
+    }
+
     pub fn feed_tadpole(&mut self, index: usize, item: Item, world: &World) -> bool {
         let Some(m) = self.mobs.get_mut(index).filter(|m| m.alive() && m.kind == MobKind::Tadpole) else {
             return false;
@@ -211,12 +223,8 @@ impl Entities {
         }
         self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
         let s = m.frog.as_mut().unwrap();
-        if !s.age_locked {
-            s.age += (GROW_TICKS.saturating_sub(s.age) / 20 / 10) * 20;
-        }
-        if s.age >= GROW_TICKS {
-            self.grow_tadpole(index, world, world.generator.dimension);
-        }
+        s.age += (GROW_TICKS.saturating_sub(s.age) / 20 / 10) * 20;
+        self.grow_ready_tadpole(index, world);
         true
     }
     pub(super) fn frog_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx) {
@@ -245,7 +253,7 @@ impl Entities {
             }
             if m.kind == MobKind::Tadpole {
                 if !s.age_locked {
-                    s.age = s.age.saturating_add(u32::from(ticks));
+                    s.age = s.age.saturating_add(i32::from(ticks));
                 }
                 if s.age >= GROW_TICKS {
                     self.grow_tadpole(i, world, ctx.dimension);

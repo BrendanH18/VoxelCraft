@@ -192,14 +192,7 @@ impl Entities {
             // v1.8 Track 1: a pack's `shearing/mooshroom`, rolled for the
             // mooshroom (`MushroomCow.shear`'s conversion callback).
             let pack = self.pack_entity_table("minecraft:shearing/mooshroom", Some(index), pos, Some(tool));
-            let m = &mut self.mobs[index];
-            // SINGLE conversion: a new entity at full health that keeps age,
-            // name, persistence, leash and motion; clear species state and
-            // goals before the cow ticks.
-            m.kind = MobKind::Cow;
-            m.health = m.kind.max_health();
-            m.mooshroom = None;
-            m.goals = Default::default();
+            self.convert_mob(index, MobKind::Cow);
             match pack {
                 // Each item alone, at `getY(1.0)`.
                 Some(stacks) => {

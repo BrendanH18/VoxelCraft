@@ -70,6 +70,7 @@ pub(crate) fn ageable(kind: MobKind) -> bool {
                 | MobKind::GlowSquid
                 | MobKind::Dolphin
                 | MobKind::Hoglin
+                | MobKind::SulfurCube
                 | MobKind::Strider
                 | MobKind::Mule
                 | MobKind::SkeletonHorse
@@ -265,6 +266,9 @@ fn game_type(mode: GameMode) -> i32 {
 }
 
 fn mob_tag(m: &Mob, out: &mut Compound) {
+    if let Some(data) = m.custom_data.as_deref() {
+        out.put("data", Tag::Compound(data.clone()));
+    }
     out.put("Health", Tag::Float(m.health));
     out.put("HurtTime", Tag::Short((m.hurt * 20.0).round() as i16));
     out.put("DeathTime", Tag::Short(m.dying.map_or(0, |s| (s * 20.0) as i16)));
@@ -287,7 +291,7 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         out.put("ForcedAge", Tag::Int(m.forced_age));
         out.put("AgeLocked", Tag::bool(m.age_locked));
     }
-    if m.kind.is_zombie() || matches!(m.kind, MobKind::Piglin | MobKind::Zoglin) {
+    if m.kind.is_zombie() || matches!(m.kind, MobKind::Piglin | MobKind::ZombifiedPiglin | MobKind::Zoglin) {
         out.put("IsBaby", Tag::bool(m.baby));
     }
     match m.kind {
@@ -307,6 +311,9 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         }
         k if k.is_cube() => {
             out.put("Size", Tag::Int(i32::from(m.size) - 1));
+            if let Some(s) = &m.sulfur_cube {
+                out.put("from_bucket", Tag::bool(s.from_bucket));
+            }
         }
         // v1.5 integration: `Wolf.addAdditionalSaveData`'s coat.
         MobKind::Wolf => {
@@ -323,6 +330,9 @@ pub(super) fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
 }
 
 fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
+    if changed(old, new, "data") {
+        m.custom_data = new.compound("data").filter(|c| !c.is_empty()).cloned().map(Into::into);
+    }
     // AbstractCubeMob loads its size before LivingEntity reads health.
     // Changing the size alone keeps current health up to the new maximum.
     let resize = m.kind.is_cube() && changed(old, new, "Size");
@@ -361,8 +371,8 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if ageable(m.kind) {
         if changed(old, new, "Age") {
             m.age = new.int("Age").unwrap_or(0);
-            // Mount menus and riders check this before the next age tick.
-            if m.mount.is_some() {
+            // Mount menus, riders and buckets check this before the next age tick.
+            if m.mount.is_some() || matches!(m.kind, MobKind::SulfurCube | MobKind::Axolotl) {
                 m.baby = m.age < 0;
             }
         }
@@ -375,6 +385,11 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     }
     if changed(old, new, "IsBaby") && old.contains("IsBaby") {
         m.baby = new.boolean("IsBaby").unwrap_or(false);
+    }
+    if let Some(s) = &mut m.sulfur_cube
+        && changed(old, new, "from_bucket")
+    {
+        s.from_bucket = new.boolean("from_bucket").unwrap_or(false);
     }
     match m.kind {
         MobKind::Sheep => {
@@ -610,6 +625,12 @@ impl Server<'_> {
                 }
                 mounts::apply(m, old, new, level.world.maps.game_ticks, &self.players);
                 apply_mob(m, old, new);
+                if m.kind == MobKind::Tadpole && changed(old, new, "Age") && entities.grow_ready_tadpole(i, level.world)
+                {
+                    // The next command in this batch can select the frog.
+                    let board = self.scoreboard.as_deref_mut().unwrap_or(&mut self.own_board);
+                    entities.apply_conversion_scores(board);
+                }
             }
             Key::Item(i) => {
                 let e = &mut entities.items[i];
@@ -695,6 +716,42 @@ impl Server<'_> {
 mod tests {
     use super::*;
     use crate::item::{Item, Tier, ToolKind};
+
+    #[test]
+    fn bucket_origins_age_keys_and_custom_data_round_trip_through_mob_commands() {
+        for kind in [MobKind::Cod, MobKind::Tadpole, MobKind::Axolotl, MobKind::SulfurCube] {
+            let mut m = Mob::new(kind, DVec3::ZERO, 0.);
+            let sulfur = kind == MobKind::SulfurCube;
+            if sulfur {
+                m.set_sulfur_size(2);
+            }
+            let origin = if sulfur { "from_bucket" } else { "FromBucket" };
+            let mut old = Compound::new();
+            mob_tag(&m, &mut old);
+            assert_eq!(old.boolean(origin), Some(kind == MobKind::Tadpole));
+            let mut new = old.clone();
+            new.put(origin, Tag::bool(true));
+            new.put("Age", Tag::Int(-21));
+            new.put("AgeLocked", Tag::bool(true));
+            new.put("data", crate::nbt::parse("{counter:99L}").unwrap());
+            if sulfur {
+                new.put("Health", Tag::Float(6.75));
+            }
+            apply_mob(&mut m, &old, &new);
+            let mut saved = Compound::new();
+            mob_tag(&m, &mut saved);
+            assert_eq!(saved.boolean(origin), Some(true));
+            assert_eq!(saved.get("data"), new.get("data"));
+            assert_eq!(saved.int("Age"), (kind != MobKind::Cod).then_some(-21));
+            assert_eq!(saved.boolean("AgeLocked"), (kind != MobKind::Cod).then_some(true));
+            if sulfur {
+                assert!(m.baby && m.health == 6.75);
+            }
+            apply_mob(&mut m, &saved, &old);
+            assert_eq!(m.came_from_bucket(), kind == MobKind::Tadpole);
+            assert!(m.custom_data.is_none());
+        }
+    }
 
     /// An amplifier over 127 saves as a negative byte and reads back whole.
     #[test]

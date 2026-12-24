@@ -438,8 +438,15 @@ fn a_dead_adult_splits_into_two_babies_and_drops_its_block() {
 fn buckets_scoop_adults_with_their_block_and_release_them() {
     let mut e = Entities::new(11);
     let i = cube(&mut e, DVec3::new(0.5, 1.0, 0.5));
-    assert!(e.sulfur_swallow(i, Stack::new(item("oak_planks"), 1)));
-    e.mobs[i].health = 6.5;
+    let body = Stack::new(item("oak_planks"), 1).with_name("Inlay").unwrap();
+    assert!(e.sulfur_swallow(i, body));
+    let m = &mut e.mobs[i];
+    m.health = 6.517;
+    m.age = 331;
+    m.age_locked = true;
+    m.name = crate::inventory::StackName::new("Box").unwrap();
+    m.flags.set(crate::entity::flags::Flag::NoGravity, true);
+    m.tags.add("discard_me");
     let Some(Use::Bucketed(filled)) = e.use_sulfur_cube(i, Some(Stack::new(Item::BUCKET, 1))) else {
         panic!("an empty bucket scoops the cube");
     };
@@ -451,9 +458,11 @@ fn buckets_scoop_adults_with_their_block_and_release_them() {
     assert!(e.release_sulfur_cube(filled, DVec3::new(3.5, 1.0, 0.5)));
     let m = e.mobs.last().unwrap();
     assert_eq!(m.kind, MobKind::SulfurCube);
-    assert_eq!(m.sulfur_body().map(|s| s.item), Some(item("oak_planks")));
-    assert_eq!(m.health, 6.5);
-    assert!(m.persistent && m.sulfur_cube.as_ref().unwrap().from_bucket);
+    assert_eq!(m.sulfur_body(), Some(&body));
+    assert_eq!(m.health, 6.517);
+    assert_eq!(m.name.as_str(), Some("Box"));
+    assert!(m.no_gravity() && m.tags.is_empty() && m.age_locked && m.age == 331);
+    assert!(!m.persistent && m.came_from_bucket());
     // Babies can't be scooped (`isBaby` takes the feeding branch).
     let b = cube(&mut e, DVec3::new(6.5, 1.0, 0.5));
     e.mobs[b].set_sulfur_size(BABY_SIZE);

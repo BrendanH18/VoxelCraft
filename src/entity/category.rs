@@ -181,7 +181,7 @@ impl SpawnState {
         };
         let mut seen: FxHashMap<ChunkPos, bool> = FxHashMap::default();
         for m in mobs {
-            if !m.alive() || m.persistent {
+            if !m.alive() || m.persistent || m.came_from_bucket() {
                 continue;
             }
             let c = chunk_of(m.pos);

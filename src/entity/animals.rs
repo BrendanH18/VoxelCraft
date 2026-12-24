@@ -353,7 +353,7 @@ impl Mob {
             self.age = -((1200.0 - self.grow) * 20.0) as i32;
         } else if self.age < 0 {
             // `getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
-            self.age_up(((-self.age / 20) as f32 * 0.1) as i32, true);
+            self.age_up(((self.age.saturating_neg() / 20) as f32 * 0.1) as i32, true);
         }
     }
     /// v1.0 gap Track 3b: `AgeableMob.ageUp(seconds, forced)`: older by

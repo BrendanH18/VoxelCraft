@@ -53,6 +53,7 @@ impl Game {
         self.saving.begin();
         self.before_mod_save();
         self.settle_crystal_hits();
+        self.settle_conversion_scores();
         let mut props = std::collections::BTreeMap::new();
         let mods = self.save_mods(&mut props);
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
@@ -520,6 +521,73 @@ mod release_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn conversion_scores_settle_before_commands_and_before_saving_between_ticks() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use voxelcraft::entity::{MobKind, targets::Key};
+        use voxelcraft::inventory::Stack;
+        use voxelcraft::item::Item;
+        use voxelcraft::scoreboard::Criterion;
+
+        let (mut game, dir) = open_test_server("conversion-scores");
+        let spawn = game.world_spawn;
+        game.world.load_ground_now(spawn, 0);
+        let e = &mut game.mobs.entities;
+        let at = spawn.as_dvec3();
+        let i = e.mobs.len();
+        e.spawn(MobKind::Mooshroom, at);
+        e.mobs[i].tags.add("orchard");
+        let old = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.add_team("farm");
+        game.scoreboard.add_objective("points", Criterion::Dummy, "Points");
+        game.scoreboard.join(&old, "farm");
+        game.scoreboard.set(&old, "points", 17, None);
+        assert!(e.use_mooshroom(i, Item::SHEARS).is_some());
+        let cow = e.mobs[i].uuid.to_string();
+        game.run_console_command("scoreboard players set @e[type=cow,team=farm,tag=orchard] points 3");
+        assert_eq!(game.scoreboard.score(&cow, "points").unwrap().value, 3);
+        assert!(game.scoreboard.team_of(&old).is_none() && game.scoreboard.score(&old, "points").is_none());
+
+        // A replacement during /data must also settle inside the command.
+        let e = &mut game.mobs.entities;
+        let i = e.mobs.len();
+        e.spawn(MobKind::Tadpole, at);
+        e.mobs[i].tags.add("pond");
+        let tadpole = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.join(&tadpole, "farm");
+        game.scoreboard.set(&tadpole, "points", 11, None);
+        game.run_console_command(
+            "data merge entity @e[type=tadpole,tag=pond,limit=1] {Age:24000,AgeLocked:1b,NoAI:1b,Silent:1b,Glowing:1b}",
+        );
+        let frog = &game.mobs.entities.mobs[i];
+        assert_eq!(frog.kind, MobKind::Frog);
+        assert!(frog.tags.has("pond") && frog.no_ai() && frog.silent() && !frog.glowing());
+        assert_eq!(game.scoreboard.team_of(&frog.uuid.to_string()).unwrap().name, "farm");
+        assert!(game.scoreboard.score(&tadpole, "points").is_none() && game.scoreboard.team_of(&tadpole).is_none());
+
+        // A capture with no command or tick before shutdown.
+        let e = &mut game.mobs.entities;
+        let i = e.mobs.len();
+        e.spawn(MobKind::SulfurCube, at);
+        let cube = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.join(&cube, "farm");
+        game.scoreboard.set(&cube, "points", 12, None);
+        assert!(e.use_sulfur_cube(i, Some(Stack::new(Item::BUCKET, 1))).is_some());
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        assert!(game.scoreboard.team_of(&cube).is_none() && game.scoreboard.score(&cube, "points").is_none());
+        assert_eq!(game.scoreboard.team_of(&cow).unwrap().name, "farm");
+        assert_eq!(game.scoreboard.score(&cow, "points").unwrap().value, 3);
+        // A dedicated server with no players need not have opened the
+        // spawn column's entity record yet.
+        game.world.load_ground_now(spawn, 0);
+        game.mobs.entities.sync_chunk_entities(&mut game.world);
+        assert!(game.mobs.entities.mobs.iter().any(|m| m.uuid.to_string() == cow && m.tags.has("orchard")));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_background_level_without_a_region_store_cannot_report_a_clean_save() {
         use super::Dimension;

@@ -135,6 +135,7 @@ impl Game {
         player: Option<&str>,
         f: impl FnOnce(&mut Server, usize) -> R,
     ) -> Option<R> {
+        self.settle_conversion_scores();
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();

@@ -133,12 +133,22 @@ impl Game {
         }
     }
 
+    /// Mob replacements and captures may happen between ticks. Process
+    /// them even when the general removal sweep is waiting for travellers.
+    pub(super) fn settle_conversion_scores(&mut self) {
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
+        for level in &mut self.levels {
+            level.entities.apply_conversion_scores(&mut self.scoreboard);
+        }
+    }
+
     /// The criteria's scores for this tick ([`Scoreboard::track`]). A LAN
     /// guest's copy comes from the host.
     pub(super) fn track_scores(&mut self) {
         if self.lan.client.is_some() {
             return;
         }
+        self.settle_conversion_scores();
         self.forget_removed_entities();
         if self.scoreboard.objectives().is_empty() {
             return;

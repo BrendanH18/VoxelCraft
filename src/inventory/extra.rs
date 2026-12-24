@@ -467,6 +467,11 @@ pub struct Extra {
     /// with its keys in order, so equal data is one interned value. Never
     /// an empty compound. The game's own data (`voxelcraft`) isn't here.
     pub custom_data: Option<String>,
+    /// `bucket_entity_data` is a separate CustomData component. Keep the
+    /// SNBT so float health and byte flags survive stack and command saves.
+    pub bucket_entity_data: Option<String>,
+    /// `sulfur_cube_content` is the swallowed stack's template as SNBT.
+    pub sulfur_cube_content: Option<String>,
     /// v1.8 Track 3: `custom_model_data`, which a resource pack's item
     /// definitions read.
     pub custom_model_data: Option<CustomModelData>,
@@ -685,7 +690,8 @@ impl CustomModelData {
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 11] = [
+pub const MODELLED: [&str; 13] = [
+    "bucket_entity_data",
     "can_break",
     "can_place_on",
     "container_loot",
@@ -695,6 +701,7 @@ pub const MODELLED: [&str; 11] = [
     "lock",
     "note_block_sound",
     "profile",
+    "sulfur_cube_content",
     "tooltip_display",
     // v1.12 Track 6.
     "lore",
@@ -750,14 +757,23 @@ impl Extra {
                 self.note_block_sound = Some(full_id(id));
             }
             // `CustomData.CODEC`: a compound, or its SNBT text.
-            "custom_data" => {
+            key @ ("custom_data" | "bucket_entity_data" | "sulfur_cube_content") => {
                 let tag = match v {
-                    Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("custom_data: {e:?}"))?,
+                    Value::String(id) if key == "sulfur_cube_content" && !id.starts_with('{') => {
+                        let mut item = crate::nbt::Compound::new();
+                        item.put("id", crate::nbt::Tag::string(id));
+                        crate::nbt::Tag::Compound(item)
+                    }
+                    Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("{key}: {e:?}"))?,
                     Value::Object(_) => crate::loot_data::json_nbt(v),
-                    _ => return Err("custom_data is a compound".into()),
+                    _ => return Err(format!("{key} is a compound")),
                 };
-                let crate::nbt::Tag::Compound(c) = tag else { return Err("custom_data is a compound".into()) };
-                self.set_custom_data(c);
+                let crate::nbt::Tag::Compound(c) = tag else { return Err(format!("{key} is a compound")) };
+                match key {
+                    "custom_data" => self.set_custom_data(c),
+                    "sulfur_cube_content" => self.sulfur_cube_content = Some(crate::nbt::Tag::Compound(c).to_snbt()),
+                    _ => self.bucket_entity_data = Some(crate::nbt::Tag::Compound(c).to_snbt()),
+                }
             }
             "custom_model_data" => self.custom_model_data = Some(CustomModelData::from_json(v)?),
             "item_model" => {
@@ -810,6 +826,12 @@ impl Extra {
         }
         if let Some(s) = &self.custom_data {
             o.insert("custom_data".into(), json!(s));
+        }
+        if let Some(s) = &self.bucket_entity_data {
+            o.insert("bucket_entity_data".into(), json!(s));
+        }
+        if let Some(s) = &self.sulfur_cube_content {
+            o.insert("sulfur_cube_content".into(), json!(s));
         }
         if let Some(c) = &self.custom_model_data {
             o.insert("custom_model_data".into(), c.to_json());

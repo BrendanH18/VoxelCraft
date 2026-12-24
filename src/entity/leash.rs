@@ -852,6 +852,9 @@ pub(super) fn save(m: &Mob) -> Value {
     if !m.tags.is_empty() {
         v["tags"] = json!(m.tags.serialize());
     }
+    if let Some(data) = m.custom_data.as_deref() {
+        v["data"] = crate::nbt::Tag::Compound(data.clone()).to_snbt().into();
+    }
     // v1.12 Track 6: a player riding a mob without a seat, by player ID
     // (vehicles save their riders).
     if let Some(p) = m.player_passenger {
@@ -934,6 +937,12 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
         m.previous_pose[2] = m.head_pitch;
     }
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
+    if let Some(text) = v["data"].as_str()
+        && let Ok(crate::nbt::Tag::Compound(data)) = crate::nbt::parse(text)
+        && !data.is_empty()
+    {
+        m.custom_data = Some(data.into());
+    }
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =
         v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.unsaved()).map(Box::new);

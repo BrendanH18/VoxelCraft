@@ -606,7 +606,7 @@ impl Entities {
         if m.baby {
             // `isFood && canAgeUp`: ageUp(getSpeedUpSecondsWhenFeeding(-age), true).
             if is_food(held.item) && !m.age_locked {
-                let seconds = ((-m.age) / 20) as f32 * 0.1;
+                let seconds = (m.age.saturating_neg() / 20) as f32 * 0.1;
                 m.age = (m.age + seconds as i32 * 20).min(0);
                 if m.age == 0 {
                     m.grow_up_sulfur_cube();
@@ -642,11 +642,11 @@ impl Entities {
         // v1.13 Track 3: a bucket would let out a custom mob's base.
         if held.item == Item::BUCKET && self.mobs[index].custom().is_none() {
             let m = &self.mobs[index];
-            let mut filled = Stack::new(BUCKET, 1);
-            filled.entity_data = bucket_data(m);
-            filled.name = m.name;
-            self.mobs.swap_remove(index);
-            self.sulfur_sound(Cue::BucketFill, at);
+            let data = bucket_data(m);
+            if !m.silent() {
+                self.sulfur_sound(Cue::BucketFill, at);
+            }
+            let filled = self.take_bucketed(index, BUCKET, data);
             return Some(Use::Bucketed(filled));
         }
         None
@@ -713,11 +713,14 @@ impl Entities {
         self.spawn(MobKind::SulfurCube, pos);
         let m = self.mobs.last_mut().unwrap();
         m.set_sulfur_size(ADULT_SIZE);
-        m.persistent = true;
-        m.name = stack.name;
-        m.sulfur_cube.as_mut().unwrap().from_bucket = true;
         if let Some((item, health, locked)) = from_bucket_data(stack.entity_data) {
-            if let Some(item) = item {
+            // A modern bucket carries the entire stack separately. Removing
+            // that component should also remove the swallowed block.
+            if let Some(item) = item
+                && !stack
+                    .extra
+                    .is_some_and(|e| e.get().bucket_entity_data.is_some() || e.get().sulfur_cube_content.is_some())
+            {
                 m.equipment.set(Slot::Body, Some(Stack::new(item, 1)));
                 m.equipment.set_guaranteed_drop(Slot::Body);
                 m.sulfur_body_changed();
@@ -727,6 +730,7 @@ impl Entities {
             }
             m.age_locked = locked;
         }
+        m.load_bucket_data(stack, &mut self.rng);
         self.sulfur_sound(Cue::BucketEmpty, pos);
         true
     }
@@ -864,6 +868,8 @@ impl Entities {
             if m.age == 0 {
                 m.grow_up_sulfur_cube();
             }
+        } else if m.age > 0 {
+            m.age = (m.age - ticks).max(0);
         }
         let landed = m.on_ground && !m.sulfur_cube.as_ref().unwrap().was_on_ground;
         let left = !m.on_ground && m.sulfur_cube.as_ref().unwrap().was_on_ground && m.vel.y > 0.0;

@@ -26,11 +26,13 @@ mod bobber;
 pub mod breeze;
 pub mod brew;
 mod bubble_splash;
+mod bucket;
 pub mod capture_look;
 mod capture_monster;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
+mod conversion;
 pub mod debug_grid;
 pub mod decor;
 pub mod dispensed;
@@ -1925,6 +1927,8 @@ pub struct Entities {
     mob_teams_revision: Option<u64>,
     /// Some mob was given a team by [`Entities::refresh_mob_teams`].
     mob_teams_given: bool,
+    /// UUID changes awaiting the world's shared scoreboard.
+    conversions: conversion::Conversions,
     /// v1.12 Track 5: each player's scoreboard team at the last update
     /// (from its `Ctx`), for hits made between updates (a piglin's
     /// `maybeRetaliate`). Not saved.
@@ -2278,6 +2282,7 @@ impl Entities {
             mob_teams: Vec::new(),
             mob_teams_revision: None,
             mob_teams_given: false,
+            conversions: Default::default(),
             player_teams: Vec::new(),
             thundering: false,
             moon_brightness: 1.0,
