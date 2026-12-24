@@ -26,6 +26,14 @@ use super::Game;
 use super::agents::Bot;
 use super::portal_travel::Route;
 
+mod vehicles;
+
+enum GatewayExit {
+    Gone,
+    Waiting,
+    Ready(DVec3),
+}
+
 /// Where a travelling player comes out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum TripRoute {
@@ -77,6 +85,8 @@ pub(super) struct PlayerTrip {
     pub route: TripRoute,
     /// Stop client prediction on every departure, even End to End.
     pub needs_welcome: bool,
+    /// The source still owns a parked vehicle until everyone can arrive.
+    ride: Option<vehicles::Ride>,
     /// Watching the End credits (`showEndCredits`): the trip waits until the
     /// guest's client or controller view has finished them.
     pub credits: Option<super::credits::GuestCredits>,
@@ -206,8 +216,11 @@ impl Game {
     /// A player that leaves the game (or the world closes) while in
     /// another level or on a trip comes back to the host's list of
     /// profiles, remembering its level ([`super::agents::Bot::dimension`]):
-    /// a traveller at its trip's destination.
+    /// a traveller at its destination, a mounted party back at the entrance.
     pub(super) fn bring_home(&mut self, name: &str) {
+        if let Some(Place::Trip(i)) = self.place_of(name) {
+            self.rollback_ride(i);
+        }
         match self.place_of(name) {
             Some(Place::Here) => {
                 if let Some(bot) = self.agents.players.get_mut(name) {
@@ -305,6 +318,10 @@ impl Game {
 
     /// Takes player `name` out of the level swapped in, on a trip to `to`.
     pub(super) fn depart_player(&mut self, name: &str, to: Dimension, route: TripRoute) {
+        self.depart_traveller(name, to, route, None);
+    }
+
+    fn depart_traveller(&mut self, name: &str, to: Dimension, route: TripRoute, ride: Option<vehicles::Ride>) {
         // Queued actions belong to the level the player is leaving.
         if self.agents.players.get(name).is_some_and(|b| !b.agent.events.is_empty()) {
             self.agent_sounds();
@@ -329,7 +346,7 @@ impl Game {
             _ => false,
         });
         bot.dimension = Some(to);
-        // Saved where it is going while it waits.
+        // A mounted traveller is saved with the parked vehicle instead.
         let waiting_at = match route {
             TripRoute::Portal(Route::Nether(trip) | Route::NetherAt(_, trip)) => {
                 trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
@@ -353,6 +370,7 @@ impl Game {
             to,
             route,
             needs_welcome: true,
+            ride,
             credits: None,
         });
         self.refresh_away_ids();
@@ -366,7 +384,8 @@ impl Game {
         }
         let mut i = 0;
         while i < self.player_trips.len() {
-            if self.player_trips[i].credits.is_some() {
+            let trip = &self.player_trips[i];
+            if trip.credits.is_some() || trip.ride.is_some_and(|ride| ride.owner != trip.bot.id) {
                 i += 1;
                 continue;
             }
@@ -402,6 +421,9 @@ impl Game {
     /// Trip `i` arrives in the level swapped in, if its ground has loaded
     /// (held loading meanwhile, as an entity's trip's is).
     fn arrive_player(&mut self, i: usize) -> bool {
+        if let Some(ride) = self.player_trips[i].ride {
+            return self.arrive_riders(i, ride);
+        }
         let route = self.player_trips[i].route;
         let (target, r) = match route {
             TripRoute::Portal(route) => self.trip_ground(&route),
@@ -477,6 +499,20 @@ impl Game {
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos, DVec3::ZERO, 0.0, None),
         };
         let trip = self.player_trips.remove(i);
+        self.finish_player_trip(trip, pos, vel, turn, ticket, at_anchor);
+        true
+    }
+
+    fn finish_player_trip(
+        &mut self,
+        trip: PlayerTrip,
+        pos: DVec3,
+        vel: DVec3,
+        turn: f32,
+        ticket: Option<IVec3>,
+        at_anchor: Option<(DVec3, f32)>,
+    ) {
+        let route = trip.route;
         let mut bot = trip.bot;
         bot.dimension = self.unattended.then_some(self.dimension);
         {
@@ -485,7 +521,9 @@ impl Game {
             p.vel = vel;
             p.yaw += turn;
             p.enter_level();
+            self.mobs.entities.seat_player(&self.world, p, bot.id);
         }
+        let pos = bot.agent.session.player.pos;
         bot.agent.previous_pos = pos;
         bot.agent.session.vitals.arrive_at(pos.y);
         bot.view.arrive();
@@ -526,7 +564,6 @@ impl Game {
         }
         log::info!("{name} arrived in the {}", self.dimension.name());
         self.refresh_away_ids();
-        true
     }
 
     /// The level of player `name`'s respawn point, for one who leaves the
@@ -567,6 +604,7 @@ impl Game {
             bot.clicked_portal = None;
         }
         let in_end = self.dimension == Dimension::End;
+        let mut vehicles = Vec::new();
         for name in names {
             if self.take_portal_click(&name) {
                 continue;
@@ -578,6 +616,17 @@ impl Game {
                 self.depart_player(&name, self.home_level(&name), TripRoute::Home);
                 if let Some(trip) = self.player_trips.last_mut() {
                     trip.credits = Some(super::credits::GuestCredits::Network);
+                }
+                continue;
+            }
+            // Passengers never enter on foot, even if their own box hits
+            // a gateway or the End exit before their vehicle does.
+            if let Some(id) = bot.agent.session.player.vehicle {
+                bot.gateway = None;
+                bot.portal.process(false, 0);
+                if !vehicles.contains(&id) {
+                    vehicles.push(id);
+                    self.guest_vehicle_portal(id);
                 }
                 continue;
             }
@@ -663,15 +712,16 @@ impl Game {
         if bot.agent.session.vitals.is_dead() {
             return false;
         }
-        let Some((exit, kind)) = self.gateway_destination(entry) else { return false };
-        if !self.world.ground_loaded(exit, kind.radius()) {
-            self.place_portal_ticket(exit);
-            if let Some(bot) = self.agents.players.get_mut(name) {
-                bot.gateway = Some(entry);
+        let at = match self.guest_gateway_exit(entry) {
+            GatewayExit::Gone => return false,
+            GatewayExit::Waiting => {
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.gateway = Some(entry);
+                }
+                return true;
             }
-            return true;
-        }
-        let at = self.finish_gateway(exit, kind);
+            GatewayExit::Ready(at) => at,
+        };
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.gateway = None;
             bot.agent.session.stop_riding(&mut self.mobs.entities);
@@ -681,6 +731,15 @@ impl Game {
         }
         self.place_portal_ticket(at.floor().as_ivec3());
         true
+    }
+
+    fn guest_gateway_exit(&mut self, entry: IVec3) -> GatewayExit {
+        let Some((exit, kind)) = self.gateway_destination(entry) else { return GatewayExit::Gone };
+        if !self.world.ground_loaded(exit, kind.radius()) {
+            self.place_portal_ticket(exit);
+            return GatewayExit::Waiting;
+        }
+        GatewayExit::Ready(self.finish_gateway(exit, kind))
     }
 
     /// A guest's client has finished the End credits (`PERFORM_RESPAWN`

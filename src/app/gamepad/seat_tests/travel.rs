@@ -11,6 +11,8 @@ use crate::app::guest_travel::{Place, TripRoute};
 use crate::app::server::tests::{cli_request, start_cli_request, start_test_server};
 use crate::world::end;
 
+mod vehicles;
+
 const FEET: DVec3 = DVec3::new(4.5, 64.0, 6.5);
 const SEAT: &str = "Player2";
 const CLI: &str = "Agent";

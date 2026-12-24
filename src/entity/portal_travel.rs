@@ -14,18 +14,16 @@
 //! passengers with it (`teleportCrossDimension` teleports each, then they
 //! start riding again).
 //!
-//! Only the host's dimension runs here, so an entity bound for another
-//! dimension leaves this one as a batch of the level file's entity keys
-//! (the same form a chunk record stores) and waits with its trip until
-//! that dimension next loads; the game then makes the arrival Java made at
-//! the time of the trip (the other dimension hasn't changed meanwhile) and
-//! puts it in the level there. See `app::portal_travel`.
+//! Ordinary entities and the host's vehicle travel as a batch of the
+//! level file's entity keys. A party of guest players parks its vehicle
+//! at the entrance until the exit loads. Both use the same arrival code
+//! to allocate local IDs and reconnect passengers in the new level.
 
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::dragon::gateway::Gateways;
-use super::{Entities, MobKind, PlayerId, mounts::MOB_VEHICLE};
+use super::{Entities, Mob, MobKind, PlayerId, minecart::Minecart, mounts::MOB_VEHICLE};
 use crate::world::World;
 use crate::world::block::Block;
 use crate::world::portal::PortalKind;
@@ -33,6 +31,15 @@ use crate::world::region::Props;
 
 /// `Entity.getDimensionChangingDelay` for an entity no player rides.
 pub const ENTITY_PORTAL_COOLDOWN: u16 = 300;
+
+/// The vehicle determines the route and exit clearance, not its riders.
+#[derive(Clone, Copy, Debug)]
+pub struct Vehicle {
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub yaw: f32,
+    pub size: (f64, f64),
+}
 
 /// R9: a saved `PortalCooldown` (Java's `getIntOr("PortalCooldown", 0)`):
 /// none, in older saves, is 0.
@@ -229,13 +236,27 @@ fn square(pos: DVec3, size: f64) -> (DVec3, DVec3) {
     (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, size, r))
 }
 
+impl Minecart {
+    /// Rebuild the first frame's seat offsets after a portal turn. The
+    /// ordinary cart tick will position these passengers again as it moves.
+    pub(super) fn seat_after_portal(&mut self, mobs: &mut [Mob]) {
+        self.previous_yaw = self.yaw;
+        self.rail = None;
+        let players = usize::from(self.rider.is_some()) + usize::from(self.second_rider.is_some());
+        let aboard = players + mobs.iter().filter(|m| m.riding == Some(self.id)).count();
+        self.passengers = aboard.min(255) as u8;
+        for (i, m) in mobs.iter_mut().filter(|m| m.riding == Some(self.id)).enumerate() {
+            m.pos = self.mob_seat(players + i, m);
+            m.previous_pos = m.pos;
+        }
+    }
+}
+
 impl Entities {
     /// Whether a mob can use a portal (`canUsePortal(false)`).
-    fn mob_uses_portals(&self, i: usize) -> bool {
-        let m = &self.mobs[i];
+    fn mob_uses_portals(m: &Mob) -> bool {
         m.alive()
             && m.riding.is_none()
-            && m.player_riders().next().is_none()
             && !m.animal.as_ref().is_some_and(|a| a.perched.is_some())
             && !m.villager.as_ref().is_some_and(|v| v.sleeping)
             && !matches!(m.kind, MobKind::Wither)
@@ -258,8 +279,10 @@ impl Entities {
         let mut roots: Vec<(Root, PortalKind, IVec3)> = Vec::new();
         let ancestors = self.ridden_ancestors();
         for i in 0..self.mobs.len() {
-            let allowed = self.mob_uses_portals(i) && !ancestors.contains(&(MOB_VEHICLE | self.mobs[i].uid));
             let m = &mut self.mobs[i];
+            let allowed = Self::mob_uses_portals(m)
+                && m.player_riders().next().is_none()
+                && !ancestors.contains(&(MOB_VEHICLE | m.uid));
             let aabb = m.aabb();
             if let Some((kind, cell)) = step(world, aabb, allowed, &mut m.portal_cooldown, &mut open) {
                 roots.push((Root::Mob(i), kind, cell));
@@ -619,17 +642,7 @@ impl Entities {
             for j in riders {
                 scratch.mobs.extend(mobs[j].take());
             }
-            // `removeAfterChangingDimensions`: `Leashable.removeLeash`, which
-            // drops no lead.
-            for m in &mut scratch.mobs {
-                m.leash = None;
-                m.leash_pos = None;
-                // v1.0 second gap round R13: a villager's POI memories are
-                // `GlobalPos`es; those of this level keep its dimension.
-                if let Some(v) = &mut m.villager {
-                    v.tag_memories(self.dimension);
-                }
-            }
+            scratch.prepare_departing_mobs(self.dimension);
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
             // R8b: a pearl is saved with its owner, not the level; in the
@@ -684,6 +697,51 @@ impl Entities {
     ) -> Option<u32> {
         let mut scratch = Entities::new(0);
         scratch.load_props(&batch.iter().cloned().collect());
+        self.arrive_entities(&mut scratch, pos, vel, turn, keep_riders)
+    }
+
+    fn prepare_departing_mobs(&mut self, from: crate::world::terrain::Dimension) {
+        for m in &mut self.mobs {
+            // `removeAfterChangingDimensions` removes a leash without a drop.
+            m.leash = None;
+            m.leash_pos = None;
+            // A villager's POI memories are GlobalPoses in the old level.
+            if let Some(v) = &mut m.villager {
+                v.tag_memories(from);
+            }
+        }
+    }
+
+    /// Move a parked party only once its destination is ready. The level
+    /// still owns the originals until this call, even across an autosave.
+    pub fn transfer_vehicle(
+        &mut self,
+        from: &mut Self,
+        owner: PlayerId,
+        pos: DVec3,
+        vel: DVec3,
+        turn: f32,
+    ) -> Option<u32> {
+        let parked = from.unpark(owner)?;
+        let mut scratch = Entities::new(0);
+        scratch.minecarts = parked.minecarts;
+        scratch.mobs = parked.mobs;
+        scratch.prepare_departing_mobs(from.dimension);
+        for c in &mut scratch.minecarts {
+            c.leash = None;
+            c.leash_pos = None;
+        }
+        self.arrive_entities(&mut scratch, pos, Some(vel), turn, true)
+    }
+
+    fn arrive_entities(
+        &mut self,
+        scratch: &mut Self,
+        pos: DVec3,
+        vel: Option<DVec3>,
+        turn: f32,
+        keep_riders: bool,
+    ) -> Option<u32> {
         let root_pos = scratch
             .minecarts
             .first()
@@ -738,7 +796,10 @@ impl Entities {
             }
             m.uid = uid;
             m.pos += delta;
+            m.previous_pos = m.pos;
             m.yaw = (m.yaw + turn).rem_euclid(std::f32::consts::TAU);
+            m.body_yaw = (m.body_yaw + turn).rem_euclid(std::f32::consts::TAU);
+            m.previous_pose = m.pose_values();
             if let Some(v) = &mut m.villager {
                 // v1.0 second gap round R13: Java keeps the memories (of the
                 // other dimension); those of this one are local again.
@@ -767,6 +828,9 @@ impl Entities {
                     }
                 }
             }
+        }
+        for c in scratch.minecarts.iter_mut().filter(|c| c.occupied()) {
+            c.seat_after_portal(&mut scratch.mobs);
         }
         for e in &mut scratch.items {
             e.pos += delta;
@@ -896,6 +960,40 @@ impl Entities {
         vehicle
     }
 
+    /// A root cart, boat or living mount. Block-attached cushions and
+    /// vehicles which are themselves passengers cannot enter.
+    pub fn portal_vehicle(&self, id: u32) -> Option<Vehicle> {
+        if id & MOB_VEHICLE != 0 {
+            let m = self.mount(id).filter(|m| Self::mob_uses_portals(m))?;
+            Some(Vehicle { pos: m.pos, vel: m.vel, yaw: m.yaw, size: size(m.aabb()) })
+        } else {
+            let c = self.cart(id).filter(|c| c.kind.cushion().is_none())?;
+            Some(Vehicle { pos: c.pos, vel: c.vel, yaw: c.yaw, size: size(c.aabb()) })
+        }
+    }
+
+    /// In seat order, independent of player name or input device.
+    pub fn vehicle_riders(&self, id: u32) -> Vec<PlayerId> {
+        if let Some(m) = self.mount(id) {
+            m.player_riders().collect()
+        } else if let Some(c) = self.cart(id) {
+            [c.rider, c.second_rider].into_iter().flatten().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The first passenger's delay applies on entry and on each further
+    /// contact with the portal. The ordinary entity step counts down once.
+    pub fn mark_ridden_portal(&mut self, id: u32, delay: u16) -> bool {
+        let cooldown = if id & MOB_VEHICLE != 0 {
+            self.mount_mut(id).map(|m| &mut m.portal_cooldown)
+        } else {
+            self.cart_mut(id).map(|c| &mut c.portal_cooldown)
+        };
+        cooldown.is_some_and(|ticks| std::mem::replace(ticks, delay) == 0)
+    }
+
     /// The box of the vehicle `id` (a cart, boat or mount).
     pub fn vehicle_aabb(&self, id: u32) -> Option<(DVec3, DVec3)> {
         if id & MOB_VEHICLE != 0 { self.mount(id).map(|m| m.aabb()) } else { self.cart(id).map(|c| c.aabb()) }
@@ -907,7 +1005,7 @@ impl Entities {
     }
 
     /// Include players on a passenger of this vehicle, e.g. a mob someone
-    /// attached with `/ride`. Only the host's vehicle travels with them.
+    /// attached with `/ride`. The host's trip accepts no other players.
     pub fn vehicle_has_other_riders(&self, id: u32, host: PlayerId) -> bool {
         if self.ridden_ancestors().contains(&id) {
             return true;
@@ -987,7 +1085,7 @@ mod tests {
         assert!(e.mobs.is_empty() && e.items.is_empty());
         // The Wither, a mob riding and a sleeping villager never use portals.
         e.spawn(MobKind::Wither, DVec3::new(4.5, 65.0, 4.5));
-        assert!(!e.mob_uses_portals(0));
+        assert!(!Entities::mob_uses_portals(&e.mobs[0]));
     }
 
     /// R8b: pearls, fireballs, Wither skulls, shulker bullets, rockets,

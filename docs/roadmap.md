@@ -4594,8 +4594,9 @@ track this build. Work is in progress on three parts.
 - **Independent controller and CLI players** can stay behind when the
   host travels. The first changes route controls, menus, commands and
   sounds through each player's own level and save that level with their
-  profile. The view, streaming and mounted travel changes build on that
-  separation.
+  profile. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
+  can also travel without the host. The view and streaming changes
+  build on that separation.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

@@ -203,6 +203,9 @@ impl Game {
 
     /// A player a command killed drops what it carries into its own level.
     pub(super) fn command_death(&mut self, id: PlayerId) {
+        if let Some((Spot::Trip(i), _)) = self.spot_of(id) {
+            self.rollback_ride(i);
+        }
         let keep = self.gamerules.bool("keep_inventory");
         let vanish = self.gamerules.bool("ender_pearls_vanish_on_death");
         let Some((spot, name)) = self.spot_of(id) else { return };
@@ -252,6 +255,13 @@ impl Game {
                 true
             }
             Some(Spot::Trip(i)) => {
+                let name = self.player_trips[i].name.clone();
+                if self.rollback_ride(i) {
+                    // A teleport dismounts this player in the original
+                    // level. Leave the rest of the party aboard there.
+                    self.with_player_level(&name, |g| g.depart_player(&name, to, TripRoute::At { pos }));
+                    return true;
+                }
                 let trip = &mut self.player_trips[i];
                 // A player watching the End credits is in no level, and
                 // isn't moved (`ServerPlayer.teleport` on a removed player).

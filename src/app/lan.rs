@@ -1251,7 +1251,14 @@ impl Game {
         let mut profiles: Vec<Cow<'_, Value>> = self
             .all_profiles()
             .into_iter()
-            .map(|(name, b)| Cow::Owned(super::agents::profile(name, b, dimension)))
+            .map(|(name, b)| {
+                let mut profile = super::agents::profile(name, b, dimension);
+                if let Some((from, pos)) = self.parked_ride_origin(b.id) {
+                    profile["dimension"] = json!(from.name());
+                    profile["position"] = json!(pos.to_array());
+                }
+                Cow::Owned(profile)
+            })
             .collect();
         profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
         for p in &mut profiles {

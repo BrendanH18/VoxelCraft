@@ -596,7 +596,12 @@ impl Game {
             .chain(self.levels.iter().chain(&self.across.held).flat_map(|l| l.players.values()))
             .chain(self.player_trips.iter().map(|trip| &trip.bot))
             .filter(|b| !b.agent.session.vitals.is_dead() && !b.follows_host)
-            .map(|b| (b.id, b.dimension.unwrap_or(host)))
+            .map(|b| {
+                // A pending vehicle is still saved in its source level.
+                // A stale destination seat must not claim the same rider.
+                let at = self.parked_ride_origin(b.id).map_or_else(|| b.dimension.unwrap_or(host), |(from, _)| from);
+                (b.id, at)
+            })
             .collect()
     }
 
@@ -933,15 +938,9 @@ impl Game {
     /// vehicle's position, size and motion and the portal cell it was
     /// marked inside.
     fn host_trip(&self, to: Dimension) -> PortalTrip {
-        let vehicle = self.session.player.vehicle.and_then(|id| {
-            let (min, max) = self.mobs.entities.vehicle_aabb(id)?;
-            let vel = self.mobs.entities.vehicle_vel(id)?;
-            Some((min, max, vel))
-        });
-        let Some((min, max, vel)) = vehicle else { return self.portal_trip(to) };
-        let pos = DVec3::new((min.x + max.x) / 2.0, min.y, (min.z + max.z) / 2.0);
-        let size = (f64::from((max.x - min.x) as f32), f64::from((max.y - min.y) as f32));
-        self.nether_trip(to, self.portal.entry(), pos, vel, size)
+        let vehicle = self.session.player.vehicle.and_then(|id| self.mobs.entities.portal_vehicle(id));
+        let Some(v) = vehicle else { return self.portal_trip(to) };
+        self.nether_trip(to, self.portal.entry(), v.pos, v.vel, v.size)
     }
 
     /// v1.0 final Track F2: [`Game::switch_dimension`] taking the host's
@@ -1480,9 +1479,15 @@ impl Game {
     fn vehicle_travels(&self) -> bool {
         let Some(id) = self.session.player.vehicle else { return false };
         self.lan.client.is_none()
-            && self.mobs.entities.vehicle_aabb(id).is_some()
-            && !self.mobs.entities.mount(id).is_some_and(|m| m.riding.is_some())
+            && self.mobs.entities.portal_vehicle(id).is_some()
             && !self.mobs.entities.vehicle_has_other_riders(id, crate::entity::PlayerId::HOST)
+    }
+
+    /// Only the vehicle's collision box enters a portal. A passenger can
+    /// be above the portal slab or an entire block outside the opening.
+    pub(super) fn vehicle_contact(&self, id: u32) -> Option<(PortalKind, IVec3)> {
+        let (min, max) = self.mobs.entities.vehicle_aabb(id)?;
+        crate::entity::portal_travel::touched_portal(&self.world, min, max)
     }
 
     /// v1.0 final Track F2: the portal the host's vehicle is inside after
@@ -1501,8 +1506,7 @@ impl Game {
             return;
         }
         let Some(id) = self.session.player.vehicle else { return };
-        let Some((min, max)) = self.mobs.entities.vehicle_aabb(id) else { return };
-        match crate::entity::portal_travel::touched_portal(&self.world, min, max) {
+        match self.vehicle_contact(id) {
             Some((PortalKind::Gateway, cell)) if self.mobs.entities.gateway_lets_in(cell) => {
                 self.inside_portal(PortalKind::Gateway, cell);
             }

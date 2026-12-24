@@ -313,6 +313,14 @@ Use `observe` again after arrival and check `state.loaded` before moving.
 An agent's `respawn` waits for the destination ground before replying.
 See the [travel and input record](verification/2026-12-24-v1.15-independent-player-travel.md).
 
+Controller players, agents and LAN guests can ride boats, minecarts and
+mounts through portals. Steer the vehicle into the portal. Everyone
+aboard travels together. A ride shared with the keyboard player stays put.
+To leave the End aboard a vehicle, every player riding it must have seen
+the credits. On a first visit, dismount before using the exit.
+If a trip is interrupted while the exit loads, look for the
+[vehicle](verification/2026-12-24-v1.15-guest-vehicles.md) at the entrance.
+
 Sleeping follows Java 26.4.1 ([v1.14 Track 4](verification/2026-12-22-v1.14-track-4-nights.md)).
 Each dimension counts its own players. Night and rain end once
 `players_sleeping_percentage` of those in the Overworld (everyone, by
@@ -364,8 +372,10 @@ ends the traveller's current movement and closes their open container.
 On a first trip home through the End portal, a controller player sees
 the credits in their own panel and can skip them with Start, A or B.
 CLI agents return immediately.
-Take portals on foot. Vehicles cannot travel with a controller player or
-agent. If the game cannot keep levels loaded, local players still follow
+Controller, CLI and LAN players riding together can cross in one vehicle.
+A ride shared with the keyboard player or with a player on a nested mount
+stays behind. A save during a crossing keeps the riders with their
+vehicle at the entrance. If the game cannot keep levels loaded, local players still follow
 the host and independent `dimension` requests are unavailable.
 [Desktop LAN joining](lan.md) uses a separate versioned binary transport;
 the JSON-lines agent protocol remains unchanged. Every player has a stable ID (the host is 0; agent profiles

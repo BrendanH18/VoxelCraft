@@ -350,23 +350,30 @@ impl Game {
         }
     }
 
+    /// An End portal takes a vehicle and its passengers to the same
+    /// destination as an unoccupied entity. Beds and anchors do not apply.
+    pub(super) fn entity_end_trip(&self, vel: DVec3, yaw: f32) -> (Dimension, Route) {
+        if self.dimension == Dimension::End {
+            (self.world_spawn_dimension, Route::WorldSpawn { vel })
+        } else {
+            let java_yaw = crate::knockback::java_yaw_degrees(yaw);
+            (Dimension::End, Route::EndSpawn { vel: crate::world::portal::end_arrival_motion(vel, java_yaw) })
+        }
+    }
+
     /// Sends a departed entity on: through a gateway at once, or to wait
     /// for its dimension.
     fn send_through(&mut self, d: Departure) {
         let size = (d.width, d.height);
-        let java_yaw = crate::knockback::java_yaw_degrees(d.yaw);
-        let (to, route) = match (d.kind, self.dimension) {
+        let (to, route) = match d.kind {
             // R9: from the End too, a Nether portal leads to the Nether
             // (`NetherPortalBlock.getPortalDestination`).
-            (PortalKind::Nether, from) => {
-                let to = from.other();
+            PortalKind::Nether => {
+                let to = self.dimension.other();
                 (to, Route::Nether(self.nether_trip(to, d.entry, d.pos, d.vel, size)))
             }
-            (PortalKind::End, Dimension::End) => (self.world_spawn_dimension, Route::WorldSpawn { vel: d.vel }),
-            (PortalKind::End, _) => {
-                (Dimension::End, Route::EndSpawn { vel: crate::world::portal::end_arrival_motion(d.vel, java_yaw) })
-            }
-            (PortalKind::Gateway, _) => {
+            PortalKind::End => self.entity_end_trip(d.vel, d.yaw),
+            PortalKind::Gateway => {
                 self.entity_through_gateway(d);
                 return;
             }
