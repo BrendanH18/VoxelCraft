@@ -251,7 +251,9 @@ impl Entities {
                 Key::Mob(i) => {
                     let m = &self.mobs[i];
                     let owner = m.animal.as_ref().and_then(|a| a.owner).or(m.mount.as_ref().and_then(|s| s.owner));
-                    one(owner.map(Related::Player))
+                    one(owner
+                        .map(Related::Player)
+                        .or_else(|| m.mount.as_ref().and_then(|s| s.owner_uuid).map(Related::Profile)))
                 }
                 _ => Vec::new(),
             },

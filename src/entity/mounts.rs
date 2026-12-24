@@ -61,7 +61,11 @@ pub fn jumps(kind: MobKind) -> bool {
 /// `NautilusInventoryMenu`): a tame adult horse, donkey, mule, llama, camel
 /// or undead horse, or a tame adult nautilus or zombie nautilus.
 pub fn has_mount_screen(m: &Mob) -> bool {
-    (equine(m.kind) || super::nautilus::is_nautilus(m.kind)) && !m.baby && m.mount.as_ref().is_some_and(|s| s.tame)
+    ownable(m.kind) && !m.baby && m.mount.as_ref().is_some_and(|s| s.tame)
+}
+/// Mounts with an `Owner` reference in their entity data.
+pub(crate) fn ownable(kind: MobKind) -> bool {
+    equine(kind) || super::nautilus::is_nautilus(kind)
 }
 /// Donkeys, mules and llamas can carry a chest.
 pub fn chested(kind: MobKind) -> bool {
@@ -423,6 +427,9 @@ pub struct State {
     pub tame: bool,
     pub temper: u8,
     pub owner: Option<PlayerId>,
+    /// A template or command can name a player who isn't online yet.
+    /// Keep the UUID until the mount has a local owner.
+    pub(crate) owner_uuid: Option<super::holder::Uuid>,
     pub rider: Option<PlayerId>,
     pub max_health: f32,
     /// Java movement_speed attribute, converted to blocks/sec by control().
@@ -600,6 +607,7 @@ impl State {
             tame: (!equine(kind) || camel) && !super::nautilus::is_nautilus(kind),
             temper: 0,
             owner: None,
+            owner_uuid: None,
             rider: None,
             max_health,
             speed,
@@ -676,6 +684,11 @@ impl State {
     pub fn controlled(&self) -> bool {
         self.rider.is_some() && self.steering
     }
+    pub(super) fn tame_by(&mut self, player: PlayerId) {
+        self.tame = true;
+        self.owner = Some(player);
+        self.owner_uuid = None;
+    }
     #[cfg(test)]
     pub fn pending_jump_for_test(&mut self, charge: f32) {
         self.pending_jump = Some(charge);
@@ -705,11 +718,13 @@ impl State {
         }
     }
     pub fn accepts(&self, kind: MobKind, slot: usize, item: Item) -> bool {
+        (self.tame || kind == MobKind::HappyGhast) && self.fits(kind, slot, item)
+    }
+    /// Taming controls player access. Commands can load a saddle or cargo
+    /// on a wild mount, which must still be able to read its own save.
+    fn fits(&self, kind: MobKind, slot: usize, item: Item) -> bool {
         if kind == MobKind::HappyGhast {
             return slot == 1 && crate::content::harness::colour(item).is_some() && takes_harness(kind);
-        }
-        if !self.tame {
-            return false;
         }
         if super::nautilus::is_nautilus(kind) {
             return match slot {
@@ -1007,6 +1022,9 @@ impl State {
             "health":self.max_health,"speed":self.speed,"jump":self.jump,"variant":self.variant,"marking":self.marking,
             "chest":self.chest,"strength":self.strength,"passenger":self.passenger.map(|p|p.0),
             "slots":self.slots.iter().map(|s|stack_to_string(*s)).collect::<Vec<_>>()});
+        if let Some(uuid) = self.owner_uuid {
+            v["owner_uuid"] = json!(uuid.to_string());
+        }
         // v1.0 gap Track 3: a camel's pose and clock. A mount whose pose
         // never changed (every other mount, a fresh camel) writes the old
         // standing keys, so its record saves byte for byte as before.
@@ -1036,10 +1054,15 @@ impl State {
         v
     }
     pub fn load(kind: MobKind, v: &Value) -> Option<Self> {
+        use super::equipment::Slot;
+
         let mut s = Self::new(kind, &mut Rng::new(0));
         s.tame = v["tame"].as_bool()?;
         s.temper = u8::try_from(v["temper"].as_u64()?).ok()?.min(100);
         s.owner = v["owner"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
+        if s.owner.is_none() && ownable(kind) {
+            s.owner_uuid = v["owner_uuid"].as_str().and_then(super::holder::Uuid::parse);
+        }
         s.rider = v["rider"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
         s.max_health = v["health"].as_f64()? as f32;
         s.speed = v["speed"].as_f64()?;
@@ -1094,14 +1117,16 @@ impl State {
         }
         for (i, piece) in v["slots"].as_array()?.iter().take(17).enumerate() {
             let stack = stack_from_str(piece.as_str()?)?;
-            // Older builds let skeleton horses wear horse armor; it loads so
-            // that `Entities::load_nether_mobs` can drop it beside the horse.
-            let legacy = i == 1 && kind == MobKind::SkeletonHorse && stack.is_some_and(|s| armor_points(s.item) > 0);
             if let Some(stack) = stack
-                && !s.accepts(kind, i, stack.item)
-                && !legacy
+                && !s.fits(kind, i, stack.item)
             {
-                return None;
+                // Commands also accept custom gear. Legacy skeleton horse
+                // armor loads so load_nether_mobs can drop it beside the horse.
+                let slot = *[Slot::Saddle, Slot::Body].get(i)?;
+                let legacy = slot == Slot::Body && kind == MobKind::SkeletonHorse && armor_points(stack.item) > 0;
+                if !legacy && !super::worn_gear::wears(kind, slot, &stack) {
+                    return None;
+                }
             }
             s.slots[i] = stack;
         }
@@ -1385,8 +1410,7 @@ fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
             let s = mob.mount.as_mut().expect("a mount");
             let max = max_temper(kind);
             if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
-                s.tame = true;
-                s.owner = Some(rider);
+                s.tame_by(rider);
                 mob.reports.push((rider, Trigger::TameAnimal.entity(mob.subject())));
                 mob.stop_navigation();
                 return (None, 0.0);
@@ -1457,8 +1481,7 @@ impl Mob {
         }
         let max = max_temper(kind);
         if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
-            s.tame = true;
-            s.owner = Some(rider);
+            s.tame_by(rider);
             self.reports.push((rider, Trigger::TameAnimal.entity(self.subject())));
         } else {
             s.temper = (s.temper + 5).min(max);
@@ -1722,11 +1745,11 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         4.14
     };
     if s.boost_total > 0 {
-        s.boost_ticks = s.boost_ticks.saturating_add(1);
-        if s.boost_ticks > s.boost_total {
+        if s.boost_ticks >= s.boost_total {
             s.boost_total = 0;
             s.boost_ticks = 0;
         } else {
+            s.boost_ticks += 1;
             speed *= 1. + 1.15 * (std::f64::consts::PI * s.boost_ticks as f64 / s.boost_total as f64).sin();
         }
     }

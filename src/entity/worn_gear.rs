@@ -11,6 +11,13 @@ use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::dispensing::equippable_of;
 
+/// Shared by command equipment and the mount save reader, including
+/// stacks with a custom `equippable` component.
+pub(super) fn wears(kind: MobKind, slot: Slot, stack: &Stack) -> bool {
+    equippable_of(stack).is_some_and(|e| e.slot == slot && e.allowed.admits(kind))
+        && (kind != MobKind::Wolf || stack.item == Item::WOLF_ARMOR && stack.damage < DURABILITY)
+}
+
 impl Mob {
     /// What the mob has in `slot`.
     pub fn worn(&self, slot: Slot) -> Option<&Stack> {
@@ -27,10 +34,6 @@ impl Mob {
     /// with its other equipment, which any item fits.
     pub fn set_worn(&mut self, slot: Slot, stack: Option<Stack>) {
         let kind = self.kind;
-        let wears = |s: &Stack| {
-            equippable_of(s).is_some_and(|e| e.slot == slot && e.allowed.admits(kind))
-                && (kind != MobKind::Wolf || s.item == Item::WOLF_ARMOR && s.damage < DURABILITY)
-        };
         let own = match slot {
             Slot::Body if kind == MobKind::Wolf => self.wolf_armor.as_mut().map(|s| &mut s.armor),
             Slot::Body => self.mount.as_mut().map(|s| &mut s.slots[1]),
@@ -39,7 +42,7 @@ impl Mob {
         };
         let mut left = stack;
         if let Some(own) = own {
-            *own = left.take_if(|s| wears(s)).map(|s| Stack { count: 1, ..s });
+            *own = left.take_if(|s| wears(kind, slot, s)).map(|s| Stack { count: 1, ..s });
         }
         self.equipment.set(slot, left);
     }

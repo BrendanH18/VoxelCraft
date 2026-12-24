@@ -20,7 +20,8 @@
 //!   and magma cubes; `variant` for wolves and frogs; `type` for salmon;
 //!   `Variant` for tropical fish and axolotls; `PuffState`,
 //!   `DarkTicksRemaining` and `has_egg` for pufferfish, glow squids and
-//!   turtles;
+//!   turtles. [Mounts](mounts) have their own attributes, taming, coats,
+//!   chests and cargo, with saddle and body gear in `equipment` as usual;
 //! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`, `Owner` and `Thrower`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
 //! - minecarts: display and moving block state ([`super::carts`]);
@@ -38,6 +39,8 @@
 //! are applied, and a key that went missing takes Java's default where Java's
 //! `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
 //! equipment, full health).
+
+mod mounts;
 
 mod flags;
 mod occupant;
@@ -68,6 +71,10 @@ pub(crate) fn ageable(kind: MobKind) -> bool {
                 | MobKind::Dolphin
                 | MobKind::Hoglin
                 | MobKind::Strider
+                | MobKind::Mule
+                | MobKind::SkeletonHorse
+                | MobKind::ZombieHorse
+                | MobKind::HappyGhast
         )
 }
 
@@ -354,6 +361,10 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if ageable(m.kind) {
         if changed(old, new, "Age") {
             m.age = new.int("Age").unwrap_or(0);
+            // Mount menus and riders check this before the next age tick.
+            if m.mount.is_some() {
+                m.baby = m.age < 0;
+            }
         }
         if changed(old, new, "ForcedAge") {
             m.forced_age = new.int("ForcedAge").unwrap_or(0);
@@ -442,6 +453,7 @@ impl Server<'_> {
                         let m = &entities.mobs[i];
                         common(&mut out, m.vel, m.on_ground);
                         mob_tag(m, &mut out);
+                        mounts::write(m, &mut out, self.levels[l].world.maps.game_ticks, &self.players);
                     }
                     Key::Item(i) => {
                         let e = &entities.items[i];
@@ -574,7 +586,8 @@ impl Server<'_> {
                 *tags = crate::entity::tags::Tags::of(words);
             }
         }
-        let entities = &mut *self.levels[l].entities;
+        let level = &mut self.levels[l];
+        let entities = &mut *level.entities;
         if changed(old, new, "Rotation") {
             let [yaw, pitch] = new.vec2("Rotation").unwrap_or_default();
             let yaw = if yaw.is_finite() { yaw } else { 0.0 };
@@ -595,6 +608,7 @@ impl Server<'_> {
                 if changed(old, new, "OnGround") {
                     m.on_ground = new.boolean("OnGround").unwrap_or(false);
                 }
+                mounts::apply(m, old, new, level.world.maps.game_ticks, &self.players);
                 apply_mob(m, old, new);
             }
             Key::Item(i) => {

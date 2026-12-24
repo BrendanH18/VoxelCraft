@@ -3552,6 +3552,7 @@ impl Mob {
             && !super::undead_mounts::undead(self.kind)
             && self.animal.is_none()
             && self.baby
+            && !self.age_locked
             && self.age < 0
         {
             self.grow += dtf * 20.;

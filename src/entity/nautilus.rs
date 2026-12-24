@@ -452,8 +452,7 @@ impl Entities {
             let m = &mut self.mobs[index];
             if tamed {
                 let s = m.mount.as_mut()?;
-                s.tame = true;
-                s.owner = Some(player);
+                s.tame_by(player);
                 m.move_ctl.wanted = None;
                 if let Some(n) = m.nautilus.as_mut() {
                     n.anger = None;

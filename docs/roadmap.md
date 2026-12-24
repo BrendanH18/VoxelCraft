@@ -4592,7 +4592,9 @@ track this build. Work is in progress on three parts.
   missing exits.
 - **Map making** brings barriers, lights, structure blocks and structure
   voids, jigsaws, the debug stick, `/summon` across entity types, entity
-  flags and displays. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
+  flags and displays. [Mounts](verification/2026-12-24-v1.15-structure-mounts.md)
+  keep their owners, equipment and cargo through commands and template
+  placement. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
   and [display entities](verification/2026-12-24-v1.15-display-entities.md)
   are integrated. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)

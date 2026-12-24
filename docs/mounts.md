@@ -78,7 +78,7 @@ for supported fields and limitations.
 
 Use a saddle on an adult pig or strider, then use it to sit. Hold a carrot
 on a stick for pigs or warped fungus on a stick for striders; use starts a
-smooth boost lasting 7–49 seconds. Boosts use seven durability on a carrot
+smooth boost lasting 7–35 seconds. Boosts use seven durability on a carrot
 stick and one on a fungus stick. Striders retain their lava walking and
 shivering slowdown. Sneak dismounts onto a nearby clear position away from lava.
 
@@ -106,6 +106,17 @@ your inventory while riding to manage equipment/storage. The first slot is
 a saddle; only horses accept armor in the second slot. Donkey/mule storage
 starts in the third slot. Keyboard and controller menus enforce these rules;
 CLI `chest take/put <slot>` accesses targeted or ridden vehicle storage.
+
+With commands enabled, you can summon a tamed donkey carrying seven diamonds.
+
+```text
+/summon donkey ~ ~ ~ {Tame:1b,ChestedHorse:1b,Items:[{Slot:0b,id:'minecraft:diamond',count:7}]}
+```
+
+In `/summon` and `/data`, `Items` counts cargo from zero. Donkeys and mules
+use slots 0–14. A llama has three slots per point of `Strength`. Saddles and
+body gear go in `equipment`. [Structures saved with entities](verification/2026-12-24-v1.15-structure-mounts.md)
+keep the chest, its contents, taming and owner.
 
 Horse coats have seven colours and five marking patterns. Each has Java's
 random health (15–30), speed (0.1125–0.3375 attribute), and jump (0.4–1.0)

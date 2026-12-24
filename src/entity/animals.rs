@@ -791,6 +791,7 @@ impl Entities {
         {
             c.tame = true;
             c.owner = p.owner;
+            c.owner_uuid = p.owner_uuid;
         }
         // v1.1 Track 4 + v1.3 Track 1: `Rabbit.getBreedOffspring` rolls
         // `getRandomRabbitVariant(level, blockPosition)` and uses it 1 in 20
