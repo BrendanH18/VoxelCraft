@@ -419,7 +419,12 @@ fn moving_world_spawn_back_to_the_end_redirects_the_waiting_party_in_place() {
     });
     assert_eq!(c.player_trips.len(), 2);
     assert!(c.player_trips.iter().all(|t| t.to == Dimension::Overworld));
-    c.run_console_command("execute in the_end run setworldspawn 12 64 5");
+    let reply = c.run_server_command(
+        None,
+        voxelcraft::agent::PermissionLevel::Owners,
+        "execute in the_end run setworldspawn 12 64 5",
+    );
+    assert!(reply.errors.is_empty(), "{reply:?}");
     assert_eq!(c.world_spawn_dimension, Dimension::End);
     c.resolve_player_trips();
     assert!(c.player_trips.is_empty());
