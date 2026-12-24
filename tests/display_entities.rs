@@ -312,11 +312,12 @@ fn transformations_and_teleports_interpolate_on_lan_but_save_the_destination() {
     let mut guest = Entities::new(2);
     guest.apply_replica_extras(&extras);
     assert_eq!(guest.displays.len(), 2);
-    assert_eq!(guest.displays[0].uuid, g.entities.displays[0].uuid);
-    assert_eq!(guest.displays[0].location(0.5), g.entities.displays[0].location(0.5));
-    assert_eq!(guest.displays[0].display().unwrap().at(0.), midway);
-    let interaction = guest.displays[1].interaction().unwrap();
+    // The interaction at the guest's feet precedes the moving block's destination.
+    let interaction = guest.displays[0].interaction().unwrap();
     assert_eq!((interaction.width, interaction.response, interaction.attack), (4., true, None));
+    assert_eq!(guest.displays[1].uuid, g.entities.displays[0].uuid);
+    assert_eq!(guest.displays[1].location(0.5), g.entities.displays[0].location(0.5));
+    assert_eq!(guest.displays[1].display().unwrap().at(0.), midway);
     guest.apply_replica_extras(&serde_json::json!({"displays":["{id:marker}",false,"{"]}));
     assert!(guest.displays.is_empty());
     g.reload();

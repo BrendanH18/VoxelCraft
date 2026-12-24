@@ -2,7 +2,7 @@
 //! The LAN form leaves server-only information out and carries any
 //! ongoing movement so a snapshot doesn't restart a transition.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 use super::*;
 use crate::commands::entity_nbt::{stack_from_tag, stack_tag};
@@ -383,7 +383,52 @@ impl DisplayEntity {
 
 const KEY: &str = "displays";
 const MAX_GUEST_ENTITIES: usize = 128;
-const MAX_GUEST_BYTES: usize = 128 * 1024;
+// At most an eighth of the frame, including the field and JSON escapes.
+const MAX_GUEST_BYTES: usize = crate::lan::MAX_FRAME / 8;
+
+#[derive(Default)]
+struct GuestBudget {
+    used: usize,
+    encoded: Vec<u8>,
+}
+
+impl GuestBudget {
+    fn remaining(&self) -> usize {
+        MAX_GUEST_BYTES - r#""displays":[]"#.len() - self.used
+    }
+
+    // Avoid copying huge components into a tag only to reject it. Stack
+    // fields are cached base64, so allow headroom for their different
+    // representation in SNBT. The encoded row is still checked below.
+    fn could_fit(&self, e: &DisplayEntity) -> bool {
+        let Some(room) = self.remaining().checked_sub(e.name.as_ref().map_or(0, |name| name.len())) else {
+            return false;
+        };
+        match e.display().map(|d| &d.picture) {
+            Some(Picture::Text(t)) => t.text.len() <= room,
+            Some(Picture::Item(Some(s), _)) => {
+                s.extra.is_none_or(|v| v.field().len() <= 4 * MAX_GUEST_BYTES)
+                    && s.payload.is_none_or(|v| v.field().len() <= 4 * MAX_GUEST_BYTES)
+            }
+            _ => true,
+        }
+    }
+
+    // Each row costs one comma, the first the comma before the field
+    // itself. Reuse the scratch space and charge only accepted rows.
+    fn take(&mut self, row: &str) -> bool {
+        if row.len() >= self.remaining() {
+            return false;
+        }
+        self.encoded.clear();
+        serde_json::to_writer(&mut self.encoded, row).unwrap();
+        if self.encoded.len() >= self.remaining() {
+            return false;
+        }
+        self.used += self.encoded.len() + 1;
+        true
+    }
+}
 
 impl Entities {
     pub(in crate::entity) fn save_displays(&self, props: &mut BTreeMap<String, String>) {
@@ -404,14 +449,33 @@ impl Entities {
         }
     }
 
-    pub(in crate::entity) fn display_snapshot(&self, extras: &mut Value, near: impl Fn(DVec3) -> bool) {
-        let mut remaining = MAX_GUEST_BYTES;
-        let displays = self.displays.iter().filter(|e| !matches!(e.body, Body::Marker) && near(e.pos));
+    pub(in crate::entity) fn display_snapshot(&self, extras: &mut Value, center: DVec3, radius: f64) {
+        // Keep just the closest candidates, then encode only those. The
+        // bits of nonnegative distances sort numerically. Break ties by
+        // list order so a stationary guest sees a stable set.
+        let mut nearest = BinaryHeap::new();
+        let mut budget = GuestBudget::default();
+        for (i, e) in self.displays.iter().enumerate() {
+            let distance = e.pos.distance_squared(center);
+            if !matches!(e.body, Body::Marker) && distance < radius * radius && budget.could_fit(e) {
+                let candidate = (distance.to_bits(), i);
+                if nearest.len() < MAX_GUEST_ENTITIES {
+                    nearest.push(candidate);
+                } else if let Some(mut farthest) = nearest.peek_mut()
+                    && candidate < *farthest
+                {
+                    *farthest = candidate;
+                }
+            }
+        }
         let mut rows = Vec::new();
-        for e in displays.take(MAX_GUEST_ENTITIES) {
+        for (_, i) in nearest.into_sorted_vec() {
+            let e = &self.displays[i];
+            if !budget.could_fit(e) {
+                continue;
+            }
             let row = e.encode(true);
-            if row.len() <= remaining {
-                remaining -= row.len();
+            if budget.take(&row) {
                 rows.push(Value::String(row));
             }
         }
@@ -422,12 +486,91 @@ impl Entities {
 
     pub(in crate::entity) fn apply_display_snapshot(&mut self, extras: &Value) {
         self.displays.clear();
-        let mut remaining = MAX_GUEST_BYTES;
+        let mut budget = GuestBudget::default();
         for v in extras[KEY].as_array().into_iter().flatten().take(MAX_GUEST_ENTITIES) {
-            if let Some(row) = v.as_str().filter(|s| s.len() <= remaining) {
-                remaining -= row.len();
+            if let Some(row) = v.as_str().filter(|s| budget.take(s)) {
                 self.displays.extend(DisplayEntity::decode(row, true));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn guests_get_the_nearest_map_entities_even_when_those_were_summoned_last() {
+        let center = DVec3::new(500., 10., -200.);
+        let mut host = Entities::new(1);
+        host.spawn_display(Kind::Marker, center);
+        for distance in (1..=150).rev() {
+            host.spawn_display(Kind::Interaction, center + DVec3::X * f64::from(distance));
+        }
+        host.spawn_display(Kind::Text, center + DVec3::Y);
+        let mut guest = Entities::new(2);
+        guest.apply_replica_extras(&host.replica_extras(center, 160.));
+        assert_eq!(guest.displays.len(), 128);
+        assert_eq!(guest.displays[0].uuid, host.displays[150].uuid);
+        assert_eq!(guest.displays[1].uuid, host.displays[151].uuid);
+        assert_eq!(guest.displays[127].pos, center + DVec3::X * 127.);
+        assert!(
+            guest.displays.windows(2).all(|p| p[0].pos.distance_squared(center) <= p[1].pos.distance_squared(center))
+        );
+        guest.apply_replica_extras(&host.replica_extras(center + DVec3::X * 150., 1.));
+        assert_eq!(guest.displays.len(), 1);
+        assert_eq!(guest.displays[0].uuid, host.displays[1].uuid);
+    }
+
+    #[test]
+    fn an_exact_fit_includes_the_field_name_and_array_delimiters() {
+        let mut host = Entities::new(1);
+        host.spawn_display(Kind::Interaction, DVec3::ZERO);
+        host.spawn_display(Kind::Interaction, DVec3::Y);
+        let mut name = String::from("é\\");
+        host.displays[1].name = Some(name.clone().into());
+        let charge = |mut extras: Value| {
+            let total = serde_json::to_vec(&extras).unwrap().len();
+            extras.as_object_mut().unwrap().remove(KEY);
+            total - serde_json::to_vec(&extras).unwrap().len()
+        };
+        let room = MAX_GUEST_BYTES - charge(host.replica_extras(DVec3::ZERO, 10.));
+        name.push_str(&"x".repeat(room));
+        host.displays[1].name = Some(name.clone().into());
+        let exact = host.replica_extras(DVec3::ZERO, 10.);
+        assert_eq!(charge(exact.clone()), MAX_GUEST_BYTES);
+        let mut guest = Entities::new(2);
+        guest.apply_replica_extras(&exact);
+        assert_eq!(guest.displays.len(), 2);
+        name.push('x');
+        host.displays[1].name = Some(name.into());
+        guest.apply_replica_extras(&host.replica_extras(DVec3::ZERO, 10.));
+        assert_eq!(guest.displays.len(), 1);
+        assert_eq!(guest.displays[0].uuid, host.displays[0].uuid);
+    }
+
+    #[test]
+    fn the_display_budget_counts_json_escapes_on_both_ends_and_skips_oversize_rows() {
+        let mut host = Entities::new(1);
+        for (i, repeats) in [40_000, 3000, 3000, 3000, 0].into_iter().enumerate() {
+            host.spawn_display(Kind::Interaction, DVec3::X * i as f64);
+            host.displays[i].name = Some("\\".repeat(repeats).into());
+        }
+        let extras = host.replica_extras(DVec3::ZERO, 10.);
+        let wire = serde_json::to_vec(&extras).unwrap();
+        let mut without = extras.clone();
+        without.as_object_mut().unwrap().remove(KEY);
+        assert!(wire.len() - serde_json::to_vec(&without).unwrap().len() <= 32 * 1024);
+        let rows: Vec<_> = host.displays.iter().map(|e| e.encode(true)).collect();
+        assert_eq!(extras[KEY], json!([rows[1], rows[2], rows[4]]));
+        let mut guest = Entities::new(2);
+        for snapshot in [serde_json::from_slice(&wire).unwrap(), json!({"displays":rows})] {
+            guest.apply_replica_extras(&snapshot);
+            let ids: Vec<_> = guest.displays.iter().map(|e| e.uuid).collect();
+            assert_eq!(ids, [1, 2, 4].map(|i| host.displays[i].uuid));
+        }
+        guest.apply_replica_extras(&without);
+        assert!(guest.displays.is_empty());
     }
 }

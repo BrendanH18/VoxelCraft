@@ -121,7 +121,7 @@ impl Entities {
         if !rocking.is_empty() {
             extras["stand_hits"] = rocking.into();
         }
-        self.display_snapshot(&mut extras, near);
+        self.display_snapshot(&mut extras, center, radius);
         extras
     }
 

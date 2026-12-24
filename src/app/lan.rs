@@ -844,7 +844,27 @@ fn shorten_stacks(v: &mut Value) {
 /// Shed optional fields until a snapshot fits one frame. Also report
 /// whether the next snapshot needs to repeat mob looks.
 fn fit_state(mut v: Value) -> (Option<Value>, bool) {
-    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() <= STATE_BYTES);
+    let mut encoded = Vec::new();
+    let mut size = |v: &Value| {
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, v).map_or(usize::MAX, |()| encoded.len())
+    };
+    let mut bytes = size(&v);
+    // Display rows arrive nearest first. Drop only the tail that doesn't
+    // fit, counting each escaped row and its comma once. Removing the
+    // whole field also saves its key and clears old copies on the guest.
+    if bytes > STATE_BYTES
+        && let Some(extras) = v.get_mut("extras").and_then(Value::as_object_mut)
+        && let Some(rows) = extras.get_mut("displays").and_then(Value::as_array_mut)
+    {
+        while bytes > STATE_BYTES && bytes != usize::MAX && rows.len() > 1 {
+            bytes -= size(&rows.pop().unwrap()) + 1;
+        }
+        if bytes > STATE_BYTES {
+            extras.remove("displays");
+            bytes = size(&v);
+        }
+    }
     let mut shed_looks = false;
     for shed in [
         "kept",
@@ -876,7 +896,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "stacks",
         "container",
     ] {
-        if fits(&v) {
+        if bytes <= STATE_BYTES {
             return (Some(v), shed_looks);
         }
         match shed {
@@ -896,8 +916,9 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
             "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
             key => v[key] = Value::Null,
         }
+        bytes = size(&v);
     }
-    (fits(&v).then_some(v), true)
+    ((bytes <= STATE_BYTES).then_some(v), true)
 }
 
 /// A LAN peer's look: its input, unless a respawn angle is still held
@@ -4371,6 +4392,9 @@ impl Game {
         }
         if snapshot["extras"].is_object() {
             self.mobs.entities.apply_replica_extras(&snapshot["extras"]);
+        } else {
+            // A shed snapshot must not leave an old, clickable box behind.
+            self.mobs.entities.displays.clear();
         }
         if let Some(falling) = snapshot["falling"].as_array() {
             self.world.set_falling_replica(falling.iter().filter_map(|f| {
@@ -5654,6 +5678,49 @@ mod tests {
         assert_eq!(peer_look(&mut expired, &stale), (3.0, 1.2));
         assert!(expired.is_none());
     }
+    #[test]
+    fn a_crowded_frame_loses_the_farthest_displays_before_the_scoreboard_or_end_state() {
+        let rows = json!(["near", "middle", "\\\"".repeat(500)]);
+        for keep in [2, 1, 0] {
+            let mut wanted = json!({
+                "self":{"health":20}, "padding":"", "kept":["chest"], "statistics":"score",
+                "scoreboard":{"points":12}, "extras":{"fight":{"ticks":5}, "end_crystals":[[0,64,0]]},
+                "mobs":[{"uid":7,"look":{"name":"Alice"}}]
+            });
+            if keep > 0 {
+                wanted["extras"]["displays"] = json!(&rows.as_array().unwrap()[..keep]);
+            }
+            let room = STATE_BYTES - serde_json::to_vec(&wanted).unwrap().len();
+            wanted["padding"] = "p".repeat(room).into();
+            let mut full = wanted.clone();
+            full["extras"]["displays"] = rows.clone();
+            let (fitted, shed_looks) = fit_state(full);
+            assert!(!shed_looks);
+            let frame = Packet::State(fitted.unwrap()).encode().unwrap();
+            let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
+            assert!(received == wanted, "only the nearest {keep} displays fit");
+        }
+    }
+
+    #[test]
+    fn display_entities_do_not_linger_when_the_host_sheds_extras() {
+        use voxelcraft::entity::display::Kind;
+        let (dir, mut host, mut guest) = appearance_tests::pair("shed-displays");
+        let pos = host.agents.players["Alex"].agent.session.player.pos;
+        host.mobs.entities.spawn_display(Kind::Interaction, pos);
+        appearance_tests::send(&mut host, &mut guest);
+        assert_eq!(guest.mobs.entities.displays.len(), 1);
+        guest.receive_lan_state(&json!({"extras": null}));
+        assert!(guest.mobs.entities.displays.is_empty());
+        appearance_tests::send(&mut host, &mut guest);
+        assert_eq!(guest.mobs.entities.displays.len(), 1);
+        host.mobs.entities.displays.clear();
+        appearance_tests::send(&mut host, &mut guest);
+        assert!(guest.mobs.entities.displays.is_empty());
+        drop((host, guest));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn oversized_state_sheds_optional_parts_instead_of_disconnecting() {
         let big = "x".repeat(1000);

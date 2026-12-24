@@ -7,6 +7,8 @@ use glam::{Mat4, Vec3};
 use super::flying::Scene;
 use super::{EntityMesh, HeldItemModel, Overlay, PlacedBlock, PoseVisibility, labels};
 use crate::content::item_display::{self, Context};
+#[cfg(feature = "client")]
+use crate::entity::display::{Appearance, Lettering};
 use crate::entity::display::{Billboard, DisplayEntity, Picture};
 use crate::entity::targets::Key;
 use crate::entity::{Entities, shadow};
@@ -88,6 +90,8 @@ pub(in crate::entity) fn build(
     scene: &Scene<'_>,
     out: &mut EntityMesh,
 ) {
+    #[cfg(feature = "client")]
+    let mut text_passes: [Vec<_>; 2] = Default::default();
     for (i, entity) in entities.iter().enumerate() {
         if watched == Some(Key::Display(i)) || !scene.view.tracked(entity.pos, 10) {
             continue;
@@ -195,7 +199,17 @@ pub(in crate::entity) fn build(
             }
             Picture::Text(_text) => {
                 #[cfg(feature = "client")]
-                lettering(_text, appearance, pose, light, out);
+                if let Some(plane) = text_plane(_text, appearance, pose, light, scene.sight, out.display_background) {
+                    let pass = &mut text_passes[usize::from(!_text.see_through)];
+                    pass.push(plane);
+                    // Even a single plate costs a quad. Bound the sort
+                    // storage on enormous maps, retaining the near half
+                    // each time the candidate list fills up.
+                    if pass.len() == 2 * MAX_TEXT_QUADS {
+                        pass.sort_by(back_to_front);
+                        pass.drain(..MAX_TEXT_QUADS);
+                    }
+                }
                 continue;
             }
         };
@@ -207,38 +221,118 @@ pub(in crate::entity) fn build(
             out.display_outlines.push((model, color));
         }
     }
+    #[cfg(feature = "client")]
+    for (mut planes, vertices) in text_passes.into_iter().zip(&mut out.names) {
+        // Neither name pass writes depth. Spend its budget nearest first,
+        // then reverse the order of whole labels for alpha blending. The
+        // two reversals preserve each plate, shadow, ink and triangle, and
+        // leave pre-existing name tags alone. Equal depths keep draw order.
+        planes.sort_by(back_to_front);
+        let reorder = planes.len() > 1;
+        let start = vertices.len();
+        let mut ink = Vec::new();
+        for plane in planes.into_iter().rev() {
+            if vertices.len() >= 6 * MAX_TEXT_QUADS {
+                break;
+            }
+            let first = vertices.len();
+            lettering(plane, vertices, &mut ink);
+            if reorder {
+                vertices[first..].reverse();
+            }
+        }
+        if reorder {
+            vertices[start..].reverse();
+        }
+    }
 }
 
 #[cfg(feature = "client")]
-fn lettering(
-    text: &crate::entity::display::Lettering,
-    appearance: crate::entity::display::Appearance,
+const MAX_TEXT_QUADS: usize = 65_536;
+
+#[cfg(feature = "client")]
+struct TextPlane<'a> {
+    text: &'a Lettering,
     pose: Mat4,
-    [sky, block]: [u8; 2],
-    out: &mut EntityMesh,
-) {
-    use crate::entity::display::Alignment;
-    use crate::font::{obfuscated_pick, styled_ink};
-    // The font emits one quad per ink run. Bound very large maps or a
-    // malicious component even when it consists entirely of bold shadows.
-    const MAX_VERTICES: usize = 6 * 65_536;
-    let vertices = &mut out.names[usize::from(!text.see_through)];
-    if vertices.len() >= MAX_VERTICES {
-        return;
+    light: [u8; 2],
+    background: [u8; 4],
+    opacity: u8,
+    depth: f32,
+    width: f32,
+    height: f32,
+}
+
+#[cfg(feature = "client")]
+fn back_to_front(a: &TextPlane<'_>, b: &TextPlane<'_>) -> std::cmp::Ordering {
+    b.depth.total_cmp(&a.depth)
+}
+
+#[cfg(feature = "client")]
+fn text_plane<'a>(
+    text: &'a Lettering,
+    appearance: Appearance,
+    pose: Mat4,
+    light: [u8; 2],
+    sight: super::MobView<'_>,
+    default_background: Option<f32>,
+) -> Option<TextPlane<'a>> {
+    // Both name pipelines cull back faces. Don't let a reversed or
+    // collapsed plane spend the budget before a visible one.
+    let normal = pose.x_axis.truncate().cross(pose.y_axis.truncate());
+    if normal.dot(pose.w_axis.truncate()) >= 0. {
+        return None;
+    }
+    let [mut a, r, g, b] = if text.default_background {
+        [(default_background.unwrap_or(0.25) * 255.) as u8, 0, 0, 0]
+    } else {
+        appearance.background.to_be_bytes()
+    };
+    if [r, g, b] == [0; 3] {
+        a = labels::plate_alpha(f32::from(a) / 255.);
+    }
+    let opacity = labels::text_alpha(f32::from(appearance.text_opacity as u8) / 255.);
+    if a == 0 && opacity == 0 {
+        return None;
     }
     let lines = text.lines();
-    let Some(width) = lines.iter().map(|l| l.1).max() else { return };
-    let width = width as f32;
+    let width = lines.iter().map(|l| l.1).max()? as f32;
     let height = (lines.len() * 10 - 1) as f32;
     // The half turn and the negative scale in DisplayRenderer cancel
     // along X and Z. Down the page is negative world Y.
     let pose = pose
         * Mat4::from_scale(Vec3::new(1., -1., 1.) * labels::PIXEL)
         * Mat4::from_translation(Vec3::new(1. - width * 0.5, -height, 0.));
+    // Sort by the plate's camera-space depth, including the billboard
+    // and the animated transform. Even an entity with no culling box
+    // can have its entire label outside the view. Leave room for ink
+    // overhang, italics and the one-pixel shadow.
+    let center = pose.transform_point3(Vec3::new(width - 1., height - 1., 0.) * 0.5);
+    let depth = center.dot(sight.forward);
+    let padding = (crate::font::SHADOW_OFFSET - crate::font::TOP) as f32;
+    let span = pose.x_axis.truncate().abs() * (width * 0.5 + padding)
+        + pose.y_axis.truncate().abs() * (height * 0.5 + padding);
+    if !depth.is_finite()
+        || !span.is_finite()
+        || sight.visible.map_or_else(
+            || depth + span.dot(sight.forward.abs()) <= 0.,
+            |visible| visible(center - span, center + span) != PoseVisibility::Camera,
+        )
+    {
+        return None;
+    }
+    Some(TextPlane { text, pose, light, background: [r, g, b, a], opacity, depth, width, height })
+}
+
+#[cfg(feature = "client")]
+fn lettering(plane: TextPlane<'_>, vertices: &mut Vec<super::EntityVertex>, ink: &mut Vec<crate::font::Ink>) {
+    use crate::entity::display::Alignment;
+    use crate::font::{obfuscated_pick, styled_ink};
+    let TextPlane { text, pose, light: [sky, block], background, opacity, width, height, .. } = plane;
+    let room = MAX_TEXT_QUADS - vertices.len() / 6;
     let at = |x, y| pose.transform_point3(Vec3::new(x, y, 0.)).to_array();
     let mut quad = |p: [[f32; 3]; 4], color: [u8; 4]| {
-        if color[3] == 0 || vertices.len() >= MAX_VERTICES {
-            return;
+        if color[3] == 0 {
+            return true;
         }
         for i in [0, 3, 2, 0, 2, 1] {
             vertices.push(super::EntityVertex {
@@ -249,22 +343,12 @@ fn lettering(
                 torch: [block, labels::MATERIAL, 0, 0],
             });
         }
+        vertices.len() < 6 * MAX_TEXT_QUADS
     };
-    let [mut a, r, g, b] = if text.default_background {
-        [(out.display_background.unwrap_or(0.25) * 255.) as u8, 0, 0, 0]
-    } else {
-        appearance.background.to_be_bytes()
-    };
-    if [r, g, b] == [0; 3] {
-        a = labels::plate_alpha(f32::from(a) / 255.);
-    }
-    quad([at(-1., -1.), at(width, -1.), at(width, height), at(-1., height)], [r, g, b, a]);
-    let opacity = labels::text_alpha(f32::from(appearance.text_opacity as u8) / 255.);
-    if opacity == 0 {
+    if !quad([at(-1., -1.), at(width, -1.), at(width, height), at(-1., height)], background) || opacity == 0 {
         return;
     }
-    let mut ink = Vec::new();
-    for (index, (line, advance)) in lines.iter().enumerate() {
+    for (index, (line, advance)) in text.lines().iter().enumerate() {
         let gap = width - *advance as f32;
         let start = match text.alignment {
             Alignment::Left => 0.,
@@ -275,16 +359,20 @@ fn lettering(
         // Cache this line's ink once so the shadow of an obfuscated
         // character belongs to the very glyph that is drawn over it.
         ink.clear();
-        styled_ink(line, obfuscated_pick, |rect| ink.push(rect));
+        styled_ink(line, obfuscated_pick, |rect| {
+            if ink.len() < room {
+                ink.push(rect);
+            }
+        });
         for shadow in [true, false].into_iter().filter(|&s| !s || text.shadow) {
             let offset = if shadow { 1. } else { 0. };
-            for rect in &ink {
+            for rect in ink.iter() {
                 let color = rect.color.unwrap_or(0xffffff);
                 let [_, r, g, b] = color.to_be_bytes();
                 let rgb = [r, g, b].map(|v| if shadow { v / 4 } else { v });
                 let x = start + rect.x + offset;
                 let y = top + rect.y + offset;
-                quad(
+                if !quad(
                     [
                         at(x + rect.top_shift, y),
                         at(x + rect.top_shift + rect.w, y),
@@ -292,7 +380,9 @@ fn lettering(
                         at(x + rect.bottom_shift, y + rect.h),
                     ],
                     [rgb[0], rgb[1], rgb[2], opacity],
-                );
+                ) {
+                    return;
+                }
             }
         }
     }
@@ -436,6 +526,91 @@ mod tests {
         let mesh = e.mesh(&view, DVec3::ZERO, Vec3::NEG_Z, 64., 0., 0.);
         assert!(!mesh.names()[1].is_empty());
         assert!(mesh.names().iter().flatten().all(|v| v.pos[1] < 2.));
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn text_passes_draw_transformed_labels_back_to_front_from_each_camera() {
+        let mut e = Entities::new(1);
+        let camera = DVec3::new(15_000_000., 71., -4.);
+        for through in [false, true] {
+            for (z, shift) in [(-2., 0.), (-4., 0.), (-9., 6.)] {
+                let data = format!(
+                    r#"{{text:"A",billboard:"center",background:-65536,shadow:true,see_through:{through},transformation:[1f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f,{shift}f,0f,0f,0f,1f]}}"#
+                );
+                add(&mut e, Kind::Text, camera + DVec3::Z * z, &data);
+            }
+        }
+        for (eye, forward, depths) in
+            [(camera, Vec3::NEG_Z, [-4., -3., -2.]), (camera - DVec3::Z * 20., Vec3::Z, [18., 16., 5.])]
+        {
+            let mesh = e.mesh(&Default::default(), eye, forward, 64., 0., 0.);
+            for pass in mesh.names() {
+                let mut groups = pass.chunk_by(|a, b| (a.pos[2] - b.pos[2]).abs() < 1e-5);
+                for z in depths {
+                    let group = groups.next().unwrap();
+                    assert!(group.iter().all(|v| (v.pos[2] - z).abs() < 1e-5));
+                    assert!(group[..6].iter().all(|v| v.color == [255, 0, 0, 255]));
+                    let (shadow, ink) = group[6..].split_at((group.len() - 6) / 2);
+                    assert!(!ink.is_empty());
+                    assert!(shadow.iter().all(|v| v.color == [63, 63, 63, 255]));
+                    assert!(ink.iter().all(|v| v.color == [255; 4]));
+                    for tri in group.chunks_exact(3) {
+                        let [a, b, c] = [0, 1, 2].map(|i| Vec3::from_array(tri[i].pos));
+                        assert!((b - a).cross(c - a).dot(forward) < 0., "triangle still faces this camera");
+                    }
+                }
+                assert!(groups.next().is_none());
+            }
+        }
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn projected_plate_centers_sort_tilted_and_off_axis_text_without_moving_other_names() {
+        let mut e = Entities::new(1);
+        // The first label's base is furthest away. Tilting it towards
+        // the camera puts its center closer than either other label.
+        add(
+            &mut e,
+            Kind::Text,
+            DVec3::NEG_Z * 6.,
+            r#"{text:"A",text_opacity:0b,background:-16776961,Rotation:[0f,45f],transformation:[1f,0f,0f,0f,0f,32f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f]}"#,
+        );
+        add(
+            &mut e,
+            Kind::Text,
+            DVec3::new(6., 0., -4.),
+            r#"{text:"A",text_opacity:0b,background:-16711936,transformation:[100f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f,0f,0f,0f,0f,1f]}"#,
+        );
+        add(&mut e, Kind::Text, DVec3::NEG_Z * 5., r#"{text:"A",text_opacity:0b,background:-65536}"#);
+        add(&mut e, Kind::Text, DVec3::Z, r#"{text:"Behind the camera"}"#);
+        add(&mut e, Kind::Interaction, DVec3::NEG_Z, "{CustomName:Box,CustomNameVisible:true}");
+        let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 64., 0., 0.);
+        let pass = &mesh.names()[1];
+        assert_eq!(pass.len(), 4 * 6);
+        assert!(pass[..6].iter().all(|v| v.pos[2] == -1.));
+        let colors: Vec<_> = pass[6..].chunks_exact(6).map(|quad| quad[0].color).collect();
+        assert_eq!(colors, [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn a_far_wall_of_text_cannot_spend_the_near_labels_quad_budget() {
+        let mut e = Entities::new(1);
+        let wall = format!(r#"{{text:"{}",shadow:true}}"#, "W".repeat(2048));
+        for z in [8., 7., 6.] {
+            add(&mut e, Kind::Text, DVec3::NEG_Z * z, &wall);
+        }
+        let back = format!(r#"{{text:"{}",shadow:true,Rotation:[180f,0f]}}"#, "W".repeat(2048));
+        add(&mut e, Kind::Text, DVec3::NEG_Z, &back);
+        add(&mut e, Kind::Text, DVec3::NEG_Z * 2., r#"{text:"A",text_opacity:0b,background:-65536}"#);
+        let mesh = e.mesh(&Default::default(), DVec3::ZERO, Vec3::NEG_Z, 64., 0., 0.);
+        let pass = &mesh.names()[1];
+        assert_eq!(pass.len(), 6 * 65_536);
+        let (far, near) = pass.split_at(pass.len() - 6);
+        assert!(far.iter().all(|v| v.pos[2] <= -6.));
+        assert!(near.iter().all(|v| v.pos[2] == -2. && v.color == [255, 0, 0, 255]));
     }
 
     #[cfg(feature = "client")]
