@@ -80,9 +80,9 @@ pub struct State {
     /// Every campfire in loaded chunks, lit or not, for smoke; v1.14 Track
     /// 8: and every other block with a client tick (spawners, vaults).
     fires: rustc_hash::FxHashSet<IVec3>,
-    /// Where a player's ender inventory is lent into the chest table for an
-    /// open ender chest screen (whatever block is there now).
-    lent: Option<IVec3>,
+    /// A player's open ender chest menu. A command may replace the block
+    /// before the menu closes, so its slots must stay outside chunk state.
+    pub(in crate::world) lent: Option<(IVec3, Box<super::chest::Chest>)>,
 }
 
 impl crate::world::World {

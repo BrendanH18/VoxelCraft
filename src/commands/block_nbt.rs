@@ -8,9 +8,10 @@
 //! `Command`, `auto`, `powered`, `conditionMet`, `SuccessCount`,
 //! `LastOutput`, `TrackOutput`).
 //!
-//! Containers keep `Items` or a waiting `LootTable` and `LootTableSeed`,
-//! plus `CustomName` and `lock`. This covers chests, trapped and copper
-//! chests, barrels, shulker boxes, dispensers, droppers, hoppers and crafters.
+//! Chest-backed containers keep `Items` or a waiting `LootTable` and
+//! `LootTableSeed`. They share `CustomName` and `lock` with furnaces and
+//! brewing stands. Inventories also cover jukeboxes, shelves,
+//! chiseled bookshelves, campfires and decorated pots.
 //! Other supported fields include
 //! signs' `front_text`, `back_text`, `is_waxed` and `allow_op_features`, and command blocks'
 //! `Command`, `CustomName`, `SuccessCount`, `TrackOutput`, `LastOutput`,
@@ -22,14 +23,16 @@
 
 use glam::IVec3;
 
-use super::entity_nbt::{stack_from_tag_over, stack_tag};
 use crate::color::DyeColor;
 use crate::inventory::StackName;
 use crate::inventory::extra::{Extra, ItemPredicate};
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
+use crate::world::command_edits::{Inventory, InventoryKind};
 use crate::world::wood::entities::SignText;
 use crate::world::{self, World};
+
+mod inventory;
 
 /// One kind of block entity, as `/data` sees it.
 pub trait BlockEntityNbt: Sync {
@@ -57,7 +60,7 @@ pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[
 /// Only admit inline data for a block whose provider can load it. Keep
 /// rejecting data on unsupported blocks before changing the world.
 pub(super) fn accepts_input(block: Block) -> bool {
-    world::chest::is_chest(block)
+    Containers::accepts(block)
         || world::wood::signs::sign(block).is_some()
         || world::command_block::owns(block.0)
         || block.is_structure_block()
@@ -69,7 +72,7 @@ pub(super) fn accepts_input(block: Block) -> bool {
 /// Reject an unsupported lock before the command changes a block or
 /// clears its contents. An invalid predicate must never become no lock.
 pub(super) fn check_input(block: Block, data: &Compound) -> Result<(), String> {
-    if world::chest::is_chest(block) {
+    if world::kept::holder(block) == Some(world::kept::Holder::Container) {
         Containers::lock(data)?;
     }
     if block == Block::SPAWNER {
@@ -138,7 +141,7 @@ impl super::Server<'_> {
     /// serialising possibly large nested stacks.
     pub(super) fn place_block_data(&mut self, level: usize, p: IVec3, data: &Compound) -> bool {
         let world = &mut *self.levels[level].world;
-        if world.get_block(p).is_some_and(world::chest::is_chest) {
+        if world.get_block(p).is_some_and(Containers::accepts) {
             return Containers::replace(world, p, data);
         }
         let Some((kind, _)) = provider(world, p) else { return false };
@@ -148,19 +151,22 @@ impl super::Server<'_> {
     }
 }
 
-/// Chest-backed containers.
+/// Inventories kept by the block, including machines with separate state.
 pub struct Containers;
 
 impl Containers {
-    fn slots(world: &World, p: IVec3) -> usize {
-        world.get_block(p).map_or(0, crate::world::chest::block_slots)
+    fn accepts(block: Block) -> bool {
+        world::chest::is_chest(block) || InventoryKind::of(block).is_some()
     }
 }
 
 impl BlockEntityNbt for Containers {
     fn id(&self, world: &World, p: IVec3) -> Option<&'static str> {
         let block = world.get_block(p)?;
-        if world.chest(p).is_none() || !crate::world::chest::is_chest(block) {
+        if let Some(kind) = InventoryKind::of(block) {
+            return Some(inventory::id(kind));
+        }
+        if !world::chest::is_chest(block) {
             return None;
         }
         let name = super::blocks::java_id(block);
@@ -172,20 +178,28 @@ impl BlockEntityNbt for Containers {
             "barrel" => "minecraft:barrel",
             "dispenser" => "minecraft:dispenser",
             "dropper" => "minecraft:dropper",
-            "hopper" => "minecraft:hopper",
-            "crafter" => "minecraft:crafter",
             _ => "minecraft:chest",
         })
     }
 
     fn save(&self, world: &World, p: IVec3) -> Compound {
         let mut out = Compound::new();
+        let Some(block) = world.get_block(p) else { return out };
+        if let Some(inventory) = Inventory::capture(world, p) {
+            inventory::save(&inventory, block, &mut out);
+        }
+        if world::kept::holder(block) != Some(world::kept::Holder::Container) {
+            return out;
+        }
         let kept = world.kept(p);
         if let Some(name) = kept.name.text() {
             out.put("CustomName", crate::text::to_tag(&name));
         }
         if let Some(lock) = kept.extra.and_then(|e| e.get().lock.as_ref()) {
             out.put("lock", super::stack_nbt::json_tag(&lock.to_json()));
+        }
+        if !world::chest::is_chest(block) {
+            return out;
         }
         // v1.10 Track 7: `trySaveLootTable`: a table still to roll saves
         // as `LootTable` (and a seed other than 0 as `LootTableSeed`) in
@@ -197,19 +211,11 @@ impl BlockEntityNbt for Containers {
             }
             return out;
         }
-        let n = Self::slots(world, p);
-        let items: Vec<Tag> = world
-            .chest(p)
-            .into_iter()
-            .flat_map(|c| c.slots.iter().take(n).enumerate())
-            .filter_map(|(i, s)| {
-                let mut tag = stack_tag(s.as_ref()?);
-                tag.put("Slot", Tag::Byte(i as i8));
-                Some(Tag::Compound(tag))
-            })
-            .collect();
-        // `ContainerHelper.saveAllItems(…, true)`: the list even when empty.
-        out.put("Items", Tag::List(items));
+        let n = world::chest::block_slots(block);
+        let slots = world.block_chest(p).map_or(&[][..], |chest| &chest.slots[..n]);
+        if !world::shulker_box::owns(block.0) || slots.iter().any(Option::is_some) {
+            inventory::write_items(&mut out, slots);
+        }
         out
     }
 
@@ -227,28 +233,23 @@ impl Containers {
     }
 
     fn replace(world: &mut World, p: IVec3, data: &Compound) -> bool {
-        let Some(chest) = world.chest(p) else { return false };
+        let Some(block) = world.get_block(p) else { return false };
+        let kind = InventoryKind::of(block);
+        if world::kept::holder(block) != Some(world::kept::Holder::Container) {
+            let Some(kind) = kind else { return false };
+            return inventory::replace(world, p, kind, data, &[]);
+        }
         let Ok(lock) = Self::lock(data) else { return false };
-        let n = Self::slots(world, p);
-        let old = chest.slots;
-        let mut slots = [None; crate::world::chest::SLOTS];
+        let is_chest = world::chest::is_chest(block);
         // v1.10 Track 7: `tryLoadLootTable`: a `LootTable` replaces the
         // items, which stay empty until it rolls.
-        let loot = data.string("LootTable").and_then(|id| {
+        let loot = data.string("LootTable").filter(|_| is_chest).and_then(|id| {
             let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
             crate::resource_pack::stack::valid_location(ns, path).then(|| crate::inventory::extra::ContainerLoot {
                 loot_table: format!("{ns}:{path}"),
                 seed: data.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0),
             })
         });
-        if loot.is_none() {
-            for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
-                let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
-                if (slot as usize) < n {
-                    slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
-                }
-            }
-        }
         let name = data
             .get("CustomName")
             .and_then(crate::text::from_tag)
@@ -256,14 +257,26 @@ impl Containers {
             .unwrap_or_default();
         let extra = Extra { lock, container_loot: loot, ..Extra::default() }.intern();
         let kept = world::kept::Kept { name, extra };
-        if old == slots && world.kept(p) == kept {
-            return false;
+        let mut changed = world.kept(p) != kept;
+        if changed {
+            world.store_kept(p, kept);
+            world.container_changed(p);
         }
-        world.store_kept(p, kept);
-        if let Some(chest) = world.chest_slots_mut_raw(p) {
-            chest.slots = slots;
+        if !is_chest {
+            return kind.is_some_and(|k| inventory::replace(world, p, k, data, &[])) || changed;
         }
-        true
+        let mut slots = [None; world::chest::SLOTS];
+        if !world.has_container_loot(p) {
+            inventory::read_items(data, &mut slots[..world::chest::block_slots(block)]);
+        }
+        if let Some(kind) = kind {
+            changed |= inventory::replace(world, p, kind, data, &slots);
+        }
+        if changed || world.block_chest(p).is_none_or(|old| old.slots != slots) {
+            world.load_block_chest(p, slots);
+            changed = true;
+        }
+        changed
     }
 }
 

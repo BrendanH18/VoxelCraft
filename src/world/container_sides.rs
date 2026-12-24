@@ -199,7 +199,7 @@ impl World {
     /// ender chest screen.
     pub fn container_kind(&self, p: IVec3) -> Option<Kind> {
         let b = self.get_block(p)?;
-        if self.lent_chest() == Some(p) || super::utilities::ender_chest_of(b).is_some() {
+        if super::utilities::ender_chest_of(b).is_some() {
             return None;
         }
         if let Some(level) = super::composter::level(b) {
@@ -216,11 +216,11 @@ impl World {
         if super::crafter::owns(b.0) && self.crafter(p).is_some() {
             return Some(Kind::Crafter);
         }
-        if self.chest(p).is_some() {
+        if self.chests.contains_key(&p) {
             return Some(if super::shulker_box::owns(b.0) {
                 Kind::ShulkerBox
             } else {
-                Kind::Plain { slots: self.container_slots(p) as u8 }
+                Kind::Plain { slots: self.block_container_slots(p) as u8 }
             });
         }
         if self.furnace(p).is_some() {
@@ -263,7 +263,10 @@ impl World {
             return None;
         }
         match kind {
-            Kind::Plain { slots: 54 } => self.read_chest_slot(p, slot),
+            Kind::Plain { slots: 54 } => {
+                let (cell, i) = self.chest_cell(p, slot);
+                self.read_chest(cell)?.slots[i]
+            }
             Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.read_chest(p)?.slots[slot],
             _ => self.block_stack(p, kind, slot),
         }
@@ -283,7 +286,7 @@ impl World {
             Kind::ComposterOutput => Some(Stack::new(Item::BONE_MEAL, 1)),
             Kind::ComposterInput | Kind::ComposterFull => None,
             Kind::Jukebox => self.jukebox(p).and_then(|j| j.record),
-            Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.chest(p)?.slots[slot],
+            Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.block_chest_slot(p, slot),
             Kind::Furnace => {
                 let f = self.furnace(p)?;
                 [f.input, f.fuel, f.output].get(slot).copied().flatten()
@@ -313,7 +316,8 @@ impl World {
                 self.set_jukebox_record(p, stack);
             }
             Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => {
-                self.set_chest_slot(p, slot, stack);
+                let (cell, i) = self.chest_cell(p, slot);
+                self.set_block_chest_slot(cell, i, stack);
             }
             Kind::Furnace => {
                 if let Some(f) = self.furnace_mut(p) {

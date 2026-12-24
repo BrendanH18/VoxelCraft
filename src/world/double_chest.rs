@@ -459,7 +459,7 @@ impl World {
     }
 
     /// Where slot `i` of the container at `p` is kept: a half and its slot.
-    fn chest_cell(&self, p: IVec3, i: usize) -> (IVec3, usize) {
+    pub(super) fn chest_cell(&self, p: IVec3, i: usize) -> (IVec3, usize) {
         match self.chest_halves(p) {
             (_, Some(second)) if i >= super::chest::SLOTS => (second, i - super::chest::SLOTS),
             (first, _) => (first, i),
@@ -469,12 +469,18 @@ impl World {
     /// Passive view of slot `i` (both halves of a double chest), e.g. for
     /// drawing the slots of an already opened screen.
     pub fn chest_slot(&self, p: IVec3, i: usize) -> Option<Stack> {
+        if self.lent_chest() == Some(p) {
+            return self.chest(p)?.slots.get(i).copied().flatten();
+        }
         let (cell, i) = self.chest_cell(p, i);
-        self.chest(cell)?.slots.get(i).copied().flatten()
+        self.block_chest_slot(cell, i)
     }
 
     /// `CompoundContainer.getItem`: reaching a slot only opens its half.
     pub fn read_chest_slot(&mut self, p: IVec3, i: usize) -> Option<Stack> {
+        if self.lent_chest() == Some(p) {
+            return self.chest_slot(p, i);
+        }
         let (cell, i) = self.chest_cell(p, i);
         if i >= super::chest::block_slots(self.get_block(cell)?) {
             return None;
@@ -493,6 +499,11 @@ impl World {
 
     /// Writes slot `i` of the container at `p`; false without a chest.
     pub fn set_chest_slot(&mut self, p: IVec3, i: usize, stack: Option<Stack>) -> bool {
+        if let Some(chest) = self.lent_chest_mut(p) {
+            let Some(slot) = chest.slots.get_mut(i) else { return false };
+            *slot = stack;
+            return true;
+        }
         let (cell, i) = self.chest_cell(p, i);
         self.set_block_chest_slot(cell, i, stack)
     }
@@ -501,6 +512,11 @@ impl World {
     /// a double chest) and writes the slots back; `None` without a chest.
     pub fn with_chest_slots<R>(&mut self, p: IVec3, f: impl FnOnce(&mut [Option<Stack>]) -> R) -> Option<R> {
         const N: usize = super::chest::SLOTS;
+        // A newly placed double chest can share a cell with the old
+        // ender screen. Never mix the player's slots into the two halves.
+        if let Some(chest) = self.lent_chest_mut(p) {
+            return Some(f(&mut chest.slots));
+        }
         let (first, second) = self.chest_halves(p);
         let Some(second) = second else {
             let count = self.container_slots(first);

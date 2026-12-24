@@ -601,7 +601,7 @@ impl World {
             };
             // This is an identity check on a previous dispense, not a
             // new read of a replacement dispenser's inventory.
-            if self.has_container_loot(p) || self.chest_slot(p, slot) != Some(stack) {
+            if self.has_container_loot(p) || self.block_chest_slot(p, slot) != Some(stack) {
                 continue;
             }
             // v1.9 Track 7: a pack's entry for the item (or the dropper).

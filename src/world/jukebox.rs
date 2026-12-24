@@ -555,6 +555,24 @@ impl World {
         self.jukeboxes.boxes.get(&p)
     }
 
+    /// Restore without inserting or ejecting a disc. In particular, don't
+    /// advance the old playlist and swap a disc with the chest above.
+    pub(super) fn load_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) {
+        let Some(block) = self.get_block(p).filter(|&b| is_jukebox(b)) else { return };
+        jukebox.listed = playlist_mode(block);
+        if let Some(old) = self.jukeboxes.boxes.insert(p, jukebox)
+            && old.playing.is_some()
+            && (jukebox.playing.is_none() || old.record != jukebox.record)
+        {
+            self.jukebox_events.push((p, JukeboxEvent::Stop));
+        }
+        let want = state(jukebox.record.is_some(), jukebox.listed);
+        if want != block {
+            self.edit_flags(p, want, super::redstone_order::flags::UPDATE_CLIENTS);
+        }
+        self.redstone_changed(p);
+    }
+
     /// Whether the jukebox at `p` is playing a song (`isSignalSource`).
     pub fn jukebox_playing(&self, p: IVec3) -> bool {
         self.jukebox(p).is_some_and(|j| j.playing.is_some())
@@ -648,7 +666,7 @@ impl World {
         in_tag
             && super::chest::is_chest(block)
             && chest.is_none_or(|s| s.ty == super::double_chest::ChestType::Single)
-            && self.chest(above).is_some()
+            && self.chests.contains_key(&above)
     }
 
     /// v1.10 Track 7: the slots of the playlist container above the
@@ -657,7 +675,7 @@ impl World {
     fn playlist_slots(&self, p: IVec3) -> Option<&[Option<Stack>]> {
         let above = p + IVec3::Y;
         let size = super::chest::block_slots(self.get_block(above)?);
-        Some(&self.chest(above)?.slots[..size])
+        Some(&self.chests.get(&above)?.slots[..size])
     }
 
     /// `JukeboxBlockEntity.shouldLoop`: the record is a disc and the
@@ -760,7 +778,7 @@ impl World {
         self.set_jukebox_playlist(p, next.map(|i| i as i32));
         match next {
             Some(i) => {
-                self.set_chest_slot(above, i, record);
+                self.set_block_chest_slot(above, i, record);
                 self.set_the_item(p, disc);
             }
             None if replay => self.set_the_item(p, record),

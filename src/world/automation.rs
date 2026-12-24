@@ -611,7 +611,7 @@ impl World {
 
     /// `HopperBlockEntity.inventoryFull`: every slot holds a full stack.
     fn hopper_full(&self, p: IVec3) -> bool {
-        self.chest(p).is_some_and(|c| c.slots[..5].iter().all(|s| s.is_some_and(|s| s.count >= s.max())))
+        self.chests.get(&p).is_some_and(|c| c.slots[..5].iter().all(|s| s.is_some_and(|s| s.count >= s.max())))
     }
 
     /// `suckInItems`: a full-cube block above stops item collection unless
@@ -980,7 +980,7 @@ impl World {
     /// it made: the nine slots and the queues it hands work to.
     fn dispense_watch(&self, p: IVec3) -> ([Option<Stack>; 9], usize, usize, usize) {
         let mut slots = [None; 9];
-        if let Some(c) = self.chest(p) {
+        if let Some(c) = self.chests.get(&p) {
             slots.copy_from_slice(&c.slots[..9]);
         }
         (slots, self.automation.output.len(), self.automation.deferred.len(), self.primed_tnt.len())
@@ -1033,7 +1033,7 @@ impl World {
             }
         } else if dropper {
             return;
-        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots) || self.primed_tnt.len() > primed {
+        } else if self.chests.get(&p).is_some_and(|c| c.slots[..9] != slots) || self.primed_tnt.len() > primed {
             self.dispense_smoke(p, facing);
             Cue::DispenserDispense
         } else {
@@ -1378,7 +1378,7 @@ impl World {
             let slot = slot as usize;
             if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: true, .. }))
                 || self.has_container_loot(p)
-                || self.chest_slot(p, slot) != Some(stack)
+                || self.block_chest_slot(p, slot) != Some(stack)
             {
                 continue;
             }

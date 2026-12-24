@@ -79,8 +79,13 @@ pub(crate) fn block_slots(block: Block) -> usize {
 }
 
 impl World {
-    /// Capacity of the menu or automation inventory, including both halves.
+    /// Capacity of the open menu, including both halves.
     pub fn container_slots(&self, p: IVec3) -> usize {
+        if self.lent_chest() == Some(p) { SLOTS } else { self.block_container_slots(p) }
+    }
+
+    /// Size of the block inventory seen by automation and comparators.
+    pub(super) fn block_container_slots(&self, p: IVec3) -> usize {
         let n = self.get_block(p).map_or(SLOTS, block_slots);
         if n == SLOTS && self.chest_partner(p).is_some() { 2 * SLOTS } else { n }
     }
@@ -109,12 +114,24 @@ impl World {
             }
         }
     }
-    /// Passive view for saves, presence checks and rendering an already
-    /// opened screen. Inventory reads use [`World::read_chest`].
+    /// Passive menu view, including the player's lent ender inventory.
+    /// Block data uses [`World::block_chest`] so the two never mix.
     pub fn chest(&self, p: IVec3) -> Option<&Chest> {
+        if let Some((at, chest)) = &self.utilities.lent
+            && *at == p
+        {
+            return Some(chest);
+        }
         self.chests.get(&p)
     }
 
+    pub(super) fn lent_chest_mut(&mut self, p: IVec3) -> Option<&mut Chest> {
+        let (at, chest) = self.utilities.lent.as_mut()?;
+        (*at == p).then_some(chest.as_mut())
+    }
+
+    /// Like [`World::read_chest`], this accesses the physical block for
+    /// commands, automation and golems. Menus use [`World::with_chest_slots`].
     pub fn chest_mut(&mut self, p: IVec3) -> Option<&mut Chest> {
         if !self.chests.contains_key(&p) {
             return None;
@@ -144,6 +161,34 @@ impl World {
     pub fn chest_slots_mut_raw(&mut self, p: IVec3) -> Option<&mut Chest> {
         self.chest_contents_changed(p);
         self.chests.get_mut(&p)
+    }
+
+    /// Passive read of one physical slot, without joining chest halves
+    /// or borrowing a slot from the player's open ender chest menu.
+    pub(super) fn block_chest_slot(&self, p: IVec3, i: usize) -> Option<Stack> {
+        self.chests.get(&p)?.slots.get(i).copied().flatten()
+    }
+
+    /// What block NBT, /clone and /execute if blocks see. A generated chest without
+    /// a record is empty. An open ender chest's borrowed slots belong to
+    /// the player and never count as a block inventory.
+    pub(crate) fn block_chest(&self, p: IVec3) -> Option<&Chest> {
+        const EMPTY: Chest = Chest { slots: [None; SLOTS] };
+        if !self.get_block(p).is_some_and(is_chest) {
+            return None;
+        }
+        Some(self.chests.get(&p).unwrap_or(&EMPTY))
+    }
+
+    /// Replace one physical inventory without reading its pending table.
+    /// A chest from a generated palette may not have a record yet.
+    pub(crate) fn load_block_chest(&mut self, p: IVec3, slots: [Option<Stack>; SLOTS]) {
+        if !self.get_block(p).is_some_and(is_chest) {
+            return;
+        }
+        self.register_transport_chest(p);
+        self.chests.insert(p, Chest { slots });
+        self.chest_contents_changed(p);
     }
 
     /// Keeps the chest table in step with a block change at `p` (turning a
@@ -179,16 +224,12 @@ impl World {
         }
     }
 
-    /// `x,y,z=slots|...` for the level file. An ender chest's entry is a
-    /// player's ender inventory lent to an open screen
-    /// ([`World::lend_chest`]); the player saves it, so it never goes here.
+    /// `x,y,z=slots|...` for the level file. The player saves an open
+    /// ender inventory separately, even after a block replaces the chest.
     pub fn chests_to_string(&self) -> String {
         self.chests
             .iter()
-            .filter(|(p, _)| {
-                self.lent_chest() != Some(**p)
-                    && !self.get_block(**p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some())
-            })
+            .filter(|(p, _)| !self.get_block(**p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some()))
             .map(|(p, c)| format!("{},{},{}={}", p.x, p.y, p.z, c.serialize()))
             .collect::<Vec<_>>()
             .join("|")

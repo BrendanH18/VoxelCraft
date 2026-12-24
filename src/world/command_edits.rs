@@ -9,12 +9,16 @@ use super::redstone_order::flags;
 use super::wood::entities::SignEntity;
 use crate::inventory::Stack;
 
+mod inventory;
+pub(crate) use inventory::{Inventory, InventoryKind};
+
 /// What a cell keeps besides its block, for `/clone`.
 #[derive(Clone, Default)]
 pub struct Contents {
     // A large area includes many empty cells. Keep inventories and books
     // off the per-cell record until there is one to copy.
     chest: Option<Box<super::chest::Chest>>,
+    inventory: Option<Box<Inventory>>,
     lectern: Option<Box<super::workstations::Lectern>>,
     kept: super::kept::Kept,
     sign: Option<SignEntity>,
@@ -29,6 +33,7 @@ pub struct Contents {
 impl Contents {
     pub fn is_empty(&self) -> bool {
         self.chest.is_none()
+            && self.inventory.is_none()
             && self.lectern.is_none()
             && self.kept.is_empty()
             && self.sign.is_none()
@@ -45,6 +50,7 @@ impl Contents {
         let kept = self.kept.name.as_str().map_or(0, str::len) + self.kept.extra.map_or(0, |e| e.field().len());
         let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
         self.chest.iter().flat_map(|c| c.slots.iter().flatten()).map(stack).sum::<usize>()
+            + self.inventory.as_deref().map_or(0, Inventory::saved_bytes)
             + self.lectern.as_ref().map_or(0, |l| stack(&l.book))
             + kept
             + self.sign.as_ref().map_or(0, SignEntity::saved_bytes)
@@ -114,7 +120,8 @@ impl World {
     /// table stays pending and a lectern keeps its book and open page.
     pub fn contents(&self, p: IVec3) -> Contents {
         Contents {
-            chest: self.chest(p).copied().map(Box::new),
+            chest: self.block_chest(p).copied().map(Box::new),
+            inventory: Inventory::capture(self, p).map(Box::new),
             lectern: self.lectern_at(p).copied().map(Box::new),
             kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
@@ -126,10 +133,11 @@ impl World {
     }
 
     pub fn set_contents(&mut self, p: IVec3, contents: &Contents) {
-        if let Some(chest) = contents.chest.as_deref()
-            && let Some(there) = self.chest_slots_mut_raw(p)
-        {
-            *there = *chest;
+        if let Some(chest) = contents.chest.as_deref() {
+            self.load_block_chest(p, chest.slots);
+        }
+        if let Some(inventory) = contents.inventory.as_deref() {
+            inventory.restore(self, p);
         }
         // The lock, custom name and pending loot table share one record.
         // Cloning a plain chest over a named one must clear it, too.
@@ -163,7 +171,8 @@ impl World {
 
     /// Whether two cells hold the same contents (`execute if blocks`).
     pub fn same_contents(&self, a: IVec3, b: IVec3) -> bool {
-        self.chest(a) == self.chest(b)
+        self.block_chest(a) == self.block_chest(b)
+            && Inventory::capture(self, a) == Inventory::capture(self, b)
             && self.kept(a) == self.kept(b)
             && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)

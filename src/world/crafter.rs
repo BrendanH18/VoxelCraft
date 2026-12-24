@@ -419,6 +419,16 @@ impl World {
         Some(self.crafters.map.get(&p.to_array()).copied().unwrap_or_default())
     }
 
+    /// Restore the animation countdown without scheduling another craft.
+    pub(super) fn load_crafter(&mut self, p: IVec3, next: Crafter) {
+        let old = self.crafters.map.insert(p.to_array(), next).unwrap_or_default();
+        match (old.crafting_ticks > 0, next.crafting_ticks > 0) {
+            (false, true) => self.crafters.active.push(p),
+            (true, false) => self.crafters.active.retain(|&pos| pos != p),
+            _ => {}
+        }
+    }
+
     pub fn crafter_slot_disabled(&self, p: IVec3, slot: usize) -> bool {
         self.crafter(p).is_some_and(|c| c.disabled(slot))
     }
@@ -433,7 +443,7 @@ impl World {
     /// `CrafterBlockEntity.setSlotState`: only an empty slot changes.
     /// Returns whether it did; comparators see the change.
     pub fn set_crafter_slot_enabled(&mut self, p: IVec3, slot: usize, enabled: bool) -> bool {
-        if slot >= SLOTS || self.crafter(p).is_none() || self.chest_slot(p, slot).is_some() {
+        if slot >= SLOTS || self.crafter(p).is_none() || self.block_chest_slot(p, slot).is_some() {
             return false;
         }
         let c = self.crafters.map.entry(p.to_array()).or_default();
@@ -460,13 +470,13 @@ impl World {
         if slot >= SLOTS || c.disabled(slot) {
             return false;
         }
-        let Some(existing) = self.chest_slot(p, slot) else { return true };
+        let Some(existing) = self.block_chest_slot(p, slot) else { return true };
         if existing.count >= existing.max() {
             return false;
         }
         !(slot + 1..SLOTS).any(|i| {
             !c.disabled(i)
-                && match self.chest_slot(p, i) {
+                && match self.block_chest_slot(p, i) {
                     None => true,
                     Some(other) => other.count < existing.count && other.stacks_with(&existing),
                 }
@@ -476,13 +486,13 @@ impl World {
     /// `getRedstoneSignal`: slots that are filled or disabled.
     pub fn crafter_signal(&self, p: IVec3) -> Option<u8> {
         let c = self.crafter(p)?;
-        Some((0..SLOTS).filter(|&i| c.disabled(i) || self.chest_slot(p, i).is_some()).count() as u8)
+        Some((0..SLOTS).filter(|&i| c.disabled(i) || self.block_chest_slot(p, i).is_some()).count() as u8)
     }
 
     fn crafter_grid(&self, p: IVec3) -> crate::crafting::Grid {
         let mut grid = crate::crafting::Grid::new(3);
         for (i, cell) in grid.cells.iter_mut().enumerate() {
-            *cell = self.chest_slot(p, i);
+            *cell = self.block_chest_slot(p, i);
         }
         grid
     }
@@ -509,7 +519,7 @@ impl World {
     /// `CrafterBlock.tick` → `dispenseFrom`.
     pub(super) fn crafter_tick(&mut self, p: IVec3, b: Block) {
         let Some(s) = decode(b).filter(|_| !self.remote) else { return };
-        if self.chest(p).is_none() {
+        if !self.chests.contains_key(&p) {
             return;
         }
         let grid = self.crafter_grid(p);
@@ -530,8 +540,8 @@ impl World {
         for rest in remainders.into_iter().flatten() {
             self.crafter_eject(p, front, rest);
         }
-        let _ = self.with_chest_slots(p, |slots| {
-            for slot in slots.iter_mut().take(SLOTS) {
+        if let Some(chest) = self.chest_mut(p) {
+            for slot in &mut chest.slots[..SLOTS] {
                 if let Some(s) = slot {
                     s.count -= 1;
                     if s.count == 0 {
@@ -539,7 +549,7 @@ impl World {
                     }
                 }
             }
-        });
+        }
     }
 
     /// `CrafterBlock.dispenseItem`: into the container in front (one item

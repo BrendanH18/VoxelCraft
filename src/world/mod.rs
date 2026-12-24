@@ -49,7 +49,7 @@ pub mod colors;
 pub mod colour_blocks;
 pub mod column_light;
 pub mod command_block;
-mod command_edits;
+pub(crate) mod command_edits;
 pub mod composter;
 pub mod conduit;
 pub mod container_loot;

@@ -127,7 +127,10 @@ pub fn stack_tag(stack: &Stack) -> Compound {
 pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
     let id = tag.string("id")?;
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    let item = crate::java_registry::item(path, "").or_else(|| crate::item::Item::from_name(path))?;
+    // Use the same name as the reverse lookup in advanced_tooltip::java_id.
+    // For example, a smoker's minecraft:beef is registered as "raw beef".
+    let english = crate::java_registry::registry_names()["items"][path].as_str().unwrap_or_default();
+    let item = crate::java_registry::item(path, english)?;
     let count = tag.int("count").unwrap_or(1);
     if count < 1 {
         return None;

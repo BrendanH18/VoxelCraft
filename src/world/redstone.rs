@@ -686,9 +686,7 @@ impl World {
             return Some(honey);
         }
         // Comparators read nothing from an ender chest (no `hasAnalogOutputSignal`).
-        if self.lent_chest() == Some(p)
-            || self.get_block(p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some())
-        {
+        if self.get_block(p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some()) {
             return None;
         }
         if let Some(b) = self.get_block(p)
@@ -729,14 +727,14 @@ impl World {
             }
             ((fullness / count as f32 * 14.0).floor() as u8).min(14) + u8::from(fullness > 0.0)
         }
-        if self.chest(p).is_some() {
+        if self.chests.contains_key(&p) {
             // `ChestBlock.getAnalogOutputSignal` reads no container when blocked.
             if self.get_block(p).and_then(super::double_chest::state).is_some() && !self.chest_opens(p) {
                 return Some(0);
             }
             // AbstractContainerMenu reads every slot, in right/left order.
             // Only reach the slots after the blocked check, once per half.
-            let count = self.container_slots(p);
+            let count = self.block_container_slots(p);
             let (first, second) = self.chest_halves(p);
             self.read_chest(first);
             if let Some(q) = second {
@@ -745,7 +743,7 @@ impl World {
             let slots = [Some(first), second]
                 .into_iter()
                 .flatten()
-                .filter_map(|q| self.chest(q))
+                .filter_map(|q| self.chests.get(&q))
                 .flat_map(|c| c.slots.iter().copied())
                 .take(count);
             return Some(strength(slots, count));
