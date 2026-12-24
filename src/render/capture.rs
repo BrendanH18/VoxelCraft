@@ -68,16 +68,19 @@ impl Renderer {
 
 /// Finish the PNG and propagate buffered write errors before reporting success.
 pub(crate) fn save_png(path: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
-    let write = || -> Result<(), png::EncodingError> {
-        let file = std::fs::File::create(path)?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header()?;
-        writer.write_image_data(pixels)?;
-        writer.finish()
-    };
-    write().map_err(|e| format!("Cannot save {}: {e}", path.display()))
+    std::fs::File::create(path)
+        .map_err(png::EncodingError::from)
+        .and_then(|file| write_png(file, w, h, pixels))
+        .map_err(|e| format!("Cannot save {}: {e}", path.display()))
+}
+
+pub(crate) fn write_png(file: std::fs::File, w: u32, h: u32, pixels: &[u8]) -> Result<(), png::EncodingError> {
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header()?;
+    writer.write_image_data(pixels)?;
+    writer.finish()
 }
 
 #[cfg(test)]

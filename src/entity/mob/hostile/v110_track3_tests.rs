@@ -272,13 +272,13 @@ fn an_offering_golem_holds_out_a_poppy() {
         out
     };
     let mut golem = Mob::new(MobKind::IronGolem, DVec3::new(6.0, 64.0, 0.0), 0.0);
-    assert!(mesh(&golem).held_items().is_empty());
+    assert!(mesh(&golem).placed_blocks().is_empty());
     golem.set_offer_flower_tick(400);
     assert_eq!(golem.offer_flower_tick(), 400);
     let out = mesh(&golem);
-    let held = out.held_items();
+    let held = out.placed_blocks();
     assert_eq!(held.len(), 1);
-    assert_eq!(held[0].block, Some(crate::world::block::Block::POPPY));
+    assert_eq!(held[0].block, crate::world::block::Block::POPPY);
     // The block's centre sits in front of the golem's chest, at hand height.
     let centre = held[0].transform.transform_point3(glam::Vec3::splat(0.5));
     let rel = centre - glam::Vec3::new(6.0, 0.0, 0.0);

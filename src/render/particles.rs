@@ -6,16 +6,18 @@ use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec3};
 
 use super::{DEPTH_FORMAT, Renderer};
-use crate::particles::{CAPACITY, Kind, Motion, Pool, Texture};
+use crate::particles::{CAPACITY, Kind, Pool, Texture};
 use crate::world::{World, biome_tint, block::Block};
 
 /// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
 /// v1.1 Track 4: 29 with the egg crack's glint after them; v1.2 Track 7:
 /// 30 with the gust's; v1.9 Track 3: 31 with the freezing particle's six
-/// (frames 0 to 5 of sprite 30). The array holds `SPRITES × FRAMES` layers,
-/// within the 256 a texture array may have.
+/// (frames 0 to 5 of sprite 30). v1.14 Track 8: the newer particles' sheet
+/// (`particles::sheet`) has the eight layers after them and some of those
+/// the leaves leave free, which fills the 256 a texture array may have.
 const SPRITES: usize = 31;
 const FRAMES: usize = 8;
+const LAYERS: usize = SPRITES * FRAMES + 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -27,7 +29,8 @@ struct Instance {
     /// sky, block, texture array layer, block/sprite flag
     light: [f32; 4],
     /// R16b: the quad's roll in radians (falling leaves spin), 1 for a
-    /// raindrop's splash, Particle Detail's glow ([`glow`]), then unused.
+    /// raindrop's splash, Particle Detail's glow ([`glow`]), then how it
+    /// faces (v1.14 Track 8, [`turn`]).
     roll: [f32; 4],
 }
 
@@ -97,12 +100,13 @@ impl ParticlePass {
                 },
             ],
         });
-        let view = Renderer::create_texture_array(
+        let view = Renderer::create_sized_texture_array(
             device,
             queue,
             "particle sprites",
-            (SPRITES * FRAMES) as u32,
-            vec![sprites()],
+            crate::particles::sheet::LAYER_SIZE as u32,
+            LAYERS as u32,
+            &[super::particle_sheet::array(&sprites(), LAYERS)],
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("particle sampler"),
@@ -224,13 +228,36 @@ impl Renderer {
         let had_soft = !pass.soft.is_empty();
         pass.soft.clear();
         for p in pool.iter() {
+            if p.hidden() {
+                continue;
+            }
             let pos = p.previous.lerp(p.pos, alpha);
             if pos.distance_squared(camera) > 128.0 * 128.0 {
                 continue;
             }
             let t = ((p.age as f32 + alpha as f32) / p.lifetime.max(1) as f32).clamp(0.0, 1.0);
             let mut color = p.color;
+            // v1.14 Track 8: `DustColorTransitionParticle.lerpColors`, and
+            // the types that fade in or out.
+            if let Some(to) = p.fade_to {
+                let done = (f32::from(p.age) + alpha as f32) / (f32::from(p.lifetime) + 1.0);
+                for (c, to) in color.iter_mut().zip(to) {
+                    *c += (to - *c) * done.clamp(0.0, 1.0);
+                }
+            }
+            color[3] *= p.style.opacity(t);
+            if color[3] <= 0.0 {
+                continue;
+            }
+            let mut uv = p.uv;
+            let mut cell = |set: crate::particles::sheet::Set, n: usize| {
+                let (layer, rect) = set.uv(n);
+                uv = rect;
+                (f32::from(layer), 0.0)
+            };
             let (layer, terrain) = match p.texture {
+                Texture::Sheet(set) => cell(set, set.at(t)),
+                Texture::Cell(set, n) => cell(set, usize::from(n)),
                 // R16b: a falling leaf's sprite in its leaves' colour.
                 // v1.2 Track 9: Java's grey sprite times the leaves' blended
                 // biome colour, or the leaves' own colour (spruce, birch).
@@ -287,9 +314,8 @@ impl Renderer {
                 } else {
                     p.style.life_scale(t)
                 };
-            let sky = (crate::entity::sky_light(world, pos)
-                + if p.motion == Motion::Portal || p.motion == Motion::Glyph { t.powi(4) } else { 0.0 })
-            .min(1.0);
+            // `FireflyParticle.getLightCoords` leaves the sky's out.
+            let sky = if p.style == Kind::Firefly { 0.0 } else { crate::entity::sky_light(world, pos).min(1.0) };
             let soft = match p.texture {
                 Texture::Block(b) => {
                     use crate::mesh::material::Coverage;
@@ -305,30 +331,26 @@ impl Renderer {
                         | Kind::SquidInk
                         | Kind::GlowSquidInk
                         | Kind::FireworkFlash
+                        | Kind::NoxiousGas
                 ),
             };
-            if matches!(p.style, Kind::Smoke | Kind::LargeSmoke | Kind::Poof) {
-                color[3] *= (1.0 - t * t) * 0.85;
-            }
             let out = if soft || color[3] < 1.0 { &mut pass.soft } else { &mut pass.staging };
             out.push(Instance {
                 center: (pos - camera).as_vec3().to_array(),
                 size: p.size * scale,
-                uv: p.uv,
+                uv,
                 color,
                 light: [
                     if p.emissive { 1.0 } else { sky },
                     if p.emissive {
                         1.0
                     } else {
-                        (world.block_light(pos.floor().as_ivec3()) as f32 / 15.0
-                            + if matches!(p.style, Kind::Flame | Kind::SoulFlame) { t } else { 0.0 })
-                        .min(1.0)
+                        (world.block_light(pos.floor().as_ivec3()) as f32 / 15.0 + p.block_light(t)).min(1.0)
                     },
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },
                 ],
-                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, f32::from(p.style == Kind::Rain), glow(p), 0.0],
+                roll: turn(p, alpha as f32),
             });
         }
         pass.count = pass.staging.len() as u32;
@@ -337,21 +359,58 @@ impl Renderer {
     }
 }
 
+/// v1.14 Track 8: an instance's `roll`: a quad at the camera is rolled by
+/// its first number, with the raindrop's flag in the second; an upright one
+/// is marked 1 in the last; a fixed one has its yaw, its sway and 2 plus
+/// its pitch as a share of a turn.
+fn turn(p: &crate::particles::Particle, partial: f32) -> [f32; 4] {
+    use crate::particles::Facing;
+    let roll = p.roll_o + (p.roll - p.roll_o) * partial;
+    match p.facing(partial) {
+        Facing::Camera => [roll, f32::from(p.style == Kind::Rain), glow(p), 0.0],
+        Facing::Upright => [roll, 0.0, glow(p), 1.0],
+        Facing::Fixed { yaw, pitch, sway } => {
+            [yaw, sway, glow(p), 2.0 + (pitch / std::f32::consts::TAU).rem_euclid(1.0).min(0.999)]
+        }
+    }
+}
+
 /// Particle Detail (round 2, T6): how far past display white a glowing
 /// particle is drawn, as a share of its light, so Bloom catches flames,
 /// sparks and the like. The shader uses it only with the setting on, in
 /// sixteenths up to 4.
 fn glow(p: &crate::particles::Particle) -> f32 {
-    if !matches!(p.texture, Texture::Sprite(_) | Texture::Frame(_)) {
+    if !matches!(p.texture, Texture::Sprite(_) | Texture::Frame(_) | Texture::Sheet(_) | Texture::Cell(..)) {
         return 0.0;
     }
     match p.style {
         Kind::Lava | Kind::FireworkSpark => 1.5,
-        Kind::Flame | Kind::SoulFlame => 1.0,
-        Kind::EndRod => 0.9,
-        Kind::Soul | Kind::FireworkFlash => 0.75,
-        Kind::Portal | Kind::Glyph | Kind::Nautilus | Kind::GlowSquidInk => 0.6,
-        Kind::DragonBreath => 0.5,
+        // v1.14 Track 8: and the newer types that carry their own light.
+        Kind::Firefly => 1.2,
+        Kind::Flame
+        | Kind::SoulFlame
+        | Kind::SmallFlame
+        | Kind::CopperFlame
+        | Kind::TrialDetection
+        | Kind::OminousDetection => 1.0,
+        Kind::EndRod | Kind::ElectricSpark | Kind::Totem => 0.9,
+        Kind::Soul | Kind::SculkSoul | Kind::FireworkFlash => 0.75,
+        Kind::Portal
+        | Kind::ReversePortal
+        | Kind::Glyph
+        | Kind::Nautilus
+        | Kind::GlowSquidInk
+        | Kind::Glow
+        | Kind::Vibration
+        | Kind::VaultConnection
+        | Kind::OminousSpawning => 0.6,
+        Kind::DragonBreath
+        | Kind::SculkCharge
+        | Kind::SculkChargePop
+        | Kind::ObsidianTear
+        | Kind::FallingTear
+        | Kind::LandingTear => 0.5,
+        Kind::Scrape | Kind::WaxOn | Kind::WaxOff | Kind::Shriek => 0.4,
         _ if p.emissive => 0.5,
         _ => 0.0,
     }
@@ -556,8 +615,8 @@ fn sprites() -> Vec<u8> {
                     let r = (dx * dx + dy * dy).sqrt();
                     let noise = ((x * 37 + y * 17 + frame * 13) % 11) as f32;
                     let on = match kind {
-                        // Smoke/poof: a small grey puff that thins as it ages,
-                        // not a filled disc (those read as black blobs).
+                        // A small grey puff that thins as it ages: smoke's
+                        // before v1.14, and what has no sprite of its own.
                         0 => r < 4.2 - frame as f32 * 0.35 && noise > 1.5 + frame as f32 * 0.7,
                         10 | 11 => r < 7.0 - frame as f32 * 0.45 + noise * 0.13 && noise > frame as f32 * 0.65,
                         1 | 14 => dy > -6.0 && dy < 6.0 && dx.abs() < (dy + 8.0) * 0.38 && noise > 1.0,
@@ -669,7 +728,9 @@ mod tests {
         smoke.emissive = false;
         assert_eq!(glow(&smoke), 0.0);
         let source = include_str!("shaders/particles.wgsl");
-        assert!(source.contains("out.rain = roll.y + 2. * round(clamp(roll.z, 0., 4.) * 16.);"));
+        assert!(
+            source.contains("out.rain = select(roll.y, 0., roll.w > 1.5) + 2. * round(clamp(roll.z, 0., 4.) * 16.);")
+        );
         assert!(source.contains("return floor(in.rain * 0.5) / 16.;"));
     }
 }

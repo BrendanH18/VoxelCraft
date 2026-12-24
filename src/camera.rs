@@ -20,6 +20,101 @@ pub fn view_fov(option: f32, modifier: f32) -> f32 {
     (option * modifier).min(MAX_FOV)
 }
 
+/// v1.14 Track 7: `Camera.BASE_HUD_FOV`: what hands and screen effects are
+/// drawn with, whatever the FOV option says.
+pub const HUD_FOV: f32 = 70.0;
+
+/// v1.14 Track 7: `Camera`'s eased field-of-view modifier. Each view keeps
+/// its own, because what it eases towards is what that view shows (a
+/// spyglass only narrows a first-person one).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FovModifier {
+    old: f32,
+    now: f32,
+}
+
+impl Default for FovModifier {
+    fn default() -> Self {
+        Self { old: 1.0, now: 1.0 }
+    }
+}
+
+impl FovModifier {
+    /// `tickFov`: halfway to `target` each tick, then kept within 0.1 to
+    /// 1.5. The target has FOV Effects in it already, so the limit is on
+    /// what is shown.
+    pub fn tick(&mut self, target: f32) {
+        self.old = self.now;
+        self.now = (self.now + (target - self.now) * 0.5).clamp(0.1, 1.5);
+    }
+
+    /// The modifier `alpha` (0 to 1) of the way through the tick.
+    pub fn at(&self, alpha: f32) -> f32 {
+        self.old + (self.now - self.old) * alpha.clamp(0.0, 1.0)
+    }
+}
+
+/// The FOV Effects option (`fovEffectScale`, 0 to 1) on `modifier`:
+/// `Mth.lerp(effectScale, 1, modifier)`.
+pub fn fov_effects(modifier: f32, scale: f32) -> f32 {
+    1.0 + (modifier - 1.0) * scale
+}
+
+/// v1.14 leftovers: what `Camera.tickFov` asks the other player a spectator
+/// sees through (a `RemotePlayer`): its synced movement speed, with its
+/// sprint and effects in it, and what it uses. Nobody is told that it flies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenPlayer {
+    /// `Attributes.MOVEMENT_SPEED`.
+    pub speed: f32,
+    /// The item in use and the ticks it has been.
+    pub using: Option<(crate::item::Item, u32)>,
+}
+
+/// v1.14 Track 7: `AbstractClientPlayer.getFieldOfViewModifier`: speed and
+/// flight, a bow's zoom by the square of its draw over a second, and a
+/// spyglass in first person, which ignores FOV Effects. `using` is the item
+/// in use, whatever its animation, and the ticks it has been. Through
+/// another player's eyes, all of it is theirs.
+pub fn fov_target(
+    player: &crate::player::Player,
+    using: Option<(crate::item::Item, u32)>,
+    first_person: bool,
+    effect_scale: f32,
+) -> f32 {
+    use crate::item::Item;
+    let using = match player.spectated_eye {
+        None => using,
+        Some(_) => player.spectated_player.and_then(|seen| seen.using),
+    };
+    let mut modifier = player.speed_fov();
+    match using {
+        Some((Item::BOW, ticks)) => {
+            let drawn = (ticks as f32 / 20.0).min(1.0);
+            modifier *= 1.0 - drawn * drawn * 0.15;
+        }
+        Some((Item::SPYGLASS, _)) if first_person => return crate::content::spyglass::ZOOM_FOV_MODIFIER,
+        _ => {}
+    }
+    fov_effects(modifier, effect_scale)
+}
+
+/// v1.14 Track 7: `Camera.modifyFovBasedOnDeathOrFluid`: the view closes in
+/// over the second after death (`death_ticks`, with the partial tick), and
+/// water and lava narrow it by a seventh. `fov` is in degrees; the hands'
+/// own goes through this as well.
+pub fn death_or_fluid_fov(fov: f32, death_ticks: Option<f32>, in_fluid: bool, effect_scale: f32) -> f32 {
+    let mut fov = fov;
+    if let Some(ticks) = death_ticks {
+        let zoom = (1.0 - 500.0 / (ticks.min(20.0) + 500.0)) * 2.0 + 1.0;
+        fov /= fov_effects(zoom, effect_scale);
+    }
+    if in_fluid {
+        fov *= fov_effects(0.857_142_87, effect_scale);
+    }
+    fov
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraMode {
     #[default]
@@ -241,7 +336,11 @@ mod tests {
             player.tick(MoveInput { forward: 1.0, sprint: true, ..MoveInput::default() }, &Soul);
         }
         assert!(player.soul.active && player.sprinting);
-        let modifier = player.fov_modifier(1.0);
+        let mut eased = FovModifier::default();
+        for _ in 0..40 {
+            eased.tick(fov_target(&player, None, true, 1.0));
+        }
+        let modifier = eased.at(1.0);
         // How far the plane's corners are from the eye at 16:9: the most it
         // can reach sideways, looking any way.
         let reach = |fov: f32| {
@@ -254,6 +353,55 @@ mod tests {
         assert_eq!(view_fov(90.0, 1.5), 135.0);
         assert_eq!(view_fov(89.0, 1.5), 133.5, "nothing below the limit changes");
         assert_eq!(view_fov(110.0, 0.1), 110.0 * 0.1);
+    }
+
+    /// `getFieldOfViewModifier`: a bow by the square of its draw, a
+    /// spyglass outright (in first person only), both eased by `tickFov`.
+    #[test]
+    fn bows_and_spyglasses_narrow_the_view() {
+        use crate::item::Item;
+        let player = crate::player::Player::new(DVec3::ZERO);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} for {b}");
+        let bow = |ticks, scale| fov_target(&player, Some((Item::BOW, ticks)), true, scale);
+        near(bow(0, 1.0), 1.0);
+        near(bow(10, 1.0), 1.0 - 0.25 * 0.15);
+        near(bow(20, 1.0), 0.85);
+        near(bow(200, 1.0), 0.85);
+        near(bow(20, 0.0), 1.0);
+        near(bow(20, 0.5), 0.925);
+        let glass = Some((Item::SPYGLASS, 1));
+        near(fov_target(&player, glass, true, 0.0), 0.1);
+        near(fov_target(&player, glass, false, 1.0), 1.0);
+        // The glass eases in: half the way each tick.
+        let mut eased = FovModifier::default();
+        eased.tick(0.1);
+        near(eased.at(0.0), 1.0);
+        near(eased.at(1.0), 0.55);
+        eased.tick(0.1);
+        near(eased.at(1.0), 0.325);
+        // The limit is on the eased value, after FOV Effects.
+        let mut fast = FovModifier::default();
+        for _ in 0..30 {
+            fast.tick(fov_effects(3.0, 0.2));
+        }
+        near(fast.at(1.0), 1.4);
+        for _ in 0..30 {
+            fast.tick(3.0);
+        }
+        near(fast.at(1.0), 1.5);
+    }
+
+    /// `modifyFovBasedOnDeathOrFluid`, with its own numbers.
+    #[test]
+    fn death_and_fluids_narrow_the_view() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-3, "{a} for {b}");
+        near(death_or_fluid_fov(70.0, None, false, 1.0), 70.0);
+        near(death_or_fluid_fov(70.0, None, true, 1.0), 60.0);
+        near(death_or_fluid_fov(70.0, None, true, 0.0), 70.0);
+        // Twenty ticks after death: 1 + 2 x (1 - 500/520).
+        near(death_or_fluid_fov(70.0, Some(20.0), false, 1.0), 70.0 / 1.076_923);
+        near(death_or_fluid_fov(70.0, Some(90.0), false, 1.0), 70.0 / 1.076_923);
+        near(death_or_fluid_fov(70.0, Some(0.0), false, 1.0), 70.0);
     }
 
     #[test]

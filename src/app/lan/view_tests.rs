@@ -1,0 +1,363 @@
+//! v1.14 Track 7: a guest's own view against its host's snapshots, with the
+//! guest's windowless game joined over a socket.
+
+use super::appearance_tests::{pair, send, settle};
+use super::*;
+use crate::item::{Item, Tier, ToolKind};
+use voxelcraft::content::item_use::UseAnimation;
+
+const GUEST: &str = "Alex";
+
+fn session(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
+    &mut host.agents.players.get_mut(GUEST).unwrap().agent.session
+}
+
+/// Waits for the ground under `at`.
+fn load_land(host: &mut Game, at: IVec3) {
+    let until = Instant::now() + Duration::from_secs(60);
+    while !host.world.column_loaded(at.x, at.z) {
+        assert!(Instant::now() < until, "the land loads");
+        host.world.set_player_centers(&[at.as_dvec3()]);
+        host.world.update_background();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn popping(guest: &Game) -> Vec<usize> {
+    (0..10).filter(|&i| guest.view.pops.ticks[i] > 0).collect()
+}
+
+/// Java's client is sent the whole inventory and no entity event when it
+/// joins or arrives in a level (`initializeContents`): nothing pops, and a
+/// totem used before doesn't spin up. What comes after does both.
+#[test]
+fn what_a_guest_had_before_it_joined_doesnt_arrive_again() {
+    let (dir, mut host, mut guest) = pair("view-join");
+    let s = session(&mut host);
+    s.inventory = Default::default();
+    s.inventory.slots[0] = Some(Stack::new(Item::STICK, 5));
+    s.vitals.totems_used = 2;
+    // The guest ticks while it waits for its first snapshot.
+    assert!(!guest.lan.ready);
+    guest.tick_views();
+    guest.tick_views();
+    settle(&mut host, &mut guest);
+    assert!(guest.lan.ready && guest.session.inventory.slots[0].is_some());
+    guest.tick_views();
+    assert_eq!(popping(&guest), Vec::<usize>::new());
+    assert!(guest.view.activation.is_none(), "no totem was used here");
+
+    let s = session(&mut host);
+    s.inventory.slots[0] = Some(Stack::new(Item::STICK, 6));
+    s.vitals.totems_used += 1;
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    assert_eq!(popping(&guest), [0]);
+    assert!(guest.view.activation.is_some());
+
+    // What saves them spins up, though it has left the hand by then.
+    let stick = voxelcraft::agent::item_argument::parse("stick[death_protection={}]").unwrap();
+    session(&mut host).inventory.offhand = Some(stick);
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    let s = session(&mut host);
+    s.vitals.damage(100.0, "was slain by a zombie", false);
+    assert!(s.totem_saves(0) && s.inventory.offhand.is_none());
+    settle(&mut host, &mut guest);
+    assert_eq!(guest.session.inventory.offhand, None);
+    guest.tick_views();
+    assert_eq!(guest.view.activation.unwrap().stack, stick);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `Minecraft.startUseItem`: the hand that raises a shield doesn't swing,
+/// whichever it is; a block the main hand places does.
+#[test]
+fn a_guests_arm_stays_still_as_it_raises_a_shield() {
+    let (dir, mut host, mut guest) = pair("view-shield");
+    settle(&mut host, &mut guest);
+    let sword = Some(Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1));
+    let shield = Some(Stack::new(Item::SHIELD, 1));
+    let own = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
+    for (main, off, swings) in [
+        (shield, None, false),
+        (sword, shield, false),
+        (None, shield, false),
+        (sword, None, true),
+        (Some(Stack::new(Block::STONE, 1)), shield, true),
+        (own("stick[blocks_attacks={}]"), None, false),
+        (own("stick[consumable={animation:\"none\"}]"), None, false),
+        (own("shield[!blocks_attacks]"), None, true),
+    ] {
+        guest.session.inventory = Default::default();
+        guest.session.inventory.slots[0] = main;
+        guest.session.inventory.offhand = off;
+        guest.body.actions.selected = 0;
+        guest.hand = Default::default();
+        guest.use_button(true);
+        assert_eq!(guest.hand.swing_time().is_some(), swings, "{main:?} {off:?}");
+        guest.use_button(false);
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `LivingEntityRenderer.shouldShowName`: F1 hides names with the HUD, but
+/// a team's follow the team's rule alone.
+#[test]
+fn names_go_with_the_hud_unless_a_team_shows_them() {
+    let (mut game, dir) = crate::app::server::tests::open_test_server("view-names");
+    let shown = |game: &Game| [GUEST, "Bo"].map(|name| game.name_tag("Sam", name).is_some());
+    for line in ["team add red", "team join red Bo"] {
+        game.run_console_command(line);
+    }
+    assert_eq!(shown(&game), [true, true]);
+    game.show_hud = false;
+    assert_eq!(shown(&game), [false, true]);
+    drop(game);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Level event 1010 reaches everyone within 64 blocks of the jukebox
+/// (`LevelEventHandler.playJukeboxSong`, `Hud.setNowPlaying`).
+#[test]
+fn a_guest_near_a_jukebox_sees_what_it_plays() {
+    use crate::world::jukebox::{JUKEBOX, disc};
+    let (dir, mut host, mut guest) = pair("view-record");
+    let cell = glam::IVec3::new(8, 64, 8);
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    let mut play = |away: f64| {
+        host.world.set_block(cell, Block::AIR);
+        assert!(host.world.set_block(cell, JUKEBOX));
+        session(&mut host).player.pos = cell.as_dvec3() + DVec3::X * away;
+        guest.view.bar.take();
+        assert!(host.world.insert_disc(cell, Stack::new(disc(1), 1)));
+        host.play_notes();
+        settle(&mut host, &mut guest);
+        guest.view.bar.shown(0.0).map(|(text, colour)| (text.to_string(), colour[..3] == [1.0; 3]))
+    };
+    let (line, white) = play(3.0).expect("a line");
+    assert!(line.starts_with("Now Playing: "), "{line}");
+    assert!(!white, "it runs through the colours");
+    assert_eq!(play(70.0), None);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn give(text: &str) -> Option<Stack> {
+    Some(voxelcraft::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}")))
+}
+
+/// `ItemStack.getUseAnimation` of what the guest holds, by the stack's own
+/// `consumable` and `blocks_attacks`: no swing as it is raised, and the
+/// host's word for how it is held, however long it takes (`consume_seconds`
+/// has no limit).
+#[test]
+fn a_guests_own_components_hold_their_stack_up() {
+    let (dir, mut host, mut guest) = pair("view-own-use");
+    settle(&mut host, &mut guest);
+    for (text, animation, duration) in [
+        ("stick[consumable={animation:\"spear\"}]", UseAnimation::Spear, 32),
+        ("stick[consumable={animation:\"drink\",consume_seconds:4000}]", UseAnimation::Drink, 80_000),
+        ("stick[consumable={animation:\"spyglass\",consume_seconds:1000000}]", UseAnimation::Spyglass, 20_000_000),
+        ("stick[blocks_attacks={}]", UseAnimation::Block, 72_000),
+    ] {
+        let s = session(&mut host);
+        s.mode = voxelcraft::rules::GameMode::Survival;
+        s.vitals.hunger.food = 8.0;
+        s.inventory = Default::default();
+        s.inventory.slots[0] = give(text);
+        settle(&mut host, &mut guest);
+        guest.body.actions.selected = 0;
+        guest.hand = Default::default();
+        guest.use_button(true);
+        assert!(guest.hand.swing_time().is_none(), "{text}");
+        guest.use_button(false);
+        let mut entities = crate::entity::Entities::new(1);
+        let s = session(&mut host);
+        if animation == UseAnimation::Block {
+            assert!(s.start_blocking(0));
+        } else {
+            s.tick_consumption(0, true, &mut entities).unwrap();
+        }
+        let held = state(&host.agents.players[GUEST].agent, GUEST);
+        let mut copy = Agent::new(DVec3::ZERO);
+        copy.session.inventory.slots[0] = give(text);
+        apply(&mut copy, &held);
+        let using = copy.session.using(0).unwrap_or_else(|| panic!("{text}: nothing in use"));
+        assert_eq!((using.animation, using.duration), (animation, duration), "{text}");
+        assert!(!copy.session.view_scoping(copy.selected), "{text}: only a spyglass is looked through");
+        let s = session(&mut host);
+        s.cancel_consumption();
+        s.stop_blocking();
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// v1.14 leftovers: `ServerPlayerGameMode.useItemOn` and the client's
+/// `MultiPlayerGameMode.performUseItemOn` ask the same: a sneaking guest with
+/// both hands empty opens the chest, with a swing; with something in either
+/// it doesn't.
+#[test]
+fn a_sneaking_guest_opens_a_chest_with_empty_hands() {
+    let (dir, mut host, mut guest) = pair("view-sneak");
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    let sneak = guest.settings.keys.get(crate::app::keys::Action::Sneak);
+    guest.keys.insert(sneak);
+    // A floor and a chest at eye height, two cells ahead, in open air.
+    let feet = IVec3::new(8, 200, 8);
+    session(&mut host).player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    load_land(&mut host, feet);
+    for x in -1..=3 {
+        for z in -1..=1 {
+            assert!(host.world.set_block(feet + IVec3::new(x, -1, z), Block::STONE));
+        }
+    }
+    host.world.set_block(feet + IVec3::new(2, 1, 0), Block::CHEST);
+    let shield = Some(Stack::new(Item::SHIELD, 1));
+    let stick = Some(Stack::new(Item::STICK, 1));
+    for (main, off, opens) in [(stick, None, false), (None, shield, false), (None, stick, false), (None, None, true)] {
+        let s = session(&mut host);
+        s.inventory = Default::default();
+        (s.inventory.slots[0], s.inventory.offhand) = (main, off);
+        s.player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        s.player.vel = DVec3::ZERO;
+        settle(&mut host, &mut guest);
+        guest.body.actions.selected = 0;
+        (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+        // The host hears that it sneaks first.
+        guest.tick_lan_client();
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        host.tick_agents();
+        settle(&mut host, &mut guest);
+        assert!(session(&mut host).player.sneaking);
+        guest.hand = Default::default();
+        guest.use_button(true);
+        assert_eq!(guest.hand.swing_time().is_some(), off != shield, "{main:?} {off:?}");
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+        settle(&mut host, &mut guest);
+        assert_eq!(guest.inventory_open, opens, "{main:?} {off:?}");
+        assert_eq!(session(&mut host).shield_raised(), off == shield, "{main:?} {off:?}");
+        guest.use_button(false);
+        settle(&mut host, &mut guest);
+        host.drive_lan(0.05);
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `ClientPacketListener.findTotem`: what spins up is the stack that saved
+/// the player, on the guest's screen as on the host's.
+#[test]
+fn a_guest_sees_the_stack_that_saved_it() {
+    let (dir, mut host, mut guest) = pair("view-own-totem");
+    let s = session(&mut host);
+    s.mode = voxelcraft::rules::GameMode::Survival;
+    s.inventory = Default::default();
+    s.inventory.offhand = give("stick[death_protection={}]");
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    let s = session(&mut host);
+    s.vitals.damage(100.0, "was slain by a zombie", false);
+    assert!(s.totem_saves(0) && s.inventory.offhand.is_none());
+    settle(&mut host, &mut guest);
+    guest.tick_views();
+    assert!(guest.session.inventory.offhand.is_none());
+    assert_eq!(guest.view.activation.map(|a| a.stack.item), Some(Item::STICK));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// v1.14 leftovers: a guest sees the host's water take the lever, and sand
+/// fall and break on a rail.
+#[test]
+fn a_guest_sees_what_is_washed_away_and_what_breaks() {
+    let (dir, mut host, mut guest) = pair("view-washed");
+    let feet = IVec3::new(8, 200, 8);
+    session(&mut host).player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    load_land(&mut host, feet);
+    let lever = voxelcraft::world::redstone_blocks::lever(0, false);
+    let (washed, rail) = (feet + IVec3::X * 3, feet - IVec3::X * 2);
+    for x in -4..=4 {
+        for z in -4..=4 {
+            host.world.set_block(feet + IVec3::new(x, -1, z), Block::STONE);
+        }
+    }
+    host.world.set_block(washed, lever);
+    host.world.set_block(rail, Block::RAIL);
+    settle(&mut host, &mut guest);
+    assert_eq!((guest.world.get_block(washed), guest.world.get_block(rail)), (Some(lever), Some(Block::RAIL)));
+
+    // Water runs to the nearest edge of the floor, over the lever.
+    host.world.set_block(washed - IVec3::X, Block::WATER);
+    host.world.set_block(rail + IVec3::Y * 3, Block::SAND);
+    settle(&mut host, &mut guest);
+    assert_eq!(guest.world.falling_blocks().len(), 1);
+    // The new land's own water has its turns too.
+    for _ in 0..400 {
+        host.world.tick_fluids(0.25);
+        if host.world.get_block(washed) != Some(lever) {
+            break;
+        }
+    }
+    for _ in 0..20 {
+        host.world.tick_falling(0.05);
+    }
+    assert!(host.world.get_block(washed).is_some_and(Block::is_water));
+    let dropped_at = |p: IVec3| host.world.drops.iter().filter(|(at, _)| *at == p).count();
+    assert_eq!((dropped_at(washed), dropped_at(rail)), (1, 1));
+    settle(&mut host, &mut guest);
+    assert!(guest.world.get_block(washed).unwrap().is_water());
+    assert_eq!(guest.world.get_block(rail), Some(Block::RAIL));
+    assert!(guest.world.falling_blocks().is_empty());
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `LivingEntityRenderer.extractNameTags`: `/attribute` sets how far off a
+/// player's name, the score under it and a mob's name show, for the host
+/// and for a guest who looks at them, and a reset takes it back.
+#[test]
+fn an_attribute_moves_where_a_name_shows() {
+    use crate::entity::MobKind;
+    use voxelcraft::entity::attributes::NAME_DISTANCES;
+
+    let (dir, mut host, mut guest) = pair("view-name-distance");
+    host.virtual_pad("none");
+    let seat = host.agents.players.keys().find(|n| *n != GUEST).expect("the seat's player").clone();
+    let at = host.agents.players[GUEST].agent.session.player.pos;
+    host.mobs.entities.mobs.clear();
+    host.mobs.entities.spawn(MobKind::Pig, at + DVec3::X * 4.0);
+    host.mobs.entities.ensure_mob_ids();
+    let seen = |host: &mut Game, guest: &mut Game| {
+        // A mob's look goes out now and then, not with every snapshot.
+        for _ in 0..25 {
+            send(host, guest);
+        }
+        let far = |g: &Game, viewer: &str| g.name_tag(viewer, &seat).expect("a name").distances;
+        let pig = guest.mobs.entities.mobs.iter().find(|m| m.kind == MobKind::Pig).expect("the pig");
+        (far(host, "Sam"), far(guest, GUEST), pig.attributes.as_ref().and_then(|a| a.name_distances()[0]))
+    };
+    assert_eq!(seen(&mut host, &mut guest), (NAME_DISTANCES, NAME_DISTANCES, None));
+    for line in [
+        &format!("attribute {seat} name_tag_distance base set 20"),
+        &format!("attribute {seat} below_name_distance base set 40"),
+        "attribute @e[type=pig,limit=1] name_tag_distance base set 3",
+    ] {
+        host.run_console_command(line);
+    }
+    assert_eq!(seen(&mut host, &mut guest), ([20.0, 40.0], [20.0, 40.0], Some(3.0)));
+    for (who, id) in
+        [(&*seat, "name_tag_distance"), (&*seat, "below_name_distance"), ("@e[type=pig,limit=1]", "name_tag_distance")]
+    {
+        host.run_console_command(&format!("attribute {who} {id} base reset"));
+    }
+    assert_eq!(seen(&mut host, &mut guest), (NAME_DISTANCES, NAME_DISTANCES, None));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -54,8 +54,16 @@ On macOS the binary job runs `--bins` and Clippy. The integration job runs
 `--test '*'` and doc tests. Sharing a runner avoids waiting for a fifth Mac.
 Clippy runs even if a binary test fails.
 
-On desktop the binary job also runs the generation and meshing benchmark
-and isolated audio mixer timing check. Headless Linux adds
+On desktop the binary job also runs the isolated audio mixer timing check
+and, except on macOS, the generation and meshing benchmark. It takes the
+game that the integration tests of its job start, `target/ci/voxelcraft`, so
+on macOS the integration job runs it. `cargo run` would compile the library
+and the game a second time: the tests' own crates turn on one more feature
+of `memchr`, and Cargo names a build after the features of all that is below
+it. That took 16 to 48 s a job with a warm compiler cache and 4 min 42 s to
+6 min 27 s without ([2026-12-22](verification/2026-12-22-v1.14-track-18-ci-and-tests.md)).
+The Mod SDK job still builds the game without the tests' crates. Headless
+Linux adds
 `--no-default-features` to each command except `cargo fmt`. Its integration
 job runs the `headless` example and its binary job runs the
 [long persistence tests](../scripts/ci-persistence.sh).
@@ -368,7 +376,7 @@ The example streams terrain and advances 200 fixed gameplay ticks without
 creating a window, GPU, audio device or render meshes. It runs faster than
 real time and does not write saves. `World::new_headless` disables mesh jobs;
 `simulation::tick_world` advances fluids, falling blocks, furnaces, fire,
-random block ticks and leaf decay. `simulation::tick_player` uses the same
+random block ticks and cut-off leaves. `simulation::tick_player` uses the same
 movement and survival code as singleplayer.
 
 The desktop loop uses `FixedClock` at 20 Hz (50 ms), matching Java's normal
@@ -409,6 +417,9 @@ cargo run --release -- --bench --rd 8
 # CPU + GPU frame times for a 360° sweep at 1600 × 900; requires a GPU and windowing session.
 cargo run --release -- --bench-render --rd 8 --pose 0,100,0,0,-10
 ```
+
+`--bench` also times whole columns of each Superflat preset beside a Default
+world's (`generate world type ...`).
 
 Render distance uses **32-block chunks**: `--rd 8` spans 256 blocks,
 `--rd 16` spans 512 blocks. See [recorded results and rendering design](architecture.md#performance-design).
@@ -553,7 +564,28 @@ use the [per-user data folder](releases.md#player-data-and-old-saves); add
 `--spawn`, `~` for the y coordinate means the terrain surface
 (`--spawn allay,x,y,z,item` also gives the allay an item to hold, any other
 mob that item in its main hand, `--spawn kind,x,y,z,baby` spawns a baby and
-`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry);
+`--spawn wolf,x,y,z[,baby],rusty:tame` picks a wolf's coat, tame or angry;
+with `--still-mobs`, `--spawn kind,x,y,z,side` or `back` turns any mob, and
+words such as `iron_golem,x,y,z,cracked:side` or `witch,x,y,z,drink` show a
+golem's, witch's or illager's passing states, all listed in
+`src/entity/capture_look.rs`;
+`--spawn shulker,x,y,z,red:open:side` gives one of the
+[monsters and bosses](../src/entity/capture_monster.rs) its turn from the camera
+with `--still-mobs`, a cube its size, a shulker its dye and open lid, a
+creaking its lit eyes and a wither its charge or armour;
+`--spawn kind,x,y,z,spawner` puts a trial spawner there with that mob in its
+cage;
+`--spawn-dragon x,y,z,yaw[,ticks]` hovers an Ender Dragon there, or starts it
+that many ticks into its death;
+a textured land or air mob takes its variant and state the same way, as
+names between colons: `cat,x,y,z,persian:collar_blue:sitting`,
+`panda,x,y,z,brown:eating`, `happy_ghast,x,y,z,harness_red:ridden`,
+`wolf,x,y,z,pale:armor_blue:high`. `front`, `angle`, `side`, `left` or
+`back` says how it stands to the camera (`src/entity/land_air_look.rs`
+lists the names);
+`--spawn tropical_fish,x,y,z,kob:orange:white`, `salmon,x,y,z,large`,
+`axolotl,x,y,z,blue`, `frog,x,y,z,cold` and the others `--help` lists pick a
+water mob's looks);
 `--place` also
 takes a raw block id instead of a name, for oriented states such as stairs
 facing east. Placing the lower half of a double plant (tall flowers, tall
@@ -577,7 +609,11 @@ and `--wear`: leather armor, leather horse armor and wolf armor.
 `select`, `create`, `multiplayer` and `direct` capture Select World, Create New
 World, Play Multiplayer and Direct Connection, and `edit`, `recreate` and
 `backup` capture Edit World, Re-Create and the newer-version backup prompt for
-`--world`'s save (else the most recently played world).
+`--world`'s save (else the most recently played world). `create-world` and
+`create-more` are Create New World's other tabs; `create-flat`,
+`create-flat-presets` and `create-biome` the screens its Customize opens. All
+of them take `--world-type` (below): `--open-menu create-flat --world-type
+flat=water_world`.
 
 A GPU readback failure or a PNG write failure during `--screenshot`,
 `--item-review` or `--panorama` exits with status 1 and logs the
@@ -602,6 +638,20 @@ cargo run --release -- --world screenshots --new --seed 42 --creative \
     --pose 0.5,92,0.5,0,-8 --wait 1.5 --screenshot mobs.png
 ```
 
+A world the run creates can be of another type: `--world-type <id>` takes
+Java's preset ids (`large_biomes`, `amplified`, `flat`,
+`single_biome_surface`, `debug_all_block_states`), with a flat preset or its
+shared text after `=` (`flat=redstone_ready`,
+`flat=bedrock,3*dirt,grass_block;plains`) or the biome, one of the Nether's,
+the End's or `the_void` too (`single_biome_surface=desert`; [what the types
+look like](overworld-terrain.md#world-types-v114)). `--no-structures` turns
+Generate Structures off and `--bonusChest` asks for a bonus chest (not with
+`--hardcore` or in a debug world). Like `--seed`, they don't change a world
+that is there. A debug world always starts in Spectator at 0, 80, 0; its
+blocks go south-east from 1, 70, 1 and its entities north-west from -8, 70, -8
+([Debug Mode](gameplay.md#debug-mode)). A server takes its type from
+[`server.properties`](lan.md#serverproperties).
+
 For UI captures, add `--f3` for the debug overlay, `--open-inventory` for
 the inventory, `--open-recipe-book` for the recipe book (in the inventory, or
 beside a crafting table opened with `--open-block`; `--recipe-alternatives
@@ -612,7 +662,8 @@ in front of the player instead). In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. `--advancement "story/root nether/explore_nether,3"`
+container block, the crafting table included. On a bed (both halves placed, the pose beside it, `--time 0.75`)
+it lies down, and `--wait` shows the view fading. `--advancement "story/root nether/explore_nether,3"`
 starts with advancements earned, or that many of one's requirements met;
 `--advancement-view nether` opens the advancement screen on a tab, or on an
 advancement's card (`nether/explore_nether`), and `--toast story/mine_stone`
@@ -621,6 +672,13 @@ points four blocks ahead. `--cursor 490,632` starts with the mouse at those wind
 pixels, so a capture shows what a hover shows (a slot's tooltip, or a chat
 line's hover text with `--open-console`). `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
+
+`--press <keys>` (v1.14, repeatable) presses keys the way a player does,
+right before the picture, by Java's names for them: `--press f3+b` shows the
+hitboxes, `--press f3+f6` opens Debug Options, `--press 1` opens a
+spectator's menu and `--press mouse.left` clicks. Keys that end in `+` are
+still held in the picture: `--press f3+f4+` for the game mode switcher.
+`--command "/spectate @e[type=creeper,limit=1]"` captures a mob's view.
 
 To point a capture at a structure, find it without starting the game:
 `cargo run --release --no-default-features --example locate_structures -- 42`
@@ -764,6 +822,8 @@ reproducible before/after scenes. Groups include the following.
 - The `edges` group captures `timber-roof` at 640 × 360 and
   2560 × 1440, and `timber-roof-smooth` at 640 × 360. Check the roof
   against the sky and the pixels inside the nearest wood grain.
+- `superflat`: the nine Superflat presets of seed 12345, each at one of its
+  structures, and Classic Flat's layers in a square hole.
 - `materials`: a stone and ore wall over deepslate, a torch-lit stone room's
   ceiling, a stepped grass and dirt hillside, a small forest, sand dunes, a
   palette wall of 32 common blocks, and `material-items`: material blocks
@@ -792,6 +852,9 @@ reproducible before/after scenes. Groups include the following.
   of the saves once each with `--world-icon` (a scripted run that takes the
   world's icon by the game's usual first-visit rule and waits for it), and
   the pre-0.6 world keeps the default icon.
+- `create`: Create New World's three tabs, the World tab for a Superflat and a
+  Debug world, and the Superflat, preset and Single Biome screens, at
+  1280 × 720 and GUI scales 2 and 3 (v1.14 Track 17).
 - `atmosphere`: the seeded landscape at noon, dusk and midnight, in rain and
   a thunderstorm, inside a water tank, and in the Nether and the End. Track
   8 also added `underwater-ocean` beside the seed's monument,
@@ -814,8 +877,22 @@ reproducible before/after scenes. Groups include the following.
   same animals, stained glass and held items before and after opening
   the recipe book.
 - In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
-  for climate, age, equipment and light. The ignored `mob_atlas_sheet`
+  for climate, age, equipment and light. `mobs-frogs`, `mobs-axolotls`,
+  `mobs-tropical-fish`, `mobs-water-night` and `boats` show the water mobs'
+  variants and a boat of every wood. The ignored `mob_atlas_sheet`
   test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
+- Also in `mobs`, `mobs-still-cats` to `mobs-still-wolf-armor` show each
+  textured land and air mob from the front and the side, adult and young,
+  in every variant, and `mobs-still-land-air-night` shows one of each by
+  lantern light (v1.14 Track 12). `mobs-still-land-air-behind` and `-far`
+  show them from other sides, and `mobs-still-unseen-gear` what an
+  invisible one still wears. The ignored `mob_skins::sheet` test draws
+  chosen models from five sides without a GPU. Set `VC_MOB_SHEET` to
+  the looks and `VC_MOB_SHEET_OUT` to the PNG's path.
+- `flying` holds everything that flies still: arrows and tridents, thrown
+  items, experience orbs, arrows stuck in a player, and fishing lines in
+  first and third person, from the side and in split screen (v1.14 Track
+  19).
 - In `ui`, compare `portrait-survival`, `portrait-book` and
   `portrait-creative` with their `-queued` variants. The latter opt in
   to Queue Notices. These six scenes use one 1280 × 720 view each.
@@ -831,7 +908,9 @@ ticks during loading can differ between runs. `--still-mobs`
 (capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its
 lighting current; a mob placed standing on a full block is held from its
-first tick, and fliers hold still after ten ticks. The flag also restarts
+first tick, and fliers hold still after ten ticks. Withers don't fight,
+shulkers keep their lids as they are and dragons stay where they were put.
+The flag also restarts
 the entity random sequence from the world seed before the scene's
 scripted throws and spawns, so wool colours, babies and variants come out
 the same every run, and the pinned scenes compare like with like.
@@ -839,7 +918,27 @@ the same every run, and the pinned scenes compare like with like.
 for ten minutes and holds `--still-mobs` mobs still on fire, for captures
 of Java's flame; the `burning-mobs` and `burning-player` scenes instead
 set mobs and the player alight the ordinary way (the noon sun, a fire
-block), so they run on older commits too. `--turn <degrees per second>`
+block), so they run on older commits too. `--show` (capture-only, v1.14
+Track 7, repeatable) keeps something going until the capture:
+`player,name,x,y,z,yaw[,item[,off]]` stands another player there, holding
+the item (first, when later ones name the player);
+`use,ticks[,off][,player]` holds the selected or off-hand item in use for
+that long, for this player or another; `totem,ticks` shows
+a totem that far through its turn over the view, with its burst;
+`players[,name=ms...]` holds the Tab list open with those latencies;
+`hotbar,text` shows the selected stack just arrived, with its name and
+that action bar message; `saving` shows the autosave indicator; `asleep` lies the player down;
+`sneak,player` has another player sneak; `distortion,percent` sets
+Distortion Effects and `fov_effects,percent` FOV Effects (a `--pose`
+player flies, which widens the view); `stuck,count[,player]` sticks arrows in this player or
+another; and `fly,what,x,y,z[,dx,dy,dz][,fire]` (v1.14 Track 19) holds
+something that flies there, pointed that way, on fire or not: `arrow` (or
+`arrow:shaking`), `spectral_arrow`, `tipped_arrow`, `trident` (or
+`trident:glint`), `snowball`, `egg`, `egg:blue`, `egg:brown`, `ice_ball`,
+`experience_bottle`, `ender_pearl`, `eye_of_ender`, `splash_potion:id`,
+`lingering_potion:id`, `firework_rocket` (or `firework_rocket:shot`),
+`llama_spit`, `wind_charge`, `experience_orb:value` and `fishing_bobber`,
+this player's line or `fishing_bobber:player`'s. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before
 it is drawn turned back by about one frame's turn, and the capture keeps
 the `--pose` view, so motion blur and temporal smoothing show a camera in

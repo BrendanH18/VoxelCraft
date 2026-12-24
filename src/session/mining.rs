@@ -172,7 +172,7 @@ impl PlayerSession {
         }
         let creative = self.mode.is_creative();
         // Java `Item.canDestroyBlock`: tools without `can_destroy_blocks_in_creative`.
-        if creative && held.is_some_and(|s| !mining::can_destroy_in_creative(s.item)) {
+        if creative && held.is_some_and(|s| !mining::stack_destroys_in_creative(&s)) {
             return Err("held item cannot break blocks in Creative");
         }
         if started {
@@ -312,7 +312,7 @@ impl PlayerSession {
             self.mining.progress = 0.;
             return Some(Outcome::TeleportedEgg { player: self.id, destination: Some(destination) });
         }
-        world.touch_redstone_ore(pos);
+        world.strike_redstone_ore(pos);
         let block = world.get_block(pos).unwrap_or(block);
         let digger = mining::Digger {
             held,
@@ -356,7 +356,7 @@ impl PlayerSession {
         }
         let survival = self.mode.is_survival();
         let drops = survival && rules.bool("block_drops");
-        let harvest = mining::can_harvest(block, held.map(|s| s.item));
+        let harvest = mining::harvests(block, held.as_ref());
         let tool = held.map_or(Default::default(), |s| s.active_enchants());
         let melts = survival
             && (block == Block::ICE || crate::world::frosted_ice::owns(block.0))
@@ -476,15 +476,15 @@ impl PlayerSession {
         let tool_broken = if survival {
             // v1.4: `ItemStack.mineBlock` counts anything with the `tool`
             // component; `Block.playerDestroy` counts the block.
-            if let Some(item) = held.map(|s| s.item).filter(|&i| mining::wear(i, false) > 0) {
-                self.record(PlayerEvent::Used(item));
+            let wear = held.as_ref().and_then(mining::block_wear);
+            if let Some(s) = held.filter(|_| wear.is_some()) {
+                self.record(PlayerEvent::Used(s.item));
             }
             if harvest {
                 self.record(PlayerEvent::Mined(block));
                 self.vitals.hunger.exhaust(survival::EXHAUST_MINE);
             }
-            held.filter(|s| block.hardness() > 0. && self.inventory.wear(slot, mining::wear(s.item, false)))
-                .map(|s| s.item)
+            held.filter(|_| block.hardness() > 0. && self.inventory.wear(slot, wear.unwrap_or(0))).map(|s| s.item)
         } else {
             None
         };

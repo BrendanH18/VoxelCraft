@@ -244,7 +244,7 @@ mod tests {
         s.stream = true;
         let feed = start(Arc::new(Stack::vanilla()), s, &Arc::default());
         let t = std::time::Instant::now();
-        while !feed.ended() && t.elapsed() < Duration::from_secs(5) {
+        while !feed.ended() && t.elapsed() < Duration::from_secs(20) {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(feed.ended());

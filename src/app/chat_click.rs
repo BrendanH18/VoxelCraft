@@ -26,6 +26,8 @@ pub(super) enum ChatClick {
     /// `suggest_command`: the input becomes the text.
     Suggest(String),
     CopyToClipboard(String),
+    /// v1.14 Track 9: `open_file`, only ever from the game's own lines.
+    OpenFile(std::path::PathBuf),
     /// `open_url`: the link screen.
     Link(String),
     /// `show_dialog`: a dialog's id, or its definition as JSON text.
@@ -47,6 +49,7 @@ pub(super) fn click_action(style: &Style, shift: bool) -> Option<ChatClick> {
         ClickEvent::CopyToClipboard(v) => ChatClick::CopyToClipboard(v.clone()),
         ClickEvent::OpenUrl(u) => ChatClick::Link(u.clone()),
         ClickEvent::ShowDialog(d) => ChatClick::Dialog(d.clone()),
+        ClickEvent::OpenFile(path) => ChatClick::OpenFile(path.clone()),
         ClickEvent::ChangePage(_) | ClickEvent::Custom(..) => return None,
     })
 }
@@ -318,6 +321,9 @@ impl Game {
             self.console.pick_suggestion(row);
             return;
         }
+        if self.click_leave_bed() {
+            return;
+        }
         let shift = self.modifiers.shift_key();
         let Some(style) = self.chat_style_under(|s| clickable(s, shift)) else { return };
         if let Some(action) = click_action(&style, shift) {
@@ -333,6 +339,7 @@ impl Game {
             ChatClick::Insert(text) => self.console_insert(&text),
             ChatClick::Suggest(text) => self.console.input = text,
             ChatClick::CopyToClipboard(text) => SystemClipboard.set(&text),
+            ChatClick::OpenFile(path) => self.open_written(&path),
             // v1.10 Track 2: `clickUrlAction` under Web Links and Prompt on Links.
             ChatClick::Link(url) => match link_action(self.settings.chat_links, self.settings.chat_links_prompt) {
                 LinkAction::Ignore => {}
@@ -349,10 +356,6 @@ impl Game {
                 let shown =
                     voxelcraft::dialog::parse_ref(&value, 0).ok().and_then(|r| self.dialogs.registry.resolve(&r));
                 if let Some(d) = shown {
-                    // The dialog takes the chat screen's place.
-                    self.console.open = false;
-                    self.console.scroll = 0;
-                    self.console.new_since_scroll = false;
                     self.show_dialog(d);
                 }
             }
@@ -398,16 +401,16 @@ impl Game {
         match style.hover.as_deref() {
             Some(HoverEvent::ShowText(text)) => {
                 let width = (ui.size().0 / 2.0).max(200.0) as i32;
-                hover_tooltip(ui, &voxelcraft::text::wrap(text, width), mouse);
+                hover_tooltip(ui, voxelcraft::text::wrap(text, width), mouse);
             }
             Some(HoverEvent::ShowItem { id, count, components }) => {
                 if let Some(stack) = hover_stack(id, *count, components.as_deref()) {
-                    self.stack_tooltip(ui, stack, None);
+                    self.chat_item_tooltip(ui, stack);
                 }
             }
             // Java shows an entity's lines with advanced tooltips only.
             Some(HoverEvent::ShowEntity { kind, uuid, name }) if self.settings.advanced_tooltips => {
-                hover_tooltip(ui, &entity_lines(kind, uuid, name.as_ref()), mouse);
+                hover_tooltip(ui, entity_lines(kind, uuid, name.as_ref()), mouse);
             }
             _ => {}
         }
@@ -424,28 +427,14 @@ impl Game {
 /// A tooltip of styled lines at the mouse, as Java's
 /// `DefaultTooltipPositioner` places one: 12 right of and 12 above the
 /// mouse, flipped left when it would leave the screen, kept above its
-/// bottom; a 2-pixel gap under the first line.
-pub(super) fn hover_tooltip(ui: &mut Ui, lines: &[Text], (mx, my): (f32, f32)) {
+/// bottom.
+pub(super) fn hover_tooltip(ui: &mut Ui, lines: Vec<Text>, mouse: (f32, f32)) {
     if lines.is_empty() {
         return;
     }
-    let (sw, sh) = ui.size();
-    let w = lines.iter().map(Ui::styled_width).fold(0.0, f32::max);
-    let h = 10.0 * lines.len() as f32 + if lines.len() > 1 { 2.0 } else { 0.0 } - 2.0;
-    let mut x = (mx + 12.0).floor();
-    if x + w > sw {
-        x = (mx - 24.0 - w).max(4.0).floor();
-    }
-    let mut y = (my - 12.0).floor();
-    if y + h + 3.0 > sh {
-        y = (sh - h - 3.0).floor();
-    }
-    style::tooltip_box(ui, x, y, w, h);
-    let mut ty = y;
-    for (i, line) in lines.iter().enumerate() {
-        ui.styled(x, ty, line, WHITE);
-        ty += 10.0 + if i == 0 { 2.0 } else { 0.0 };
-    }
+    let tip = super::tooltips::Tip { lines, title: 0 };
+    let (w, h) = tip.size();
+    tip.draw(ui, super::tooltips::beside(mouse, ui.size(), w, h));
 }
 
 #[cfg(test)]

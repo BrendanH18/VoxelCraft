@@ -8,6 +8,7 @@ use crate::item::{ArmorPiece, Item};
 pub mod clicks;
 pub mod components;
 pub mod extra;
+pub mod own;
 use components::{Payload, StackPayload, Trim};
 
 pub const HOTBAR_SLOTS: usize = 9;
@@ -387,7 +388,12 @@ impl Stack {
 
     /// v1.13 Track 1: at least what is in it for a mod's item, whose limit
     /// may have been higher when the world was saved.
+    ///
+    /// v1.14 Track 6: its own `max_stack_size` when it has one.
     pub fn max(&self) -> u8 {
+        if let Some(own) = self.own().and_then(|o| o.max_stack_size) {
+            return own;
+        }
         let most = self.item.max_stack();
         let modded = crate::mods::content::owns_item(self.item.0) || crate::mods::content::owns_block_item(self.item);
         if modded { most.max(self.count) } else { most }
@@ -399,6 +405,18 @@ impl Stack {
     }
 
     pub fn display_name(&self) -> &str {
+        // v1.14 Track 6: its own `item_name` (which Java's potions, heads
+        // and books don't ask) and its potion's own name.
+        if self.name.as_str().is_none()
+            && let Some(own) = self.own()
+        {
+            if let Some(name) = self.own_potion_name() {
+                return name;
+            }
+            if let Some(name) = own.item_name.as_ref().filter(|_| !self.names_itself()) {
+                return &name.words;
+            }
+        }
         if self.name.as_str().is_none()
             && self.item == Item::TIPPED_ARROW
             && let Some(p) = self.arrow_potion()
@@ -450,9 +468,25 @@ impl Stack {
             }
         }
         // `CompassItem.getName`.
-        self.name
-            .as_str()
-            .unwrap_or_else(|| if self.lodestone.is_some() { "lodestone compass" } else { self.item.name() })
+        self.name.as_str().unwrap_or_else(|| match self.item {
+            _ if self.lodestone.is_some() => "lodestone compass",
+            // v1.14 Track 6: Java's crossbow, whatever it holds.
+            Item::CHARGED_CROSSBOW => Item::CROSSBOW.name(),
+            item => item.name(),
+        })
+    }
+
+    /// v1.14 Track 6: whether Java's class of the item names the stack
+    /// without asking its `item_name` (`PotionItem`, `TippedArrowItem`,
+    /// `PlayerHeadItem` with a named profile, `WrittenBookItem` with a
+    /// title, `CompassItem` on a lodestone).
+    fn names_itself(&self) -> bool {
+        self.base_potion().is_some()
+            || matches!(self.item, Item::TIPPED_ARROW | Item::LINGERING_POTION)
+            || self.lodestone.is_some()
+            || crate::content::books::written(self).is_some_and(|b| !b.title.is_empty())
+            || self.extra.and_then(|e| e.head_name()).is_some()
+                && crate::world::skulls::kind_of_item(self.item) == Some(crate::world::skulls::Kind::Player)
     }
 
     /// v1.13 Track 1: the id (`gems:ruby`) of an item whose mod isn't
@@ -477,11 +511,18 @@ impl Stack {
     /// golden apple, the experience bottle, the Nether star, the End
     /// crystal). Slots, held and dropped items all draw it.
     pub fn has_foil(&self) -> bool {
-        !self.enchants.is_empty() || self.item.has_glint() || self.lodestone.is_some()
+        // v1.14 Track 6: its own `enchantment_glint_override` first.
+        match self.own().and_then(|o| o.glint) {
+            Some(glint) => glint,
+            None => {
+                let item = self.item.has_glint() && !self.removes("enchantment_glint_override");
+                !self.active_enchants().is_empty() || item || self.lodestone.is_some()
+            }
+        }
     }
 
     pub fn wear(&self) -> Option<f32> {
-        let max = self.item.durability()?;
+        let max = self.durability()?;
         (self.damage > 0).then(|| 1.0 - self.damage as f32 / max as f32)
     }
 
@@ -612,7 +653,7 @@ impl Inventory {
     /// untouched.
     pub fn wear(&mut self, slot: usize, uses: u16) -> bool {
         let Some(s) = self.slot_mut(slot) else { return false };
-        let Some(max) = s.item.durability() else { return false };
+        let Some(max) = s.durability() else { return false };
         let uses = (0..uses).filter(|_| enchant::wears(s.enchants, false, enchant::roll())).count() as u16;
         s.damage = s.damage.saturating_add(uses);
         if s.damage >= max {
@@ -654,17 +695,17 @@ impl Inventory {
 
     /// Total armor points worn (0..=20).
     pub fn armor_points(&self) -> u32 {
-        self.armor.iter().flatten().filter_map(|s| s.item.as_armor()).map(|(p, m)| m.defense(p) as u32).sum()
+        self.armor.iter().flatten().filter_map(Stack::as_armor).map(|(p, m)| m.defense(p) as u32).sum()
     }
 
     /// Total armor toughness worn (2 per diamond piece, 3 per Netherite).
     pub fn armor_toughness(&self) -> f32 {
-        self.armor.iter().flatten().filter_map(|s| s.item.as_armor()).map(|(_, m)| m.toughness()).sum()
+        self.armor.iter().flatten().filter_map(Stack::as_armor).map(|(_, m)| m.toughness()).sum()
     }
 
     /// Share of knockback the worn armor cancels (0.1 per Netherite piece).
     pub fn knockback_resistance(&self) -> f32 {
-        self.armor.iter().flatten().filter_map(|s| s.item.as_armor()).map(|(_, m)| m.knockback_resistance()).sum()
+        self.armor.iter().flatten().filter_map(Stack::as_armor).map(|(_, m)| m.knockback_resistance()).sum()
     }
 
     /// `explosion_knockback_resistance`: Blast Protection's 0.15 per level on
@@ -689,10 +730,12 @@ impl Inventory {
 
     /// Java `Equippable.swapWithEquipmentSlot`: Creative copies into an
     /// empty equipment slot and may remove Binding; otherwise the old piece
-    /// becomes the held stack. Identical components do not swap.
+    /// becomes the held stack. Identical components do not swap. From a
+    /// larger stack one goes on and the old piece into the inventory; Java
+    /// drops it where there is no room, here nothing swaps then.
     pub fn equip_in_mode(&mut self, slot: usize, creative: bool) -> bool {
         let Some(held) = self.get(slot) else { return false };
-        let Some(piece) = held.item.equip_piece() else { return false };
+        let Some(piece) = held.equip_piece() else { return false };
         let worn = self.armor[piece as usize];
         if !self.can_unequip(piece, creative)
             || worn.is_some_and(|mut worn| {
@@ -701,6 +744,20 @@ impl Inventory {
             })
         {
             return false;
+        }
+        if held.count > 1 {
+            if let Some(worn) = worn {
+                let mut roomy = self.clone();
+                if roomy.add_stack(worn) > 0 {
+                    return false;
+                }
+                *self = roomy;
+            }
+            self.armor[piece as usize] = Some(Stack { count: 1, ..held });
+            if !creative {
+                self.take_one(slot);
+            }
+            return true;
         }
         self.armor[piece as usize] = Some(held);
         self.slots[slot] = if creative && worn.is_none() { Some(held) } else { worn };
@@ -716,7 +773,7 @@ impl Inventory {
     /// Clicks an armor slot: only the matching piece goes in, and a bound
     /// piece stays on.
     pub fn click_armor(&mut self, piece: ArmorPiece, right: bool, creative: bool) {
-        let fits = self.cursor.is_none_or(|c| c.item.wear_slot() == Some(piece));
+        let fits = self.cursor.is_none_or(|c| c.wear_slot() == Some(piece));
         if !fits || !self.can_unequip(piece, creative) {
             return;
         }
@@ -748,23 +805,23 @@ impl Inventory {
     /// of it, at least one use; unbreaking skips some). Returns the pieces
     /// that broke.
     pub fn wear_armor(&mut self, damage: f32) -> Vec<Item> {
-        self.wear_armor_by(damage, false)
+        self.wear_armor_by(damage, crate::simulation::damage::DamageType::Generic)
     }
 
-    /// v1.0 second gap round R3: [`Inventory::wear_armor`] for a hit whose
-    /// damage type is `#is_fire` when `fire` (`LivingEntity.doHurtEquipment`):
-    /// a piece whose `DAMAGE_RESISTANT` resists fire (netherite armor,
+    /// v1.0 second gap round R3: [`Inventory::wear_armor`] for a hit of
+    /// damage type `kind` (`LivingEntity.doHurtEquipment`): a piece whose
+    /// `DAMAGE_RESISTANT` resists it (netherite armor and fire,
     /// `fireResistant()`) isn't worn by it (`ItemStack.canBeHurtBy`), and
     /// the elytra (`Equippable.damageOnHurt` false) is never worn by a hit.
-    pub fn wear_armor_by(&mut self, damage: f32, fire: bool) -> Vec<Item> {
+    pub fn wear_armor_by(&mut self, damage: f32, kind: crate::simulation::damage::DamageType) -> Vec<Item> {
         let uses = ((damage / 4.0) as u16).max(1);
         let mut broken = Vec::new();
         for slot in &mut self.armor {
             let Some(s) = slot else { continue };
-            if s.item == crate::content::elytra::ELYTRA || fire && s.item.fire_resistant() {
+            if !s.damaged_on_hurt() || !s.hurt_by(kind) {
                 continue;
             }
-            let Some(max) = s.item.durability() else { continue };
+            let Some(max) = s.durability() else { continue };
             let worn = (0..uses).filter(|_| enchant::wears(s.enchants, true, enchant::roll())).count() as u16;
             s.damage = s.damage.saturating_add(worn);
             if s.damage >= max {
@@ -1030,10 +1087,16 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
     if item.block() == Some(crate::world::gadgets::LEGACY_BONE_BLOCK) {
         item = Item::from_block(crate::world::gadgets::BONE_BLOCK);
     }
+    // The upper half tall dry grass had is the grass it was half of.
+    if item == Item::from_block(crate::world::biome_plants::TALL_DRY_GRASS_TOP) {
+        item = Item::from_block(crate::world::biome_plants::TALL_DRY_GRASS);
+    }
+    // v1.14 Track 6: a stack may have a `max_stack_size` of its own.
+    let most = extra.and_then(|e| e.own()?.max_stack_size).unwrap_or_else(|| item.max_stack());
     let stack = (count > 0 && item.is_valid()).then(|| Stack {
         item,
         // A mod may have lowered its item's stack size: none is lost for it.
-        count: if modded { count } else { count.min(item.max_stack()) },
+        count: if modded { count } else { count.min(most) },
         damage,
         enchants,
         repair_cost,

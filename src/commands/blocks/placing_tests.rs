@@ -168,6 +168,8 @@ fn java(id: &str, a: Aim) -> Option<Expected> {
         _ if ends(&["_wall_hanging_sign"]) => vec![("facing", name(-clockwise(a.look)))],
         // `WallTorchBlock` and the others that hang on a side.
         "ladder" | "tripwire_hook" | "shelf_mushroom" => vec![face],
+        // A torch on a floor stands; on a side it is on that wall.
+        "wall_torch" => vec![face],
         _ if ends(&["_wall_torch", "_wall_sign", "_wall_banner", "_wall_head", "_wall_skull", "_wall_fan"]) => {
             vec![face]
         }
@@ -240,11 +242,10 @@ const WAYS: [&str; 10] = [
 ];
 
 /// Properties of these the game doesn't keep: it never turns the block.
-const NOT_KEPT: [&str; 5] =
-    ["deepslate axis", "leaf_litter facing", "muddy_mangrove_roots axis", "pink_petals facing", "wildflowers facing"];
+const NOT_KEPT: [&str; 0] = [];
 
 /// Blocks with such a property that no item puts down on a stone.
-const NOT_PLACED: [(&str, &str); 11] = [
+const NOT_PLACED: [(&str, &str); 9] = [
     ("attached_melon_stem", "grows"),
     ("attached_pumpkin_stem", "grows"),
     ("big_dripleaf_stem", "grows"),
@@ -253,8 +254,6 @@ const NOT_PLACED: [(&str, &str); 11] = [
     ("moving_piston", "moves"),
     ("nether_portal", "is lit"),
     ("piston_head", "moves"),
-    ("soul_wall_torch", "is `soul_torch` in the game"),
-    ("wall_torch", "is `torch` in the game"),
     ("redstone_wire", "has sides, not a way"),
 ];
 

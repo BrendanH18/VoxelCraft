@@ -47,6 +47,17 @@ impl ArmorKind {
         })
     }
 
+    /// The material an `equippable`'s `asset_id` names (`EquipmentAssets`).
+    pub fn from_asset(id: &str) -> Option<Self> {
+        Some(match id.strip_prefix("minecraft:").unwrap_or(id) {
+            "turtle_scute" => Self::Turtle,
+            name @ ("leather" | "chainmail" | "iron" | "gold" | "diamond" | "netherite" | "copper") => {
+                Self::from_name(name)?
+            }
+            _ => return None,
+        })
+    }
+
     pub fn of(material: ArmorMaterial) -> Self {
         match material {
             ArmorMaterial::Leather => Self::Leather,
@@ -75,14 +86,27 @@ pub struct Worn {
 }
 
 impl Worn {
-    /// The piece `stack` draws as, ignoring which slot it is in.
-    pub fn of(stack: &Stack) -> Option<Self> {
-        let (_, material) = stack.item.as_armor()?;
+    /// What `HumanoidArmorLayer` draws of `stack` on `piece`: an armor
+    /// piece in its own slot. A stack's own `equippable` names the slot and
+    /// the material (`asset_id`) in the item's place.
+    pub fn on(stack: &Stack, piece: ArmorPiece) -> Option<Self> {
+        let armor = stack.item.as_armor();
+        let kind = match stack.equippable() {
+            Some(own) => {
+                let asset = own.asset_id.as_deref()?;
+                (own.slot.piece() == Some(piece)).then(|| ArmorKind::from_asset(asset))??
+            }
+            None if stack.removes("equippable") => return None,
+            None => ArmorKind::of(armor.filter(|(own, _)| *own == piece)?.1),
+        };
         Some(Worn {
-            kind: ArmorKind::of(material),
-            glint: !stack.enchants.is_empty(),
+            kind,
+            glint: stack.has_foil(),
             dye: crate::inventory::components::dyed_color(stack),
-            trim: stack.trim.map(|t| (t.pattern, crate::content::trim::layer_colour(t, material))),
+            trim: stack
+                .trim
+                .zip(armor)
+                .map(|(t, (_, material))| (t.pattern, crate::content::trim::layer_colour(t, material))),
         })
     }
 }
@@ -154,8 +178,7 @@ pub fn tint(worn: &Worn, overlay: bool) -> [u8; 4] {
 pub fn from_stacks(armor: &[Option<Stack>; 4]) -> [Option<Worn>; 4] {
     std::array::from_fn(|i| {
         let stack = armor[i]?;
-        let (piece, _) = stack.item.as_armor()?;
-        if piece as usize == i { Worn::of(&stack) } else { None }
+        Worn::on(&stack, ArmorPiece::ALL[i])
     })
 }
 

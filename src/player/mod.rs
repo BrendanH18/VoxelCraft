@@ -9,7 +9,7 @@ pub mod soul_speed;
 pub(crate) mod travel;
 
 pub use fluid::{FluidCell, FluidContact, fluid_at};
-pub use travel::{bounciness, friction};
+pub use travel::{bounciness, fall_distance_reduction, friction};
 
 use glam::{DVec3, IVec3, Vec3};
 
@@ -93,6 +93,9 @@ pub struct Player {
     pub honey_sliding: bool,
     /// Landed on honey this tick (sound and ten block particles).
     pub honey_landed: bool,
+    /// v1.14 Track 8: `ServerPlayer.spawnExtraParticlesOnFall`: a mace's
+    /// smash on something standing, until the landing. Not saved.
+    pub smash_dust: bool,
     /// Bounced off a slime block or bed this tick (`restituteMovementAfterCollisions`).
     pub bounced: bool,
     /// The sneak key is held (Java `isShiftKeyDown`).
@@ -118,6 +121,15 @@ pub struct Player {
     /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
     /// so the view is from its eyes (`Camera.setup` on the camera entity).
     pub spectated_eye: Option<f64>,
+    /// v1.14 Track 9: the yaw and pitch a tick ago while it sees through
+    /// another entity, for [`Player::view_forward`].
+    pub spectated_from: Option<[f32; 2]>,
+    /// v1.14 leftovers: how the player it sees through is moving and what
+    /// that player uses, for the field of view.
+    pub spectated_player: Option<crate::camera::SeenPlayer>,
+    /// v1.14 Track 9: `Abilities.flyingSpeed`, which a spectator's mouse
+    /// wheel changes until the game mode or the level does.
+    pub fly_speed: f32,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -153,8 +165,6 @@ pub struct Player {
     pub glider_used: bool,
     /// `ElytraAnimationState`: the wings' x, y and z rotations a tick ago and now.
     pub elytra_rot: [[f32; 3]; 2],
-    /// `GameRenderer`'s previous and current field-of-view modifier.
-    fov: (f32, f32),
     /// v1.0 Track 9: the Auto-Jump option (`autoJump`), copied in by the
     /// client that drives this player (`LocalPlayer.autoJumpEnabled`).
     pub auto_jump: bool,
@@ -300,7 +310,7 @@ impl Player {
         self.modifiers.swift_sneak = crate::enchant::armor_level(armor, crate::enchant::Enchantment::SwiftSneak);
         // v1.0 Track 5: Soul Speed's `slots` are the feet only.
         self.soul.set_level(armor[3].map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::SoulSpeed)));
-        self.modifiers.glider = crate::content::elytra::can_glide_with(armor[1]);
+        self.modifiers.glider = crate::content::elytra::worn_glider(armor).is_some();
         self.leather_boots =
             armor[3].is_some_and(|s| s.item.as_armor() == Some((ArmorPiece::Boots, ArmorMaterial::Leather)));
         self.freeze_immune =
@@ -340,6 +350,7 @@ impl Player {
             in_web: false,
             honey_sliding: false,
             honey_landed: false,
+            smash_dust: false,
             bounced: false,
             sneaking: false,
             in_powder_snow: false,
@@ -351,6 +362,9 @@ impl Player {
             speed_attribute: None,
             attrs: BodyAttributes::default(),
             spectated_eye: None,
+            spectated_from: None,
+            spectated_player: None,
+            fly_speed: crate::spectating::FLY_SPEED,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,
@@ -359,7 +373,6 @@ impl Player {
             kinetic_damage: 0.0,
             glider_used: false,
             elytra_rot: [ELYTRA_REST; 2],
-            fov: (1.0, 1.0),
             auto_jump: false,
             sprint_window: 7,
             sleeping: false,
@@ -387,6 +400,19 @@ impl Player {
         self.eye_height_before = height;
         self.camera_eye.0 = self.camera_eye.1;
         self.camera_eye.1 += (height - self.camera_eye.1) * 0.5_f32 as f64;
+    }
+
+    /// v1.14 Track 9: a client tick of a LAN guest who sees through another,
+    /// whose body its host moves: only the view eases on.
+    pub fn tick_view(&mut self) {
+        self.tick_camera_eye();
+    }
+
+    /// v1.14 Track 9: carries on the easing of `before`, the same player as
+    /// its host last told of it.
+    pub fn keep_view(&mut self, before: &Player) {
+        self.camera_eye = before.camera_eye;
+        self.eye_height_before = before.eye_height_before;
     }
 
     /// What to add to the interpolated eye ([`crate::simulation::interpolated_eye`])
@@ -460,6 +486,17 @@ impl Player {
         Vec3::new(cy * cp, sp, sy * cp)
     }
 
+    /// v1.14 Track 9: where the view looks `alpha` into a tick: the
+    /// player's own look, which turns with the mouse, or that of the entity
+    /// it sees through, which turns once a tick (`Entity.getViewYRot`).
+    pub fn view_forward(&self, alpha: f32) -> Vec3 {
+        use std::f32::consts::{PI, TAU};
+        let Some([yaw, pitch]) = self.spectated_from else { return self.forward() };
+        let turn = (self.yaw - yaw + PI).rem_euclid(TAU) - PI;
+        let ((sy, cy), (sp, cp)) = ((yaw + turn * alpha).sin_cos(), (pitch + (self.pitch - pitch) * alpha).sin_cos());
+        Vec3::new(cy * cp, sp, sy * cp)
+    }
+
     pub fn look(&mut self, dx: f32, dy: f32) {
         self.yaw = (self.yaw + dx).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch - dy).clamp(-PITCH_LIMIT, PITCH_LIMIT);
@@ -475,7 +512,11 @@ impl Player {
     /// Java's `isEyeInFluid(WATER)`: the eye is below the water surface in
     /// its cell (`getHeightForCamera`).
     pub fn head_in_water<W: physics::BlockSource + ?Sized>(&self, world: &W) -> bool {
-        let eye = self.eye();
+        Self::eye_in_water(world, self.eye())
+    }
+
+    /// The same for an eye at `eye`.
+    pub(crate) fn eye_in_water<W: physics::BlockSource + ?Sized>(world: &W, eye: DVec3) -> bool {
         let p = eye.floor().as_ivec3();
         world.block(p).and_then(fluid_at).is_some_and(|c| {
             c.fluid == crate::world::block::Fluid::Water
@@ -567,23 +608,26 @@ impl Player {
         }
     }
 
-    /// `AbstractClientPlayer.getFieldOfViewModifier` before the bow zoom:
-    /// flying widens the view by a tenth, and speed by half its gain over walking.
-    fn target_fov(&self) -> f32 {
-        let flying = if self.flying { 1.1 } else { 1.0 };
-        let modifier = flying * (self.movement_speed() / 0.1 + 1.0) / 2.0;
+    /// Into another level, where the client has a new `LocalPlayer` and
+    /// `ServerPlayer.teleport` sends it the server's `Abilities`: no wheel
+    /// ever changed that one's flying speed.
+    pub fn enter_level(&mut self) {
+        self.fly_speed = crate::spectating::FLY_SPEED;
+    }
+
+    /// `AbstractClientPlayer.getFieldOfViewModifier` before what is held is
+    /// asked ([`crate::camera::fov_target`]): flying widens the view by a
+    /// tenth, and speed by half its gain over walking.
+    pub fn speed_fov(&self) -> f32 {
+        // v1.14 Track 9: `Camera.tickFov` asks the camera's entity. A mob
+        // has no modifier, and nobody is told that another player flies.
+        let (speed, flying) = match (self.spectated_eye, self.spectated_player) {
+            (None, _) => (self.movement_speed(), self.flying),
+            (Some(_), Some(seen)) => (seen.speed, false),
+            (Some(_), None) => return 1.0,
+        };
+        let modifier = if flying { 1.1 } else { 1.0 } * (speed / 0.1 + 1.0) / 2.0;
         if modifier.is_finite() { modifier } else { 1.0 }
-    }
-
-    /// `GameRenderer.tickFov`: the modifier moves halfway to its target each tick.
-    fn tick_fov(&mut self) {
-        let now = self.fov.1 + (self.target_fov() - self.fov.1) * 0.5;
-        self.fov = (self.fov.1, now.clamp(0.1, 1.5));
-    }
-
-    /// The field-of-view modifier between the last two ticks (`alpha` 0..1).
-    pub fn fov_modifier(&self, alpha: f32) -> f32 {
-        self.fov.0 + (self.fov.1 - self.fov.0) * alpha.clamp(0.0, 1.0)
     }
 
     /// Blocks per tick a rider pushes a slow cart (Java's 0.1 of the walk wish).
@@ -681,12 +725,40 @@ impl Player {
         std::array::from_fn(|i| old[i] + (now[i] - old[i]) * alpha.clamp(0.0, 1.0))
     }
 
+    /// v1.14: `RemotePlayer.tick`, on a LAN guest, for another player whose
+    /// snapshot moved it by `moved`: its host sent the pose
+    /// (`updatePlayerPose` does nothing), and the legs, the turn of the body,
+    /// the wings and the swim follow here.
+    pub fn tick_replica(&mut self, moved: DVec3, alive: bool) {
+        self.crouching = self.pose == PlayerPose::Crouching;
+        self.tick_elytra_animation(moved);
+        self.animation.update(
+            moved.with_y(0.0).length() as f32,
+            (1.0 / crate::knockback::TICK_RATE) as f32,
+            self.yaw,
+            false,
+        );
+        if self.vehicle.is_some() || !alive {
+            self.animation.stop();
+        }
+        self.tick_swim_amount();
+    }
+
+    /// `LivingEntity.updateSwimAmount`. `isVisuallySwimming` is false while
+    /// gliding in the low pose.
+    fn tick_swim_amount(&mut self) {
+        self.swim_amount = if self.pose.visually_swimming() && !self.fall_flying {
+            (self.swim_amount + 0.09).min(1.0)
+        } else {
+            (self.swim_amount - 0.09).max(0.0)
+        };
+    }
+
     /// `ElytraAnimationState.tick`: the wings ease toward spread (gliding,
     /// wider the less steep the dive), tucked (crouching) or folded.
-    fn tick_elytra_animation(&mut self) {
+    fn tick_elytra_animation(&mut self, movement: DVec3) {
         use std::f32::consts::PI;
         let target = if self.fall_flying {
-            let movement = self.vel / 20.0;
             let ratio = if movement.y < 0.0 { 1.0 - (-movement.normalize_or_zero().y).powf(1.5) as f32 } else { 1.0 };
             [PI / 12.0 + (PI / 9.0 - PI / 12.0) * ratio, 0.0, -PI / 12.0 + (-PI / 2.0 + PI / 12.0) * ratio]
         } else if self.crouching {

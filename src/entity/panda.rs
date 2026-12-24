@@ -162,7 +162,7 @@ impl Mob {
             for x in -7..=7 {
                 for z in -7..=7 {
                     if w.block(p + IVec3::new(x, y, z))
-                        .is_some_and(|b| matches!(b, o::BAMBOO | o::BAMBOO_SMALL_LEAVES | o::BAMBOO_LARGE_LEAVES))
+                        .is_some_and(|b| crate::world::growth_states::bamboo(b).is_some())
                     {
                         return true;
                     }
@@ -444,10 +444,14 @@ impl Entities {
             self.mobs[i].panda = Some(s);
         }
         for (index, pos, shape) in sneezes {
-            let mut burst =
-                crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * shape.height * 0.85, 6);
-            burst.color = Some([0.6, 0.8, 0.5, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(burst));
+            // `Panda.afterSneeze`: a gob ahead of its nose, going where it goes.
+            let m = &self.mobs[index];
+            let (sin, cos) = f64::from(m.body_yaw).sin_cos();
+            let ahead = DVec3::new(cos, 0.0, sin) * (shape.half_width + 0.5);
+            let nose = m.look_eye() - DVec3::Y * 0.1 + ahead;
+            let vel = m.vel.with_y(0.0) / 20.0;
+            let sneeze = crate::particles::Burst::one(crate::particles::Kind::Sneeze, nose, vel);
+            self.particles.push(crate::particles::Request::Burst(sneeze));
             for m in &mut self.mobs {
                 if m.kind == MobKind::Panda
                     && !m.baby

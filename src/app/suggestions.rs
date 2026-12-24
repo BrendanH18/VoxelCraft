@@ -94,7 +94,9 @@ impl Game {
     pub(super) fn request_suggestions(&mut self, tab: bool) {
         self.console.clear_suggestions();
         let input = &self.console.input;
-        if !wants_suggestions(input) || self.settings.chat.visibility == ChatVisibility::Hidden {
+        // v1.14 Track 9: with Command Suggestions off, only Tab asks.
+        let asked = tab || self.settings.chat.suggestions;
+        if !asked || !wants_suggestions(input) || self.settings.chat.visibility == ChatVisibility::Hidden {
             return;
         }
         if self.lan.client.is_some() {
@@ -293,5 +295,22 @@ mod tests {
         chat.receive_suggestions(9, 6, vec!["Stale".into()]);
         assert_eq!(chat.input, "/kick Steveé");
         assert!(chat.suggestions.is_none());
+    }
+
+    /// v1.14 Track 9: `CommandSuggestions.updateCommandInfo` with Command
+    /// Suggestions (`autoSuggestions`) off: typing shows no list, Tab does.
+    #[test]
+    fn only_tab_asks_with_command_suggestions_off() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("auto-suggestions");
+        game.server = None;
+        for (on, tab, listed) in [(true, false, true), (false, false, false), (false, true, true)] {
+            game.settings.chat.suggestions = on;
+            game.console.open = true;
+            game.console.input = "/gamer".into();
+            game.request_suggestions(tab);
+            assert_eq!(game.console.suggestions.is_some() || game.console.input != "/gamer", listed, "{on} {tab}");
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

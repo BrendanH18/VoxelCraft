@@ -43,6 +43,17 @@ impl Container {
         }
     }
 
+    /// Whether a spectator's screen can be this one: its own inventory, or
+    /// a `MenuProvider`'s that has made its loot.
+    pub(super) fn spectators_see(self, world: &World) -> bool {
+        match self {
+            Self::Chest(p) => world.may_unlock(p, None, true),
+            Self::Minecart(id) => id & crate::entity::mounts::MOB_VEHICLE == 0,
+            Self::EnderChest(_) | Self::Trading(_) | Self::Mod(_) => false,
+            _ => true,
+        }
+    }
+
     /// The same actor and reach check on a tick and before a remote
     /// click, including after a teleport within this level.
     pub(super) fn still_valid(self, session: &PlayerSession, world: &World, entities: &Entities) -> bool {
@@ -178,7 +189,7 @@ pub(super) fn enchant_offers(container: Container, session: &PlayerSession, worl
     let Container::Enchanting(pos) = container else { return Default::default() };
     match session.work[0] {
         Some(stack) if enchant::table_accepts(stack) => {
-            enchant::offers(session.vitals.xp.seed, stack.item, enchant::bookshelves(world, pos))
+            enchant::offers(session.vitals.xp.seed, stack, enchant::bookshelves(world, pos))
         }
         _ => Default::default(),
     }
@@ -337,7 +348,7 @@ impl Screen<'_> {
             }
             Container::Inventory if self.session.mode.is_survival() => {
                 // Armor (and a mob head) goes on, if that slot is free.
-                if let Some(piece) = stack.item.wear_slot()
+                if let Some(piece) = stack.wear_slot()
                     && self.session.inventory.armor[piece as usize].is_none()
                 {
                     // One item fits (`ArmorSlot.getMaxStackSize`); the rest
@@ -492,6 +503,10 @@ impl Screen<'_> {
 
     /// A left (or right) click on a slot of the open container screen.
     pub(super) fn click_slot(&mut self, slot: SlotRef, right: bool) {
+        // The one button that does as much for a spectator.
+        if !self.session.mode.can_interact() && slot == SlotRef::BeaconCancel {
+            self.requests.push(Request::Close);
+        }
         if !self.session.mode.can_interact() || !self.work_still_valid() || self.workstation_click(slot, right) {
             return;
         }
@@ -609,7 +624,7 @@ impl Screen<'_> {
         if !can_take_offer(self.session, i, offer) {
             return;
         }
-        let list = enchant::offer_enchants(self.session.vitals.xp.seed, stack.item, i, offer.cost);
+        let list = enchant::offer_enchants(self.session.vitals.xp.seed, stack, i, offer.cost);
         if list.is_empty() {
             return;
         }

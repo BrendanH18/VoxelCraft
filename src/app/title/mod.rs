@@ -18,7 +18,7 @@ use std::time::Instant;
 use glam::{DVec3, Vec3};
 use voxelcraft::lan::mods::{Mismatch, ModList};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::CursorGrabMode;
 
 use crate::render::FrameParams;
@@ -26,8 +26,10 @@ use crate::render::panorama;
 use crate::render::ui::{ICON_SLOTS, ImageRect, Ui};
 use crate::simulation::difficulty::Difficulty;
 use crate::update::State;
+use crate::world::world_type::{WorldKind, WorldOptions};
 
 use super::gui::{self, Clipboard, Key, Nav, Notice, Step, SystemClipboard};
+use super::keys::{Action as KeyAction, Input};
 use super::options::OptionsHost;
 use super::settings::Settings;
 use super::{GameMode, Shell};
@@ -39,19 +41,25 @@ mod edit;
 mod home;
 mod mods_differ;
 mod multiplayer;
+pub(in crate::app) use multiplayer::draw_ping;
 mod optimize;
 pub(in crate::app) mod prompts;
-mod recover;
+pub(in crate::app) mod recover;
 pub(in crate::app) mod rules;
 mod select;
 mod update;
 pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
-pub(super) const TITLE_MENUS: [&str; 11] = [
+pub(super) const TITLE_MENUS: [&str; 16] = [
     "title",
     "select",
     "create",
+    "create-world",
+    "create-more",
+    "create-flat",
+    "create-flat-presets",
+    "create-biome",
     "edit",
     "recreate",
     "backup",
@@ -101,6 +109,10 @@ pub(crate) struct NewWorld {
     /// v1.6 Track 1: the packs chosen on Select Data Packs, and the
     /// temporary folder holding them.
     pub data_packs: Option<data_packs::PackChoice>,
+    /// v1.14 Track 0: its type and Generate Structures.
+    pub options: WorldOptions,
+    /// The World tab's Bonus Chest.
+    pub bonus_chest: bool,
 }
 
 /// What the title screen asks the app to do.
@@ -154,6 +166,11 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
         None
     }
     fn copy_text(&mut self, text: &str);
+    /// v1.14 Track 17: the modifier keys held (Java's `Screen.hasShiftDown`
+    /// and `hasAltDown`), for a button that does something else with them.
+    fn modifiers(&self) -> ModifiersState {
+        ModifiersState::empty()
+    }
     /// "Update to 0.12" while a newer release is on offer.
     fn update_offer(&self) -> Option<String>;
     /// The updater's one-line status for the title screen.
@@ -306,6 +323,8 @@ pub(super) struct Title {
     icons: RefCell<Icons>,
     /// v1.0 R17b: the toast over the title screens.
     toast: Option<gui::SystemToast>,
+    /// v1.14 Track 9: screenshots of these screens.
+    shots: super::screenshots::Shots,
 }
 
 impl gui::Host for Title {
@@ -418,6 +437,10 @@ impl TitleHost for Title {
 
     fn copy_text(&mut self, text: &str) {
         self.clipboard.set(text);
+    }
+
+    fn modifiers(&self) -> ModifiersState {
+        self.modifiers
     }
 
     fn splash(&self) -> Option<(String, u64)> {
@@ -539,6 +562,7 @@ impl Title {
             panorama,
             last_frame: Instant::now(),
             toast: None,
+            shots: Default::default(),
             icons: RefCell::default(),
         }
     }
@@ -628,7 +652,7 @@ impl Title {
     /// `--open-menu` names that start on the title screens; `world` picks
     /// the world for Edit World, Re-Create and the backup prompt (else the
     /// most recently played).
-    pub fn open_menu(&mut self, name: &str, world: Option<&str>) {
+    pub fn open_menu(&mut self, name: &str, world: Option<&str>, kind: Option<WorldKind>) {
         let pick = || {
             let all = worlds::list(&self.saves_dir);
             all.iter().find(|w| Some(w.dir.as_str()) == world).or(all.first()).cloned()
@@ -641,9 +665,9 @@ impl Title {
                     "file/garden: Unknown recipe ingredient garden:seed. Fix or remove the broken pack in datapacks and try again.",
                 ));
             }
-            "create" => {
+            _ if name.starts_with("create") => {
                 self.show_select();
-                self.menus.open(create::CreateWorld::new());
+                create::open_for_capture(&mut self.menus, name, kind);
             }
             "multiplayer" => self.show_multiplayer(),
             "mods-differ" => self.mods_differ(&mods_differ::sample()),
@@ -663,7 +687,10 @@ impl Title {
                 let Some(world) = picked else { return };
                 match name {
                     "edit" => self.menus.open(edit::EditWorld::new(&world, Default::default())),
-                    "recreate" => self.menus.open(create::CreateWorld::recreate(&world)),
+                    "recreate" => {
+                        let screen = create::CreateWorld::recreate(self, &world);
+                        self.menus.open(screen);
+                    }
                     // As the world's own mods have it.
                     "missing-mods" => {
                         let away = voxelcraft::mods::world::absent(&self.shell.mods, &world.mods);
@@ -803,6 +830,9 @@ impl Title {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
+                if pressed && self.global_key(Input::Mouse(button)) {
+                    return None;
+                }
                 return self.with_menus(|stack, title, size| stack.mouse_button(title, button, pressed, size));
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -813,6 +843,13 @@ impl Title {
                 self.with_menus(|stack, title, size| stack.wheel(title, (0.0, lines), size));
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key
+                    && event.state == ElementState::Pressed
+                    && !event.repeat
+                    && self.global_key(Input::Key(code))
+                {
+                    return None;
+                }
                 let key = Key::from_event(&event, self.modifiers)?;
                 return self.with_menus(|stack, title, size| stack.key(title, &key, size));
             }
@@ -847,6 +884,42 @@ impl Title {
         None
     }
 
+    /// v1.14 Track 9: `Minecraft.handleGlobalKeyPress`: the fullscreen and
+    /// screenshot keys, before any screen but one waiting for a key.
+    fn global_key(&mut self, input: Input) -> bool {
+        let keys = self.shell.settings.keys;
+        if self.menus.captures_key() {
+            false
+        } else if keys.is(KeyAction::Fullscreen, input) {
+            let settings = &mut self.shell.settings;
+            settings.fullscreen = settings.fullscreen.toggled(&self.shell.renderer.window);
+            OptionsHost::apply_fullscreen(self);
+            if let Err(e) = self.save_settings() {
+                TitleHost::toast(self, "Couldn't save options", &e);
+            }
+            true
+        } else if keys.is(KeyAction::Screenshot, input) {
+            self.shots.take(&mut self.shell.renderer);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The title has no chat, so a toast names the finished screenshot.
+    fn poll_shots(&mut self) {
+        let options = self.shell.settings_path.clone();
+        for result in self.shots.frame(&mut self.shell.renderer, options.as_deref()) {
+            match result {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    TitleHost::toast(self, "Saved screenshot", &name);
+                }
+                Err(reason) => TitleHost::toast(self, "Couldn't save screenshot", &reason),
+            }
+        }
+    }
+
     /// Physical pixels per UI pixel: the GUI Scale option, as in a world.
     fn ui_scale(&self) -> f32 {
         let (w, h) = self.shell.renderer.size();
@@ -875,7 +948,7 @@ impl Title {
             self.reset();
             match screen {
                 "title" => {}
-                "select" | "create" | "multiplayer" | "direct" => self.open_menu(screen, None),
+                "select" | "create" | "multiplayer" | "direct" => self.open_menu(screen, None, None),
                 _ => super::options::open_screens(&mut self.menus, screen),
             }
         }
@@ -917,6 +990,7 @@ impl Title {
         // v1.8 Track 4: with no level, textures tick 20 times a second.
         self.shell.renderer.set_texture_tick(Some(crate::render::TEXTURE_TICK));
         self.poll_panorama();
+        self.poll_shots();
         self.icons.get_mut().begin_frame();
         let ui = self.build_ui();
         for (rect, pixels) in std::mem::take(&mut self.icons.get_mut().uploads) {
@@ -939,6 +1013,7 @@ impl Title {
         let forward = Vec3::new(yaw.cos(), 0.18, yaw.sin()).normalize();
         let params = FrameParams {
             mob_counts: [0; 2],
+            flat: false,
             camera: DVec3::new(0.0, 90.0, 0.0),
             coverage: Default::default(),
             forward,
@@ -995,6 +1070,7 @@ impl Title {
             // (`Screen.extractBlurredBackground`) by Menu Background Blur.
             blur: self.blur(),
             ui_under_blur: 0,
+            spectator_effect: None,
         };
         self.shell.renderer.render(&params);
     }

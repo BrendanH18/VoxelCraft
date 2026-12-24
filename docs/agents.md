@@ -62,9 +62,9 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 | `wait ticks`, `mine ticks` | Wait or hold mining with normal tool speed, harvest rules and wear |
 | `eat` | Eat or drink one of the selected item over its Java use time (32 ticks for most food, 40 for honey bottles), when hungry (or always-edible) and in survival |
 | `draw [ticks]` | Hold use with the selected bow or crossbow for 1..200 ticks (default 25): a bow shoots at that draw (full power at 20), a crossbow loads at 25 ticks, and a charged crossbow fires at once. Needs an arrow and an aim away from blocks that take use. Emits a shot event |
-| `sleep` | Make the targeted bed the respawn point and lie down in it at night or in rain, with no monsters within 8 blocks; any action other than `observe`, `wait` or a still `move` gets up, as does damage |
+| `sleep` | Use the targeted bed as Java does: it becomes the respawn point, then the agent lies down if it is dark (night or a thunderstorm), the bed is within 3 blocks and nothing solid is over it, and no monster is near. A refusal is an error with Java's message, such as `You may not rest now; there are monsters nearby`. Any action other than `observe`, `wait` or a still `move` gets up, as does damage |
 | `select 1..9`, `fly on/off` | Choose hotbar slot or toggle creative flight |
-| `place`, `attack`, `drop` | Place selected block, hit a targeted mob, or drop selected stack |
+| `place`, `attack`, `drop` | Place selected block, hit a targeted mob, or drop selected stack. For a spectator `attack` sees through what it looks at instead, until `move` with `sneak` (v1.14) |
 | `craft item` | Craft once with available recipe alternatives; larger recipes require targeting a crafting table. Under `limited_crafting` only unlocked recipes craft; crafting unlocks the recipe |
 | `recipe id [max]` | The recipe book's click on an unlocked recipe (Java ID such as `oak_planks` or `minecraft:oak_planks`): Java's placement fills the 2x2 grid (or the targeted crafting table's 3x3) from the inventory, one set or every set with `max`, takes the results and returns what's left |
 | `recipes [all\|craftable] [query]` | The unlocked recipes the book shows for the current grid, each with `craftable` and `new` (highlighted) flags; `craftable` lists only those, `all` ignores the book's filter. `observe` reports `recipe_book` (known and new counts, open and filter settings) |
@@ -172,6 +172,34 @@ commands with `--agent-cheats`. The
 [v1.4 record](verification/2026-12-03-v1.4-track-5-commands.md) lists what
 differs from Java.
 
+### Items with their own components (v1.14)
+
+`/give` and `/item` take Java 26.4.1's component syntax:
+`item[component=value,…]`, and `!component` to take one of the item's own
+away. Data packs' recipes and loot tables, and the items in `/summon`'s
+and `/setblock`'s data, take the same components. These work as in Java,
+for you, guests, split-screen players and CLI agents:
+
+| Component | What the stack does |
+| --- | --- |
+| `attribute_modifiers` | Changes damage, attack speed, armour, health, speed and any other attribute while it is in the slot it names, on players and mobs |
+| `potion_contents`, `potion_duration_scale`, `suspicious_stew_effects` | Effects, colour and name of a potion, tipped arrow or stew |
+| `consumable`, `food`, `use_remainder`, `use_cooldown` | Eaten or drunk, what it does then, what stays in the hand, how long until the next |
+| `equippable`, `glider`, `death_protection`, `blocks_attacks` | Worn, flown with, saves you once, blocks hits |
+| `weapon`, `tool`, `max_damage`, `unbreakable`, `damage_resistant` | Wear per hit and shield disabling, what it digs and how fast, durability, what can't destroy it |
+| `enchantable`, `repairable`, `max_stack_size` | At the enchanting table, at the anvil, in a slot |
+| `item_name`, `rarity`, `enchantment_glint_override`, `item_model`, `lore`, `tooltip_display` | How it looks and reads |
+| `charged_projectiles`, `intangible_projectile` | What a crossbow fires, arrows nobody can pick up |
+
+Try `/give @s stick[max_damage=100,max_stack_size=1,tool={rules:[{blocks:"#mineable/pickaxe",speed:12,correct_for_drops:true}]}]`
+or `/give @s apple[use_cooldown={seconds:5},consumable={on_consume_effects:[{type:"teleport_randomly"}]}]`.
+
+`tooltip_style` is kept but changes nothing yet. A component the game
+doesn't support is refused with a message; the
+[record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md#components-still-refused)
+lists them. One component may take 32 KiB of JSON and nest 96 levels deep,
+and a crossbow holds at most 64 projectiles.
+
 ### Rotation and teleport details
 
 As in Java, a whole x or z names the block's centre (`/tp @s 3 64 3` lands
@@ -208,7 +236,8 @@ Press Start on a connected gamepad to join as a local player. Each controller
 gets its own view and plays the profile it used last in this world (or the
 first free one from Player2 to Player8), keeping that profile's inventory,
 position and respawn bed for next time. New profiles
-start next to the host in the world's game mode. Up to three controllers can
+start next to the host, on free ground, in the world's game mode; below a host in the air,
+or at the world spawn if that is lava or the void. Up to three controllers can
 play beside the keyboard player. A command-line agent can't take over a
 profile that a controller is using.
 
@@ -221,7 +250,7 @@ profile that a controller is using.
 | LB / RB | Previous / next hotbar slot |
 | B | Drop one item (hold to drop the stack) |
 | Left stick click | Sprint until you stop walking forward |
-| Right stick click | Toggle sneaking (flying down while flying; sneak to build against containers) |
+| Right stick click | Toggle sneaking (flying down while flying; sneak with something in either hand to build against containers) |
 | Y | Inventory, crafting and (in creative) every item |
 | Back (Select) | Advancements: this player's own advancement screen |
 | Start | Pause menu: resume, Advancements, Statistics or leave the game |
@@ -255,13 +284,18 @@ with the D-pad or left stick; A types, X deletes, Y switches to capitals and
 symbols, and LB/RB move between the four lines. B, Start or the Done key
 writes the text, as closing Java's screen does. Lines stop at the sign's width.
 
-Sleeping needs everyone: the night (or the rain) passes once the keyboard
-player and every active agent and controller player are in bed, as in Java.
-A bed holds one sleeper. Players waiting
-see how many are asleep and can jump to get up. Each player, agents included,
-respawns at the bed they last used (`observe` reports it as `spawn_bed`). Controller players share the host's dimension, so one who
-dies in the Nether or the End comes back beside the host. Unplugged
-controllers don't hold up the night.
+Sleeping follows Java 26.4.1 ([v1.14 Track 4](verification/2026-12-22-v1.14-track-4-nights.md)).
+Each dimension counts its own players: the night, and any rain, passes once
+`players_sleeping_percentage` of those in the Overworld (everyone, by
+default) have been in bed for 100 ticks. Spectators, dead players and
+unplugged controllers don't count, nor does anyone in the Nether or the End,
+the host included. Each change is told to everyone in that dimension above
+the hotbar ("1/2 players sleeping", then "Sleeping through this night"). A
+bed holds one sleeper, and A gets up. Each player, agents included,
+respawns at the bed they last used, even one they couldn't sleep in yet
+(`observe` reports it as `spawn_bed`). Controller players share the host's
+dimension, so one who dies in the Nether or the End comes back beside the
+host.
 
 An unplugged controller freezes its player until it reconnects.
 `/splitscreen off` keeps controller views.

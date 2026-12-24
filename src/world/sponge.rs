@@ -34,6 +34,8 @@ impl World {
             self.edit(changed, ob::SPONGE, true);
             // R16c: `WET_SPONGE_DRIES` (1, `(1 + r × 0.2) × 0.7`).
             self.block_cue_sound(changed, crate::event_cues::Cue::WetSpongeDries);
+            // v1.14 Track 8: and level event 2009.
+            self.particles.push(crate::particles::Request::event(changed, crate::particles::Event::SpongeDries, 0));
         }
         for p in std::iter::once(changed).chain(DIRECTIONS.map(|d| changed + d)) {
             if self.get_block(p) == Some(ob::SPONGE) {

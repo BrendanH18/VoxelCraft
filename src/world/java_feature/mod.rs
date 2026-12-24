@@ -22,6 +22,7 @@
 //! and `nextBoolean` become [`Rng::below`] and [`Rng::unit`] on the
 //! engine's streams, in Java's order where the order matters to the shape.
 
+use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use glam::IVec3;
@@ -31,11 +32,13 @@ use serde_json::Value;
 use super::biome_plants as bp;
 use super::block::{Block, Facing};
 use super::cave_blocks::{self as cb, Multiface};
+use super::nether_biome_blocks::Vine;
 use super::overworld_blocks::{self as ob, Thickness};
 use super::structure::Rng;
 
 pub mod cave;
 pub mod crevasse;
+pub mod pillar;
 pub mod plants;
 pub mod tree;
 
@@ -48,6 +51,13 @@ pub struct Data {
     tags: FxHashMap<String, (FxHashSet<u16>, bool)>,
     /// Each Overworld biome's feature steps (Java's `GenerationStep`).
     pub steps: FxHashMap<String, Vec<Vec<String>>>,
+    /// v1.14 Track 14: Java 26.4.1's whole lists, which Superflat worlds run
+    /// (`world::terrain::flat`), of every biome of the three dimensions and
+    /// The Void.
+    pub flat_steps: FxHashMap<String, Vec<Vec<String>>>,
+    /// The configured features 26.4.1 has otherwise than the tables above,
+    /// which worlds of noise keep.
+    changed: FxHashMap<String, Value>,
 }
 
 pub fn data() -> &'static Data {
@@ -59,10 +69,14 @@ pub fn data() -> &'static Data {
         // features, tags and steps join 26.3's where 26.3 lacks the name.
         let ice: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/ice_caves.json"))
             .expect("ice caves fixture");
+        // v1.14 Track 14: what Superflat worlds decorate with besides. No
+        // name in the older two reaches one only this file has.
+        let flat: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4.1/flat_features.json"))
+            .expect("flat features fixture");
         let table = |k: &str| -> FxHashMap<String, Value> {
             let mut t: FxHashMap<String, Value> =
                 v[k].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect();
-            for (n, x) in ice[k].as_object().into_iter().flatten() {
+            for (n, x) in ice[k].as_object().into_iter().chain(flat[k].as_object()).flatten() {
                 t.entry(n.clone()).or_insert_with(|| x.clone());
             }
             t
@@ -70,7 +84,8 @@ pub fn data() -> &'static Data {
         let mut tags = FxHashMap::default();
         let ice_tags =
             ice["tags"].as_object().into_iter().flatten().filter(|(n, _)| v["tags"].get(n.as_str()).is_none());
-        for (name, ids) in v["tags"].as_object().into_iter().flatten().chain(ice_tags) {
+        let flat_tags = flat["tags"].as_object().into_iter().flatten();
+        for (name, ids) in v["tags"].as_object().into_iter().flatten().chain(ice_tags).chain(flat_tags) {
             let mut set = FxHashSet::default();
             let mut water = false;
             for id in ids.as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -83,22 +98,33 @@ pub fn data() -> &'static Data {
             }
             tags.insert(name.clone(), (set, water));
         }
+        let biome_steps = |(biome, steps): (&String, &Value)| {
+            let steps = steps
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
+                .collect();
+            (biome.clone(), steps)
+        };
         let steps = v["steps"]
             .as_object()
             .into_iter()
             .flatten()
             .chain(ice["steps"].as_object().into_iter().flatten())
-            .map(|(biome, steps)| {
-                let steps = steps
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|s| s.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())
-                    .collect();
-                (biome.clone(), steps)
-            })
+            .map(biome_steps)
             .collect();
-        Data { placed: table("placed"), configured: table("configured"), providers: table("providers"), tags, steps }
+        let flat_steps = flat["steps"].as_object().into_iter().flatten().map(biome_steps).collect();
+        let changed = flat["changed"].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect();
+        Data {
+            placed: table("placed"),
+            configured: table("configured"),
+            providers: table("providers"),
+            tags,
+            steps,
+            flat_steps,
+            changed,
+        }
     })
 }
 
@@ -162,10 +188,26 @@ pub fn is_block(id: &str, b: Block) -> bool {
     let id = bare(id);
     match id {
         "air" | "cave_air" | "void_air" => b == Block::AIR,
+        // Asked of open air by the thousand, and no other id is air.
+        _ if b == Block::AIR => false,
         "water" => b.is_water(),
         "lava" => b == Block::LAVA,
-        _ => crate::java_registry::block(id, "").is_some_and(|x| norm(x) == norm(b)),
+        _ => named(id).is_some_and(|x| norm(x) == norm(b)),
     }
+}
+
+/// The block Java calls `id`, remembered by the thread: a sculk patch asks
+/// for the same few at every block it looks at, and working one out goes
+/// through the names of them all.
+fn named(id: &str) -> Option<Block> {
+    thread_local!(static NAMED: RefCell<FxHashMap<Box<str>, Option<Block>>> = RefCell::default());
+    NAMED.with_borrow_mut(|known| {
+        known.get(id).copied().unwrap_or_else(|| {
+            let block = crate::java_registry::block(id, "");
+            known.insert(id.into(), block);
+            block
+        })
+    })
 }
 
 /// Where a feature reads and writes blocks.
@@ -186,6 +228,28 @@ pub trait Level {
     /// (saplings, bone meal) are the latest's.
     fn generation(&self) -> crate::world::terrain::Generation {
         crate::world::terrain::Generation::LATEST
+    }
+    /// v1.14 Track 2: whether `plant` stands on `below`. A running world
+    /// takes every soil of the plant's tag ([`super::plant_soils`]).
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        plant.can_stay_on(below)
+    }
+    /// v1.14 Track 14: `Feature.place` of the kinds [`place`] lacks, which
+    /// worlds of noise place from code of their own.
+    fn place_other(&mut self, _cfg: &Value, _rng: &mut Rng, _p: IVec3) -> bool {
+        false
+    }
+    /// v1.14 Track 14: how many blocks `multiface_growth` looks each way,
+    /// of its `search_range`. Java sets out from the origin again at every
+    /// step (`pos.setWithOffset(origin, searchDirection)`) and so sees the
+    /// first one only. Worlds of noise look the whole way, as they have
+    /// since their caves were first made.
+    fn growth_search(&self, search_range: i32) -> i32 {
+        search_range
+    }
+    /// A block of a provider [`provide`] lacks.
+    fn provide_other(&mut self, _provider: &Value, _rng: &mut Rng, _p: IVec3) -> Option<Block> {
+        None
     }
 }
 
@@ -490,7 +554,7 @@ pub fn provide(v: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> Opt
             let b = provide(&v["state"], level, rng, p)?;
             Some(rotate(b, direction(v["direction"].as_str().unwrap_or("north"))))
         }
-        _ => None,
+        _ => level.provide_other(v, rng, p),
     }
 }
 
@@ -550,6 +614,7 @@ fn with_int(b: Block, property: &str, n: i32, generation: crate::world::terrain:
         {
             kind.at(n.clamp(0, i32::from(super::plant_ages::MAX_AGE)) as u8)
         }
+        "age" if let Some((vine, Some(_))) = Vine::of(b) => vine.head(n.max(0) as u8),
         _ => b,
     }
 }
@@ -623,8 +688,7 @@ pub fn test(pred: &Value, level: &mut dyn Level, p: IVec3) -> bool {
 
 /// `BlockState.getFluidState()`'s properties as Java names them: a source
 /// has `falling=false`; flowing fluid adds `level` (its amount, 1 to 8),
-/// and falling fluid is level 8 with `falling=true`. The engine's three
-/// lava levels are Java's block levels 2, 4 and 6 (amounts 6, 4 and 2).
+/// and falling fluid is level 8 with `falling=true`.
 fn fluid_state(b: Block) -> crate::loot_data::BlockView {
     let (id, level, falling) = if b.is_water() || b.is_waterlogged() {
         match b.water_level() {
@@ -634,7 +698,7 @@ fn fluid_state(b: Block) -> crate::loot_data::BlockView {
         }
     } else if b.is_lava() {
         match b.fluid_level() {
-            Some(l @ 1..=3) => ("minecraft:flowing_lava", Some(8 - 2 * l), false),
+            Some(l @ 1..=7) => ("minecraft:flowing_lava", Some(8 - l), false),
             _ if b == Block::FALLING_LAVA => ("minecraft:flowing_lava", Some(8), true),
             _ => ("minecraft:lava", None, false),
         }
@@ -696,10 +760,18 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     if c == ob::MOSS_CARPET || c == ob::PALE_MOSS_CARPET {
         return below != Block::AIR;
     }
+    if c == Block::CACTUS {
+        // `CactusBlock.canSurvive`: sand or cactus under it, nothing solid
+        // or hot beside it, dry above.
+        let free = |n: Block| !solid(n) && !n.is_lava();
+        return HORIZONTAL.iter().all(|d| free(level.get(p + *d)))
+            && (below.canonical() == Block::CACTUS || in_tag("sand", below))
+            && !above.is_fluid();
+    }
     if c == ob::AZALEA || c == ob::FLOWERING_AZALEA {
         return b.can_stay_on(below) || below == Block::CLAY || below == ob::MOSS_BLOCK || ob::dirt_like(below);
     }
-    b.can_stay_on(below)
+    level.stands(b, below)
 }
 
 /// The engine's multiface block for Java's `sculk_vein` / `glow_lichen`.
@@ -735,6 +807,13 @@ pub fn placed_named(name: &str) -> Option<(&'static [Value], &'static Value)> {
         v => v,
     };
     Some((steps, cfg))
+}
+
+/// [`placed_named`] as Java 26.4.1 has it, for Superflat worlds.
+pub fn flat_placed(name: &str) -> Option<(&'static [Value], &'static Value)> {
+    let (steps, cfg) = placed_named(name)?;
+    let changed = data().placed[bare(name)]["feature"].as_str().and_then(|n| data().changed.get(bare(n)));
+    Some((steps, changed.unwrap_or(cfg)))
 }
 
 /// A placed feature reference: `(placement, configured feature)`. A name in
@@ -943,7 +1022,9 @@ pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> boo
         "coral_claw" => plants::coral_claw(cfg, level, rng, p),
         "lake" => plants::lake(cfg, level, rng, p),
         "disk" => plants::disk(cfg, level, rng, p),
-        _ => false,
+        "single_block_pillar" => pillar::single_block(cfg, level, rng, p),
+        "projected_random_patchy_square" => pillar::patchy_square(cfg, level, rng, p),
+        _ => level.place_other(cfg, rng, p),
     }
 }
 

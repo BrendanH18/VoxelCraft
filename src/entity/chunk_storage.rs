@@ -520,6 +520,8 @@ impl Entities {
         }
         chunks.sort_unstable_by_key(|c| (c.x, c.y, c.z));
         let mut scratch = Entities::new(0);
+        // What a villager remembers is kept by the time.
+        scratch.game_time = self.game_time;
         let mut empty = std::collections::BTreeMap::new();
         scratch.save_props(&mut empty);
         let mut out = Vec::new();
@@ -745,10 +747,12 @@ impl Entities {
                 storage.entry(chunk).minecarts.push(c);
             },
         );
+        // v1.14 Track 5: any mob that carries one, a spider or a chicken too.
+        let ridden: rustc_hash::FxHashSet<u32> = self.mobs.iter().filter_map(|m| m.riding).collect();
         let horse_chunks: FxHashMap<_, _> = self
             .mobs
             .iter()
-            .filter(|m| super::camel_husk::mob_mount(m.kind))
+            .filter(|m| ridden.contains(&(super::mounts::MOB_VEHICLE | m.uid)))
             .map(|m| {
                 (super::mounts::MOB_VEHICLE | m.uid, (world.entity_chunk(m.pos), m.player_riders().next().is_some()))
             })

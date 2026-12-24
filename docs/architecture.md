@@ -386,6 +386,11 @@ src/
     item.rs          dropped items: physics, merging, despawning, saving
     chunk_storage.rs entities of unloaded chunks: in their region records (in memory without one)
     model.rs         animated box models -> camera-relative box instances and triangles
+    model/mob_skins/ v1.14 Java's textured models, one file per kind, and their art
+    model/skins/     the runs of the mob atlas those textures are packed in
+    model/flying.rs  arrows, tridents, thrown items, rockets, hooks and orbs
+    settle.rs        rails, light and other world facts looked up before a view is drawn
+    passing.rs       short-lived entities a spectator can look through
   mesh.rs            lighting + greedy meshing (runs on workers)
   workers.rs         thread pool
   bench.rs           headless generation/meshing benchmark
@@ -399,10 +404,19 @@ src/
     mod.rs           chunk streaming, edits, heightmaps, raycasting
     lighting.rs      incremental gameplay block light, independent of meshes
     fluid.rs         water and lava flow simulation
-    falling.rs       falling sand/gravel, edit settling, explosion craters
+    falling.rs       falling sand/gravel and anvils, what they land on
+    yielding.rs      what gives way to fluids, buckets and falling blocks
     furnace.rs       furnace contents, smelting and fuel
     chest.rs         chest contents
-    growth.rs        random block ticks: crops, saplings, grass, farmland, leaf decay
+    growth.rs        random block ticks: which rule each state has, crops, saplings, grass, bone meal
+    leaves.rs        which leaves are cut off from their logs, and their decay
+    cactus.rs        cactus support, growth and flowers
+    bamboo.rs        bamboo growth
+    bone_meal.rs     what bone meal grows from grass, moss, spreading plants and the sea bed
+    dirt_path.rs     dirt paths under solid blocks
+    plant_soils.rs   the soils plants take in a running world
+    solid.rs         Java's `BlockState.isSolid`, for cacti and paths
+    growth_states.rs leaf, cactus and bamboo states from 32612
     farmland.rs      farmland moisture 0-7, drying, trampling and turning to dirt
     fire.rs          scheduled fire ticks, spread, burnout and random-tick lava ignition
     chunk.rs         chunk storage
@@ -570,7 +584,7 @@ v0.13 allocations (2026-10-30):
 | 11276–11283 | Sculk shrieker: `11276 + 4*wet + 2*shrieking + can_summon`; 11284–11519 free | [v0.13 underground](verification/2026-10-30-v0.13-underground.md) |
 | 9984–9987 | Leaf litter, 1–4 segments | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
 | 10000–10003 | Wildflowers, 1–4 flowers | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
-| 10004–10009 | Bush, firefly bush, short dry grass, tall dry grass lower and upper, cactus flower; 9988–9999 and 10010–10111 free | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
+| 10004–10009 | Bush, firefly bush, short dry grass, tall dry grass and its old upper half (made by generation and held in old saves, air once a chunk is loaded, since v1.14), cactus flower; 9988–9999 and 10010–10111 free | [v0.13 trees](verification/2026-10-30-v0.13-trees.md) |
 | 10112, 10113 | Bubble column up (soul sand), down (magma); 10114–10239 free | [v0.13 carried](verification/2026-10-30-v0.13-carried.md) |
 | (items) 1230, 1231 | Shield, totem of undying; items 1200–1229 and 1232–1239 unused | [v0.13 carried](verification/2026-10-30-v0.13-carried.md) |
 | (texture layers) | Underground 2768–2784 (`cave_blocks::TEX`), plants 2832–2845 (`biome_plants::TEX`), bubbles 2864–2865 (`tex::BUBBLE_BASE`); the rest of each track's layers unused | the track records |
@@ -1578,9 +1592,10 @@ spare, now holds the box's pattern. Nothing new is saved.
 
 Track 9 (sound, subtitles and container lids) uses texture layer 1290 for
 the barrel's open top (`world::lids::BARREL_OPEN_TEX`); 1291–1294 stay
-unregistered. It allocates no block states or items: Java's barrel `open`
-property is drawn from the barrel's viewers instead of a saved state (see
-the [record](verification/2026-11-23-v0.18-sound.md)). Appended orderings:
+unregistered. It allocates no block states or items (see the
+[record](verification/2026-11-23-v0.18-sound.md)): until v1.14 the game drew
+Java's barrel `open` property from the barrel's viewers, and since then open
+barrels have [states of their own](#v114-track-reservations). Appended orderings:
 `audio::Sound::Block` (Java event family × `BlockCue`) and
 `audio::Sound::Container` after `Sound::Crafter`, keyed after the crafter's
 cues; the options `showSubtitles`, `textBackgroundOpacity` and
@@ -2131,6 +2146,63 @@ Every other block state, item ID, texture layer and LAN tag above stays
 unregistered: Java 26.4.1 added no content, and mods' menus and custom
 mobs travel in the State packet (5). The
 [LAN protocol](lan.md#authority-and-wire-format) is 23.
+
+### v1.14 track reservations
+
+Reserved on 2026-12-22 for the [v1.14 plan](roadmap.md#v114-plan-2026-12-22).
+The rules of the v1.12 reservations apply: allocate only inside your row,
+record what you used in your verification record, and leave the rest
+unregistered. The integrator makes appended orderings (sound cues, particle
+kinds, mob kinds, mob atlas textures) contiguous in landing order and sets the
+LAN protocol to 24. Every track may add optional fields to the State packet
+(5). Block states end at 32764, because 32765–32767 are test shapes and an item
+id of `0x8000` and up is a block. 32704–32764 are kept for the
+[v1.15 proposal](roadmap.md#v115-proposal)'s technical blocks.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 33 | 0. World options |
+| 32550–32611 | — | 5670–5679 | — | 1. Blocks that hang, lie and turn |
+| 32612–32699 | — | 5680–5684 | — | 2. Leaves and growth |
+| 32700–32703 | — | — | — | 3. Hazards, lava and the void |
+| — | — | — | 34 | 4. Nights |
+| — | — | — | 35 | 5. Small mob rules |
+| — | 2286–2295 | 5685–5689 | 36 | 6. Items and tooltips |
+| — | — | 5690–5694 | 37 | 7. Hands, view and HUD |
+| — | — | 5695–5704 | 38 | 8. Particles |
+| — | — | — | 39 | 9. Keys, debugging and spectators |
+| — | — | mob atlas only | — | 10–13. Textured mobs |
+| — | — | — | — | 14–18 |
+| 32704 up | 2276–2279, 2281–2284, 2296–4095, 8192 up | 5705–5746, 6771 up | 40, 41, 43–49, 65, 66, 73 up | Integrator |
+
+The mob atlas ([`skins.rs`](../src/entity/model/skins.rs), 1024 × 2048) is
+shared by tracks 10 to 13. Each appends one run of textures after
+`STRIDER_COLD_BABY`, keeps its sizes, paths and paint in modules of its own
+and raises `ATLAS_H` only as far as its own textures need. The integrator joins
+the runs in the order 10, 11, 12, 13 and sets the final height.
+
+Used (2026-12-23, the [track records](roadmap.md#v114-plan-2026-12-22)):
+
+- Block states: Track 1's 32550–32606 (wall torches, sideways deepslate and
+  muddy mangrove roots, open barrels, turned petals and leaf litter), Track
+  2's 32612–32667 (leaves placed, cut off and wet), 32676–32690 (cactus ages)
+  and 32691–32696 (bamboo that has stopped growing), and Track 3's
+  32700–32703 (lava's odd levels). 32607–32611, 32668–32675 and 32697–32699
+  stay unregistered.
+- Texture layers: Track 1's 5670–5675, Track 6's 5685–5689 (a potion's or
+  tipped arrow's liquid, tinted), Track 7's 5690 (the view under water), a
+  cactus's underside in 5695 and Track 19's beacon beam in 5701.
+- LAN tag 37 (Track 7: a connection's delay). World options are a last field
+  of `Welcome`, and everything else new is an optional field of the State
+  packet (5). Tag 38 is still free. The
+  [LAN protocol](lan.md#authority-and-wire-format) is 24.
+- Mob atlas: 22, 44, 96 and 77 textures of Tracks 10 to 13, in that order,
+  then 2 projectiles (536–537), Track 19's 7 of what flies (538–544) and 62 of
+  what stands (545–606). Tracks 10 to 12 alone filled 1024 × 2048, so the atlas
+  is now 2048 × 1792; 2048 is the widest texture every supported GPU takes.
+- Entity shader materials 12 (see-through layers) and 13 (name tags).
+- No item ID. The Nether's and the End's biomes and The Void joined the end of
+  `Biome`, which saves store by name.
 
 ## Assessment branch ID reservations
 

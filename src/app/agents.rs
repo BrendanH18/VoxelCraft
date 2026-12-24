@@ -8,6 +8,7 @@ use voxelcraft::{
     agent::{Agent, Command, PermissionLevel},
     control::{Host, VERSION},
     entity::{PlayerId, Target},
+    spectating::Watched,
 };
 
 pub(super) struct Bot {
@@ -39,9 +40,6 @@ pub(super) struct Bot {
     /// screen respawn waiting for its bed's ground
     /// ([`Game::respawn_from_screen`]).
     pub screen_respawn: bool,
-    /// v1.3 Track 3 (UX-03c): remote player's draw ticks and whether it is the
-    /// off-hand, mirrored from LAN snapshots so third-person aim poses show.
-    pub lan_draw: Option<(u32, bool)>,
     /// v1.5 Track 6 (DEF-04): this player's skin layer this frame
     /// (`Game::update_skins`).
     pub skin_ref: voxelcraft::entity::player_model::SkinRef,
@@ -64,6 +62,11 @@ pub(super) struct Bot {
     /// v1.10 Track 1: the End gateway this player went into, while its exit's
     /// ground loads (the host's `Arrival::Gateway`).
     pub gateway: Option<IVec3>,
+    /// v1.14 leftovers: the portal block this spectator clicked, until
+    /// [`Game::guest_portals`].
+    pub clicked_portal: Option<IVec3>,
+    /// v1.14 Track 7: what their split-screen view keeps between ticks.
+    pub view: super::view::View,
 }
 
 impl Bot {
@@ -87,7 +90,6 @@ impl Bot {
             look: Default::default(),
             respawning: false,
             screen_respawn: false,
-            lan_draw: None,
             skin_ref: Default::default(),
             dimension: None,
             lan_guest: false,
@@ -96,6 +98,8 @@ impl Bot {
             seen_credits: false,
             credits_pending: false,
             gateway: None,
+            clicked_portal: None,
+            view: Default::default(),
         }
     }
 
@@ -203,7 +207,7 @@ impl Agents {
             time_since_rest: b.agent.session.vitals.time_since_rest,
             // R11c: `isSleeping` and `getSleepTimer()` (cats relax on it).
             sleeping: b.agent.session.sleeping.is_some(),
-            sleep_ticks: b.agent.session.sleeping.map_or(0, |t| (t * 20.0) as u32),
+            sleep_ticks: b.agent.session.sleep_ticks(),
             flying: b.agent.session.player.flying,
             in_powder_snow: b.agent.session.player.in_powder_snow,
             sprinting: b.agent.session.player.sprinting,
@@ -440,7 +444,7 @@ pub(super) fn profile(name: &str, b: &Bot, dimension: &str) -> Value {
     }
     // v1.7 Track 6: `/attribute`'s base values and modifiers.
     let attributes = &b.agent.session.vitals.attributes;
-    if !attributes.is_empty() {
+    if !attributes.unsaved() {
         profile["attributes"] = attributes.to_json();
     }
     // v1.8 Track 7: the locator bar icon, when it has data.
@@ -541,7 +545,7 @@ impl Game {
     }
 
     /// The profile a request acts for, made if it is new.
-    fn find_agent(&mut self, name: &str) -> Result<(), String> {
+    pub(super) fn find_agent(&mut self, name: &str) -> Result<(), String> {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
@@ -557,7 +561,7 @@ impl Game {
                 return Err("profile limit reached".into());
             }
             // v1.0 R17d: a new player starts in the world's default game mode.
-            let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
             agent.set_mode(self.default_mode);
             self.agents.insert(name.to_string(), agent);
         }
@@ -610,6 +614,19 @@ impl Game {
                     return Err("dimension travel is controlled by the host in this prototype".into());
                 }
                 self.find_agent(&req.player)?;
+                // v1.14 Track 9: a spectator's attack sees through an entity.
+                if matches!(command, Command::Attack)
+                    && let Some(bot) = self.agents.players.get_mut(&req.player).filter(|b| b.reply.is_none())
+                {
+                    bot.active = true;
+                    match self.spectator_attack(Some(&req.player)) {
+                        Some(false) => return Err("nothing to see through within reach".into()),
+                        Some(true) => {
+                            return Ok(Some(self.agent_response(&self.agents.players[&req.player].agent, 0)));
+                        }
+                        None => {}
+                    }
+                }
                 let sleep = matches!(command, Command::Sleep);
                 let mut bot = self.agents.players.remove(&req.player).unwrap();
                 let result = (|| {
@@ -656,7 +673,7 @@ impl Game {
                             ));
                         }
                         Command::Leave => {
-                            bot.agent.disconnect(&mut self.mobs.entities);
+                            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
                             bot.active = false;
                             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
                             self.track_leaving(&req.player, Some(&bot.agent.session));
@@ -762,20 +779,30 @@ impl Game {
         let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
-        // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
-        let watched: Vec<(PlayerId, DVec3, [f64; 2])> = std::iter::once(&self.session)
-            .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
-            .map(|s| {
-                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
-                (s.id, s.player.pos, [yaw, pitch])
-            })
+        // v1.7 Track 6: where each player is, for `/spectate`'s cameras:
+        // those of this level who are alive (`ServerPlayer.tick`).
+        let host = (self.host_here() && self.host_watchable()).then_some((&self.session, self.body.actions.selected));
+        let watched: Vec<(PlayerId, Watched)> = (host.into_iter())
+            .chain(players.values().filter(|b| b.active).map(|b| (&b.agent.session, b.agent.selected)))
+            .filter(|(s, _)| !s.vitals.is_dead())
+            .map(|(s, selected)| (s.id, Watched::of(s, selected)))
             .collect();
+        // Whoever watches one that left the level waits to go along.
+        let mut left: Vec<PlayerId> =
+            players.values().filter_map(|b| super::spectator::along::watched_player(&b.agent.session)).collect();
+        left.retain(|&id| players.values().all(|b| b.id != id) && self.plays_elsewhere(id));
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {
             if bot.agent.session.camera.is_some() {
-                let sneaking = bot.agent.session.player.sneaking;
-                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2));
-                bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
+                let sneaking = bot.agent.session.player.sneaking || bot.agent.movement_input().descend;
+                let watching = super::spectator::along::watched_player(&bot.agent.session);
+                if !sneaking && watching.is_some_and(|id| left.contains(&id)) {
+                    super::spectator::along::hold_camera(&mut bot.agent.session);
+                } else {
+                    let find = |id| watched.iter().find(|w| w.0 == id).map(|w| w.1);
+                    bot.agent.session.follow_camera(&self.world, &self.mobs.entities, find, sneaking);
+                }
             }
+            bot.agent.session.protected_spawn = self.spawn_protection_for(name);
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.
@@ -846,9 +873,14 @@ impl Game {
     /// v1.10 Track 1: a split-screen or agent player that comes into play
     /// with its profile in another level than the host's joins the host's,
     /// beside the host (they share the host's view of the world).
-    fn join_host_level(&mut self) {
+    pub(super) fn join_host_level(&mut self) {
         let here = self.dimension;
-        let beside = self.session.player.pos + DVec3::new(2.0, 0.0, 0.0);
+        // Every tick asks this, and nearly always nobody comes.
+        if !self.agents.players.values().any(|b| b.active && b.dimension.is_some_and(|d| d != here)) {
+            self.agents.players.values_mut().filter(|b| b.active).for_each(|b| b.dimension = None);
+            return;
+        }
+        let beside = self.beside_host(voxelcraft::rules::GameMode::Survival);
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             match bot.dimension.take() {
                 Some(d) if d != here => {
@@ -864,17 +896,36 @@ impl Game {
                     bot.agent.session.player.pos = beside;
                     bot.agent.previous_pos = beside;
                     bot.agent.session.player.vel = DVec3::ZERO;
-                    bot.agent.session.vitals.reset_fall();
+                    bot.agent.session.vitals.reset_fall_at(beside.y);
                 }
                 _ => {}
             }
         }
     }
 
-    /// v1.1 Track 1 (PLY-03c): [`Agent::respawn_when_loaded`]; false while
-    /// the agent waits at its bed for the ground to stream in.
+    /// v1.1 Track 1 (PLY-03c): the `respawn` command of an agent, where any
+    /// player respawns ([`Game::respawn_from_screen`]); false while it waits
+    /// at its bed for the ground to stream in.
     fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
-        bot.agent.respawn_when_loaded(&mut self.world, &mut self.mobs.entities)
+        if !bot.agent.session.vitals.is_dead() {
+            return Err("player is alive".into());
+        }
+        if bot.agent.hold_for_respawn_ground(&self.world) {
+            return Ok(false);
+        }
+        let (at, yaw, _) = self.respawn_place(&mut bot.agent.session);
+        bot.agent.respawn_at(at, yaw);
+        Ok(true)
+    }
+
+    /// Where a dead player in the host's level comes back: its respawn point
+    /// in the Overworld, elsewhere beside the host.
+    fn respawn_place(&mut self, session: &mut voxelcraft::session::PlayerSession) -> (DVec3, f32, bool) {
+        if self.dimension == crate::world::terrain::Dimension::Overworld {
+            self.respawn_point_in(session)
+        } else {
+            (self.beside_host(session.mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
+        }
     }
 
     /// The Respawn (or Spectate World) button of a controller seat's or LAN
@@ -931,20 +982,16 @@ impl Game {
         if bot.screen_respawn {
             return None;
         }
-        // Find the spawn before the respawn command does: its own lookup
-        // forgets a missing bed, so a second lookup would never report it.
         let (at, yaw, missing) = if let Some((at, yaw)) = anchored {
             (at, yaw, false)
         } else if overworld {
             self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned()))
         } else {
-            (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
+            let mode = bot.agent.session.mode;
+            (self.beside_host(mode), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
         };
         let agent = &mut self.agents.players.get_mut(name)?.agent;
-        let _ = agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
-        agent.session.player.pos = at;
-        agent.session.player.yaw = yaw;
-        agent.previous_pos = at;
+        agent.respawn_at(at, yaw);
         // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
         if self.hardcore {
             agent.set_mode(voxelcraft::rules::GameMode::Spectator);
@@ -956,6 +1003,10 @@ impl Game {
     /// v1.5 Track 5: a player a command sent along arrives where it was sent.
     pub(super) fn relocate_agents(&mut self) {
         let sent = std::mem::take(&mut self.command_arrivals);
+        if !self.agents.players.values().any(|b| b.follows_host || (b.active && !b.lan_guest)) {
+            return;
+        }
+        let beside = self.beside_host(voxelcraft::rules::GameMode::Survival);
         // v1.10 Track 1: those who came along, and the split-screen and
         // agent players through a gateway; the rest are where they are.
         for bot in self.agents.players.values_mut() {
@@ -965,12 +1016,18 @@ impl Game {
             let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
             // A same-level End gateway also relocates local followers.
             bot.agent.session.stop_riding(&mut self.mobs.entities);
-            bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
-            bot.agent.previous_pos = bot.agent.session.player.pos;
+            let at = to.unwrap_or(beside);
+            bot.agent.session.player.pos = at;
+            bot.agent.previous_pos = at;
             bot.agent.session.player.vel = DVec3::ZERO;
-            bot.agent.session.vitals.reset_fall();
+            // `/tp` keeps the distance fallen (`performTeleport`).
+            match to {
+                Some(_) => bot.agent.session.vitals.arrive_at(at.y),
+                None => bot.agent.session.vitals.reset_fall_at(at.y),
+            }
             bot.agent.remaining = 0;
             bot.agent.session.sleeping = None;
+            bot.view.arrive();
             if let Some(reply) = bot.reply.take() {
                 let _ = reply.send(json!({"ok":false,"error":"host changed dimension; observe before continuing"}));
             }

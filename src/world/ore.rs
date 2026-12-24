@@ -1204,6 +1204,11 @@ fn placed_at(feature: &Feature, generation: Generation, biome: Biome) -> bool {
     if feature.ice != Ice::No {
         return biome == Biome::IceCaves;
     }
+    // A world of one of the Nether's or the End's biomes: they list no ore
+    // that grows in the Overworld's stone.
+    if !biome.is_overworld() {
+        return false;
+    }
     if generation >= Generation::V11 && biome == Biome::IceCaves && feature.ore != Block::TUFF {
         return false;
     }
@@ -1260,6 +1265,38 @@ fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f6
         }
     }
     (sphere, n)
+}
+
+/// v1.14 Track 14: `OreFeature.doPlace`'s cells for a vein, column by column
+/// across and then along: each column's lowest cell and its highest y. A
+/// column is filled between the two, as 26.4.1 does.
+pub(in crate::world) fn vein_columns(rng: &mut Rng, origin: IVec3, size: i32) -> Vec<(IVec3, i32)> {
+    let reach = vein_reach(size);
+    let side = 2 * reach + 1;
+    let mut spans = vec![(i32::MAX, i32::MIN); (side * side) as usize];
+    let (spheres, n) = vein_spheres(rng, origin, size);
+    for &(cx, cy, cz, r) in spheres.iter().take(n).filter(|s| s.3 >= 0.0) {
+        for x in (cx - r).floor() as i32..=(cx + r).floor() as i32 {
+            for z in (cz - r).floor() as i32..=(cz + r).floor() as i32 {
+                let (dx, dz) = (f64::from(x) + 0.5 - cx, f64::from(z) + 0.5 - cz);
+                let left = r * r - dx * dx - dz * dz;
+                let (i, j) = (x - origin.x + reach, z - origin.z + reach);
+                if left <= 0.0 || !(0..side).contains(&i) || !(0..side).contains(&j) {
+                    continue;
+                }
+                let half = left.sqrt();
+                let span = &mut spans[(i * side + j) as usize];
+                span.0 = span.0.min((cy - 0.5 - half).floor() as i32 + 1);
+                span.1 = span.1.max((cy - 0.5 + half).ceil() as i32 - 1);
+            }
+        }
+    }
+    let corner = origin - IVec3::new(reach, 0, reach);
+    (0i32..)
+        .zip(spans)
+        .filter(|(_, (lo, hi))| lo <= hi)
+        .map(|(i, (lo, hi))| (IVec3::new(corner.x + i / side, lo, corner.z + i % side), hi))
+        .collect()
 }
 
 /// Every feature of the Java ore pass in `generation`, in Java's order.
@@ -1422,15 +1459,15 @@ impl ChunkVeins {
         &self.veins[start as usize..self.ends[order] as usize]
     }
 
-    /// The veins that fill the cell at `p`, in Java's order.
-    fn at_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
+    /// The veins of the slab `p` is in, in Java's order.
+    fn near_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
         usize::try_from((p.y - WORLD_MIN_Y) >> 4)
             .ok()
             .and_then(|slab| self.slabs.get(slab))
             .into_iter()
             .flatten()
             .map(|&i| &self.veins[i as usize])
-            .filter(move |v| v.placed[0] && v.fills(p))
+            .filter(|v| v.placed[0])
     }
 
     /// The block at `p` once this chunk's veins have run over `here`, the
@@ -1439,11 +1476,16 @@ impl ChunkVeins {
     /// unless the discard roll asks for the air check and `air_beside`
     /// (any neighbour air before the ores) says it is exposed.
     pub(crate) fn at(&self, p: IVec3, here: Block, mut air_beside: impl FnMut() -> bool) -> Block {
+        // No vein fills open space, which is most of what a cave's features
+        // look at.
+        if here == Block::AIR || here.is_fluid() {
+            return here;
+        }
         let mut block = here;
         let mut exposed = None;
-        for v in self.at_cell(p) {
+        for v in self.near_cell(p) {
             let Some(placed) = target(v.feature, block, p.y, self.generation) else { continue };
-            if v.skips_air_check(p) || !*exposed.get_or_insert_with(&mut air_beside) {
+            if v.fills(p) && (v.skips_air_check(p) || !*exposed.get_or_insert_with(&mut air_beside)) {
                 block = placed;
             }
         }

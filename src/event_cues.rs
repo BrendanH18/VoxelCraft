@@ -877,6 +877,13 @@ cues! {
     // v1.10 Track 5: Trial Omen's `withSoundOnAdded`
     // (`MobEffect.onEffectAdded`: the bearer's category, 1, 1).
     TrialOmenAdded => "event.mob_effect.trial_omen", 1.0, Fixed(1.0), Players;
+    // v1.14 Track 8: `BubbleColumnUpParticle.tick`'s pop (1, 1).
+    BubbleColumnBubblePop => "block.bubble_column.bubble_pop", 1.0, Fixed(1.0), Blocks;
+    // v1.14 leftovers: a fallen stalactite and sulfur spike shattering
+    // (`LevelEvent` 1045 and 1052: `playLocalSound(…, 2, nextFloat() * 0.1 +
+    // 0.9)`).
+    PointedDripstoneLand => "block.pointed_dripstone.land", 2.0, Uniform(0.9, 1.0), Blocks;
+    SulfurSpikeLand => "block.sulfur_spike.land", 2.0, Uniform(0.9, 1.0), Blocks;
 }
 
 impl Cue {

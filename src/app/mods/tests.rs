@@ -17,12 +17,14 @@ use crate::app::startup::WorldData;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use support::{manifest, module, puppet, recorder};
 use voxelcraft::lan::Packet;
 
 mod client;
 
-/// A server folder under `target/`, removed at the end.
+/// A server folder under `target/`, removed at the end. Two tests may give
+/// theirs the same name.
 pub(in crate::app) struct Folder(pub PathBuf);
 
 impl Drop for Folder {
@@ -33,9 +35,11 @@ impl Drop for Folder {
 
 impl Folder {
     pub(in crate::app) fn new(name: &str) -> Folder {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-mods")
-            .join(format!("{name}-{}", std::process::id()));
+            .join(format!("{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         Folder(dir)
@@ -77,7 +81,7 @@ impl Folder {
         game
     }
 
-    fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
+    pub(in crate::app) fn shell(&self, mods: Arc<Installed>, writable: bool) -> Shell {
         let mut settings = settings::Settings { render_distance: 2, ..Default::default() };
         let packs = resource_packs::Packs::load(None, &[], &mut settings, mods.mods());
         Shell {
@@ -251,10 +255,18 @@ fn a_servers_operators_are_told_of_a_stopped_mod_now_and_when_they_join() {
     for _ in 0..3 {
         game.tick();
     }
+    // Two seconds of the game, in which nobody is told again. All it sent
+    // comes before this line, however long that takes.
+    for _ in 0..40 {
+        game.tick();
+        game.poll_lan();
+    }
+    game.run_console_command("say that was all");
     let mut heard = |client: &mut voxelcraft::lan::Connection| {
-        let deadline = Instant::now() + std::time::Duration::from_millis(1500);
+        let until = Instant::now() + std::time::Duration::from_secs(20);
         let mut told = 0;
-        while Instant::now() < deadline {
+        loop {
+            assert!(Instant::now() < until, "the last line arrives");
             game.poll_lan();
             for message in client.poll().unwrap() {
                 let line = match message {
@@ -262,11 +274,13 @@ fn a_servers_operators_are_told_of_a_stopped_mod_now_and_when_they_join() {
                     Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
                     _ => continue,
                 };
+                if line.ends_with("that was all") {
+                    return told;
+                }
                 told += usize::from(line == "The mod puppet was stopped: it was naughty");
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        told
     };
     assert_eq!([heard(&mut alex), heard(&mut steve), heard(&mut blake)], [1, 0, 1]);
 }

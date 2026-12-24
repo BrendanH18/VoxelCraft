@@ -743,7 +743,7 @@ impl World {
             self.queue_dispensed(p, facing, Output::Item, one);
             return;
         }
-        let behaviour = dispensing::behaviour(stack.item);
+        let behaviour = dispensing::behaviour_of(&stack);
         // v0.17 Track C2: behaviours that look for entities finish in
         // `tick_automation_entities`, which takes the item then.
         if behaviour.needs_entities() {
@@ -787,7 +787,7 @@ impl World {
             Behaviour::BoneMeal => {
                 // Java `BoneMealDispenseItemBehavior`: it fertilises the block in front and is only
                 // used up when that grew something; otherwise the stack stays in the slot.
-                if self.use_bone_meal(front) {
+                if self.dispense_bone_meal(front) {
                     self.set_container_stack(p, slot, rest);
                 }
                 return;
@@ -922,15 +922,11 @@ impl World {
     /// it, `one`) poured or filled at `front`; the item it leaves, or
     /// `None` when nothing happened.
     pub(super) fn empty_dispensed_container(&mut self, front: IVec3, stack: Stack, one: Stack) -> Option<Item> {
-        let block = self.get_block(front)?;
+        self.get_block(front)?;
         match stack.item {
-            item if crate::entity::aquatic::bucket_kind(item).is_some()
-                && (block.is_replaceable() || block.holds_water()) =>
-            {
-                // Waterlogged plants already hold the water.
-                if self.generator.dimension != super::terrain::Dimension::Nether && !block.holds_water() {
-                    self.set_block(front, Block::WATER);
-                }
+            item if crate::entity::aquatic::bucket_kind(item).is_some() => {
+                // The water as from any water bucket.
+                crate::survival_items::bucket::empty_at(self, front, Block::WATER, None)?;
                 // `BucketItem.playEmptySound`, then `MobBucketItem.checkExtraContent`.
                 self.emit_block_event(front, GameEvent::FluidPlace, EventSource::NONE, None);
                 self.emit_block_event(front, GameEvent::EntityPlace, EventSource::NONE, None);
@@ -1004,14 +1000,8 @@ impl World {
     /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
     /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
     pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
-        let front = r::direction(facing);
-        let centre = p.as_dvec3() + DVec3::splat(0.5) + front.as_dvec3() * 0.7;
-        let across = DVec3::ONE - front.abs().as_dvec3();
-        let mut b = crate::particles::Burst::new(crate::particles::Kind::Smoke, centre, 10);
-        b.spread = across * 0.15;
-        b.velocity = front.as_dvec3() * 0.12;
-        b.velocity_spread = DVec3::splat(0.02) + front.abs().as_dvec3() * 0.06;
-        self.particles.push(crate::particles::Request::Burst(b));
+        use crate::particles::{Event, Request, side_data};
+        self.particles.push(Request::event(p, Event::Dispense, side_data(r::direction(facing))));
     }
 
     fn dispense_sound(
@@ -2038,6 +2028,24 @@ mod tests {
         w.dispense(P, 2, true);
         assert!(w.chest(P).unwrap().slots[0].is_none());
     }
+    /// v1.14 Track 2: `BoneMealItem.growWaterPlant` from a dispenser.
+    #[test]
+    fn dispensers_grow_seagrass_in_the_water_in_front() {
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, false));
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::BONE_MEAL, 2));
+        let front = P + IVec3::X;
+        put(&mut w, front - IVec3::Y, Block::STONE);
+        // Flowing water isn't full.
+        put(&mut w, front, Block::flowing_water(3));
+        w.dispense(P, 2, false);
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::BONE_MEAL, 2)));
+        put(&mut w, front, Block::WATER);
+        w.dispense(P, 2, false);
+        assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Item::BONE_MEAL, 1)));
+        assert_eq!(w.get_block(front), Some(super::super::overworld_blocks::SEAGRASS));
+    }
+
     #[test]
     fn dispensed_projectiles_and_items_follow_java_position_speed_and_inaccuracy() {
         let mut e = crate::entity::Entities::new(11);

@@ -2,6 +2,7 @@
 use super::PlayerSession;
 use super::events::Trigger;
 use crate::{
+    content::consumption::{Meal, meal},
     entity::{Entities, PlayerId},
     inventory::{HOTBAR_SLOTS, Stack},
     item::Item,
@@ -12,7 +13,13 @@ pub(super) struct State {
     key: Option<(usize, Item)>,
     ticks: u32,
     duration: u32,
+    /// Ticks before another stack that is used up at once can be.
+    rest: u32,
 }
+
+/// `Minecraft.startUseItem`'s `rightClickDelay`: a button held down uses
+/// again every four ticks what takes no time to use.
+const INSTANT_REST: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Consumed {
@@ -30,6 +37,8 @@ pub struct Step {
     /// effects (`Consumable.shouldEmitParticlesAndSounds`): the eating or
     /// drinking sound, and five item particles for food.
     pub effects: bool,
+    /// v1.14 Track 6: what is being eaten or drunk, for its sound and crumbs.
+    pub meal: Option<Meal>,
 }
 
 /// v1.0 gap Track 2h: `Consumable.shouldEmitParticlesAndSounds` on the
@@ -48,6 +57,17 @@ impl PlayerSession {
     /// a random spot within eight blocks with ground under it, resetting
     /// the fall. Returns where they left from, or `None` when no try fitted.
     pub fn chorus_teleport(&mut self, world: &crate::world::World, entities: &mut Entities) -> Option<glam::DVec3> {
+        self.random_teleport(world, entities, crate::content::chorus::DIAMETER)
+    }
+
+    /// [`Self::chorus_teleport`] within half of `diameter` each way.
+    pub(super) fn random_teleport(
+        &mut self,
+        world: &crate::world::World,
+        entities: &mut Entities,
+        diameter: f64,
+    ) -> Option<glam::DVec3> {
+        self.forget_teleport();
         // `TeleportRandomlyConsumeEffect`: `stopRiding` first, or the seat
         // would pull the player back.
         self.stop_riding(entities);
@@ -58,12 +78,18 @@ impl PlayerSession {
             solids.iter().any(|&(a, b)| a.cmplt(hi).all() && b.cmpgt(lo).all())
         };
         let mut next = || f64::from(entities.roll());
-        let to =
-            crate::content::chorus::teleport_target(world, self.player.pos, crate::player::SHAPE, &mut next, &blocked)?;
+        let to = crate::content::chorus::teleport_target_within(
+            world,
+            self.player.pos,
+            crate::player::SHAPE,
+            diameter,
+            &mut next,
+            &blocked,
+        )?;
         let from = self.player.pos;
         self.player.pos = to;
         self.player.vel = glam::DVec3::ZERO;
-        self.vitals.reset_fall();
+        self.vitals.reset_fall_at(to.y);
         // `TeleportRandomlyConsumeEffect.apply`: `teleport` where they left.
         let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
         entities.sculk.post(from, crate::world::vibration::GameEvent::Teleport, source, None);
@@ -71,9 +97,14 @@ impl PlayerSession {
     }
 
     pub fn cancel_consumption(&mut self) {
-        self.consumption = State::default();
+        self.consumption = State { rest: self.consumption.rest, ..State::default() };
         self.hands.eating_off = false;
     }
+    /// One tick of the wait after a stack that was used up at once.
+    pub(super) fn tick_consumption_rest(&mut self) {
+        self.consumption.rest = self.consumption.rest.saturating_sub(1);
+    }
+
     /// Eating or drinking is under way (Java's `isUsingItem` for food).
     pub fn consuming(&self) -> bool {
         self.consumption.key.is_some()
@@ -118,12 +149,15 @@ impl PlayerSession {
         if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
-        let duration = crate::content::consumption::ticks(held.item).ok_or("selected item is not food or a drink")?;
+        let duration = meal(&held).ok_or("selected item is not food or a drink")?.ticks;
         // `UseCooldown`: chorus fruit can't be eaten again for a second.
         if held.item == crate::content::chorus::CHORUS_FRUIT && self.vitals.chorus_cooldown > 0.0 {
             return Err("chorus fruit is cooling down");
         }
-        if !held.item.is_drink() && !self.can_eat(held.item) {
+        if self.vitals.cooldowns.on(&held) || duration == 0 && self.consumption.rest > 0 {
+            return Err("the item is cooling down");
+        }
+        if !self.consumes(&held) {
             return Err("not hungry");
         }
         Ok(duration)
@@ -154,6 +188,7 @@ impl PlayerSession {
         }
         let duration = self.consumption_duration(slot)?;
         let held = self.inventory.get(slot).expect("validated held stack");
+        let meal = meal(&held).expect("validated meal");
         let key = Some((slot, held.item));
         if self.consumption.key != key {
             // v1.13 Track 5: a mod can refuse it before the first bite.
@@ -161,86 +196,98 @@ impl PlayerSession {
                 return Err(super::mod_events::REFUSED);
             }
             // v1.0 Track 9: `startUsingItem` posts `item_interact_start`.
-            self.consumption = State { key, ticks: 0, duration };
+            self.consumption = State { key, ticks: 0, duration, rest: 0 };
             self.use_vibration(entities, Use::ItemInteractStart);
         }
         // `updateUsingItem`: `onUseTick` with the ticks left, then one fewer.
         let effects = use_effects(duration, duration.saturating_sub(self.consumption.ticks));
         self.consumption.ticks += 1;
         if self.consumption.ticks < duration {
-            return Ok(Step { progress: self.consumption_progress(), completed: None, effects });
+            return Ok(Step { progress: self.consumption_progress(), completed: None, effects, meal: Some(meal) });
         }
         self.cancel_consumption();
+        self.consumption.rest = if duration == 0 { INSTANT_REST } else { 0 };
         self.tell_item_used(Some(held), self.clicks.off, None, true);
         self.record(super::events::PlayerEvent::Used(held.item));
         self.record(Trigger::ConsumeItem.item(held));
-        let mut magic_damage = 0.;
-        if held.item == Item::MILK_BUCKET {
-            self.vitals.effects.clear();
-            crate::survival_items::exchange(
-                &mut self.inventory,
-                slot,
-                Item::BUCKET,
-                self.mode.is_creative(),
-                entities,
-                &self.player,
-            );
-        } else if let Some(amplifier) = crate::world::trial::ominous_amplifier(held.item) {
-            // `OminousBottleAmplifier.onConsume`: Bad Omen for 120000 ticks;
-            // the bottle is used up (Creative keeps it).
-            if !self.mode.is_creative() {
-                self.inventory.take_one(slot);
-            }
-            self.vitals.apply_effect(
-                crate::simulation::effects::Effect::BadOmen,
-                amplifier,
-                crate::world::trial::BAD_OMEN_TICKS,
-            );
-        } else if let Some(potion) = held.item.as_potion() {
-            if self.mode.is_survival() {
-                self.inventory.slots[slot] = Some(Stack::new(Item::GLASS_BOTTLE, 1));
-            }
-            magic_damage = potion.drink(&mut self.vitals);
-        } else if let Some((food, saturation)) = held.item.food() {
-            let effects = held.item.food_effect_roll(entities.roll());
-            // Creative (infinite materials) keeps the stack and its remainder untouched.
-            if !self.mode.is_creative() {
-                if let Some(remainder) = held.item.remainder() {
-                    crate::survival_items::exchange(
-                        &mut self.inventory,
-                        slot,
-                        remainder,
-                        false,
-                        entities,
-                        &self.player,
-                    );
-                } else {
-                    self.inventory.take_one(slot);
-                }
-            }
-            self.vitals.hunger.eat(food, saturation);
-            if held.item == Item::SUSPICIOUS_STEW {
-                magic_damage += crate::entity::mooshroom::consume_stew(held, &mut self.vitals);
-            }
-            if held.item == Item::HONEY_BOTTLE {
-                self.vitals.effects.remove(crate::simulation::effects::Effect::Poison);
-            }
-            if held.item == crate::content::chorus::CHORUS_FRUIT {
-                self.vitals.chorus_cooldown = crate::content::chorus::COOLDOWN;
-            }
-            for &(effect, amplifier, ticks) in effects {
-                magic_damage += self.vitals.apply_effect(effect, amplifier, ticks);
-            }
+        let magic_damage = self.eat_or_drink(&meal, held, entities);
+        // `stack.consume(1)`, then the use's side effects. Creative
+        // (infinite materials) keeps the stack and gets nothing for it.
+        if !self.mode.is_creative() {
+            self.inventory.take_one(slot);
+            self.leave_remainder(slot, &held, entities);
         }
+        self.start_cooldown(&held);
         // `Consumable.onConsume` and `LivingEntity.completeUsingItem`.
-        let drink =
-            held.item == Item::MILK_BUCKET || held.item.as_potion().is_some() || held.item == Item::HONEY_BOTTLE;
+        let ominous = crate::world::trial::ominous_amplifier(held.item).is_some() && meal.own.is_none();
+        let drink = meal.drink && !ominous;
         let source = crate::world::vibration::EventSource::player(self.id, self.player.sneaking);
         use crate::world::vibration::GameEvent;
         let event = if drink { GameEvent::Drink } else { GameEvent::Eat };
         entities.sculk.post(self.player.pos, event, source, None);
         entities.sculk.post(self.player.pos, GameEvent::ItemInteractFinish, source, None);
-        Ok(Step { progress: 0., completed: Some(Consumed { player: self.id, item: held.item, magic_damage }), effects })
+        let completed = Some(Consumed { player: self.id, item: held.item, magic_damage });
+        Ok(Step { progress: 0., completed, effects, meal: Some(meal) })
+    }
+
+    /// `Consumable.onConsume`: what the stack's `ConsumableListener`s (its
+    /// food, its potion, a stew's effects, an ominous bottle) and its
+    /// consume effects do. Returns the magic damage among them.
+    fn eat_or_drink(&mut self, meal: &Meal, held: Stack, entities: &mut Entities) -> f32 {
+        let mut magic_damage = 0.;
+        // The item's own effects are rolled for as they were before a stack
+        // could bring its own.
+        let effects = if held.item.food().is_some() && meal.own.is_none() {
+            held.item.food_effect_roll(entities.roll())
+        } else {
+            &[]
+        };
+        if let Some(food) = held.food() {
+            self.vitals.hunger.eat(food.nutrition.min(20) as u8, food.saturation);
+        }
+        if let Some(contents) = held.potion_contents() {
+            for a in contents.scaled(held.potion_duration_scale()) {
+                magic_damage += self.vitals.give_effect(a).0;
+            }
+        }
+        for (effect, ticks) in held.stew_effects() {
+            magic_damage += self.vitals.apply_effect(effect, 0, ticks);
+        }
+        if let Some(amplifier) = crate::world::trial::ominous_amplifier(held.item) {
+            // `OminousBottleAmplifier.onConsume`: Bad Omen for 120000 ticks.
+            let omen = crate::simulation::effects::Effect::BadOmen;
+            self.vitals.apply_effect(omen, amplifier, crate::world::trial::BAD_OMEN_TICKS);
+        }
+        if let Some(own) = meal.own {
+            return magic_damage + self.apply_effects(&own.on_consume_effects, entities.roll());
+        }
+        match held.item {
+            Item::MILK_BUCKET => self.vitals.effects.clear(),
+            Item::HONEY_BOTTLE => _ = self.vitals.effects.remove(crate::simulation::effects::Effect::Poison),
+            crate::content::chorus::CHORUS_FRUIT => {
+                self.teleport_within(crate::content::chorus::DIAMETER as f32);
+            }
+            _ => {}
+        }
+        for &(effect, amplifier, ticks) in effects {
+            magic_damage += self.vitals.apply_effect(effect, amplifier, ticks);
+        }
+        magic_damage
+    }
+
+    /// `UseCooldown.apply` after a meal: the stack's own, or chorus fruit's
+    /// second.
+    fn start_cooldown(&mut self, held: &Stack) {
+        match held.own() {
+            Some(own) if own.removes("use_cooldown") => {}
+            Some(crate::inventory::own::Own { use_cooldown: Some(own), .. }) => {
+                self.vitals.cooldowns.start(held, own.ticks());
+            }
+            _ if held.item == crate::content::chorus::CHORUS_FRUIT => {
+                self.vitals.chorus_cooldown = crate::content::chorus::COOLDOWN;
+            }
+            _ => {}
+        }
     }
 }
 

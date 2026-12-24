@@ -12,9 +12,10 @@
 //! The texture takes the place of the base's coat: the one its body draws
 //! with, in every climate, colour, mood or breed. What lies over the coat (a
 //! collar, a saddle, armour, a villager's clothes, wool, glowing eyes) stays
-//! as it is, but a horse's markings, which are part of its coat, go. A mob
-//! the game draws in coloured boxes has no texture to replace, so [`supply`]
-//! refuses one and the custom mob looks like its base.
+//! as it is, but a horse's markings, which are part of its coat, go. Every
+//! mob has a texture to replace (v1.14 Track 19 textured the last boxes),
+//! and what is see-through of an allay's or a vex's is of its custom
+//! texture too. A kind with no baby takes none for one.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -22,8 +23,8 @@ use super::Definition;
 use crate::entity::MobKind;
 use crate::entity::model::skins::{self, ATLAS_H, ATLAS_W, NO_ORIGIN, Tex};
 
-/// The most rows custom textures add to the atlas: 4 MiB for each 1024.
-pub const MAX_ROWS: usize = 6144;
+/// The most rows custom textures add to the atlas: 8 MiB for each 1024.
+pub const MAX_ROWS: usize = 3072;
 
 /// A custom mob's texture, or its baby's.
 #[derive(Debug)]
@@ -47,14 +48,14 @@ impl Sheet {
 }
 
 /// The size a texture for a custom mob of this base must have, or its
-/// baby's; `None` when the game draws it in coloured boxes.
+/// baby's; `None` for the baby of a kind that has none.
 pub fn size(base: MobKind, baby: bool) -> Option<[usize; 2]> {
     skins::coat(base, baby).map(skins::size)
 }
 
 /// Gives a custom mob the pixels of its texture (`baby`: of the texture its
 /// baby is drawn with, `<texture>_baby`), as RGBA rows from the top. Refuses
-/// a wrong size, a base drawn in coloured boxes and a second texture.
+/// a wrong size, a baby of a kind that has none and a second texture.
 pub fn supply(
     mob: &'static Definition,
     baby: bool,
@@ -64,7 +65,7 @@ pub fn supply(
     let of = if baby { "a baby " } else { "a " };
     let kind = mob.base.name().replace('_', " ");
     let Some(want) = size(mob.base, baby) else {
-        return Err(format!("{of}{kind} is drawn in coloured boxes, which take no texture yet"));
+        return Err(format!("the game has no baby {kind}"));
     };
     if [w, h] != want {
         return Err(format!("the texture of {of}{kind} must be {} by {} pixels, not {w} by {h}", want[0], want[1]));

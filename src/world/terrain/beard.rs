@@ -376,7 +376,8 @@ impl Generator {
         *c.at(x.rem_euclid(CHUNK_SIZE_I) as usize, z.rem_euclid(CHUNK_SIZE_I) as usize)
     }
     pub(super) fn terrain_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
+        // Nothing raises or digs a flat world's land for its structures.
+        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld || self.flat.is_some() {
             return self.chunk_columns(pos);
         }
         self.adapted_columns.get(pos, || self.build_adapted_columns(pos))
@@ -396,6 +397,10 @@ impl Generator {
         self.temples.camp_terrain_pieces(self, base, |p| add(&mut terms, camps, p, base, Mode::Thin));
         // R9: trail ruins (`bury`), generation 7 only.
         self.trail_ruins.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::trail_ruins(), p, base, Mode::Bury));
+        // v1.14 Track 15: the fossils of a world that is a soul sand valley.
+        for bounds in self.foreign_beards(base) {
+            terms.push(Term { bounds, ground: bounds.min.y, weight: 0.8, mode: Mode::Thin });
+        }
         // R8c: ancient cities (`beard_box`) and trial chambers
         // (`encapsulate`), generation 7 only.
         self.ancient_cities.terrain_pieces(self, base, |lib, p| add_deep(&mut terms, lib, p, base, Mode::Box, 1));
@@ -438,7 +443,7 @@ impl Generator {
                         local.iter().map(|(t, _, _)| t.vertical_range().0).min(),
                         local.iter().map(|(t, _, _)| t.vertical_range().1).max(),
                     ) {
-                        for y in lo.max(BOTTOM + 6)..=hi.min(300) {
+                        for y in lo.max(BOTTOM + 6)..=hi.min(r.ceiling) {
                             let beard: f32 = local
                                 .iter()
                                 .map(|(t, dx, dz)| match t.mode {

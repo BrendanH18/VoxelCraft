@@ -16,6 +16,7 @@ use super::nether::Foe;
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobSound, MobWorld, Rng};
 use crate::inventory::Stack;
 use crate::item::{Item, Tier, ToolKind};
+use crate::particles::{Event, Request};
 use crate::physics::Shape;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::world::block::Block;
@@ -249,6 +250,8 @@ pub const FANG_LINE: (u32, f64) = (16, 1.25);
 /// 6 damage; the owner and its allies are spared.
 pub const FANG_LIFE: i32 = 22;
 pub const FANG_BITE_AT: i32 = -8;
+/// The `lifeTicks` at which its jaws throw up sparks.
+const FANG_SPARKS_AT: i32 = 14;
 pub const FANG_DAMAGE: f32 = 6.0;
 pub const FANG_INFLATE: f64 = 0.2;
 pub const FANG_SHAPE: Shape = Shape::new(0.25, 0.8);
@@ -320,20 +323,40 @@ pub struct Fang {
     pub life: i32,
     /// The evoker's uid (0 for none).
     pub owner: u32,
+    /// The sky and block light (0..1) it is drawn in, read every tick.
+    pub light: (f32, f32),
 }
 
 impl Fang {
     pub fn new(pos: DVec3, yaw: f32, warmup: i32, owner: u32) -> Self {
-        Fang { pos, yaw, warmup, life: FANG_LIFE, owner }
+        Fang { pos, yaw, warmup, life: FANG_LIFE, owner, light: (1.0, 0.0) }
     }
 
-    /// How far the jaws have risen, 0..1 (`getAnimationProgress`).
-    pub fn progress(&self) -> f32 {
+    /// v1.14 Track 10: what a LAN guest is sent of a fang that has begun to
+    /// bite (one still waiting isn't drawn).
+    pub(super) fn look(&self) -> Option<Value> {
+        let light = [self.light.0, self.light.1];
+        (self.warmup < 0).then(|| json!([self.pos.to_array(), self.yaw, self.life, light]))
+    }
+
+    /// The fang a host's [`Fang::look`] tells of.
+    pub(super) fn from_look(v: &Value) -> Option<Self> {
+        let at = |i: usize| v[0][i].as_f64().filter(|p| p.is_finite());
+        let light = |i: usize| v[3][i].as_f64().map_or(1.0 - i as f32, |l| (l as f32).clamp(0.0, 1.0));
+        let yaw = v[1].as_f64().map(|y| y as f32).filter(|y| y.is_finite())?;
+        let life = v[2].as_i64()?.clamp(0, i64::from(FANG_LIFE)) as i32;
+        let pos = DVec3::new(at(0)?, at(1)?, at(2)?);
+        Some(Fang { life, light: (light(0), light(1)), ..Fang::new(pos, yaw, -1, 0) })
+    }
+
+    /// How far the jaws have risen, 0..1, `alpha` of the way through the
+    /// tick (`getAnimationProgress`).
+    pub fn progress(&self, alpha: f32) -> f32 {
         if self.warmup >= 0 {
             return 0.0;
         }
         let left = self.life - 2;
-        if left <= 0 { 1.0 } else { 1.0 - left as f32 / 20.0 }
+        if left <= 0 { 1.0 } else { 1.0 - (left as f32 - alpha) / 20.0 }
     }
 
     /// The box a bite reaches: the fang's grown by [`FANG_INFLATE`] sideways.
@@ -787,6 +810,8 @@ impl State {
             MobKind::Vindicator if self.aggressive => ArmPose::Attacking,
             MobKind::Evoker | MobKind::Illusioner if self.casting_spell() => ArmPose::Spellcasting,
             MobKind::Illusioner if self.aggressive => ArmPose::BowAndArrow,
+            // `Illusioner.getArmPose` alone never celebrates.
+            MobKind::Illusioner => ArmPose::Crossed,
             MobKind::Pillager if self.charging_crossbow => ArmPose::CrossbowCharge,
             MobKind::Pillager if main_hand.is_some_and(|i| i == Item::CROSSBOW || i == Item::CHARGED_CROSSBOW) => {
                 ArmPose::CrossbowHold
@@ -847,7 +872,8 @@ impl State {
             self.attack_tick,
             self.stun_tick,
             self.roar_tick,
-            self.spell_ticks
+            self.spell_ticks,
+            self.use_ticks
         ])
     }
 
@@ -862,6 +888,7 @@ impl State {
         self.stun_tick = int(6);
         self.roar_tick = int(7);
         self.spell_ticks = int(8);
+        self.use_ticks = int(9) as u32;
     }
 }
 
@@ -1090,7 +1117,8 @@ impl Entities {
 
     /// After the mobs moved: the actions their goals asked for (summons,
     /// fangs, `wololo`, roars, shield stuns), the fangs' ticks and bites,
-    /// spell and stun particles and riders on ravagers.
+    /// and riders on ravagers. (The spells' and stuns' particles are each
+    /// client's: `particles::bodies`.)
     pub(super) fn illager_after<W: MobWorld + ?Sized>(
         &mut self,
         dt: f64,
@@ -1098,30 +1126,10 @@ impl Entities {
         ctx: &Ctx,
         events: &mut Vec<EntityEvent>,
     ) {
-        let _ = world;
         let mut work = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            let (alive, pos, yaw, height) = (m.alive(), m.pos, m.yaw, m.shape().height);
             let Some(s) = &mut m.illager else { continue };
             work.extend(s.actions.drain(..).map(|a| (i, a)));
-            if s.casting_spell() && alive {
-                let [red, green, blue] = s.spell.colour();
-                let side = yaw + std::f32::consts::FRAC_PI_2;
-                let side_dir = DVec3::new(f64::from(side.cos()), 0.0, f64::from(side.sin()));
-                for side in [-1.0, 1.0] {
-                    let at = pos + side_dir * 0.6 * side + DVec3::Y * 1.8;
-                    let mut burst = crate::particles::Burst::new(crate::particles::Kind::Effect, at, 1);
-                    burst.color = Some([red, green, blue, 1.0]);
-                    self.particles.push(crate::particles::Request::Burst(burst));
-                }
-            }
-            if s.stun_tick > 0 && alive && self.rng.next_int(6) == 0 {
-                let mut burst =
-                    crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * (height - 0.3), 1);
-                burst.spread = DVec3::splat(0.3);
-                burst.color = Some([0.498, 0.514, 0.573, 1.0]);
-                self.particles.push(crate::particles::Request::Burst(burst));
-            }
         }
         for (i, action) in work {
             match action {
@@ -1150,7 +1158,7 @@ impl Entities {
                 }
             }
         }
-        self.tick_fangs(dt, ctx, events);
+        self.tick_fangs(dt, world, ctx, events);
         self.seat_ravager_riders();
     }
 
@@ -1277,8 +1285,14 @@ impl Entities {
     /// `EvokerFangs.tick` for every fang: after its warmup, a bite 8 ticks
     /// in on every living thing its grown box touches but its owner and the
     /// owner's allies, gone once its 22 ticks are over.
-    fn tick_fangs(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
-        if self.fangs.is_empty() {
+    fn tick_fangs<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+        for f in &mut self.fangs {
+            // `getPackedLightCoords` at its eyes (0.85 of its height).
+            let probe = f.pos + DVec3::Y * FANG_SHAPE.height * 0.85;
+            f.light = (super::sky_light(world, probe), f32::from(world.block_light(probe.floor().as_ivec3())) / 15.0);
+        }
+        // (`--still-mobs` holds a capture's fangs where they are.)
+        if self.fangs.is_empty() || self.still.is_some() {
             return;
         }
         self.fang_carry += dt.max(0.0);
@@ -1299,6 +1313,11 @@ impl Entities {
                         events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::Fangs), pos: f.pos });
                     }
                     f.life -= 1;
+                    // v1.14 Track 8: Java's twelve `CRIT`s, as the jaws close.
+                    if f.life == FANG_SPARKS_AT {
+                        let bite = Request::Event { pos: f.pos, event: Event::Fangs, data: 0 };
+                        self.particles.push(bite);
+                    }
                     if f.life < 0 {
                         self.fangs.swap_remove(k);
                         continue;

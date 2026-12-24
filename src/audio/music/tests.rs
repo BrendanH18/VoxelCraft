@@ -178,6 +178,13 @@ fn situations_name_javas_music_events() {
     let end = Context { dimension: Dimension::End, dragon: true, ..overworld(Biome::Plains, false) };
     assert_eq!(event(end), "music.dragon");
     assert_eq!(event(Context { credits: true, ..end }), "music.credits");
+    // v1.14 Track 15: a Single Biome world's Overworld plays the music its
+    // biome has in Java 26.4.1 (`audio/background_music`), for a creative
+    // player too; the End's and The Void have none.
+    assert_eq!(event(overworld(Biome::CrimsonForest, false)), "music.nether.crimson_forest");
+    assert_eq!(event(overworld(Biome::BasaltDeltas, true)), "music.nether.basalt_deltas");
+    assert_eq!(event(overworld(Biome::EndHighlands, false)), "music.game");
+    assert_eq!(event(overworld(Biome::TheVoid, true)), "music.creative");
     // Every biome's music is one of the events.
     for b in Biome::ALL {
         if let Some(e) = biome_music(b) {

@@ -152,6 +152,10 @@ tag_enum! {
         /// `BrittleIceBlock.shouldEntityIncreaseCracking`: who never cracks
         /// brittle ice.
         DoesNotBreakBrittleIce => "does_not_break_brittle_ice",
+        // v1.14 Track 5.
+        /// `Entity.dismountsUnderwater`: the vehicles a rider leaves once
+        /// its eyes are under water.
+        DismountsUnderwater => "dismounts_underwater",
     }
 }
 
@@ -348,6 +352,9 @@ tag_enum! {
         WashedAwayByFluids => "washed_away_by_fluids",
         /// `LavaFluid.randomTick`: what stops lava's climb toward fuel.
         BlocksLavaFireSpread => "blocks_lava_fire_spread",
+        /// v1.14 Track 8: `ClientLevel.trySpawnDripParticles`: what no drip
+        /// comes through.
+        Impermeable => "impermeable",
         /// `IceBlock.playerDestroy`: what broken ice leaves water over.
         IceMeltsWhenDestroyedAbove => "ice_melts_when_destroyed_above",
         // DEF-05: what blocks do to nearby mobs, sensors and fluids.
@@ -560,6 +567,8 @@ tag_enum! {
         DousesCampfires => "douses_campfires",
         LoomDyes => "loom_dyes",
         LoomPatterns => "loom_patterns",
+        // v1.14 Track 5: `Creeper.mobInteract`.
+        CreeperIgniters => "creeper_igniters",
     }
 }
 
@@ -581,6 +590,8 @@ tag_enum! {
         SpawnsGoldRabbits => "spawns_gold_rabbits",
         /// `Fox.finalizeSpawn`.
         SpawnsSnowFoxes => "spawns_snow_foxes",
+        /// v1.14 Track 4: `VillageSiege.tryToSetupSiege`.
+        WithoutZombieSieges => "without_zombie_sieges",
     }
 }
 
@@ -835,6 +846,12 @@ pub fn block_changed(tag: BlockTag) -> bool {
 #[inline]
 pub fn block_or(tag: BlockTag, b: Block, builtin: impl FnOnce() -> bool) -> bool {
     block(tag, b).unwrap_or_else(builtin)
+}
+
+/// v1.14 Track 2: the tag of the blocks Java's plant `id` stands on, if no
+/// other test of the plant's decides too.
+pub fn support_tag(id: &str) -> Option<BlockTag> {
+    PLANT_SUPPORT.iter().find(|(plant, _, reads, _)| *plant == id && matches!(reads, Reads::Only)).map(|row| row.1)
 }
 
 /// A pack's answer for whether `plant` can stand on `below`, from the

@@ -44,10 +44,26 @@ impl Game {
         }
     }
 
+    /// v1.14 Track 19: the books over enchanting tables turn to the nearest
+    /// player (`Level.getNearestPlayer`, which leaves out spectators).
+    fn tick_table_books(&mut self) {
+        // Like every block entity (`Level.tickBlockEntities`), not in a
+        // frozen game.
+        if !self.tick_rate.runs_normally() {
+            return;
+        }
+        let agents = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        let seen = std::iter::once(&self.session).chain(agents);
+        let seen = seen.filter(|s| s.mode != voxelcraft::rules::GameMode::Spectator).map(|s| s.player.pos);
+        self.mobs.table_books.tick(&self.world, &seen.collect::<Vec<_>>());
+    }
+
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
+        self.particles.thundering = self.weather.is_thundering();
         self.particles.tick(&self.world, setting);
         self.bubble_column_entry_sound();
+        self.tick_table_books();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
         let mut count = 1;
         for (_, bot) in self.followed() {
@@ -61,7 +77,9 @@ impl Game {
                 Request::Break { cell, .. } | Request::Hit { cell, .. } => (cell.as_dvec3(), 128.0),
                 // v1.0 gap Track 2h: level events' ordinary particles.
                 Request::Composter { cell } | Request::Growth { cell, .. } => (cell.as_dvec3(), 32.0),
-                Request::Burst(b) | Request::Tracking(b) => (b.pos, if b.forced { 128.0 } else { 32.0 }),
+                Request::Burst(b) | Request::Tracking(b) => {
+                    (b.pos, if b.forced || b.kind.overrides_limiter() { 128.0 } else { 32.0 })
+                }
                 // v1.2 Track 7: a gust emitter overrides the limiter, as an
                 // explosion's does.
                 Request::Explosion { pos, .. } | Request::GustEmitter { pos, .. } => (*pos, 128.0),
@@ -80,6 +98,9 @@ impl Game {
                 Request::BlockOption { pos, kind, .. } => {
                     (*pos, if *kind == voxelcraft::particles::BlockOption::Marker { 128.0 } else { 32.0 })
                 }
+                // v1.14 Track 8.
+                Request::Event { pos, event, .. } => (*pos, event.range()),
+                Request::Blocks { pos, .. } => (*pos, 32.0),
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };
@@ -120,8 +141,12 @@ impl Game {
                 );
             }
         }
-        // R16b: trial spawners' and vaults' client-tick hums.
-        self.particles.trial_ambience(&self.world, centers);
+        // `Level.tickBlockEntities`: they rest while the game is frozen.
+        let runs = self.tick_rate.runs_normally();
+        if runs {
+            // R16b: trial spawners' and vaults' client-tick hums.
+            self.particles.trial_ambience(&self.world, centers);
+        }
         // `NetherPortalBlock.animateTick`: `PORTAL_AMBIENT` at volume 0.5,
         // pitch 0.8 to 1.2.
         for pos in std::mem::take(&mut self.particles.portal_sounds) {
@@ -153,13 +178,76 @@ impl Game {
             let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
             self.audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
         }
+        if runs {
+            self.particles.block_entities(&self.world, centers, setting);
+            self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
+        }
         self.particles.entities(&self.world, &self.mobs.entities, centers, setting);
-        self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);
+        // v1.14 Track 8: everyone's sprint dust; a guest's copy of another
+        // player has no motion of its own, so theirs is how far they came.
+        let spectator = voxelcraft::rules::GameMode::Spectator;
+        if self.session.mode != spectator && !self.session.vitals.is_dead() {
+            let player = &self.session.player;
+            self.particles.player_motes(&self.world, player, player.vel / 20.0, setting);
+            self.particles.stepping(&self.world, player, setting);
+        }
+        for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
+            let player = &bot.agent.session.player;
+            if bot.agent.session.mode != spectator
+                && centers.iter().any(|p| p.distance_squared(player.pos) <= 32.0 * 32.0)
+            {
+                self.particles.player_motes(&self.world, player, player.pos - bot.agent.previous_pos, setting);
+                // One of this screen's own views.
+                if centers.contains(&player.pos) {
+                    self.particles.stepping(&self.world, player, setting);
+                }
+            }
+        }
         self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);
         for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             if centers.iter().any(|p| p.distance_squared(bot.agent.session.player.pos) <= 32.0 * 32.0) {
                 self.particles.effects(bot.agent.session.player.pos, &bot.agent.session.vitals.effects, setting);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::server::tests::open_test_server;
+    use glam::{DVec3, IVec2};
+    use voxelcraft::particles::Event;
+    use voxelcraft::simulation::damage::Cause;
+
+    /// `ServerLevel.explode`: every blast tells how many cells it reached,
+    /// as many whether or not it may break them.
+    #[test]
+    fn every_blast_tells_what_it_throws_out() {
+        let (mut game, dir) = open_test_server("blast-particles");
+        game.world.load_test_column(IVec2::ZERO, 60);
+        let centre = DVec3::new(8.5, 75.5, 8.5);
+        for griefing in ["true", "false"] {
+            game.run_console_command(&format!("gamerule mob_griefing {griefing}"));
+            for wither in [false, true] {
+                game.mobs.entities.particles.drain().for_each(drop);
+                if wither {
+                    game.wither_explode(centre, 3.0, false, None);
+                } else {
+                    game.explode(centre, 3.0, Cause::CREEPER, false);
+                }
+                let asked: Vec<Request> = game.mobs.entities.particles.drain().collect();
+                let thrown = asked.iter().find_map(|r| match r {
+                    Request::Event { pos, event: Event::Blast, data } if *pos == centre => Some(data & 0xffff),
+                    _ => None,
+                });
+                // A ball of air three to four blocks across each way.
+                assert!(thrown.is_some_and(|cells| (150..600).contains(&cells)), "{griefing} {wither}: {thrown:?}");
+                let large = asked.iter().any(|r| matches!(r, Request::Explosion { large: true, .. }));
+                assert_eq!(large, griefing == "true", "`isSmall`");
+            }
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

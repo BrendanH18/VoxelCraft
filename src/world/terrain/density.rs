@@ -15,11 +15,16 @@
 //! nodes sit at world coordinates, so every chunk column computes the same
 //! values for the same block, whichever chunk asks first.
 //!
+//! An Amplified world (v1.14 Track 15) puts Java's rule in place of the
+//! first ([`amplified::surface`]): its land reaches further up than down, to
+//! the top of the world, and pieces of it float.
+//!
 //! [`ClimateNoise::height`]: super::super::climate::ClimateNoise::height
 //! [`ClimateNoise::relief`]: super::super::climate::ClimateNoise::relief
 
 use super::*;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
+use crate::world::climate::amplified;
 
 const NODE_XZ: i32 = 4;
 const NODE_Y: i32 = 8;
@@ -30,6 +35,8 @@ const LAYERS: i32 = (WORLD_MAX_Y - WORLD_MIN_Y) / NODE_Y + 1;
 /// The lowest block that is always solid and the highest that can be.
 const FLOOR: i32 = BOTTOM + 6;
 const CEILING: i32 = 300;
+/// [`CEILING`] of an Amplified world.
+const AMPLIFIED_CEILING: i32 = WORLD_MAX_Y - 1;
 /// Caves leave rock this thin over open air alone, so overhangs, arches
 /// and ledges don't shatter into floating pieces.
 const SLAB: u32 = 6;
@@ -178,6 +185,10 @@ pub(super) struct Relief {
     nodes: Box<[f32]>,
     layer0: i32,
     layers: i32,
+    /// The highest block that can be solid.
+    pub(super) ceiling: i32,
+    /// Whether the surface follows [`amplified::surface`].
+    amplified: bool,
     /// The solid blocks these make (from generation 7 on, less the rock
     /// nothing holds up), or with structures' adaptation.
     pub(super) rock: Rock,
@@ -225,9 +236,13 @@ impl Relief {
     #[inline]
     fn surface_at(&self, (sx, sz): (usize, usize), n: f32, y: f32) -> f32 {
         let (base, amp) = (self.base[sz][sx], self.amp[sz][sx]);
-        let n = if n > 0.0 { n * UPWARD } else { n };
-        let above = (y - base).max(0.0);
-        let h = base + amp * n - SQUASH * above * above / amp;
+        let h = if self.amplified {
+            amplified::surface(base, amp, n, y)
+        } else {
+            let n = if n > 0.0 { n * UPWARD } else { n };
+            let above = (y - base).max(0.0);
+            base + amp * n - SQUASH * above * above / amp
+        };
         let h = if self.terraced[sz][sx] && h > SEA_LEVEL as f32 + 6.0 { terrace(h) } else { h };
         h + self.extra[sz][sx]
     }
@@ -240,7 +255,7 @@ impl Relief {
         const LAYER: usize = NODE_Y as usize;
         let y: [f32; LAYER] = std::array::from_fn(|i| (from + i as i32) as f32);
         let n: [f32; LAYER] = std::array::from_fn(|i| lerp(a, b, i as f32 / NODE_Y as f32));
-        let solid: [bool; LAYER] = if self.terraced[s.1][s.0] {
+        let solid: [bool; LAYER] = if self.terraced[s.1][s.0] || self.amplified {
             std::array::from_fn(|i| y[i] <= self.surface_at(s, n[i], y[i]))
         } else {
             let (base, amp, extra) = (self.base[s.1][s.0], self.amp[s.1][s.0], self.extra[s.1][s.0]);
@@ -256,14 +271,15 @@ impl Relief {
     /// The solid blocks of every column, from the density alone.
     fn solid_rock(&self) -> Rock {
         let all = || self.bounds.iter().flatten();
-        let lo = all().map(|b| b.0.clamp(FLOOR, CEILING)).min().unwrap();
-        let hi = all().map(|b| b.1.clamp(lo, CEILING)).max().unwrap();
+        let ceiling = self.ceiling;
+        let lo = all().map(|b| b.0.clamp(FLOOR, ceiling)).min().unwrap();
+        let hi = all().map(|b| b.1.clamp(lo, ceiling)).max().unwrap();
         let words = ((hi - lo) / 64 + 1) as usize;
         let mut bits = vec![0u64; W * W * words];
         for (slot, column) in bits.chunks_exact_mut(words).enumerate() {
             let s = (slot % W, slot / W);
             let (bot, top) = self.bounds[s.1][s.0];
-            let (held, top) = (bot.clamp(FLOOR, CEILING), top.min(CEILING));
+            let (held, top) = (bot.clamp(FLOOR, ceiling), top.min(ceiling));
             for (i, word) in column.iter_mut().enumerate() {
                 *word = solid_below(held - lo + 1, i);
             }
@@ -328,7 +344,7 @@ impl Relief {
         if y <= FLOOR {
             return true;
         }
-        if y > CEILING {
+        if y > self.ceiling {
             return false;
         }
         let s = Self::slot(lx, lz);
@@ -361,10 +377,11 @@ impl Relief {
 }
 
 impl Generator {
-    /// Whether this generator shapes the Overworld from density (generation 2).
+    /// Whether this generator shapes the Overworld from density (generation 2),
+    /// which a flat one's isn't.
     #[inline]
     pub(super) fn density_terrain(&self) -> bool {
-        self.generation >= Generation::V2 && self.dimension == Dimension::Overworld
+        self.generation >= Generation::V2 && self.dimension == Dimension::Overworld && self.flat.is_none()
     }
 
     /// Relief of a column from its climate, base height and biome.
@@ -390,6 +407,8 @@ impl Generator {
             nodes: Box::new([]),
             layer0: 0,
             layers: 0,
+            ceiling: if self.climate.is_amplified() { AMPLIFIED_CEILING } else { CEILING },
+            amplified: self.climate.is_amplified(),
             rock: Rock::new(0, 0, Vec::new()),
         });
         for (sz, row) in cols.iter_mut().enumerate() {
@@ -400,7 +419,7 @@ impl Generator {
                 let heights = self.climate.height4(&climates, x, z);
                 for (i, col) in row.iter_mut().enumerate() {
                     let climate = climates[i];
-                    let biome = super::super::biome::pick_in(&climate, self.generation >= Generation::V5);
+                    let biome = self.biome_in(&climate);
                     relief.base[sz][four * 4 + i] = heights[i];
                     *col = Column { height: 0, biome, frozen: biome.is_cold(), climate };
                 }
@@ -441,9 +460,13 @@ impl Generator {
                 let amp = lerp(lerp(r(0, 0), r(1, 0), tx), lerp(r(0, 1), r(1, 1), tx), tz);
                 relief.amp[sz][sx] = amp;
                 relief.extra[sz][sx] = extra;
-                relief.terraced[sz][sx] = biome.is_badlands();
-                let bot = relief.surface_at((sx, sz), -1.0, f32::MIN).floor() as i32 - 2;
-                let top = relief.surface_at((sx, sz), 1.0, f32::MIN).ceil() as i32 + 2;
+                // The land of a world of one biome has the shape its climate
+                // gives it.
+                let shape = if self.fixed_biome.is_some() { self.natural_biome(&col.climate) } else { biome };
+                relief.terraced[sz][sx] = shape.is_badlands();
+                let limit = if relief.amplified { amplified::NOISE_LIMIT } else { 1.0 };
+                let bot = relief.surface_at((sx, sz), -limit, f32::MIN).floor() as i32 - 2;
+                let top = relief.surface_at((sx, sz), limit, f32::MIN).ceil() as i32 + 2;
                 relief.bounds[sz][sx] = (bot, top);
                 lo = lo.min(bot);
                 hi = hi.max(top);
@@ -505,6 +528,10 @@ impl Generator {
     /// result doesn't depend on which one asks.
     fn held_rock(&self, pos: IVec2, own: &ChunkColumns) -> Option<Rock> {
         let own_relief = own.relief.as_deref().expect("generation 2 columns");
+        // Java's Amplified worlds have rock that touches nothing.
+        if own_relief.amplified {
+            return None;
+        }
         // The ring only lifts rock where its relief can.
         if own_relief.amp.iter().flatten().all(|&a| a < FLOAT_RELIEF) {
             return None;
@@ -643,7 +670,11 @@ impl Generator {
         } else {
             // The face this block lies under, as a column of that height.
             let face = Column { height: wy + up as i32 - 1, ..col };
-            if up as i32 - 1 > Self::soil_depth(face) {
+            if up > 1 && self.fixed_biome.is_some() && sea_floor::under_sea(face.height) {
+                let steep = matches!(col.biome, Biome::SnowySlopes | Biome::FrozenPeaks)
+                    && relief.steepness(lx, face.height, lz) >= 4;
+                self.sea_floor(face.height, up as i32 - 1, (wx, wz), steep).unwrap_or_else(rock)
+            } else if up as i32 - 1 > Self::soil_depth(face) {
                 if col.biome.is_badlands() && wy >= SEA_LEVEL - 6 { self.stratum(wy) } else { rock() }
             } else if up == 1 {
                 let steep_rule = col.biome.is_mountain() || col.biome.is_peak() || col.biome == Biome::StonyShore;
@@ -689,6 +720,9 @@ impl Generator {
     /// The block on top of world column `(x, z)` (for trees decided
     /// outside their chunk).
     pub(in crate::world) fn top_block_at_v2(&self, x: i32, z: i32) -> Block {
+        if let Some(flat) = &self.flat {
+            return flat.ground_block();
+        }
         let columns = self.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
         self.top_block_v2(&columns, x.rem_euclid(CHUNK_SIZE_I) as usize, z.rem_euclid(CHUNK_SIZE_I) as usize, x, z)
     }
@@ -750,7 +784,11 @@ impl Generator {
     fn aquifer_surface_v2(&self, x: i32, z: i32) -> i32 {
         let climate = self.climate.sample(x, z);
         let h = self.climate.height(&climate, x, z);
-        (h - self.column_relief(&climate, h, super::super::biome::pick(&climate))) as i32
+        let relief = self.column_relief(&climate, h, super::super::biome::pick(&climate));
+        // Amplified land reaches a quarter as far down as up. Java's
+        // `preliminary_surface_level` lies `1.09375 * 32 / factor` blocks
+        // under the climate's height, which is this to a tenth.
+        (h - if self.climate.is_amplified() { relief * 0.25 } else { relief }) as i32
     }
 
     /// The aquifer cell `cell` of generation 2 on, worked out once. It is the
@@ -892,6 +930,9 @@ impl Generator {
     /// cobblestone foundation stops (`WoodlandMansionStructure.afterPlace`
     /// fills air and liquid down to the first other block).
     pub(in crate::world) fn solid_below(&self, x: i32, z: i32, y: i32) -> i32 {
+        if let Some(flat) = &self.flat {
+            return flat.solid_below(y, 1);
+        }
         let columns = self.chunk_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
         let Some(relief) = columns.relief.as_deref() else {
             return columns
@@ -921,6 +962,9 @@ impl Generator {
     /// in decoration builds under a mansion here). `WORLD_MIN_Y` if none, so
     /// the fill stops above the bottom block as Java's `y > minY` does.
     pub(in crate::world) fn foundation_ground(&self, x: i32, z: i32, y: i32) -> i32 {
+        if let Some(flat) = &self.flat {
+            return flat.solid_below(y, 0);
+        }
         let mut nodes = CaveNodes::default();
         let mut at = y - 1;
         while at > WORLD_MIN_Y {

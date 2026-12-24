@@ -92,7 +92,7 @@ impl Server<'_> {
     /// `/give`: `count` of `stack` into the inventory. Returns what didn't
     /// fit, in stacks.
     pub fn add_items(&mut self, i: usize, stack: Stack, count: i32) -> Vec<Stack> {
-        let size = i32::from(stack.item.max_stack());
+        let size = i32::from(stack.max());
         let mut left = count;
         let mut over = Vec::new();
         while left > 0 {

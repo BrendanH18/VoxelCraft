@@ -28,6 +28,7 @@ use std::time::Instant;
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
+use super::tooltips::Tip;
 use crate::render::ui::{Color, Ui, WHITE, rgb};
 
 pub(super) use clipboard::{Clipboard, SystemClipboard};
@@ -358,6 +359,14 @@ pub(super) trait Screen<H: Host>: 'static {
     fn list_edges(&self) -> bool {
         true
     }
+    /// The row the keyboard and a controller enter the list at, in view from
+    /// the start: Java's lists are one stop of the Tab key, entered at the
+    /// selected row, or with none at the first, or `from_below` at the last
+    /// (`ObjectSelectionList.nextFocusPath`), and the arrows move in them.
+    /// `None`: every row is a stop.
+    fn entry_row(&self, _from_below: bool) -> Option<Self::Id> {
+        None
+    }
     /// How far one mouse wheel notch scrolls the list.
     fn scroll_step(&self) -> f32 {
         layout::ROW
@@ -402,6 +411,16 @@ pub(super) trait Screen<H: Host>: 'static {
     fn is_dialog(&self) -> bool {
         false
     }
+    /// v1.14 Track 9: the Debug Options screen, which the debug text stays
+    /// readable behind.
+    fn is_debug_options(&self) -> bool {
+        false
+    }
+    /// v1.14 Track 9: waiting for the next key, whichever it is, so no
+    /// shortcut may take it.
+    fn captures_key(&self) -> bool {
+        false
+    }
 }
 
 /// A widget with its screen id erased, as the stack sees it.
@@ -443,8 +462,9 @@ pub(super) struct Frame {
 /// widget indices. Every screen gets it from the blanket impl below.
 pub(super) trait Dyn<H: Host> {
     fn shape(&self, host: &H, size: Size, scroll: f32) -> Shape;
-    fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
-    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> Step<H>;
+    /// The step, and where the widget is among the others after it.
+    fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> (Step<H>, usize);
+    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> (Step<H>, usize);
     fn focus_at(&mut self, host: &mut H, size: Size, index: usize);
     fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize>;
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32);
@@ -458,12 +478,15 @@ pub(super) trait Dyn<H: Host> {
     fn tick_dyn(&mut self, host: &mut H) -> Step<H>;
     fn scroll_step_dyn(&self) -> f32;
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
+    fn entry_row_at(&self, host: &H, size: Size, from_below: bool) -> Option<usize>;
     fn typed_text_at(&self, host: &H, size: Size, index: usize) -> Option<&str>;
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame);
     fn blurs_dyn(&self) -> bool;
     fn allowed_in_portal_dyn(&self) -> bool;
     fn pauses_dyn(&self) -> bool;
     fn is_dialog_dyn(&self) -> bool;
+    fn is_debug_options_dyn(&self) -> bool;
+    fn captures_key_dyn(&self) -> bool;
 }
 
 /// A list's rect within a window `sw` wide. In the narrowest windows the
@@ -491,6 +514,19 @@ fn place<Id>(widgets: &mut [Widget<Id>], list: Option<Rect>, scroll: f32) -> (Ve
     (shown, max_scroll)
 }
 
+/// Where the widget `was` is once its press has changed the screen: a button
+/// keeps the focus when rows before it come or go.
+fn moved<H: Host, S: Screen<H>>(screen: &S, host: &H, size: Size, was: &Widget<S::Id>, index: usize) -> usize {
+    if !matches!(was.kind, Kind::Button(_)) {
+        return index;
+    }
+    let now = screen.widgets(host, size);
+    match now.get(index) {
+        Some(w) if w.id == was.id => index,
+        _ => now.iter().position(|w| w.id == was.id).unwrap_or(index),
+    }
+}
+
 impl<H: Host, S: Screen<H>> Dyn<H> for S {
     fn shape(&self, host: &H, size: Size, scroll: f32) -> Shape {
         let mut widgets = self.widgets(host, size);
@@ -514,17 +550,23 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         Shape { slots, list, max_scroll }
     }
 
-    fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H> {
+    fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> (Step<H>, usize) {
         match self.widgets(host, size).get(index) {
-            Some(w) if w.focusable() => self.activate(host, w.id),
-            _ => Step::Stay,
+            Some(w) if w.focusable() => {
+                let step = self.activate(host, w.id);
+                (step, moved(self, host, size, w, index))
+            }
+            _ => (Step::Stay, index),
         }
     }
 
-    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> Step<H> {
+    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> (Step<H>, usize) {
         match self.widgets(host, size).get(index) {
-            Some(w) if w.focusable() => self.click_point(host, w.id, at),
-            _ => Step::Stay,
+            Some(w) if w.focusable() => {
+                let step = self.click_point(host, w.id, at);
+                (step, moved(self, host, size, w, index))
+            }
+            _ => (Step::Stay, index),
         }
     }
 
@@ -599,9 +641,22 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         self.is_dialog()
     }
 
+    fn is_debug_options_dyn(&self) -> bool {
+        self.is_debug_options()
+    }
+
+    fn captures_key_dyn(&self) -> bool {
+        self.captures_key()
+    }
+
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize> {
         let id = self.initial_focus()?;
         self.widgets(host, size).iter().position(|w| w.id == id)
+    }
+
+    fn entry_row_at(&self, host: &H, size: Size, from_below: bool) -> Option<usize> {
+        let id = self.entry_row(from_below)?;
+        self.widgets(host, size).iter().position(|w| w.id == id && w.focusable())
     }
 
     fn typed_text_at(&self, host: &H, size: Size, index: usize) -> Option<&str> {
@@ -733,6 +788,15 @@ impl<H: Host> Stack<H> {
     /// v1.8 Track 7: whether the top screen is a dialog's ([`Screen::is_dialog`]).
     pub fn top_is_dialog(&self) -> bool {
         self.entries.last().is_some_and(|e| e.screen.is_dialog_dyn())
+    }
+
+    pub fn top_is_debug_options(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.is_debug_options_dyn())
+    }
+
+    /// Whether the top screen takes the next key ([`Screen::captures_key`]).
+    pub fn captures_key(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.captures_key_dyn())
     }
 
     /// Whether the top screen wants the world behind it blurred.
@@ -903,7 +967,8 @@ impl<H: Host> Stack<H> {
             return None;
         }
         let at = (self.cursor.0 - slot.rect[0], self.cursor.1 - slot.rect[1]);
-        let step = entry.screen.click_at(host, size, i, at);
+        let (step, i) = entry.screen.click_at(host, size, i, at);
+        entry.focus = Some(i);
         self.apply(step)
     }
 
@@ -922,7 +987,9 @@ impl<H: Host> Stack<H> {
         }
         let shape = entry.screen.shape(host, size, entry.scroll);
         let step = entry.screen.scroll_step_dyn();
-        entry.scroll = (entry.scroll - lines * step).clamp(0.0, shape.max_scroll);
+        // A search or a removed row can have left the list shorter.
+        let scroll = entry.scroll.min(shape.max_scroll);
+        entry.scroll = (scroll - lines * step).clamp(0.0, shape.max_scroll);
     }
 
     pub fn key(&mut self, host: &mut H, key: &Key, size: Size) -> Option<H::Out> {
@@ -950,7 +1017,8 @@ impl<H: Host> Stack<H> {
                 if key.repeat {
                     return None;
                 }
-                let step = entry.screen.activate_at(host, size, i);
+                let (step, i) = entry.screen.activate_at(host, size, i);
+                entry.focus = Some(i);
                 return self.apply(step);
             }
             field.key(key, self.clipboard.as_mut());
@@ -965,7 +1033,8 @@ impl<H: Host> Stack<H> {
                 self.keyboard = true;
                 self.editing = true;
                 let entry = self.entries.last_mut()?;
-                entry.focus = cycle(&shape, focus, if key.shift { -1 } else { 1 });
+                let row = entry.screen.entry_row_at(host, size, key.shift);
+                entry.focus = cycle(&shape, focus, if key.shift { -1 } else { 1 }, row);
                 reveal(entry, &shape);
                 notify_focus(entry, host, size, focus);
                 None
@@ -998,7 +1067,8 @@ impl<H: Host> Stack<H> {
                 let i = focus?;
                 host.click();
                 let entry = self.entries.last_mut()?;
-                let step = entry.screen.activate_at(host, size, i);
+                let (step, i) = entry.screen.activate_at(host, size, i);
+                entry.focus = Some(i);
                 self.apply(step)
             }
             Nav::Left | Nav::Right if self.editing && focus.is_some_and(|i| shape.slots[i].slider.is_some()) => {
@@ -1011,10 +1081,13 @@ impl<H: Host> Stack<H> {
             }
             _ => {
                 self.editing = false;
-                entry.focus = match focus {
+                let next = match focus {
                     None => first(&shape),
                     Some(i) => neighbour(&shape, i, nav).or(Some(i)),
                 };
+                let in_list = |i: usize| shape.slots[i].scrolls;
+                let enters = next.is_some_and(in_list) && !focus.is_some_and(in_list);
+                entry.focus = entry.screen.entry_row_at(host, size, nav == Nav::Up).filter(|_| enters).or(next);
                 reveal(entry, &shape);
                 notify_focus(entry, host, size, focus);
                 None
@@ -1088,6 +1161,10 @@ fn top<'a, H: Host>(entries: &'a mut [Entry<H>], host: &H, size: Size) -> Option
     let entry = entries.last_mut()?;
     if std::mem::take(&mut entry.fresh) {
         entry.focus = entry.screen.initial_focus_at(host, size);
+        if let Some(row) = entry.screen.entry_row_at(host, size, false) {
+            let shape = entry.screen.shape(host, size, entry.scroll);
+            scroll_to(entry, row, &shape);
+        }
     }
     Some(entry)
 }
@@ -1101,9 +1178,17 @@ fn notify_focus<H: Host>(entry: &mut Entry<H>, host: &mut H, size: Size, before:
 
 /// Moves the list so the focused widget shows.
 fn reveal<H: Host>(entry: &mut Entry<H>, shape: &Shape) {
-    let (Some(i), Some([_, top, _, h])) = (entry.focus, shape.list) else { return };
+    if let Some(i) = entry.focus {
+        scroll_to(entry, i, shape);
+    }
+}
+
+fn scroll_to<H: Host>(entry: &mut Entry<H>, i: usize, shape: &Shape) {
+    let Some([_, top, _, h]) = shape.list else { return };
     let slot = &shape.slots[i];
-    // Rects are already scrolled by `entry.scroll`.
+    // Rects are already scrolled by `entry.scroll`, as far as the list goes:
+    // a search can have left it shorter.
+    entry.scroll = entry.scroll.min(shape.max_scroll);
     let [_, y, _, sh] = slot.rect;
     if y < top {
         entry.scroll = (entry.scroll - (top - y)).max(0.0);
@@ -1116,11 +1201,14 @@ fn first(shape: &Shape) -> Option<usize> {
     shape.slots.iter().position(|s| s.focusable)
 }
 
-/// Tab order, wrapping around.
-fn cycle(shape: &Shape, from: Option<usize>, dir: isize) -> Option<usize> {
+/// Tab order, wrapping around. With a `row` the list is entered at, the
+/// other rows are passed over, as all are on the way out.
+fn cycle(shape: &Shape, from: Option<usize>, dir: isize, row: Option<usize>) -> Option<usize> {
     let n = shape.slots.len() as isize;
     let start = from.map_or(if dir > 0 { -1 } else { n }, |i| i as isize);
-    (1..=n).map(|k| (start + k * dir).rem_euclid(n) as usize).find(|&i| shape.slots[i].focusable)
+    let leaving = from.is_some_and(|i| shape.slots[i].scrolls);
+    let stop = |i: usize| row.is_none() || !shape.slots[i].scrolls || (!leaving && row == Some(i));
+    (1..=n).map(|k| (start + k * dir).rem_euclid(n) as usize).find(|&i| shape.slots[i].focusable && stop(i))
 }
 
 /// The nearest focusable widget in a direction: one overlapping this one
@@ -1360,15 +1448,24 @@ pub(super) fn draw_slider(ui: &mut Ui, rect: Rect, label: &str, value: f32, look
 /// A tooltip box near `at`, kept on screen, its text wrapped like Java's.
 pub(super) fn draw_tooltip(ui: &mut Ui, text: &str, (ax, ay): (f32, f32)) {
     let (sw, sh) = ui.size();
-    let lines: Vec<String> = text.lines().flat_map(|l| wrap(l, 200.0)).collect();
-    let w = lines.iter().map(|l| Ui::text_width(l)).fold(0.0, f32::max) + 8.0;
-    let h = lines.len() as f32 * 10.0 + 6.0;
+    // v1.14 Track 6: an item's lines (a dialog's) come with their colours,
+    // and wrap and leave a gap under the title as elsewhere.
+    let mut tip = Tip { lines: Vec::new(), title: 0 };
+    for l in text.lines() {
+        match voxelcraft::text::read_styled_line(l) {
+            Some(line) => {
+                let title = tip.lines.is_empty();
+                tip.lines.extend(super::tooltips::split(line));
+                tip.title = if title { tip.lines.len() } else { tip.title };
+            }
+            None => tip.lines.extend(wrap(l, 200.0).into_iter().map(voxelcraft::text::Text::plain)),
+        }
+    }
+    let (w, h) = tip.size();
+    let (w, h) = (w + 8.0, h + 8.0);
     let x = ax.min(sw - w - 2.0).max(2.0).floor();
     let y = if ay + h > sh - 2.0 { (ay - h - 24.0).max(2.0) } else { ay.max(2.0) }.floor();
-    style::tooltip_box(ui, x + 4.0, y + 4.0, w - 8.0, h - 8.0);
-    for (i, line) in lines.iter().enumerate() {
-        ui.text(x + 4.0, y + 4.0 + i as f32 * 10.0, line, WHITE);
-    }
+    tip.draw(ui, (x + 4.0, y + 4.0));
 }
 
 /// `text`, cut short with "..." if it's wider than `width` UI pixels.

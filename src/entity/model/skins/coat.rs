@@ -9,7 +9,8 @@ use crate::entity::MobKind;
 pub enum Layer {
     /// The body's own texture, in one of its climates, colours or moods.
     Coat { baby: bool },
-    /// A horse's markings, part of its coat but painted over it.
+    /// A horse's markings or a tropical fish's pattern, part of its coat but
+    /// painted over it.
     Marking { baby: bool },
     /// Something worn or shining over the coat: clothes, a collar, a saddle,
     /// armour, wool, an outer layer, glowing eyes.
@@ -20,6 +21,13 @@ pub enum Layer {
 pub fn layer(t: Tex) -> Layer {
     let within = |first: Tex, n: Tex| (first..first + n).contains(&t);
     match t {
+        t if land_air::contains(t) => land_air::layer(t),
+        t if water::has(t) => water::layer_of(t),
+        // No mob's.
+        t if projectiles::has(t) => Layer::Over,
+        t if flying::has(t) => Layer::Over,
+        // v1.14 Track 19: no mob's, or shining over a creeper.
+        t if standing::has(t) => Layer::Over,
         VILLAGER | ZOMBIE_VILLAGER => Layer::Coat { baby: false },
         // The villagers' clothes, professions and badges.
         t if t < RABBIT => Layer::Over,
@@ -43,7 +51,20 @@ pub fn layer(t: Tex) -> Layer {
         | TRADER_LLAMA
         | TRADER_LLAMA_BABY
         | ENDERMAN_EYES
-        | STRIDER_SADDLE => Layer::Over,
+        | STRIDER_SADDLE
+        | SULFUR_CUBE_OUTER
+        | SULFUR_CUBE_OUTER_SMALL
+        | PHANTOM_EYES
+        | SHULKER_SPARK
+        | BREEZE_EYES
+        | BREEZE_WIND
+        | CREAKING_EYES
+        | WITHER_ARMOR => Layer::Over,
+        _ if within(IRON_GOLEM_CRACKS, 3) || within(COPPER_GOLEM_EYES, 4) => Layer::Over,
+        // The warden's glowing layers.
+        t if (WARDEN_BIOLUMINESCENT..WITHER).contains(&t) => Layer::Over,
+        // The dragon is no mob of its own kind here.
+        t if (DRAGON..=DRAGON_EXPLODING).contains(&t) => Layer::Over,
         _ if within(NAUTILUS_ARMOR, 5) || within(EQUINE_SADDLE, 5) => Layer::Over,
         _ if within(HORSE_ARMOR, 7) || within(LLAMA_CARPET, 16) => Layer::Over,
         _ if within(HORSE_MARKINGS, 4) => Layer::Marking { baby: false },
@@ -70,6 +91,7 @@ pub fn layer(t: Tex) -> Layer {
                     | ZOGLIN_BABY
                     | STRIDER_BABY
                     | STRIDER_COLD_BABY
+                    | SULFUR_CUBE_INNER_SMALL
             ) || within(RABBIT_BABY, 6)
                 || within(WOLF_BABY, 27)
                 || within(PIG_BABY, 3)
@@ -84,7 +106,7 @@ pub fn layer(t: Tex) -> Layer {
 }
 
 /// The first of the coats a mob of `kind` or its baby is drawn with, which
-/// has the size of them all; `None` for one drawn in coloured boxes.
+/// has the size of them all; `None` for the baby of a kind that has none.
 pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
     use MobKind as K;
     let (adult, child) = match kind {
@@ -131,7 +153,28 @@ pub fn coat(kind: MobKind, baby: bool) -> Option<Tex> {
         K::Hoglin => (HOGLIN, Some(HOGLIN_BABY)),
         K::Zoglin => (ZOGLIN, Some(ZOGLIN_BABY)),
         K::Strider => (STRIDER, Some(STRIDER_BABY)),
-        _ => return None,
+        K::IronGolem => (IRON_GOLEM, None),
+        K::SnowGolem => (SNOW_GOLEM, None),
+        K::CopperGolem => (COPPER_GOLEM, None),
+        K::Witch => (WITCH, None),
+        K::Pillager => (PILLAGER, None),
+        K::Vindicator => (VINDICATOR, None),
+        K::Evoker => (EVOKER, None),
+        K::Illusioner => (ILLUSIONER, None),
+        K::Vex => (VEX, None),
+        K::Ravager => (RAVAGER, None),
+        K::Slime => (SLIME, None),
+        K::SulfurCube => (SULFUR_CUBE_INNER, Some(SULFUR_CUBE_INNER_SMALL)),
+        K::Silverfish => (SILVERFISH, None),
+        K::Phantom => (PHANTOM, None),
+        K::Guardian => (GUARDIAN, None),
+        K::ElderGuardian => (GUARDIAN_ELDER, None),
+        K::Shulker => (SHULKER, None),
+        K::Breeze => (BREEZE, None),
+        K::Creaking => (CREAKING, None),
+        K::Warden => (WARDEN, None),
+        K::Wither => (WITHER, None),
+        _ => land_air::coats(kind).or_else(|| water::coat_of(kind))?,
     };
     if baby { child } else { Some(adult) }
 }
@@ -152,6 +195,9 @@ mod tests {
                 m.baby = baby;
                 if baby {
                     m.age = -24000;
+                }
+                if kind == MobKind::SulfurCube {
+                    m.set_sulfur_size(if baby { 1 } else { 2 });
                 }
                 let worn: Vec<Tex> = pose(&m, 0.0, 1.0).iter().flat_map(|p| p.skin.textures()).collect();
                 let coats: Vec<Tex> =
@@ -178,16 +224,39 @@ mod tests {
     fn layers_follow_javas_paths() {
         for t in 0..COUNT as Tex {
             let path = java_path(t);
-            let over =
-                ["equipment/", "/type/", "/profession", "/baby/", "collar", "eyes", "overlay", "outer_layer", "wool"]
-                    .iter()
-                    .any(|s| path.contains(s));
+            const OVER: [&str; 22] = [
+                "equipment/",
+                "/type/",
+                "/profession",
+                "/baby/",
+                "collar",
+                "eyes",
+                "overlay",
+                "_outer",
+                "wool",
+                "crackiness",
+                "spark",
+                "_wind",
+                "warden/warden_",
+                "wither_armor",
+                "enderdragon/",
+                "stinger",
+                "projectiles/",
+                "ropes",
+                "trident/",
+                "llama_spit",
+                "fishing/",
+                "experience/",
+            ];
+            // v1.14 Track 19: and what no mob wears.
+            let over = standing::has(t) || OVER.iter().any(|s| path.contains(s));
+            let baby = path.ends_with("_baby") || path.ends_with("_small") || path == "sniffer/snifflet";
             let want = if over {
                 Layer::Over
-            } else if path.contains("markings") {
-                Layer::Marking { baby: path.ends_with("_baby") }
+            } else if path.contains("markings") || path.contains("_pattern_") {
+                Layer::Marking { baby }
             } else {
-                Layer::Coat { baby: path.ends_with("_baby") }
+                Layer::Coat { baby }
             };
             assert_eq!(layer(t), want, "{path}");
         }

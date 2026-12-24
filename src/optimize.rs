@@ -44,6 +44,7 @@ use crate::entity::Entities;
 use crate::world::region::{REGION_DIR, RegionStore};
 use crate::world::storage::{LevelInfo, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
+use crate::world::world_type::WorldOptions;
 use crate::world::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
 
 /// Java's three dimensions in `WorldUpgrader.levels` order (the screen's
@@ -357,6 +358,9 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
     let _lock = root.lock().map_err(|e| format!("the world is open elsewhere: {e}"))?;
     let root_level = root.load_level().map_err(|e| format!("couldn't read the level file: {e}"))?;
     let generation = Generation::from_prop(root_level.props.get(Generation::KEY).map(String::as_str));
+    let options = WorldOptions::from_props(&root_level.props)
+        .map_err(|e| format!("this version can't read or generate the kind of world it is ({e})"))?;
+    let generator = Generator::with_options(root_level.seed, Dimension::Overworld, generation, Arc::new(options));
     // Counting: every chunk of `chunks.bin` and every region record.
     let mut plans = Vec::new();
     for d in DIMENSIONS {
@@ -380,7 +384,7 @@ pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
         }
         progress.checkpoint(Checkpoint::Dimension(d));
         let migrated = if legacy > 0 {
-            match migrate(&storage, d, root_level.seed, generation, progress)? {
+            match migrate(&storage, d, &generator, progress)? {
                 Some(moved) => moved,
                 // Canceled before its first write: nothing changed.
                 None => return Ok(()),
@@ -438,14 +442,13 @@ fn region_positions(storage: &Storage) -> Result<Vec<glam::IVec3>, String> {
 fn migrate(
     storage: &Storage,
     d: Dimension,
-    seed: u64,
-    generation: Generation,
+    overworld: &Generator,
     progress: &Progress,
 ) -> Result<Option<rustc_hash::FxHashSet<glam::IVec3>>, String> {
     let level = storage.load_level().map_err(|e| format!("{}: level file: {e}", d.name()))?;
     let chunks = storage.load_chunks().map_err(|e| format!("{}: chunks: {e}", d.name()))?;
     let moved: rustc_hash::FxHashSet<_> = chunks.keys().copied().collect();
-    let generator = Arc::new(Generator::with_generation(seed, d, generation));
+    let generator = Arc::new(overworld.sibling(d));
     let mut world = World::new_headless(generator, chunks, 1);
     let (store, damage) = RegionStore::open(storage.dir().join(REGION_DIR), true)
         .map_err(|e| format!("{}: region files: {e}", d.name()))?;
@@ -455,7 +458,7 @@ fn migrate(
     let owned = level.props.get(REGION_KEY).map(|t| World::parse_region_chunks(t));
     let saved_generation = level.props.get(GENERATION_KEY).and_then(|g| g.parse().ok()).unwrap_or(0);
     world.attach_regions(store, owned, saved_generation, true);
-    let mut entities = Entities::new(seed);
+    let mut entities = Entities::new(world.generator.seed);
     restore(&mut world, &mut entities, &level.props);
     // The last safe boundary before the transaction: everything so far only
     // read.

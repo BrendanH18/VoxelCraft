@@ -59,6 +59,7 @@ impl Renderer {
             pass.draw(0..world.lines, 0..1);
         }
 
+        self.entities.draw_water_patches(pass);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         // The sections past the sorted faces' budget, farthest first.
         pass.phase = Phase::Translucent;
@@ -82,6 +83,8 @@ impl Renderer {
         self.draw_blends(pass, stats, order);
         pass.phase = Phase::Border;
         self.border.draw(pass);
+        pass.phase = Phase::DebugLines;
+        self.debug_lines.draw(pass);
 
         if world.glowing
             && let Some(mask) = self.outline.bind_group()
@@ -91,6 +94,10 @@ impl Renderer {
             pass.set_bind_group(0, mask, &[]);
             pass.draw(0..3, 0..1);
         }
+        pass.phase = Phase::Names;
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, &self.blocks_bg, &[]);
+        self.entities.draw_names(pass);
     }
 
     pub(super) fn draw_held(&self, pass: &mut Pass<'_>) {

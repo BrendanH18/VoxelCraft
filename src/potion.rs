@@ -99,7 +99,7 @@ pub static POTIONS: [PotionInfo; 47] = [
 ];
 
 /// Java's colour of water and of the effectless bases.
-const WATER_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
+pub(crate) const WATER_COLOUR: [u8; 3] = [0x38, 0x5D, 0xC6];
 
 impl Potion {
     pub const COUNT: usize = POTIONS.len();
@@ -129,6 +129,11 @@ impl Potion {
     /// makes no cloud).
     pub fn has_effects(self) -> bool {
         self.effects().next().is_some()
+    }
+
+    /// v1.14 Track 8: `Potion.hasInstantEffects`.
+    pub fn has_instant_effects(self) -> bool {
+        self.effects().any(|(effect, ..)| effect.is_instant())
     }
 
     /// R14: the 26.3 potion tags `douses_fire`, `extinguishes_entities`,

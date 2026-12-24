@@ -29,8 +29,8 @@ fn a_blocks_properties_tell_its_states_apart() {
         ("red_bed[part=head]", json!({"facing": "north", "part": "head"})),
         ("oak_button[powered=true]", json!({"face": "wall", "facing": "north", "powered": "true"})),
         ("ladder[facing=east]", json!({"facing": "east", "waterlogged": "false"})),
-        // The game keeps no way for a torch on a wall, nor a fence's arms.
-        ("wall_torch[facing=east]", json!({})),
+        ("wall_torch[facing=east]", json!({"facing": "east"})),
+        // The game keeps no arms for a fence.
         ("oak_fence[north=true]", json!({"waterlogged": "false"})),
     ] {
         let air = json!({"op": "world.set_block", "level": HERE, "pos": pos, "block": "air", "mode": "strict"});
@@ -53,16 +53,16 @@ fn a_blocks_properties_tell_its_states_apart() {
 fn block_tests_ask_for_what_the_blocks_beside_decide() {
     let mut s = Scene::new("review-beside");
     let set = |x: i32, block: &str| json!({"op": "world.set_block", "level": HERE, "pos": [x, 70, 8], "block": block});
-    for (x, block) in [(4, "oak_fence"), (5, "oak_fence"), (8, "oak_fence"), (10, "barrel[open=true]")] {
+    for (x, block) in [(4, "oak_fence"), (5, "oak_fence"), (8, "oak_fence"), (10, "note_block[instrument=harp]")] {
         s.ok(set(x, block));
     }
     let find = |test: Value| json!({"op": "world.find_blocks", "level": HERE, "from": [0, 70, 0], "to": [15, 70, 15], "block": test});
     assert_eq!(s.ok(find(json!("oak_fence"))), json!([[4, 70, 8], [5, 70, 8], [8, 70, 8]]));
     assert_eq!(s.ok(find(json!("oak_fence[east=true]"))), json!([[4, 70, 8]]));
     assert_eq!(s.ok(find(json!("oak_fence[east=false,west=false]"))), json!([[8, 70, 8]]));
-    assert_eq!(s.ok(find(json!(["#minecraft:fences[west=true]", "barrel"]))), json!([[5, 70, 8], [10, 70, 8]]));
-    for open in ["true", "false"] {
-        assert_eq!(s.ok(find(json!(format!("barrel[open={open}]")))), json!([]));
+    assert_eq!(s.ok(find(json!(["#minecraft:fences[west=true]", "note_block"]))), json!([[5, 70, 8], [10, 70, 8]]));
+    for instrument in ["harp", "bass"] {
+        assert_eq!(s.ok(find(json!(format!("note_block[instrument={instrument}]")))), json!([]));
     }
     // A fill asks block by block, and a strict one before it changes any.
     for (mode, filled) in [("replace", 1), ("strict", 2)] {

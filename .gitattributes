@@ -1,9 +1,19 @@
-# The game embeds its shaders and tests compare their text, so Windows
-# checkouts need the same line endings too.
+# The game embeds text files, and tests compare them and the fixtures with
+# what the code writes, so a Windows checkout needs the same line endings as
+# any other. `tools/test_gitattributes.py` finds a kind of file that is
+# missing here. Binary files have no rule: Git leaves them alone.
+*.json text eol=lf
+*.jsonl text eol=lf
+*.mcfunction text eol=lf
+*.mcmeta text eol=lf
+*.md text eol=lf
+*.properties text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.wat text eol=lf
 *.wgsl text eol=lf
 
-# Tests run the examples in the mod reference, and find them by their fences.
-docs/mods.md text eol=lf
-
-# The tagged writers' bytes are part of the save compatibility tests.
+# The tagged writers' bytes are part of the save compatibility tests. This
+# comes last, since the last rule that fits a file counts.
 tests/fixtures/saves/** -text

@@ -3,12 +3,12 @@
 //! these tests are skipped.
 
 use super::*;
+use crate::app::server::tests::test_log;
 use crate::entity::MobKind;
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::block::Block;
 use glam::{DVec3, IVec3};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use voxelcraft::rules::GameMode;
 
@@ -46,27 +46,8 @@ impl Folder {
 /// What the mods of this process wrote to the log, with the thread that
 /// ran them, since tests run beside each other.
 pub(super) fn logged(id: &str) -> Vec<String> {
-    type Lines = Mutex<Vec<(std::thread::ThreadId, String)>>;
-    static LINES: Lines = Mutex::new(Vec::new());
-    static SET: OnceLock<()> = OnceLock::new();
-    struct Keep;
-    impl log::Log for Keep {
-        fn enabled(&self, about: &log::Metadata) -> bool {
-            about.target() == "voxelcraft::mods" && about.level() <= log::Level::Info
-        }
-        fn log(&self, r: &log::Record) {
-            if self.enabled(r.metadata()) {
-                LINES.lock().unwrap().push((std::thread::current().id(), r.args().to_string()));
-            }
-        }
-        fn flush(&self) {}
-    }
-    SET.get_or_init(|| {
-        log::set_logger(&Keep).expect("no other test sets a logger");
-        log::set_max_level(log::LevelFilter::Info);
-    });
     let (me, start) = (std::thread::current().id(), format!("[{id}] "));
-    let lines = LINES.lock().unwrap();
+    let lines = test_log().mods.lock().unwrap();
     lines.iter().filter(|(t, _)| *t == me).filter_map(|(_, l)| l.strip_prefix(&start)).map(Into::into).collect()
 }
 
@@ -332,7 +313,13 @@ fn bodyguard_follows_fights_and_is_remembered() {
     drop(game);
     let mut game = f.desktop(f.installed(), true);
     game.allow_commands = true;
-    assert!(play(&mut game, 2_000, &|g| guard(g).is_some()), "it was saved");
+    // It comes with its land, which other threads load, however many ticks
+    // this one runs meanwhile.
+    let until = Instant::now() + Duration::from_secs(60);
+    while !play(&mut game, 1, &|g| guard(g).is_some()) {
+        assert!(Instant::now() < until, "it was saved");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     assert!(types(&mut game, "/bodyguard dismiss").contains("Farewell"));
     game.tick();
     assert!(guard(&game).is_none());

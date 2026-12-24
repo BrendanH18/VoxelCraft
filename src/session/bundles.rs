@@ -51,6 +51,11 @@ impl PlayerSession {
     pub fn bundle_in_use(&self) -> bool {
         self.bundle_use.slot.is_some()
     }
+    /// v1.14 Track 7: the slot whose bundle is in use, whether it is the
+    /// off-hand's, and the ticks so far.
+    pub(super) fn bundle_in_hand(&self) -> Option<(usize, bool, u32)> {
+        self.bundle_use.slot.map(|slot| (slot, self.bundle_use.off, self.bundle_use.ticks))
+    }
 
     fn bundle_hand(&self, slot: usize) -> Option<(bool, Item)> {
         let main = self.inventory.get(slot).map(|s| s.item);
@@ -60,11 +65,10 @@ impl PlayerSession {
         // The off hand's bundle is used only when the main hand's item has
         // no use of its own that comes first (as for the brush).
         let off = self.inventory.offhand.map(|s| s.item).filter(|&i| bundle::is_bundle(i))?;
-        let main_uses = main.is_some_and(|i| {
-            i == Item::SHIELD
-                || i.food().is_some() && self.can_eat(i)
-                || i.is_drink()
-                || matches!(i, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::BRUSH)
+        let main_uses = self.inventory.get(slot).is_some_and(|s| {
+            s.blocks_attacks().is_some()
+                || self.consumes(&s)
+                || matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::BRUSH)
         });
         (!main_uses).then_some((true, off))
     }

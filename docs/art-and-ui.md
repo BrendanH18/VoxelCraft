@@ -316,6 +316,11 @@ workstation screens keep the Java look in the table above.
 | Scroll bar (`style::scroll_bar`) | A 4-pixel thumb on a faint track. It can be dragged, and a click beside the thumb brings it there |
 | Text field | `#14161A` with a `#59606B` outline, white when focused. The hint shows until something is typed |
 
+A list a screen names an `entry_row` for (the flat layers, the flat presets and
+the biomes) is one stop of the Tab key, entered as Java's lists are: at its
+selected row, or without one at the end the focus comes from. The arrows and
+the D-pad move in it.
+
 Option lists are 310 pixels wide in a small window, as in Java, and grow to
 390 where there is room, so that fewer labels have to scroll.
 

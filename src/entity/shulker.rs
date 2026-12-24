@@ -138,15 +138,14 @@ impl State {
 
     /// What a LAN client draws.
     pub fn look(&self) -> Value {
-        json!({"attach_face": self.attach as u8, "amount": self.amount, "color": self.color.map_or(16, |c| c as u8)})
+        json!({"attach_face": self.attach as u8, "color": self.color.map_or(16, |c| c as u8)})
     }
 
+    /// The lid's place comes with every snapshot (`look::monsters`).
     pub fn apply_look(&mut self, v: &Value) {
         let loaded = Self::load(v);
         self.attach = loaded.attach;
         self.color = loaded.color;
-        self.amount_before = self.amount;
-        self.amount = v["amount"].as_f64().map_or(0.0, |a| a.clamp(0.0, 1.0) as f32);
     }
 
     /// `getPhysicalPeek`: how far the shell has risen, 0..1.
@@ -219,6 +218,9 @@ pub struct Bullet {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
     /// v1.0 second gap round R8c: its move ended inside a portal it may
     /// use. v1.2 Track 4 (GEN-04c): the portal and its entry cell, which
     /// the game takes it through later in the same tick
@@ -227,7 +229,7 @@ pub struct Bullet {
 }
 
 /// `EntityTypes.SHULKER_BULLET`: 0.3125 square (v1.0 second gap round R8c).
-const BULLET_SIZE: f64 = 0.3125;
+pub(super) const BULLET_SIZE: f64 = 0.3125;
 
 /// Seconds a bullet may fly before it is dropped (it has no lifetime in
 /// Java, but a target-less bullet falls until it hits something).
@@ -255,6 +257,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             portal_bound: None,
         }
     }
@@ -353,6 +356,7 @@ impl Bullet {
             carry: 0.0,
             age: 0,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             portal_bound: None,
         };
         b.select_next(w, Some(avoid), Some(target_at), rng);
@@ -399,6 +403,7 @@ impl Bullet {
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
             portal_bound: None,
         })
     }
@@ -491,9 +496,10 @@ impl Entities {
         }
         // v1.2 Track 2b: `Mob.serverAiStep`: the target selector, then the
         // goal selector (`mob::hostile`'s shulker tables).
-        self.hostile_targets(i, world, ctx);
-        self.hostile_target_view(i);
-        {
+        // v1.14 Track 11: `--still-mobs` leaves its lid as it is.
+        if self.still.is_none() {
+            self.hostile_targets(i, world, ctx);
+            self.hostile_target_view(i);
             let (mobs, rng) = (&mut self.mobs, &mut self.rng);
             mobs[i].hostile_think(world, ctx, rng, events);
         }
@@ -620,7 +626,10 @@ impl Entities {
         };
         let mut b = b;
         b.age += 1;
-        if b.age > BULLET_MAX_AGE || !world.loaded(b.pos.floor().as_ivec3()) {
+        if b.age > BULLET_MAX_AGE
+            || !world.loaded(b.pos.floor().as_ivec3())
+            || crate::physics::below_world(world, b.pos)
+        {
             return false;
         }
         match target {
@@ -641,7 +650,7 @@ impl Entities {
         let mut land = None;
         for k in 1..=steps {
             let p = b.pos + b.vel * (f64::from(k) / f64::from(steps));
-            if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.is_solid()) {
+            if world.block(p.floor().as_ivec3()).is_some_and(|bl| bl.stops_flight()) {
                 hit = Some(BulletHit::Block);
                 break;
             }
@@ -819,9 +828,9 @@ impl Entities {
                 }
             }
             BulletHit::Block => {
-                let mut burst = crate::particles::Burst::new(crate::particles::Kind::Explosion, b.pos, 2);
-                burst.spread = DVec3::splat(0.2);
-                self.particles.push(crate::particles::Request::Burst(burst));
+                let (kind, spread) = (crate::particles::Kind::Explosion, DVec3::splat(0.2));
+                let blast = crate::particles::Burst::sent(kind, b.pos, 2, spread, 0.0);
+                self.particles.push(crate::particles::Request::Burst(blast));
                 events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
             }
         }
@@ -837,6 +846,13 @@ impl Entities {
     /// within 96 blocks.) The saved `structures_populated` keeps each to
     /// once, in old saves too.
     pub(super) fn populate_end_cities<W: MobWorld + ?Sized>(&mut self, w: &W) {
+        // `EndSpikeFeature.placeSpike`: the crystals of a `the_end` Overworld.
+        for &at in w.spike_crystals() {
+            let cell = at.floor().as_ivec3();
+            if w.loaded(cell) && self.structures_populated.insert(cell) {
+                self.crystals.spawn(at, None, true, false);
+            }
+        }
         let mut due = Vec::new();
         w.end_city_entities(&mut |p, frame| {
             if !self.structures_populated.contains(&p) {
@@ -917,10 +933,7 @@ fn teleport<W: MobWorld + ?Sized>(
         let mut r = || rng.next_int(span) as i32 - MAX_TELEPORT_DISTANCE;
         let target = old + IVec3::new(r(), r(), r());
         // `getMinY`, the empty cell and the world border (the loaded area).
-        if target.y <= crate::world::chunk::WORLD_MIN_Y
-            || world.block(target) != Some(Block::AIR)
-            || !world.loaded(target)
-        {
+        if target.y <= world.min_y() || world.block(target) != Some(Block::AIR) || !world.loaded(target) {
             continue;
         }
         let Some(face) = attachable_face(world, target) else { continue };

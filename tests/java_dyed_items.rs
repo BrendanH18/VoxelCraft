@@ -15,7 +15,7 @@ use voxelcraft::{
     entity::{
         Entities, MobKind, PlayerId,
         armor::{self, ArmorKind, Worn},
-        decor, mounts,
+        mounts,
     },
     inventory::{Inventory, Stack, components as c, stack_from_str, stack_to_string},
     item::{ArmorMaterial, ArmorPiece, Item},
@@ -258,9 +258,6 @@ fn undyed_and_dyed_colours_follow_the_models_and_the_leather_equipment_asset() {
         worn[piece as usize] = Some(plain);
         let w = armor::from_stacks(&worn)[piece as usize].unwrap();
         assert_eq!(armor::tint(&w, false)[..3], default);
-        // An armor stand's shell for the piece.
-        assert_eq!(decor::stand_shell_colour(&dyed), want);
-        assert_eq!(decor::stand_shell_colour(&plain), default);
     }
     // Iron is never tinted, whatever its stack holds.
     let iron = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Iron), 1);

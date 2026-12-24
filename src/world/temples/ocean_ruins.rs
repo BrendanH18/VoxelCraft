@@ -46,7 +46,7 @@ pub(in crate::world) fn position_seed(at: IVec3) -> u64 {
 fn range(r: &mut JavaRandom, lo: i32, hi: i32) -> i32 {
     lo + r.next_bounded(hi - lo + 1)
 }
-pub(super) fn warm(b: Biome) -> bool {
+pub(in crate::world) fn warm(b: Biome) -> bool {
     matches!(b, Biome::WarmOcean | Biome::LukewarmOcean | Biome::DeepLukewarmOcean)
 }
 /// Complete layouts are baked before clipping; caps never depend on a chunk's
@@ -205,10 +205,13 @@ fn piece(g: &Generator, out: &mut Builder, at: IVec3, rot: u8, big: bool, warm: 
     let cx = t.size.x / 2;
     let cz = t.size.z / 2;
     let chest = p.world(IVec3::new(cx, 1, cz));
-    out.blocks.insert(
-        chest,
-        Block::CHEST.with_facing(jigsaw::rotate_facing(Facing::South, rot)).with_water(chest.y < SEA_LEVEL),
-    );
+    // `handleDataMarker`: a chest under water holds some.
+    let wet = if g.is_flat() {
+        g.natural_block(chest, &mut FxHashMap::default(), &mut Default::default()).is_water()
+    } else {
+        chest.y < SEA_LEVEL
+    };
+    out.blocks.insert(chest, Block::CHEST.with_facing(jigsaw::rotate_facing(Facing::South, rot)).with_water(wet));
     out.features.push((
         chest,
         Feature::TempleChest(
@@ -217,8 +220,9 @@ fn piece(g: &Generator, out: &mut Builder, at: IVec3, rot: u8, big: bool, warm: 
         ),
     ));
     let resident = p.world(IVec3::new(cx - 1, 1, cz));
-    out.blocks.insert(resident, if resident.y < SEA_LEVEL { Block::WATER } else { Block::AIR });
-    out.blocks.insert(resident + IVec3::Y, if resident.y + 1 < SEA_LEVEL { Block::WATER } else { Block::AIR });
+    let sea = g.sea_level();
+    out.blocks.insert(resident, if resident.y < sea { Block::WATER } else { Block::AIR });
+    out.blocks.insert(resident + IVec3::Y, if resident.y + 1 < sea { Block::WATER } else { Block::AIR });
     out.residents.push((crate::entity::MobKind::Drowned, resident));
     let (chests, drowned) = java_markers(warm, big, variant);
     Site { bounds: p.bounds, chest, resident, chests, drowned }

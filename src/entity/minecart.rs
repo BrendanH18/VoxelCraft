@@ -14,6 +14,7 @@ use crate::world::block::{Block, RailShape};
 use crate::world::rails::{self, RailKind};
 
 pub mod boat;
+pub mod look;
 
 /// Java's rideable minecart: 0.98 wide, 0.7 tall.
 pub const SHAPE: Shape = Shape::new(0.49, 0.7);
@@ -221,7 +222,14 @@ pub struct Minecart {
     /// Blocks per tick.
     pub vel: DVec3,
     pub yaw: f32,
-    flipped: bool,
+    /// v1.14 Track 19: the last tick's (`yRotO`), and how it lies on its
+    /// rails this frame ([`look`]); neither is saved.
+    pub previous_yaw: f32,
+    pub rail: Option<look::RailPose>,
+    /// v1.14 Track 19: the block a command set in it, saved as a tagged
+    /// field when it has one.
+    pub display: look::Display,
+    pub(crate) flipped: bool,
     pub(crate) on_ground: bool,
     /// Player riding this cart, if any. Mobs store the cart id themselves.
     pub rider: Option<super::PlayerId>,
@@ -238,7 +246,11 @@ pub struct Minecart {
     /// Set while the cart sat on a powered activator last tick (rising edge).
     activator: bool,
     /// Punch damage; breaks above 40 and decays by 1 each tick (Java).
-    damage: f32,
+    pub(crate) damage: f32,
+    /// v1.14 Track 13: ticks a hit rocks it for, and which way first
+    /// (`VehicleEntity.DATA_ID_HURT`, `DATA_ID_HURTDIR`; not saved).
+    pub(crate) hurt_time: u8,
+    pub(crate) hurt_back: bool,
     /// Ticks until the hopper cart may transfer again.
     pub cooldown: u8,
     /// Powered activator rail this tick: drop the rider.
@@ -281,11 +293,13 @@ pub struct Minecart {
     /// R11b: where this boat's rope runs to (its holder's rope hold), for
     /// drawing; never saved.
     pub leash_pos: Option<DVec3>,
+    pub rope: super::leash::RopeEnd,
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
     /// v1.3 Track 4 (BLD-01d): sampled world skylight and block light (0..1)
-    /// for cushions (`CushionRenderer`), instead of fixed vehicle light.
+    /// for cushions (`CushionRenderer`) and, since v1.14, boats (Track 13)
+    /// and minecarts (Track 19).
     pub sky_light: f32,
     pub block_light: f32,
     /// v1.5 Track 4: a command block minecart's `BaseCommandBlock`, saved
@@ -309,13 +323,18 @@ impl Minecart {
         physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
     }
 
-    /// Sample world sky and block light for a cushion at its seat probe.
+    /// Sample world sky and block light for a cushion at its seat probe, for
+    /// a boat at its eyes (`Entity.getLightProbePosition`: 0.5625 up) and
+    /// for a minecart at its own, 0.85 of its 0.7 up.
     pub fn sample_light(&mut self, world: &World) {
-        if self.kind.cushion().is_some() {
-            let probe = self.pos + DVec3::Y * 0.125;
-            self.sky_light = super::sky_light(world, probe);
-            self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
-        }
+        let up = match self.kind {
+            CartKind::Boat { .. } => 0.5625,
+            CartKind::Cushion { .. } => 0.125,
+            _ => 0.7 * 0.85,
+        };
+        let probe = self.pos + DVec3::Y * up;
+        self.sky_light = super::sky_light(world, probe);
+        self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
     }
 
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
@@ -331,6 +350,9 @@ impl Minecart {
             previous_pos: pos,
             vel: DVec3::ZERO,
             yaw: 0.0,
+            previous_yaw: 0.0,
+            rail: None,
+            display: Default::default(),
             flipped: false,
             on_ground: false,
             rider: None,
@@ -343,6 +365,8 @@ impl Minecart {
             disabled: false,
             activator: false,
             damage: 0.0,
+            hurt_time: 0,
+            hurt_back: false,
             cooldown: 0,
             eject: false,
             fall_distance: 0.0,
@@ -360,6 +384,7 @@ impl Minecart {
             leash_wait: 0,
             leash_spin: 0.0,
             leash_pos: None,
+            rope: Default::default(),
             command_block: Default::default(),
             age: 0,
             last_activated: 0,
@@ -456,7 +481,7 @@ impl Minecart {
         let mut fullness = 0.0f64;
         let mut nonempty = false;
         for stack in self.slots[..n].iter().flatten() {
-            fullness += stack.count as f64 / stack.item.max_stack() as f64;
+            fullness += stack.count as f64 / stack.max() as f64;
             nonempty = true;
         }
         ((fullness / n as f64 * 14.0).floor() as u8 + u8::from(nonempty)).min(15)
@@ -469,8 +494,16 @@ impl Minecart {
         if creative || self.kind.cushion().is_some() {
             return Some(self.kind.item());
         }
-        self.damage += damage * 10.0;
+        self.take_hit(damage);
         (self.damage > 40.0).then(|| self.kind.item())
+    }
+
+    /// `VehicleEntity.hurtServer`: ten times the `damage`, and ten ticks of
+    /// rocking, the other way round from the last hit's.
+    fn take_hit(&mut self, damage: f32) {
+        self.damage += damage * 10.0;
+        self.hurt_time = 10;
+        self.hurt_back = !self.hurt_back;
     }
 
     /// The feet of mob passenger `index`: the vehicle's attachment point
@@ -513,6 +546,7 @@ impl Minecart {
         }
         self.age = self.age.wrapping_add(1);
         self.damage = (self.damage - 1.0).max(0.0);
+        self.hurt_time = self.hurt_time.saturating_sub(1);
         self.eject = false;
         self.cooldown = self.cooldown.saturating_sub(1);
         if let Some(fuse) = &mut self.fuse {
@@ -597,6 +631,13 @@ impl Minecart {
         }
         if activator && (self.rider.is_some() || mob_passenger) {
             self.eject = true;
+        }
+        // v1.14 Track 19: `Minecart.activateMinecart` rocks a plain cart as
+        // a hit does, over and over while it stands there.
+        if activator && self.kind == CartKind::Rideable && self.hurt_time == 0 {
+            self.hurt_back = !self.hurt_back;
+            self.hurt_time = 10;
+            self.damage = 50.0;
         }
         if self.kind == CartKind::Tnt && activator && !self.activator && self.fuse.is_none() {
             self.fuse = Some(80);
@@ -747,7 +788,7 @@ impl Minecart {
     /// Java `AbstractMinecart.getDismountLocationForPassenger` for a standing, crouching or
     /// swimming player: the first of the eight cells around the cart (sideways first), at
     /// the heights 0, +1, -1 (0, +1 swimming), whose floor is valid and whose box is free.
-    fn dismount_position(&self, world: &World) -> DVec3 {
+    pub(super) fn dismount_position(&self, world: &World) -> DVec3 {
         // A cushion keeps `Entity.getDismountLocationForPassenger`: its
         // centre, at the top of its box.
         if self.kind.cushion().is_some() {
@@ -866,9 +907,6 @@ impl Minecart {
             self.fall_distance = 0.0;
             self.honey_sliding = true;
         }
-        if self.pos.y < -64.0 {
-            self.damage = 100.0;
-        }
     }
 
     /// Comma-separated fields for the level file and LAN. A furnace cart
@@ -904,8 +942,10 @@ impl Minecart {
         } else {
             String::new()
         };
+        // v1.14 Track 19: a guest is sent it beside the record.
+        let display = if command_block { self.display_field() } else { String::new() };
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{cooldown}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{display}{cooldown}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -927,6 +967,7 @@ impl Minecart {
     pub fn deserialize(text: &str) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let display = look::take_display_field(&mut fields);
         let command = take_command_field(&mut fields);
         let mut parts = fields.into_iter();
         let id: u32 = parts.next()?.parse().ok()?;
@@ -979,12 +1020,13 @@ impl Minecart {
         if kind == CartKind::CommandBlock {
             cart.command_block = command.unwrap_or_default();
         }
+        cart.load_display(display);
         cart.leash = leash;
         cart.fuel = fuel;
         cart.push = push;
         cart.second_rider = (second >= 0).then_some(super::PlayerId(second as u32));
         cart.vel = vel;
-        cart.yaw = yaw;
+        (cart.yaw, cart.previous_yaw) = (yaw, yaw);
         cart.flipped = flipped;
         cart.disabled = disabled;
         if !(-1..=u16::MAX as i32).contains(&fuse) {
@@ -1203,7 +1245,11 @@ impl super::Entities {
             if physics::overlaps_solid(world, pos, Shape::new(0.6875, 0.5625)) {
                 return None;
             }
-            return Some(self.spawn_cart(kind, pos));
+            let id = self.spawn_cart(kind, pos);
+            if let Some(boat) = self.cart_mut(id) {
+                boat.sample_light(world);
+            }
+            return Some(id);
         }
         let block = world.get_block(cell).filter(|b| b.in_rails_tag())?;
         let height = if block.rail_shape().is_some_and(|shape| shape.is_ascending()) { 0.5 } else { 0.0 };
@@ -1404,7 +1450,7 @@ impl super::Entities {
         let broken = if creative || cart.kind.cushion().is_some() {
             true
         } else {
-            cart.damage += damage * 10.0;
+            cart.take_hit(damage);
             cart.damage > 40.0 || cart.kind == CartKind::Tnt && burning
         };
         // `MinecartTNT.destroy`: a moving TNT cart, or one a burning
@@ -1433,6 +1479,17 @@ impl super::Entities {
         // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
         // breaking, whatever broke it and whether it drops.
         if let Some(colour) = cart.kind.cushion() {
+            // v1.14 Track 8: `showBreakingParticles`, two thirds up it.
+            let (min, max) = cart.aabb();
+            let size = max - min;
+            let dye = crate::color::DyeColor::ALL[usize::from(colour.min(15))];
+            self.particles.push(crate::particles::Request::Blocks {
+                pos: cart.pos + DVec3::Y * (size.y * 2.0 / 3.0),
+                block: Block::wool(dye),
+                count: 10,
+                spread: size / 4.0,
+                speed: 0.05,
+            });
             let sound = super::MobSound::CushionBroken(colour);
             self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
         }
@@ -1756,12 +1813,25 @@ impl super::Entities {
     /// Advance every cart one game tick. `wish` is each rider's blocks-per-tick
     /// push and movement keys.
     pub fn tick_minecarts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)]) {
+        self.tick_carts(world, wish, false);
+    }
+
+    /// v1.14: [`Entities::tick_minecarts`] in a game that may be `frozen`:
+    /// then only those with a player aboard move, and mobs push none
+    /// (`TickRateManager.isEntityFrozen`). The rails under the others keep
+    /// what a comparator reads there, as their own ticks wait too.
+    pub fn tick_carts(&mut self, world: &mut World, wish: &[(super::PlayerId, RiderInput)], frozen: bool) {
+        let held = |c: &Minecart| frozen && !c.occupied();
         if self.minecarts.is_empty() {
-            world.refresh_cart_signals([]);
+            if !frozen {
+                world.refresh_cart_signals([]);
+            }
             return;
         }
         self.mob_index.rebuild(&self.mobs);
-        self.mobs_push_carts(world);
+        if !frozen {
+            self.mobs_push_carts(world);
+        }
         let mut riders: Vec<(u32, usize)> = self
             .mobs
             .iter()
@@ -1778,7 +1848,8 @@ impl super::Entities {
         let n = self.minecarts.len();
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
-            if !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+            self.minecarts[i].previous_yaw = self.minecarts[i].yaw;
+            if held(&self.minecarts[i]) || !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
                 self.minecarts[i].sample_light(world);
                 continue;
             }
@@ -1906,14 +1977,16 @@ impl super::Entities {
                 self.push_and_pickup(i);
             }
         }
-        world.refresh_cart_signals(command_signals.into_iter().chain(signals));
+        if !frozen {
+            world.refresh_cart_signals(command_signals.into_iter().chain(signals));
+        }
         // Boats pick up small nearby mobs even while stationary; chest boats
         // have one seat. Java adds none while a player steers
         // (`addNewPassengers` needs a controller that isn't a player).
         let mut unindexed = None;
         for c in 0..self.minecarts.len() {
             let cart = &self.minecarts[c];
-            if cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
+            if held(cart) || cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
                 continue;
             }
             let players = usize::from(cart.rider.is_some()) + usize::from(cart.second_rider.is_some());
@@ -1976,7 +2049,7 @@ impl super::Entities {
         // (`AbstractBoat.tick`, then `push`).
         for c in 0..self.minecarts.len() {
             let cart = &self.minecarts[c];
-            if cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
+            if held(cart) || cart.kind.boat().is_none() || !world.is_entity_ticking(cart.pos.floor().as_ivec3()) {
                 continue;
             }
             let (cmin, cmax) = cart.aabb();
@@ -1999,7 +2072,8 @@ impl super::Entities {
                 let (left, right) = self.minecarts.split_at_mut(j);
                 // Minecarts push each other in `push_and_pickup`; boats
                 // keep this exchange.
-                if left[i].kind.cushion().is_none()
+                if !(held(&left[i]) && held(&right[0]))
+                    && left[i].kind.cushion().is_none()
                     && right[0].kind.cushion().is_none()
                     && (left[i].kind.boat().is_some() || right[0].kind.boat().is_some())
                 {
@@ -2007,7 +2081,9 @@ impl super::Entities {
                 }
             }
         }
-        self.check_cushions(world);
+        if !frozen {
+            self.check_cushions(world);
+        }
         // Java's `MinecartTNT.primeFuse` refuses new fuses without
         // `tnt_explodes`; fuses lit earlier keep counting down.
         if !self.tnt_explodes {
@@ -2049,7 +2125,41 @@ impl super::Entities {
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {
-            let void = self.minecarts[i].pos.y < -64.0;
+            // `AbstractMinecart.tick` and `AbstractBoat`'s `Entity.baseTick`:
+            // `checkBelowWorld` discards a vehicle, dropping nothing.
+            let held = held(&self.minecarts[i]);
+            let void = !held && physics::below_world(world, self.minecarts[i].pos);
+            // v1.14 Track 3: `applyEffectsFromBlocks`, which a boat runs
+            // twice a tick (`AbstractBoat.tick`) and so does a cart
+            // (`AbstractMinecart.move` and `OldMinecartBehavior.tick`). Each
+            // time a cactus's 1 damage counts ten towards the 40 that break
+            // a vehicle (`VehicleEntity.hurtServer`).
+            let (min, max) = self.minecarts[i].aabb();
+            let pricked = !held
+                && self.minecarts[i].kind.cushion().is_none()
+                && !void
+                && crate::world::hazards::touching(world, min, max).cactus;
+            if pricked {
+                self.minecarts[i].damage += 20.0;
+                // `hurtServer` rocks it the other way each time: twice a
+                // tick, so the same way every tick.
+                self.minecarts[i].hurt_time = 10;
+            }
+            let moving = self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01;
+            if pricked && self.minecarts[i].damage > 40.0 && self.minecarts[i].kind.boat().is_none() {
+                if self.minecarts[i].kind == CartKind::Tnt && moving {
+                    // `MinecartTNT.destroy`: a moving one is primed.
+                    if self.tnt_explodes && self.minecarts[i].fuse.is_none() {
+                        let fuse = self.rng.next_int(20) + self.rng.next_int(20);
+                        self.minecarts[i].fuse = Some(fuse as u16);
+                    }
+                } else {
+                    let (id, item, pos) = (self.minecarts[i].id, self.minecarts[i].kind.item(), self.minecarts[i].pos);
+                    self.drop_cart(i, item, pos, true);
+                    self.clear_cart(id);
+                    continue;
+                }
+            }
             // `VehicleEntity.destroy`: a boat past 40 damage drops its own
             // item (Java 26.3 has no planks-and-sticks break) and, from a
             // chest boat, its contents (`chestVehicleDestroyed`).
@@ -2059,10 +2169,7 @@ impl super::Entities {
                 self.clear_cart(id);
                 continue;
             }
-            // Carts mark themselves broken below the world; boats never take
-            // that damage, so remove any vehicle that fell into the void.
-            let boat = self.minecarts[i].kind.boat().is_some();
-            if self.minecarts[i].fuse == Some(0) || void && (boat || self.minecarts[i].damage > 40.0) {
+            if self.minecarts[i].fuse == Some(0) && !held || void {
                 let cart = self.minecarts.swap_remove(i);
                 self.clear_cart(cart.id);
                 // `MinecartTNT.explode`: without `tnt_explodes` a primed cart
@@ -2140,7 +2247,7 @@ impl super::Entities {
         }
     }
 
-    /// Refresh world sky/block light for every loaded cushion (called after
+    /// Refresh world sky/block light for every loaded cushion and boat (called after
     /// save reload before the first mesh build).
     pub fn sample_cushion_lights(&mut self, world: &World) {
         for cart in &mut self.minecarts {
@@ -2461,8 +2568,8 @@ mod tests {
     fn boats_that_fall_below_the_world_are_removed_like_carts() {
         let mut w = world();
         let mut e = super::super::Entities::new(1);
-        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -70., 5.)));
-        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -70., 9.)));
+        e.minecarts.push(Minecart::new(7, CartKind::Boat { wood: 0, chest: true }, DVec3::new(5., -129., 5.)));
+        e.minecarts.push(Minecart::new(8, CartKind::Rideable, DVec3::new(9., -129., 9.)));
         e.tick_minecarts(&mut w, &[]);
         assert!(e.minecarts.is_empty(), "both vehicles are gone");
         assert!(e.items.is_empty(), "nothing drops into the void");
@@ -2660,6 +2767,21 @@ mod tests {
         let tnt = e.spawn_cart(CartKind::Tnt, DVec3::new(3., 140., 3.));
         e.shoot_cart(tnt, 1.0, true, true, false, DVec3::X * 60.0);
         assert_eq!(e.cart(tnt).and_then(|c| c.fuse), Some(0));
+        // v1.14 Track 8: `Cushion.showBreakingParticles`, ten bits of its
+        // own wool two thirds up it.
+        let at = DVec3::new(3., 140., 3.);
+        let cushion = e.spawn_cart(CartKind::Cushion { colour: 14 }, at);
+        let height = e.cart(cushion).map(|c| c.aabb().1.y - 140.0).unwrap();
+        e.particles.drain().for_each(drop);
+        e.shoot_cart(cushion, 1.0, false, true, false, DVec3::X * 20.0);
+        assert!(e.cart(cushion).is_none());
+        match e.particles.drain().collect::<Vec<_>>()[..] {
+            [crate::particles::Request::Blocks { pos, block, count: 10, speed: 0.05, .. }] => {
+                assert_eq!(block, Block::wool(crate::color::DyeColor::Red));
+                assert!((pos - at - DVec3::Y * (height * 2.0 / 3.0)).length() < 1e-9, "{pos}");
+            }
+            ref other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -3174,6 +3296,11 @@ mod tests {
         }
         w.settle_light_for_ticks();
         let mut entities = crate::entity::Entities::new(1);
+        // v1.14 Track 13: a boat is as dark as its place from the start.
+        let boat = CartKind::Boat { wood: 0, chest: false };
+        let id = entities.place_cart(&w, boat, floor + IVec3::Y).expect("boat placed");
+        assert!(entities.cart(id).unwrap().sky_light < 0.2);
+        entities.minecarts.clear();
         let id = entities
             .place_cushion(0, (floor + IVec3::Y).as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0)
             .expect("cushion placed");

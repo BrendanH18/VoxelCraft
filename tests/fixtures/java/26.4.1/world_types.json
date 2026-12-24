@@ -1,0 +1,441 @@
+{
+  "biomes": [
+    "badlands",
+    "bamboo_jungle",
+    "basalt_deltas",
+    "beach",
+    "birch_forest",
+    "cherry_grove",
+    "cold_ocean",
+    "crimson_forest",
+    "dappled_forest",
+    "dark_forest",
+    "deep_cold_ocean",
+    "deep_dark",
+    "deep_frozen_ocean",
+    "deep_lukewarm_ocean",
+    "deep_ocean",
+    "desert",
+    "dripstone_caves",
+    "end_barrens",
+    "end_highlands",
+    "end_midlands",
+    "eroded_badlands",
+    "flower_forest",
+    "forest",
+    "frozen_ocean",
+    "frozen_peaks",
+    "frozen_river",
+    "grove",
+    "ice_caves",
+    "ice_spikes",
+    "jagged_peaks",
+    "jungle",
+    "lukewarm_ocean",
+    "lush_caves",
+    "mangrove_swamp",
+    "meadow",
+    "mushroom_fields",
+    "nether_wastes",
+    "ocean",
+    "old_growth_birch_forest",
+    "old_growth_pine_taiga",
+    "old_growth_spruce_taiga",
+    "pale_garden",
+    "plains",
+    "river",
+    "savanna",
+    "savanna_plateau",
+    "small_end_islands",
+    "snowy_beach",
+    "snowy_plains",
+    "snowy_slopes",
+    "snowy_taiga",
+    "soul_sand_valley",
+    "sparse_jungle",
+    "stony_peaks",
+    "stony_shore",
+    "sulfur_caves",
+    "sunflower_plains",
+    "swamp",
+    "taiga",
+    "the_end",
+    "the_void",
+    "warm_ocean",
+    "warped_forest",
+    "windswept_forest",
+    "windswept_gravelly_hills",
+    "windswept_hills",
+    "windswept_savanna",
+    "wooded_badlands"
+  ],
+  "flat_presets": {
+    "bottomless_pit": {
+      "display": "minecraft:feather",
+      "settings": {
+        "biome": "minecraft:plains",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:cobblestone",
+            "height": 2
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 3
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          }
+        ],
+        "structure_overrides": "minecraft:villages"
+      }
+    },
+    "classic_flat": {
+      "display": "minecraft:grass_block",
+      "settings": {
+        "biome": "minecraft:plains",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 2
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          }
+        ],
+        "structure_overrides": "minecraft:villages"
+      }
+    },
+    "desert": {
+      "display": "minecraft:sand",
+      "settings": {
+        "biome": "minecraft:desert",
+        "features": true,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 3
+          },
+          {
+            "block": "minecraft:sandstone",
+            "height": 52
+          },
+          {
+            "block": "minecraft:sand",
+            "height": 8
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:villages",
+          "minecraft:desert_pyramids",
+          "minecraft:mineshafts",
+          "minecraft:strongholds"
+        ]
+      }
+    },
+    "overworld": {
+      "display": "minecraft:short_grass",
+      "settings": {
+        "biome": "minecraft:plains",
+        "features": true,
+        "lakes": true,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 59
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 3
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:villages",
+          "minecraft:mineshafts",
+          "minecraft:pillager_outposts",
+          "minecraft:ruined_portals",
+          "minecraft:strongholds"
+        ]
+      }
+    },
+    "redstone_ready": {
+      "display": "minecraft:redstone",
+      "settings": {
+        "biome": "minecraft:desert",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 3
+          },
+          {
+            "block": "minecraft:sandstone",
+            "height": 116
+          }
+        ],
+        "structure_overrides": []
+      }
+    },
+    "snowy_kingdom": {
+      "display": "minecraft:snow",
+      "settings": {
+        "biome": "minecraft:snowy_plains",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 59
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 3
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          },
+          {
+            "block": "minecraft:snow",
+            "height": 1
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:villages",
+          "minecraft:igloos"
+        ]
+      }
+    },
+    "the_void": {
+      "display": "minecraft:barrier",
+      "settings": {
+        "biome": "minecraft:the_void",
+        "features": true,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:air",
+            "height": 1
+          }
+        ],
+        "structure_overrides": []
+      }
+    },
+    "tunnelers_dream": {
+      "display": "minecraft:stone",
+      "settings": {
+        "biome": "minecraft:windswept_hills",
+        "features": true,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 230
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 5
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:mineshafts",
+          "minecraft:strongholds"
+        ]
+      }
+    },
+    "water_world": {
+      "display": "minecraft:water_bucket",
+      "settings": {
+        "biome": "minecraft:deep_ocean",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:deepslate",
+            "height": 64
+          },
+          {
+            "block": "minecraft:stone",
+            "height": 5
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 5
+          },
+          {
+            "block": "minecraft:gravel",
+            "height": 5
+          },
+          {
+            "block": "minecraft:water",
+            "height": 90
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:ocean_ruins",
+          "minecraft:shipwrecks",
+          "minecraft:ocean_monuments"
+        ]
+      }
+    }
+  },
+  "overworld_generators": {
+    "amplified": {
+      "biome_source": {
+        "preset": "minecraft:overworld",
+        "type": "minecraft:multi_noise"
+      },
+      "settings": "minecraft:amplified",
+      "type": "minecraft:noise"
+    },
+    "debug_all_block_states": {
+      "type": "minecraft:debug"
+    },
+    "flat": {
+      "settings": {
+        "biome": "minecraft:plains",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:dirt",
+            "height": 2
+          },
+          {
+            "block": "minecraft:grass_block",
+            "height": 1
+          }
+        ],
+        "structure_overrides": [
+          "minecraft:strongholds",
+          "minecraft:villages"
+        ]
+      },
+      "type": "minecraft:flat"
+    },
+    "flat_all_dimensions": {
+      "settings": {
+        "biome": "minecraft:desert",
+        "features": false,
+        "lakes": false,
+        "layers": [
+          {
+            "block": "minecraft:bedrock",
+            "height": 1
+          },
+          {
+            "block": "minecraft:sandstone",
+            "height": 67
+          }
+        ]
+      },
+      "type": "minecraft:flat"
+    },
+    "large_biomes": {
+      "biome_source": {
+        "preset": "minecraft:overworld",
+        "type": "minecraft:multi_noise"
+      },
+      "settings": "minecraft:large_biomes",
+      "type": "minecraft:noise"
+    },
+    "normal": {
+      "biome_source": {
+        "preset": "minecraft:overworld",
+        "type": "minecraft:multi_noise"
+      },
+      "settings": "minecraft:overworld",
+      "type": "minecraft:noise"
+    },
+    "single_biome_surface": {
+      "biome_source": {
+        "biome": "minecraft:plains",
+        "type": "minecraft:fixed"
+      },
+      "settings": "minecraft:overworld",
+      "type": "minecraft:noise"
+    }
+  },
+  "structure_sets": [
+    "abandoned_camp",
+    "ancient_cities",
+    "buried_treasures",
+    "desert_pyramids",
+    "end_cities",
+    "igloos",
+    "jungle_temples",
+    "mineshafts",
+    "nether_complexes",
+    "nether_fossils",
+    "ocean_monuments",
+    "ocean_ruins",
+    "pillager_outposts",
+    "ruined_portals",
+    "shipwrecks",
+    "strongholds",
+    "swamp_huts",
+    "trail_ruins",
+    "trial_chambers",
+    "villages",
+    "woodland_mansions"
+  ],
+  "visible_flat_presets": [
+    "minecraft:classic_flat",
+    "minecraft:tunnelers_dream",
+    "minecraft:water_world",
+    "minecraft:overworld",
+    "minecraft:snowy_kingdom",
+    "minecraft:bottomless_pit",
+    "minecraft:desert",
+    "minecraft:redstone_ready",
+    "minecraft:the_void"
+  ]
+}

@@ -519,7 +519,10 @@ fn tall_flowers(put: &mut impl FnMut(u16, Tile)) {
 fn pitcher_top(age: u8) -> Img {
     let mut img = Img::new();
     let g = shades([66, 130, 86]);
-    thick_stalk(&mut img, 7, 10, 15, &g);
+    // The stalk reaches the bud, and a stem each pitcher.
+    thick_stalk(&mut img, 7, if age >= 4 { 6 } else { 10 }, 15, &g);
+    stalk(&mut img, &[(6, 14), (4, 13)], &g);
+    stalk(&mut img, &[(9, 14), (11, 13)], &g);
     let pink = shades([170, 74, 112]);
     let lip = [76, 190, 186];
     for x0 in [2, 10] {
@@ -708,11 +711,29 @@ fn grasses(put: &mut impl FnMut(u16, Tile)) {
     put(2841, img.tile());
     // The dry grasses: straw blades.
     let straw = shades([190, 164, 98]);
-    for (layer, range, count) in [(2842, (4, 8), 8), (2843, (14, 16), 10), (2844, (5, 11), 9)] {
+    for (layer, range, count) in [(2842, (4, 8), 8), (2844, (5, 11), 9)] {
         let mut img = Img::new();
         blades(&mut img, layer as u32, count, range, &straw, 15);
         put(layer, img.tile());
     }
+    // The tall one: a tuft at the foot, and thin stalks up to the top of
+    // the cell, bowed under their seed heads.
+    let mut img = Img::new();
+    blades(&mut img, 2843, 8, (5, 9), &straw, 15);
+    let seed = shades([206, 172, 104]);
+    for (root, tip) in
+        [((5, 15), (3, 2)), ((7, 15), (7, 0)), ((9, 15), (12, 1)), ((6, 15), (1, 6)), ((10, 15), (14, 5))]
+    {
+        img.line(root, tip, straw[1]);
+        let way = (tip.0 - root.0).signum();
+        for (k, shade) in [(0, 3), (1, 2), (2, 1)] {
+            img.set(tip.0, tip.1 + k, seed[shade]);
+            if k > 0 {
+                img.set(tip.0 + if way == 0 { 1 } else { way }, tip.1 + k, seed[shade - 1]);
+            }
+        }
+    }
+    put(2843, img.tile());
 }
 
 // ---- Crops ----------------------------------------------------------------
@@ -2018,8 +2039,9 @@ mod tests {
         // crystals and brittle ice (5553..5571); v1.9 Track 4: the frostbite's
         // frost pattern (5617); v1.9 Track 6: the jukebox's bottom
         // and the Flurry disc (5649..5651); v1.12 Track 4: the mount
-        // screen's slot sprites (5667..5670); v1.13 Track 1: the mods'
-        // layers (5747..6771), which the mods' own textures fill.
+        // screen's slot sprites (5667..5670); v1.14 Track 19: the beacon's
+        // beam (5701); v1.13 Track 1: the mods' layers (5747..6771), which
+        // the mods' own textures fill.
         assert_eq!(tex::COUNT, 6771, "the block array grew");
         for &l in &layers {
             tile(l);
@@ -2084,6 +2106,30 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "plants that aren't shaded cut-out sprites: {bad:?}");
+    }
+
+    /// A pitcher plant's bud and pitchers grow from its stalk: every texel
+    /// drawn joins the ones at the bottom of the upper half.
+    #[test]
+    fn a_pitcher_plants_flowers_join_its_stalk() {
+        use crate::world::sniffer_plants::t as sp;
+        for layer in [sp::PITCHER + 8, sp::PITCHER + 9, sp::FLOWER + 1] {
+            let t = tile(layer);
+            let drawn = |x: usize, y: usize| t[y * N + x][3] > 0;
+            let mut todo: Vec<_> = (0..N).filter(|&x| drawn(x, N - 1)).map(|x| (x, N - 1)).collect();
+            let mut joined: std::collections::BTreeSet<_> = todo.iter().copied().collect();
+            while let Some((x, y)) = todo.pop() {
+                for ny in y.saturating_sub(1)..=(y + 1).min(N - 1) {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(N - 1) {
+                        if drawn(nx, ny) && joined.insert((nx, ny)) {
+                            todo.push((nx, ny));
+                        }
+                    }
+                }
+            }
+            let all = N * N - holes(&t);
+            assert_eq!(joined.len(), all, "layer {layer}: texels in the air");
+        }
     }
 
     /// The trapped chest's front is the chest's front with a red latch.

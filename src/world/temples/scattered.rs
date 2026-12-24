@@ -63,7 +63,7 @@ pub(super) fn handles(g: &Generator, kind: Kind) -> bool {
 
 /// `WORLD_SURFACE_WG`'s first occupied height: the top block, water included.
 pub(in crate::world) fn surface_wg(g: &Generator, x: i32, z: i32) -> i32 {
-    g.column(x, z).height.max(SEA_LEVEL - 1)
+    g.column(x, z).height.max(g.sea_surface())
 }
 
 /// `MOTION_BLOCKING_NO_LEAVES` as `getHeight` gives it (the first free y),
@@ -94,8 +94,8 @@ fn lowest_corner(g: &Generator, corner: IVec2, width: i32, depth: i32) -> i32 {
 pub(super) fn valid(g: &Generator, kind: Kind, start: IVec2) -> bool {
     let corner = start * 16;
     let fits = match kind {
-        Kind::DesertPyramid => lowest_corner(g, corner, 21, 21) >= SEA_LEVEL,
-        Kind::JungleTemple => lowest_corner(g, corner, 12, 15) >= SEA_LEVEL,
+        Kind::DesertPyramid => lowest_corner(g, corner, 21, 21) >= g.sea_level(),
+        Kind::JungleTemple => lowest_corner(g, corner, 12, 15) >= g.sea_level(),
         _ => true,
     };
     let c = corner + IVec2::splat(8);

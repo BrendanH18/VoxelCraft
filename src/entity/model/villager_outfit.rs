@@ -1319,7 +1319,17 @@ pub(super) fn crossed_arms_item(
         * Mat4::from_scale(Vec3::splat(1.07))
         * Mat4::from_translation(Vec3::new(0.0, 0.13, -0.34))
         * Mat4::from_rotation_x(PI);
-    // `HoldingEntityRenderState`: the ground model, held by the villager.
+    ground_item(out, stack, hand, light);
+}
+
+/// `HoldingEntityRenderState`: a stack's ground model, held by a villager
+/// or a witch in the frame `hand`.
+pub(super) fn ground_item(
+    out: &mut EntityMesh,
+    stack: crate::inventory::Stack,
+    hand: glam::Mat4,
+    light: ([u8; 4], u8),
+) {
     let view = crate::resource_pack::models::View::new(
         crate::resource_pack::models::DisplayContext::Ground,
         crate::resource_pack::models::Holder::Living,
@@ -1664,6 +1674,7 @@ mod tests {
         assert!((0.4..0.6).contains(&g_base), "copper golem base: {g_base}");
         // Sulfur cube (`SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`), from `Slot::Body`.
         let mut cube = Mob::new(MobKind::SulfurCube, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        cube.set_sulfur_size(2);
         cube.equipment.set(crate::entity::equipment::Slot::Body, Some(skull));
         let out = mesh(&cube);
         assert_eq!(worn(&out), 1, "sulfur cube");

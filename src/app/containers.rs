@@ -17,6 +17,18 @@ impl Game {
         }
     }
 
+    /// The stores of carts, boats and animals open here, one id for each
+    /// player who looks in. A spectator doesn't count.
+    pub(super) fn viewed_vehicles(&self) -> Vec<u32> {
+        let host = match self.body.container {
+            Container::Minecart(id) if self.inventory_open && self.session.mode.can_interact() => Some(id),
+            _ => None,
+        };
+        let opens = |name: &str| self.agents.players.get(name).is_some_and(|b| b.agent.session.mode.can_interact());
+        let pads = self.pads.open_vehicles().filter_map(|(name, id)| opens(name).then_some(id));
+        host.into_iter().chain(pads).chain(self.open_vehicles()).collect()
+    }
+
     /// Right-click on a chest: its 27 slots above the inventory.
     pub(super) fn open_chest(&mut self, pos: IVec3) {
         // A normal open has unpacked both halves by now. A spectator

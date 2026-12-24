@@ -215,7 +215,7 @@ fn face_hit<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) -> (DVec
         let mut normal = DVec3::ZERO;
         normal[axis] = -step;
         last = Some((from + delta * t, normal));
-        if world.block(cell.as_ivec3()).is_some_and(|block| block.is_solid()) {
+        if world.block(cell.as_ivec3()).is_some_and(|block| block.stops_flight()) {
             break;
         }
     }
@@ -247,9 +247,55 @@ pub struct Thrown {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
+    /// v1.14 Track 19: the stack thrown, where it is more than its kind's
+    /// item ([`super::brew::kept`]). Saved as `item`, only then.
+    pub(super) own: Option<crate::inventory::Stack>,
+    /// v1.14 Track 19: a llama's spit's `(yRot, xRot)` a tick ago and now:
+    /// it turns after its fall a fifth of the way a tick
+    /// (`Projectile.updateRotation`). Not saved; sent to guests.
+    pub(super) turn: Option<[(f32, f32); 2]>,
 }
 
 impl Thrown {
+    /// v1.14 Track 19: thrown from `stack`.
+    pub(super) fn of(mut self, stack: &crate::inventory::Stack) -> Self {
+        self.own = super::brew::kept(stack, crate::inventory::Stack::new(stack.item, 1));
+        self
+    }
+
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: `Projectile.updateRotation` of a tick begun at the
+    /// speed `was` (`Projectile.shoot` points it along its first).
+    fn turn_after(&mut self, was: DVec3) {
+        use super::projectile::{lerp_rotation, rotation_of};
+        let (y0, x0) = self.turn.map_or_else(|| rotation_of(was), |[_, now]| now);
+        let (yaw, pitch) = rotation_of(self.vel);
+        self.turn = Some([(y0, x0), (lerp_rotation(y0, yaw), lerp_rotation(x0, pitch))]);
+    }
+
+    /// v1.14 Track 19: which way it points, `alpha` of the way through the
+    /// tick (`getYRot(partialTicks)`, `getXRot(partialTicks)`).
+    pub(super) fn facing(&self, alpha: f32) -> glam::Vec3 {
+        let Some([(y0, x0), (yaw, pitch)]) = self.turn else {
+            // Not flown yet; a guest's copy has no speed.
+            return if self.vel == DVec3::ZERO { self.pos - self.previous_pos } else { self.vel }.as_vec3();
+        };
+        let round = (yaw - y0 + 180.0).rem_euclid(360.0) - 180.0;
+        super::projectile::pointing((y0 + round * alpha, x0 + (pitch - x0) * alpha))
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
     /// v1.4: a punch's `ProjectileDeflection.AIM_DEFLECT`: it flies off along
     /// the puncher's look, a block a tick, and is theirs.
     pub(super) fn deflect(&mut self, look: DVec3, by: PlayerId) {
@@ -263,7 +309,7 @@ impl Thrown {
     /// v1.0 gap Track 8e: the level file's copy, with its fire.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "kind": self.kind.id(),
             "owner": owner_json(super::projectile::owner_of(self.owner, None)),
             "shooter": self.shooter,
@@ -274,7 +320,9 @@ impl Thrown {
             "fire": self.fire,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        super::brew::save(self.own, &mut v);
+        v
     }
 
     /// R9: Java's `yRot` (degrees), along its motion: `Projectile.shoot`
@@ -289,6 +337,7 @@ impl Thrown {
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
             owner: s::player_of(s::read_owner(&v["owner"])),
             shooter: v["shooter"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -299,6 +348,8 @@ impl Thrown {
             origin: s::read_v3(&v["origin"]).unwrap_or(pos),
             spat_on: [None; 4],
             fire: s::read_fire(v),
+            own: super::brew::saved(v),
+            turn: None,
         })
     }
 
@@ -306,6 +357,7 @@ impl Thrown {
     pub(super) fn replica(kind: Kind, pos: DVec3, previous_pos: DVec3) -> Self {
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,
@@ -316,6 +368,8 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
+            turn: None,
         }
     }
 
@@ -328,6 +382,7 @@ impl Thrown {
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind: Kind::LlamaSpit,
             owner: None,
             shooter: Some(shooter),
@@ -338,6 +393,8 @@ impl Thrown {
             origin: from,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
+            turn: None,
         }
     }
 
@@ -354,6 +411,7 @@ impl Thrown {
         let aim = d + DVec3::new(gauss(), gauss(), gauss()) * 0.0075 * inaccuracy;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind: Kind::BreezeWindCharge,
             owner: None,
             shooter: Some(shooter),
@@ -364,6 +422,8 @@ impl Thrown {
             origin: from,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
+            turn: None,
         }
     }
 
@@ -377,6 +437,7 @@ impl Thrown {
             let pos = eye - DVec3::Y * 0.1;
             return Self {
                 portal_cooldown: 0,
+                watch: super::targets::next_watch(),
                 kind,
                 owner: Some(owner),
                 shooter: None,
@@ -387,6 +448,8 @@ impl Thrown {
                 origin: pos,
                 spat_on: [None; 4],
                 fire: 0,
+                own: None,
+                turn: None,
             };
         }
         let mut wobble = || rng.range(-0.017, 0.017) as f64;
@@ -394,6 +457,7 @@ impl Thrown {
         let pos = eye - DVec3::Y * 0.1;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: Some(owner),
             shooter: None,
@@ -404,6 +468,8 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
+            turn: None,
         }
     }
 
@@ -413,6 +479,7 @@ impl Thrown {
         let vel = shot_movement(step, power, uncertainty, rng) * 20.0;
         Self {
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,
@@ -423,6 +490,8 @@ impl Thrown {
             origin: pos,
             spat_on: [None; 4],
             fire: 0,
+            own: None,
+            turn: None,
         }
     }
 
@@ -451,6 +520,7 @@ impl Thrown {
         self.age += dt as f32;
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
+        let was = self.vel;
         if self.kind.is_wind() {
             // `AbstractHurtingProjectile` with no acceleration and inertia
             // 1: straight on. Above the build limit it bursts
@@ -463,6 +533,9 @@ impl Thrown {
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
             // Java: thrown items fall 0.03 blocks/tick², llama spit 0.06.
             self.vel.y -= self.kind.gravity() * 400.0 * dt;
+        }
+        if self.kind == Kind::LlamaSpit {
+            self.turn_after(was);
         }
         let delta = self.vel * dt;
         // v1.0 gap Track 8d: `applyEffectsFromBlocks` along the move, then
@@ -488,7 +561,7 @@ impl Thrown {
         let mut spat = None;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
                 // `onProjectileHit` (a burning one lights candles and
                 // campfires and primes TNT).
@@ -756,6 +829,11 @@ impl Thrown {
                 }
                 if deflects {
                     self.vel *= -0.5;
+                    if let Some(turn) = &mut self.turn {
+                        // `yRot` and `yRotO` both.
+                        let round = super::projectile::reverse_turn(rng);
+                        turn.iter_mut().for_each(|t| t.0 += round);
+                    }
                     self.shooter = Some(mob.uid);
                     self.origin = self.pos;
                     super::breeze::deflect_sound(mob.kind, mob.pos, events);
@@ -850,7 +928,7 @@ impl Thrown {
                 return false;
             }
         }
-        self.age < MAX_FLIGHT && self.pos.y > -128.0
+        self.age < MAX_FLIGHT && !crate::physics::below_world(world, self.pos)
     }
 
     /// Llama spit's llama is still there (`getOwner()` resolves).
@@ -892,7 +970,7 @@ impl Thrown {
     /// the bottle's colour) and 1053 (the splash sound), then the
     /// experience as orbs thrown along `toward`.
     fn bottle_burst(&self, pos: DVec3, toward: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
-        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR });
+        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR, instant: false });
         events.push(EntityEvent::ExperienceBurst { pos, toward, points: bottle_experience(rng) });
     }
 
@@ -1001,6 +1079,26 @@ mod tests {
         let pig = fly(Mob::new(MobKind::Pig, DVec3::new(1.4, 0.0, 0.5), 0.0), &mut rng);
         assert_eq!(pig.health, MobKind::Pig.max_health());
         assert!(pig.vel.x.abs() > 0.1 || pig.vel.z.abs() > 0.1);
+    }
+
+    /// v1.14 Track 1: a bed of petals has no collision, so what is thrown
+    /// over one meets nothing in its cell.
+    #[test]
+    fn a_snowball_flies_over_petals() {
+        let mut world = Grid::flat(0);
+        for x in 1..=6 {
+            world.set(glam::IVec3::new(x, 0, 0), crate::world::overworld_blocks::PINK_PETALS);
+        }
+        let mut rng = Rng::new(3);
+        let from = DVec3::new(0.2, 0.6, 0.5);
+        let mut t = Thrown::launch(Kind::Snowball, PlayerId::HOST, from, DVec3::X, DVec3::ZERO, &mut rng);
+        let index = super::super::mob_index::MobIndex::default();
+        let mut events = Vec::new();
+        while t.update(
+            &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut events),
+            &index,
+        ) {}
+        assert!(t.pos.x > 4.0, "it fell to the ground, not onto the bed's cell: {}", t.pos);
     }
 
     #[test]
@@ -1460,5 +1558,32 @@ mod tests {
             });
             assert_eq!(hit, Some((glam::IVec3::new(6, 1, 0), lit)), "through {through:?}");
         }
+    }
+
+    /// v1.14 Track 19: `ProjectileDeflection.REVERSE` turns the spit itself
+    /// about as well, so it is not left flying backwards.
+    #[test]
+    fn a_breeze_turns_a_spit_about() {
+        let world = Grid::flat(0);
+        let mut rng = Rng::new(8);
+        let mut breeze = Mob::new(MobKind::Breeze, DVec3::new(2.5, 0.0, 0.5), 0.0);
+        breeze.uid = 9;
+        let mut index = super::super::mob_index::MobIndex::default();
+        index.rebuild(std::slice::from_ref(&breeze));
+        let mut t = Thrown::spit(DVec3::new(0.2, 1.0, 0.5), DVec3::new(4.0, 1.0, 0.5), 7, &mut rng);
+        let (ctx, boss, mut events) = (ctx(vec![]), Default::default(), Vec::new());
+        let mut turned = false;
+        for _ in 0..4 {
+            let mobs = std::slice::from_mut(&mut breeze);
+            let mut tick = ProjectileTick::at(&world, &ctx, mobs, &boss, &mut rng, &mut events);
+            assert!(t.update(&mut tick, &index));
+            assert_eq!(t.facing(1.0).x < 0.0, t.vel.x < 0.0, "it points the way it flies");
+            assert_eq!(t.facing(0.0).x < 0.0, t.vel.x < 0.0, "with no turn drawn between");
+            turned |= t.vel.x < 0.0;
+            if turned {
+                break;
+            }
+        }
+        assert!(turned, "the spit turned back");
     }
 }

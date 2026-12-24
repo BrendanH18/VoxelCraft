@@ -36,7 +36,7 @@ fn generator(dimension: Dimension) -> Arc<Generator> {
 
 /// Streams the world around `at` until every chunk the cells need is in
 /// and no generation job is pending.
-fn load(world: &mut World, at: IVec3, cells: &[IVec3]) {
+pub(super) fn load(world: &mut World, at: IVec3, cells: &[IVec3]) {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         world.update(at.as_dvec3());
@@ -60,10 +60,10 @@ fn ctx(at: IVec3, dimension: Dimension) -> Ctx {
 }
 
 /// A temporary save folder, removed when dropped.
-struct Folder(std::path::PathBuf);
+pub(super) struct Folder(std::path::PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         Self(std::env::temp_dir().join(format!("voxelcraft-m3-{name}-{}-{nanos}", std::process::id())))
     }
@@ -83,7 +83,7 @@ fn restart(folder: &Folder, world: &World, entities: &Entities, dimension: Dimen
 }
 
 /// [`restart`] onto a fresh generator `g` (of any generation).
-fn restart_on(folder: &Folder, world: &World, entities: &Entities, g: Arc<Generator>) -> (World, Entities) {
+pub(super) fn restart_on(folder: &Folder, world: &World, entities: &Entities, g: Arc<Generator>) -> (World, Entities) {
     let mut props = BTreeMap::new();
     props.insert("chests".to_string(), world.chests_to_string());
     props.insert("spawners".to_string(), world.spawners_to_string());

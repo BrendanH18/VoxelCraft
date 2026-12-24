@@ -1,11 +1,12 @@
 //! Compact render state for replicated mobs (LAN clients draw what the host simulates).
 //! Only fields models read are sent; gameplay state stays on the host.
+mod acts;
 mod appearance;
+mod monsters;
 
 use super::equipment::Slot;
 use super::{Mob, MobKind, villager::Profession};
 use crate::{color::DyeColor, inventory::StackName};
-use glam::DVec3;
 use serde_json::{Value, json};
 
 fn dye(v: &Value) -> Option<DyeColor> {
@@ -49,6 +50,10 @@ impl Mob {
         });
         if let Some(p) = &self.phantom {
             v["phantom_size"] = json!(p.size);
+        }
+        // v1.14 leftovers: how far off its name shows.
+        if let Some(names) = self.attributes.as_ref().and_then(|a| a.name_distances_json()) {
+            v["attributes"] = names;
         }
         // v1.9 Track 4: a zombie shaking toward its freezing conversion.
         if self.freeze_converting() {
@@ -117,7 +122,7 @@ impl Mob {
             v["polar_bear"] = json!({"standing":s.standing,"animation":s.animation});
         }
         if let Some(s) = &self.frog {
-            v["frog"] = json!({"variant":s.variant,"pose":s.pose,"tongue_ticks":s.tongue_ticks,"tongue":s.tongue.map(|(_,p)|p.to_array())});
+            v["frog"] = json!({"variant": s.variant});
         }
         if let Some(s) = &self.bat {
             v["bat_resting"] = json!(s.resting);
@@ -146,10 +151,6 @@ impl Mob {
         if let Some(styled) = self.name.styled_json() {
             v["name_text"] = styled;
         }
-        if let Some(p) = self.leash_pos {
-            v["leash"] = json!(p.to_array());
-            v["knot"] = json!(matches!(self.leash, Some(super::leash::Leash::Fence(_))));
-        }
         if let Some(s) = self.bee {
             v["bee"] = s.save();
             // v1.0 gap Track 7c: `shouldRoll`, which the bee's tumble
@@ -177,6 +178,10 @@ impl Mob {
                 "tame": a.owner.is_some(),
                 "horns": a.horns,
             });
+            // v1.14 Track 12: a one-horned goat's horn is its left.
+            if a.left_horn {
+                v["animal"]["left_horn"] = json!(true);
+            }
         }
         if let Some(s) = &self.mount {
             v["mount"] = json!({
@@ -190,13 +195,15 @@ impl Mob {
             }
         }
         if let Some(a) = &self.aquatic {
-            v["aquatic"] = json!({"variant": a.variant, "puff": a.puff});
+            v["aquatic"] = json!({"variant": a.variant});
             // v1.0 gap Track 7c: the squid's tentacle cycle, which its
             // client animation (`Squid.aiStep`'s `tentacleAngle`) follows.
             if matches!(self.kind, MobKind::Squid | MobKind::GlowSquid) {
                 v["aquatic"]["tentacle"] = json!(a.tentacle);
             }
+            super::aquatic::variant::write_look(self, &mut v["aquatic"]);
         }
+        super::aquatic::variant::write_turtle_look(self, &mut v);
         if let Some(villager) = &self.villager {
             v["villager"] = json!({
                 "profession": Profession::ALL.iter().position(|p| *p == villager.profession).unwrap_or(0),
@@ -251,6 +258,10 @@ impl Mob {
         {
             self.set_farm_variant(variant);
         }
+        self.attributes = v["attributes"]
+            .is_object()
+            .then(|| super::attributes::Attributes::from_json(&v["attributes"]))
+            .map(Box::new);
         // The host's next refresh (every 20 snapshots) calms it, so the
         // guest's copy outlasts the gap between refreshes.
         if self.kind == MobKind::Wolf {
@@ -316,16 +327,10 @@ impl Mob {
             s.animation =
                 v["polar_bear"]["animation"].as_f64().filter(|n| n.is_finite()).unwrap_or(0.0).clamp(0.0, 6.0) as f32;
         }
-        if let Some(s) = &mut self.frog {
-            if let Some(n) = v["frog"]["variant"].as_u64() {
-                s.variant = n.min(2) as u8;
-            }
-            s.pose = v["frog"]["pose"].as_u64().unwrap_or(0).min(4) as u8;
-            s.tongue_ticks = v["frog"]["tongue_ticks"].as_u64().unwrap_or(0).min(11) as u16;
-            s.tongue = v["frog"]["tongue"]
-                .as_array()
-                .filter(|p| p.len() == 3)
-                .and_then(|p| Some((0, glam::DVec3::new(p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()?))));
+        if let Some(s) = &mut self.frog
+            && let Some(n) = v["frog"]["variant"].as_u64()
+        {
+            s.variant = n.min(2) as u8;
         }
         if let Some(s) = &mut self.bat {
             s.resting = v["bat_resting"].as_bool().unwrap_or(s.resting);
@@ -367,17 +372,6 @@ impl Mob {
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
         self.name = StackName::from_record(&v["name"], &v["name_text"]);
         self.apply_custom_look(v);
-        self.leash_pos = v["leash"].as_array().and_then(|a| {
-            let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
-            p.is_finite().then_some(p)
-        });
-        self.leash = self.leash_pos.map(|p| {
-            if v["knot"] == true {
-                super::leash::Leash::Fence(p.floor().as_ivec3())
-            } else {
-                super::leash::Leash::Player(super::PlayerId::HOST)
-            }
-        });
         if self.kind == MobKind::Bee {
             let mut bee = super::bee::State::load(&v["bee"]);
             bee.rolling = v["bee_roll"] == true;
@@ -402,6 +396,7 @@ impl Mob {
             a.sleeping = w["sleeping"] == true;
             a.begging = w["begging"] == true;
             a.horns = small(&w["horns"]).unwrap_or(a.horns).min(2);
+            a.left_horn = w["left_horn"] == true;
             // Only "is tamed" matters for drawing (collars).
             a.owner = (w["tame"] == true).then_some(super::PlayerId::HOST);
         }
@@ -424,8 +419,9 @@ impl Mob {
             && w.is_object()
         {
             a.variant = small(&w["variant"]).unwrap_or(a.variant);
-            a.puff = small(&w["puff"]).unwrap_or(0).min(2);
+            super::aquatic::variant::apply_look(self, w);
         }
+        super::aquatic::variant::apply_turtle_look(self, v);
         if let Some(t) = v["aquatic"]["tentacle"].as_f64() {
             self.set_tentacle_cycle(t as f32);
         }
@@ -454,6 +450,7 @@ impl Mob {
         let ticks = ((dt / super::motion::TICK).round() as u32).max(1);
         let moved = (self.pos - self.previous_pos) / f64::from(ticks);
         for _ in 0..ticks {
+            super::mob_anim::water::follow_pitch(self, moved);
             self.advance_walk(moved);
         }
     }
@@ -463,6 +460,7 @@ impl Mob {
 mod tests {
     use super::*;
     use crate::{entity::MobKind, item::Item};
+    use glam::DVec3;
 
     /// v1.0 gap Track 7c: a guest's squid draws its tentacles from the
     /// host's cycle, and its bee tumbles while the host's rolls.

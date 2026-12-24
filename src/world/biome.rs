@@ -8,6 +8,8 @@
 //! mountain tops. Lush and dripstone caves are chosen underground from
 //! humidity and continentalness, like Java's cave biomes.
 
+use super::nether_biome::NetherBiome;
+
 /// A climate sample, in Java's parameter units (roughly `-1..1`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Climate {
@@ -128,6 +130,22 @@ biomes! {
     // oceans. Java's temperature is 0.0 with snow falling, so its grass,
     // foliage and water follow the cold group.
     IceCaves "ice_caves" 0.0 4,
+    // Only what a flat or Single Biome world chooses (v1.14 Track 0): no
+    // climate picks it.
+    TheVoid "the_void" 0.5 0,
+    // v1.14 Track 15: the Nether's and the End's biomes, in an Overworld
+    // made of one of them. The Nether and the End themselves keep theirs in
+    // `nether_biome` and `end`.
+    NetherWastes "nether_wastes" 2.0 2,
+    SoulSandValley "soul_sand_valley" 2.0 2,
+    CrimsonForest "crimson_forest" 2.0 2,
+    WarpedForest "warped_forest" 2.0 2,
+    BasaltDeltas "basalt_deltas" 2.0 2,
+    TheEnd "the_end" 0.5 0,
+    EndHighlands "end_highlands" 0.5 0,
+    EndMidlands "end_midlands" 0.5 0,
+    SmallEndIslands "small_end_islands" 0.5 0,
+    EndBarrens "end_barrens" 0.5 0,
 }
 
 impl Biome {
@@ -141,6 +159,30 @@ impl Biome {
             other => other,
         };
         Self::ALL.into_iter().find(|biome| biome.name() == name)
+    }
+
+    /// The Nether's own type of a Nether biome (Java's `#is_nether`).
+    pub fn nether(self) -> Option<NetherBiome> {
+        Some(match self {
+            Biome::NetherWastes => NetherBiome::NetherWastes,
+            Biome::CrimsonForest => NetherBiome::CrimsonForest,
+            Biome::WarpedForest => NetherBiome::WarpedForest,
+            Biome::SoulSandValley => NetherBiome::SoulSandValley,
+            Biome::BasaltDeltas => NetherBiome::BasaltDeltas,
+            _ => return None,
+        })
+    }
+
+    /// Java's `#is_end`.
+    pub fn is_end(self) -> bool {
+        use Biome::*;
+        matches!(self, TheEnd | EndHighlands | EndMidlands | SmallEndIslands | EndBarrens)
+    }
+
+    /// Java's `#is_overworld`: the biomes a climate can pick. The others
+    /// list none of the Overworld's carvers, features or structures.
+    pub fn is_overworld(self) -> bool {
+        self != Biome::TheVoid && !self.is_end() && self.nether().is_none()
     }
 
     pub fn is_ocean(self) -> bool {
@@ -254,7 +296,7 @@ impl Biome {
 
     /// No rain at all (Java's `hasPrecipitation` false).
     pub fn is_dry(self) -> bool {
-        self.temperature() > 1.0 && self != Biome::StonyPeaks
+        self.temperature() > 1.0 && self != Biome::StonyPeaks || !self.is_overworld()
     }
 
     /// Java 26.3 biome environment attribute, independent of altitude.
@@ -648,6 +690,14 @@ mod tests {
         assert!(DeepColdOcean.is_ocean() && DeepColdOcean.is_deep_ocean());
         assert!(SnowyPlains.is_cold() && !Plains.is_cold() && DeepFrozenOcean.is_cold());
         assert!(Desert.is_dry() && !StonyPeaks.is_dry());
+        // v1.14 Track 15: Java 26.4.1's `is_overworld` tag lists 57 biomes,
+        // `is_nether` and `is_end` five each, and The Void is in none.
+        assert_eq!(Biome::ALL.iter().filter(|b| b.is_overworld()).count(), 57);
+        assert_eq!(Biome::ALL.iter().filter_map(|b| b.nether()).collect::<Vec<_>>(), NetherBiome::ALL);
+        assert!(Biome::ALL.iter().filter_map(|b| Some((b, b.nether()?))).all(|(b, n)| b.name() == n.name()));
+        assert_eq!(Biome::ALL.iter().filter(|b| b.is_end()).count(), 5);
+        // None of the 11 has weather (`has_precipitation`).
+        assert!(Biome::ALL.iter().all(|b| b.is_overworld() || b.is_dry()));
         assert!(Plains.temperature_at(64) > Plains.temperature_at(300));
         assert!(WindsweptHills.temperature_at(140) < 0.15, "snowy hill tops");
     }

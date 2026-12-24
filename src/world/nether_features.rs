@@ -35,6 +35,30 @@ pub trait Level {
         self.block(p) == Block::AIR
     }
 
+    /// `ChunkGenerator.getSeaLevel`, which a basalt column rises out of the
+    /// lava below, and the level's bottom and height. The Nether's, unless a
+    /// Nether biome is elsewhere.
+    fn sea_level(&self) -> i32 {
+        SEA_LEVEL
+    }
+    fn bottom(&self) -> i32 {
+        0
+    }
+    fn build_height(&self) -> i32 {
+        BUILD_HEIGHT
+    }
+
+    /// `ChunkGenerator.getGenDepth`, which a huge fungus stays under.
+    fn gen_depth(&self) -> i32 {
+        GEN_DEPTH
+    }
+
+    /// `HugeFungusFeature.isReplaceable`: whether a huge fungus takes the
+    /// place of `b`, its stem or its hat.
+    fn fungus_replaces(&self, b: Block, stem: bool) -> bool {
+        fungus_replaceable(b, stem)
+    }
+
     /// Inclusive corners of the only blocks whose writes the caller keeps
     /// (terrain generation paints one chunk), when a feature may skip work
     /// that only decides writes elsewhere.
@@ -78,7 +102,7 @@ pub fn huge_fungus(level: &mut impl Level, rng: &mut Rng, origin: IVec3, wood: N
     if int(rng, 12) == 0 {
         height *= 2;
     }
-    if !planted && origin.y + height + 1 >= GEN_DEPTH {
+    if !planted && origin.y + height + 1 >= level.gen_depth() {
         return false;
     }
     let huge = !planted && float(rng) < 0.06;
@@ -103,7 +127,7 @@ fn place_stem(
             let corner = huge && dx.abs() == r && dz.abs() == r;
             for y in 0..h {
                 let p = origin + IVec3::new(dx, y, dz);
-                if !fungus_replaceable(level.block(p), true) {
+                if !level.fungus_replaces(level.block(p), true) {
                     continue;
                 }
                 if planted {
@@ -148,7 +172,7 @@ fn place_hat(
                 let corner = edge_x && edge_z;
                 let lower = y < start + 3;
                 let p = origin + IVec3::new(dx, y, dz);
-                if !fungus_replaceable(level.block(p), false) {
+                if !level.fungus_replaces(level.block(p), false) {
                     continue;
                 }
                 if planted && level.block(p - IVec3::Y) != Block::AIR && level.block(p) != Block::AIR {
@@ -391,7 +415,7 @@ pub fn basalt_pillar(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bo
     }
     let mut p = origin;
     while level.empty(p) {
-        if p.y <= 0 {
+        if p.y <= level.bottom() {
             return true;
         }
         level.place(p, Block::BASALT);
@@ -527,7 +551,7 @@ fn column_blocked(b: Block) -> bool {
 
 fn air_or_lava_ocean(level: &impl Level, p: IVec3) -> bool {
     let b = level.block(p);
-    b == Block::AIR || (b.is_lava() && p.y <= SEA_LEVEL)
+    b == Block::AIR || (b.is_lava() && p.y <= level.sea_level())
 }
 
 fn column_base(level: &impl Level, p: IVec3) -> bool {
@@ -576,7 +600,7 @@ fn column(level: &mut impl Level, center: IVec3, height: i32, reach: i32) -> boo
                 let mut q = p;
                 let mut left = distance;
                 let mut found = None;
-                while q.y > 1 && left > 0 {
+                while q.y > level.bottom() + 1 && left > 0 {
                     left -= 1;
                     if column_base(level, q) {
                         found = Some(q);
@@ -590,7 +614,7 @@ fn column(level: &mut impl Level, center: IVec3, height: i32, reach: i32) -> boo
                 let mut q = p;
                 let mut left = distance;
                 let mut found = None;
-                while q.y < BUILD_HEIGHT && left > 0 {
+                while q.y < level.build_height() && left > 0 {
                     left -= 1;
                     let b = level.block(q);
                     if column_blocked(b) {
@@ -799,20 +823,27 @@ pub fn glowstone(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
     true
 }
 
-/// Generation 7: `RandomNeighborSpreadFeature` of glowstone as Java runs
-/// it on the decorated level: a try places glowstone in air touching
-/// exactly one glowstone block, whichever feature placed it.
-pub fn glowstone_spread(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
-    level.place(origin, Block::GLOWSTONE);
-    let (attempts, xz, y) = GLOWSTONE_SPREAD;
+/// `RandomNeighborSpreadFeature.place`: `b` at the origin, then in air at
+/// `attempts` offsets round it wherever it touches exactly one block of
+/// `accepted`, whichever feature placed that.
+pub fn neighbour_spread(
+    level: &mut impl Level,
+    rng: &mut Rng,
+    origin: IVec3,
+    b: Block,
+    accepted: impl Fn(Block) -> bool,
+    attempts: i32,
+    offset: impl Fn(&mut Rng) -> IVec3,
+) {
+    level.place(origin, b);
     for _ in 0..attempts {
-        let p = origin + IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));
+        let p = origin + offset(rng);
         if !level.empty(p) {
             continue;
         }
         let mut touching = 0;
         for d in DIRECTIONS {
-            if level.block(p + d) == Block::GLOWSTONE {
+            if accepted(level.block(p + d)) {
                 touching += 1;
                 if touching > 1 {
                     break;
@@ -820,10 +851,38 @@ pub fn glowstone_spread(level: &mut impl Level, rng: &mut Rng, origin: IVec3) ->
             }
         }
         if touching == 1 {
-            level.place(p, Block::GLOWSTONE);
+            level.place(p, b);
         }
     }
+}
+
+/// Generation 7: `RandomNeighborSpreadFeature` of glowstone as Java runs
+/// it on the decorated level.
+pub fn glowstone_spread(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
+    let (attempts, xz, y) = GLOWSTONE_SPREAD;
+    let offset = |rng: &mut Rng| IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));
+    neighbour_spread(level, rng, origin, Block::GLOWSTONE, |b| b == Block::GLOWSTONE, attempts, offset);
     true
+}
+
+/// `CountOnEveryLayerPlacement.findOnGroundYPosition`: down a column from
+/// `top`, the `layer`-th open (air, water or lava) height over a block that
+/// is neither open nor bedrock. `block` reads the column; nothing under
+/// `bottom` is ground.
+pub fn ground_on_layer(block: impl Fn(i32) -> Block, top: i32, bottom: i32, mut layer: u32) -> Option<i32> {
+    let open = |b: Block| b == Block::AIR || b.is_fluid();
+    let mut current = block(top);
+    for y in (bottom + 1..=top).rev() {
+        let below = block(y - 1);
+        if !open(below) && open(current) && below != Block::BEDROCK {
+            if layer == 0 {
+                return Some(y);
+            }
+            layer -= 1;
+        }
+        current = below;
+    }
+    None
 }
 
 /// `OreFeature.place` replacing netherrack with `state` (the Nether's ores
@@ -909,9 +968,10 @@ pub fn ore(level: &mut impl Level, rng: &mut Rng, origin: IVec3, size: i32, stat
 /// netherrack at or below the origin, every netherrack within a box of
 /// three sampled radii and the largest radius's Manhattan distance.
 pub fn blobs(level: &mut impl Level, rng: &mut Rng, origin: IVec3, state: Block, radius: (i32, i32)) -> bool {
-    let mut c = IVec3::new(origin.x, origin.y.clamp(1, BUILD_HEIGHT - 1), origin.z);
+    let lowest = level.bottom() + 1;
+    let mut c = IVec3::new(origin.x, origin.y.clamp(lowest, level.build_height() - 1), origin.z);
     loop {
-        if c.y <= 1 {
+        if c.y <= lowest {
             return false;
         }
         if level.block(c) == Block::NETHERRACK {
@@ -990,25 +1050,8 @@ fn vine_column(level: &mut impl Level, rng: &mut Rng, origin: IVec3, dir: IVec3,
 /// and a hundred vine columns hung where air meets netherrack or wart.
 pub fn weeping_vines_26(level: &mut impl Level, rng: &mut Rng, origin: IVec3) -> bool {
     let (attempts, xz, y) = WART_SPREAD;
-    level.place(origin, nb::NETHER_WART_BLOCK);
-    for _ in 0..attempts {
-        let p = origin + IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));
-        if !level.empty(p) {
-            continue;
-        }
-        let mut touching = 0;
-        for d in DIRECTIONS {
-            if roof(level.block(p + d)) {
-                touching += 1;
-                if touching > 1 {
-                    break;
-                }
-            }
-        }
-        if touching == 1 {
-            level.place(p, nb::NETHER_WART_BLOCK);
-        }
-    }
+    let offset = |rng: &mut Rng| IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));
+    neighbour_spread(level, rng, origin, nb::NETHER_WART_BLOCK, roof, attempts, offset);
     let (count, xz, y) = VINE_PLACEMENT;
     for _ in 0..count {
         let p = origin + IVec3::new(xz.sample(rng), y.sample(rng), xz.sample(rng));

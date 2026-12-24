@@ -542,10 +542,15 @@ impl World {
     /// `ChunkMap.scheduleUnload`): their blocks if changed, block entities,
     /// ticks, and no entities (the entity pass stores those next).
     pub(super) fn evict_chunks(&mut self, chunks: &[IVec3]) {
-        if !self.writes_records() || chunks.is_empty() {
+        if chunks.is_empty() {
             return;
         }
         let set: FxHashSet<IVec3> = chunks.iter().copied().collect();
+        // v1.14 Track 2: the leaves of changes that still wait.
+        self.finish_leaves_in(&set);
+        if !self.writes_records() {
+            return;
+        }
         for &pos in chunks {
             self.store_falling(pos);
         }
@@ -622,6 +627,8 @@ impl World {
         if !self.writes_records() {
             return 0;
         }
+        // v1.14 Track 2: the leaves of the last tick's changes.
+        self.finish_leaves();
         let loaded: FxHashSet<IVec3> = self.chunks.keys().copied().collect();
         let loading = self.gen_in_flight.clone();
         let orphan = |c: IVec3| !loaded.contains(&c) && !loading.contains(&c);

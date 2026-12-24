@@ -369,6 +369,7 @@ pub(super) fn biome_list(biome: Biome, category: MobCategory) -> &'static [Monst
         (Biome::LushCaves, MobCategory::WaterAmbient) => &LIST_27,
         (Biome::DripstoneCaves, MobCategory::Ambient) => &LIST_1,
         (Biome::DripstoneCaves, MobCategory::UndergroundWaterCreature) => &LIST_2,
+        _ if !biome.is_overworld() => foreign_list(biome, category),
         _ => &[],
     }
 }
@@ -439,6 +440,17 @@ pub(super) fn dimension_list(
         _ => &[],
     }
 }
+/// v1.14 Track 15: a biome's list where it is in the Overworld and another
+/// dimension's own: the same one, since Java's lists are the biomes'. The
+/// Void's are empty.
+pub(super) fn foreign_list(biome: Biome, category: MobCategory) -> &'static [MonsterSpawn] {
+    match biome.nether() {
+        Some(nether) => dimension_list(nether, category),
+        None if biome.is_end() => end_list(category),
+        None => &[],
+    }
+}
+
 pub(super) fn end_list(category: MobCategory) -> &'static [MonsterSpawn] {
     if category == MobCategory::Monster { &THE_END_MONSTER } else { &[] }
 }
@@ -450,7 +462,8 @@ mod tests {
     fn ambient_lists_resolve_bats_and_leave_deep_dark_empty() {
         for b in Biome::ALL {
             assert!(biome_list(b, MobCategory::Ambient).iter().all(|s| s.mob.kind() == Some(MobKind::Bat)), "{b:?}");
-            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), b == Biome::DeepDark);
+            let none = b == Biome::DeepDark || !b.is_overworld();
+            assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), none);
         }
     }
     /// Java 26.4's ice caves' list for a category, as `(mob, weight, min, max)`.
@@ -491,9 +504,18 @@ mod tests {
         for biome in Biome::ALL {
             // `deep_dark` has no spawn settings at all (Java's
             // `OverworldBiomes.deepDark` registers none); the fixture
-            // predates the biome here.
-            if biome == Biome::DeepDark {
+            // predates the biome here. Nor has `the_void`.
+            if matches!(biome, Biome::DeepDark | Biome::TheVoid) {
                 assert!(categories.iter().all(|&(c, _)| biome_list(biome, c).is_empty()));
+                continue;
+            }
+            // Another dimension's has the list it has there, compared below.
+            if !biome.is_overworld() {
+                let ids = |list: &[MonsterSpawn]| list.iter().map(|e| e.mob.id()).collect::<Vec<_>>();
+                for (category, _) in categories {
+                    let there = biome.nether().map_or(end_list(category), |nether| dimension_list(nether, category));
+                    assert_eq!(ids(biome_list(biome, category)), ids(there), "{biome:?} {category:?}");
+                }
                 continue;
             }
             for (category, name) in categories {

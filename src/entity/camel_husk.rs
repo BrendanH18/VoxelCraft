@@ -69,7 +69,12 @@ fn horse_rear(vehicle: &Mob) -> DVec3 {
 impl Entities {
     /// The riders `Husk.finalizeSpawn` and `Drowned.finalizeSpawn` add to
     /// the natural spawn just pushed as the last mob.
-    pub(super) fn natural_jockeys<W: MobWorld + ?Sized>(&mut self, world: &W, biome: Biome) {
+    pub(super) fn natural_jockeys<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        biome: Biome,
+        group: &mut super::monster_spawns::PackGroup,
+    ) {
         let Some(last) = self.mobs.len().checked_sub(1) else { return };
         let (kind, pos) = (self.mobs[last].kind, self.mobs[last].pos);
         match kind {
@@ -105,24 +110,17 @@ impl Entities {
             }
             // v1.0 R2: `Spider.finalizeSpawn` (not the cave spider's): on
             // Hard, with chance 0.1 times the local difficulty's special
-            // multiplier, it keeps an infinite effect
-            // (`SpiderEffectsGroupData.setRandomEffect`: nextInt(5) 0-1
-            // Speed, 2 Strength, 3 Regeneration, 4 Invisibility). Its one
-            // in a hundred skeleton jockey isn't made: spiders aren't mob
-            // mounts here.
+            // multiplier, a pack keeps an infinite effect. v1.14 Track 5:
+            // the first of the pack rolls it for all (`entity::jockeys`,
+            // which also puts a skeleton on one in a hundred).
             MobKind::Spider => {
                 let special = crate::simulation::difficulty::special_multiplier(self.local_difficulty_at(pos));
-                if self.difficulty == crate::simulation::difficulty::Difficulty::Hard
-                    && self.rng.next_f32() < 0.1 * special
-                {
-                    use crate::simulation::effects::{Effect, INFINITE};
-                    let effect = match self.rng.next_int(5) {
-                        0 | 1 => Effect::Speed,
-                        2 => Effect::Strength,
-                        3 => Effect::Regeneration,
-                        _ => Effect::Invisibility,
-                    };
-                    self.mobs[last].effects.add(effect, 0, INFINITE);
+                let difficulty = self.difficulty;
+                let rng = &mut self.rng;
+                let effect =
+                    *group.spider.get_or_insert_with(|| super::jockeys::spider_effect(difficulty, special, rng));
+                if let Some(effect) = effect {
+                    self.mobs[last].effects.add(effect, 0, crate::simulation::effects::INFINITE);
                 }
             }
             _ => {}
@@ -175,6 +173,10 @@ impl Entities {
             let stick = Stack::new(crate::item::Item::WARPED_FUNGUS_ON_A_STICK, 1);
             m.equipment.set(super::equipment::Slot::MainHand, Some(stick));
             m.held = Some(super::nether::Weapon::None);
+            // v1.14 Track 5: `ZombieGroupData(getSpawnAsBabyOdds, false)`:
+            // it may be a baby, but brings no chicken.
+            let rider = self.mobs.len() - 1;
+            self.share_babies(rider, &mut Default::default());
         } else {
             // `setAge(-24000)`.
             m.baby = true;
@@ -239,7 +241,10 @@ impl Entities {
                 let uid = m.riding.filter(|v| v & MOB_VEHICLE != 0)? & !MOB_VEHICLE;
                 let &i = vehicles.get(&uid)?;
                 let n = seated.entry(uid).or_default();
-                let offset = if m.kind == MobKind::Piglin && m.baby {
+                let offset = if m.baby && super::zombie::calls_reinforcements(m.kind) {
+                    // v1.14 Track 5: `BABY_DIMENSIONS`' `VEHICLE` attachment.
+                    if m.kind == MobKind::ZombieVillager { 0.125 } else { 0.1875 }
+                } else if m.kind == MobKind::Piglin && m.baby {
                     // The baby piglin's own `VEHICLE` attachment.
                     super::piglin_ride::BABY_PIGLIN_VEHICLE_ATTACHMENT
                 } else {

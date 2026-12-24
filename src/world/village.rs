@@ -19,8 +19,10 @@ use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::fortress::Feature;
 use super::jigsaw::{self, Placed};
 use super::structure::{Bounds, Oriented, Paint, Rng};
+use super::structure_search::Target;
 use super::terrain::Generation;
 use super::terrain::{Biome, Dimension, Generator, SEA_LEVEL};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -53,6 +55,15 @@ impl Style {
             Biome::SnowyPlains => Self::Snowy,
             _ => return None,
         })
+    }
+    /// R8b (GEN-05b): the village style whose biomes hold the centre of the
+    /// start piece's box (`JigsawPlacement.addPieces`' stub: its middle
+    /// column, `(min + max) / 2`, at its `WORLD_SURFACE_WG` first free
+    /// height; `isValidBiome` reads that quart's noise biome).
+    fn at_start(g: &Generator, b: Bounds) -> Option<Self> {
+        let (x, z) = ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
+        let y = surface(g, x, z) + 1;
+        Self::of(g.biome_at(IVec3::new(x, y.div_euclid(4) * 4, z)))
     }
     fn materials(self) -> (Block, Block, Block) {
         match self {
@@ -536,26 +547,26 @@ impl Resident {
 
 /// The top block of a column, water included.
 fn surface(g: &Generator, x: i32, z: i32) -> i32 {
-    g.column(x, z).height.max(SEA_LEVEL - 1)
+    g.column(x, z).height.max(g.sea_surface())
 }
 
 impl Village {
-    /// R8b (GEN-05b): the village style whose biomes hold the start piece's
-    /// centre (`JigsawPlacement.addPieces`' stub: the start box's middle
-    /// column, `(min + max) / 2`, at its `WORLD_SURFACE_WG` first free
-    /// height; `isValidBiome` reads that quart's noise biome).
+    /// [`Style::at_start`] of the village as it stands.
+    #[cfg(test)]
     fn start_style(&self, g: &Generator) -> Option<Style> {
-        let b = self.placed.first()?.bounds;
-        let (x, z) = ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
-        let y = surface(g, x, z) + 1;
-        Style::of(g.biome_at(IVec3::new(x, y.div_euclid(4) * 4, z)))
+        Style::at_start(g, self.placed.first()?.bounds)
+    }
+
+    /// What generation 4 and later assemble from. Generation 11 has Java
+    /// 26.4's connector names; the templates (and so painting through
+    /// `library`) are the same.
+    fn templates(g: &Generator) -> &'static jigsaw::Library {
+        if g.generation >= Generation::V11 { catalogue::library_v11() } else { catalogue::library() }
     }
 
     fn generate(g: &Generator, center: IVec3, style: Style, seed: u64) -> Self {
         if g.generation >= Generation::V4 {
-            // Generation 11 assembles with Java 26.4's connector names; the
-            // templates (and so painting through `library`) are the same.
-            let lib = if g.generation >= Generation::V11 { catalogue::library_v11() } else { catalogue::library() };
+            let lib = Self::templates(g);
             let settings = jigsaw::Settings { start_pool: style.start_pool(), max_depth: 6, max_distance: 80 };
             let at = IVec2::new(center.x, center.z);
             let placed = if g.generation >= Generation::V7 {
@@ -710,7 +721,7 @@ impl Village {
 
     fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         if self.v4 {
-            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
+            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(g.sea_surface());
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
             let (v4, v7) = (V4Palette(self.style), V7Palette(self.style));
@@ -723,7 +734,7 @@ impl Village {
             return;
         }
         if !self.placed.is_empty() {
-            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(SEA_LEVEL - 1);
+            let surface = |x: i32, z: i32| g.terrain_column(x, z).height.max(g.sea_surface());
             let solid = |x: i32, z: i32| g.terrain_column(x, z).height;
             let ground = jigsaw::Ground { surface: &surface, solid: &solid };
             jigsaw::paint(jigsaw::villages(), &self.placed, &self.style, &ground, blocks, base);
@@ -756,7 +767,7 @@ impl Village {
             }
             let ground =
                 |x: i32, z: i32, from: i32, to: i32| from > g.column(x, z).height && to > g.column(x, z).height;
-            let mut p = Paint { blocks, base, top: chunk.max, piece, open: &ground, pillar: stone };
+            let mut p = Paint { blocks, base, top: chunk.max, piece, open: &ground, pillar: stone, floor: 1 };
             match piece.kind {
                 Kind::Meeting => {
                     p.fill(0, 0, 0, 8, 30, 8, Block::AIR);
@@ -872,40 +883,50 @@ impl Villages {
         (region * SPACING + IVec2::new(r.next_bounded(SPACING - SEPARATION), r.next_bounded(SPACING - SEPARATION))) * 16
     }
     fn start(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return None;
         }
         let at = self.candidate(region);
         let c = g.column(at.x, at.y);
-        if c.height <= SEA_LEVEL {
+        // Where the sea has biomes of its own, land under it is none of
+        // theirs; Java asks for no height, so that they stand on the water of
+        // a world of one biome too.
+        if !g.dry_start(c.height) {
             return None;
         }
-        Some((IVec3::new(at.x, c.height + 1, at.y), Style::of(c.biome)?))
+        Some((IVec3::new(at.x, surface(g, at.x, at.y) + 1, at.y), Style::of(c.biome)?))
+    }
+    fn layout_seed(&self, region: IVec2) -> u64 {
+        super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT)
+    }
+    /// Where the village of placement region `region` starts and which kind
+    /// it is, without building it. Before generation 7 the ground may still
+    /// turn it away as it is built.
+    fn styled(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
+        let (at, first) = self.start(g, region)?;
+        if g.generation < Generation::V7 {
+            return Some((at, first));
+        }
+        // R8b (GEN-05b): `Structure.isValidBiome` at the start piece's
+        // centre. Java tries each village structure of the set
+        // (`tryGenerateStructure`); the one whose biomes hold its start
+        // piece's centre is built, so a village whose centre lies in another
+        // village biome takes that style.
+        let (lib, seed) = (Village::templates(g), self.layout_seed(region));
+        let there = |style: Style| {
+            let b = jigsaw::start_box(lib, style.start_pool(), IVec2::new(at.x, at.z), seed)?;
+            Style::at_start(g, b)
+        };
+        let second = there(first)?;
+        (second == first || there(second) == Some(second)).then_some((at, second))
     }
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Village>> {
         if let Some(v) = self.cache.lock().unwrap().get(&region) {
             return v.clone();
         }
         let v = self
-            .start(g, region)
-            .and_then(|(at, style)| {
-                let seed = super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT);
-                let v = Village::generate(g, at, style, seed);
-                if g.generation < Generation::V7 {
-                    return Some(v);
-                }
-                // R8b (GEN-05b): `Structure.isValidBiome` at the start
-                // piece's centre. Java tries each village structure of the
-                // set (`tryGenerateStructure`); the one whose biomes hold
-                // its start piece's centre is built, so a village whose
-                // centre lies in another village biome takes that style.
-                match v.start_style(g) {
-                    Some(s) if s == style => Some(v),
-                    Some(s) => Some(Village::generate(g, at, s, seed)).filter(|w| w.start_style(g) == Some(s)),
-                    None => None,
-                }
-            })
-            .map(Arc::new)
+            .styled(g, region)
+            .map(|(at, style)| Arc::new(Village::generate(g, at, style, self.layout_seed(region))))
             .filter(|v| g.generation < Generation::V3 || !v.placed.is_empty());
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT
@@ -928,7 +949,7 @@ impl Villages {
     }
     fn visit_margin(&self, g: &Generator, base: IVec3, margin: i32, mut f: impl FnMut(&Village)) {
         let extent = EXTENT + margin;
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return;
         }
         for z in (base.z - extent).div_euclid(REGION)..=(base.z + CHUNK_SIZE_I - 1 + extent).div_euclid(REGION) {
@@ -1016,28 +1037,18 @@ impl Villages {
         })
     }
 
-    /// Map locate: first matching candidate on the first occupied placement ring.
+    /// The chunk the village of placement region `region` starts in, if one
+    /// (of `style`) generates there.
+    pub(super) fn start_in(&self, g: &Generator, region: IVec2, style: Option<Style>) -> Option<IVec2> {
+        let (at, _) = self.styled(g, region).filter(|s| style.is_none_or(|want| want == s.1))?;
+        // Only generations 3 to 6 fit the start piece to the ground.
+        let fitted = (Generation::V3..Generation::V7).contains(&g.generation);
+        (!fitted || self.get(g, region).is_some()).then(|| IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16)))
+    }
+
+    /// Where a map to a village of `style` leads.
     pub fn locate_style(&self, g: &Generator, from: IVec3, style: Style, max_rings: i32) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld {
-            return None;
-        }
-        let home = IVec2::new(from.x, from.z).div_euclid(IVec2::splat(REGION));
-        for r in 0..=max_rings {
-            for x in -r..=r {
-                for z in -r..=r {
-                    if x.abs() != r && z.abs() != r {
-                        continue;
-                    }
-                    if let Some((at, s)) = self.start(g, home + IVec2::new(x, z))
-                        && s == style
-                        && (g.generation < Generation::V3 || self.get(g, home + IVec2::new(x, z)).is_some())
-                    {
-                        return Some(IVec3::new(at.x.div_euclid(16) * 16, 0, at.z.div_euclid(16) * 16));
-                    }
-                }
-            }
-        }
-        None
+        super::structure_search::find(g, &[Target::Village(Some(style))], from, max_rings, &|_| false)
     }
     pub fn nearest(&self, g: &Generator, from: IVec3) -> Option<IVec3> {
         if g.dimension != Dimension::Overworld {
@@ -1599,5 +1610,52 @@ mod registration_tests {
         }
         println!("{found} generation 7 villages; {refused} candidates refused at their start piece");
         assert!(found > 5);
+    }
+
+    /// A search asks hundreds of candidates which kind they are. It answers
+    /// without building one, and says what building it does.
+    #[test]
+    fn a_search_builds_no_village() {
+        let regions = || (-7..=7).flat_map(|z| (-7..=7).map(move |x| IVec2::new(x, z)));
+        let everywhere = |g: &Generator, style| regions().map(|r| g.villages.start_in(g, r, style)).collect::<Vec<_>>();
+        let styles = [Style::Plains, Style::Desert, Style::Savanna, Style::Taiga, Style::Snowy];
+        for generation in [Generation::V2, Generation::V7, Generation::V12] {
+            let g = Generator::with_generation(42, Dimension::Overworld, generation);
+            let any = everywhere(&g, None);
+            let each = styles.map(|style| everywhere(&g, Some(style)));
+            assert!(g.villages.cache.lock().unwrap().is_empty(), "{generation:?}");
+            assert!(any.iter().flatten().count() > 5, "{generation:?}");
+            for (i, region) in regions().enumerate() {
+                let start =
+                    |v: Arc<Village>| (IVec2::new(v.center.x, v.center.z).div_euclid(IVec2::splat(16)), v.style);
+                let built = g.villages.get(&g, region).map(start);
+                assert_eq!(any[i], built.map(|b| b.0), "{generation:?} {region}");
+                for (style, found) in styles.iter().zip(&each) {
+                    assert_eq!(
+                        found[i],
+                        built.filter(|b| b.1 == *style).map(|b| b.0),
+                        "{generation:?} {region} {style:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Generations 3 to 6 drop pieces that don't fit the ground, the first
+    /// among them, so there only the building tells whether there is one.
+    #[test]
+    fn a_search_in_an_older_world_builds_only_its_own_kind() {
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V4);
+        for z in -7..=7 {
+            for x in -7..=7 {
+                let region = IVec2::new(x, z);
+                let found = g.villages.start_in(&g, region, Some(Style::Desert));
+                let built = g.villages.cache.lock().unwrap().len();
+                let village = g.villages.get(&g, region);
+                assert_eq!(found.is_some(), village.as_ref().is_some_and(|v| v.style == Style::Desert), "{region}");
+                g.villages.cache.lock().unwrap().clear();
+                assert!(built == 0 || g.villages.start(&g, region).is_some_and(|s| s.1 == Style::Desert), "{region}");
+            }
+        }
     }
 }

@@ -337,7 +337,7 @@ impl Mob {
         if !world.loaded(cell) {
             return false;
         }
-        let min_y = crate::world::chunk::WORLD_MIN_Y;
+        let min_y = world.min_y();
         let mut ground = None;
         while cell.y > min_y {
             cell -= IVec3::Y;
@@ -370,6 +370,7 @@ impl Mob {
         });
         events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: from + DVec3::Y });
         events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: to + DVec3::Y });
+        self.teleported = Some(from);
         self.pos = to;
         self.previous_pos = to;
         self.vel = DVec3::ZERO;
@@ -530,7 +531,8 @@ impl Mob {
             && below != Block::AIR
             && below != Block::BEDROCK
             && physics::full_collision(world, cell - IVec3::Y)
-            && carried.can_stay_on(below)
+            && crate::world::plant_soils::stands_on(carried, below)
+            && (carried != Block::CACTUS || crate::world::cactus::survives(|p| world.block(p), cell))
             && !occupied(cell);
         if ok {
             // R12e: `Block.updateFromNeighbourShapes` before the placement:

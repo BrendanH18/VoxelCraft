@@ -4,15 +4,16 @@
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
+mod create;
 mod mods;
 mod mods_differ;
 
-use super::create::CreateWorld;
+use super::create::{self as create_world, CreateWorld};
 use super::edit::EditWorld;
 use super::home::Home;
 use super::prompts::BackupConfirm;
@@ -72,6 +73,8 @@ pub(in crate::app) struct Host {
     /// v1.13 Track 9: this launch's mods, and the links opened.
     pub mods: std::sync::Arc<voxelcraft::mods::Installed>,
     pub links: Vec<String>,
+    /// v1.14 Track 17: the modifier keys held.
+    modifiers: ModifiersState,
 }
 
 impl Host {
@@ -95,6 +98,7 @@ impl Host {
             mod_list: ModList::default(),
             mods: Default::default(),
             links: Vec::new(),
+            modifiers: ModifiersState::empty(),
         }
     }
 
@@ -157,6 +161,9 @@ impl TitleHost for Host {
     }
     fn copy_text(&mut self, text: &str) {
         self.copied = Some(text.to_string());
+    }
+    fn modifiers(&self) -> ModifiersState {
+        self.modifiers
     }
     fn update_offer(&self) -> Option<String> {
         self.offer.clone()
@@ -239,18 +246,19 @@ pub(in crate::app) fn click(stack: &mut Stack<Host>, host: &mut Host, index: usi
     out
 }
 
-/// Ticks until `done` or a few seconds pass (backups run on a thread).
+/// Ticks until `done` (backups run on a thread).
 fn tick_until(stack: &mut Stack<Host>, host: &mut Host, done: impl Fn(&Stack<Host>, &Host) -> bool) -> Option<Action> {
-    for _ in 0..500 {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
         if let Some(out) = stack.tick(host, SIZE) {
             return Some(out);
         }
         if done(stack, host) {
             return None;
         }
+        assert!(Instant::now() < until, "timed out");
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("timed out");
 }
 
 /// Rows of the world list currently in the widget list.
@@ -727,7 +735,7 @@ fn recreate_fills_create_new_world_from_the_world() {
         ("One Life", Some(42), GameMode::Survival, true, Difficulty::Hard)
     );
     let world = worlds::summary(&host.saves, "base").unwrap();
-    let mut stack = over_title(CreateWorld::recreate(&world));
+    let mut stack = over_title(CreateWorld::recreate(&mut host, &world));
     let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Survival, false, Difficulty::Easy));
@@ -737,9 +745,57 @@ fn recreate_fills_create_new_world_from_the_world() {
     // one has them on.
     assert!(!world.commands && !new.allow_commands);
     let future = worlds::summary(&host.saves, "future").unwrap();
-    let mut stack = over_title(CreateWorld::recreate(&future));
+    let mut stack = over_title(CreateWorld::recreate(&mut host, &future));
     let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
     assert!(future.commands && new.unwrap().allow_commands);
+}
+
+/// v1.14 Track 0: Re-Create keeps the old world's type, structures and
+/// bonus chest (`WorldCreationUiState`'s settings of the world), and the new
+/// world gets a chest of its own.
+#[test]
+fn recreate_keeps_the_worlds_type() {
+    use crate::world::world_type::{WorldKind, WorldOptions};
+    let mut host = Host::new("recreate-type");
+    let single = WorldKind::preset("single_biome_surface").unwrap();
+    let plains = single.to_json();
+    host.world("hard", "name=Hard\nhardcore=true\nbonus_chest=placed\n", 3);
+    host.world("debug", "name=Debug\nworld_type={\"type\":\"minecraft:debug\"}\nbonus_chest=placed\n", 2);
+    host.world("sky", &format!("name=Sky\nworld_type={plains}\ngenerate_structures=false\nbonus_chest=placed\n"), 1);
+    let mut again = |dir: &str| {
+        let world = worlds::summary(&host.saves, dir).unwrap();
+        let mut stack = over_title(CreateWorld::recreate(&mut host, &world));
+        let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+        let new = new.unwrap();
+        (new.options, new.bonus_chest)
+    };
+    assert_eq!(again("sky"), (WorldOptions { kind: single, structures: false }, true));
+    // `isBonusChest` and `isGenerateStructures`: no chest in Hardcore, and
+    // neither in a Debug world, whatever the old world had.
+    assert_eq!(again("hard"), (WorldOptions::default(), false));
+    assert_eq!(again("debug"), (WorldOptions { kind: WorldKind::Debug, structures: false }, false));
+    // A world made on the screen as it opens is a default one.
+    let mut stack = over_title(CreateWorld::new());
+    let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+    let new = new.unwrap();
+    assert_eq!((new.options, new.bonus_chest), (WorldOptions::default(), false));
+}
+
+/// `WorldListEntry.recreateWorld`: a world whose options can't be read has
+/// no settings to copy, so an error is shown instead of the create screen,
+/// which would make another kind of world of its name and seed.
+#[test]
+fn a_world_with_unknown_options_is_not_recreated() {
+    let mut host = Host::new("recreate-unknown");
+    host.world("caves", "name=Caves\nworld_type={\"type\":\"minecraft:caves\"}\n", 1);
+    let mut stack = stack_at(&host);
+    assert!(click(&mut stack, &mut host, 1).is_none(), "one click selects");
+    let recreate = buttons(&stack, &host)[4];
+    assert!(recreate.1);
+    click(&mut stack, &mut host, recreate.0);
+    assert_eq!((stack.depth(), buttons(&stack, &host).len()), (3, 1), "a message with one button");
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(stack.depth(), 2, "back at the list");
 }
 
 #[test]
@@ -763,20 +819,20 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     // Hardcore, and the player's choice holds across modes after that.
     let mut stack = over_title(CreateWorld::new());
     let allow_label = |host: &Host, screen: &CreateWorld| {
-        let w = screen.widgets(host, SIZE).into_iter().find(|w| w.id == super::create::Id::AllowCommands).unwrap();
+        let w = screen.widgets(host, SIZE).into_iter().find(|w| w.id == create_world::Id::AllowCommands).unwrap();
         let crate::app::gui::Kind::Button(label) = w.kind else { panic!() };
         (label, w.enabled)
     };
     let mut screen = CreateWorld::new();
     assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), true));
-    screen.activate(&mut host, super::create::Id::Mode);
+    screen.activate(&mut host, create_world::Id::Mode);
     assert_eq!(allow_label(&host, &screen), ("Allow Cheats: OFF".to_string(), false), "Hardcore greys it");
-    screen.activate(&mut host, super::create::Id::AllowCommands);
+    screen.activate(&mut host, create_world::Id::AllowCommands);
     assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF");
-    screen.activate(&mut host, super::create::Id::Mode);
+    screen.activate(&mut host, create_world::Id::Mode);
     assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: ON", "Creative");
-    screen.activate(&mut host, super::create::Id::AllowCommands);
-    screen.activate(&mut host, super::create::Id::Mode);
+    screen.activate(&mut host, create_world::Id::AllowCommands);
+    screen.activate(&mut host, create_world::Id::Mode);
     assert_eq!(allow_label(&host, &screen).0, "Allow Cheats: OFF", "turned off by hand, still off in Survival");
     // The same through the stack: a click on the toggle, then Create.
     assert!(stack.peek(&host, SIZE).0.slots[allow].focusable);
@@ -789,10 +845,11 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Up, SIZE);
     let (shape, _) = stack.peek(&host, SIZE);
-    assert_eq!(shape.slots.len(), 6, "World tab: the seed field and the footer");
+    assert_eq!(shape.slots.len(), 10, "World tab: the type, Customize, the seed, two switches and the footer");
+    stack.nav(&mut host, Nav::Down, SIZE);
     stack.nav(&mut host, Nav::Down, SIZE);
     typed(&mut stack, &mut host, "-7");
-    let (_, new) = played(click(&mut stack, &mut host, 4)).unwrap();
+    let (_, new) = played(click(&mut stack, &mut host, 8)).unwrap();
     assert_eq!(new.unwrap().seed, Some(-7i64 as u64));
     // v1.0 final F6: More has Game Rules and (v1.6 Track 1) Data Packs,
     // which opens Select Data Packs; the rules chosen there go with the new
@@ -843,7 +900,7 @@ fn screens_fit_every_window() {
         ("select", &|h| Box::new(SelectWorld::new(h))),
         ("edit", &|_| Box::new(EditWorld::new(&world, Default::default()))),
         ("create", &|_| Box::new(CreateWorld::new())),
-        ("recreate", &|_| Box::new(CreateWorld::recreate(&world))),
+        ("recreate", &|_| Box::new(CreateWorld::recreate(&mut Host::new("fits-recreate"), &world))),
         ("backup", &|_| Box::new(BackupConfirm::downgrade(world.clone(), crate::update::Version(99, 0, 0)))),
         // v1.0 Track 1: with and without something to restore from.
         ("recover", &|h| Box::new(super::recover::RecoverWorld::new(h, "future", Default::default()))),
@@ -860,9 +917,16 @@ pub(in crate::app) type Make<'a> = &'a dyn Fn(&Host) -> Box<dyn gui::Dyn<Host>>;
 
 /// Whether a screen fits every window size and Tab reaches all of it.
 pub(in crate::app) fn fits(host: &mut Host, name: &str, make: Make) {
+    fits_open(host, name, &|host, stack| {
+        stack.run(Step::Push(make(host)));
+    });
+}
+
+/// [`fits`] for the top screen of what `open` opens.
+fn fits_open(host: &mut Host, name: &str, open: &dyn Fn(&Host, &mut Stack<Host>)) {
     for size in SIZES {
         let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
-        stack.run(Step::Push(make(host)));
+        open(host, &mut stack);
         let (shape, _) = stack.peek(host, size);
         for (i, slot) in shape.slots.iter().enumerate().filter(|(_, s)| s.shown) {
             let [x, y, w, h] = slot.rect;
@@ -890,7 +954,8 @@ pub(in crate::app) fn fits(host: &mut Host, name: &str, make: Make) {
         }
         seen.sort_unstable();
         seen.dedup();
-        // Create New World's tabs swap content as focus passes them.
+        // Create New World's tabs swap content as focus passes them, and the
+        // lists of its Customize screens are one stop.
         if !name.contains("create") {
             assert_eq!(seen.len(), focusable, "{name}: Tab reaches every widget at {size:?}");
         }

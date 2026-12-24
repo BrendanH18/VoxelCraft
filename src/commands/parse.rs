@@ -137,6 +137,14 @@ pub enum Particle {
     /// v1.12 Track 6: `block_marker`, `dust_pillar` or `block_crumble` of
     /// a block state.
     BlockOption(crate::particles::BlockOption, crate::world::block::Block),
+    /// v1.14 Track 8: a type with options of its own (`dust`, `trail`...),
+    /// and the colour they give it, if any.
+    Detailed(ParticleKind, crate::particles::Detail, Option<[f32; 4]>),
+    /// v1.14 Track 8: `gust_emitter_large` or `gust_emitter_small`.
+    GustEmitter(bool),
+    /// v1.14 Track 8: a type each client makes of an event and its data (a
+    /// geyser, a leaf).
+    Event(crate::particles::Event, u32),
 }
 
 /// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a
@@ -248,6 +256,8 @@ pub enum Cmd {
     Spawnpoint(Selector, Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
     Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
+    /// v1.14 Track 19: `/summon` of a minecart.
+    SummonCart(crate::entity::minecart::CartKind, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -568,15 +578,20 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "summon" => {
             r.space()?;
             let at = r.at;
-            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]));
+            let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
+            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts));
             let id = r.id()?;
             let kind = Summoned::from_id(id);
-            if kind.is_none() && id != "lightning_bolt" {
+            let cart = super::carts::from_id(id).filter(|_| kind.is_none());
+            if kind.is_none() && cart.is_none() && id != "lightning_bolt" {
                 return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
-            Ok(Cmd::Summon(kind, pos, nbt))
+            Ok(match cart {
+                Some(cart) => Cmd::SummonCart(cart, pos, nbt),
+                None => Cmd::Summon(kind, pos, nbt),
+            })
         }
         "tag" => {
             r.space()?;
@@ -1161,7 +1176,7 @@ fn fill(r: &mut Reader) -> Parse<Cmd> {
 fn particle(r: &mut Reader) -> Parse<Cmd> {
     r.space()?;
     let start = r.at;
-    r.suggest(start, super::display::PARTICLES);
+    r.suggest(start, super::display::PARTICLES.into_iter().chain(super::display::OPTIONS));
     let id = r.id()?.to_string();
     let particle = super::display::particle(r, start, &id)?;
     let mut out = (super::reader::HERE, DVec3::ZERO, 0.0, 0, false, None);

@@ -19,22 +19,18 @@ impl Entities {
             // `TurtleEggBlock.stepOn`'s 1/100 roll a tick; v1.2 Track 7
             // (PLY-03d): `canDestroyEgg` spares turtles and bats and lets
             // other mobs break eggs only under `mobGriefing`.
-            if m.kind != MobKind::Turtle
-                && m.kind != MobKind::Bat
-                && self.villager_griefing
-                && m.on_ground
+            if m.on_ground
+                && crate::world::turtle_trample::mob_may(m.kind, self.villager_griefing)
+                // `Cat` and `Ocelot.isSteppingCarefully`.
+                && !m.feline_pose().0
                 && let Some(b) = w.block(cell)
-                && let Some(count) = ob::egg_count(b)
+                && ob::egg_count(b).is_some()
                 && self.rng.chance(dt * 0.2)
             {
                 events.push(EntityEvent::AnimalBlock {
                     cell,
                     from: b,
-                    to: if count > 1 {
-                        ob::turtle_eggs_stage(count - 1, ob::egg_stage(b).unwrap_or(0))
-                    } else {
-                        Block::AIR
-                    },
+                    to: crate::world::turtle_trample::one_less(b),
                     by: None,
                 });
             }
@@ -70,23 +66,10 @@ impl Entities {
                 a.grazing = (a.grazing - dt).max(0.0);
                 if before > EAT_AT && a.grazing <= EAT_AT {
                     // R10: `#edible_for_sheep` (short grass, short and
-                    // tall dry grass, fern) is destroyed; this game's tall
-                    // dry grass has a top half, which goes with it.
+                    // tall dry grass, fern) is destroyed.
                     let feet = w.block(cell);
                     let target = if crate::entity::mob::registered::edible_for_sheep(feet) {
                         let from = feet.unwrap_or(Block::AIR);
-                        let top = cell + IVec3::Y;
-                        if from == crate::world::biome_plants::TALL_DRY_GRASS
-                            && w.block(top) == Some(crate::world::biome_plants::TALL_DRY_GRASS_TOP)
-                            && self.villager_griefing
-                        {
-                            events.push(EntityEvent::AnimalBlock {
-                                cell: top,
-                                from: crate::world::biome_plants::TALL_DRY_GRASS_TOP,
-                                to: Block::AIR,
-                                by: None,
-                            });
-                        }
                         Some((cell, from, Block::AIR))
                     } else if w.block(cell - IVec3::Y) == Some(Block::GRASS) {
                         Some((cell - IVec3::Y, Block::GRASS, Block::DIRT))

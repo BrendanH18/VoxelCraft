@@ -115,6 +115,10 @@ impl Growing<'_> {
 }
 
 impl Level for Growing<'_> {
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        super::plant_soils::stands_on(plant, below)
+    }
+
     fn get(&mut self, p: IVec3) -> Block {
         if !self.inside(p.y) {
             return Block::AIR;
@@ -161,10 +165,11 @@ impl World {
     fn grow_feature(&mut self, name: &str, origin: IVec3, rng: &mut Rng) -> bool {
         let Some(cfg) = jf::configured_named(name) else { return false };
         if cfg["type"].as_str().is_some_and(|t| jf::bare(t) == "tree") {
-            let grown = {
-                let mut level = Growing { world: self };
+            // `TreeFeature.updateLeaves` works out every leaf's distance.
+            let grown = self.growing_leaves(|world| {
+                let mut level = Growing { world };
                 jf::tree::place(cfg, &mut level, rng, origin, &mut |c, l, r, q| jf::place(c, l, r, q))
-            };
+            });
             let Some(grown) = grown else { return false };
             for p in grown.decorations {
                 if self.get_block(p).and_then(super::bees::hive).is_some() {

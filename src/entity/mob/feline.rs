@@ -1025,7 +1025,7 @@ fn dangerous_for_teleport(b: Block) -> bool {
     b.is_fire()
         || b == utilities::LAVA_CAULDRON
         || (utilities::CAMPFIRE.0..utilities::CAMPFIRE.0 + 64).contains(&b.0)
-        || b == Block::CACTUS
+        || b.canonical() == Block::CACTUS
         || b == Block::MAGMA
         || (ob::SWEET_BERRY_BUSH.0..=ob::SWEET_BERRY_BUSH.0 + 3).contains(&b.0)
         || b == wither_rose::WITHER_ROSE
@@ -1043,8 +1043,7 @@ fn random_teleport<W: MobWorld + ?Sized>(w: &W, target: IVec3, shape: crate::phy
     }
     let mut pos = target;
     let mut y = f64::from(target.y);
-    // `level.getMinY()`: the lowest world in this game starts at -64.
-    while pos.y > -64 {
+    while pos.y > w.min_y() {
         pos.y -= 1;
         let state = w.block(pos).unwrap_or(Block::AIR);
         if crate::physics::teleport_floor(state) {

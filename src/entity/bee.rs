@@ -216,6 +216,8 @@ impl Entities {
         world.set_sitting_cat_cells(self.sitting_cat_cells());
         self.tick_copper_golems(dt, world);
         self.finish_copper_statues(world);
+        // v1.14 Track 5: zombified piglins out of Nether portals.
+        self.emerge_from_portals(world, ctx, difficulty);
         world.tick_beehives(self, dt, ctx);
         // R13b: villagers draw their offers when Java's `getOffers` reads
         // them, from the world's sequences.

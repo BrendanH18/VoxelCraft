@@ -55,6 +55,8 @@ pub mod session;
 pub mod simulation;
 pub mod smithing;
 pub mod soak;
+pub mod special_dates;
+pub mod spectating;
 pub mod survival_items;
 pub mod text;
 pub mod tick_bench;

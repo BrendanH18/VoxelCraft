@@ -993,7 +993,11 @@ impl Screen<Game> for DialogScreen {
                     let mut w = Widget::custom(id, e.rect);
                     if let Body::Item { item, show_tooltip: true, description: None, .. } = &self.dialog.common.body[*i]
                     {
-                        w = w.tooltip(item.display_name().to_string());
+                        // v1.14 Track 6: the item's whole tooltip.
+                        let hidden = voxelcraft::inventory::extra::hides_tooltip(item);
+                        let lines = game.tooltip_lines(item, false, &game.session, Vec::new());
+                        let lines: Vec<String> = lines.iter().map(voxelcraft::text::styled_line).collect();
+                        w = w.tooltip(if hidden { String::new() } else { lines.join("\n") });
                     }
                     w
                 }

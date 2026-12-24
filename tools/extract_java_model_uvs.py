@@ -934,6 +934,40 @@ def baked_families(jar, baked, fixture):
         ["vine"],
         "j_vine_states",
     )
+    # v1.14 Track 1 (appended likewise): the standing torch (`template_torch`;
+    # soul and copper torches are the same model with their own texture),
+    # one row; flower beds (`flowerbed_1` to `flowerbed_4`), row = facing *
+    # 4 + amount - 1, wildflowers' models being pink petals' with their own
+    # textures; leaf litter (`template_leaf_litter_*`), the same rows.
+    simple("J_TORCHES", "torch", [""], ["torch"], "j_torches")
+    multipart(
+        "J_FLOWERBEDS",
+        "pink_petals",
+        [{"facing": f, "flower_amount": str(n)} for f in facings for n in range(1, 5)],
+        ["flowerbed", "stem"],
+        "j_flowerbeds",
+    )
+    multipart(
+        "J_LEAF_LITTER",
+        "leaf_litter",
+        [{"facing": f, "segment_amount": str(n)} for f in facings for n in range(1, 5)],
+        ["texture"],
+        "j_leaf_litter",
+    )
+    # v1.14, after its tracks (appended likewise): the cactus, one row (every
+    # age draws the same model).
+    simple("J_CACTI", "cactus", [""], ["bottom", "side", "top"], "j_cacti")
+    # And the spawners (`cube_all_inner_faces`, `cube_bottom_top_inner_faces`),
+    # whose far bars show from inside: a monster spawner and a trial spawner,
+    # one row each (every state draws the same model).
+    simple("J_SPAWNERS", "spawner", [""], ["all"], "j_spawners")
+    simple(
+        "J_TRIAL_SPAWNERS",
+        "trial_spawner",
+        ["ominous=false,trial_spawner_state=inactive"],
+        ["bottom", "side", "top"],
+        "j_trial_spawners",
+    )
 
 
 def main():

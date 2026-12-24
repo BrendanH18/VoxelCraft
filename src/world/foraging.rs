@@ -18,6 +18,14 @@ pub(super) fn decorate(generator: &Generator, cpos: IVec3, data: &mut ChunkData)
     if generator.dimension == Dimension::End || data.uniform().is_some() {
         return;
     }
+    // Of the biomes of other dimensions, these two list mushrooms at every
+    // height (`brown_mushroom_nether`, `red_mushroom_nether`).
+    if generator.foreign_biome().is_some_and(|b| !matches!(b, Biome::NetherWastes | Biome::BasaltDeltas)) {
+        return;
+    }
+    // A cactus counted as a whole block here before it had Java's shape
+    // (v1.14), and worlds made then must stay as they are.
+    let full = |b: Block| b.is_opaque() || b == Block::CACTUS;
     let origin = cpos * CHUNK_SIZE_I;
     for attempt in 0..12 {
         let r = hash3(cpos.x, cpos.y, cpos.z, generator.seed ^ 0x4D55_5348 ^ attempt);
@@ -25,10 +33,10 @@ pub(super) fn decorate(generator: &Generator, cpos: IVec3, data: &mut ChunkData)
         let z = ((r >> 5) & 31) as usize;
         let column = generator.column(origin.x + x as i32, origin.z + z as i32);
         for y in (1..31).rev() {
-            if data.get(x, y, z) != Block::AIR || !data.get(x, y - 1, z).is_opaque() {
+            if data.get(x, y, z) != Block::AIR || !full(data.get(x, y - 1, z)) {
                 continue;
             }
-            let covered = (y + 1..32).any(|h| data.get(x, h, z).is_opaque());
+            let covered = (y + 1..32).any(|h| full(data.get(x, h, z)));
             let underground = origin.y + y as i32 <= column.height - 4;
             if covered || underground || column.biome == Biome::Swamp {
                 data.set(x, y, z, if r & 64 == 0 { Block::BROWN_MUSHROOM } else { Block::RED_MUSHROOM });

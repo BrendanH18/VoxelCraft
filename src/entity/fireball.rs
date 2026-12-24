@@ -34,7 +34,7 @@ pub struct Fireball {
     dir: DVec3,
     age: f32,
     /// Ghast fireball: explodes and can be deflected.
-    pub(super) large: bool,
+    pub large: bool,
     /// A player punched this fireball, so the blast counts as their kill.
     deflected: bool,
     /// v1.0 gap Track 8e: its owner (`Projectile.owner`): the blaze or ghast
@@ -46,6 +46,9 @@ pub struct Fireball {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]).
+    /// Not saved.
+    pub(super) watch: u32,
 }
 
 impl Fireball {
@@ -79,6 +82,7 @@ impl Fireball {
             owner: s::read_owner(&v["owner"]),
             struck: None,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            watch: super::targets::next_watch(),
         })
     }
 
@@ -101,6 +105,7 @@ impl Fireball {
             owner: None,
             struck: None,
             portal_cooldown: 0,
+            watch: super::targets::next_watch(),
         }
     }
 
@@ -160,7 +165,7 @@ impl Fireball {
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
                 // `onProjectileHit` first; a fireball is always on fire
                 // (`AbstractHurtingProjectile.shouldBurn`), so it lights a
@@ -261,7 +266,7 @@ impl Fireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, size / 2.0, size, self.vel / 20.0) {
             self.vel = slide * 20.0;
         }
-        self.age < LIFETIME && self.pos.y > -64.0
+        self.age < LIFETIME && !crate::physics::below_world(world, self.pos)
     }
 
     /// Blaze fireballs burn whoever they touch. Ghast fireballs explode.

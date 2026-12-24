@@ -26,6 +26,8 @@ pub const IMAGE: f32 = -3.0;
 /// The inventory portrait uses the image binding with a different
 /// texture. Its render target contains premultiplied linear colour.
 pub const PORTRAIT: f32 = -4.0;
+/// v1.14 Track 7: flat light added to what is behind it.
+pub const ADD: f32 = -5.0;
 
 /// The UI image atlas's side in pixels: the wordmark in the top-left
 /// 256 x 64, the default world icon beside it, then [`ICON_SLOTS`] world
@@ -256,6 +258,32 @@ impl Ui {
             color: colour[i],
         });
         self.verts.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
+    }
+
+    /// v1.14 Track 7: a picture over the whole screen, given as the colours
+    /// of a grid's points (`content::screen_art`), scaled by `size` about
+    /// the middle. Clear cells are left out.
+    pub fn picture(&mut self, points: &[Color], [w, h]: [usize; 2], size: f32, layer: f32, tint: Color) {
+        let (sw, sh) = self.size();
+        let at = |x: usize, y: usize| {
+            let place = |i: usize, n: usize, side: f32| ((i as f32 / n as f32 - 0.5) * size + 0.5) * side;
+            (place(x, w, sw), place(y, h, sh))
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
+                let colours = corners.map(|(x, y)| points[y * (w + 1) + x]);
+                if colours.iter().all(|c| c[3] <= 0.0) {
+                    continue;
+                }
+                let v: [UiVertex; 4] = std::array::from_fn(|i| {
+                    let (px, py) = at(corners[i].0, corners[i].1);
+                    let color = std::array::from_fn(|k| colours[i][k] * tint[k]);
+                    UiVertex { pos: self.ndc(px, py), uv: [0.0; 2], layer, color }
+                });
+                self.verts.extend_from_slice(&[v[0], v[1], v[2], v[0], v[2], v[3]]);
+            }
+        }
     }
 
     /// Square HUD icon (heart, bubble, ...) from a block texture or item icon layer.
@@ -618,13 +646,6 @@ impl Ui {
         let d = font::SHADOW_OFFSET as f32;
         self.glyphs(x + d, y + d, s, shadow(color), 1.0, Some((min_x, max_x)));
         self.glyphs(x, y, s, color, 1.0, Some((min_x, max_x)));
-    }
-
-    /// Text on a translucent backing panel, like Minecraft's F3 screen.
-    pub fn label(&mut self, x: f32, y: f32, s: &str, color: Color) {
-        let w = Self::text_width(s);
-        self.rect(x - 1.0, y - 1.0, w + 2.0, font::LINE_HEIGHT as f32 + 1.0, [0.0, 0.0, 0.0, 0.4]);
-        self.text_flat(x, y, s, color);
     }
 }
 

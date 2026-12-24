@@ -53,6 +53,7 @@ pub(in crate::app) enum Id {
     Effect(&'static str),
     RenderScale,
     PreferencesHeader,
+    AutosaveIndicator,
     AttackIndicator,
     Fps,
     Done,
@@ -380,10 +381,15 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
         effects.push(render_scale(host));
         list.pairs(effects);
         list.heading(Id::PreferencesHeader, "Preferences");
-        // v1.0 Track 9: Java's Preferences list Attack Indicator after the
-        // autosave indicator and vignette, which VoxelCraft doesn't have;
-        // the FPS counter is VoxelCraft's own.
+        // v1.0 Track 9: Java's Preferences list the autosave indicator,
+        // the vignette, which VoxelCraft doesn't have, and the attack
+        // indicator; the FPS counter is VoxelCraft's own.
         list.pairs(vec![
+            Widget::button(
+                Id::AutosaveIndicator,
+                z,
+                format!("Autosave Indicator: {}", on_off(s.show_autosave_indicator)),
+            ),
             Widget::button(Id::AttackIndicator, z, format!("Attack Indicator: {}", s.attack_indicator.caption())),
             Widget::button(Id::Fps, z, format!("FPS Counter: {}", on_off(s.show_fps)))
                 .tooltip("A compact frame rate at the top left. F3 shows the full debug screen."),
@@ -429,6 +435,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             Id::Particles => change(host, |s| s.particles = s.particles.next()),
             Id::Clouds => change(host, |s| s.clouds = s.clouds.next()),
             Id::EntityShadows => change(host, |s| s.entity_shadows = !s.entity_shadows),
+            Id::AutosaveIndicator => change(host, |s| s.show_autosave_indicator = !s.show_autosave_indicator),
             Id::Fps => change(host, |s| s.show_fps = !s.show_fps),
             Id::AttackIndicator => change(host, |s| s.attack_indicator = s.attack_indicator.next()),
             Id::Done => return close(host),

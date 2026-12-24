@@ -256,7 +256,14 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
             (Id::Create, _) => Step::push(create::CreateWorld::new()),
             (Id::Edit, Some(world)) => Step::push(edit::EditWorld::new(&world, self.stale.clone())),
             (Id::Delete, Some(world)) => Step::push(Self::confirm_delete(&world, self.stale.clone())),
-            (Id::Recreate, Some(world)) => Step::push(create::CreateWorld::recreate(&world)),
+            // `recreateWorld`: a world whose settings can't be read shows an error.
+            (Id::Recreate, Some(world)) => match &world.options {
+                Ok(_) => Step::push(create::CreateWorld::recreate(host, &world)),
+                Err(e) => Step::push(Notice::new(
+                    "An error occurred!",
+                    vec!["Something went wrong while trying to recreate a world.".into(), e.clone()],
+                )),
+            },
             (Id::Back, _) => Step::Pop,
             _ => Step::Stay,
         }

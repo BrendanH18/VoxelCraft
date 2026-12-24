@@ -18,30 +18,34 @@ Sprint can be set to Toggle there.
 | R | Toggle flying (creative); the old `F` binding moved so `F` can match Java. With a screen open: Repeat Recipe/Trade (v1.9, Java 26.4's `key.repeatRecipeOrTrade`): the recipe book places its last recipe again (with Shift, every set), and a villager's screen selects its last trade again |
 | F | Swap the selected item with the off-hand (controller: D-pad down; CLI/LAN: `swap`) |
 | Left / right click | Break / place block (hold to repeat); left click on a mob attacks it; the death screen's buttons |
-| Middle click | Pick block |
+| Middle click | Pick block (a spectator: open the [spectator menu](#spectators), or use its selected slot) |
 | Q / Ctrl+Q | Drop one of the selected item / the whole stack (with the inventory open: from the slot under the mouse) |
 | E | Inventory (click to move stacks; creative opens Java's creative inventory, see below) |
 | C / X + 1–9 | Creative: save the hotbar to / load it from saved hotbar 1–9 (Save and Load Hotbar Activator) |
 | Shift + click | In the inventory: move a stack between the open chest or furnace and the inventory (or between hotbar and main grid); on a crafting result, craft as many as fit |
 | Right click on a door or fence gate | Open / close it |
-| Shift + right click | Build against a crafting table, furnace, chest, door or gate instead of using it |
+| Shift + right click | With something in either hand, build against a crafting table, furnace, chest, door or gate instead of using it. With both hands empty it is used as without Shift |
 | Hold / release right click with a bow | Draw / shoot an arrow (needs arrows in survival) |
 | Right click with an off-hand item | When the main hand does nothing with the click (an empty hand, a sword, a block with no place to go), the off-hand item is used: torches and blocks place, food is eaten, a shield is raised |
 | Hold right click with a shield | Raise it (blocks after 0.25 s; slows walking like eating) |
 | Right click with flint and steel | Start a fire, light an obsidian portal frame or prime TNT (a fire charge primes TNT too) |
 | Right click with a bucket | Scoop up a water or lava source / pour it out again |
-| Right click with a hoe | Till grass or dirt (with air above) into farmland |
-| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling or patch of grass grow |
+| Right click with a hoe | Till grass, dirt or a dirt path (with air above) into farmland. Coarse dirt turns to dirt first; rooted dirt turns to dirt and drops hanging roots |
+| Right click with a shovel | Flatten grass, dirt, podzol, coarse dirt, mycelium or rooted dirt (with air above) into a dirt path |
+| Right click with seeds / bone meal | Sow wheat on farmland / make a crop, sapling, bamboo, moss, patch of grass or sea bed grow |
 | G | Toggle survival / creative |
 | 1–9, scroll wheel | Select hotbar slot |
 | `[` / `]` | Decrease / increase render distance |
 | /, T | Open chat. T starts without the slash on LAN. Enter submits, Esc closes, Up/Down browse history, the wheel scrolls seven lines (one with Shift), and Page Up/Page Down scroll a page. See [command suggestions](#command-suggestions) below. |
-| Tab | List players (LAN) |
+| Tab | List players (LAN), with their faces and connection bars |
 | M | Mute / unmute sound (`--mute` starts muted, `--volume 0..1` sets the master volume) |
 | V | Toggle vsync |
 | F1 | Toggle HUD |
-| F3 | Debug screen (on release; F3 + H toggles advanced item tooltips: durability, id and component count) |
+| F2 | Take a [screenshot](#screenshots) (works over menus and on the title screen too) |
+| F3 | [Debug screen](#debug-screen) (on release). Held with another key it is a debug key: F3 + B hitboxes, F3 + F6 the options, and so on |
+| F4 | Spectator: the watched mob's view effect on or off |
 | F5 | Cycle first-person, behind and front views |
+| Not bound | Toggle Cinematic Camera (the mouse turns the view smoothly) and Highlight Players (held, a spectator sees every player's outline); give them keys in Key Binds |
 | F11 | Toggle fullscreen; Options → Fullscreen chooses Borderless (macOS native fullscreen Space) or Exclusive (native resolution), and it is remembered |
 | Esc | Pause menu (the game pauses): Back to Game, Options..., Save and Quit to Title; Esc again goes back |
 | Tab / arrows / Enter, Space in screens | Keyboard navigation in the inventory, containers, workstations, the creative screen and the recipe book (v1.9, Java 26.4's): Tab and Shift+Tab move between groups (each slot section, the recipe book's tabs, search box, filter and page, a workstation's list), the arrows move to the nearest element that way, Enter or Space clicks the focused slot or button as the left mouse button does (with Ctrl, the right; with Shift, a shift-click; hold it and press arrows to drag), and Ctrl+Tab steps through a focused tab bar. The cursor hides while the keyboard is in use, tooltips show under the focused element, and moving the mouse more than 7 GUI pixels or clicking returns to the mouse |
@@ -82,9 +86,25 @@ loads a saved row, X saves it); the CLI agent's `catalog tabs`,
 the mouse wheel picks one of its stacks to take out with a right click; on
 a controller the right stick picks it (down the next, up the previous) for
 X, and the CLI's `bundle <slot> [stack]` takes one out. A stack held on the
-cursor hides other items' tooltips, as in Java; a bundle's still shows. The survival
-inventory now uses Java's layout too: armour down the left, the player
-beside it, the off-hand under the player and the 2 x 2 grid to the right.
+cursor hides other items' tooltips, as in Java; a bundle's still shows.
+
+Tooltips show what Java 26.4.1's show (v1.14,
+[record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)): what
+an item does "When in Main Hand:", "When on Chest:" and in the other slots,
+with attack damage and speed as you would have them (green), armour,
+toughness and knockback resistance (blue) and lowered values (red). Java
+leaves Sharpness out of the damage. A potion or tipped arrow lists its
+effects with level and time ("No Effects" without any), then "When
+Applied:" and what they change. Long names and lines wrap at 170 pixels, as
+Java's do. The recipe book's recipes and ghosts have the same tooltips. The
+creative Search tab finds items by these lines too.
+
+The survival inventory now uses Java's layout too: armour down the left, the
+player beside it, the off-hand under the player and the 2 x 2 grid to the
+right. A carved pumpkin goes in the helmet's slot (v1.14): put it there by
+hand, with a number key or with Shift-click, since using one sets it down. It shows on
+your head and on mobs' and armour stands', keeps endermen calm and gives no
+armour; with Curse of Binding it stays on until you die.
 
 Every container screen takes Java's other clicks
 ([v1.0 final F1 record](verification/2026-11-28-v1.0-final-f1-inventory.md)):
@@ -102,8 +122,12 @@ or Y to move every matching stack. A bow or crossbow in the off-hand draws when 
 hand's item doesn't use the click, and the off-hand item is drawn in your
 left hand, in first and third person.
 
-The world autosaves every two minutes and on exit. Switching away from
-the window also pauses offline play. See [save backups and version compatibility](releases.md#player-data-and-old-saves)
+The world autosaves every two minutes and on exit; "Saving world" shows in
+the bottom right corner while it does (Autosave Indicator turns that off).
+In bed the chat is open with a **Leave Bed** button; Esc gets up too, and A
+on a controller. A line you hadn't sent comes with you, and waits for the
+next time you open the chat if you wake first. Switching away from
+the window also pauses offline play, unless a screen is open. See [save backups and version compatibility](releases.md#player-data-and-old-saves)
 before upgrading or returning to an older build.
 A host started with `--agent-listen` keeps
 simulating while menus are open. See [hosted agent CLI and console commands](agents.md).
@@ -116,13 +140,14 @@ Captions); Video Settings
 Graphics, Improved Fog, Render and Simulation Distance, Clouds, Particles, Mipmap
 Levels, Entity Shadows, Entity Distance, Menu Background Blur, Cloud
 Distance, Weather Effect Radius, Sun Shadows, Reflections, Rain and Snow,
-Edge Smoothing, Attack Indicator, FPS Counter),
+Edge Smoothing, Autosave Indicator, Attack Indicator, FPS Counter),
 Controls (Mouse Settings
 with Sensitivity, Scroll Sensitivity, Discrete Scrolling and Invert Mouse;
 Key Binds; Sneak and Sprint Hold/Toggle); Chat Settings (Chat: Shown,
 Commands Only or Hidden, Colors, Chat Text Opacity, Text Background
-Opacity, Chat Text Size, Line Spacing, Chat Delay, Width and the Focused
-and Unfocused Heights); Accessibility Settings (Closed
+Opacity, Chat Text Size, Line Spacing, Chat Delay, Width, the Focused
+and Unfocused Heights, Command Suggestions, Reduced Debug Info and Save
+Unsent Chats); Accessibility Settings (Closed
 Captions, Menu Background Blur, Text Background Opacity and Text
 Background, Chat Text Opacity, Line Spacing, Chat Delay, View Bobbing,
 Distortion Effects, FOV Effects, Darkness Pulsing, Damage Tilt, Hide Sky
@@ -249,8 +274,41 @@ Map authors can put a book on a lectern or assign loot to a barrel in
 one `/setblock` command. An inline tag replaces the stored data, including
 any items. Use `/data merge block` for partial edits. Copying a chest
 with `/clone` keeps its name, lock and pending loot. Copying a lectern
-keeps the book and its open page. See the
+keeps the book and its open page, and copying a monster spawner its mob
+(v1.14). See the
 [placement examples](verification/2026-12-21-three-month-build.md#placing-a-block-with-stored-data).
+
+### Creating a world
+
+**Create New World** (Singleplayer) has three tabs. Click a value to go to the
+next one, hold Shift to go back, or turn the wheel over it.
+
+- **Game**: the name, the game mode, the difficulty and Allow Cheats.
+- **World**: the type, the seed, Generate Structures and Bonus Chest.
+- **More**: the game rules and the data packs.
+
+| World Type | What it is |
+|---|---|
+| Default | An ordinary world |
+| Superflat | Flat layers of blocks. **Customize** lists them from the top down and removes one with **Remove Layer** |
+| Large Biomes | Biomes four times as wide |
+| AMPLIFIED | Enormous mountains, for a fast computer |
+| Single Biome | One biome everywhere. **Customize** picks it, with a search box |
+| Debug Mode | Every block state in a grid, to look at in Spectator. It's offered while Alt is held, with a mouse or a keyboard |
+
+Superflat's **Presets** has nine worlds to start from, and a box with the
+layers and the biome as text. Copy it to share a world, or paste someone
+else's and choose **Use Preset**. A layer is `3*minecraft:dirt`, from the bottom
+up with commas between, and the biome follows a semicolon.
+
+Hardcore has no Bonus Chest and no cheats. Debug Mode has no structures or
+chest, and fixes the game mode and Allow Cheats. What you chose before is back
+when you leave either.
+
+**Re-Create** (Select World) fills all of this in from a world you have: its
+name, seed, type and layers, modes, switches, game rules and data packs. Java
+forgets the type of a Large Biomes, Amplified or Single Biome world here;
+VoxelCraft keeps it.
 
 ### Menus and frame rate
 
@@ -263,10 +321,114 @@ A compact FPS counter can show at the top left (Options → Video Settings →
 FPS Counter). It is off for a new options file; an existing
 `options.txt` keeps whatever it saved. It averages presented frames over
 half a second and stays readable in inventories and menus; F1 hides the
-HUD, and F3 shows the full performance display instead of duplicating the
-compact counter.
+HUD, and F3 shows its own frame rate line instead of the compact counter.
 
-![F3 debug screen](images/debug.jpg)
+<a id="screenshots"></a>
+
+### Screenshots
+
+F2 saves what the window shows, menus, chat and every split-screen view
+included, as a PNG in `screenshots/` in the data folder. The file is named
+by the date and time, such as `2026-12-22_17.09.31.png`; a second one in
+the same second gets `_2`. The game keeps running while it is written. The
+chat then says "Saved screenshot as" and the name: click it to open the
+picture. Only files the game wrote there in this session open that way. If
+the file can't be written, the chat says "Couldn't save screenshot" and why.
+On the title screen the message is a toast.
+
+<a id="debug-screen"></a>
+
+### Debug screen
+
+F3 shows Java 26.4's debug screen (v1.14;
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)):
+the frame rate, your position, the server's tick time, memory, the settings
+that cost the most and the computer's parts. While it shows, the crosshair
+is three short lines for east (red), up (green) and south (blue).
+
+![The F3 debug screen](images/debug.jpg)
+
+**Debug Options** (F3 + F6) lists every entry the game has data for. Each is
+OFF, In Overlay (while F3 shows) or Always. The search box filters the list,
+and the profile buttons go back to Java's Default or Performance choice. Biome,
+light, day, difficulty, what you look at, mob counts and the like are there,
+off until you want them. So are two entries of this game's own,
+`player_state` and `world_state`, with the health, movement, weather and seed
+lines of the older screen. The choice is kept in `debug-profile.json` in the
+data folder. GUI Scale at the bottom sizes the F3 text alone.
+
+These keys work with F3 held, over any screen except Key Binds while it
+waits for a key, and can be changed there under Debug, to mouse buttons too:
+
+| Key | What it does |
+|---|---|
+| A | Rebuild every chunk's picture |
+| B | Hitboxes: each entity's box, its eye level (red) and where it looks (blue) |
+| C | Copy your place as a `/execute in ... run tp` command |
+| D | Clear the chat |
+| G | Chunk borders |
+| H | Advanced item tooltips: durability, id and component count |
+| I | Copy the block or entity you look at as a `/setblock` or `/summon` command, with its data when you may use such commands |
+| N | Switch to Spectator, and back to the mode before, which a world remembers |
+| P | Pause when the window loses focus, on or off |
+| S | Save the textures the game makes itself to `screenshots/debug` |
+| T | Reload the resource packs |
+| V | The version, protocol and pack formats, in the chat |
+| F4 | The game mode switcher: keep F3 held, press F4 for the next mode or point at one, and let F3 go |
+| F6 | Debug Options |
+
+N and F4 need permission to use `/gamemode`. The `reduced_debug_info` game
+rule, or Reduced Debug Info in Chat Settings for you alone, takes away
+hitboxes, chunk borders, C, I and the entries that say where you are.
+Hitboxes, chunk borders and the F3 text are on the keyboard player's view;
+as in Java, a controller has none of these keys.
+
+<a id="spectators"></a>
+
+### Spectators
+
+A spectator flies through everything, and only other spectators see one, as
+a faint head. The screen is bare: no hotbar, hearts or hand, and a crosshair
+only over something a click works on, such as a chest (v1.14,
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md),
+[leftovers](verification/2026-12-23-v1.14-leftovers-spectators.md)).
+Hardcore's Spectate World leads here too.
+
+- **The menu.** A number key or the middle button opens a bar where the
+  hotbar was. Its first two slots are Teleport to Player and Teleport to Team
+  Member; press a slot's number to select it and again to use it, or turn the
+  wheel and middle-click. Arrows turn the pages of a long list, and the ninth
+  slot closes the menu. Left alone for five seconds, it fades away.
+  Players who are spectators can't be gone to.
+- **The wheel** changes your flying speed while the menu is closed, from a
+  standstill to four times the usual. Another game mode, another dimension
+  or a respawn puts it back.
+- **Looking inside.** Right-click a block, chest cart, hopper cart or chest
+  boat that has a screen to look into it. You can take, move and change
+  nothing, no lid opens and nobody hears it, and a chest whose loot hasn't
+  been made yet stays shut. An ender chest, an empty lectern and a donkey
+  show you nothing. Your own inventory opens too.
+- **Portals.** Flying through one does nothing, but a right-click goes
+  through it: a Nether portal if there is a portal on the other side, an End
+  portal, and an End gateway. A split-screen player shares the host's level,
+  so only a gateway takes it.
+- **Another's eyes.** Left-click a mob, a player, a cart, a boat, an item
+  frame or other decoration, lit TNT, an End crystal, a falling block, a
+  large fireball, a wind charge, a shulker's bullet or the dragon to see what
+  it sees, and click again to go on to another. Through a player you also
+  see their speed and drawn bow in the width of the view. Sneak to let go;
+  the view ends by itself when the thing does or the player dies. A player
+  who goes to another dimension takes you along, but not a split-screen
+  player, who shares the host's level. A creeper sees in
+  green squares, a spider through many eyes, and an enderman in reversed
+  colours; F4 turns that off. When a player you watch goes to another
+  dimension you go there too, and let go of them.
+- **Highlight Players**, once it has a key, outlines every player while held.
+
+LAN guests can do all of this. On a controller, LB and RB open the menu and
+move along it, LT uses the selected slot, and RT sees through what you look
+at. A CLI agent in Spectator mode uses `attack` for the same click, and
+`/spectate` and `/tp` for the rest.
 
 ## World and survival features
 
@@ -281,6 +443,14 @@ compact counter.
   turns back into water. New [Overworld structures](overworld-structures.md)
   include pyramids, temples, huts, igloos, outposts, shipwrecks, ocean ruins
   and monuments, with seeded loot and `/locate structure` support.
+- [Superflat worlds](overworld-terrain.md#superflat-worlds) are made of
+  layers of blocks. Java's nine presets, from Classic Flat to The Void, have
+  their own biome, structures and features, and any list of layers up to the
+  height limit works. A new world starts on dry ground near the origin, no
+  animals come with the land, slimes appear in slime chunks by day, and the
+  air only darkens at the very bottom of the world. The command line and a server's
+  `level-type` make one ([options](development.md#screenshots-and-scripted-scenes),
+  [server](lan.md#serverproperties)).
 - Farming and growth, driven by Minecraft-style random block ticks in the
   chunks within 128 blocks (each block is picked about once a minute).
   Breaking tall grass sometimes drops wheat seeds; till grass or dirt with
@@ -294,33 +464,55 @@ compact counter.
   darker than that. Bare dry farmland, and farmland under a solid block,
   turns back to dirt, and jumping or falling onto farmland can trample it. Leaves drop their tree's
   sapling (1 in 20, jungle 1 in 40; oak leaves also apples, 1 in 200);
-  planted on grass or dirt, saplings grow into trees.
+  planted on any soil, saplings grow into trees.
   Nether wart planted on soul sand ages through 4 stages (1 in 10 random
   ticks, in any light, ignoring bone meal); ripe wart drops 2-4, unripe 1.
   Sugar cane grows up to 3 blocks tall, and must be planted on grass, dirt
   or sand beside water. Like Java's, its top block ages one step per
-  random tick and grows a new block on the 16th (2026-11-23). Leaves that can't reach a log
-  within 6 blocks decay a few seconds after a tree is felled. Grass spreads
+  random tick and grows a new block on the 16th (2026-11-23). Grass spreads
   to lit dirt nearby and dies under blocks. Bone meal advances a crop 2-5
-  stages, sometimes grows a sapling at once, and sprouts grass and flowers
-  around a grass block. Crops and saplings grow with open sky or block light
-  of at least 9, including torchlight under a roof. Crops sample their own
+  stages, sometimes grows a sapling at once, and sprouts short grass, tall
+  grass and the biome's own flowers around a grass block. It spreads moss
+  and pale moss with their plants, makes short grass and ferns tall, and
+  short dry grass tall in its own cell (v1.14; tall dry grass was two blocks
+  high before), and adds one or two stalks to bamboo. Used on a block under
+  water, it grows seagrass on the bed around, and corals too in a warm
+  ocean. A dispenser does the same in the water in front of it. Crops and saplings
+  grow with open sky or block light of at least 9, including torchlight
+  under a roof. Crops sample their own
   cell; saplings sample the cell above. Skylight still uses an open-sky
   approximation.
+- [Leaves, cactus, bamboo, ice and paths](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)
+  follow Java's rules (v1.14). Leaves more than 6 blocks from a log, counted
+  through other leaves, fall away one by one on random ticks after the log
+  or leaf that joined them goes, and never at `random_tick_speed` 0. Leaves
+  you place stay. So do leaves that never had a log, such as hedges in
+  older worlds, until a log near them goes. A cactus stands on sand or
+  another cactus, with nothing solid and no lava beside it; it grows to 3
+  blocks and may flower. A block placed beside it breaks it. Its sides are a
+  pixel in from its cell, so it hides nothing beside or under it and lets
+  light by. Bamboo grows to
+  12 to 16 stalks. Ice melts in block light above 10. A dirt path turns to
+  dirt under a solid block, but not under a fence gate.
 - Tall grass, ferns, dandelions, poppies and blue orchids (flowers grow in
   patches), dead bushes in deserts and badlands, sugar cane along the
-  water, pumpkins on the plains and melons in jungles. Plants and torches are
-  drawn as two crossed planes, break instantly, need soil (torches a full
-  block) beneath them and pop off when it goes, and are washed away by
-  water. Clicking tall grass with a block replaces it
+  water, pumpkins on the plains and melons in jungles. Plants are
+  drawn as two crossed planes, break instantly, need soil (any kind of dirt,
+  podzol, moss, mud or farmland)
+  beneath them and pop off when it goes. Water washes them away, but not
+  sugar cane. Bamboo stands on sand and gravel too, and the Nether's fungi, roots
+  and sprouts on nylium and soul soil. Torches and soul torches stand on the floor or lean from the side of
+  a full block, whichever was clicked, and break and wash away the same way.
+  Clicking tall grass with a block replaces it
 - Weather, like Minecraft: rain and thunder run on independent timers with
   Java's `ServerLevel` ranges (clear spells of 10 to 150 minutes, rain of 10
   to 20 minutes, storms of 3 to 13 minutes, a thunder level that only shows
   while it rains) and fade in or out over 5 seconds. The day lasts Java's
   24000 ticks (20 minutes). Rain falls as snow in cold
-  biomes and on high ground (biomes cool above y = 80, as in Java), and not at all in deserts, savannas and
-  badlands. It greys and darkens the sky and clouds and draws the fog in
-  (Java 26.3's weather layers and rain fog), hides the sun, moon and stars,
+  biomes and on high ground (as in Java, biomes cool from 17 blocks above
+  sea level up: y = 80 in a Default world), and not at all in deserts,
+  savannas and badlands. It greys and darkens the sky and clouds and draws
+  the fog in (Java 26.3's weather layers and rain fog), hides the sun, moon and stars,
   stops at the first block overhead, waters
   farmland under open sky, keeps zombies and skeletons from burning, and
   can be heard drumming on the roof. The time of day and the weather are
@@ -338,13 +530,42 @@ compact counter.
   out over 22 ticks, lowers the Brightness option by its blend and takes a
   pulse of up to 0.45 off every light level every four seconds, so dim
   places go black while daylight and torchlight stay lit ([v1.0 gap Track 1](verification/2026-11-27-v1.0-gap-track-01-effects-damage.md))
-- Flowing water: falls, spreads up to 7 blocks toward the nearest drop,
-  dries up without a source, and forms infinite sources; lowered surfaces
-- Lava: flows like water but six times slower and only 3 blocks, glows
-  (light 15), fills caves below y = -54 and some deep aquifers, burns players (4 damage every
+- Flowing water: falls, spreads up to 7 blocks and only toward the nearest
+  drop, dries up without a source, and forms infinite sources; lowered
+  surfaces. A hole dug under a stream takes water from it and leaves what
+  lies beyond
+- Lava: flows like water but slower, as Java's: in the Overworld and the
+  End a step every 1.5 s, 3 blocks from its source, turning toward a drop
+  2 blocks away; in the Nether a step every 0.5 s, 7 blocks, toward a drop
+  4 blocks away. Lava that was already lying in a saved world stays as it
+  is until a block beside it changes; a spring in new ground starts to run
+  as soon as it loads. It glows (light 15), fills caves below y = -54
+  and some deep aquifers, burns players (4 damage every
   0.5 s) and mobs, and can be swum through with an orange haze. Where lava
   meets water a source hardens into obsidian, flowing lava into
-  cobblestone, and lava pouring onto water turns it to stone
+  cobblestone, and lava pouring onto water turns it to stone. Lava over
+  soul soil beside or under blue ice turns to basalt
+- Blocks that hurt, players and mobs alike (v1.14, by Java 26.4.1's
+  rules): a cactus takes 1 from whatever touches it, breaks boats and
+  minecarts and destroys dropped items; a grown sweet berry bush takes 1
+  from whoever moves in it, but not from foxes and bees, and slows mobs as
+  it slows players; a magma block takes 1 from whoever stands on it
+  without sneaking, on its edge too; a lit campfire takes 1, a soul
+  campfire 2. Fire Resistance and Frost Walker boots stop magma and
+  campfires. A body with its head in a solid block suffocates, 1 every
+  0.5 s: falling sand and gravel can bury a player, and make traps for
+  mobs. Leaves, glass and single slabs smother nobody
+- A monster spawner shows the mob it makes, turning in its cage, faster as
+  the next one comes near, while a player is within 16 blocks, and the bars
+  behind it show (v1.14). A spawner put down new is an empty cage until a
+  spawn egg is used on it.
+  Food on a campfire lies where it was put, and guests see it too
+- The void: under each dimension lies nothing. 64 blocks below its lowest
+  block (y = -128 in the Overworld, y = -64 in the Nether and the End) the
+  void takes 4 every 0.5 s from every living thing, in Creative too, and no
+  totem or armor helps. Items, boats, minecarts and other loose things are
+  gone there. The Overworld's and the Nether's bedrock keeps you out until
+  you break it in Creative
 - Fire: flint and steel lights empty space on a solid top or beside
   flammable blocks; successful uses spend one durability. Animated flames
   give off light level 15, spread through wood, leaves, wool and plants,
@@ -369,8 +590,16 @@ compact counter.
   [that record's flammability table](verification/2026-10-30-v0.13-carried.md#flammability-table);
   netherrack and magma blocks burn forever (bedrock too in the End)
 - Sand and gravel fall when unsupported, as free-moving blocks that land
-  on the first solid block (replacing plants and fluids in the way);
-  knocking out a column's base drops the whole column
+  on the first solid block (replacing grass, leaf litter, one layer of snow
+  and fluids in the way). In a cell that something else keeps they break into
+  an item, and what was there stays: a torch, a flower, a rail, redstone, a
+  pressure plate or a sign, and whatever is lower than a block, such as a
+  slab, a carpet, soul sand, a chest or two layers of snow. Concrete powder,
+  anvils and the dragon egg do the same. A cobweb holds them back, and water
+  takes the harm out of a falling anvil. Knocking out a column's base drops
+  the whole column. Sand and gravel that hang in the air in a cave or under a
+  desert stay there until something changes beside them, then come down, one
+  after another
 - Walking, swimming and flying with AABB collision
 - Nine mobs with Minecraft-style animated box models (see [Mobs](#mobs)):
   pigs, cows, sheep and chickens wander in herds and panic when hit;
@@ -493,8 +722,9 @@ compact counter.
   cook twice as fast and burn fuel twice as fast. Timing follows Java's
   furnace tick for tick: an unfuelled furnace loses progress two ticks per
   tick, and changing the input item starts it over. A burning furnace glows
-  (light 13), keeps smelting with its screen closed while its chunk is
-  loaded, and is saved with the world; breaking one drops its contents
+  (light 13) and smokes at its mouth, keeps smelting with its screen closed
+  while its chunk is loaded, and is saved with the world; breaking one drops
+  its contents
 - Items beyond blocks, each with a procedurally drawn icon: sticks, coal,
   ingots, diamonds, food, mob materials, and pickaxes, shovels, axes, hoes
   and swords in five tiers with durability bars. Coal and diamond ore drop
@@ -512,6 +742,18 @@ compact counter.
   the game keeps running behind it. With `immediate_respawn` on you respawn
   at once, in Hardcore as a spectator. Creative is immune to damage.
   Health and air are saved with the world
+- Beds follow Java 26.4.1 (v1.14 Track 4, [record](verification/2026-12-22-v1.14-track-4-nights.md)).
+  Using one within 3 blocks, with nothing solid over it, makes it your
+  respawn point at any hour ("Respawn point set" in chat). You lie down
+  only when it is dark, from a little after sunset (tick 12523 on a clear
+  day) or in a thunderstorm at any time, and, outside Creative, with no
+  monster within 8 blocks across and 5 up or down. Slimes, phantoms and calm
+  zombified piglins don't count. Falling asleep takes 100 ticks while the
+  view darkens; then it is the morning of the next day and the rain stops.
+  A hit, a jump or daylight gets you up, and so does leaving the game, so you
+  come back beside the bed. A villager asleep in the bed is turned out first.
+  With other players, `players_sleeping_percentage` of those in the Overworld
+  must sleep, wherever the host is
 - Hunger, like Minecraft: 10 drumsticks plus a hidden saturation buffer
   (5 at spawn). Exhaustion from sprinting (0.1 per block), swimming (0.01
   per block), jumping (0.05, 0.2 sprinting), mining (0.005), attacking
@@ -579,7 +821,9 @@ compact counter.
   whose effects exist are items, from the water bottle and the mundane,
   thick and awkward bases to long (extended) and strong (level II)
   variants with Java's durations; tooltips show the effect, level and
-  time.
+  time, and what the effect changes. A potion given effects, a colour or a
+  name by a command or a data pack is drunk, thrown and shot as that, and
+  its bottle, splash, cloud and arrow have the colour.
 - Enchantments, with Java 1.21's levels, costs and effects: protection,
   fire/blast/projectile protection and feather falling (protection
   factors, capped at 80%), respiration (air lasts level + 1 times as
@@ -700,6 +944,39 @@ compact counter.
   inventory clicks, wind and cave ambience with dripping water, positional
   panning and distance falloff, and a muffled mix while underwater
 
+### Bonus Chest
+
+A new world made with Bonus Chest on (v1.14,
+[record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
+has a chest near its spawn, somewhere in the same 16 by 16 chunk, with a torch
+on each side that can hold one. Where that chunk reaches into water the chest
+can stand on the surface, without torches, as in Java. In it are Java's things
+to start with: an axe and a pickaxe of wood or stone, food, and sticks, planks
+or logs. There is one for each world, and where it stands depends on the seed.
+Hardcore and Debug Mode worlds have none, except a Hardcore world of a
+[dedicated server](lan.md#dedicated-server) started with `--bonusChest`.
+
+### Debug Mode
+
+The world type Debug Mode (v1.14, `debug_all_block_states`) shows every block
+in each of its states, in Java's order, on a grid in the empty sky at y 70,
+south-east of 0, 0. North-west of it stands each kind of mob, boat and
+minecart under its own name, with a baby over each animal that has one.
+Everyone starts in Spectator at 0, 80, 0, with commands on, at noon. Time,
+weather and wandering traders are off and TNT doesn't explode. The game is
+**frozen each time the world opens**: nothing flows, grows, burns or moves until
+`/tick unfreeze` or `/tick step`, and the mobs of the grid stay still even
+then. They hold and wear nothing, have their kind's first coat, and only
+`/kill` ends one, a second later in a game that runs. Nothing else is generated,
+but the Nether and the End are as in any world.
+
+A block this game doesn't have yet leaves its place empty, so the others are
+where Java has them. The floor of barriers that Java has at y 60 is one of
+those, so a player who isn't in Spectator arrives on the grid's first block, a
+stone at 1, 70, 3, and can fall into the void beside it. Item and block
+displays, projectiles, item frames, paintings and the Ender Dragon are missing
+from the entities.
+
 ## The Nether
 
 Build a frame of obsidian (pour a water bucket over lava source blocks,
@@ -722,7 +999,8 @@ turned a quarter, your momentum with you, if the two portals face
 different ways. Nothing is placed or found beyond the world border,
 29,999,984 blocks out. Spectators pass through Nether portals, End
 portals and End gateways without travelling, as in Java
-([gap Track 8](verification/2026-11-27-v1.0-gap-track-08-leftovers.md)).
+([gap Track 8](verification/2026-11-27-v1.0-gap-track-08-leftovers.md)); a
+click takes them through ([Spectators](#spectators)).
 With the `allow_entering_nether_using_portals` rule off, a portal refuses
 the trip into the Nether once its count is up, but as in Java the trip
 still owes the Nether its exit portal, built (if none is found within 16
@@ -795,11 +1073,11 @@ session there, as if you had just come through a portal.
 | Cow | 10 | like pigs | 1–3 raw beef, 0–2 leather |
 | Sheep | 8 | like pigs | 1 wool |
 | Chicken | 4 | like pigs; flutters down instead of falling | 1 raw chicken, 0–2 feathers |
-| Zombie | 20 | chases within 24 blocks, hits for 3 every second; burns in sunlight | 0–2 rotten flesh |
+| Zombie | 20 | chases within 24 blocks, hits for 3 every second; burns in sunlight; a baby may ride a chicken | 0–2 rotten flesh |
 | Skeleton | 20 | keeps 5–10 blocks away, strafes, and shoots arrows (about 3 damage) when it can see you; burns in sunlight | 0–2 bones, 0–2 arrows |
-| Creeper | 20 | walks up and lights a 1.5 s fuse within 3 blocks (kept lit within 7); a fall adds 1.5 ticks a block to the fuse (to 0.25 s short of going off), which then burns down; explodes for up to 43 damage over 6 blocks, destroying blocks (not bedrock, obsidian or fluids) | 0–2 gunpowder |
-| Spider | 16 | fast; climbs walls; hunts only in the dark or after being hit, bites for 2 | 0–2 string |
-| Zombified piglin | 20 | Nether only, in packs; ignores you until you hit one, then the whole pack within 32 blocks chases you for 30 s and strikes with gold swords for 5 | 0–1 rotten flesh, 0–1 gold nuggets |
+| Creeper | 20 | walks up and lights a 1.5 s fuse within 3 blocks (kept lit within 7); flint and steel or a fire charge lights it for good; a fall adds 1.5 ticks a block to the fuse (to 0.25 s short of going off), which then burns down; explodes for up to 43 damage over 6 blocks, destroying blocks (not bedrock, obsidian or fluids) | 0–2 gunpowder |
+| Spider | 16 | fast; climbs walls; hunts only in the dark or after being hit, bites for 2; one in a hundred carries a skeleton | 0–2 string |
+| Zombified piglin | 20 | the Nether, in packs, and now and then out of an Overworld portal with a player within 128 blocks (more on harder difficulties); ignores you until you hit one, then the whole pack within 32 blocks chases you for 30 s and strikes with gold swords for 5 | 0–1 rotten flesh, 0–1 gold nuggets |
 | Enderman | 40 | 2.9 blocks tall; rare at night in the Overworld and Nether, common in the End. Neutral until hit or until you look it in the eyes (within 64 blocks), then screams, opens its jaw and hits for 7. Freezes while you watch it (up close it teleports away), teleports toward you from more than 16 blocks, dodges arrows and tridents by teleporting (they fly on, and a burning arrow sets it alight), is hurt by water and rain, and wanders off by teleporting in daylight | 0–1 ender pearls |
 | Blaze | 20 | Nether fortresses: from spawner cages and inside fortress pieces in groups of 2-3. Hovers, glows while charging, then fires bursts of three fireballs (5 damage, setting you alight) and hits for 6 up close; hurt by water and rain, immune to fire and lava | 0–1 blaze rods |
 | Silverfish | 8 | strongholds: from the portal room's spawner; small and quick, chases and nibbles for 1 | nothing |
@@ -813,6 +1091,11 @@ Wolves, cats, parrots, foxes, rabbits and goats, breeding and leads are
 covered in [animals](animals.md); horses, donkeys, mules, llamas, camels,
 saddled pigs and striders, and boats in [boats and riding](mounts.md);
 fish, dolphins, axolotls, turtles and guardians in [aquatic mobs](aquatic-mobs.md).
+
+On October 31, by the computer's calendar, a quarter of the zombies and
+skeletons that spawn wear a carved pumpkin or, one time in ten, a jack
+o'lantern. It never drops. `VOXELCRAFT_DATE=10-31` in the environment plays
+that day on any other.
 
 Animals spawn on sky-exposed grass in herds (up to 4 of each kind). Overworld
 monsters spawn as Java Edition's do: wherever it is dark enough, caves included,
@@ -842,7 +1125,8 @@ second (a pale veil drains from the hotbar slot): they fly like Java's
 taking 5 damage.
 
 Eyes of ender (an ender pearl and blaze powder) find strongholds. Right
-click in the overworld to release one: it drifts up to 12 blocks toward the
+click in the overworld to release one (it stays in your hand in a world
+without strongholds): it drifts up to 12 blocks toward the
 nearest stronghold, rising 8 (or sinking toward it once you're close),
 hovers for four seconds, then drops back as an item four times in five and
 shatters otherwise. Right click an empty End portal frame to put an eye in
@@ -850,8 +1134,9 @@ it; when twelve frames with eyes ring a 3x3 hole, all facing in, the portal
 opens with a deep rumble. Falling into an End portal takes you to the End's
 obsidian platform on the next tick, as Java's `PortalProcessor` does
 (rebuilt as you arrive: whatever stands in it breaks and drops, as Java's
-`createEndPlatform` does); one in the End takes you back to your bed or the
-world spawn. Arriving, you can't use a portal for half a second, and
+`createEndPlatform` does); one in the End takes you back to your bed, your
+charged respawn anchor in the Nether (which keeps its charge) or the world
+spawn. Arriving, you can't use a portal for half a second, and
 touching one meanwhile restarts that wait
 ([gap Track 8c](verification/2026-11-27-v1.0-gap-track-08c-details.md)).
 Agents use eyes with `place`.

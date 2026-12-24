@@ -13,6 +13,7 @@ use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
+mod bed;
 pub(crate) mod bee_goals;
 pub(crate) mod brain_walk;
 mod breeze;
@@ -26,6 +27,7 @@ mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
+pub(super) mod fit;
 mod killer_bunny;
 pub(crate) mod llama;
 mod parrot;
@@ -60,6 +62,7 @@ pub(crate) mod registered;
 pub(crate) mod selector;
 pub(crate) mod spear;
 pub(in crate::entity) mod speed;
+pub(crate) mod steering;
 mod sulfur_cube;
 pub(crate) mod swim;
 mod trader_goals;
@@ -594,7 +597,9 @@ impl MobKind {
             MobKind::Wolf => Shape::new(0.3, 0.85),
             MobKind::Fox => Shape::new(0.3, 0.7),
             MobKind::Parrot => Shape::new(0.25, 0.9),
-            MobKind::Rabbit => Shape::new(0.2, 0.5),
+            // `EntityTypes.RABBIT`: 0.49 x 0.6. Any lower and its eyes, at
+            // 0.59, are in the ceiling it bumps into.
+            MobKind::Rabbit => Shape::new(0.245, 0.6),
             MobKind::Goat => Shape::new(0.45, 1.3),
             MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse => Shape::new(0.698, 1.6),
             MobKind::Donkey => Shape::new(0.698, 1.5),
@@ -1403,6 +1408,7 @@ pub struct Mob {
     pub name: crate::inventory::StackName,
     pub leash: Option<super::leash::Leash>,
     pub leash_pos: Option<DVec3>,
+    pub rope: super::leash::RopeEnd,
     /// Ticks its lead's holder has been missing (`restoreLeashFromSave`'s
     /// grace); never saved.
     pub(crate) leash_wait: u16,
@@ -1425,6 +1431,10 @@ pub struct Mob {
     /// Java 26.3 `AgeableMob.AGE_LOCKED`: a golden dandelion stopped this
     /// baby growing up (v0.16 Track D). Saved.
     pub age_locked: bool,
+    /// v1.14 Track 16: one of a debug world's ([`super::debug_grid`]): Java's
+    /// `NoAi` and `permanentlyInvulnerable`, so it never ticks and no hit
+    /// lands on it. Saved when set.
+    pub exhibit: bool,
     /// v1.0 gap Track 3b: `AgeableMob.forcedAge`, the growth a baby was
     /// forced (fed) through, given back as its age when it comes of age by
     /// feeding (saved when set), and `forcedAgeTimer`, the 40 ticks of
@@ -1433,6 +1443,16 @@ pub struct Mob {
     pub(crate) forced_age_timer: u8,
     /// Forced-growth particles due since the last particle pass.
     pub(crate) forced_sparkles: u8,
+    /// v1.14 Track 8: `AgeableMob.ageLockParticleTimer`: ticks left of the
+    /// particles a golden dandelion starts, in which it takes no other. Not
+    /// saved, as in Java.
+    pub(crate) age_lock_ticks: u8,
+    /// v1.14 Track 8: whole blocks past its safe fall of a landing whose
+    /// dust hasn't been thrown up yet. Not saved.
+    pub(crate) landing_power: u16,
+    /// v1.14 Track 8: where it teleported from, whose trail hasn't been left
+    /// yet (`randomTeleport`'s entity event 46). Not saved.
+    pub(crate) teleported: Option<DVec3>,
     /// Java slime size (1, 2 or 4).
     pub size: u8,
     /// A baby zombie: half size and 50% faster.
@@ -1618,6 +1638,9 @@ pub struct Mob {
     /// A creeper's `swellDir > 0`: its `SwellGoal` is running, so the fuse
     /// burns up rather than down. Not saved, as in Java.
     pub swelling: bool,
+    /// v1.14 Track 5: a creeper lit by hand (`DATA_IS_IGNITED`, saved as
+    /// `ignited`): its swell only goes up.
+    pub ignited: bool,
     /// Seconds a hit spider stays angry in daylight.
     pub(super) provoked: f32,
     pub(super) ai: Ai,
@@ -1714,6 +1737,12 @@ pub struct Mob {
     /// v1.3 (PLY-03a): damage removed by Resistance on the last landed hit,
     /// for `DAMAGE_DEALT_RESISTED` (not saved).
     pub last_resisted: f32,
+    /// v1.14 Track 3: its box at the last tick (`Entity.dimensions`), for a
+    /// mob that grows ([`Mob::settle_size`]).
+    size_was: Option<Shape>,
+    /// v1.14 Track 3: it rode at its last tick or was just loaded, so its
+    /// next starts out of any block it is in ([`Mob::settle_size`]).
+    unsettled: bool,
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
@@ -1826,6 +1855,12 @@ pub struct Mob {
     /// A strider a zombified piglin rider steers (never saved; refreshed
     /// every update).
     pub(crate) mob_steered: bool,
+    /// v1.14 Track 5: what this passenger asks of its mount, or this mount
+    /// was asked for (`mob::steering`; never saved).
+    pub(crate) steer: Option<steering::Steer>,
+    /// v1.14 Track 5: whether a snow golem melts in the block it was in
+    /// last (never saved).
+    pub(crate) melts: Option<(IVec3, bool)>,
     /// Ticks since it was last hurt (`HURT_BY` lasts 40), and where a baby
     /// piglin walks to mount (`Mount`); never saved.
     pub(crate) hurt_age: u32,
@@ -1898,6 +1933,7 @@ impl Mob {
             name: Default::default(),
             leash: None,
             leash_pos: None,
+            rope: Default::default(),
             leash_wait: 0,
             leash_spin: 0.0,
             leash_close: false,
@@ -1907,12 +1943,16 @@ impl Mob {
             nether: super::nether::NetherMob::for_kind(kind),
             aquatic: kind.is_aquatic().then(|| Box::new(super::aquatic::State::new())),
             uid: 0,
-            persistent: super::mounts::equine(kind) && kind != MobKind::CamelHusk
+            persistent: super::mounts::equine(kind) && !matches!(kind, MobKind::CamelHusk | MobKind::TraderLlama)
                 || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay),
             age_locked: false,
+            exhibit: false,
             forced_age: 0,
             forced_age_timer: 0,
             forced_sparkles: 0,
+            age_lock_ticks: 0,
+            landing_power: 0,
+            teleported: None,
             size: 1,
             baby: false,
             grow: 0.0,
@@ -2028,6 +2068,7 @@ impl Mob {
             light_timer: 0.0,
             fuse: 0.0,
             swelling: false,
+            ignited: false,
             bee: (kind == MobKind::Bee).then(super::bee::State::default),
             provoked: 0.0,
             blocked: false,
@@ -2043,6 +2084,8 @@ impl Mob {
             ink: false,
             last_cause: None,
             last_resisted: 0.0,
+            size_was: None,
+            unsettled: false,
             death_told: false,
             illusion: None,
             teleport_pending: false,
@@ -2105,6 +2148,8 @@ impl Mob {
             walking: Default::default(),
             hunt_charge: false,
             mob_steered: false,
+            steer: None,
+            melts: None,
             hurt_age: u32::MAX,
             damage_cooldown: 0,
             ticks_frozen: 0,
@@ -2249,9 +2294,7 @@ impl Mob {
     /// never for horses, llamas and camels (`AbstractHorse`), happy ghasts
     /// or phantoms, which override it.
     pub(crate) fn on_climbable<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
-        if super::mounts::equine(self.kind)
-            || matches!(self.kind, MobKind::TraderLlama | MobKind::HappyGhast | MobKind::Phantom)
-        {
+        if super::mounts::equine(self.kind) || matches!(self.kind, MobKind::HappyGhast | MobKind::Phantom) {
             return false;
         }
         let at = self.pos.floor().as_ivec3();
@@ -2310,6 +2353,11 @@ impl Mob {
             Shape::new(base * 0.5, base)
         } else if self.kind.is_cube() {
             Shape::new(0.255 * self.size as f64, 0.51 * self.size as f64)
+        } else if self.kind == MobKind::Salmon {
+            // v1.14 Track 13: `Salmon.getDefaultDimensions`, by its size.
+            let k = f64::from(self.aquatic.as_ref().map_or(1.0, |a| a.salmon_size().scale()));
+            let shape = self.kind.shape();
+            Shape::new(shape.half_width * k, shape.height * k)
         } else if self.kind == MobKind::Pufferfish {
             // R16b: `Pufferfish.getDefaultDimensions` by its puff.
             super::pufferfish::shape(self.aquatic.as_ref().map_or(0, |a| a.puff))
@@ -2424,6 +2472,19 @@ impl Mob {
 
     /// [`Mob::refuses_hit`] without the mods.
     pub(super) fn refuses_hit_itself(&self, amount: f32) -> bool {
+        use crate::simulation::damage::DamageTag;
+        let by = |tag| self.hit_cause.is_some_and(|c| c.is(tag));
+        // v1.14 Track 3: `#bypasses_invulnerability` (the void, `/kill`) gets
+        // past everything but the hurt cooldown.
+        if by(DamageTag::BypassesInvulnerability) {
+            return !self.alive() || self.cooldown_refuses(amount);
+        }
+        // `isInvulnerableTo` with `isPermanentlyInvulnerable`, and
+        // `LivingEntity.hurtServer`: Fire Resistance refuses `#is_fire`.
+        if self.exhibit || self.effects.has(crate::simulation::effects::Effect::FireResistance) && by(DamageTag::IsFire)
+        {
+            return true;
+        }
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
         // charges, and arrows (`AbstractArrow`, tridents too) once its armor
         // is up at half health.
@@ -2502,6 +2563,7 @@ impl Mob {
         // `Warden.ignoreExplosion` while digging or emerging, and
         // `WitherBoss.hurtServer` refusing everything while it charges.
         if !self.alive()
+            || self.exhibit
             || self.warden.as_ref().is_some_and(|s| s.digging_or_emerging())
             || self.wither.as_ref().is_some_and(|s| s.invul > 0)
         {
@@ -2613,10 +2675,17 @@ impl Mob {
         let source = self.hit_player.take();
         let blow = self.blow.take();
         let striker = self.striker.take();
+        use crate::simulation::damage::DamageTag;
+        let is = |tag| self.hit_cause.is_some_and(|c| c.is(tag));
+        // v1.14 Track 3: the void passes every invulnerability, armor of any
+        // kind, wolf armor and Resistance.
+        let unstoppable = is(DamageTag::BypassesInvulnerability);
+        let pierces = is(DamageTag::BypassesArmor);
+        let skips_wolf_armor = bypass_wolf_armor || is(DamageTag::BypassesWolfArmor);
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
-        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some()) {
+        if let Some(s) = self.creaking.as_mut().filter(|s| s.home.is_some() && !unstoppable) {
             if attacked && s.hit_cooldown <= 0.0 {
                 s.hit = self.player_hit_left > 0.0;
                 s.hit_cooldown = 0.4;
@@ -2626,7 +2695,7 @@ impl Mob {
             }
             return false;
         }
-        if self.undead_mount.protection > 0. {
+        if self.undead_mount.protection > 0. && !unstoppable {
             return false;
         }
         let amount =
@@ -2686,11 +2755,14 @@ impl Mob {
         let amount = match &mut self.shulker {
             Some(s) => {
                 s.hurt = true;
-                crate::simulation::survival::armor_reduce_with(amount, s.armor(), 0.0, self.armor_effectiveness)
+                let armor = if pierces { 0 } else { s.armor() };
+                crate::simulation::survival::armor_reduce_with(amount, armor, 0.0, self.armor_effectiveness)
             }
             None => amount,
         };
-        let amount = if self.kind == MobKind::MagmaCube {
+        let amount = if pierces {
+            amount
+        } else if self.kind == MobKind::MagmaCube {
             crate::simulation::survival::armor_reduce_with(amount, self.size as u32 * 3, 0.0, self.armor_effectiveness)
         } else if self.kind == MobKind::Wither && !bypass_wolf_armor {
             // `WitherBoss.createAttributes`: 4 armor points.
@@ -2724,9 +2796,10 @@ impl Mob {
                 a.sitting = false;
             }
         }
-        let amount = if bypass_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
+        let amount = if skips_wolf_armor { amount } else { self.absorb_wolf_armor(amount, rng) };
         // Horse armor's BODY attributes: armor points and toughness.
-        let body = self.mount.as_ref().and_then(|s| s.slots[1]).map(|s| s.item);
+        // A stack's own modifiers count with the worn armor's below.
+        let body = self.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.stat_item());
         let armor = body.map_or(0, super::mounts::armor_points);
         let bypasses_armor = self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::BypassesArmor));
         let amount = if armor > 0 && !bypasses_armor {
@@ -2747,7 +2820,8 @@ impl Mob {
             _ => amount,
         };
         let before_resist = amount;
-        let amount = amount * self.effects.resistance_factor();
+        let resisted = !cause.is_some_and(|c| c.is(DamageTag::BypassesResistance));
+        let amount = if resisted { amount * self.effects.resistance_factor() } else { amount };
         self.last_resisted = (before_resist - amount).max(0.0);
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
@@ -2802,6 +2876,12 @@ impl Mob {
         {
             self.aquatic.as_mut().unwrap().play_dead = 10.0;
         }
+        // v1.14 Track 13: `GlowSquid.hurtServer`.
+        if self.kind == MobKind::GlowSquid
+            && let Some(a) = &mut self.aquatic
+        {
+            a.dark = super::aquatic::variant::DARK_TICKS;
+        }
         if let Some(s) = &mut self.copper_golem {
             s.interrupt();
         }
@@ -2848,6 +2928,13 @@ impl Mob {
             MobKind::Fox => !self.fox.as_ref().is_some_and(|s| s.defending),
             k => !k.is_hostile(),
         };
+        // v1.14 Track 3: a block round the head, a berry bush and the void
+        // are in no panic tag.
+        let scared = scared
+            && !cause.is_some_and(|c| {
+                use crate::simulation::damage::DamageType as T;
+                matches!(c.kind, T::InWall | T::SweetBerryBush | T::OutOfWorld | T::Campfire)
+            });
         if scared {
             if let Some(s) = &mut self.frog {
                 s.tongue = None;
@@ -3076,7 +3163,11 @@ impl Mob {
         let rule = motion::walk_rule(self.kind);
         let carrying = self.sulfur_body().is_some();
         let y = if rule.with_y || carrying { moved.y } else { 0.0 };
-        let distance = DVec3::new(moved.x, y, moved.z).length() as f32;
+        let mut distance = DVec3::new(moved.x, y, moved.z).length() as f32;
+        // v1.14 Track 13: `Frog.updateWalkAnimation`: none in its jump.
+        if self.anim.water.jump.is_some() {
+            distance = 0.0;
+        }
         motion::walk_step(&mut self.limb_phase, &mut self.limb_amp, distance, rule);
     }
 
@@ -3095,7 +3186,7 @@ impl Mob {
     /// `face`, its limbs and head at rest and its lighting current.
     pub fn hold_still<W: MobWorld + ?Sized>(&mut self, world: &W, face: DVec3) {
         let to = face - self.pos;
-        self.yaw = to.z.atan2(to.x) as f32;
+        self.yaw = to.z.atan2(to.x) as f32 + self.anim.monster.held_turn.to_radians();
         (self.head_yaw, self.head_pitch, self.limb_amp, self.vel) = (0.0, 0.0, 0.0, DVec3::ZERO);
         (self.burning, self.hurt) = (false, 0.0);
         let at = self.pos + DVec3::new(0.0, self.shape().height * 0.6, 0.0);
@@ -3117,10 +3208,14 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) {
         let event_start = events.len();
+        // v1.14 Track 3: one that woke, or grew since its last tick.
+        self.get_up(world);
+        self.settle_size(world);
         let tick_start = self.pos;
         let ground_start = self.on_ground;
         self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
         self.advance_swing();
+        self.sync_gear();
         let before = self.kind;
         self.tick_water_conversion(dt, world);
         if self.kind != before {
@@ -3464,6 +3559,11 @@ impl Mob {
                 .unwrap_or_else(|| self.think(dtf, world, ctx, rng, events))
         };
         let (wish, speed) = self.camel_hold(world, wish, speed);
+        // v1.14 Track 5: a jockey's goals drive its mount.
+        let (wish, speed) = self.follow_steer((wish, speed));
+        if self.riding.is_some() && self.alive() {
+            self.leave_steer(wish, speed);
+        }
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,
         // after the mob's other goals took their flags.
         if self.dying.is_none() {
@@ -3774,6 +3874,9 @@ impl Mob {
 
         let (health, provoked) = (self.health, self.provoked);
         let alive = self.alive();
+        // v1.14 Track 3: the void, suffocation, cacti, berry bushes, magma
+        // and campfires.
+        self.touch_hazards(world, self.pos - tick_start, rng);
         self.burn(dtf, world, ctx, rng);
         // v1.9 Track 3: `LivingEntity.aiStep`'s freeze, after the block
         // effects (`CLEAR_FREEZE` in `burn`).
@@ -3807,7 +3910,7 @@ impl Mob {
             self.baby = self.age < 0;
         }
         self.advance_animal_age(dtf);
-        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 {
+        if self.alive() && self.kind == MobKind::Chicken && self.age >= 0 && !self.chicken_jockey() {
             self.egg_timer -= dtf;
             if self.egg_timer <= 0.0 {
                 self.egg_timer = rng.range(300.0, 600.0);
@@ -4890,6 +4993,7 @@ impl Mob {
                 });
                 events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: self.pos + DVec3::Y });
                 events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: to + DVec3::Y });
+                self.teleported = Some(self.pos);
                 self.pos = to;
                 self.previous_pos = to;
                 self.vel = DVec3::ZERO;
@@ -4926,6 +5030,20 @@ impl Mob {
     /// A witch is drinking a potion (`isDrinkingPotion`; R12d: `hostile::witch`).
     pub fn drinking_potion(&self) -> bool {
         self.drink_left > 0.0
+    }
+
+    /// v1.14 Track 10: the potion a witch is drinking. Java's
+    /// `Witch.aiStep` puts it in her main hand, where `WitchItemLayer`
+    /// finds it.
+    pub fn witch_potion(&self) -> Option<crate::potion::Potion> {
+        self.drinking_potion().then(|| crate::potion::Potion::from_id(self.drinking))?
+    }
+
+    /// v1.14 Track 10: a guest's witch drinks what the host says; `None`
+    /// when she has finished.
+    pub fn show_witch_potion(&mut self, potion: Option<crate::potion::Potion>) {
+        self.drink_left = if potion.is_some() { super::motion::TICK } else { 0.0 };
+        self.drinking = potion.map_or("", |p| p.info().id);
     }
 
     pub(super) fn physics_step<W: BlockSource + ?Sized>(
@@ -5054,7 +5172,6 @@ impl Mob {
                 // v1.0 gap Track 3b: `AbstractHorse.onClimbable` is false:
                 // horses, llamas and camels never climb.
                 && !super::mounts::equine(self.kind)
-                && self.kind != MobKind::TraderLlama
                 && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_climbable)
             {
                 // Java `LivingEntity.handleOnClimbable`: a mob inside a ladder or vine slides at
@@ -5086,13 +5203,14 @@ impl Mob {
                 self.vel.y += (dy * 20.0 - self.vel.y) * (dt * 20.0).min(1.0);
             }
         }
-        // v1.0 Track 5: `makeStuckInBlock` in a cobweb (see `hazards`).
+        // v1.0 Track 5: `makeStuckInBlock` in a cobweb, and v1.14 Track 3 in
+        // a berry bush (see `hazards`).
         // v1.0 gap Track 3b: the current's share of the motion, built up a
         // tick at a time (`fluid_current_flow`).
         let flow = self.fluid_current_flow(world, dt);
         let before = self.vel + flow;
         let mut moving = before;
-        let delta = match self.web_hold(world) {
+        let delta = match self.stuck_hold(world) {
             Some(hold) => {
                 let delta = moving * dt * hold;
                 self.vel = DVec3::ZERO;
@@ -5186,40 +5304,9 @@ impl Mob {
             } else {
                 s.fall_distance += (from_y - self.pos.y).max(0.);
             }
-            // `SlimeBlock.fallOn`: no fall damage on slime.
-            if landed && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
-                s.fall_distance = 0.;
-            }
             if landed {
-                let fallen = s.fall_distance;
-                // R16: `AbstractHorse.causeFallDamage`'s landing sound.
-                if super::mounts::equine(self.kind) && fallen > 1.0 {
-                    self.horse_landed = true;
-                }
-                self.trample = (fallen > 0.0 && below.is_some_and(Block::is_farmland))
-                    .then(|| (super::item::below_pos(self.pos), fallen));
-                let Some(s) = &mut self.mount else { unreachable!() };
-                // v1.0 Track 7: `LivingEntity.calculateFallDamage` floors;
-                // a horse's safe fall is 6 and its multiplier 0.5.
-                let damage = if super::mounts::equine(self.kind) {
-                    equine::fall_damage(s.fall_distance, equine::SAFE_FALL, equine::FALL_MULTIPLIER)
-                } else if self.kind == MobKind::Strider {
-                    0.
-                } else {
-                    (s.fall_distance - 3.).ceil().max(0.) as f32
-                };
-                // v1.0 gap Track 8d: through `hurtServer`, queued for the
-                // tick's `take_fall`.
-                if damage > 0. {
-                    self.pending_fall += damage;
-                    self.pending_fall_cause = Cause::FALL;
-                }
-                // `AbstractHorse.causeFallDamage`: only a fall that hurts the
-                // horse passes on, as each rider's own fall damage.
-                if super::mounts::equine(self.kind) && s.rider.is_some() && damage > 0. {
-                    s.rider_fall += equine::fall_damage(s.fall_distance, equine::PLAYER_SAFE_FALL, 1.0);
-                }
-                s.fall_distance = 0.;
+                let fallen = std::mem::take(&mut s.fall_distance);
+                self.mount_falls(fallen, below);
             }
         }
     }

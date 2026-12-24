@@ -20,6 +20,21 @@ pub struct State {
     pub(super) absorbed: bool,
     pub(super) cue: Option<crate::event_cues::Cue>,
 }
+/// v1.14 Track 8: `Wolf.actuallyHurt`'s twenty `ItemParticleOption`s of a
+/// scute as its armor cracks or breaks: a deviation of (0.2, 0.1, 0.2) about
+/// `pos` and of 0.1 in their motion, which `seed` rolls.
+pub(super) fn chips(pos: DVec3, seed: u64) -> impl Iterator<Item = crate::particles::Request> {
+    let mut rng = crate::entity::Rng::new(seed ^ pos.x.to_bits() ^ pos.z.to_bits());
+    let mut gaussian = move || {
+        let r = f64::from(rng.range(f32::MIN_POSITIVE, 1.0));
+        (-2.0 * r.ln()).sqrt() * f64::from(rng.range(0.0, std::f32::consts::TAU)).cos()
+    };
+    (0..20).map(move |_| {
+        let mut one = |scale: DVec3| DVec3::new(gaussian(), gaussian(), gaussian()) * scale;
+        let (at, vel) = (pos + one(DVec3::new(0.2, 0.1, 0.2)), one(DVec3::splat(0.1)));
+        crate::particles::Request::Item { pos: at, vel, item: Item::ARMADILLO_SCUTE }
+    })
+}
 impl State {
     /// Blocks fallen since the wolf last landed.
     pub(super) fn fall_distance(&self) -> f64 {
@@ -129,7 +144,7 @@ impl Mob {
             {
                 let damage = super::mob::hazards::fall_damage(
                     MobKind::Wolf,
-                    distance + landing.extra,
+                    landing.fallen(distance),
                     landing.modifier,
                     self.effects.jump_boost(),
                 );

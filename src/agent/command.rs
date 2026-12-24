@@ -104,7 +104,6 @@ pub enum Command {
     },
     LocateStructure(String),
     LocateBiome(Biome),
-    LocateNetherBiome(crate::world::nether_biome::NetherBiome),
     Seed,
     SetWorldSpawn(PositionSpec),
     Dimension(Dimension),
@@ -687,37 +686,11 @@ pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
         }
         "time" if stem.len() == 2 && stem[1] == "query" => complete_options(&["daytime", "day", "gametime"], partial)?,
         "locate" if stem.len() <= 1 => complete_options(&["structure", "biome"], partial)?,
-        "locate" if stem.len() == 2 && stem[1] == "structure" => complete_options(
-            &[
-                "stronghold",
-                "fortress",
-                "nether_fortress",
-                "bastion_remnant",
-                "mineshaft",
-                "abandoned_mineshaft",
-                "village",
-                "desert_pyramid",
-                "jungle_pyramid",
-                "swamp_hut",
-                "igloo",
-                "pillager_outpost",
-                "shipwreck",
-                "ocean_ruin",
-                "monument",
-                "trail_ruins",
-                "ancient_city",
-                "trial_chambers",
-                "abandoned_camp",
-                "nether_fossil",
-                "ruined_portal",
-                "buried_treasure",
-                "end_city",
-            ],
-            partial,
-        )?,
+        "locate" if stem.len() == 2 && stem[1] == "structure" => {
+            complete_options(&crate::commands::locate::STRUCTURES, partial)?
+        }
         "locate" if stem.len() == 2 && stem[1] == "biome" => {
-            let nether = crate::world::nether_biome::NetherBiome::ALL.map(|b| b.name());
-            let names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).chain(nether).collect();
+            let names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).collect();
             complete_options(&names, partial)?
         }
         "gamerule" if stem.len() <= 1 => {
@@ -898,7 +871,10 @@ impl Command {
             });
         }
         let item = |name: &str| Item::from_name(name).ok_or_else(|| format!("unknown item: {name}"));
-        let block = |name: &str| Block::from_name(name).map(crate::world::wood::signs::command_default).ok_or_else(bad);
+        let block = |name: &str| {
+            let named = Block::from_name(name).map(crate::world::wood::signs::command_default);
+            named.map(crate::world::petals::command_default).ok_or_else(bad)
+        };
         let xyz = |x: &str, y: &str, z: &str| -> Result<DVec3, String> {
             let v = DVec3::new(number(x)?, number(y)?, number(z)?);
             if v.abs().max_element() > 30_000_000.0 {
@@ -1140,10 +1116,7 @@ impl Command {
             ["locate", "ruined_portal"] => Self::LocateStructure("ruined_portal".into()),
             ["locate", "buried_treasure"] => Self::LocateStructure("buried_treasure".into()),
             ["locate", "structure", name] => Self::LocateStructure(name.to_string()),
-            ["locate", "biome", name] => match crate::world::nether_biome::NetherBiome::from_name(name) {
-                Some(nether) => Self::LocateNetherBiome(nether),
-                None => Self::LocateBiome(Biome::from_name(name).ok_or_else(bad)?),
-            },
+            ["locate", "biome", name] => Self::LocateBiome(Biome::from_name(name).ok_or_else(bad)?),
             ["seed"] => Self::Seed,
             ["dimension", name] => Self::Dimension(Dimension::from_name(name).ok_or_else(bad)?),
             ["xp" | "experience", "query"] | ["xp" | "experience", "query", "points" | "levels"] => Self::XpQuery,

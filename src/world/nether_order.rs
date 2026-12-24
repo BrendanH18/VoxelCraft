@@ -394,21 +394,8 @@ impl Region<'_> {
     /// `CountOnEveryLayerPlacement.findOnGroundYPosition`: down from `top`,
     /// the `layer`-th open (air or lava) block above a block that is
     /// neither open nor bedrock.
-    fn on_ground(&mut self, x: i32, top: i32, z: i32, layer: u32) -> Option<i32> {
-        let open = |b: Block| b == Block::AIR || b.is_lava();
-        let mut seen = 0;
-        let mut current = self.block(IVec3::new(x, top, z));
-        for y in (1..=top).rev() {
-            let below = self.block(IVec3::new(x, y - 1, z));
-            if !open(below) && open(current) && below != Block::BEDROCK {
-                if seen == layer {
-                    return Some(y);
-                }
-                seen += 1;
-            }
-            current = below;
-        }
-        None
+    fn on_ground(&self, x: i32, top: i32, z: i32, layer: u32) -> Option<i32> {
+        features::ground_on_layer(|y| self.block(IVec3::new(x, y, z)), top, 0, layer)
     }
 }
 

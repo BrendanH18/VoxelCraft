@@ -196,6 +196,9 @@ fn adults_claim_sleeping_places_independently_of_babies_jumping() {
                 assert_eq!(v.home, sleep.then_some(p), "claim {color:?}");
                 assert_eq!(slept, sleep, "rest {color:?}");
 
+                // Off the spot a sleeper lies on: a villager awake there gets
+                // up beside its bed.
+                let pos = pos + DVec3::X * 0.1;
                 let mut baby = Entities::new(1);
                 baby.spawn(K::Villager, pos);
                 baby.village_time = 0.18;

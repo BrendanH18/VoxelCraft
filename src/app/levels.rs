@@ -30,7 +30,7 @@ use glam::{DVec3, IVec3};
 use voxelcraft::world::tickets::{self, EmptyTime, TicketKind, Tickets};
 
 use crate::world::World;
-use crate::world::terrain::{Dimension, Generator};
+use crate::world::terrain::Dimension;
 
 use super::Game;
 use super::dimension;
@@ -201,12 +201,9 @@ impl Game {
             return i;
         }
         let (chunks, props, notice) = dimension::load_dimension(&self.storage, d, &self.overworld_props);
-        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation);
-        let mut world = World::new(
-            std::sync::Arc::new(Generator::with_generation(seed, d, generation)),
-            chunks,
-            self.settings.render_distance,
-        );
+        let seed = self.world.generator.seed;
+        let mut world =
+            World::new(std::sync::Arc::new(self.world.generator.sibling(d)), chunks, self.settings.render_distance);
         world.set_simulation_distance(self.settings.simulation_distance);
         world.set_background(true);
         // A dedicated server has no desktop settings path. Its main world
@@ -422,10 +419,18 @@ impl Game {
             // What the guests' mobs spawn by and their clients are sent.
             self.world.update_block_light();
         }
+        // v1.14 Track 4: its players pass their own night (`ServerLevel`'s
+        // `SleepStatus`), in a frozen game too.
+        if attended || self.straw_bed_waits() {
+            self.update_sleep();
+        }
         if frozen {
             if attended {
                 self.tick_level_players(dt);
             }
+            // As the host's level: `entityManager.tick` runs all the same.
+            self.mobs.entities.ensure_mob_ids();
+            self.mobs.entities.sync_chunk_entities(&mut self.world);
             return;
         }
         // `hasActiveTickets`, then `emptyTime`.
@@ -528,6 +533,8 @@ impl Game {
             // leave with their chunks and come back with them.
             self.mobs.entities.sync_chunk_entities(&mut self.world);
             self.resolve_waiting();
+            let ctx = self.entity_ctx();
+            self.tick_siege(&ctx);
         }
         self.spawn_world_drops();
         self.take_pearl_tickets();

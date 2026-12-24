@@ -52,5 +52,20 @@ impl Game {
                 }
             }
         }
+        self.tick_cages();
+    }
+
+    /// The client tick of the mobs shown in spawners
+    /// (`BaseSpawner.clientTick`), which turn while someone who is alive and
+    /// no spectator is within 16 blocks (`Level.hasNearbyAlivePlayer`).
+    pub(super) fn tick_cages(&mut self) {
+        for p in std::mem::take(&mut self.mobs.entities.spawner_waits) {
+            self.world.cage_waits(p);
+        }
+        let near = |s: &PlayerSession| (!s.vitals.is_dead() && s.mode != GameMode::Spectator).then_some(s.player.pos);
+        let host = self.host_here().then(|| near(&self.session)).flatten();
+        let others = self.agents.players.values().filter(|b| b.active).filter_map(|b| near(&b.agent.session));
+        let players: Vec<glam::DVec3> = host.into_iter().chain(others).collect();
+        self.world.tick_cages(|cage| players.iter().any(|p| p.distance_squared(cage) < 16.0 * 16.0));
     }
 }

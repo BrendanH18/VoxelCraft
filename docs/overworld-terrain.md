@@ -39,6 +39,44 @@ lists what each changed); generation 8 (v1.1) places each Java chunk's
 cave features over that chunk's ores
 ([v1.1 Track 6](verification/2026-12-01-v1.1-redstone-generation.md)).
 
+## World types (v1.14)
+
+Three types change the climate of an Overworld or the shape it gives. The
+Nether and the End are the same in all of them, and a Default world is made
+as before, block for block. Each works with every rule above: caves,
+aquifers, ores, trees, structures, spawning, maps and `/locate`.
+
+- **Large Biomes** reads temperature, humidity, continentalness and erosion
+  four times as wide. Weirdness keeps its size, so rivers and the ridges of
+  mountains are as in a Default world, and there are more of them in each
+  biome. The land is stretched with its biomes: seas and continents are four
+  times as wide too.
+- **Amplified** doubles what rises above y 63.5, and jagged peaks' jags with
+  it, and lets the 3D noise move the surface up to nine times as far as in
+  Java's Default world. Land reaches the top of the world. About a quarter of
+  it hangs over open air, in ledges, arches and pieces that float.
+  `world::climate::amplified` has Java's factor splines and its 3D noise,
+  whose octaves break off at level heights: those are the flat undersides.
+  Heights from y 225 up are eased, because this game's mountains are taller
+  than Java's splines and the top of the world would cut them flat.
+- **Single Biome** has one biome at every place and height. The land keeps a
+  Default world's shape, seas and rivers included; the surface, the sea
+  floor, features, mobs, sky, music and structures are the biome's. All of
+  Java's 68 biomes can be chosen. A cave biome is at the surface too. A
+  biome of the Nether or the End brings its blocks, plants, mobs, fog, music
+  and structures to an Overworld that keeps its day, its water and its caves;
+  The Void has grass with nothing on it. None of these eleven has the
+  Overworld's ravines, ores or strongholds, as Java's lists for them say.
+  The sea has the biome's own floor too (`world::terrain::sea_floor`): its
+  soil where the water is shallow, down to about y 53, and one block of
+  gravel, sand or stone on bare rock further down. Villages and outposts
+  stand on the sea as well as on land, since every sea has their biome.
+  A world of a cave biome has that biome's features at every depth, so its
+  land takes many times as long to make as any other.
+
+What is different from Java's:
+[the record](verification/2026-12-22-v1.14-track-15-noise-world-types.md#differences-from-java).
+
 ## Shape
 
 `world::climate` builds a base surface height from the same parameters,
@@ -200,6 +238,52 @@ either order. Details and the per-biome audit are in
   in meadows and birch forests, bushes in savannas, plains and wooded
   badlands, firefly bushes beside swamp water, short and tall dry grass in
   deserts and badlands, cactus flowers on cacti, melon patches in jungles.
+  Generated beds of leaf litter, wildflowers and pink petals face north, and
+  the petals are always four to a block (`world::petals`). One a player puts
+  down faces them, and holds one to four segments.
+
+## Superflat worlds
+
+A Superflat Overworld (v1.14,
+[record](verification/2026-12-22-v1.14-track-14-superflat.md)) uses none of
+the above. `world::terrain::flat` lays the settings' layers from y = -64 up,
+the same in every column, and answers every question about the land from
+them. It has no noise, caves, aquifers or surface rules, its sea level is -63
+and its one biome is the settings'.
+
+- **Layers** fill up to y = 319. What neither blocks motion nor is a fluid (a
+  layer of snow, a carpet, flowers) is laid last and only into air, so houses
+  and trees stand on the ground under it.
+- **Features** are the biome's own, from Java's data
+  (`tests/fixtures/java/26.4.1/flat_features.json`), without its surface and
+  underground structures (monster rooms, wells, fossils). Trees, flowers, ores
+  and springs come where the preset asks for them: Tunnelers' Dream, Overworld
+  and Desert. The Void has its platform of stone.
+- **Biomes of the Nether and the End** grow what they grow at home, if the
+  layers suit it (`flat/foreign.rs`, which runs those dimensions' own code).
+  A crimson or warped forest on its nylium has huge fungi, vines, roots and
+  sprouts. Netherrack gets ores, ancient debris, magma, gravel and blackstone,
+  and under a roof fire and glowstone. A basalt delta turns most of its
+  netherrack into basalt and blackstone. A soul sand valley has basalt pillars
+  in its caves, End highlands have chorus plants, and small End islands their
+  islands in the air. Deltas and basalt columns, the End's obsidian pillars
+  with their crystals and its gateways are in Java's step of surface
+  structures, so a flat world has none, in Java either. `the_end` has its
+  obsidian platform at (100, 48, 0) alone.
+- **Structures** are the biome's too. A Nether biome has fortresses, bastions
+  and blackstone portals, End highlands and midlands have End cities where the
+  ground is at y 60 or higher, and a soul sand valley has fossils. Fortresses
+  and bastions keep their heights (from y 48, and about y 30) whatever the
+  layers are, so over thin land they stand in the air, a fortress on its
+  pillars.
+- **Lakes** of lava lie at the surface and underground where the settings ask
+  for them.
+- **Animals** don't come with the land. Slimes do come by day, since the
+  land is under y = 40 in most presets.
+
+The settings are part of the save and never change
+([saves](saves.md#a-worlds-type-and-options)). Hashes of a few columns of each
+preset are frozen in `src/world/terrain/flat/tests.rs`.
 
 ## Saves
 

@@ -448,8 +448,10 @@ fields unless the table says otherwise. A field is always there, except in
   something. A mod's own item that is neither food nor a block has nothing to
   do, so its `acted` is false. `on` is the position of the block in reach, or
   `null`.
-- Loading a crossbow and shooting it are two uses. The loaded one is an item of
-  its own in this game, `minecraft:charged_crossbow`.
+- Loading a crossbow and shooting it are two uses. Both name
+  `minecraft:crossbow`, as Java does; the loaded one has its arrows or rockets
+  in `minecraft:charged_projectiles` among its components. (Before v1.14 a
+  loaded one was named `minecraft:charged_crossbow`.)
 - A refused click ends there, for both hands, and nothing is used up. It is asked
   again when a held button repeats, except for a bow, crossbow, trident or spear
   that is ready: only a new press draws, loads or shoots it.
@@ -614,7 +616,7 @@ event and command, in `/setblock` and in data packs.
 
 The game doesn't keep every property Java has. Some it works out from the
 blocks beside, such as the sides a fence joins, and some it doesn't have at
-all, such as whether a barrel is open.
+all, such as whether somebody is in a bed.
 
 | | A property the game doesn't keep |
 |---|---|
@@ -626,6 +628,13 @@ all, such as whether a barrel is open.
 Worked out from beside are the sides of fences, glass panes, bars, walls,
 redstone dust, tripwire and chorus plants, `in_wall` of a fence gate, and
 `facing`, `open` and `hinge` of a door's upper half.
+
+Leaves have `persistent` and `distance`. The game keeps only whether a leaf is
+too far from a log, which is 7. Any other leaf that nobody placed says 6,
+however near its log is, so that what is read of it puts the same leaf back. One
+with `persistent` has no `distance`. In a block to set, `oak_leaves[distance=3]`
+is a leaf that stays, and one without `distance` is at 7, Java's default: it
+decays unless it reaches a log.
 
 A property the block doesn't have in Java is an error, and so is a value it
 never has. So is one that the game has no state for, of a property it does
@@ -1435,13 +1444,10 @@ stopped, as everywhere, and the command ends there; what it did so far stays.
 `/place` costs 5,000,000 and a template's blocks, `/datapack` 20,000,000, and
 `/locate` and `/reload` 40,000,000, most of what an event may use.
 
-**What it can't do**, so that a mistake doesn't end the game:
-
-- look for `ancient_city`, `trail_ruins` or `trial_chambers`, which takes
-  seconds;
-- add an entity or item when the loaded levels have 4,096, a score when the
-  scoreboard has 65,536 or 16,384 holders, or to `/data`'s storage when it
-  holds 250,000 values (16 letters of text count as one more).
+**What it can't do**, so that a mistake doesn't end the game: add an entity or
+item when the loaded levels have 4,096, a score when the scoreboard has 65,536
+or 16,384 holders, or to `/data`'s storage when it holds 250,000 values (16
+letters of text count as one more).
 
 What its commands leave behind, such as a command block or a scheduled
 function, is the game's from then on: it costs the mod nothing and has the
@@ -1535,7 +1541,7 @@ category's or, with neither, every sound, and returns `null`.
 The reply is how many of `players` are near enough; with none, nothing is
 shown. The particles are the level's, so others who are near see them too. A
 mod can show 16,384 particles in 256 calls in a tick. A kind the game doesn't
-draw yet (`dust`) is an error that says so.
+draw yet (`elder_guardian`) is an error that says so.
 
 ## Custom blocks and items
 
@@ -1664,10 +1670,14 @@ and what it may be, and the mod's other files still load.
   that mob drops. Experience and worn gear are the base's.
 - `texture`: replaces the base's own coat in every climate, colour and mood.
   What lies over the coat (a collar, a saddle, armour, a villager's clothes,
-  wool, glowing eyes) stays; a horse's markings go. The picture has the
-  proportions of the base's and is fitted to its size. A baby uses
-  `<texture>_baby`, and the base's when there is none. A mob the game still draws in coloured boxes takes no texture and
-  looks like its base.
+  wool, glowing eyes, a breeze's wind, a warden's lights, a mooshroom's
+  mushrooms) stays; a horse's markings go. The picture has the proportions of
+  the base's and is fitted to its size. An allay's robe and wings and a vex's
+  tail and wings may be partly see-through, as Java's are. A baby uses
+  `<texture>_baby`, and the base's when there is none (a small sulfur cube is
+  a baby). A slime's shell is part of its picture; a sulfur cube's is not. A
+  tropical fish's picture is the small body's (`tropical_a`), without a
+  pattern or a dye, and a pufferfish's is worn by all three of its sizes.
 - `spawn`: 1 to 64 biomes or biome tags, a `weight` of 1–1000 beside Java's
   own entries, and a `group` of 1–16 (one mob without it). Java's caps, pack
   walk and distances apply, and the light its base's category needs: dark for
@@ -2191,9 +2201,11 @@ and the log says so once.
 A mod may have 64 keys. They are in Options → Controls → Key Binds under the
 mod's name, after the game's own, and are rebound and reset like those. A key
 that another binding uses is marked on both, even when both are on their defaults,
-and pressing it does both. "Reset Keys" resets the keys of the mods that are
-there. A changed key is saved in `options.txt` as `key_<mod_id>:<id>=<key>` and
-stays there while the mod is away; 1,024 are kept at most.
+and pressing it does both. The game's debug keys don't count: they take a key
+only while F3 is held, and the mod doesn't get that press. "Reset Keys" resets
+the keys of the mods that are there. A changed key is saved in `options.txt` as
+`key_<mod_id>:<id>=<key>` and stays there while the mod is away; 1,024 are kept
+at most.
 
 `key.pressed` is sent when a player presses the key while playing, and
 `key.released` when they let go. Nothing is sent while a screen, the chat or the
@@ -2277,7 +2289,7 @@ this tick were handed out.
 
 ## Multiplayer
 
-**Joining.** Both sides send their mods in the handshake (protocol 23,
+**Joining.** Both sides send their mods in the handshake (since protocol 23,
 [format](lan.md#mods)) and compare them before anything of the world is sent.
 A guest needs every mod that adds blocks or items, in the same version with
 the same definitions, and must have no other mod that adds any, because the

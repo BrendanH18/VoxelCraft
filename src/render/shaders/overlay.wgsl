@@ -100,7 +100,7 @@ fn vs_ui(
     out.uv = uv;
     // Only the portrait draw (first instance 1) has its image bound.
     // A stale or dropped request must not reveal the general UI atlas.
-    if layer < -3.5 && instance == 0u { out.clip = vec4(2., 2., 0., 1.); }
+    if layer < -3.5 && layer > -4.5 && instance == 0u { out.clip = vec4(2., 2., 0., 1.); }
     out.layer = layer;
     out.color = color;
     return out;
@@ -151,6 +151,19 @@ fn ui_target(c: vec4<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
+    // v1.14 Track 7: the pipeline blends premultiplied colour, so one draw
+    // can hold both what covers the frame by its alpha and, at layer -5,
+    // what only adds light to it (`GuiPipeline.NAUSEA_OVERLAY`).
+    if in.layer < -4.5 {
+        let light = in.color.rgb * in.color.a;
+        if SRGB_UI { return vec4<f32>(light, 0.0); }
+        return vec4<f32>(decode_srgb(light), 0.0);
+    }
+    let c = ui_fragment(in);
+    return vec4<f32>(c.rgb * c.a, c.a);
+}
+
+fn ui_fragment(in: UiOut) -> vec4<f32> {
     // layer -3: UI image, -2: font glyph, -1: flat colour, >= 0: tinted block texture,
     // >= 8192: tinted item icon, >= 16384: the 32 × 32 page (v1.1 Track 7).
     // A negative alpha fills the texture's shape with the colour instead

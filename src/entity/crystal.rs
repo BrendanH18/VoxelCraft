@@ -51,6 +51,9 @@ pub struct Crystal {
     /// (`Entity.portalCooldown`; `EndCrystal.tick` calls `handlePortal`),
     /// saved as a sixth field while it runs.
     pub portal_cooldown: u16,
+    /// v1.14 Track 19: sky and block light, 0 to 1, where it is
+    /// (`Entities::settle`; never saved).
+    pub light: (f32, f32),
 }
 
 impl Crystal {
@@ -195,6 +198,7 @@ impl Crystals {
             show_bottom,
             invulnerable,
             portal_cooldown: 0,
+            light: (1.0, 0.0),
         });
         id
     }
@@ -446,6 +450,7 @@ impl Crystals {
                             show_bottom: c.get(5).and_then(|v| v.as_bool()).unwrap_or(true),
                             invulnerable: false,
                             portal_cooldown: 0,
+                            light: (1.0, 0.0),
                         })
                     })
                     .collect()

@@ -25,11 +25,11 @@ only tiny slimes drop 0–2 slimeballs (item 610, shared with bastions), with Lo
 The chunk formula uses the world seed and Java's 16-block chunks, signed
 integer overflow and 48-bit RNG. Underground Y < 40 follows the world's
 compressed Java height map. Swamps check mapped Y 50–70, random light 0–7,
-50% chance and saved day-count moon brightness. The model is an opaque core with
-its face inside a translucent shell (alpha 0.62, as Java's `SlimeOuterLayer`), drawn in a
-second blended entity pass that is depth-tested but does not write depth; the shell
-alpha and colours are original approximations, and the blended pass is not
-GPU-verified in this change. Other entities stay opaque.
+50% chance and saved day-count moon brightness. The model is
+Java's `SlimeModel` (v1.14): a core with eyes and a mouth inside a see-through
+8-pixel shell, blended with the terrain's translucent faces
+(`SlimeOuterLayer`), at `SlimeRenderer.scale` with Java's squash and stretch.
+A magma cube's eight slices spread as it stretches (`MagmaCubeModel`).
 
 Sources: [Slime](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/entity/monster/Slime.java),
 [WorldgenRandom](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/level/levelgen/WorldgenRandom.java).
@@ -38,7 +38,7 @@ Sources: [Slime](https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/
 
 Nether magma cubes share slime sizes and splitting. Damage is size + 2 (including
 tiny cubes); armor is 3 × size, jumps are higher and delayed four times longer,
-fire/lava immunity, flame bursts on landing, dark segmented model and squish voice.
+fire/lava immunity, flame bursts on landing, dark sliced model and squish voice.
 Only sizes 2/4 drop magma cream using Java's -2..1 roll plus Looting (item 608, shared with bastions).
 Slimeball + blaze powder crafts cream; awkward + cream brews 3:00 fire resistance;
 redstone extends eligible potions, including fire resistance to 8:00. Water plus
@@ -73,6 +73,22 @@ for 10 s; Wither deals 1 damage every 40 >> level ticks, ignores armor and can k
 Drops 0–1 coal, 0–2 bones and, on a player kill, a skull item (item 641) 2.5% of the
 time (+1% per Looting level). The skull is item-only: there is no placeable skull
 block yet. Hunger (0.005 exhaustion per level per tick) was added alongside.
+
+## Jockeys (v1.14, implemented, unverified)
+
+`Spider.finalizeSpawn` and `Zombie.finalizeSpawn`
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): one spider in a hundred
+comes with a skeleton on its back; the first zombie of a pack decides whether
+all of it are babies (5%), and a baby rides a free chicken within 5 blocks one
+time in twenty, else a chicken of its own one time in twenty. Natural packs,
+spawners of both kinds, spawn eggs, dispensers, `/summon` without data,
+reinforcements, portal piglins, a village's zombie villagers and an ocean
+ruin's drowned all do it. The zombified piglin on a strider may be a baby too,
+but never brings a chicken. The rider drives: a skeleton
+walks its spider into bow range and a baby runs its chicken at you. The
+chicken of a jockey lays no eggs, gives 10 experience and goes away far from
+players, rider and all, unless it is named or on a lead. Riders and mounts
+are saved together.
 
 ## Zombie variants
 

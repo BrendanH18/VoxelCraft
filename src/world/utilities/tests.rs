@@ -581,11 +581,12 @@ fn an_empty_lit_campfire_still_smokes() {
     let mut w = world();
     let p = IVec3::new(5, 100, 5);
     w.set_block(p, campfire(Campfire { soul: false, lit: true, signal: false, wet: false, facing: Facing::North }));
-    while w.particles.pop().is_some() {}
+    // v1.14 Track 8: each client makes the smoke (`particleTick`).
+    let mut system = crate::particles::System::new(5);
     for _ in 0..200 {
-        w.tick_utilities();
+        system.block_entities(&w, &[p.as_dvec3()], crate::particles::Setting::Minimal);
     }
-    assert!(w.particles.pop().is_some(), "smoke rises with nothing cooking");
+    assert!(system.pool.iter().next().is_some(), "smoke rises with nothing cooking");
 }
 
 #[test]

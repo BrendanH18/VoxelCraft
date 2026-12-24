@@ -7182,6 +7182,294 @@
    ]
   },
   {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-game-tab",
+   "description": "Create New World's Game tab",
+   "args": [
+    "--open-menu",
+    "create"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-tab",
+   "description": "Create New World's World tab",
+   "args": [
+    "--open-menu",
+    "create-world"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-more-tab",
+   "description": "Create New World's More tab",
+   "args": [
+    "--open-menu",
+    "create-more"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-flat",
+   "description": "The World tab of a Superflat world, whose Customize is on",
+   "args": [
+    "--open-menu",
+    "create-world",
+    "--world-type",
+    "flat"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-world-debug",
+   "description": "The World tab in Debug Mode, with both switches off",
+   "args": [
+    "--open-menu",
+    "create-world",
+    "--world-type",
+    "debug_all_block_states"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-game-debug",
+   "description": "The Game tab in Debug Mode, with the mode and Allow Cheats fixed",
+   "args": [
+    "--open-menu",
+    "create",
+    "--world-type",
+    "debug_all_block_states"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat",
+   "description": "Superflat Customization with the default layers",
+   "args": [
+    "--open-menu",
+    "create-flat"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-tunnelers",
+   "description": "Superflat Customization with the Tunnelers' Dream preset",
+   "args": [
+    "--open-menu",
+    "create-flat",
+    "--world-type",
+    "flat=tunnelers_dream"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-water",
+   "description": "Superflat Customization with more layers than fit at scale 3",
+   "args": [
+    "--open-menu",
+    "create-flat",
+    "--world-type",
+    "flat=water_world"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-flat-presets",
+   "description": "Select a Preset",
+   "args": [
+    "--open-menu",
+    "create-flat-presets"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-biome",
+   "description": "Single Biome Customization",
+   "args": [
+    "--open-menu",
+    "create-biome"
+   ]
+  },
+  {
+   "group": "create",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     2,
+     3
+    ]
+   },
+   "title_screen": true,
+   "render_distance": 2,
+   "name": "create-biome-chosen",
+   "description": "Single Biome Customization, opened at a biome further down",
+   "args": [
+    "--open-menu",
+    "create-biome",
+    "--world-type",
+    "single_biome_surface=meadow"
+   ]
+  },
+  {
    "group": "atmosphere",
    "hud": false,
    "pose": [
@@ -7795,6 +8083,402 @@
     "strider,2,151,20",
     "strider,6,151,22,saddle",
     "ghast,0,158,29"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-iron-golems",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: an iron golem, one offering its poppy, one from its side, then the three crack layers, low to high",
+   "pose": [0.5, 151.4, 13.0, 90, -3],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "iron_golem,5,151,17",
+    "iron_golem,3,151,17,flower",
+    "iron_golem,1,151,17,side",
+    "iron_golem,-1,151,17,chipped",
+    "iron_golem,-3,151,17,cracked",
+    "iron_golem,-5,151,17,broken"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-copper-golems",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a copper golem in its four weathering stages, one from its side, one carrying a diamond, one with a poppy on its rod, one reaching into a chest, and a chicken for scale",
+   "pose": [0.5, 151.2, 13.4, 90, -10],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "copper_golem,4,151,16",
+    "copper_golem,3,151,16,exposed",
+    "copper_golem,2,151,16,weathered",
+    "copper_golem,1,151,16,oxidized",
+    "copper_golem,0,151,16,side",
+    "copper_golem,-1,151,16,cargo",
+    "copper_golem,-2,151,16,poppy",
+    "copper_golem,-3,151,16,reach",
+    "chicken,-4,151,16"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-snow-golems-witches",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a snow golem in its pumpkin, one from its side and one shorn of it, a witch, one from her side, one drinking, and a villager for scale",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "snow_golem,5,151,17",
+    "snow_golem,3,151,17,side",
+    "snow_golem,1,151,17,sheared",
+    "witch,-1,151,17",
+    "witch,-2,151,17,side",
+    "witch,-4,151,17,drink",
+    "villager,-5,151,17,plains"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-illagers",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left, each from the front and then its side: a pillager, a vindicator, an evoker and an illusioner, and a zombie for scale",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "pillager,5,151,17",
+    "pillager,4,151,17,side",
+    "vindicator,2,151,17",
+    "vindicator,1,151,17,side",
+    "evoker,0,151,17",
+    "evoker,-1,151,17,side",
+    "illusioner,-2,151,17",
+    "illusioner,-3,151,17,side",
+    "zombie,-5,151,17"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-illagers-acting",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a pillager loading its crossbow, a vindicator attacking, an evoker casting, an illusioner drawing its bow, a vex, one charging and one from its side, and a raid captain with its banner",
+   "pose": [0.5, 151.3, 13.0, 90, -5],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "pillager,5,151,17,load",
+    "vindicator,3,151,17,attack",
+    "evoker,2,151,17,cast",
+    "illusioner,0,151,17,attack",
+    "vex,-1,151,16",
+    "vex,-2,151,16,charge",
+    "vex,-3,151,16,side",
+    "vindicator,-5,151,17,captain"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-ravagers",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; from the left: a ravager, one roaring, one from its side, and a cow for scale",
+   "pose": [0.5, 151.8, 12.0, 90, -6],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "ravager,5,151,17",
+    "ravager,2,151,17,roar",
+    "ravager,-2,151,17,side",
+    "cow,-6,151,17"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-golems-illagers-night",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; at midnight with two torches: from the left, a ravager, a vindicator captain, an evoker casting, a vex, a witch, a copper golem, a snow golem and an iron golem; the copper golem's eyes and the vex stay bright",
+   "pose": [0.5, 151.8, 12.5, 90, -6],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [
+    "4,151,16,torch",
+    "-5,151,16,torch"
+   ],
+   "spawn": [
+    "ravager,6,151,18",
+    "vindicator,3,151,18,captain",
+    "evoker,2,151,18,cast",
+    "vex,0,151,16,charge",
+    "witch,-1,151,18",
+    "copper_golem,-2,151,16,weathered",
+    "snow_golem,-4,151,18",
+    "iron_golem,-6,151,18"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-evoker-fangs",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; an evoker casting behind four of its fangs, from the left each further into its bite",
+   "pose": [0.5, 152.1, 13.2, 90, -12],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "evoker,0,151,17,cast:fangs"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-golems-illagers-cave",
+   "group": "mobs",
+   "description": "v1.14 Track 10, on Java 26.4.1's textured models, pinned with --still-mobs and facing the camera unless turned; in a stone room with one torch at noon, where no daylight reaches: from the left, an oxidized and a bright copper golem, a vex, an evoker casting behind its fangs, an iron golem near its end and a witch; the copper golems' eyes and the vex stay bright",
+   "pose": [0.5, 152.1, 11.2, 90, -8],
+   "hud": false,
+   "render_distance": 3,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     9,
+     8,
+     150,
+     22,
+     "stone"
+    ],
+    [
+     -8,
+     156,
+     9,
+     8,
+     156,
+     22,
+     "stone"
+    ],
+    [
+     -8,
+     151,
+     22,
+     8,
+     155,
+     22,
+     "stone"
+    ],
+    [
+     -8,
+     151,
+     9,
+     8,
+     155,
+     9,
+     "stone"
+    ],
+    [
+     -8,
+     151,
+     10,
+     -8,
+     155,
+     21,
+     "stone"
+    ],
+    [
+     8,
+     151,
+     10,
+     8,
+     155,
+     21,
+     "stone"
+    ]
+   ],
+   "place": [
+    "0,151,20,torch"
+   ],
+   "spawn": [
+    "copper_golem,5,151,16,oxidized",
+    "copper_golem,4,151,16",
+    "vex,3,151,16",
+    "evoker,0,151,18,cast:fangs",
+    "iron_golem,-3,151,17,broken",
+    "witch,-5,151,16"
    ],
    "args": [
     "--still-mobs"
@@ -10954,6 +11638,688 @@
    "args": [
     "--effect",
     "night_vision,infinite"
+   ]
+  },
+  {
+   "name": "mobs-still-cats",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven cat coats from the front: all black, tabby, black (tuxedo) and red, behind them siamese, british shorthair, calico and persian, and behind those ragdoll, white and jellie; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.77, 14.34, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,2,151,16,all_black",
+    "cat,1,151,16,tabby",
+    "cat,0,151,16,black",
+    "cat,-1,151,16,red",
+    "cat,2,152,17,siamese",
+    "cat,1,152,17,british_shorthair",
+    "cat,0,152,17,calico",
+    "cat,-1,152,17,persian",
+    "cat,2,153,18,ragdoll",
+    "cat,1,153,18,white",
+    "cat,0,153,18,jellie"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-side",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven cat coats from the side, in the order of mobs-still-cats; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.41, 13.58, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,3,151,16,all_black:side",
+    "cat,1,151,16,tabby:side",
+    "cat,-1,151,16,black:side",
+    "cat,-3,151,16,red:side",
+    "cat,3,152,17,siamese:side",
+    "cat,1,152,17,british_shorthair:side",
+    "cat,-1,152,17,calico:side",
+    "cat,-3,152,17,persian:side",
+    "cat,2,153,18,ragdoll:side",
+    "cat,0,153,18,white:side",
+    "cat,-2,153,18,jellie:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the eleven kittens, in the order of mobs-still-cats, and an ocelot kitten; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.69, 14.87, 90, -16],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 16, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,2,151,16,baby,all_black",
+    "cat,1,151,16,baby,tabby",
+    "cat,0,151,16,baby,black",
+    "cat,-1,151,16,baby,red",
+    "cat,2,152,17,baby,siamese",
+    "cat,1,152,17,baby,british_shorthair",
+    "cat,0,152,17,baby,calico",
+    "cat,-1,152,17,baby,persian",
+    "cat,2,153,18,baby,ragdoll",
+    "cat,1,153,18,baby,white",
+    "cat,0,153,18,baby,jellie",
+    "ocelot,-1,153,18,baby"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cats-young-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a kitten and an ocelot kitten from the side, a tame kitten sitting in a lime collar, one lying, a grown cat and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.98, 150.1, 14.09, 90, -12],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,3,151,16,baby,siamese:side",
+    "ocelot,2,151,16,baby,side",
+    "cat,1,151,16,baby,red:collar_lime:sitting",
+    "cat,0,151,16,baby,calico:collar_pink:lying:left",
+    "cat,-1,151,16,red",
+    "chicken,-2,151,16"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-cat-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red, a blue and a yellow collar, a cat sitting from the front and the side; behind them a lying cat from the front and the side, an ocelot from the front and the side, and a pig for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.64, 151.14, 12.66, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,4,151,16,tabby:collar_red",
+    "cat,2,151,16,white:collar_blue:side",
+    "cat,0,151,16,black:collar_yellow:angle",
+    "cat,-2,151,16,siamese:sitting",
+    "cat,-4,151,16,persian:sitting:side",
+    "cat,4,152,18,calico:lying",
+    "cat,2,152,18,ragdoll:lying:left",
+    "ocelot,0,152,18",
+    "ocelot,-2,152,18,side",
+    "pig,-4,152,18"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-foxes",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red fox from the front, the side, asleep, sitting and crouching, and behind it a snow fox the same way; pinned with --still-mobs, on screen left to right",
+   "pose": [0.65, 151.07, 12.44, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "fox,4,151,16,red",
+    "fox,2,151,16,red:side",
+    "fox,0,151,16,red:sleeping:back",
+    "fox,-2,151,16,red:sitting",
+    "fox,-4,151,16,red:crouching:side",
+    "fox,4,152,18,snow",
+    "fox,2,152,18,snow:side",
+    "fox,0,152,18,snow:sleeping:back",
+    "fox,-2,152,18,snow:sitting",
+    "fox,-4,152,18,snow:crouching:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-foxes-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a red kit from the front, the side and asleep, and behind it a snow kit the same way with a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.13, 150.74, 14.11, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "fox,2,151,16,baby,red",
+    "fox,0,151,16,baby,red:side",
+    "fox,-2,151,16,baby,red:sleeping:back",
+    "fox,2,152,17,baby,snow",
+    "fox,0,152,17,baby,snow:side",
+    "fox,-2,152,17,baby,snow:sleeping:back",
+    "chicken,-4,152,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-parrots",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the five parrots from the front, then from the side; behind them one sitting, one dancing, two from behind, and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 150.82, 14.6, 90, -10],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "parrot,2,151,16,red_blue",
+    "parrot,1,151,16,blue",
+    "parrot,0,151,16,green",
+    "parrot,-1,151,16,yellow_blue",
+    "parrot,-2,151,16,grey",
+    "parrot,2,152,17,red_blue:side",
+    "parrot,1,152,17,blue:side",
+    "parrot,0,152,17,green:side",
+    "parrot,-1,152,17,yellow_blue:side",
+    "parrot,-2,152,17,grey:side",
+    "parrot,2,153,18,red_blue:sitting",
+    "parrot,1,153,18,blue:dancing",
+    "parrot,0,153,18,green:back",
+    "parrot,-1,153,18,yellow_blue:back",
+    "chicken,-2,153,18"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-bees",
+   "group": "mobs",
+   "description": "v1.14 Track 12: plain, angry, nectar-laden and angry nectar-laden bees; above them a bee from the side, one without its stinger from behind, and two baby bees; pinned with --still-mobs, on screen left to right",
+   "pose": [1.06, 150.41, 14.66, 90, -4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 16, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "bee,2,151,16,front",
+    "bee,1,151,16,angry",
+    "bee,0,151,16,nectar",
+    "bee,-1,151,16,angry:nectar",
+    "bee,2,152,16,side",
+    "bee,1,152,16,stung:back",
+    "bee,0,152,16,baby,front",
+    "bee,-1,152,16,baby,side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-bats-allays",
+   "group": "mobs",
+   "description": "v1.14 Track 12: an allay from the front, the side, holding an amethyst shard and dancing; above them a bat flying from the front and the side and hanging from the front and the side; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 151.02, 14.26, 90, -3],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-1, 154, 16, 0, 154, 16, "stone"]
+   ],
+   "spawn": [
+    "allay,2,151,16,front",
+    "allay,1,151,16,side",
+    "allay,0,151,16,holding",
+    "allay,-1,151,16,dancing",
+    "bat,2,153,16,flying",
+    "bat,1,153,16,flying:side",
+    "bat,0,153,16,resting",
+    "bat,-1,153,16,resting:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-goats",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two kids and a sheep for scale; behind them a goat from the front, the side, with its head down to ram, with only its right horn and with only its left; pinned with --still-mobs, on screen left to right",
+   "pose": [0.18, 150.86, 13.19, 90, -15],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "goat,2,151,15,baby",
+    "goat,0,151,15,baby,side",
+    "sheep,-2,151,15",
+    "goat,3,152,18",
+    "goat,1,152,18,side",
+    "goat,-1,152,18,ramming:side",
+    "goat,-3,152,18,one_horn",
+    "goat,-5,152,18,left_horn"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-polar-bears",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two cubs and a cow for scale; behind them a polar bear from the front, the side and standing up; pinned with --still-mobs, on screen left to right",
+   "pose": [0.32, 150.98, 12.93, 90, -11],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "polar_bear,2,151,15,baby",
+    "polar_bear,0,151,15,baby,side",
+    "cow,-2,151,15",
+    "polar_bear,3,152,19",
+    "polar_bear,0,152,19,side",
+    "polar_bear,-3,152,19,standing"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-pandas",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the pandas of the seven genes: normal, lazy, worried and playful, and behind them brown, weak and aggressive; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.5, 12.94, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"],
+    [-11, 152, 18, 11, 152, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,3,151,16,normal",
+    "panda,1,151,16,lazy",
+    "panda,-1,151,16,worried",
+    "panda,-3,151,16,playful",
+    "panda,2,153,19,brown",
+    "panda,0,153,19,weak",
+    "panda,-2,153,19,aggressive"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-pandas-young",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the cubs of the seven genes, in the order of mobs-still-pandas; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 150.48, 14.54, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 15, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,2,151,16,baby,normal",
+    "panda,1,151,16,baby,lazy",
+    "panda,0,151,16,baby,worried",
+    "panda,-1,151,16,baby,playful",
+    "panda,1,152,18,baby,brown",
+    "panda,0,152,18,baby,weak",
+    "panda,-1,152,18,baby,aggressive"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-panda-poses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a worried cub hiding from thunder, one on its back, one rolling and one sneezing; behind them a panda from the side, sitting, eating bamboo and hiding from thunder; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 151.03, 12.63, 90, -13],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,3,151,15,baby,worried:scared:angle",
+    "panda,1,151,15,baby,on_back:side",
+    "panda,-1,151,15,baby,rolling:side",
+    "panda,-3,151,15,baby,weak:sneezing:angle",
+    "panda,5,152,18,side",
+    "panda,2,152,18,sitting",
+    "panda,-1,152,18,eating:angle",
+    "panda,-4,152,18,brown:scared"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-panda-tumbles",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a panda on its back from the side and from its feet, one rolling, one sneezing and a sheep for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.73, 151.18, 11.92, 90, -13],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"]
+   ],
+   "spawn": [
+    "panda,6,151,17,on_back:side",
+    "panda,3,151,17,lazy:on_back",
+    "panda,0,151,17,playful:rolling:side",
+    "panda,-3,151,17,weak:sneezing:angle",
+    "sheep,-6,151,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-armadillos",
+   "group": "mobs",
+   "description": "v1.14 Track 12: an armadillo from the front, the side and behind, rolled up and peeking out; behind them a young one from the front, the side and rolled up, and a chicken for scale; pinned with --still-mobs, on screen left to right",
+   "pose": [0.54, 151.08, 12.95, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 17, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "armadillo,4,151,16",
+    "armadillo,2,151,16,side",
+    "armadillo,0,151,16,back",
+    "armadillo,-2,151,16,rolled:side",
+    "armadillo,-4,151,16,peeking:angle",
+    "armadillo,3,152,17,baby",
+    "armadillo,1,152,17,baby,side",
+    "armadillo,-1,152,17,baby,rolled:side",
+    "chicken,-3,152,17"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-sniffers",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a snifflet from the front and the side and a cow for scale; behind them a sniffer from the front, the side and digging; pinned with --still-mobs, on screen left to right",
+   "pose": [0.56, 151.02, 12.05, 90, -12],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 13, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "sniffer,3,151,15,baby",
+    "sniffer,0,151,15,baby,side",
+    "cow,-3,151,15",
+    "sniffer,4,152,20,angle",
+    "sniffer,0,152,20,side",
+    "sniffer,-4,152,20,digging:angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-happy-ghasts",
+   "group": "mobs",
+   "description": "v1.14 Track 12: two ghastlings and a cow for scale; over them a happy ghast without a harness, one in a red harness with its goggles up, one ridden in a cyan harness, and one in a purple harness with ropes; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 152.6, 10.22, 90, 4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 5, 14, 150, 34, "grass"]
+   ],
+   "spawn": [
+    "happy_ghast,4,152,16,baby,front",
+    "happy_ghast,1,152,16,baby,angle",
+    "cow,-3,151,16,side",
+    "happy_ghast,9,156,20,front",
+    "happy_ghast,3,156,20,harness_red",
+    "happy_ghast,-3,156,20,harness_cyan:ridden:angle",
+    "happy_ghast,-9,156,20,harness_purple:ropes:angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-harnesses",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the sixteen harnesses in dye order, the lower eight ridden with their goggles down; pinned with --still-mobs, on screen left to right",
+   "pose": [1.0, 155.25, 6.1, 90, 0],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-26, 149, 8, 26, 149, 40, "grass"]
+   ],
+   "spawn": [
+    "happy_ghast,18,152,22,harness_white:ridden",
+    "happy_ghast,13,152,22,harness_orange:ridden",
+    "happy_ghast,8,152,22,harness_magenta:ridden",
+    "happy_ghast,3,152,22,harness_light_blue:ridden",
+    "happy_ghast,-2,152,22,harness_yellow:ridden",
+    "happy_ghast,-7,152,22,harness_lime:ridden",
+    "happy_ghast,-12,152,22,harness_pink:ridden",
+    "happy_ghast,-17,152,22,harness_gray:ridden",
+    "happy_ghast,21,161,26,harness_light_gray",
+    "happy_ghast,15,161,26,harness_cyan",
+    "happy_ghast,9,161,26,harness_purple",
+    "happy_ghast,3,161,26,harness_blue",
+    "happy_ghast,-3,161,26,harness_brown",
+    "happy_ghast,-9,161,26,harness_green",
+    "happy_ghast,-15,161,26,harness_red",
+    "happy_ghast,-21,161,26,harness_black"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-wolf-armor",
+   "group": "mobs",
+   "description": "v1.14 Track 12: a bare tame wolf, one in plain armor from the front and the side, and one dyed red; behind them three dyed blue with low, medium and high cracks, and an undyed badly cracked one from the side; pinned with --still-mobs, on screen left to right",
+   "pose": [0.59, 150.87, 13.45, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 14, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "wolf,3,151,16,tame",
+    "wolf,1,151,16,pale:tame:armor",
+    "wolf,-1,151,16,pale:tame:armor:side",
+    "wolf,-3,151,16,black:tame:armor_red:angle",
+    "wolf,3,152,18,rusty:tame:armor_blue:low:angle",
+    "wolf,1,152,18,rusty:tame:armor_blue:medium:angle",
+    "wolf,-1,152,18,rusty:tame:armor_blue:high:angle",
+    "wolf,-3,152,18,snowy:tame:armor:high:side"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-night",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs at midnight round two lanterns: a collared cat, a snow fox, an armadillo, a parrot, an armored wolf and an ocelot; behind them a goat, a panda, a polar bear and a sniffer; over them a nectar-laden bee, an allay, which glows by itself, a bat and an angry bee, and a happy ghast in a yellow harness; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 152.7, 11.13, 90, -8],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 11, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "place": ["2,151,16,lantern", "-3,152,18,lantern", "3,152,18,lantern"],
+   "spawn": [
+    "cat,5,151,15,tabby:collar_red",
+    "fox,3,151,15,snow:angle",
+    "armadillo,1,151,15,angle",
+    "parrot,-1,151,15,yellow_blue",
+    "wolf,-3,151,15,pale:tame:armor_red:angle",
+    "ocelot,-5,151,15,angle",
+    "goat,5,152,19,angle",
+    "panda,2,152,19,angle",
+    "polar_bear,-1,152,19,angle",
+    "sniffer,-4,152,19,angle",
+    "bee,5,154,17,nectar",
+    "allay,2,154,17,front",
+    "bat,-1,154,17,flying",
+    "bee,-4,154,17,angry",
+    "happy_ghast,1,159,29,harness_yellow"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-behind",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from behind at sunset: a cat, a red fox, an armadillo, a parrot, an armored wolf and a kid; behind them a goat with only its left horn, a panda, a polar bear and a sniffer; over them a bee, an allay, a bat and a ghastling; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 152.9, 10.6, 90, -14],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.48,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-11, 150, 10, 11, 150, 28, "grass"],
+    [-11, 151, 18, 11, 151, 28, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,calico:collar_blue:back",
+    "fox,3,151,15,red:back",
+    "armadillo,1,151,15,back",
+    "parrot,-1,151,15,red_blue:back",
+    "wolf,-3,151,15,black:tame:armor_yellow:high:back",
+    "goat,-5,151,15,baby,back",
+    "goat,5,152,19,left_horn:back",
+    "panda,2,152,19,back",
+    "polar_bear,-1,152,19,back",
+    "sniffer,-4,152,19,back",
+    "bee,5,154,17,back",
+    "allay,2,154,17,back",
+    "bat,-1,154,17,flying:back",
+    "happy_ghast,-4,154,17,baby,back"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-land-air-far",
+   "group": "mobs",
+   "description": "v1.14 Track 12: the land and air mobs from above and some twelve blocks off at midmorning, each turned a little: a siamese cat, a snow fox, an armadillo, a green parrot, an armored wolf and an ocelot; behind them a goat, a brown panda, a polar bear and a sniffer; pinned with --still-mobs, on screen left to right",
+   "pose": [0.66, 157.5, 4.5, 90, -28],
+   "hud": false,
+   "render_distance": 5,
+   "wait": 2.0,
+   "time": 0.12,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "cat,5,151,15,siamese:collar_green:angle",
+    "fox,3,151,15,snow:side",
+    "armadillo,1,151,15,angle",
+    "parrot,-1,151,15,green:angle",
+    "wolf,-3,151,15,tame:armor:side",
+    "ocelot,-5,151,15,left",
+    "goat,5,151,19,angle",
+    "panda,2,151,19,brown:left",
+    "polar_bear,-1,151,19,side",
+    "sniffer,-5,151,19,angle"
+   ],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "mobs-still-unseen-gear",
+   "group": "mobs",
+   "description": "v1.14 Track 12: what an invisible mob still shows: the dyed and the cracked armor of two wolves, beside a goat that can be seen, and the red harness and goggles of a happy ghast over them; pinned with --still-mobs, on screen left to right",
+   "pose": [0.5, 152.0, 11.0, 90, 4],
+   "hud": false,
+   "render_distance": 4,
+   "wait": 2.0,
+   "time": 0.2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-14, 150, 6, 14, 150, 30, "grass"]
+   ],
+   "spawn": [
+    "wolf,2,151,15,pale:tame:armor_blue:side",
+    "wolf,0,151,15,pale:tame:armor:high:angle",
+    "goat,-2,151,15,angle",
+    "happy_ghast,0,155,20,harness_red"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command", "/effect give @e[type=wolf] invisibility infinite 0 true",
+    "--command", "/effect give @e[type=happy_ghast] invisibility infinite 0 true"
    ]
   },
   {
@@ -17579,6 +18945,4134 @@
    "hud": false,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
    "args": ["--graphics", "enhanced"]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-weapon",
+   "description": "A sword's tooltip in the survival inventory: its enchantments, then the attack damage and speed in the main hand, the player's own added in and green. Java doesn't count Sharpness there.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s diamond_sword[enchantments={sharpness:5,knockback:1}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-armour",
+   "description": "A netherite chestplate's armour, toughness and knockback resistance on the body.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s netherite_chestplate",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-potion",
+   "description": "A potion of Swiftness II: the effect with its level and time, and what it changes when applied.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s potion[potion_contents={potion:\"strong_swiftness\"}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-own-potion",
+   "description": "A potion with effects, a colour and a name of its own, some of them harmful.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16733695,custom_name:\"swiftness\",custom_effects:[{id:\"speed\",amplifier:4,duration:2400},{id:\"weakness\",amplifier:1,duration:900},{id:\"glowing\",duration:-1}]}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-own-attributes",
+   "description": "A stick with attribute modifiers of its own in three slot groups, a lowered value, a rarity and Unbreakable.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s stick[item_name=\"Club\",rarity=\"epic\",unbreakable={},attribute_modifiers=[{type:\"attack_damage\",amount:8,operation:\"add_value\",id:\"minecraft:base_attack_damage\",slot:\"mainhand\"},{type:\"attack_speed\",amount:-3,operation:\"add_value\",id:\"minecraft:base_attack_speed\",slot:\"mainhand\"},{type:\"movement_speed\",amount:-0.15,operation:\"add_multiplied_base\",id:\"a:slow\",slot:\"offhand\"},{type:\"luck\",amount:2,operation:\"add_value\",id:\"a:luck\",slot:\"any\"}]]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "creative",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-creative",
+   "description": "The creative Combat tab with the mouse on a sword: its attributes as the player holding it would have them.",
+   "args": [
+    "--creative-tab",
+    "combat",
+    "--cursor",
+    "460,230"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "potion-own-colours",
+   "mode": "survival",
+   "description": "Potions, splash and lingering potions and tipped arrows in colours no potion has, in the hotbar, the first in the hand and three thrown on the ground by droppers, beside a potion of healing.",
+   "pose": [0.5, 151, 0.5, 90, -22],
+   "fill": [
+    [-6, 150, -2, 6, 150, 12, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s splash_potion[potion_contents={custom_color:16711935}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16753920}]",
+    "--command",
+    "/give @s lingering_potion[potion_contents={custom_color:65280}]",
+    "--command",
+    "/give @s tipped_arrow[potion_contents={custom_color:16711935}]",
+    "--command",
+    "/give @s potion[potion_contents={potion:\"healing\"}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:1118481}]",
+    "--command",
+    "/give @s potion[potion_contents={custom_color:16777215}]",
+    "--command",
+    "/setblock 2 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16753920}}}]}",
+    "--command",
+    "/setblock 2 151 10 redstone_block",
+    "--command",
+    "/setblock 0 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:tipped_arrow\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16711935}}}]}",
+    "--command",
+    "/setblock 0 151 10 redstone_block",
+    "--command",
+    "/setblock -2 151 9 dropper[facing=north]{Items:[{Slot:0b,id:\"minecraft:lingering_potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:65280}}}]}",
+    "--command",
+    "/setblock -2 151 10 redstone_block"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 9,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkins-worn",
+   "mode": "creative",
+   "hud": false,
+   "description": "A carved pumpkin on the heads of a zombie, a skeleton, a piglin, a villager, a baby zombie and an armour stand (put there by dispensers), facing the camera at noon.",
+   "pose": [1.0, 152.2, 10.0, 90, -10],
+   "fill": [
+    [-8, 150, 9, 8, 150, 24, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--still-mobs",
+    "--command",
+    "/summon zombie -3.5 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon skeleton -1.8 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin -0.1 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager 1.6 151 16 {Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie 3.1 151 16 {IsBaby:1b,Rotation:[180f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/setblock 5 151 17 dispenser[facing=north]{Items:[{Slot:0b,id:\"minecraft:armor_stand\",count:1}]}",
+    "--command",
+    "/setblock 5 152 17 redstone_block",
+    "--command",
+    "/setblock 6 151 16 dispenser[facing=west]{Items:[{Slot:0b,id:\"minecraft:carved_pumpkin\",count:1}]}",
+    "--command",
+    "/setblock 6 151 17 repeater[facing=south,delay=4]",
+    "--command",
+    "/setblock 6 151 18 redstone_block"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkin-player",
+   "mode": "survival",
+   "hud": false,
+   "description": "The player from the front with a carved pumpkin on the head and an iron chestplate.",
+   "pose": [0.5, 151, 0.5, 90, -4],
+   "fill": [
+    [-6, 150, -8, 6, 150, 8, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--camera",
+    "front",
+    "--wear",
+    "iron_chestplate",
+    "--command",
+    "/item replace entity @s armor.head with carved_pumpkin"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 4,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "lingering-own-colour",
+   "mode": "creative",
+   "hud": false,
+   "description": "A cloud from a lingering potion in a colour of its own, out of a dispenser.",
+   "pose": [0.5, 151, 0.5, 90, -14],
+   "fill": [
+    [-6, 150, -2, 6, 150, 12, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/setblock 4 151 6 dispenser[facing=west]{Items:[{Slot:0b,id:\"minecraft:lingering_potion\",count:1,components:{\"minecraft:potion_contents\":{custom_color:16711935,custom_effects:[{id:\"minecraft:glowing\",duration:200}]}}}]}",
+    "--command",
+    "/setblock 4 152 6 redstone_block"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-wrapped",
+   "description": "A pickaxe with a long name and long lore: both wrap at Java's 170 pixels, with the gap under the whole name.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/give @s diamond_pickaxe[custom_name=\"The Pickaxe of a Very Long Northern Winter Night\",lore=[\"Cut from the ice of a lake that never thaws, and kept by the miners of the north.\"],unbreakable={}]",
+    "--cursor",
+    "423,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-crossbow",
+   "description": "A loaded crossbow in the last hotbar slot: what it holds, each with its own lines, on the left of the mouse where the right has no room.",
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/item replace entity @s hotbar.8 with crossbow[enchantments={multishot:1,quick_charge:3},charged_projectiles=[{id:\"firework_rocket\",components:{fireworks:{flight_duration:2,explosions:[{shape:\"star\",colors:[16711680],has_trail:true}]}}},{id:\"tipped_arrow\",components:{potion_contents:{potion:\"strong_slowness\"}}},{id:\"arrow\"},{id:\"arrow\"}]]",
+    "--cursor",
+    "855,561",
+    "--open-inventory"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-template",
+   "description": "A netherite upgrade template in the inventory: what it goes on and what it takes.",
+   "args": ["--give", "netherite_upgrade_smithing_template", "--cursor", "423,561", "--open-inventory"]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "mode": "survival",
+   "pose": [0.5, 160, 0.5, 90, -20],
+   "name": "tooltip-recipe",
+   "description": "The recipe book beside a crafting table with the mouse on a recipe: the whole tooltip of what it makes.",
+   "place": ["2,159,0,crafting table"],
+   "args": [
+    "--give",
+    "iron_ingot,24",
+    "--give",
+    "stick,16",
+    "--cursor",
+    "226,390",
+    "--open-block",
+    "2,159,0",
+    "--open-recipe-book"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkins-babies",
+   "mode": "creative",
+   "hud": false,
+   "time": 0.75,
+   "description": "Grown and baby zombies, villagers and piglins with pumpkins, and a baby zombie with a skull, turned aside at midnight by glowstone: a baby's head items are smaller, as its head is.",
+   "pose": [0.5, 152.4, 11.5, 90, -14],
+   "fill": [
+    [
+     -8,
+     150,
+     9,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "place": [
+    "-4,150,14,glowstone",
+    "0,150,14,glowstone",
+    "4,150,14,glowstone"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/summon zombie -3.4 151 16.5 {Rotation:[140f,0f],IsBaby:0b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie -2.2 151 15 {Rotation:[140f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager -0.6 151 16.5 {Rotation:[215f,0f],equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon villager 0.5 151 15 {Rotation:[215f,0f],Age:-24000,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin 2.2 151 16.5 {Rotation:[200f,0f],IsBaby:0b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon piglin 3.2 151 15 {Rotation:[150f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:carved_pumpkin\",count:1}}}",
+    "--command",
+    "/summon zombie 4.6 151 15 {Rotation:[200f,0f],IsBaby:1b,equipment:{head:{id:\"minecraft:skeleton_skull\",count:1}}}"
+   ]
+  },
+  {
+   "group": "item-components",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "wait": 1.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "carved-pumpkin-behind",
+   "mode": "survival",
+   "hud": false,
+   "time": 0.5,
+   "description": "The player from behind at dusk, looking down, with a carved pumpkin on the head and netherite below it.",
+   "pose": [0.5, 151, 0.5, 60, -35],
+   "fill": [
+    [
+     -6,
+     150,
+     -8,
+     6,
+     150,
+     8,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--allow-commands",
+    "--camera",
+    "third",
+    "--wear",
+    "netherite_chestplate",
+    "--wear",
+    "netherite_leggings",
+    "--command",
+    "/item replace entity @s armor.head with carved_pumpkin"
+   ]
+  },
+  {
+   "name": "monsters-cubes",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: Java 26.4's textured models at noon, pinned and turned: slimes of the three sizes, a magma cube, both sulfur cubes, two silverfish from the front quarter and the side, and a zombie for scale; on screen left to right.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 153.6, 13.5, 90, -14],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["slime,5,151,21,4:quarter", "slime,3,151,19,2", "slime,2,151,18,1:quarter", "magma_cube,1,151,20,2:quarter", "sulfur_cube,-1,151,20,2:quarter", "sulfur_cube,-2,151,18,1", "silverfish,0,151,17,quarter", "silverfish,2,151,17,side", "zombie,-4,151,20"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-sea-and-air",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: phantoms and guardians on Java's textured models at noon: a phantom from the front quarter, one from the front and one from the side, a guardian from the front quarter and the side, and an elder guardian.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 154.2, 13.5, 90, -14],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["phantom,5,151,20,quarter", "phantom,2,151,21", "phantom,3,151,18,side", "guardian,0,151,19,quarter", "guardian,-2,151,19,side", "elder_guardian,-5,151,22,quarter"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-shulkers",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: a plain shulker and the 16 dyed ones, in the dyes' order, every third with its lid open.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 155.6, 11.0, 90, -14],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"], [-7, 150, 20, 7, 152, 24, "end stone bricks"], [-7, 153, 22, 7, 154, 24, "end stone bricks"]],
+   "spawn": ["shulker,5,151,18,open", "shulker,3,151,18,white", "shulker,1,151,18,orange", "shulker,-1,151,18,magenta:open", "shulker,-3,151,18,light_blue", "shulker,-5,151,18,yellow", "shulker,5,153,20,lime", "shulker,3,153,20,pink", "shulker,1,153,20,gray:open", "shulker,-1,153,20,light_gray", "shulker,-3,153,20,cyan", "shulker,-5,153,20,purple:open", "shulker,4,155,22,blue", "shulker,2,155,22,brown:open", "shulker,0,155,22,green", "shulker,-2,155,22,red", "shulker,-4,155,22,black:open"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-land",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: Java's textured models at noon: a breeze from the front quarter and the side, a creaking asleep, one awake and one from the side, a warden from the front quarter and the side, and a zombie for scale; on screen left to right.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 153.6, 12.0, 90, -9],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["breeze,6,151,19,quarter", "breeze,4,151,19,side", "creaking,2,151,19", "creaking,1,151,19,awake:quarter", "creaking,-1,151,19,side", "warden,-3,151,20,quarter", "warden,-6,151,20,side", "zombie,-8,151,20"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-withers",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: withers on Java's textured models at noon: from the front quarter, from the side, charging in its blue shell, and armoured below half its health; a wither skeleton for scale.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 154.8, 12.5, 90, -13],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["wither,7,151,20,quarter", "wither,3,151,20,side", "wither,-1,151,20,charging:quarter", "wither,-6,151,20,armored:quarter", "wither_skeleton,-3,151,18"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-night",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: a group of monsters at midnight, with the parts Java draws at full brightness: a phantom's and a creaking's eyes, a breeze, a warden's lights, a wither, a slime, a guardian, a shulker and an enderman.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 154.0, 11.5, 90, -9],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["slime,1,151,16,2:quarter", "phantom,4,154,21,quarter", "breeze,3,151,18,quarter", "creaking,1,151,19,awake:quarter", "warden,-1,151,20,quarter", "wither,-5,151,21,quarter", "enderman,-8,151,20", "guardian,-3,151,16,quarter", "shulker,5,151,17,purple:open:quarter"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-behind",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: monsters and a wither from behind at sunset: a breeze, a creaking, a warden, a wither, a phantom and a guardian.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 154.2, 12.0, 90, -12],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.5,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["breeze,7,151,20,back", "creaking,5,151,20,awake:back", "warden,2,151,20,back", "wither,-2,151,20,back", "phantom,-5,152,18,back", "guardian,-7,151,19,back"],
+   "args": ["--still-mobs"]
+  },
+  {
+   "name": "monsters-held-blocks",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: sulfur cubes with what they have swallowed inside their shells: TNT, diamond ore, a skeleton's skull, TNT in a small cube, and stone.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 153.2, 13.5, 90, -16],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 13, 12, 150, 30, "grass"]],
+   "spawn": ["sulfur_cube,4,151,18,2:quarter", "sulfur_cube,2,151,18,2:quarter", "sulfur_cube,0,151,18,2:quarter", "sulfur_cube,-2,151,18,1:quarter", "sulfur_cube,-4,151,18,2:side"],
+   "args": ["--still-mobs", "--command", "/data merge entity @e[type=sulfur_cube,x=4.5,y=151,z=18.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=2.5,y=151,z=18.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:diamond_ore\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=0.5,y=151,z=18.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:skeleton_skull\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=-2.5,y=151,z=18.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=-4.5,y=151,z=18.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:stone\",count:1}}}"]
+  },
+  {
+   "name": "monsters-spawners",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: trial spawners in front of a stone wall, each turning its own mob in its cage: a breeze, a slime and a silverfish above, a zombie, a skeleton and a cave spider below.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 151.9, 14.6, 90, 0],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-7, 150, 20, 7, 157, 20, "stone"]],
+   "spawn": ["breeze,2,154,17,spawner", "slime,0,154,17,spawner", "silverfish,-2,154,17,spawner", "zombie,2,152,17,spawner", "skeleton,0,152,17,spawner", "cave_spider,-2,152,17,spawner"],
+   "args": []
+  },
+  {
+   "name": "joined-mob-blocks",
+   "group": "monsters-bosses",
+   "description": "v1.14, the joined tracks: blocks on mobs struck a moment ago. Red covers the snow golem's pumpkin, what the sulfur cubes hold and the mooshroom's mushrooms, not the enderman's grass or the copper golem's poppy. The cages behind show a mooshroom, a snow golem and a cow.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 152.9, 11.0, 90, -12],
+   "hud": false,
+   "wait": 0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 11, 12, 150, 28, "grass"]],
+   "spawn": ["snow_golem,5,151,17", "sulfur_cube,3,151,17,2:quarter", "sulfur_cube,1,151,16,1:quarter", "mooshroom,-1,151,18,side", "enderman,-3,151,17,grass", "copper_golem,-5,151,16,poppy"],
+   "args": ["--still-mobs", "--allow-commands", "--command", "/data merge entity @e[type=sulfur_cube,x=3.5,y=151,z=17.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=1.5,y=151,z=16.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:stone\",count:1}}}", "--command", "/setblock 4 151 21 spawner{SpawnData:{entity:{id:\"minecraft:mooshroom\"}}}", "--command", "/setblock 2 151 21 spawner{SpawnData:{entity:{id:\"minecraft:snow_golem\"}}}", "--command", "/setblock 0 151 21 spawner{SpawnData:{entity:{id:\"minecraft:cow\"}}}", "--command", "/tick freeze", "--command", "/damage @e[type=snow_golem,limit=1] 1", "--command", "/damage @e[type=mooshroom,limit=1] 1", "--command", "/damage @e[type=enderman,limit=1] 1", "--command", "/damage @e[type=copper_golem,limit=1] 1", "--command", "/damage @e[type=sulfur_cube,x=3.5,y=151,z=17.5,distance=..1,limit=1] 1 player_attack", "--command", "/damage @e[type=sulfur_cube,x=1.5,y=151,z=16.5,distance=..1,limit=1] 1 player_attack"]
+  },
+  {
+   "name": "joined-mob-blocks-calm",
+   "group": "monsters-bosses",
+   "description": "v1.14: the same mobs unhurt.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 152.9, 11.0, 90, -12],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 11, 12, 150, 28, "grass"]],
+   "spawn": ["snow_golem,5,151,17", "sulfur_cube,3,151,17,2:quarter", "sulfur_cube,1,151,16,1:quarter", "mooshroom,-1,151,18,side", "enderman,-3,151,17,grass", "copper_golem,-5,151,16,poppy"],
+   "args": ["--still-mobs", "--allow-commands", "--command", "/data merge entity @e[type=sulfur_cube,x=3.5,y=151,z=17.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:tnt\",count:1}}}", "--command", "/data merge entity @e[type=sulfur_cube,x=1.5,y=151,z=16.5,distance=..1,limit=1] {equipment:{body:{id:\"minecraft:stone\",count:1}}}", "--command", "/setblock 4 151 21 spawner{SpawnData:{entity:{id:\"minecraft:mooshroom\"}}}", "--command", "/setblock 2 151 21 spawner{SpawnData:{entity:{id:\"minecraft:snow_golem\"}}}", "--command", "/setblock 0 151 21 spawner{SpawnData:{entity:{id:\"minecraft:cow\"}}}"]
+  },
+  {
+   "name": "joined-hopper-carts",
+   "group": "standing",
+   "description": "v1.14: a hopper minecart from above beside a hopper, and carts with a comparator, a repeater, a lantern, an end rod, iron bars and a cauldron in front of the same blocks standing.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "pose": [0.5, 154.2, 11.6, 90, -42],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[-12, 150, 11, 12, 150, 28, "grass"]],
+   "args": ["--still-mobs", "--allow-commands", "--command", "/summon hopper_minecart 2.6 151 14.0", "--command", "/setblock 0 151 13 hopper", "--command", "/summon tnt_minecart -1.4 151 14.0", "--command", "/setblock -4 151 13 hopper[facing=west]", "--command", "/summon minecart 4.4 151 15.8 {DisplayState:{id:\"minecraft:comparator\"},DisplayOffset:6}", "--command", "/summon minecart 2.8 151 15.8 {DisplayState:{id:\"minecraft:repeater\"},DisplayOffset:6}", "--command", "/summon minecart 1.2 151 15.8 {DisplayState:{id:\"minecraft:lantern\"},DisplayOffset:6}", "--command", "/summon minecart -0.4 151 15.8 {DisplayState:{id:\"minecraft:end_rod\"},DisplayOffset:6}", "--command", "/summon minecart -2.0 151 15.8 {DisplayState:{id:\"minecraft:iron_bars\"},DisplayOffset:6}", "--command", "/summon minecart -3.6 151 15.8 {DisplayState:{id:\"minecraft:cauldron\"},DisplayOffset:6}", "--command", "/setblock 4 151 18 comparator", "--command", "/setblock 2 151 18 repeater", "--command", "/setblock 0 151 18 lantern", "--command", "/setblock -2 151 18 end_rod", "--command", "/setblock -4 151 18 iron_bars", "--command", "/setblock -6 151 18 cauldron"]
+  },
+  {
+   "name": "dragon-front",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: an Ender Dragon hovering in daylight on Java's textured model, from the front quarter, level with its eyes.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "pose": [0.5, 153, 2.5, 90, 4],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [],
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,17.5,35"]
+  },
+  {
+   "name": "dragon-side",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: the same dragon from its side and a little above: the neck, the body's spines, the wings and the tail.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "pose": [0.5, 159, 3.0, 90, -16],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [],
+   "args": ["--still-mobs", "--spawn-dragon", "0.5,154,18.0,80"]
+  },
+  {
+   "name": "dragon-dying",
+   "group": "monsters-bosses",
+   "description": "v1.14 Track 11: a dragon 70 ticks into its death over end stone, its body wearing away and the light breaking out of it.",
+   "size": [1280, 720],
+   "render_distance": 4,
+   "pose": [300.5, 103, 2.5, 90, -34],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "dimension": "end",
+   "fill": [[280, 84, 6, 321, 84, 46, "end stone"]],
+   "args": ["--still-mobs", "--spawn-dragon", "300.5,92,18.5,35,70"]
+  },
+  {
+   "name": "superflat-classic-flat",
+   "group": "superflat",
+   "description": "Classic Flat: a plains village on the grass, from its south-west corner in the air",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [290, -36, 40, 42, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=classic_flat"]
+  },
+  {
+   "name": "superflat-layers",
+   "group": "superflat",
+   "description": "Classic Flat with a square cut out down to its bedrock: the layers from the side",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [2, -56.5, 2, 45, -28],
+   "wait": 2.0,
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[5, -63, 5, 15, -61, 15, "air"]],
+   "args": ["--world-type", "flat=classic_flat"]
+  },
+  {
+   "name": "superflat-tunnelers-dream",
+   "group": "superflat",
+   "description": "Tunnelers' Dream: spruces, oaks and snow on windswept hills' grass, over 230 blocks of stone",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [0.5, 188, 0.5, 45, -18],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=tunnelers_dream"]
+  },
+  {
+   "name": "superflat-water-world",
+   "group": "superflat",
+   "description": "Water World: the ocean monument on the floor, from the water before it",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [88, 58, -272, 90, -20],
+   "wait": 6,
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=water_world"]
+  },
+  {
+   "name": "superflat-overworld",
+   "group": "superflat",
+   "description": "Overworld: the outpost on the grass, between tall grass and flowers",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [24, 34, 100, -48, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=overworld"]
+  },
+  {
+   "name": "superflat-stronghold",
+   "group": "superflat",
+   "description": "Overworld: a stronghold over the thin land, with what Java sets in air and no walls, and its portal room whole",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 6,
+   "pose": [-352, 44, -1776, 45, -28],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=overworld"]
+  },
+  {
+   "name": "superflat-snowy-kingdom",
+   "group": "superflat",
+   "description": "Snowy Kingdom: a snowy village with snow round its houses",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [290, 24, 40, 42, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=snowy_kingdom"]
+  },
+  {
+   "name": "superflat-bottomless-pit",
+   "group": "superflat",
+   "description": "Bottomless Pit: the village, and a hole through the thin land into the void",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [290, -34, 40, 42, -26],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [[302, -64, 50, 308, -59, 56, "air"]],
+   "args": ["--world-type", "flat=bottomless_pit"]
+  },
+  {
+   "name": "superflat-desert",
+   "group": "superflat",
+   "description": "Desert: a desert pyramid between dead bushes, cacti and dry grass",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [250, 20, 58, 45, -20],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=desert"]
+  },
+  {
+   "name": "superflat-redstone-ready",
+   "group": "superflat",
+   "description": "Redstone Ready: bare sandstone to the horizon",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [0.5, 62, 0.5, 45, -14],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=redstone_ready"]
+  },
+  {
+   "name": "superflat-the-void",
+   "group": "superflat",
+   "description": "The Void: its platform of stone, with the cobblestone in the middle",
+   "seed": 12345,
+   "size": [1280, 720],
+   "render_distance": 5,
+   "pose": [-22, -44, -22, 45, -24],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--world-type", "flat=the_void"]
+  },
+  {
+   "name": "mobs-frogs",
+   "group": "mobs",
+   "description": "The three climates of frog and a tadpole beside a chicken for scale",
+   "pose": [
+    1.5,
+    151.75,
+    11.8,
+    90,
+    -16
+   ],
+   "hud": false,
+   "wait": 2,
+   "fill": [
+    [
+     -8,
+     150,
+     10,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "frog,2,151,14,temperate",
+    "frog,1,151,14,cold",
+    "frog,0,151,14,warm",
+    "tadpole,-1,151,14",
+    "chicken,3,151,14"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-axolotls",
+   "group": "mobs",
+   "description": "Every colour of axolotl, adults in front of their young",
+   "pose": [
+    1.5,
+    152.4,
+    11.6,
+    90,
+    -28
+   ],
+   "hud": false,
+   "wait": 2,
+   "fill": [
+    [
+     -8,
+     150,
+     10,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "axolotl,3,151,14,lucy",
+    "axolotl,2,151,14,wild",
+    "axolotl,1,151,14,gold",
+    "axolotl,0,151,14,cyan",
+    "axolotl,-1,151,14,blue",
+    "axolotl,3,151,16,baby,lucy",
+    "axolotl,2,151,16,baby,wild",
+    "axolotl,1,151,16,baby,gold",
+    "axolotl,0,151,16,baby,cyan",
+    "axolotl,-1,151,16,baby,blue"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-tropical-fish",
+   "group": "mobs",
+   "description": "The twelve patterns of tropical fish in a tank, from the side",
+   "pose": [
+    30.0,
+    152.2,
+    8.5,
+    180,
+    0
+   ],
+   "hud": false,
+   "wait": 2,
+   "fill": [
+    [
+     -9,
+     149,
+     2,
+     9,
+     149,
+     16,
+     "white wool"
+    ],
+    [
+     -9,
+     150,
+     16,
+     9,
+     155,
+     16,
+     "white wool"
+    ],
+    [
+     -9,
+     150,
+     2,
+     9,
+     155,
+     2,
+     "white wool"
+    ],
+    [
+     -9,
+     150,
+     3,
+     -9,
+     155,
+     15,
+     "white wool"
+    ],
+    [
+     9,
+     150,
+     3,
+     9,
+     155,
+     15,
+     "white wool"
+    ],
+    [
+     -8,
+     150,
+     3,
+     8,
+     154,
+     15,
+     "water"
+    ]
+   ],
+   "spawn": [
+    "tropical_fish,3,152,8,kob:orange:white",
+    "tropical_fish,2,152,8,sunstreak:blue:gray",
+    "tropical_fish,1,152,8,snooper:gray:red",
+    "tropical_fish,0,152,8,dasher:cyan:pink",
+    "tropical_fish,-1,152,8,brinely:lime:light_blue",
+    "tropical_fish,-2,152,8,spotty:pink:light_blue",
+    "tropical_fish,3,151,8,flopper:yellow:yellow",
+    "tropical_fish,2,151,8,stripey:orange:gray",
+    "tropical_fish,1,151,8,glitter:white:gray",
+    "tropical_fish,0,151,8,blockfish:purple:yellow",
+    "tropical_fish,-1,151,8,betty:red:white",
+    "tropical_fish,-2,151,8,clayfish:white:orange"
+   ],
+   "args": [
+    "--still-mobs",
+    "--effect",
+    "night_vision,600,0,hideparticles",
+    "--command",
+    "/tp @p 0.5 150.2 5.0 0 2"
+   ]
+  },
+  {
+   "name": "mobs-water-night",
+   "group": "mobs",
+   "description": "Water mobs at midnight: the glow squid bright by itself, the others lit by two torches",
+   "pose": [
+    0.5,
+    153.0,
+    9.8,
+    90,
+    -14
+   ],
+   "hud": false,
+   "wait": 2,
+   "fill": [
+    [
+     -8,
+     150,
+     10,
+     8,
+     150,
+     24,
+     "sandstone"
+    ]
+   ],
+   "spawn": [
+    "glow_squid,4,152,14",
+    "squid,2,152,14",
+    "axolotl,1,151,13,lucy",
+    "frog,-1,151,13,cold",
+    "turtle,-3,151,14",
+    "cow,-6,151,15",
+    "dolphin,0,151,17"
+   ],
+   "place": [
+    "-2,151,16,torch",
+    "6,151,15,torch"
+   ],
+   "args": [
+    "--still-mobs"
+   ],
+   "time": 0.75
+  },
+  {
+   "name": "boats",
+   "group": "mobs",
+   "description": "A boat or raft of every wood and both chest versions afloat: no water inside the hulls",
+   "pose": [
+    0.5,
+    155.5,
+    11.5,
+    90,
+    -28
+   ],
+   "hud": false,
+   "wait": 2,
+   "fill": [
+    [
+     -10,
+     149,
+     13,
+     10,
+     150,
+     26,
+     "stone"
+    ],
+    [
+     -9,
+     150,
+     14,
+     9,
+     150,
+     25,
+     "water"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--cart",
+    "-7,151,16,oak_boat",
+    "--cart",
+    "-3,151,16,spruce_boat",
+    "--cart",
+    "1,151,16,birch_boat",
+    "--cart",
+    "5,151,16,jungle_boat",
+    "--cart",
+    "-7,151,19,acacia_boat",
+    "--cart",
+    "-3,151,19,dark_oak_boat",
+    "--cart",
+    "1,151,19,mangrove_boat",
+    "--cart",
+    "5,151,19,cherry_boat",
+    "--cart",
+    "-7,151,22,pale_oak_boat",
+    "--cart",
+    "-3,151,22,bamboo_raft",
+    "--cart",
+    "1,151,22,oak_chest_boat",
+    "--cart",
+    "5,151,22,bamboo_chest_raft"
+   ]
+  },
+  {
+   "name": "flying-arrows",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a spectral and a tipped one, a trident and an enchanted one held in flight every way, and two arrows and a trident stuck in the floor, at noon",
+   "pose": [
+    0.5,
+    152.2,
+    11.2,
+    90,
+    -10
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.9,151.9,15,-1,0,0",
+    "--show",
+    "fly,spectral_arrow,0.3,151.9,15,-1,0.4,0",
+    "--show",
+    "fly,tipped_arrow,-1.0,151.9,15,-1,-0.4,-0.3",
+    "--show",
+    "fly,arrow,1.7,151.2,14.6,-0.6,0,-0.8",
+    "--show",
+    "fly,arrow:shaking,0.5,151.2,14.6,-0.3,-0.9,0.2",
+    "--show",
+    "fly,arrow,-0.6,151.2,14.6,0.4,0.2,0.9",
+    "--show",
+    "fly,trident,2.4,152.8,15.6,-1,0.1,0",
+    "--show",
+    "fly,trident:glint,-0.6,152.8,15.6,-0.8,-0.5,-0.3",
+    "--projectile",
+    "arrow,2,149,15",
+    "--projectile",
+    "arrow,1,149,14",
+    "--projectile",
+    "trident,-1,149,15"
+   ]
+  },
+  {
+   "name": "flying-thrown",
+   "group": "flying",
+   "description": "v1.14 Track 19: a snowball, the three eggs, an ice ball, an ender pearl, an eye of ender, a bottle o' enchanting, a splash and a lingering potion held in flight; below them a rocket, one shot at an angle, a llama's spit, a wind charge and a potion and snowball on fire, at noon",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,snowball,3.2,151.7,15.5",
+    "--show",
+    "fly,egg,2.6,151.7,15.5",
+    "--show",
+    "fly,egg:blue,2.0,151.7,15.5",
+    "--show",
+    "fly,egg:brown,1.4,151.7,15.5",
+    "--show",
+    "fly,ice_ball,0.8,151.7,15.5",
+    "--show",
+    "fly,ender_pearl,0.2,151.7,15.5",
+    "--show",
+    "fly,eye_of_ender,-0.4,151.7,15.5",
+    "--show",
+    "fly,experience_bottle,-1.0,151.7,15.5",
+    "--show",
+    "fly,splash_potion:poison,-1.6,151.7,15.5",
+    "--show",
+    "fly,lingering_potion:swiftness,-2.2,151.7,15.5",
+    "--show",
+    "fly,firework_rocket,2.6,150.8,15",
+    "--show",
+    "fly,firework_rocket:shot,1.7,150.8,15",
+    "--show",
+    "fly,llama_spit,0.7,150.8,15,-1,0.2,-0.4",
+    "--show",
+    "fly,wind_charge,-0.4,150.7,15",
+    "--show",
+    "fly,splash_potion,-1.4,150.8,15,1,0,0,fire",
+    "--show",
+    "fly,snowball,-2.2,150.8,15,1,0,0,fire"
+   ]
+  },
+  {
+   "name": "flying-orbs",
+   "group": "flying",
+   "description": "v1.14 Track 19: experience orbs of Java's eleven sizes, at noon",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    -8
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,experience_orb:1,2.6,151.2,15",
+    "--show",
+    "fly,experience_orb:3,2.1,151.2,15",
+    "--show",
+    "fly,experience_orb:7,1.6,151.2,15",
+    "--show",
+    "fly,experience_orb:17,1.1,151.2,15",
+    "--show",
+    "fly,experience_orb:37,0.6,151.2,15",
+    "--show",
+    "fly,experience_orb:73,0.1,151.2,15",
+    "--show",
+    "fly,experience_orb:149,-0.4,151.2,15",
+    "--show",
+    "fly,experience_orb:307,-0.9,151.2,15",
+    "--show",
+    "fly,experience_orb:617,-1.4,151.2,15",
+    "--show",
+    "fly,experience_orb:1237,-1.9,151.2,15",
+    "--show",
+    "fly,experience_orb:2477,-2.4,151.2,15"
+   ]
+  },
+  {
+   "name": "flying-arrows-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a spectral and a tipped one, a trident and an enchanted one held in flight every way, and two arrows and a trident stuck in the floor, at midnight between two torches",
+   "pose": [
+    0.5,
+    152.2,
+    11.2,
+    90,
+    -10
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.9,151.9,15,-1,0,0",
+    "--show",
+    "fly,spectral_arrow,0.3,151.9,15,-1,0.4,0",
+    "--show",
+    "fly,tipped_arrow,-1.0,151.9,15,-1,-0.4,-0.3",
+    "--show",
+    "fly,arrow,1.7,151.2,14.6,-0.6,0,-0.8",
+    "--show",
+    "fly,arrow:shaking,0.5,151.2,14.6,-0.3,-0.9,0.2",
+    "--show",
+    "fly,arrow,-0.6,151.2,14.6,0.4,0.2,0.9",
+    "--show",
+    "fly,trident,2.4,152.8,15.6,-1,0.1,0",
+    "--show",
+    "fly,trident:glint,-0.6,152.8,15.6,-0.8,-0.5,-0.3",
+    "--projectile",
+    "arrow,2,149,15",
+    "--projectile",
+    "arrow,1,149,14",
+    "--projectile",
+    "trident,-1,149,15"
+   ]
+  },
+  {
+   "name": "flying-thrown-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: a snowball, the three eggs, an ice ball, an ender pearl, an eye of ender, a bottle o' enchanting, a splash and a lingering potion held in flight; below them a rocket, one shot at an angle, a llama's spit, a wind charge and a potion and snowball on fire, at midnight between two torches",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,snowball,3.2,151.7,15.5",
+    "--show",
+    "fly,egg,2.6,151.7,15.5",
+    "--show",
+    "fly,egg:blue,2.0,151.7,15.5",
+    "--show",
+    "fly,egg:brown,1.4,151.7,15.5",
+    "--show",
+    "fly,ice_ball,0.8,151.7,15.5",
+    "--show",
+    "fly,ender_pearl,0.2,151.7,15.5",
+    "--show",
+    "fly,eye_of_ender,-0.4,151.7,15.5",
+    "--show",
+    "fly,experience_bottle,-1.0,151.7,15.5",
+    "--show",
+    "fly,splash_potion:poison,-1.6,151.7,15.5",
+    "--show",
+    "fly,lingering_potion:swiftness,-2.2,151.7,15.5",
+    "--show",
+    "fly,firework_rocket,2.6,150.8,15",
+    "--show",
+    "fly,firework_rocket:shot,1.7,150.8,15",
+    "--show",
+    "fly,llama_spit,0.7,150.8,15,-1,0.2,-0.4",
+    "--show",
+    "fly,wind_charge,-0.4,150.7,15",
+    "--show",
+    "fly,splash_potion,-1.4,150.8,15,1,0,0,fire",
+    "--show",
+    "fly,snowball,-2.2,150.8,15,1,0,0,fire"
+   ]
+  },
+  {
+   "name": "flying-orbs-night",
+   "group": "flying",
+   "description": "v1.14 Track 19: experience orbs of Java's eleven sizes, at midnight between two torches",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    -8
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "place": [
+    "2,150,17,torch",
+    "-2,150,17,torch"
+   ],
+   "args": [
+    "--show",
+    "fly,experience_orb:1,2.6,151.2,15",
+    "--show",
+    "fly,experience_orb:3,2.1,151.2,15",
+    "--show",
+    "fly,experience_orb:7,1.6,151.2,15",
+    "--show",
+    "fly,experience_orb:17,1.1,151.2,15",
+    "--show",
+    "fly,experience_orb:37,0.6,151.2,15",
+    "--show",
+    "fly,experience_orb:73,0.1,151.2,15",
+    "--show",
+    "fly,experience_orb:149,-0.4,151.2,15",
+    "--show",
+    "fly,experience_orb:307,-0.9,151.2,15",
+    "--show",
+    "fly,experience_orb:617,-1.4,151.2,15",
+    "--show",
+    "fly,experience_orb:1237,-1.9,151.2,15",
+    "--show",
+    "fly,experience_orb:2477,-2.4,151.2,15"
+   ]
+  },
+  {
+   "name": "flying-arrows-close",
+   "group": "flying",
+   "description": "v1.14 Track 19: a plain, a spectral and a tipped arrow and a trident a block and a half away",
+   "pose": [
+    0.5,
+    150.0,
+    12.6,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,1.3,151.7,14,-0.9,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.2,151.35,14,-1,0,0",
+    "--show",
+    "fly,tipped_arrow,1.2,151.0,14,-0.9,0,0.4",
+    "--show",
+    "fly,arrow,-0.4,151.0,14,0,0,-1",
+    "--show",
+    "fly,trident,-0.6,151.4,14.3,-0.9,0.2,-0.4"
+   ]
+  },
+  {
+   "name": "flying-line-first",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in first person, from the hook on a pond to the rod in its hand",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--show",
+    "fov_effects,0",
+    "--show",
+    "fly,fishing_bobber,-1.5,149.9,20"
+   ]
+  },
+  {
+   "name": "flying-line-third",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in third person, and Alex's beside it",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--camera",
+    "third",
+    "--show",
+    "player,Alex,-2.5,150,13.5,60,fishing_rod",
+    "--show",
+    "fly,fishing_bobber,3.6,149.9,17",
+    "--show",
+    "fly,fishing_bobber:Alex,-3.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-line-others",
+   "group": "flying",
+   "description": "v1.14 Track 19: Alex and left-handed-side Sam fishing, seen from the side: the lines sag from the rods to the hooks",
+   "pose": [
+    4.5,
+    150.0,
+    14.5,
+    180,
+    -14
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "player,Alex,0.5,150,13.5,90,fishing_rod",
+    "--show",
+    "player,Sam,-1.5,150,12.0,90,fishing_rod,off",
+    "--show",
+    "fly,fishing_bobber:Alex,0.5,149.9,19",
+    "--show",
+    "fly,fishing_bobber:Sam,-1.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-line-split",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player and Alex fish in split screen: each view has its own line at its rod and the other's at the other's body",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.5,
+    90,
+    -10
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--show",
+    "fov_effects,0",
+    "--split-screen",
+    "Alex",
+    "--show",
+    "player,Alex,-2.5,150,13.5,60,fishing_rod",
+    "--show",
+    "fly,fishing_bobber,0.5,149.9,18",
+    "--show",
+    "fly,fishing_bobber:Alex,-3.5,149.9,18"
+   ]
+  },
+  {
+   "name": "flying-stuck",
+   "group": "flying",
+   "description": "v1.14 Track 19: eight arrows stuck in Alex, seen from in front and behind",
+   "pose": [
+    0.5,
+    150.0,
+    12.3,
+    90,
+    -4
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "player,Alex,1.3,150,14.8,-90",
+    "--show",
+    "player,Sam,-0.5,150,14.8,90",
+    "--show",
+    "stuck,8,Alex",
+    "--show",
+    "stuck,8,Sam"
+   ]
+  },
+  {
+   "name": "flying-held-trident",
+   "group": "flying",
+   "description": "v1.14 Track 19: a trident in the hand, in Alex's and in flight beside them: one model with one picture",
+   "mode": "survival",
+   "pose": [
+    0.5,
+    150.0,
+    12.3,
+    90,
+    -4
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "trident",
+    "--show",
+    "player,Alex,0.9,150,14.6,-60,trident",
+    "--show",
+    "fly,trident,-1.0,151.9,15,0,1,0.02"
+   ]
+  },
+  {
+   "name": "flying-dusk-below",
+   "group": "flying",
+   "description": "v1.14 Track 19: arrows, a trident and thrown things overhead at sunset, seen from below",
+   "pose": [
+    0.5,
+    150.0,
+    12.8,
+    90,
+    38
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.5,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.2,154.4,16,-1,0.1,0",
+    "--show",
+    "fly,spectral_arrow,2.0,153.6,15.6,-0.6,-0.4,0.6",
+    "--show",
+    "fly,trident,-0.6,154.6,16,-0.8,0.3,-0.4",
+    "--show",
+    "fly,snowball,1.0,153.9,15.6",
+    "--show",
+    "fly,egg:brown,0.4,153.9,15.6",
+    "--show",
+    "fly,ender_pearl,-0.2,153.9,15.6",
+    "--show",
+    "fly,firework_rocket:shot,-0.8,153.7,15.6",
+    "--show",
+    "fly,llama_spit,-1.6,153.9,15.6,-1,0.3,-0.4",
+    "--show",
+    "fly,wind_charge,-2.2,154.2,16",
+    "--show",
+    "fly,experience_orb:1237,0.4,153.2,15.2"
+   ]
+  },
+  {
+   "name": "flying-nether",
+   "group": "flying",
+   "description": "v1.14 Track 19: an arrow, a trident and thrown things in the Nether's light",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "dimension": "nether",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.6,151.9,15,-1,0.2,0",
+    "--show",
+    "fly,trident,1.6,152.4,15.4,-0.7,0.1,-0.6",
+    "--show",
+    "fly,snowball,0.8,151.6,15",
+    "--show",
+    "fly,ender_pearl,0.2,151.6,15",
+    "--show",
+    "fly,splash_potion:poison,-0.4,151.6,15",
+    "--show",
+    "fly,experience_orb:307,-1.0,151.5,15",
+    "--show",
+    "fly,firework_rocket,-1.6,151.6,15",
+    "--show",
+    "fly,llama_spit,-2.2,151.5,15,-1,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.4,150.8,14.6,-1,0,-0.3",
+    "--show",
+    "fly,eye_of_ender,0.2,150.7,14.6",
+    "--show",
+    "fly,tipped_arrow,-1.2,150.8,14.6,1,0.1,0.4"
+   ]
+  },
+  {
+   "name": "flying-end",
+   "group": "flying",
+   "description": "v1.14 Track 19: an arrow, a trident and thrown things in the End's light",
+   "pose": [
+    0.5,
+    150.0,
+    12.4,
+    90,
+    -6
+   ],
+   "hud": false,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "dimension": "end",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     22,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--show",
+    "fly,arrow,2.6,151.9,15,-1,0.2,0",
+    "--show",
+    "fly,trident,1.6,152.4,15.4,-0.7,0.1,-0.6",
+    "--show",
+    "fly,snowball,0.8,151.6,15",
+    "--show",
+    "fly,ender_pearl,0.2,151.6,15",
+    "--show",
+    "fly,splash_potion:poison,-0.4,151.6,15",
+    "--show",
+    "fly,experience_orb:307,-1.0,151.5,15",
+    "--show",
+    "fly,firework_rocket,-1.6,151.6,15",
+    "--show",
+    "fly,llama_spit,-2.2,151.5,15,-1,0,-0.4",
+    "--show",
+    "fly,spectral_arrow,1.4,150.8,14.6,-1,0,-0.3",
+    "--show",
+    "fly,eye_of_ender,0.2,150.7,14.6",
+    "--show",
+    "fly,tipped_arrow,-1.2,150.8,14.6,1,0.1,0.4"
+   ]
+  },
+  {
+   "name": "flying-line-down",
+   "group": "flying",
+   "description": "v1.14 Track 19: this player's fishing line in first person, looking down along it at the hook",
+   "pose": [
+    0.5,
+    150.0,
+    15.4,
+    75,
+    -32
+   ],
+   "hud": true,
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "mode": "survival",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     149,
+     10,
+     8,
+     149,
+     30,
+     "smooth_stone"
+    ],
+    [
+     -6,
+     149,
+     16,
+     6,
+     149,
+     30,
+     "water"
+    ],
+    [
+     -7,
+     148,
+     15,
+     7,
+     148,
+     31,
+     "smooth_stone"
+    ]
+   ],
+   "args": [
+    "--give",
+    "fishing_rod",
+    "--show",
+    "fov_effects,0",
+    "--show",
+    "fly,fishing_bobber,1.2,149.9,18"
+   ]
+  },
+  {
+   "name": "standing-carts",
+   "group": "standing",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",
+   "pose": [
+    0.5,
+    153.6,
+    10.0,
+    90,
+    -18
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "6,151,14,furnace_lit",
+    "--cart",
+    "4,151,14,chest",
+    "--cart",
+    "2,151,14,furnace",
+    "--cart",
+    "0,151,14,tnt",
+    "--cart",
+    "-2,151,14,hopper",
+    "--cart",
+    "-4,151,14,rideable",
+    "--command",
+    "/fill -4 151 18 -4 151 18 stone",
+    "--command",
+    "/fill -3 151 18 -3 152 18 stone",
+    "--command",
+    "/fill -2 151 18 -1 153 18 stone",
+    "--command",
+    "/setblock -6 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -4 152 18 powered_rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -3 153 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -2 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/fill 2 151 19 2 151 19 stone",
+    "--command",
+    "/fill 2 151 20 2 152 21 stone",
+    "--command",
+    "/setblock 2 151 18 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 152 19 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 153 20 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 2 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 6 151 18 rail[shape=north_west] strict",
+    "--command",
+    "/setblock 5 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock -8 151 18 activator_rail[shape=north_south,powered=true] strict",
+    "--command",
+    "/summon command_block_minecart -5.5 151.0625 14.5",
+    "--command",
+    "/summon minecart -3.5 152.5 18.5",
+    "--command",
+    "/summon chest_minecart 2.5 152.5 19.5",
+    "--command",
+    "/summon minecart 6.5 151.0625 18.5",
+    "--command",
+    "/summon minecart -7.5 151.0625 18.5",
+    "--command",
+    "/summon minecart 4.5 151 17.0 {DisplayState:\"minecraft:glowstone\",DisplayOffset:8}"
+   ]
+  },
+  {
+   "name": "standing-carts-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail; at midnight between two lanterns",
+   "pose": [
+    0.5,
+    153.6,
+    10.0,
+    90,
+    -18
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ]
+   ],
+   "place": [
+    "3,151,16,lantern",
+    "-6,151,16,lantern"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "6,151,14,furnace_lit",
+    "--cart",
+    "4,151,14,chest",
+    "--cart",
+    "2,151,14,furnace",
+    "--cart",
+    "0,151,14,tnt",
+    "--cart",
+    "-2,151,14,hopper",
+    "--cart",
+    "-4,151,14,rideable",
+    "--command",
+    "/fill -4 151 18 -4 151 18 stone",
+    "--command",
+    "/fill -3 151 18 -3 152 18 stone",
+    "--command",
+    "/fill -2 151 18 -1 153 18 stone",
+    "--command",
+    "/setblock -6 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -5 151 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -4 152 18 powered_rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -3 153 18 rail[shape=ascending_east] strict",
+    "--command",
+    "/setblock -2 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock -1 154 18 rail[shape=east_west] strict",
+    "--command",
+    "/fill 2 151 19 2 151 19 stone",
+    "--command",
+    "/fill 2 151 20 2 152 21 stone",
+    "--command",
+    "/setblock 2 151 18 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 152 19 powered_rail[shape=ascending_south] strict",
+    "--command",
+    "/setblock 2 153 20 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 2 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock 6 151 18 rail[shape=north_west] strict",
+    "--command",
+    "/setblock 5 151 18 rail[shape=east_west] strict",
+    "--command",
+    "/setblock 6 151 17 rail[shape=north_south] strict",
+    "--command",
+    "/setblock -8 151 18 activator_rail[shape=north_south,powered=true] strict",
+    "--command",
+    "/summon command_block_minecart -5.5 151.0625 14.5",
+    "--command",
+    "/summon minecart -3.5 152.5 18.5",
+    "--command",
+    "/summon chest_minecart 2.5 152.5 19.5",
+    "--command",
+    "/summon minecart 6.5 151.0625 18.5",
+    "--command",
+    "/summon minecart -7.5 151.0625 18.5",
+    "--command",
+    "/summon minecart 4.5 151 17.0 {DisplayState:\"minecraft:glowstone\",DisplayOffset:8}"
+   ]
+  },
+  {
+   "name": "standing-carts-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: a plain minecart, one with a chest and one with TNT, close by",
+   "pose": [
+    0.5,
+    152.7,
+    11.9,
+    90,
+    -30
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--cart",
+    "2,151,14,rideable",
+    "--cart",
+    "0,151,14,chest",
+    "--cart",
+    "-2,151,14,tnt"
+   ]
+  },
+  {
+   "name": "standing-wall",
+   "group": "standing",
+   "description": "v1.14 Track 19: paintings of every size and item frames on panels of stone bricks; the frames at the right, from the top, hold a sword and a stone, a compass and in a glow frame a clock, nothing and in a glow frame an emerald",
+   "pose": [
+    0.5,
+    154.3,
+    9.5,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     5,
+     151,
+     20,
+     8,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -2,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     7,
+     156,
+     20,
+     8,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     4,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     156,
+     20,
+     1,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -3,
+     156,
+     20,
+     -3,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     151,
+     20,
+     -7,
+     157,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "7,152,20,north,painting",
+    "--decor",
+    "2,152,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "8,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "1,156,20,north,painting",
+    "--decor",
+    "-3,156,20,north,painting",
+    "--decor",
+    "-7,156,20,north,item frame,diamond sword",
+    "--decor",
+    "-9,156,20,north,item frame,stone",
+    "--decor",
+    "-7,154,20,north,item frame,compass",
+    "--decor",
+    "-9,154,20,north,glow item frame,clock",
+    "--decor",
+    "-7,152,20,north,item frame",
+    "--decor",
+    "-9,152,20,north,glow item frame,emerald"
+   ]
+  },
+  {
+   "name": "standing-wall-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: paintings of every size and item frames on panels of stone bricks; the frames at the right, from the top, hold a sword and a stone, a compass and in a glow frame a clock, nothing and in a glow frame an emerald; at midnight by two torches",
+   "pose": [
+    0.5,
+    154.3,
+    9.5,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     5,
+     151,
+     20,
+     8,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -2,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     7,
+     156,
+     20,
+     8,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     4,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     0,
+     156,
+     20,
+     1,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -3,
+     156,
+     20,
+     -3,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     151,
+     20,
+     -7,
+     157,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "place": [
+    "9,151,19,torch",
+    "-5,153,20,torch"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "7,152,20,north,painting",
+    "--decor",
+    "2,152,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "8,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "1,156,20,north,painting",
+    "--decor",
+    "-3,156,20,north,painting",
+    "--decor",
+    "-7,156,20,north,item frame,diamond sword",
+    "--decor",
+    "-9,156,20,north,item frame,stone",
+    "--decor",
+    "-7,154,20,north,item frame,compass",
+    "--decor",
+    "-9,154,20,north,glow item frame,clock",
+    "--decor",
+    "-7,152,20,north,item frame",
+    "--decor",
+    "-9,152,20,north,glow item frame,emerald"
+   ]
+  },
+  {
+   "name": "standing-frames-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: an empty item frame, one with a sword, one with a stone and a glow frame with an emerald, close by",
+   "pose": [
+    0.5,
+    152.0,
+    17.2,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     14,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -3,
+     151,
+     20,
+     3,
+     153,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "2,152,20,north,item frame",
+    "--decor",
+    "1,152,20,north,item frame,diamond sword",
+    "--decor",
+    "0,152,20,north,item frame,stone",
+    "--decor",
+    "-1,152,20,north,glow item frame,emerald",
+    "--decor",
+    "-3,152,20,north,painting"
+   ]
+  },
+  {
+   "name": "standing-stands",
+   "group": "standing",
+   "description": "v1.14 Track 19: armor stands: bare, in iron, in diamond with an elytra, with a creeper's head, and with a carved pumpkin; an End crystal on obsidian; behind, a cow on a lead tied to a fence",
+   "pose": [
+    0.5,
+    152.8,
+    10.4,
+    90,
+    -10
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -12,
+     150,
+     11,
+     12,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -6,
+     150,
+     16,
+     -6,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "8,151,19,oak fence"
+   ],
+   "spawn": [
+    "cow,6,151,19,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "5,150,16,up,armor stand",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,iron chestplate",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "3,150,16,up,armor stand,iron boots",
+    "--decor",
+    "1,150,16,up,armor stand,diamond helmet",
+    "--decor",
+    "1,150,16,up,armor stand,elytra",
+    "--decor",
+    "1,150,16,up,armor stand,diamond leggings",
+    "--decor",
+    "1,150,16,up,armor stand,diamond boots",
+    "--decor",
+    "-1,150,16,up,armor stand,creeper head",
+    "--decor",
+    "-1,150,16,up,armor stand,leather tunic",
+    "--decor",
+    "-1,150,16,up,armor stand,golden leggings",
+    "--decor",
+    "-3,150,16,up,armor stand,carved pumpkin",
+    "--decor",
+    "-3,150,16,up,armor stand,netherite chestplate",
+    "--decor",
+    "-6,150,16,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-stands-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: armor stands: bare, in iron, in diamond with an elytra, with a creeper's head, and with a carved pumpkin; an End crystal on obsidian; behind, a cow on a lead tied to a fence; at midnight by a torch",
+   "pose": [
+    0.5,
+    152.8,
+    10.4,
+    90,
+    -10
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -12,
+     150,
+     11,
+     12,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -6,
+     150,
+     16,
+     -6,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "8,151,19,oak fence",
+    "4,151,17,torch"
+   ],
+   "spawn": [
+    "cow,6,151,19,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "5,150,16,up,armor stand",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,iron chestplate",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "3,150,16,up,armor stand,iron boots",
+    "--decor",
+    "1,150,16,up,armor stand,diamond helmet",
+    "--decor",
+    "1,150,16,up,armor stand,elytra",
+    "--decor",
+    "1,150,16,up,armor stand,diamond leggings",
+    "--decor",
+    "1,150,16,up,armor stand,diamond boots",
+    "--decor",
+    "-1,150,16,up,armor stand,creeper head",
+    "--decor",
+    "-1,150,16,up,armor stand,leather tunic",
+    "--decor",
+    "-1,150,16,up,armor stand,golden leggings",
+    "--decor",
+    "-3,150,16,up,armor stand,carved pumpkin",
+    "--decor",
+    "-3,150,16,up,armor stand,netherite chestplate",
+    "--decor",
+    "-6,150,16,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-crystal-close",
+   "group": "standing",
+   "description": "v1.14 Track 19: an End crystal and the knot of a lead, close by",
+   "pose": [
+    0.5,
+    152.4,
+    12.6,
+    90,
+    -12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     11,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -1,
+     150,
+     15,
+     -1,
+     150,
+     15,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "2,151,15,oak fence",
+    "2,151,18,oak fence"
+   ],
+   "spawn": [
+    "cow,0,151,18,led",
+    "pig,0,151,15,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "-1,150,15,up,end crystal"
+   ]
+  },
+  {
+   "name": "standing-clear",
+   "group": "standing",
+   "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper",
+   "pose": [
+    0.5,
+    149.9,
+    13.2,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     15,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -7,
+     151,
+     18,
+     -7,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -6,
+     151,
+     18,
+     -6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -5,
+     151,
+     18,
+     -5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -4,
+     151,
+     18,
+     -4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -3,
+     151,
+     18,
+     -3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -2,
+     151,
+     18,
+     -2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -1,
+     151,
+     18,
+     -1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     0,
+     151,
+     18,
+     0,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     1,
+     151,
+     18,
+     1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     2,
+     151,
+     18,
+     2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     3,
+     151,
+     18,
+     3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     4,
+     151,
+     18,
+     4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     5,
+     151,
+     18,
+     5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     6,
+     151,
+     18,
+     6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     7,
+     151,
+     18,
+     7,
+     154,
+     18,
+     "red wool"
+    ]
+   ],
+   "spawn": [
+    "allay,3,151,16,front",
+    "allay,2,151,16,side",
+    "vex,1,151,16",
+    "vex,0,151,16,side",
+    "vex,-1,151,16,charge",
+    "creeper,-3,151,16,charged"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-clear-night",
+   "group": "standing",
+   "description": "v1.14 Track 19: what is see-through, before stripes: from the left two allays, from the front and the side, and a vex from the front, the side and charging; a charged creeper; at midnight by a torch",
+   "pose": [
+    0.5,
+    149.9,
+    13.2,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     15,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -7,
+     151,
+     18,
+     -7,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -6,
+     151,
+     18,
+     -6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -5,
+     151,
+     18,
+     -5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -4,
+     151,
+     18,
+     -4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -3,
+     151,
+     18,
+     -3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     -2,
+     151,
+     18,
+     -2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     -1,
+     151,
+     18,
+     -1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     0,
+     151,
+     18,
+     0,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     1,
+     151,
+     18,
+     1,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     2,
+     151,
+     18,
+     2,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     3,
+     151,
+     18,
+     3,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     4,
+     151,
+     18,
+     4,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     5,
+     151,
+     18,
+     5,
+     154,
+     18,
+     "red wool"
+    ],
+    [
+     6,
+     151,
+     18,
+     6,
+     154,
+     18,
+     "white wool"
+    ],
+    [
+     7,
+     151,
+     18,
+     7,
+     154,
+     18,
+     "red wool"
+    ]
+   ],
+   "place": [
+    "5,151,16,torch"
+   ],
+   "spawn": [
+    "allay,3,151,16,front",
+    "allay,2,151,16,side",
+    "vex,1,151,16",
+    "vex,0,151,16,side",
+    "vex,-1,151,16,charge",
+    "creeper,-3,151,16,charged"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-mushrooms",
+   "group": "standing",
+   "description": "v1.14 Track 19: mooshrooms, from the left red from the front and the side, brown from the side and the back, and a calf",
+   "pose": [
+    0.5,
+    152.6,
+    11.6,
+    90,
+    -14
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "mooshroom,4,151,16",
+    "mooshroom,2,151,17,side",
+    "mooshroom,-1,151,17,brown:side",
+    "mooshroom,-3,151,16,brown:back",
+    "mooshroom,0,151,14,baby"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-lightning",
+   "group": "standing",
+   "description": "v1.14 Track 19: a bolt of lightning at midnight",
+   "pose": [
+    0.5,
+    152.0,
+    8.0,
+    90,
+    8
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     6,
+     10,
+     150,
+     40,
+     "grass"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/tick freeze",
+    "--command",
+    "/summon lightning_bolt 0.5 151 32.5"
+   ]
+  },
+  {
+   "name": "standing-beam",
+   "group": "standing",
+   "description": "v1.14 Track 19: an End crystal healing an Ender Dragon: the beam and its bright core",
+   "pose": [
+    0.5,
+    153.0,
+    8.0,
+    90,
+    12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     6,
+     10,
+     150,
+     30,
+     "end stone"
+    ],
+    [
+     -5,
+     151,
+     20,
+     -5,
+     153,
+     20,
+     "obsidian"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "-5,153,20,up,end crystal",
+    "--spawn-dragon",
+    "6.5,160,26.5,35"
+   ]
+  },
+  {
+   "name": "standing-books",
+   "group": "standing",
+   "description": "v1.14 Track 19: the books over two enchanting tables, the near one open toward the player and the far one shut, and one on a lectern",
+   "pose": [
+    0.5,
+    152.6,
+    13.3,
+    90,
+    -26
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "place": [
+    "0,151,15,enchanting table",
+    "-2,151,18,enchanting table"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/setblock 2 151 16 lectern[has_book=true,facing=north]{Book:{id:\"minecraft:written_book\",count:1,components:{\"minecraft:written_book_content\":{title:\"Field journal\",author:\"Ada\",pages:[\"Field journal\"]}}}}"
+   ]
+  },
+  {
+   "name": "standing-beams",
+   "group": "standing",
+   "description": "v1.14 Track 19: a beacon's beam turned red and then yellow by stained glass, and a guardian's beam",
+   "pose": [
+    0.5,
+    153.4,
+    9.0,
+    90,
+    8
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 6.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     3,
+     150,
+     21,
+     5,
+     150,
+     23,
+     "block of iron"
+    ]
+   ],
+   "place": [
+    "4,151,22,beacon",
+    "4,153,22,red stained glass",
+    "4,156,22,yellow stained glass"
+   ],
+   "spawn": [
+    "guardian,-4,152,16,beam"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-split",
+   "group": "standing",
+   "description": "v1.14 Track 19: carts, an armor stand, a crystal, a wall and a cow on a lead in split screen: above from in front, below as the player on a controller sees them from behind",
+   "pose": [
+    0.5,
+    153.6,
+    9.5,
+    90,
+    -18
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ],
+    [
+     -1,
+     151,
+     18,
+     1,
+     152,
+     18,
+     "stone bricks"
+    ],
+    [
+     -3,
+     150,
+     16,
+     -3,
+     150,
+     16,
+     "obsidian"
+    ]
+   ],
+   "place": [
+    "7,151,18,oak fence"
+   ],
+   "spawn": [
+    "cow,5,151,18,led"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--pad-player",
+    "play",
+    "--cart",
+    "6,151,14,chest",
+    "--cart",
+    "-6,151,14,tnt",
+    "--cart",
+    "0,151,14,rideable",
+    "--decor",
+    "3,150,16,up,armor stand,iron helmet",
+    "--decor",
+    "3,150,16,up,armor stand,elytra",
+    "--decor",
+    "3,150,16,up,armor stand,iron leggings",
+    "--decor",
+    "-3,150,16,up,end crystal",
+    "--decor",
+    "1,152,18,north,painting",
+    "--decor",
+    "-1,152,18,north,item frame,diamond sword",
+    "--decor",
+    "0,152,18,south,glow item frame,emerald",
+    "--command",
+    "/tp Player2 0.5 151 23.5 180 10"
+   ]
+  },
+  {
+   "name": "standing-stands-close",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: an armor stand has no arms of its own, but a chestplate's sleeves; from the left bare, in a chestplate alone, and in a leather cap with an elytra; late in the day",
+   "pose": [
+    0.5,
+    151.2,
+    12.3,
+    90,
+    -4
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.46,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -6,
+     150,
+     11,
+     6,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -3,
+     150,
+     16,
+     -3,
+     150,
+     16,
+     "polished andesite"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "2,150,15,up,armor stand",
+    "--decor",
+    "0,150,15,up,armor stand,iron chestplate",
+    "--decor",
+    "-3,150,16,up,armor stand,leather cap",
+    "--decor",
+    "-3,150,16,up,armor stand,elytra"
+   ]
+  },
+  {
+   "name": "standing-lead-held",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a cow and a wolf on leads the player holds, before their own eyes; toward evening",
+   "pose": [
+    0.5,
+    151.0,
+    11.0,
+    90,
+    -12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.44,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     8,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "cow,3,151,15,held:side",
+    "wolf,-2,151,16,held"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-lead-third",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: the same leads from behind the player, held at the hip",
+   "pose": [
+    0.5,
+    151.0,
+    11.0,
+    90,
+    -12
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.44,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     2,
+     8,
+     150,
+     24,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "cow,3,151,15,held:side",
+    "wolf,-2,151,16,held"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--camera",
+    "third"
+   ]
+  },
+  {
+   "name": "standing-four-ropes",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a horse hung from a happy ghast by four ropes, and a pig on one lead",
+   "pose": [
+    0.5,
+    153.0,
+    9.0,
+    90,
+    10
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     8,
+     10,
+     150,
+     34,
+     "grass"
+    ]
+   ],
+   "spawn": [
+    "happy_ghast,2,158,24",
+    "horse,2,152,24,hung",
+    "happy_ghast,-5,158,24",
+    "pig,-5,153,24,hung"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-guardian-close",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: a guardian's beam from beside it, at midnight",
+   "pose": [
+    -1.5,
+    153.4,
+    11.4,
+    90,
+    -24
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     10,
+     8,
+     150,
+     20,
+     "prismarine"
+    ]
+   ],
+   "spawn": [
+    "guardian,-4,151,15,beam"
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands"
+   ]
+  },
+  {
+   "name": "standing-gallery",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: paintings, near sunset",
+   "pose": [
+    0.5,
+    153.2,
+    11.0,
+    90,
+    0
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.47,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     9,
+     10,
+     150,
+     24,
+     "oak planks"
+    ],
+    [
+     6,
+     151,
+     20,
+     9,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     151,
+     20,
+     4,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     154,
+     20,
+     4,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -1,
+     152,
+     20,
+     1,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -4,
+     151,
+     20,
+     -3,
+     152,
+     20,
+     "stone bricks"
+    ],
+    [
+     -4,
+     154,
+     20,
+     -4,
+     155,
+     20,
+     "stone bricks"
+    ],
+    [
+     -2,
+     156,
+     20,
+     1,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     3,
+     156,
+     20,
+     4,
+     157,
+     20,
+     "stone bricks"
+    ],
+    [
+     -9,
+     152,
+     20,
+     -6,
+     154,
+     20,
+     "stone bricks"
+    ],
+    [
+     -6,
+     156,
+     20,
+     -6,
+     156,
+     20,
+     "stone bricks"
+    ],
+    [
+     -8,
+     156,
+     20,
+     -8,
+     156,
+     20,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--decor",
+    "8,152,20,north,painting",
+    "--decor",
+    "4,151,20,north,painting",
+    "--decor",
+    "4,154,20,north,painting",
+    "--decor",
+    "0,153,20,north,painting",
+    "--decor",
+    "-3,151,20,north,painting",
+    "--decor",
+    "-4,154,20,north,painting",
+    "--decor",
+    "0,156,20,north,painting",
+    "--decor",
+    "4,156,20,north,painting",
+    "--decor",
+    "-7,153,20,north,painting",
+    "--decor",
+    "-6,156,20,north,painting",
+    "--decor",
+    "-8,156,20,north,painting"
+   ]
+  },
+  {
+   "name": "standing-carts-lit",
+   "group": "standing",
+   "description": "v1.14 Track 19, second review: what a cart shows gives its own light in the dark: from the left a magma block, glowstone, a jack o'lantern, a plain cart, and one told to show lava, which has no model",
+   "pose": [
+    0.5,
+    152.9,
+    11.6,
+    90,
+    -26
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.75,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -10,
+     150,
+     11,
+     10,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     14,
+     8,
+     151,
+     14,
+     "501"
+    ]
+   ],
+   "args": [
+    "--still-mobs",
+    "--allow-commands",
+    "--command",
+    "/summon minecart 4.5 151 14.5 {DisplayState:\"minecraft:magma_block\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart 2.5 151 14.5 {DisplayState:\"minecraft:glowstone\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart 0.5 151 14.5 {DisplayState:\"minecraft:jack_o_lantern\",DisplayOffset:6}",
+    "--command",
+    "/summon minecart -1.5 151 14.5",
+    "--command",
+    "/summon minecart -3.5 151 14.5 {DisplayState:\"minecraft:lava\",DisplayOffset:6}"
+   ]
   }
  ]
 }

@@ -137,6 +137,8 @@ impl Packs {
         let styles = voxelcraft::waypoints::art::load_styles(&stack);
         textures.extend(voxelcraft::waypoints::art::load_textures(&stack, &styles));
         voxelcraft::waypoints::art::install(styles);
+        // v1.14 Track 7: the pictures laid over a view (the pumpkin's, nausea's).
+        voxelcraft::content::screen_art::install(voxelcraft::content::screen_art::load(&stack));
         // v1.8 Track 4: the grass-tinted items read the grass colour map.
         let grass_item = voxelcraft::content::grass_items::colour(loaded.colormaps[0].as_deref());
         renderer.set_pack_textures(&textures, grass_item);

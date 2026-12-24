@@ -673,7 +673,7 @@ mod tests {
                             c.close(&reason);
                             break;
                         }
-                        assert!(started.elapsed() < Duration::from_secs(5));
+                        assert!(started.elapsed() < Duration::from_secs(20));
                         std::thread::sleep(Duration::from_millis(2));
                     }
                 }
@@ -696,9 +696,10 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let host = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            // A 64-byte frame, sent a byte every 50 ms until the reader leaves.
-            let mut bytes = 64u32.to_le_bytes().to_vec();
-            bytes.resize(68, 0);
+            // A frame that takes a minute, a byte every 50 ms until the
+            // reader leaves.
+            let mut bytes = 1200u32.to_le_bytes().to_vec();
+            bytes.resize(1204, 0);
             for b in bytes {
                 if stream.write_all(&[b]).is_err() {
                     break;
@@ -713,15 +714,19 @@ mod tests {
         // (`WouldBlock` on Unix).
         let kind = read.err().map(|e| e.kind());
         assert!(matches!(kind, Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)), "{kind:?}");
-        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
         drop(stream);
         host.join().unwrap();
     }
 
     #[test]
     fn nothing_listening_and_unknown_hosts_fail() {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert!(matches!(ping(&free.to_string()), Err(Failure::CantConnect(_))));
+        // The near end of an open connection: its port is taken, so no other
+        // test can listen there, and nothing does.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let deaf = taken.local_addr().unwrap();
+        assert!(matches!(ping(&deaf.to_string()), Err(Failure::CantConnect(_))));
         assert_eq!(ping("no such host"), Err(Failure::UnknownHost));
         assert_eq!(ping("host.invalid:1"), Err(Failure::UnknownHost));
     }

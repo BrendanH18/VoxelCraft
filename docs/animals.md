@@ -37,7 +37,9 @@ Sources: [Breeding](https://minecraft.wiki/w/Breeding),
 Bones tame wolves, raw fish tame cats, and seeds tame parrots. Each bone/fish
 has a 1/3 success chance, each seed 1/10. Owners use a non-food item or empty
 hand to toggle sitting. Standing companions follow their owner and teleport
-when separated by more than twelve blocks. Dye changes wolf/cat collars;
+when separated by more than twelve blocks. A pet's death
+is told to its owner in chat, wherever they are, under `show_death_messages`.
+Dye changes wolf/cat collars;
 meat heals wolves before putting a healthy adult into love mode. Wolves defend
 their owner and attack the owner's target (except creepers/ghasts). Tail angle
 shows health; tamed wolves have forty health. Nearby cats scare creepers and
@@ -63,7 +65,9 @@ the two players who fed their parents. Rabbits hop and drop rabbit meat/hide, wi
 and lose one of their two horns when a ram hits a block in Java's
 `snaps_goat_horn` (or the block above it does): stone, packed ice, iron,
 coal, copper and emerald ore, and the overworld woods' logs; babies keep
-theirs. The horn is one of the goat's group's four instruments, and a
+theirs. Either horn can break first, and one grown goat in ten spawns with
+only one (both since v1.14 Track 12). The horn is one of the goat's group's
+four instruments, and a
 player blows it as Java's `InstrumentItem`: its own call heard to 256
 blocks, `instrument_play` for sculk, and a 7-second cooldown on every horn
 ([v1.0 final F4](verification/2026-11-28-v1.0-final-f4-sounds.md),
@@ -78,6 +82,14 @@ the launch and landing sounds are original procedural stand-ins. Since
 heading snaps to its body's at the launch (`setYRot(yBodyRot)`), and Jump
 Boost lengthens the leap by 0.1 a level (`getJumpBoostPower`).
 
+Sheep that spawn take Java's colours for the climate since v1.14
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): mostly white in
+temperate biomes, brown in warm ones and black in cold ones, with 5% each of
+three others, 3% of a fourth and a pink one in 500 of the common colour. Sheep already in a world
+keep theirs. Pigs, cows and chickens from spawn eggs, `/summon` without data
+and villages also take their biome's variant since v1.14; naturally spawned
+ones did before.
+
 Sheep graze grass for two seconds, restoring wool and accelerating baby growth
 by sixty seconds. `mobGriefing=false` preserves the grass while still restoring
 wool. Pregnant turtles return to their imprinted beach, find sand within 16
@@ -87,6 +99,11 @@ one to four eggs, then stay in love for 30 seconds
 hatching; sand is required. Progress is guaranteed on a random tick between
 21600 and 22560 day ticks, and otherwise has a 1/500 chance. Babies imprint the
 nest and drop a scute on growing up. Egg clusters have individual shell boxes.
+Whoever stands on eggs breaks one with a chance of 1 in 100 each tick, and
+whoever falls on them, from any height, with a chance of 1 in 3 (v1.14 for
+players and for falls). A sneaking player and a stalking cat step carefully,
+turtles and bats never break any, the zombie family doesn't by falling, and
+mobs need `mob_griefing`. A server's spawn protection covers eggs too.
 
 Sources: [Wolf](https://minecraft.wiki/w/Wolf), [Cat](https://minecraft.wiki/w/Cat),
 [Parrot](https://minecraft.wiki/w/Parrot), [Fox](https://minecraft.wiki/w/Fox),
@@ -145,8 +162,9 @@ lead within seven blocks to a knot; hitting or using the knot releases
 them. Leashes and knots are saved with the animal.
 
 Name an anvil-renamed name tag onto any mob to give it a nameplate and
-stop it despawning. Name tags come from dungeon chests and fishing
-treasure. Sources: [Lead](https://minecraft.wiki/w/Lead),
+stop it despawning. It shows within 32 blocks, or as far as the mob's
+`name_tag_distance` attribute says once `/attribute` has set it. Name tags
+come from dungeon chests and fishing treasure. Sources: [Lead](https://minecraft.wiki/w/Lead),
 [Name Tag](https://minecraft.wiki/w/Name_Tag).
 
 ## Bees (v0.15, implemented, unverified)
@@ -247,7 +265,8 @@ keep fighting, and bamboo calms them. A snacking panda chews every fifth
 tick with six item particles of its food ahead of its face
 (`addEatingParticles`, [Track 2h](verification/2026-11-28-v1.0-gap-track-02h-details.md);
 the chewing sound is the game's stand-in for `PANDA_EAT`). Genes, age and carried food persist;
-actions replicate with original cuboid models. See the
+actions replicate. Since v1.14 each gene's face is a texture on Java's model
+([Track 12](verification/2026-12-22-v1.14-track-12-textured-land-air.md)). See the
 [record](verification/2026-11-04-v0.15-passive-mobs.md) for the exact gene
 pool, timers, source data, focused checks and shared-engine differences.
 
@@ -267,7 +286,9 @@ by the ceiling of the incoming damage. The owner repairs a sitting wolf's
 armor eight points per scute, including scute consumption in Creative.
 Dye mixing, water-cauldron washing, anvil and paired-grid repairs preserve
 or clear components according to the native recipes. Equipped armor, color,
-name and damage persist and replicate. Original plates show dye and cracks;
+name and damage persist and replicate. The wolf wears Java's armor model
+with original textures for its scutes, its dye and three stages of cracks
+(v1.14 [Track 12](verification/2026-12-22-v1.14-track-12-textured-land-air.md));
 item icons also show dye in inventory, the hand, drops and frames. See the
 [record](verification/2026-11-04-v0.15-passive-mobs.md) for source details,
 damage-type coverage and remaining navigation/presentation differences.

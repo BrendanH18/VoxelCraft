@@ -114,7 +114,7 @@ pub fn supports_fruit(b: Block) -> bool {
     use super::overworld_blocks as ob;
     b.is_farmland()
         || matches!(
-            b,
+            super::turned_blocks::plain(b),
             Block::DIRT
                 | Block::GRASS
                 | Block::SNOWY_GRASS

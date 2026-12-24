@@ -253,7 +253,7 @@ pub fn biomes_allow(g: &Generator, chunk: IVec2) -> bool {
     );
     for qz in lo.y..=hi.y {
         for qx in lo.x..=hi.x {
-            let b = g.biome_at(IVec3::new(qx * 4, SEA_LEVEL, qz * 4));
+            let b = g.biome_at(IVec3::new(qx * 4, g.sea_level(), qz * 4));
             if !(b.is_ocean() || matches!(b, Biome::River | Biome::FrozenRiver)) {
                 return false;
             }
@@ -514,6 +514,9 @@ impl Level<'_> {
         }
         let xz = IVec2::new(p.x, p.z);
         let g = self.g;
+        if g.is_flat() {
+            return g.natural_block(p, &mut self.columns, &mut self.nodes);
+        }
         let height = *self.heights.entry(xz).or_insert_with(|| g.column(p.x, p.z).height);
         if p.y <= height {
             // R8 (GEN-05e): generation 7 reads the terrain with its caves
@@ -628,7 +631,7 @@ impl Run<'_, '_> {
                     if fill_keep(b) {
                         continue;
                     }
-                    let air = f.world(x, y, z).y >= SEA_LEVEL && b != Block::WATER;
+                    let air = f.world(x, y, z).y >= self.level.g.sea_level() && b != Block::WATER;
                     self.place(f, if air { Block::AIR } else { Block::WATER }, x, y, z);
                 }
             }
@@ -716,7 +719,7 @@ impl Run<'_, '_> {
         if !self.crosses_box(&f.bounds()) {
             return;
         }
-        let water_height = SEA_LEVEL.max(64) - f.min.y;
+        let water_height = self.level.g.sea_level().max(64) - f.min.y;
         self.water(f, [0, 0, 0, 58, water_height, 58]);
         self.wing(f, false, 0);
         self.wing(f, true, 33);

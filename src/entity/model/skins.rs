@@ -25,16 +25,39 @@ use glam::{Quat, Vec3};
 
 use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
+pub(super) mod blended;
 mod coat;
+pub mod golems_illagers;
+pub mod land_air;
+mod monsters;
 pub use coat::{Layer, coat, layer};
+pub use golems_illagers::*;
+pub use monsters::*;
+// v1.14 Track 13: the water mobs', boats' and cushions' run.
+pub mod water;
+// The projectiles' run, after it.
+pub mod projectiles;
+pub use water::{
+    AXOLOTL, AXOLOTL_BABY, BOAT, CHEST_BOAT, COD, CUSHION, DOLPHIN, DOLPHIN_BABY, FROG, GLOW_SQUID, GLOW_SQUID_BABY,
+    PUFFERFISH, SALMON, SQUID, SQUID_BABY, TADPOLE, TROPICAL_A, TROPICAL_A_PATTERN, TROPICAL_B, TROPICAL_B_PATTERN,
+    TURTLE, TURTLE_BABY,
+};
+// v1.14 Track 19: arrows, the trident, the hook, the orbs and the rest.
+pub mod flying;
+// v1.14 Track 19: what rolls, hangs and stands.
+pub mod standing;
+pub use standing::{
+    ARMOR_STAND, CREEPER_ARMOR, ENCHANTING_TABLE_BOOK, END_CRYSTAL, END_CRYSTAL_BEAM, GLOW_ITEM_FRAME, GUARDIAN_BEAM,
+    ITEM_FRAME, LEAD_KNOT, MINECART, PAINTING, PAINTING_BACK,
+};
 
-/// The mob atlas's size in texels.
-pub const ATLAS_W: usize = 1024;
-/// v1.5 Track 1: twice as tall for the wolf coats. v1.12 Track 4: twice
-/// as tall again (2048) for the horses', donkeys', mules', undead horses'
-/// and llamas' 68 textures and the next round's: 8 MiB on the GPU and 8
-/// MiB for [`atlas`]'s copy (4 MiB each before).
-pub const ATLAS_H: usize = 2048;
+/// The mob atlas's size in texels: 14 MiB on the GPU and as much for
+/// [`atlas`]'s copy. v1.14: twice as wide (it was 1024 × 2048), because
+/// the last mobs' and the boats' textures need more than 2048 rows of 1024,
+/// and 2048 is the largest texture some supported GPUs have
+/// (`render::support`).
+pub const ATLAS_W: usize = 2048;
+pub const ATLAS_H: usize = 1792;
 
 /// The entity shader's material number for a textured box's vertex
 /// (the flat path's triangles; instances set it in `vs_skinned`).
@@ -47,6 +70,10 @@ pub struct TexBox {
     pub uv: [i16; 2],
     pub size: [f32; 3],
     pub mirror: bool,
+    /// v1.14 Track 13: the texture's width, for a net that runs past its
+    /// left or right edge and comes back in on the other side (Java's
+    /// entity textures repeat); 0 for the rest.
+    pub wrap: u8,
 }
 
 // ------------------------------------------------------------ textures
@@ -199,8 +226,12 @@ pub const STRIDER_COLD: Tex = STRIDER + 1;
 pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
 pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
 pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
+/// v1.14 Track 12: the first of the land and air mobs' textures
+/// ([`land_air`]), after Track 10's run ([`golems_illagers`]) and Track 11's
+/// ([`monsters`]).
+pub const LAND_AIR: Tex = MONSTERS_LAST + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
+pub const COUNT: usize = standing::LAST as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -209,7 +240,22 @@ pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+    if golems_illagers::contains(t) {
+        golems_illagers::size(t)
+    } else if is_monster(t) {
+        // v1.14 Track 11.
+        monsters::size(t)
+    } else if land_air::contains(t) {
+        land_air::size(t)
+    } else if water::has(t) {
+        water::size_of(t)
+    } else if projectiles::has(t) {
+        projectiles::size_of(t)
+    } else if flying::has(t) {
+        flying::size_of(t)
+    } else if standing::has(t) {
+        standing::size_of(t)
+    } else if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
         nether_end_size(t)
     } else if t >= LLAMA && t < LLAMA_BABY {
         // v1.12 Track 4: `LlamaModel` and its decor layer.
@@ -268,6 +314,10 @@ pub fn java_path(t: Tex) -> String {
     const RABBITS: [&str; 6] = ["brown", "white", "black", "white_splotched", "gold", "salt"];
     let job = |i: Tex| format!("{:?}", Profession::ALL[usize::from(i) + 1]).to_lowercase();
     match t {
+        t if water::has(t) => water::path_of(t),
+        t if projectiles::has(t) => projectiles::path_of(t),
+        t if flying::has(t) => flying::path_of(t),
+        t if standing::has(t) => standing::path_of(t),
         VILLAGER => "villager/villager".into(),
         ZOMBIE_VILLAGER => "zombie_villager/zombie_villager".into(),
         t if t < ZOMBIE_VILLAGER_TYPE => format!("villager/type/{}", TYPES[usize::from(t - VILLAGER_TYPE)]),
@@ -303,6 +353,9 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if golems_illagers::contains(t) => golem_illager_path(t),
+        t if is_monster(t) => monster_path(t),
+        t if land_air::contains(t) => land_air::java_path(t),
         t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
@@ -312,6 +365,12 @@ pub fn java_path(t: Tex) -> String {
             format!("wolf/{}{}{baby}", variant.texture_stem(), ["", "_tame", "_angry"][usize::from(i % 3)])
         }
     }
+}
+
+/// v1.14 Track 19: where a resource pack keeps texture `t`, under
+/// `textures/`.
+pub fn pack_path(t: Tex) -> String {
+    if standing::outside_entity(t) { java_path(t) } else { format!("entity/{}", java_path(t)) }
 }
 
 /// v1.10 Track 4: the Java paths of the round 3 textures (from [`CAMEL`]).
@@ -433,6 +492,8 @@ fn tint_layers(skin: Skin) -> u8 {
     let leather = skin.0.iter().enumerate().filter(|(_, t)| **t == HORSE_LEATHER_ARMOR).fold(0, |m, (i, _)| m | 1 << i);
     if leather != 0 {
         leather
+    } else if let Some(dyed) = land_air::tint_layers(skin) {
+        dyed
     } else if matches!(skin.0[0], SHEEP | LAMB) {
         0b0010
     } else {
@@ -470,14 +531,14 @@ fn nether_end_path(t: Tex) -> String {
     .into()
 }
 
-/// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
+/// Shelf packing, tallest first (256, 192, 128, 64, 48, 32, 16, then 8): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [128usize, 64, 32, 16];
+    let heights = [256usize, 192, 128, 64, 48, 32, 16, 8];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -549,8 +610,22 @@ impl Skin {
     }
 
     /// Each layer's atlas origin as the shader reads it.
-    fn origins(self) -> [u32; 4] {
+    pub(super) fn origins(self) -> [u32; 4] {
         self.0.map(|t| if t == NO_LAYER { NO_ORIGIN } else { packed(t) })
+    }
+
+    /// v1.14: this skin on a custom mob. Its own texture is its whole coat,
+    /// so the markings over the base's go and what lies over them moves
+    /// down: the shader stops at the first empty layer, and takes a box
+    /// whose first one is empty for a vertex of the flat path.
+    fn on_custom(self, mob: Option<&crate::mods::mobs::Definition>) -> Skin {
+        let Some(mob) = mob else { return self };
+        let gone = |t: Tex| crate::mods::mobs::textures::origin(mob, t) == Some(NO_ORIGIN);
+        let mut out = Skin::NONE;
+        for (slot, t) in out.0.iter_mut().zip(self.textures().filter(|&t| !gone(t))) {
+            *slot = t;
+        }
+        out
     }
 
     /// v1.13 Track 3: [`Self::origins`] of a custom mob, whose own texture
@@ -692,25 +767,39 @@ pub struct SkinnedBox {
     /// High corner in box space; w: `texOffs` v.
     pub max: [f32; 4],
     /// The `addBox` size (the net's width, height and depth); w: 1 when
-    /// mirrored.
+    /// mirrored, plus twice [`TexBox::wrap`].
     pub net: [f32; 4],
     /// Each layer's atlas origin (`x | y << 16`), bottom first;
     /// [`NO_ORIGIN`] for none.
     pub skins: [u32; 4],
     /// rgb: tint (white for none). Bit i of a selects it for layer i.
+    /// v1.14 Track 11: with [`DISSOLVE`] in a, the last layer is a mask
+    /// and r how much of its alpha still shows.
     pub color: [u8; 4],
-    /// x: sky light, y: block light, z: hurt tint, w: emissive.
+    /// x: sky light, y: block light, z: hurt tint ([`white_flash`] for a
+    /// lit fuse's), w: emissive.
     pub light: [u8; 4],
-    /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, two spare.
+    /// Directional shade of the -X, +X, -Y, +Y, -Z and +Z faces, one spare,
+    /// then Surface Detail's highlight (`super::SHEEN_IRON` and the rest) in
+    /// the low four bits, with [`GLINT`] and [`ONE_SIDED`].
     pub shade: [u8; 8],
 }
+
+/// v1.14 Track 19: the bit of `SkinnedBox::shade[7]` that lays the
+/// enchantment glint over a box (`SKIN_GLINT` in entity.wgsl).
+pub const GLINT: u8 = 64;
+/// v1.14 Track 19: the bit that drops the side of a flat box turned away
+/// from the eye (`SKIN_ONE_SIDED`), as `entityCutoutCull` does: an arrow's
+/// planes show a different half of the net on each side.
+pub const ONE_SIDED: u8 = 128;
 
 impl SkinnedBox {
     pub fn tex(&self) -> TexBox {
         TexBox {
             uv: [self.min[3] as i16, self.max[3] as i16],
             size: [self.net[0], self.net[1], self.net[2]],
-            mirror: self.net[3] > 0.5,
+            mirror: self.net[3] % 2.0 > 0.5,
+            wrap: (self.net[3] / 2.0) as u8,
         }
     }
 
@@ -723,6 +812,8 @@ impl SkinnedBox {
         let (min, max) = (Vec3::from_slice(&self.min), Vec3::from_slice(&self.max));
         let t = corner_fractions(face, (a, b));
         let p = min + (max - min) * t;
+        // Every corner of a side that isn't drawn falls on one point.
+        let p = if self.turned_away(face) { min } else { p };
         let row = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]).dot(p) + r[3];
         let [u, v] = skin_uv(face, t, &self.tex());
         let origin = self.skins[layer];
@@ -735,16 +826,64 @@ impl SkinnedBox {
                 [self.color[0], self.color[1], self.color[2], 0]
             },
             light: [self.light[0], self.shade[face], self.light[2], self.light[3]],
-            torch: [self.light[1], SKIN_MATERIAL, 0, 0],
+            // v1.14 Track 13: a net that wraps needs its texture's width and
+            // left edge (in 16s: [`wrap_texel`]).
+            torch: [self.light[1], SKIN_MATERIAL, self.tex().wrap, ((origin & 0xffff) / 16) as u8],
         }
+    }
+
+    /// v1.14 Track 19: whether `face` is the far side of a [`ONE_SIDED`]
+    /// box without thickness, seen from the camera at the origin.
+    fn turned_away(&self, face: usize) -> bool {
+        let axis = face / 2;
+        if self.shade[7] & ONE_SIDED == 0 || self.min[axis] != self.max[axis] {
+            return false;
+        }
+        let out = if face % 2 == 1 { 1.0 } else { -1.0 };
+        let toward: f32 =
+            self.rows.iter().map(|r| r[axis] * (0..3).map(|i| r[i] * self.min[i]).sum::<f32>() + r[axis] * r[3]).sum();
+        toward * out > 0.0
+    }
+
+    /// v1.14 Track 11: draws the box dissolving, `left` of `mask`'s alpha
+    /// still showing (`RenderTypes.entityCutoutDissolve`).
+    pub(super) fn dissolve(&mut self, mask: Tex, left: f32) {
+        self.skins[3] = packed(mask);
+        self.color[0] = (left.clamp(0.0, 1.0) * 255.0).round() as u8;
+        self.color[3] |= DISSOLVE;
+    }
+
+    /// v1.14 Track 11: the box carried by the affine map `to`, its faces'
+    /// shades kept.
+    pub(super) fn placed(&self, to: &glam::Mat4) -> Self {
+        let [x, y, z] = self.rows.map(glam::Vec4::from_array);
+        let row = |r: glam::Vec4| (x * r.x + y * r.y + z * r.z + glam::Vec4::W * r.w).to_array();
+        Self { rows: [row(to.row(0)), row(to.row(1)), row(to.row(2))], ..*self }
     }
 
     /// Every layer's 36 vertices, bottom layer first.
     pub fn expand(&self) -> impl Iterator<Item = EntityVertex> + '_ {
-        (0..4)
+        let layers = if self.color[3] & DISSOLVE != 0 { 3 } else { 4 };
+        (0..layers)
             .filter(|&l| self.skins[l] != NO_ORIGIN)
             .flat_map(move |l| (0..super::BOX_VERTICES).map(move |i| self.vertex(i, l)))
     }
+}
+
+/// v1.14 Track 11: the bit of a box's colour alpha that makes its fourth
+/// layer a mask it dissolves by (`SKIN_DISSOLVE` in entity.wgsl).
+pub const DISSOLVE: u8 = 16;
+
+/// v1.14 Track 11: the overlay byte (`light[2]`) of a mob flashing white by
+/// `amount`: under half the range, which is the red hurt overlay's.
+pub fn white_flash(amount: f32) -> u8 {
+    (amount.clamp(0.0, 1.0) * 126.0).round() as u8
+}
+
+/// The overlay byte of a mob tinted by `tint`: red while it is `hurt`, else
+/// its white flash. White over a texture's white tint would change nothing.
+pub(super) fn overlay(hurt: u8, (to, amount): ([f32; 3], f32)) -> u8 {
+    if hurt == 0 && to == [255.0; 3] { white_flash(amount) } else { hurt }
 }
 
 /// Appends a textured box of a part whose map and shades are `frame`
@@ -759,18 +898,38 @@ pub(super) fn push(
     (light, torch): ([u8; 4], u8),
     tint: ([f32; 3], f32),
 ) {
+    // A custom mob's box that would show the base's markings alone.
+    let skin = skin.on_custom(mob);
+    if !skin.is_none() {
+        emit(out, instance(c, tex, (skin, mob), frame, (light, torch), tint));
+    }
+}
+
+/// The instance [`push`] draws.
+pub(super) fn instance(
+    c: &Cuboid,
+    tex: &TexBox,
+    (skin, mob): (Skin, Option<&crate::mods::mobs::Definition>),
+    frame: &BoxFrame,
+    (light, torch): ([u8; 4], u8),
+    tint: ([f32; 3], f32),
+) -> SkinnedBox {
     let s = frame.shade;
     let colour = super::tinted(c, tint);
-    let b = SkinnedBox {
+    SkinnedBox {
         rows: frame.rows,
         min: [c.min[0], c.min[1], c.min[2], f32::from(tex.uv[0])],
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
-        net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
+        net: [tex.size[0], tex.size[1], tex.size[2], f32::from(tex.wrap) * 2.0 + if tex.mirror { 1.0 } else { 0.0 }],
         skins: skin.origins_of(mob),
         color: [colour[0], colour[1], colour[2], tint_layers(skin)],
-        light: [light[0], torch, light[2], light[3]],
+        light: [light[0], torch, overlay(light[2], tint), light[3]],
         shade: [s[0], s[1], s[2], s[3], s[4], s[5], 0, 0],
-    };
+    }
+}
+
+/// Appends an instance (expanded, to a flat mesh).
+pub(super) fn emit(out: &mut EntityMesh, b: SkinnedBox) {
     if out.flat {
         out.verts.extend(b.expand());
     } else {
@@ -859,7 +1018,9 @@ pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
 /// Paints one texture.
 fn paint(t: Tex) -> Image {
     let mut img = Image::new(size(t));
-    if t >= CAMEL {
+    if flying::has(t) {
+        flying::paint(t, &mut img);
+    } else if t >= CAMEL {
         super::mob_skins::paint(t, &mut img);
     } else if t >= WOLF {
         super::wolf::paint(t, &mut img);
@@ -905,6 +1066,14 @@ pub fn atlas_pixels() -> Vec<u8> {
 pub fn atlas() -> &'static [u8] {
     static ATLAS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(atlas_pixels);
     &ATLAS
+}
+
+/// v1.14 Track 13: the atlas column a flat-path vertex's texel `x` reads,
+/// for a net that leaves its texture at one side and comes in again at the
+/// other ([`TexBox::wrap`]). `torch` is the vertex's.
+pub fn wrap_texel(x: i32, torch: [u8; 4]) -> i32 {
+    let (wrap, left) = (i32::from(torch[2]), i32::from(torch[3]) * 16);
+    if wrap == 0 { x } else { left + (x - left).rem_euclid(wrap) }
 }
 
 /// The atlas texel at `(x, y)`.
@@ -1060,7 +1229,7 @@ mod tests {
             ([-4.5, 4.5, 0.0], [6.0, 0.0, 8.0], [-8, 94], false),
             ([-1.0, -4.2929, -0.1213], [2.0, 5.0, 1.0], [32, 0], false),
         ] {
-            let tex = TexBox { uv, size: s, mirror };
+            let tex = TexBox { uv, size: s, mirror, wrap: 0 };
             let c = super::super::rig::jbox(o, s, [0; 3], 0);
             let (min, max) = (Vec3::from_array(c.min), Vec3::from_array(c.max));
             for (name, corners) in java_polygons(o, s, &tex) {
@@ -1102,7 +1271,7 @@ mod tests {
     /// layer's atlas origin.
     #[test]
     fn instances_expand_onto_the_net_in_the_atlas() {
-        let tex = TexBox { uv: [0, 16], size: [5.0, 5.0, 5.0], mirror: false };
+        let tex = TexBox { uv: [0, 16], size: [5.0, 5.0, 5.0], mirror: false, wrap: 0 };
         let c = super::super::rig::jbox([-2.5, -3.0, -4.0], [5.0, 5.0, 5.0], [255; 3], 0);
         let frame =
             BoxFrame { rows: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]], shade: [200; 6] };
@@ -1141,7 +1310,7 @@ mod tests {
     #[test]
     fn texel_centres_invert_the_net() {
         for mirror in [false, true] {
-            let tex = TexBox { uv: [10, 4], size: [3.0, 5.0, 2.0], mirror };
+            let tex = TexBox { uv: [10, 4], size: [3.0, 5.0, 2.0], mirror, wrap: 0 };
             let c = super::super::rig::jboxg([-1.0, -2.0, -3.0], [3.0, 5.0, 2.0], 0.5, [0; 3], 0);
             let all = texels(&c, &tex);
             assert_eq!(all.len(), 2 * (3 * 5 + 2 * 5 + 3 * 2));
@@ -1204,6 +1373,37 @@ mod tests {
             .collect::<Vec<_>>();
         ours.sort();
         let metadata = include_str!("../../../tests/fixtures/java/26.4/nether_end_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// v1.14 Track 10: the golems', the witch's, the illagers', the vex's,
+    /// the ravager's and the fangs' sheets are Java's names and sizes
+    /// (`tests/fixtures/java/26.4/golem_illager_sheets.txt`).
+    #[test]
+    fn golem_and_illager_sheets_match_the_archive_metadata() {
+        let mut ours = (IRON_GOLEM..=EVOKER_FANGS)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/golem_illager_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// v1.14 Track 12: the land and air mobs' sheets are Java 26.4.1's
+    /// names and sizes, all of them.
+    #[test]
+    fn land_and_air_sheets_match_the_archive_metadata() {
+        let mut ours = (LAND_AIR..land_air::END)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4.1/land_air_sheets.txt");
         assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 

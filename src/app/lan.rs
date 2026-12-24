@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
+use voxelcraft::content::item_use::Using;
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
@@ -30,7 +31,11 @@ use voxelcraft::session::stats::Custom;
 mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
+#[cfg(test)]
+mod display_tests;
 mod inventory;
+#[cfg(test)]
+mod item_tests;
 mod lectern;
 #[cfg(test)]
 mod menu_tests;
@@ -137,10 +142,18 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
+    /// The food on campfires and the mobs in cages this client was last
+    /// told of (`World::campfires_near`, `World::cages_near`'s key).
+    fires_sent: Option<Value>,
+    cages_sent: Option<Value>,
     /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
     /// v1.12 Track 1: the player list this client last got (its key).
     player_list_sent: Option<u64>,
+    /// v1.14 Track 7: its round trips, measured once it has joined, and
+    /// whether it has the others'.
+    pub(super) round_trip: Option<voxelcraft::lan::latency::RoundTrip>,
+    pub(super) latencies_sent: bool,
     /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
     /// client last got (revision and level).
     border_sent: Option<(u32, Dimension, Option<i64>)>,
@@ -167,6 +180,14 @@ pub(super) struct Peer {
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
         self.profile.as_deref()
+    }
+
+    /// v1.14 Track 7: sends this guest `packet`, or drops a guest it can't
+    /// reach.
+    pub(super) fn send(&mut self, packet: Packet) {
+        if let Err(e) = self.connection.send(packet) {
+            self.connection.close(&e.to_string());
+        }
     }
 
     /// v1.8 Track 7: the view distance this guest asked for (chunks).
@@ -330,8 +351,12 @@ impl Peer {
             overlay: None,
             shown: Vec::new(),
             pots_sent: None,
+            fires_sent: None,
+            cages_sent: None,
             skins_sent: BTreeMap::new(),
             player_list_sent: None,
+            round_trip: None,
+            latencies_sent: false,
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
@@ -422,7 +447,8 @@ pub(super) struct Lan {
     /// v1.0 R17d: the world's default game mode changed while guests'
     /// packets were being handled; players are put into it afterwards.
     pub enforce_mode: bool,
-    id: u32,
+    /// The entity id this guest's host gave it.
+    pub(super) id: u32,
     sequence: u32,
     /// Inputs the host hasn't acknowledged, each with what the use button
     /// was doing when sampled (a replay must not re-predict item use from a
@@ -485,6 +511,26 @@ pub(super) struct Lan {
     pub advancements_synced: bool,
 }
 impl Lan {
+    /// v1.14 Track 4: an overlay message for one guest's next snapshot.
+    pub(super) fn show_overlay(&mut self, name: &str, text: &str) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.overlay = Some(text.to_owned());
+        }
+    }
+
+    /// [`Peer::show`] for the guest `name`, if it is one.
+    pub(super) fn show_to(&mut self, name: &str, what: Value) {
+        if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
+            peer.show(what);
+        }
+    }
+
+    /// The overlay message waiting for a guest, taken.
+    #[cfg(test)]
+    pub(super) fn take_overlay(&mut self, name: &str) -> Option<String> {
+        self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name))?.overlay.take()
+    }
+
     pub(super) fn forget_menu(&mut self, name: &str) {
         if let Some(peer) = self.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name)) {
             peer.forget_menu();
@@ -502,7 +548,8 @@ impl Lan {
         pressed: bool,
     ) -> LanUse {
         let slot = usize::from(input.selected).min(8);
-        let drink = session.inventory.get(slot).is_some_and(|s| s.item.is_drink());
+        let meal = session.inventory.get(slot).and_then(|s| voxelcraft::content::consumption::meal(&s));
+        let drink = meal.is_some_and(|m| m.drink);
         let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
         let composting =
             input.buttons & 2 == 0 && targeted.is_some_and(|b| voxelcraft::world::composter::level(b).is_some());
@@ -571,9 +618,9 @@ impl Lan {
     pub(super) fn has_peers(&self) -> bool {
         !self.peers.is_empty()
     }
-    /// Each LAN player's profile with what it is breaking and its eating progress.
-    pub(super) fn bodies(&self) -> impl Iterator<Item = (&str, Option<(IVec3, f32)>, f32)> {
-        self.peers.iter().filter_map(|p| Some((p.profile.as_deref()?, p.body.breaking(), p.body.eating())))
+    /// Each LAN player's profile with what it is breaking.
+    pub(super) fn bodies(&self) -> impl Iterator<Item = (&str, Option<(IVec3, f32)>)> {
+        self.peers.iter().filter_map(|p| Some((p.profile.as_deref()?, p.body.breaking())))
     }
 }
 
@@ -694,12 +741,23 @@ const STATE_BYTES: usize = voxelcraft::lan::MAX_FRAME - 17;
 
 /// Keep a slot for every item before spending the rest of the frame on
 /// details. The server still handles clicks against the complete chest.
-fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
-    let mut view = Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
-    v["container"]["state"] = Value::String(view.serialize());
+/// `chests` are the open ones by the field of `container` each goes in.
+fn fit_chests(mut v: Value, chests: &[(&str, &Chest)]) -> (Option<Value>, bool) {
+    let plain = |chest: &Chest| Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
+    let mut views: Vec<Chest> = chests.iter().map(|(_, chest)| plain(chest)).collect();
+    let show = |v: &mut Value, views: &[Chest]| {
+        for ((key, _), view) in chests.iter().zip(views) {
+            v["container"][*key] = Value::String(view.serialize());
+        }
+    };
+    show(&mut v, &views);
     let (Some(mut v), shed) = fit_state(v) else { return (None, true) };
+    if !v["container"].is_object() {
+        return (Some(v), shed);
+    }
     let mut remaining = STATE_BYTES - serde_json::to_vec(&v).unwrap().len();
-    for (shown, slot) in view.slots.iter_mut().zip(chest.slots) {
+    let shown = views.iter_mut().flat_map(|view| view.slots.iter_mut());
+    for (shown, slot) in shown.zip(chests.iter().flat_map(|(_, chest)| chest.slots)) {
         let Some(mut stack) = slot else { continue };
         // Check interned field sizes before copying potentially many MiB.
         if stack.extra.is_some_and(|e| e.field().len() > remaining) {
@@ -716,8 +774,55 @@ fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
             remaining -= cost;
         }
     }
-    v["container"]["state"] = Value::String(view.serialize());
+    show(&mut v, &views);
     (Some(v), shed)
+}
+
+/// Whether the stacks in `chest` have so much to say that the snapshot may
+/// not fit a frame.
+fn long_chest(chest: &Chest) -> bool {
+    chest.slots.iter().flatten().map(long_fields).sum::<usize>() > STATE_BYTES / 4
+}
+
+/// The bytes of a stack's two fields without a small bound of their own.
+fn long_fields(stack: &Stack) -> usize {
+    stack.extra.map_or(0, |e| e.field().len()) + stack.payload.map_or(0, |p| p.field().len())
+}
+
+/// v1.14: `stack`, its text at most about `most` bytes long: without what
+/// isn't seen on it, then its names, its contents and all its components.
+fn shortened(mut stack: Stack, most: usize) -> Stack {
+    use voxelcraft::inventory::extra::{Extra, with_extra};
+    let fits = |s: Stack| long_fields(&s) <= most && stack_to_string(Some(s)).len() <= most;
+    if fits(stack) {
+        return stack;
+    }
+    stack = with_extra(stack, Extra::keep_looks);
+    if !fits(stack) {
+        (stack.name, stack.item_name, stack.hive) = (Default::default(), None, None);
+    }
+    if !fits(stack) {
+        stack.payload = None;
+    }
+    if !fits(stack) {
+        stack = with_extra(stack, |e| *e = Extra { missing: e.missing.take(), ..Default::default() });
+    }
+    stack
+}
+
+/// The stacks a snapshot of others and of the open screen has as lists or
+/// one by one, each [`shortened`].
+fn shorten_stacks(v: &mut Value) {
+    let shorten = |text: &mut Value| {
+        if let Some(stack) = text.as_str().filter(|t| t.len() > APPEARANCE_BYTES).and_then(stack_from_str).flatten() {
+            *text = Value::String(stack_to_string(Some(shortened(stack, APPEARANCE_BYTES))));
+        }
+    };
+    let mut container = v.get_mut("container");
+    for key in ["work", "slots"] {
+        let list = container.as_mut().and_then(|c| c.get_mut(key)).and_then(Value::as_array_mut);
+        list.into_iter().flatten().for_each(shorten);
+    }
 }
 
 /// Shed optional fields until a snapshot fits one frame. Also report
@@ -740,12 +845,18 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "copper_golem_statues",
         "pot_wobbles",
         "pots",
+        "campfires",
+        "cages",
         "biome_edits",
         "wood",
         "decor",
         "items",
         "looks",
         "mobs",
+        // v1.14: what a stack has to say about itself, then the screen it
+        // lies in: a guest that hears nothing at all is disconnected.
+        "stacks",
+        "container",
     ] {
         if fits(&v) {
             return (Some(v), shed_looks);
@@ -761,6 +872,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
                     }
                 }
             }
+            "stacks" => shorten_stacks(&mut v),
             // An empty boss bar list is what clears the guest's bars, and
             // is already smaller than `null`.
             "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
@@ -792,6 +904,14 @@ fn state(agent: &Agent, name: &str) -> Value {
         "food":agent.session.vitals.hunger.food,"saturation":agent.session.vitals.hunger.saturation,"exhaustion":agent.session.vitals.hunger.exhaustion,
         "death":agent.session.vitals.death,"xp":agent.session.vitals.xp.serialize(),"effects":agent.session.vitals.effects.serialize(),"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
         "respawns":agent.session.respawns,"drawing":agent.session.drawing_slot(),"consuming":agent.session.consuming(),
+        // v1.14 Track 7: what the guest's own hands hold up, and how many
+        // totems have saved them (one more spins up over their view).
+        "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
+        // v1.14: the stack that did, while its burst lasts, unless it is a
+        // plain totem.
+        "totem":agent.session.saved_by()
+            .filter(|s| agent.session.vitals.totem_burst > 0 && *s != Stack::new(crate::item::Item::TOTEM_OF_UNDYING, 1))
+            .map(|s| stack_appearance(Some(s))),
         "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
         // v1.0 round 2 R1: the bed a sleeper lies in and Riptide's spin, for their poses.
         "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
@@ -802,13 +922,21 @@ fn state(agent: &Agent, name: &str) -> Value {
         "shoulders":agent.session.shoulders.view(),
         // v1.8 Track 6: `/attribute`'s changes, which the guest's own
         // movement reads (speed, jump, step height, gravity, scale).
-        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json())})
+        "attributes":(!agent.session.vitals.attributes.unsaved()).then(|| agent.session.vitals.attributes.to_json()),
+        // v1.14 Track 6: what waits on a stack's own `use_cooldown`.
+        "cooldowns":(!agent.session.vitals.cooldowns.is_empty()).then(|| agent.session.vitals.cooldowns.to_json()),
+        // v1.14 Track 9: what a spectator sees through.
+        "camera":super::spectator::camera_json(&agent.session)})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
+/// v1.14: the most of a stack's text the others are sent, for each hand and
+/// each piece of armor every tick. A stack may carry 32 KiB for each of its
+/// own components.
+const APPEARANCE_BYTES: usize = 2 * 1024;
 fn stack_appearance(stack: Option<Stack>) -> String {
     // Book and storage contents are invisible in other players' hands.
     stack_to_string(stack.map(|mut stack| {
@@ -820,34 +948,43 @@ fn stack_appearance(stack: Option<Stack>) -> String {
         }) {
             stack.payload = None;
         }
-        stack
+        shortened(stack, APPEARANCE_BYTES)
     }))
 }
-fn state_lite(
-    agent: &Agent,
+fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, off_swing: Option<f32>, using: Option<Using>) -> Value {
+    player_row(&agent.session, agent.selected, name, swing, off_swing, using)
+}
+/// [`state_lite`] of any player, the host included, holding slot `selected`.
+fn player_row(
+    s: &voxelcraft::session::PlayerSession,
+    selected: usize,
     name: &str,
     swing: Option<f32>,
     off_swing: Option<f32>,
-    draw: Option<u32>,
-    draw_off: bool,
-    eating: f32,
+    using: Option<Using>,
 ) -> Value {
-    let p = agent.session.player.pos;
-    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"draw":draw,"draw_off":draw_off,"eat":r3(eating as f64),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
-        "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
-        "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
-        "held":stack_appearance(agent.session.inventory.get(agent.selected)),
-        "armor":agent.session.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
-        "offhand":stack_appearance(agent.session.inventory.offhand),
-        "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"death":agent.session.vitals.death,"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
-        "glide":agent.session.player.fall_flying,"glide_ticks":agent.session.player.fall_fly_ticks,
-        "bed":bed_json(&agent.session.player),"spin":agent.session.player.spin_attack,
+    let p = s.player.pos;
+    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"use":using.map(Using::to_json),"id":s.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
+        "yaw":r3(s.player.yaw as f64),"pitch":r3(s.player.pitch as f64),"ground":s.player.on_ground,
+        "flying":s.player.flying,"sneak":s.player.sneaking,"mode":s.mode.name(),"selected":selected,
+        // v1.14 Track 8: for the dust of their sprint.
+        "sprint":s.player.sprinting,
+        // v1.14: `DATA_POSE`, for how they stand, crouch and swim.
+        "pose":s.player.pose as u8,
+        "held":stack_appearance(s.inventory.get(selected)),
+        "armor":s.inventory.armor.iter().copied().map(stack_appearance).collect::<Vec<_>>(),
+        "offhand":stack_appearance(s.inventory.offhand),
+        "time_since_rest":s.vitals.time_since_rest,"ticks_frozen":s.vitals.ticks_frozen,"health":s.vitals.health,"death":s.vitals.death,"sleep":s.sleeping,"vehicle":s.player.vehicle,
+        "glide":s.player.fall_flying,"glide_ticks":s.player.fall_fly_ticks,
+        "bed":bed_json(&s.player),"spin":s.player.spin_attack,
         // v1.0 gap Track 8d: on fire, for Java's flame on other players.
         // R18: and what is stuck in them, for `ArrowLayer` and `BeeStingerLayer`.
-        "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
-        "fire":agent.session.vitals.burning(),
+        "in_body":[s.player.stuck.arrows, s.player.stuck.stingers],
+        "fire":s.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":s.shoulders.view(),
+        // v1.14 leftovers: how far off their name shows.
+        "attributes":s.vitals.attributes.name_distances_json()})
 }
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
@@ -922,14 +1059,16 @@ fn apply(agent: &mut Agent, v: &Value) {
         agent.session.vitals.xp = xp;
     }
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
+    agent.session.vitals.totems_used = v["totems"].as_u64().unwrap_or(0) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
-    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
-    // and in other players' lite states).
-    agent.session.vitals.attributes = crate::entity::attributes::Attributes::from_json(&v["attributes"]);
+    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts;
+    // in other players' lite states only what their name tags read).
+    agent.session.vitals.attributes.load(crate::entity::attributes::Attributes::from_json(&v["attributes"]));
+    agent.session.vitals.cooldowns = crate::simulation::cooldowns::Cooldowns::from_json(&v["cooldowns"]);
     if let Some(effects) = v["effects"].as_str() {
         agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(effects);
     }
-    if v["effects"].is_string() || !agent.session.vitals.attributes.is_empty() {
+    if v["effects"].is_string() || !agent.session.vitals.attributes.unsaved() {
         agent.session.vitals.restore_boosted_health(v["health"].as_f64().unwrap_or(20.0) as f32);
     }
     agent.session.sync_attributes();
@@ -948,8 +1087,14 @@ fn apply(agent: &mut Agent, v: &Value) {
             player.pose = PlayerPose::Sleeping;
         } else if player.spin_attack {
             player.pose = PlayerPose::SpinAttack;
-        } else if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
-            player.pose = PlayerPose::Standing;
+        } else {
+            // v1.14: another player's. Neither pose above outlives its cause.
+            if let Some(pose) = v["pose"].as_u64().and_then(|p| PlayerPose::ALL.get(p as usize)) {
+                player.pose = *pose;
+            }
+            if matches!(player.pose, PlayerPose::Sleeping | PlayerPose::SpinAttack) {
+                player.pose = PlayerPose::Standing;
+            }
         }
     }
     agent.session.player.vehicle = v["vehicle"].as_u64().and_then(|id| u32::try_from(id).ok());
@@ -965,6 +1110,8 @@ fn apply(agent: &mut Agent, v: &Value) {
     if v["fire"] == true {
         agent.session.vitals.ignite(1.0);
     }
+    // v1.14 Track 7: the item in use, which this copy doesn't use itself.
+    agent.session.show_using(Using::from_json(&v["use"]));
 }
 
 impl Game {
@@ -1165,7 +1312,7 @@ impl Game {
             };
             for packet in packets {
                 match packet {
-                    Packet::Welcome { seed, generation, dimension, id } => {
+                    Packet::Welcome { seed, generation, dimension, id, options } => {
                         let Some(dimension) = Dimension::from_name(&dimension) else {
                             self.lan.lost = Some("Invalid server dimension".into());
                             break;
@@ -1173,7 +1320,7 @@ impl Game {
                         self.lan.id = id;
                         self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
-                        self.reset_lan_world(seed, generation, dimension);
+                        self.reset_lan_world(Generator::with_options(seed, dimension, generation, options));
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
@@ -1238,6 +1385,13 @@ impl Game {
                     Packet::Waypoint(p) => self.receive_waypoint(&p),
                     // v1.12 Track 1: everyone on the host's list.
                     Packet::PlayerList(list) => self.across.tab = Some(list),
+                    Packet::Latencies(list) => self.across.latency.receive(list),
+                    // Sent straight back, as `handleKeepAlive` does.
+                    Packet::KeepAlive(id) => {
+                        if let Some(client) = &mut self.lan.client {
+                            let _ = client.send(Packet::KeepAlive(id));
+                        }
+                    }
                     Packet::Dialog(shown) => {
                         let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
                             None => None,
@@ -1418,12 +1572,7 @@ impl Game {
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
-                            let start = if self.has_host() {
-                                self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
-                            } else {
-                                self.world_spawn_point()
-                            };
-                            let mut a = Agent::new(start);
+                            let mut a = Agent::new(self.newcomer_place(self.lan.mode));
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
@@ -1454,12 +1603,7 @@ impl Game {
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
-                            .send(Packet::Welcome {
-                                seed: self.world.generator.seed,
-                                generation: self.world.generator.generation.number(),
-                                dimension: dimension.name().into(),
-                                id,
-                            })
+                            .send(Packet::welcome(&self.world.generator, dimension, id))
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
                         Ok((name, id, at))
@@ -1611,6 +1755,11 @@ impl Game {
             peer.last_action = Instant::now();
         }
         match packet {
+            Packet::KeepAlive(id) => {
+                if let Some(trip) = &mut peer.round_trip {
+                    trip.answered(id, Instant::now());
+                }
+            }
             Packet::Input(input) => {
                 if input.sequence > peer.input.sequence {
                     // v1.11 Track 2: a change of keys is an action
@@ -1728,6 +1877,7 @@ impl Game {
             p @ (Packet::Input(_)
             | Packet::Chat(_)
             | Packet::Skin { .. }
+            | Packet::KeepAlive(_)
             | Packet::CommandSuggestion { .. }
             | Packet::ModMessage { .. }
             | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
@@ -1740,7 +1890,10 @@ impl Game {
     /// v1.0 Track 9: the vehicle stores LAN peers have open.
     pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
         // v1.10 Track 1: of the guests in the level swapped in.
-        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        let here = |p: &&Peer| {
+            let bot = p.profile.as_ref().and_then(|n| self.agents.players.get(n));
+            bot.is_some_and(|b| b.agent.session.mode.can_interact())
+        };
         self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Minecart(id) => Some(id),
             _ => None,
@@ -1784,10 +1937,7 @@ impl Game {
         }
         let Some(bot) = self.agents.players.get_mut(&name) else { return };
         let session = &mut bot.agent.session;
-        if session.vitals.is_dead()
-            || (!session.mode.can_interact()
-                && !matches!(container, Container::Chest(p) if self.world.may_unlock(p, None, true)))
-        {
+        if session.vitals.is_dead() || (!session.mode.can_interact() && !container.spectators_see(&self.world)) {
             return;
         }
         let present = match container {
@@ -1885,6 +2035,16 @@ impl Game {
                     bot.look = look;
                 }
             }
+            // v1.14 Track 9: a spectator's wheel and its menu's teleport
+            // (`ServerboundTeleportToEntityPacket`).
+            c if let Some(speed) = c.strip_prefix("fly_speed ") => {
+                let name = peer.profile.clone().unwrap_or_default();
+                self.guest_fly_speed(&name, speed)?;
+            }
+            c if let Some(to) = c.strip_prefix("spectator_teleport ") => {
+                let name = peer.profile.clone().unwrap_or_default();
+                self.with_command_server(Some(&name), |server, i| server.spectator_teleport(i, to));
+            }
             c if c.starts_with("view ") => {
                 let view = c[5..].trim().parse::<i32>().map_err(|_| "Bad view distance".to_string())?;
                 peer.view = view.clamp(2, LAN_VIEW_MAX);
@@ -1965,6 +2125,13 @@ impl Game {
                 self.credits_done(&name);
             }
             "lectern_close" => peer.lectern = Default::default(),
+            // v1.14 Track 7: Leave Bed.
+            "leave_bed" => {
+                let name = peer.profile.as_deref().unwrap();
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.agent.session.sleeping = None;
+                }
+            }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
@@ -2115,7 +2282,6 @@ impl Game {
                         | Command::Seed
                         | Command::LocateStructure(_)
                         | Command::LocateBiome(_)
-                        | Command::LocateNetherBiome(_)
                 ) {
                     return Err("This command is host-only".into());
                 }
@@ -2270,6 +2436,12 @@ impl Game {
         let Some(name) = peer.profile.clone() else { return };
         let Some(session) = self.agents.players.get(&name).map(|b| &b.agent.session) else { return };
         if !session.mode.can_interact()
+            && decode_slot(encoded, peer.body.container, session.mode, 0) == Some(SlotRef::BeaconCancel)
+        {
+            self.peer_close(peer);
+            return;
+        }
+        if !session.mode.can_interact()
             || !peer.body.container.still_valid(session, &self.world, &self.mobs.entities)
             || session.vitals.is_dead()
         {
@@ -2394,6 +2566,13 @@ impl Game {
                 let fighter = PlayerRef::Agent(name.clone());
                 let mut requests = Vec::new();
                 for (bit, pressed) in transitions {
+                    // v1.14 Track 9: a spectator's click.
+                    if bit == 8 && pressed && self.spectator_attack(Some(&name)).is_some() {
+                        continue;
+                    }
+                    if bit != 8 && pressed && self.spectator_use(Some(&name)) {
+                        continue;
+                    }
                     let done = if bit == 8 {
                         let (slot, sprint, interact) = self.agent_attack_context(&name);
                         let hit = pressed && interact && self.attack_lan_player(&fighter, slot, sprint);
@@ -2478,6 +2657,10 @@ impl Game {
                         }) => {
                             self.peer_open(peer, Container::EnderChest(cell));
                         }
+                        Request::Open(Used::Utility {
+                            effect: crate::world::utilities::interact::Effect::AnchorSpawn,
+                            ..
+                        }) => self.tell_spawn_set(&PlayerRef::Agent(name.clone())),
                         // v1.2 Track 5 (BLD-05a): `sendChestLockedNotifications`'
                         // overlay message, on the guest's own screen (the
                         // world queued `block.chest.locked` for everyone).
@@ -2573,15 +2756,15 @@ impl Game {
         // its client waits there, sending input but predicting nothing, so
         // the trip and the End credits it watches meanwhile don't count as
         // a lost connection. Its menu closes first, its items returned.
-        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation.number());
         for trip in &mut self.player_trips {
             if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
                 && peer.dimension != trip.to
             {
-                welcome_peer(peer, &mut trip.bot, seed, generation, trip.to);
+                welcome_peer(peer, &mut trip.bot, &self.world.generator, trip.to);
             }
         }
         self.send_player_lists();
+        self.tick_latency();
         self.send_lan_state_here();
         for i in 0..self.levels.len() {
             if self.levels[i].attended() {
@@ -2603,15 +2786,6 @@ impl Game {
             self.lan.horns.clear();
             return;
         }
-        let mut host = Agent::new(self.session.player.pos);
-        host.id = voxelcraft::entity::PlayerId::HOST;
-        host.player.yaw = self.session.player.yaw;
-        host.player.pitch = self.session.player.pitch;
-        host.set_mode(self.session.mode);
-        host.inventory = self.session.inventory.clone();
-        host.vitals = self.session.vitals.clone();
-        host.sleeping = self.session.sleeping;
-        let host_eating = (self.body.actions.eat_timer / super::EAT_TIME) as f32;
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
@@ -2625,36 +2799,26 @@ impl Game {
             v
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
-        let host_draw_off = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
         let players: Vec<_> = std::iter::once(look(
-            state_lite(
-                &host,
+            player_row(
+                &self.session,
+                self.body.actions.selected,
                 &self.lan.profile,
                 self.hand.swing_time(),
                 self.hand.off_swing_time(),
-                self.session.draw_ticks(),
-                host_draw_off,
-                host_eating,
+                self.session.using(self.body.actions.selected),
             ),
             host_look,
         ))
         .filter(|_| host_here)
         .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
-            let eating = self
-                .pad_view(n)
-                .map(|p| p.eating)
-                .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
-                .unwrap_or_else(|| b.agent.eating());
-            let draw_off = b.agent.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
             look(
                 state_lite(
                     &b.agent,
                     n,
                     b.hand.swing_time(),
                     b.hand.off_swing_time(),
-                    b.agent.session.draw_ticks(),
-                    draw_off,
-                    eating,
+                    b.agent.session.using(b.agent.selected),
                 ),
                 b.look,
             )
@@ -2743,8 +2907,7 @@ impl Game {
                 continue;
             };
             if peer.dimension != self.dimension {
-                let generation = self.world.generator.generation.number();
-                welcome_peer(peer, bot, self.world.generator.seed, generation, self.dimension);
+                welcome_peer(peer, bot, &self.world.generator, self.dimension);
             }
             let Some(bot) = self.agents.players.get(name) else {
                 continue;
@@ -3058,7 +3221,11 @@ impl Game {
                     let b = &c.boat;
                     // R11c: a led boat's rope end (`leash_pos`), which the
                     // client draws (its lead tick runs only here).
-                    json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
+                    let mut row = json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())});
+                    // v1.14 Track 13: each paddle's stroke, and a hit's
+                    // rocking. Track 19: a minecart's too, and its block.
+                    c.write_boat_look(&mut row);
+                    row
                 })
                 .collect();
             let items = self
@@ -3071,7 +3238,15 @@ impl Game {
                 .map(|m| m.serialize())
                 .collect::<Vec<_>>()
                 .join(";");
-            let arrows:Vec<_>=self.mobs.entities.arrows.iter().filter(|a|a.pos.distance_squared(bot.agent.session.player.pos)<160.0*160.0).take(256).map(|a|json!({"pos":a.pos.to_array(),"previous":a.previous_pos.to_array(),"dir":a.dir.to_array(),"player":a.from_player,"critical":a.critical,"tipped":a.tipped,"potion":a.potion.map(|p|p.0),"effect":a.custom_effect.map(|(e,amp,ticks)|json!([e.id(),amp,ticks])),"fire":a.burning()})).collect();
+            let arrows: Vec<_> = self
+                .mobs
+                .entities
+                .arrows
+                .iter()
+                .filter(|a| a.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
+                .take(256)
+                .map(|a| a.replica())
+                .collect();
             let decor = self.mobs.entities.decor_near(bot.agent.session.player.pos, 160.0, 256);
             // Signs, shelves and chiseled bookshelves near the player, when
             // they changed or the player moved 16 blocks since the last send.
@@ -3099,8 +3274,8 @@ impl Game {
             });
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
-            let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
-            let mut snapshot = snapshot;
+            let mut snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
+            super::spectator::point_out(&mut snapshot, &bot.agent.session, &self.world, &self.mobs.entities);
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
             // addition; the protocol number is the integrator's).
@@ -3130,6 +3305,9 @@ impl Game {
             // v1.0 R17c: a Hardcore world, for the guest's own Game Over
             // screen and hearts (`LevelData.isHardcore`).
             snapshot["hardcore"] = json!(self.hardcore);
+            // `ClientboundSetDefaultSpawnPositionPacket`: where the guest's
+            // compass points. Its own world is another's until it joins.
+            snapshot["world_spawn"] = json!(self.world_spawn.to_array());
             // v1.0 final Track F4: brushed finds rising out of their blocks.
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
@@ -3180,6 +3358,16 @@ impl Game {
             if peer.pots_sent.as_ref() != Some(&pots) {
                 snapshot["pots"] = json!(pots);
             }
+            // The food on the campfires near the player and the mobs in the
+            // spawners, when they change (their block entities' update tags).
+            let fires = self.world.campfires_near(here, 160.0);
+            if peer.fires_sent.as_ref() != Some(&fires) {
+                snapshot["campfires"] = fires;
+            }
+            let (cages, cages_key) = self.world.cages_near(here, 160.0);
+            if peer.cages_sent.as_ref() != Some(&cages_key) {
+                snapshot["cages"] = cages;
+            }
             // v1.7 Track 5: `/fillbiome`'s cells as they change
             // (`resendBiomesForChunks`); too many for a snapshot stay the
             // host's alone.
@@ -3200,10 +3388,19 @@ impl Game {
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
-            let (snapshot, shed_looks) = if matches!(peer.body.container(), Container::EnderChest(_)) {
-                fit_ender_state(snapshot, &bot.agent.session.ender)
-            } else {
-                fit_state(snapshot)
+            let (snapshot, shed_looks) = match peer.body.container() {
+                Container::EnderChest(_) => fit_chests(snapshot, &[("state", &bot.agent.session.ender)]),
+                Container::Chest(p) => {
+                    let partner = self.world.chest_partner(p).and_then(|q| self.world.chest(q));
+                    let chests = [("state", self.world.chest(p)), ("partner_state", partner)];
+                    let chests: Vec<_> = chests.into_iter().filter_map(|(key, c)| Some((key, c?))).collect();
+                    if chests.iter().any(|(_, c)| long_chest(c)) {
+                        fit_chests(snapshot, &chests)
+                    } else {
+                        fit_state(snapshot)
+                    }
+                }
+                _ => fit_state(snapshot),
             };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
@@ -3235,6 +3432,12 @@ impl Game {
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
             }
+            if let Some(fires) = snapshot.as_ref().map(|v| &v["campfires"]).filter(|v| v.is_array()) {
+                peer.fires_sent = Some(fires.clone());
+            }
+            if snapshot.as_ref().is_some_and(|v| v["cages"].is_object()) {
+                peer.cages_sent = Some(cages_key);
+            }
             if snapshot.as_ref().is_some_and(|v| v["biome_edits"].is_string()) {
                 peer.biomes_sent = Some(biomes_key);
             }
@@ -3251,22 +3454,22 @@ impl Game {
             }
         }
     }
-    fn reset_lan_world(&mut self, seed: u64, generation: Generation, dimension: Dimension) {
+    fn reset_lan_world(&mut self, generator: Generator) {
         if let Some(renderer) = self.renderer.get_mut() {
             renderer.clear_world();
         }
-        self.dimension = dimension;
+        let seed = generator.seed;
+        self.dimension = generator.dimension;
         self.arrival = None;
-        self.world = World::new_remote(
-            Arc::new(Generator::with_generation(seed, dimension, generation)),
-            self.settings.render_distance,
-        );
+        self.view.arrive();
+        self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
         self.lan.lectern = None;
         self.lan.ready = false;
+        self.session.player.enter_level();
         self.mobs.entities = crate::entity::Entities::new(seed);
     }
     fn sample_lan_input(&mut self) -> Input {
@@ -3326,6 +3529,8 @@ impl Game {
         }
         // As the host's tick does: a frozen game's `/tick step`s run it too.
         self.update_weathering(self.tick_rate.runs_normally());
+        // v1.14 Track 4: the view darkens and clears between snapshots too.
+        self.session.tick_sleep();
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.
@@ -3341,6 +3546,7 @@ impl Game {
             input.buttons |= 1;
         }
         let slot = usize::from(input.selected).min(8);
+        self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
         let bow = self
             .session
@@ -3382,7 +3588,11 @@ impl Game {
         }
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
-        if self.lan.ready && self.session.player.vehicle.is_some() {
+        if self.lan.ready && self.session.camera.is_some() {
+            // v1.14 Track 9: and so does one that sees through an entity.
+            self.session.player.tick_view();
+            self.lan.predictions.push_back((input, use_state));
+        } else if self.lan.ready && self.session.player.vehicle.is_some() {
             // v1.1 Track 2: the flight toggle runs while riding; the host
             // takes the flight from the input's flying bit.
             let jumpable = self.mobs.entities.rides_jumpable(self.session.id, &self.session.player);
@@ -3404,13 +3614,20 @@ impl Game {
             self.world.tick_beacon_replicas();
             // v0.16 Track F: conduits animate from the replicated blocks.
             self.world.tick_conduit_replicas();
+            // The mobs in the cages the host told of.
+            if self.tick_rate.runs_normally() {
+                self.tick_cages();
+            }
             self.tick_particles();
             // v1.0 gap Track 1: Darkness's blend and pulse run on the client.
             self.session.vitals.effects.tick_client_view();
-            // The client doesn't track portal time; nausea comes from the host.
+            // The host counts this player's trip; the purple is the client's.
+            let touching = super::view::touches_nether_portal(&self.world, &self.session);
+            self.portal_seen = self.view.touch_portal(touching);
+            let in_portal = self.portal_effect();
             let nausea =
                 self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
-            self.distortion.tick(nausea, false);
+            self.view.distortion.tick(nausea, in_portal);
             self.tick_lightmap_clock();
             if self.lan.predictions.len() > 128 {
                 self.lan.lost = Some("Server stopped acknowledging input".into());
@@ -3454,8 +3671,9 @@ impl Game {
             // v1.10 Track 1: this guest's own trip (Java's
             // `ClientboundRespawnPacket`), the host's own Welcome having
             // come first; a snapshot of another level starts it too.
-            let generation = self.world.generator.generation;
-            self.reset_lan_world(snapshot["seed"].as_u64().unwrap_or(0), generation, dimension);
+            let seed = snapshot["seed"].as_u64().unwrap_or(0);
+            let g = &self.world.generator;
+            self.reset_lan_world(Generator::with_options(seed, dimension, g.generation, g.options().clone()));
         }
         let sequence = snapshot["sequence"].as_u64().unwrap_or(0) as u32;
         while self.lan.predictions.front().is_some_and(|(i, _)| i.sequence <= sequence) {
@@ -3463,6 +3681,7 @@ impl Game {
         }
         let mut own = Agent::new(self.session.player.pos);
         apply(&mut own, &snapshot["self"]);
+        self.receive_camera(&mut own.session, &snapshot["self"]["camera"]);
         // v0.18 Track 5: the host's copy of this guest's recipe book; its
         // settings are taken only the first time (the guest changes them).
         if let Some(text) = snapshot["recipe_book"].as_str() {
@@ -3499,9 +3718,10 @@ impl Game {
         let respawned = self.lan.respawns.zip(respawns).is_some_and(|(seen, now)| seen != now);
         self.lan.respawns = respawns;
         if respawned {
-            self.distortion.reset();
+            self.view.distortion.reset();
         }
-        let (yaw, pitch) = if respawned {
+        // v1.14 Track 9: and what it sees through turns it.
+        let (yaw, pitch) = if respawned || own.session.camera.is_some() {
             (own.session.player.yaw, own.session.player.pitch)
         } else {
             (self.session.player.yaw, self.session.player.pitch)
@@ -3510,21 +3730,33 @@ impl Game {
         self.session.player = own.session.player;
         self.session.player.yaw = yaw;
         self.session.player.pitch = pitch;
+        if respawned {
+            self.session.player.enter_level();
+        }
         self.session.mode = own.session.mode;
+        self.session.camera = own.session.camera;
         self.session.inventory = self.lan.inventory.current.clone();
         self.lan.inventory_revision = self.lan.inventory.revision;
         let previous = std::mem::take(&mut self.session.vitals.effects);
         self.session.vitals = own.session.vitals;
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
+        // The host sends `/attribute`'s changes; what the held and worn
+        // stacks add is worked out here, and the health is read under it.
+        self.session.sync_gear(own.selected);
+        self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
+        let shown = snapshot["self"].get("use").and_then(Using::from_json);
+        self.session.show_using(shown);
+        self.session.set_saved_by(snapshot["self"]["totem"].as_str().and_then(stack_from_str).flatten());
         // R11f: the parrots the host keeps on this player's shoulders.
         self.session.shoulders.variants = own.session.shoulders.variants;
         if !self.lan.ready {
             self.body.actions.selected = own.selected;
             self.previous_eye = self.session.player.eye();
+            self.view.meet();
         }
-        let seated = self.session.player.vehicle.is_some();
+        let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
         // Carry the host's draw through the queue: with every use press
         // acknowledged, a queued input can only end it (use released or
         // another slot selected), never start one.
@@ -3539,6 +3771,7 @@ impl Game {
             // Sprint eligibility comes from the host's vitals just applied;
             // the use state is the sampled one, unless settled above.
             let slot = usize::from(input.selected).min(8);
+            self.session.sync_gear(slot);
             if running.is_some_and(|drawn| drawn != slot || input.buttons & 16 == 0) {
                 running = None;
             }
@@ -3580,7 +3813,7 @@ impl Game {
         let was_open = self.inventory_open;
         self.inventory_open = snapshot["open"] == true;
         if self.inventory_open != was_open {
-            self.set_grab(!self.inventory_open && !self.menu.is_open());
+            self.mouse_after_screen();
             self.body.left_held = false;
             self.body.right_held = false;
             self.keys.clear();
@@ -3606,6 +3839,9 @@ impl Game {
         if let Some(bars) = snapshot["boss_bars"].as_array() {
             self.lan.boss_bars = bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect();
         }
+        if let Some(spawn) = vector(&snapshot["world_spawn"]) {
+            self.world_spawn = spawn.as_ivec3();
+        }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
             self.hardcore = hardcore;
@@ -3618,6 +3854,9 @@ impl Game {
         if let Some(text) = snapshot["pots"].as_str() {
             self.world.replace_pots(text);
         }
+        // An older host sends neither.
+        self.world.apply_campfires(&snapshot["campfires"]);
+        self.world.apply_cages(&snapshot["cages"]);
         // v1.7 Track 5: the host's `/fillbiome` cells in this level.
         if let Some(text) = snapshot["biome_edits"].as_str() {
             self.world.replace_biome_edits(voxelcraft::world::biome_edits::BiomeEdits::load(text));
@@ -3766,10 +4005,11 @@ impl Game {
                 let bot = self.agents.players.get_mut(name).unwrap();
                 bot.active = true;
                 apply(&mut bot.agent, p);
+                let moved = bot.agent.session.player.pos - bot.agent.previous_pos;
+                let alive = !bot.agent.session.vitals.is_dead();
+                bot.agent.session.player.tick_replica(moved, alive);
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
                 bot.hand.set_off_swing_time(p["off_swing"].as_f64().map(|t| t as f32));
-                bot.lan_draw = p["draw"].as_u64().map(|t| (t as u32, p["draw_off"] == true));
-                bot.agent.show_eating(p["eat"].as_f64().unwrap_or(0.0) as f32);
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
                 // v1.0 R17c: their outer layers and main arm (older hosts
                 // send neither: Java's defaults).
@@ -3811,10 +4051,15 @@ impl Game {
                 let max_size = if matches!(kind, MobKind::MagmaCube | MobKind::Slime) { 127.0 } else { 4.0 };
                 mob.size = f(11).unwrap_or(1.0).clamp(1.0, max_size) as u8;
                 mob.baby = f(12) == Some(1.0);
-                if let Some(tick) = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok()) {
+                // v1.14: `ClientLevel.tickEntities` leaves out what is frozen
+                // (`isEntityFrozen`): in a frozen game a mob moves on only
+                // with the host's own (a `/tick step`).
+                let tick = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok());
+                let still = !self.tick_rate.runs_normally() && (!known || tick == Some(mob.tick_count));
+                if let Some(tick) = tick {
                     // animate_replica advances the clock once, including on
                     // first sight and after a gap in the stream.
-                    mob.tick_count = tick.wrapping_sub(1);
+                    mob.tick_count = tick.wrapping_sub(u32::from(!still));
                 }
                 mob.apply_lan_look(m);
                 mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
@@ -3841,7 +4086,9 @@ impl Game {
                     None
                 };
                 mob.riding = m["r"].as_u64().and_then(|r| u32::try_from(r).ok());
-                mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                if !still {
+                    mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                }
                 // Between full looks derive the walk from movement. On a
                 // refresh take the host's result for this tick instead.
                 if m["walk"].is_array() || m["look"].is_object() || mob.hurt > 0.0 {
@@ -3863,21 +4110,27 @@ impl Game {
             self.mobs.entities.mobs.clear();
         }
         if let Some(carts) = snapshot["carts"].as_array() {
-            let previous: BTreeMap<u32, DVec3> = self.mobs.entities.minecarts.iter().map(|c| (c.id, c.pos)).collect();
+            let previous: BTreeMap<u32, (DVec3, f32, Option<DVec3>)> =
+                self.mobs.entities.minecarts.iter().map(|c| (c.id, (c.pos, c.yaw, c.leash_pos))).collect();
             self.mobs.entities.minecarts = carts
                 .iter()
                 .take(64)
                 .filter_map(|c| {
                     let mut cart = crate::entity::minecart::Minecart::deserialize(c["cart"].as_str()?)?;
-                    cart.previous_pos = previous.get(&cart.id).copied().unwrap_or(cart.pos);
+                    let before = previous.get(&cart.id).copied().unwrap_or((cart.pos, cart.yaw, None));
+                    (cart.previous_pos, cart.previous_yaw) = (before.0, before.1);
                     cart.paddle = c["paddle"].as_f64().unwrap_or(0.0) as f32;
                     cart.leash_pos = c["rope"].as_array().and_then(|a| {
                         let v: Vec<f64> = a.iter().filter_map(|x| x.as_f64()).collect();
                         (v.len() == 3).then(|| DVec3::new(v[0], v[1], v[2]))
                     });
+                    if let Some(end) = cart.leash_pos {
+                        cart.rope.moved(before.2, end);
+                    }
                     cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
+                    cart.apply_boat_look(c);
                     cart.sample_light(&self.world);
                     Some(cart)
                 })
@@ -3974,22 +4227,7 @@ impl Game {
         self.mobs.entities.arrows.clear();
         if let Some(arrows) = snapshot["arrows"].as_array() {
             for a in arrows.iter().take(256) {
-                let (Some(pos), Some(dir)) = (vector(&a["pos"]), vector(&a["dir"])) else { continue };
-                let mut arrow = crate::entity::Arrow::shot(pos - dir * 0.3, dir, 0.0, false);
-                arrow.pos = pos;
-                arrow.previous_pos = vector(&a["previous"]).unwrap_or(pos);
-                arrow.from_player = a["player"] == true;
-                arrow.critical = a["critical"] == true;
-                arrow.tipped = a["tipped"] == true;
-                arrow.set_burning(a["fire"] == true);
-                arrow.potion = a["potion"]
-                    .as_u64()
-                    .filter(|i| *i < voxelcraft::potion::Potion::COUNT as u64)
-                    .map(|i| voxelcraft::potion::Potion(i as u8));
-                // v1.1 Track 3: a mob's custom effect, for its colour (the
-                // snapshot's JSON gains a key that older builds ignore).
-                arrow.custom_effect = crate::entity::Arrow::replica_effect(&a["effect"]);
-                self.mobs.entities.arrows.push(arrow);
+                self.mobs.entities.arrows.extend(crate::entity::Arrow::from_replica(a, vector));
             }
         }
         // Item frames, paintings and armor stands; a shed list keeps the last copy.
@@ -4010,6 +4248,7 @@ impl Game {
                 }
             }
         }
+        self.find_seen_through(&snapshot["self"]["camera"]);
         if self.session.vitals.is_dead() {
             self.set_grab(false);
         } else if was_dead {
@@ -4274,6 +4513,32 @@ pub(super) enum PlayerRef {
 }
 
 impl Game {
+    /// v1.14 Track 19, second review: whose hands hold leads in `view`'s
+    /// picture, `alpha` of the way through the tick: before the viewer's own
+    /// eyes in first person, at everyone else's hip.
+    pub(super) fn ropers(
+        &self,
+        view: &PlayerRef,
+        first_person: bool,
+        alpha: f64,
+    ) -> Vec<voxelcraft::entity::leash::hold::Roper> {
+        use voxelcraft::entity::{PlayerId, leash::hold::Roper};
+        // A guest's own session has no number of its own.
+        let me = &self.session;
+        let id = if self.lan.client.is_some() { PlayerId(self.lan.id) } else { me.id };
+        let eye = voxelcraft::simulation::interpolated_eye(self.previous_eye, me.player.eye(), alpha);
+        let feet = eye - (me.player.eye() - me.player.pos);
+        let eyes = |who: &PlayerRef| first_person && who == view;
+        let own = Roper::new(id, &me.player, feet, self.settings.left_handed, eyes(&PlayerRef::Host))
+            .burning(me.vitals.burning());
+        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(name, b)| {
+            let (s, own) = (&b.agent.session, eyes(&PlayerRef::Agent(name.clone())));
+            Roper::new(b.id, &s.player, b.agent.previous_pos.lerp(s.player.pos, alpha), b.look.1, own)
+                .burning(s.vitals.burning())
+        });
+        std::iter::once(own).chain(others).collect()
+    }
+
     pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         match who {
             PlayerRef::Host => Some(&self.session),
@@ -4452,8 +4717,7 @@ impl Game {
         if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
             && let Some(s) = self.player_mut(who)
         {
-            s.player.pos = pos;
-            s.player.vel = DVec3::ZERO;
+            s.set_down(pos);
         }
         true
     }
@@ -4628,8 +4892,7 @@ impl Game {
         }
         let Some(me) = self.player(attacker) else { return };
         let (attacker_pos, yaw, attacker_id) = (me.player.pos, knockback::java_yaw_degrees(me.player.yaw), me.id);
-        let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
-            * (0.2 + strength * strength * 0.8);
+        let base = me.attack_damage(held) * (0.2 + strength * strength * 0.8);
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
@@ -4690,8 +4953,7 @@ impl Game {
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let p = &me.player;
         let critical = strong && me.can_critical_attack(true, sprint);
-        let base = (crate::mining::attack_damage(held.map(|s| s.item)) + me.vitals.effects.attack_bonus()).max(0.0)
-            * (0.2 + strength * strength * 0.8);
+        let base = me.attack_damage(held) * (0.2 + strength * strength * 0.8);
         let enchant_bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         // v1.0 round 2 R1: a mace's smash (`getAttackDamageBonus`) joins
         // after the charge scaling and before the critical multiplier, as
@@ -4713,21 +4975,26 @@ impl Game {
         let survival = me.mode.is_survival();
         let held_item = held.map(|s| s.item);
         // An axe hit that a raised shield blocks disables the shield.
-        let axe = held_item.and_then(|i| i.as_tool()).is_some_and(|(kind, _)| kind == crate::item::ToolKind::Axe);
+        let disables = held.map_or(0.0, |s| s.disables_blocking_for());
         if let Some(t) = self.player_mut(&target) {
-            t.axe_incoming(axe);
+            t.axe_incoming(disables);
         }
         let attacker_id = self.player(attacker).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         // v1.1 Track 3: the mace's Breach lowers the target's armor.
         let breach = if mace { enchants.level(crate::enchant::Enchantment::Breach) } else { 0 };
+        let health = self.player(&target).map_or(0.0, |s| s.vitals.health);
         let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
         if let Some(t) = self.player_mut(&target) {
-            t.axe_incoming(false);
+            t.axe_incoming(0.0);
         }
         let Some((at, thorns, landed)) = hurt else {
             return true;
         };
+        // v1.14 Track 8: the hearts of `Player.damageStatsAndHearts`.
+        let dealt = health - self.player(&target).map_or(0.0, |s| s.vitals.health);
+        let hearts = crate::particles::damage_hearts(at + DVec3::Y * 0.9, dealt);
+        self.mobs.entities.particles.extend(hearts.filter(|_| landed));
         // `Player.attack`: the extra knockback, sweep and post-attack effects
         // (Thorns) follow only a hit `hurtOrSimulate` accepted.
         let (extra, sweep, thorns) = if landed { (extra, sweep, thorns) } else { (0.0, false, [0; 4]) };
@@ -4815,9 +5082,11 @@ impl Game {
             )));
         }
         if critical {
-            let mut burst = crate::particles::Burst::new(crate::particles::Kind::Crit, at + DVec3::Y, 16);
-            burst.spread = DVec3::splat(0.4);
-            self.mobs.entities.particles.push(crate::particles::Request::Burst(burst));
+            // `ClientboundAnimatePacket.CRITICAL_HIT`: three ticks of them, as
+            // about a struck mob.
+            let mut burst = crate::particles::Burst::new(crate::particles::Kind::Crit, at + DVec3::Y * 0.9, 32);
+            burst.spread = DVec3::new(0.15, 0.45, 0.15);
+            self.mobs.entities.particles.push(crate::particles::Request::Tracking(burst));
         }
         // v1.0 second gap round R3: `Player.attack`'s own sounds at the
         // attacker's feet (`nodamage` for a hit the target refused).
@@ -4844,12 +5113,12 @@ impl Game {
             }
         }
         if let Some(me) = self.player_mut(attacker) {
-            me.count_hit(held_item);
+            me.count_hit(held);
         }
         let broke = match (survival, held_item, self.player_mut(attacker)) {
             (true, Some(item), Some(me)) => {
                 me.vitals.hunger.exhaust(super::survival::EXHAUST_ATTACK);
-                me.inventory.wear(slot, crate::mining::wear(item, true)).then_some(item)
+                me.inventory.wear(slot, held.map_or(0, |s| s.attack_wear())).then_some(item)
             }
             _ => None,
         };
@@ -4937,25 +5206,33 @@ fn peer_sounds(
 /// v1.10 Track 1: guest `peer` (playing `bot`) enters `dimension`'s level:
 /// its menu closes as Java's does on a level change, what it had been sent
 /// is forgotten, and it is sent that level's `Welcome`.
-fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
+fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Generator, dimension: Dimension) {
     peer.forget_menu();
     peer.dimension = dimension;
     peer.sent.clear();
     peer.looked.clear();
     peer.wood_sent = None;
     peer.pots_sent = None;
+    peer.fires_sent = None;
+    peer.cages_sent = None;
     peer.border_sent = None;
     peer.biomes_sent = None;
-    let _ =
-        peer.connection.send(Packet::Welcome { seed, generation, dimension: dimension.name().into(), id: bot.id.0 });
+    let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));
 }
 
+#[cfg(test)]
+mod seam_tests;
+#[cfg(test)]
+mod spectator_tests;
+#[cfg(test)]
+mod view_tests;
 #[cfg(test)]
 mod workstation_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxelcraft::content::item_use::UseAnimation;
 
     fn temp_saves_dir() -> (PathBuf, PathBuf) {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -5275,11 +5552,15 @@ mod tests {
     #[test]
     fn lan_player_offhand_and_illusioner_images_round_trip() {
         let a = Agent::new(DVec3::new(1.0, 64.0, 2.0));
-        let v = state_lite(&a, "Guest", Some(0.1), Some(0.2), Some(12), true, 0.0);
+        let using = Using { animation: UseAnimation::Bow, off: true, ticks: 12, duration: 72_000 };
+        let v = state_lite(&a, "Guest", Some(0.1), Some(0.2), Some(using));
         assert_eq!(v["swing"], json!(0.1));
         assert_eq!(v["off_swing"], json!(0.2));
-        assert_eq!(v["draw"], json!(12));
-        assert_eq!(v["draw_off"], json!(true));
+        let mut copy = Agent::new(DVec3::ZERO);
+        apply(&mut copy, &v);
+        assert_eq!(copy.session.using(copy.selected), Some(using));
+        apply(&mut copy, &state_lite(&a, "Guest", None, None, None));
+        assert_eq!(copy.session.using(copy.selected), None, "let go");
         let il = parse_illusion(&json!([
             2,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
@@ -5300,13 +5581,13 @@ mod tests {
         let mut chest = Chest::default();
         chest.slots[1] = Some(Stack::new(Item::DIAMOND, 3));
         chest.slots[2] = Some(book);
-        let ordinary = fit_ender_state(snapshot.clone(), &chest).0.unwrap();
+        let ordinary = fit_chests(snapshot.clone(), &[("state", &chest)]).0.unwrap();
         assert_eq!(ordinary["container"]["state"], chest.serialize());
 
         let box_item = Stack::new(voxelcraft::content::shulker_box::item(None), 1);
         let filled = box_item.with_payload(Payload::Container(vec![Some(book); 2]));
         chest.slots[0] = Some(filled);
-        let fitted = fit_ender_state(snapshot, &chest).0.unwrap();
+        let fitted = fit_chests(snapshot, &[("state", &chest)]).0.unwrap();
         let frame = Packet::State(fitted).encode().unwrap();
         let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         assert_eq!(received["sequence"], 21);
@@ -5345,7 +5626,7 @@ mod tests {
                 let snapshot = json!({
                     "sequence": sequence,
                     "self": state(&original, "Guest"),
-                    "players": [state_lite(&original, "Scribe", None, None, None, false, 0.0)],
+                    "players": [state_lite(&original, "Scribe", None, None, None)],
                 });
                 let (snapshot, _) = fit_state(snapshot);
                 let snapshot = snapshot.expect("tick state fits throughout inventory transfer");
@@ -5417,7 +5698,7 @@ mod tests {
         p.inventory.slots[5] = Some(crate::inventory::Stack::new(crate::item::Item::DIAMOND, 64));
         p.inventory.armor[0] = Some(crate::inventory::Stack::new(crate::item::Item::BONE, 1));
         p.player.sneaking = true;
-        let lite = state_lite(&p, "Remote", Some(0.1), None, None, false, 0.5);
+        let lite = state_lite(&p, "Remote", Some(0.1), None, None);
         assert!(lite.get("inventory").is_none(), "no inventory for others");
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);
@@ -5427,7 +5708,6 @@ mod tests {
         assert!(copy.player.sneaking);
         assert_eq!(copy.player.pos, p.player.pos);
         assert_eq!(lite["swing"], 0.1);
-        assert_eq!(lite["eat"], 0.5);
     }
     /// v1.0 gap track 6d: another player's held stack keeps what its
     /// glint depends on (enchantments, a lodestone), so a LAN player's
@@ -5442,7 +5722,7 @@ mod tests {
         p.inventory.slots[0] = Some(sword);
         p.inventory.offhand = Some(sword);
         let mut copy = Agent::new(DVec3::ZERO);
-        apply(&mut copy, &state_lite(&p, "Remote", None, None, None, false, 0.0));
+        apply(&mut copy, &state_lite(&p, "Remote", None, None, None));
         assert_eq!(copy.inventory.get(0), Some(sword));
         assert!(copy.inventory.get(0).is_some_and(|s| s.has_foil()));
         assert!(copy.inventory.offhand.is_some_and(|s| s.has_foil()));
@@ -5524,7 +5804,7 @@ mod tests {
         sync_inventory(&mut inventory::Sender::default(), &mut receiver, &original.inventory);
         assert_eq!(receiver.current, original.inventory);
         assert_eq!(receiver.current.get(0).unwrap().bundle_contents(), [helmet, book]);
-        let frame = Packet::State(state_lite(&original, "Scribe", None, None, None, false, 0.0)).encode().unwrap();
+        let frame = Packet::State(state_lite(&original, "Scribe", None, None, None)).encode().unwrap();
         let Packet::State(lite) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);

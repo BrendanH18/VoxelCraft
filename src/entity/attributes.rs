@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use super::equipment::Slot;
+use crate::inventory::Stack;
 pub use crate::simulation::effects::Operation;
 
 /// `RangedAttribute`: the registry id, its en_us name, default and range.
@@ -87,6 +89,9 @@ pub fn by_id(id: &str) -> Option<&'static Def> {
     every().find(|d| d.id == id)
 }
 
+/// The defaults of `name_tag_distance` and `below_name_distance`.
+pub const NAME_DISTANCES: [f64; 2] = [64.0, 10.0];
+
 /// `LivingEntity.createLivingAttributes`: every living entity has these.
 const LIVING: [&str; 26] = [
     "max_health",
@@ -141,6 +146,12 @@ const KIND_DEFAULTS: &str = include_str!("../../tests/fixtures/java/26.4/default
 fn kind_defaults() -> &'static Value {
     static PARSED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
     PARSED.get_or_init(|| serde_json::from_str(KIND_DEFAULTS).expect("the default attributes fixture"))
+}
+
+/// v1.14 Track 6: whether `kind` (without `minecraft:`) is a living entity
+/// type of Java's.
+pub fn is_living(kind: &str) -> bool {
+    kind_defaults()["entities"].get(kind).is_some()
 }
 
 /// v1.8 Track 6: the base an entity type's attribute supplier gives `d`,
@@ -244,6 +255,15 @@ pub struct Instance {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attributes {
     map: BTreeMap<&'static str, Instance>,
+    /// v1.14 Track 6: the transient modifiers of worn and held stacks that
+    /// carry their own `attribute_modifiers`
+    /// (`ItemStack.forEachModifier`, `addTransientModifier`). What the game
+    /// computes itself for an ordinary sword or helmet isn't here, and none
+    /// of it is saved: the stacks are.
+    gear: Vec<(&'static str, Modifier)>,
+    /// What `gear` was worked out from: the own components in each
+    /// equipment slot, by address (they are interned), 0 for none.
+    gear_of: [usize; 8],
 }
 
 /// `AttributeInstance.calculateValue`: add the `add_value`s to the base,
@@ -271,8 +291,56 @@ pub fn calculate<'a>(d: &Def, base: f64, modifiers: impl Iterator<Item = (f64, O
 }
 
 impl Attributes {
+    /// Whether every attribute has the value the game gives it.
     pub fn is_empty(&self) -> bool {
+        self.map.is_empty() && self.gear.is_empty()
+    }
+
+    /// Take on a saved or received copy, which has no equipment's modifiers
+    /// in it, and keep the ones here.
+    pub fn load(&mut self, saved: Self) {
+        self.map = saved.map;
+    }
+
+    /// Whether there is nothing to save with the entity.
+    pub fn unsaved(&self) -> bool {
         self.map.is_empty()
+    }
+
+    /// Whether a command or a worn or held stack changes `id`.
+    pub fn touches(&self, id: &str) -> bool {
+        self.map.contains_key(id) || self.gear.iter().any(|(of, _)| *of == id)
+    }
+
+    /// The equipment's own modifiers of `id`.
+    pub fn gear(&self, id: &str) -> impl Iterator<Item = &Modifier> + Clone {
+        self.gear.iter().filter(move |(of, _)| *of == id).map(|(_, m)| m)
+    }
+
+    /// `LivingEntity.collectEquipmentChanges`: take on the modifiers of what
+    /// is worn and held now, in `EquipmentSlot` order. Only a stack that
+    /// carries its own is looked into, and only when a slot changed. True
+    /// when one did.
+    pub fn wear(&mut self, worn: [Option<&Stack>; 8]) -> bool {
+        let own = worn.map(|s| s.filter(|s| s.own_modifiers().is_some()).and_then(Stack::own));
+        let of = own.map(|o| o.map_or(0, |o| std::ptr::from_ref(o) as usize));
+        if of == self.gear_of {
+            return false;
+        }
+        self.gear_of = of;
+        self.gear.clear();
+        for (slot, stack) in Slot::ALL.into_iter().zip(worn) {
+            for m in stack.and_then(Stack::own_modifiers).unwrap_or_default() {
+                if !m.slot.holds(slot) {
+                    continue;
+                }
+                // `addTransientModifier` comes after `removeModifier`, so an
+                // attribute has one of each id.
+                self.gear.retain(|(of, had)| *of != m.attribute || had.id != m.id);
+                self.gear.push((m.attribute, Modifier { id: m.id.clone(), amount: m.amount, operation: m.operation }));
+            }
+        }
+        true
     }
 
     pub fn instance(&self, id: &str) -> Option<&Instance> {
@@ -305,6 +373,8 @@ impl Attributes {
             i.modifiers.clear();
         }
         out.map.retain(|_, i| i.base.is_some());
+        out.gear.clear();
+        out.gear_of = Default::default();
         out
     }
 
@@ -313,7 +383,7 @@ impl Attributes {
     }
 
     pub fn modifier(&self, id: &str, modifier: &str) -> Option<&Modifier> {
-        self.modifiers(id).iter().find(|m| m.id == modifier)
+        self.modifiers(id).iter().chain(self.gear(id)).find(|m| m.id == modifier)
     }
 
     /// `addPermanentModifier`: false when one with that id is there.
@@ -345,30 +415,48 @@ impl Attributes {
     /// (`own`) and the command's.
     pub fn value(&self, d: &Def, default: f64, own: &[(f64, Operation)]) -> f64 {
         let base = self.base(d, default);
-        let added = self.modifiers(d.id).iter().map(|m| (m.amount, m.operation));
+        let added = self.modifiers(d.id).iter().chain(self.gear(d.id)).map(|m| (m.amount, m.operation));
         calculate(d, base, own.iter().copied().chain(added))
     }
 
     /// v1.8 Track 6: the base (or `default`) and the command's modifiers
     /// summed by operation, `[base, add_value, add_multiplied_base,
     /// product of (1 + add_multiplied_total)]`, for a value the game adds
-    /// its own modifiers to later; `None` when the command changed nothing.
+    /// its own modifiers to later; `None` when nothing changed it.
     pub fn parts(&self, id: &str, default: f64) -> Option<[f64; 4]> {
-        let i = self.map.get(id)?;
-        let sum = |op: Operation| i.modifiers.iter().filter(|m| m.operation == op).map(|m| m.amount).sum::<f64>();
-        let product = i
-            .modifiers
-            .iter()
-            .filter(|m| m.operation == Operation::AddMultipliedTotal)
-            .fold(1.0, |p, m| p * (1.0 + m.amount));
-        Some([i.base.unwrap_or(default), sum(Operation::AddValue), sum(Operation::AddMultipliedBase), product])
+        if !self.touches(id) {
+            return None;
+        }
+        let all = self.modifiers(id).iter().chain(self.gear(id));
+        let sum = |op: Operation| all.clone().filter(|m| m.operation == op).map(|m| m.amount).sum::<f64>();
+        let product =
+            all.clone().filter(|m| m.operation == Operation::AddMultipliedTotal).fold(1.0, |p, m| p * (1.0 + m.amount));
+        let base = self.instance(id).and_then(|i| i.base).unwrap_or(default);
+        Some([base, sum(Operation::AddValue), sum(Operation::AddMultipliedBase), product])
     }
 
     /// v1.8 Track 6: [`Attributes::value`] when the command changed the
     /// attribute, else `None` (the game's own code path, which is Java's
     /// value without a change).
     pub fn changed(&self, d: &Def, default: f64, own: &[(f64, Operation)]) -> Option<f64> {
-        self.map.contains_key(d.id).then(|| self.value(d, default, own))
+        self.touches(d.id).then(|| self.value(d, default, own))
+    }
+
+    /// `LivingEntityRenderer.extractNameTags`: how near another must be to
+    /// read its name, or the line under it. `None` where nothing changed it
+    /// ([`NAME_DISTANCES`]).
+    pub fn name_distances(&self) -> [Option<f64>; 2] {
+        ["name_tag_distance", "below_name_distance"].map(|id| self.changed(by_id(id)?, by_id(id)?.default, &[]))
+    }
+
+    /// Those two as [`Attributes::to_json`] has them, for the copies other
+    /// computers draw, which are told nothing else of an entity's own.
+    pub fn name_distances_json(&self) -> Option<Value> {
+        let changed = self.name_distances();
+        let ids = ["name_tag_distance", "below_name_distance"];
+        let told = ids.into_iter().zip(changed).filter_map(|(id, at)| Some((id.to_string(), json!({"base": at?}))));
+        let told: serde_json::Map<String, Value> = told.collect();
+        (!told.is_empty()).then_some(Value::Object(told))
     }
 
     /// The command's changes as JSON (`{"max_health":{"base":30.0,

@@ -2,14 +2,14 @@
 //! mirrors ClientLevel's 667 attempts at both 16- and 32-block ranges.
 
 use super::types::random_vec;
-use super::{Burst, Kind, Setting, System};
+use super::{Burst, Detail, Kind, Setting, System};
 use crate::entity::{Entities, MobKind};
 use crate::simulation::{
     effects::Effects,
     weather::{Precipitation, precipitation},
 };
 use crate::world::nether_biome::{Ambient, NetherBiome};
-use crate::world::{World, block::Block, nether_biome_blocks::SOUL_TORCH};
+use crate::world::{World, block::Block, nether_biome_blocks::SOUL_TORCH, wall_torches};
 use glam::{DVec2, DVec3, IVec2, IVec3};
 
 /// R16b: the first sprite layer of the falling leaves' original sprites
@@ -46,7 +46,7 @@ impl BiomeWindow {
         for (dz, row) in self.biomes.iter_mut().enumerate() {
             for (dx, b) in row.iter_mut().enumerate() {
                 let q = center + IVec2::new(dx as i32, dz as i32) - BIOME_REACH;
-                *b = world.generator.nether_biome(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
+                *b = world.generator.nether_biome_anywhere(q.x * 4, q.y * 4).unwrap_or(NetherBiome::NetherWastes);
             }
         }
     }
@@ -63,7 +63,8 @@ impl System {
         // R16: Java runs `animateTick` whatever the particle setting (its
         // sounds play on Minimal too); `animate_block` skips the particles.
         let center = center.floor().as_ivec3();
-        let nether = world.generator.dimension == crate::world::terrain::Dimension::Nether;
+        // The Nether's biomes have their air in the Overworld too.
+        let nether = world.generator.nether_biome_anywhere(center.x, center.z).is_some();
         if nether {
             self.biomes.update(world, center);
         }
@@ -120,11 +121,7 @@ impl System {
                     self.block_sound(pos + DVec3::splat(0.5), crate::event_cues::Cue::CandleAmbient, volume, pitch);
                 }
             }
-            if self.accept(setting, false, false) {
-                let mut flame = self.make(Kind::Flame, pos, DVec3::ZERO);
-                flame.size *= 0.5;
-                self.pool.spawn(flame);
-            }
+            self.burst(Burst::new(Kind::SmallFlame, pos, 1), setting);
         }
     }
 
@@ -200,9 +197,10 @@ impl System {
                     self.block_sound(centre, C::FireflyBushIdle, 1.0, 1.0);
                 }
             }
-            Block::LIT_FURNACE | Block::LIT_BLAST_FURNACE | Block::LIT_SMOKER => {
+            // v1.14 Track 8: whichever way they face.
+            _ if matches!(block.base(), Block::LIT_FURNACE | Block::LIT_BLAST_FURNACE | Block::LIT_SMOKER) => {
                 if self.rng.next_f32() < 0.1 {
-                    let cue = match block {
+                    let cue = match block.base() {
                         Block::LIT_FURNACE => C::FurnaceFireCrackle,
                         Block::LIT_BLAST_FURNACE => C::BlastFurnaceFireCrackle,
                         _ => C::SmokerSmoke,
@@ -222,7 +220,7 @@ impl System {
                         {
                             logs += 1;
                         }
-                        if b == block {
+                        if b.base() == block.base() {
                             leaves += 1;
                         }
                         if logs == 1 && leaves == 3 {
@@ -338,9 +336,18 @@ impl System {
     pub fn animate_block(&mut self, world: &World, cell: IVec3, setting: Setting) {
         let Some(block) = world.get_block(cell) else { return };
         self.animate_sounds(world, cell, block);
-        if setting == Setting::Minimal {
+        // v1.14 Track 8: Minimal keeps one in fifteen of a bubble column's
+        // and of potent sulfur's bubbles (`addAlwaysVisibleParticle`), and
+        // every spark of a lightning rod.
+        if setting == Setting::Minimal
+            && !crate::world::bubble::is_column(block)
+            && crate::world::gen5_blocks::potent_state(block).is_none()
+            && crate::world::copper::rod_axis(block).is_none()
+        {
             return;
         }
+        self.block_particles(world, cell, block, setting);
+        self.fluid_particles(world, cell, block, setting);
         let base = cell.as_dvec3();
         if let Some(fluid) = dripstone_drip(world, cell, block) {
             // `PointedDripstoneBlock.animateTick`: 12% of a free-hanging tip's
@@ -390,9 +397,12 @@ impl System {
             self.leaf_drip(world, cell, setting);
             self.falling_leaves(world, cell, block, setting);
         }
-        if block == Block::TORCH || block == SOUL_TORCH {
-            let pos = base + DVec3::new(0.5, 0.7, 0.5);
-            let flame = if block == SOUL_TORCH { Kind::SoulFlame } else { Kind::Flame };
+        let on_wall = wall_torches::state(block);
+        if block == Block::TORCH || block == SOUL_TORCH || on_wall.is_some() {
+            // v1.14 Track 1: a torch on a wall burns at its tilted tip.
+            let pos = base + wall_torches::flame_place(on_wall.map(|(_, facing)| facing));
+            let soul = block == SOUL_TORCH || on_wall.is_some_and(|(soul, _)| soul);
+            let flame = if soul { Kind::SoulFlame } else { Kind::Flame };
             self.burst(Burst::new(Kind::Smoke, pos, 1), setting);
             self.burst(Burst::new(flame, pos, 1), setting);
         } else if let Some(d) = crate::world::end_blocks::rod_facing(block) {
@@ -427,14 +437,6 @@ impl System {
                 let pitch = 0.9 + self.rng.next_f32() * 0.15;
                 self.block_sound(base, crate::event_cues::Cue::LavaAmbient, volume, pitch);
             }
-            if self.rng.chance(0.1)
-                && world.get_block(cell - IVec3::Y).is_some_and(|b| b.is_opaque() && b.height() == 1.0)
-                && world.get_block(cell - IVec3::Y * 2) == Some(Block::AIR)
-            {
-                let mut pos = base + random_vec(&mut self.rng);
-                pos.y = base.y - 1.05;
-                self.burst(Burst::new(Kind::LavaDrip, pos, 1), setting);
-            }
         } else if block.is_nether_portal() {
             // `animateTick`: the whoosh one time in 100, at the block's centre.
             if self.rng.next_int(100) == 0 && self.portal_sounds.len() < 16 {
@@ -466,15 +468,21 @@ impl System {
             // `BUBBLE_COLUMN_UP`s rising at 0.04, one at the cell's middle
             // bottom and one anywhere in it.
             if down {
-                self.burst(Burst::new(Kind::CurrentDown, base + DVec3::new(0.5, 0.8, 0.0), 1), setting);
+                let mut b = Burst::new(Kind::CurrentDown, base + DVec3::new(0.5, 0.8, 0.0), 1);
+                b.important = true;
+                self.burst(b, setting);
             } else {
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + DVec3::new(0.5, 0.0, 0.5), 1);
+                b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
-                self.burst(b, setting);
+                // `HALF_POP`.
+                self.burst(b.with(Detail::Pop(0.5)), setting);
                 let r = DVec3::new(self.rng.next_f32() as f64, self.rng.next_f32() as f64, self.rng.next_f32() as f64);
                 let mut b = Burst::new(Kind::BubbleColumnUp, base + r, 1);
+                b.important = true;
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
-                self.burst(b, setting);
+                // `HALF_POP`.
+                self.burst(b.with(Detail::Pop(0.5)), setting);
             }
         } else if crate::world::gen5_blocks::potent_state(block)
             .is_some_and(|s| s != crate::world::gen5_blocks::Potent::Dry)
@@ -484,8 +492,8 @@ impl System {
             if world.get_block(cell + IVec3::Y).is_some_and(crate::world::potent_sulfur::water_source) {
                 for _ in 0..2 {
                     let pos = base + DVec3::Y + random_vec(&mut self.rng);
-                    let mut b = Burst::new(Kind::Bubble, pos, 1);
-                    b.color = Some(crate::world::potent_sulfur::BUBBLE_COLOUR);
+                    let mut b = Burst::new(Kind::SulfurBubble, pos, 1);
+                    b.important = true;
                     self.burst(b, setting);
                 }
                 if self.rng.next_int(10) == 0 && self.gas_sounds.len() < 16 {
@@ -568,14 +576,39 @@ impl System {
         if !self.accept(setting, false, false) {
             return;
         }
-        let cherry = wood == Some(Wood::Cherry);
-        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
-            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
         let pos = DVec3::new(
             f64::from(cell.x) + f64::from(self.rng.next_f32()),
             f64::from(cell.y) - 0.05,
             f64::from(cell.z) + f64::from(self.rng.next_f32()),
         );
+        self.falling_leaf(pos, (first, sprites), tint, color, wood == Some(Wood::Cherry));
+    }
+
+    /// `/particle`'s leaves ([`super::leaf_data`]).
+    pub(super) fn leaf(&mut self, pos: DVec3, which: usize, tint: u32) {
+        let sprites = match which {
+            0 => (LEAF_SPRITES.1, 12),
+            1 => (LEAF_SPRITES.2, 12),
+            2..=4 => (LEAF_SPRITES.3 + 4 * (which as u16 - 2), 4),
+            _ => (LEAF_SPRITES.0, 12),
+        };
+        let [r, g, b] = [16, 8, 0].map(|shift| (tint >> shift & 0xff) as f32 / 255.0);
+        let color = if which > 4 { [r, g, b, 1.0] } else { [1.0; 4] };
+        self.falling_leaf(pos, sprites, None, color, which == 0);
+    }
+
+    /// `FallingLeavesParticle` at `pos`: one of `sprites` (the first and how
+    /// many).
+    fn falling_leaf(
+        &mut self,
+        pos: DVec3,
+        (first, sprites): (u16, u32),
+        tint: Option<Block>,
+        color: [f32; 4],
+        cherry: bool,
+    ) {
+        let (fall, side, swirl, flow, scale, start): (f32, f32, bool, bool, f32, f64) =
+            if cherry { (0.25, 2.0, false, true, 1.0, 0.0) } else { (0.07, 10.0, true, false, 2.0, 0.021) };
         let layer = first + self.rng.next_int(sprites) as u16;
         let mut p = super::Particle::new(pos, super::Texture::Leaf { tint, layer });
         p.color = color;
@@ -752,7 +785,7 @@ impl System {
         }
     }
 
-    fn unit(&mut self) -> f64 {
+    pub(super) fn unit(&mut self) -> f64 {
         self.rng.next_f32() as f64
     }
 
@@ -802,8 +835,6 @@ impl System {
 
     /// [`Self::effects`] for an entity `half_width` wide each way and
     /// `height` tall (`getRandomX(0.5)`, `getRandomY()`, `getRandomZ(0.5)`).
-    /// v1.9 Track 3: Freezing's particle is Java 26.4's `freezing`
-    /// (`FreezingParticle`), not the coloured swirl.
     pub fn effects_within(&mut self, pos: DVec3, half_width: f64, height: f64, effects: &Effects, setting: Setting) {
         let count = effects.with_particles().count() as u32;
         let bound = if effects.has(crate::simulation::effects::Effect::Invisibility) { 15 } else { 4 };
@@ -812,11 +843,31 @@ impl System {
             return;
         }
         let pick = effects.with_particles().nth(self.rng.next_int(count) as usize).expect("index below count");
-        let freezing = pick.effect == crate::simulation::effects::Effect::Freezing;
-        let mut b =
-            Burst::new(if freezing { Kind::Freezing } else { Kind::Effect }, pos + DVec3::Y * (height / 2.0), 1);
-        b.spread = DVec3::new(half_width, height / 2.0, half_width);
-        if !freezing {
+        let mut within = random_vec(&mut self.rng) * 2.0 - DVec3::ONE;
+        within *= DVec3::new(half_width, height / 2.0, half_width);
+        let at = pos + DVec3::Y * (height / 2.0) + within;
+        // v1.14 Track 8: the effects that name a particle of their own
+        // (`MobEffect`'s `ParticleOptions` constructor).
+        use crate::item::Item;
+        use crate::simulation::effects::Effect;
+        let kind = match pick.effect {
+            Effect::Freezing => Kind::Freezing,
+            Effect::Infested => Kind::Infested,
+            Effect::WindCharged => Kind::SmallGust,
+            Effect::RaidOmen => Kind::RaidOmen,
+            Effect::TrialOmen => Kind::TrialOmen,
+            Effect::Oozing | Effect::Weaving => {
+                let item =
+                    if pick.effect == Effect::Oozing { Item::SLIME_BALL } else { Item::from_block(Block::COBWEB) };
+                if self.accept(setting, false, false) {
+                    self.fling(at, item);
+                }
+                return;
+            }
+            _ => Kind::Effect,
+        };
+        let mut b = Burst::one(kind, at, DVec3::ONE);
+        if kind == Kind::Effect {
             b.color = Some(pick.particle_colour().map(|c| c as f32 / 255.0));
         }
         self.burst(b, setting);
@@ -873,6 +924,7 @@ impl System {
 
     pub fn entities(&mut self, world: &World, entities: &Entities, centers: &[DVec3], setting: Setting) {
         let near = |pos: DVec3| centers.iter().any(|&center| pos.distance_squared(center) <= 32.0 * 32.0);
+        self.bodies(world, entities, centers, setting);
         for mob in &entities.mobs {
             if !near(mob.pos) || !mob.alive() {
                 continue;
@@ -1121,6 +1173,61 @@ mod tests {
         let dry = drips(Block::AIR, hanging);
         assert!((15..70).contains(&dry.len()) && dry.iter().all(|(s, _)| *s == Kind::WaterDrip), "{}", dry.len());
         assert!(drips(Block::WATER, ob::pointed_dripstone(false, Thickness::Tip)).is_empty());
+    }
+
+    /// `AmbientLeavesBlockSoundPlayer`: three leaves of the same block
+    /// (`is(block)`), whatever their state, and a log beside them.
+    #[test]
+    fn poplar_leaves_rustle_among_leaves_of_any_state() {
+        use crate::world::growth_states::{Leaf, with_leaf};
+        let mut w = world();
+        let cell = IVec3::new(0, 150, 0);
+        let named = |id: &str| crate::java_registry::block(id, "").unwrap();
+        let leaves = named("red_poplar_leaves");
+        let mut heard = |others: [Block; 3]| {
+            w.set_block(cell, leaves);
+            w.set_block(cell + IVec3::NEG_Z, named("poplar_log"));
+            for (side, b) in [IVec3::X, IVec3::Z, IVec3::NEG_X].into_iter().zip(others) {
+                w.set_block(cell + side, b);
+            }
+            let mut system = System::new(5);
+            for _ in 0..3000 {
+                system.animate_block(&w, cell, Setting::All);
+                system.clear();
+            }
+            system.block_sounds.iter().filter(|s| s.cue == crate::event_cues::Cue::PoplarLeavesAmbient).count()
+        };
+        assert!(heard([leaves; 3]) > 0);
+        assert_eq!(heard([leaves, leaves, named("yellow_poplar_leaves")]), 0);
+        let mixed = [with_leaf(leaves, Leaf::Persistent), with_leaf(leaves, Leaf::CutOff).with_water(true), leaves];
+        assert!(heard(mixed) > 0);
+    }
+
+    /// v1.14 Track 15: a Nether biome's particles fill the air of an
+    /// Overworld made of it (`visual/ambient_particles` is the biome's), and
+    /// no other biome's Overworld.
+    #[test]
+    fn a_nether_biomes_air_comes_to_the_overworld() {
+        use crate::world::biome::Biome;
+        use crate::world::terrain::{Dimension, Generation, Generator};
+        use crate::world::world_type::{BiomeName, WorldKind, WorldOptions};
+        let air = |biome: Biome| {
+            let options = WorldOptions::new(WorldKind::SingleBiome(BiomeName::from(biome)));
+            let generator =
+                Generator::with_options(42, Dimension::Overworld, Generation::LATEST, std::sync::Arc::new(options));
+            let mut w = World::new_headless(std::sync::Arc::new(generator), Default::default(), 2);
+            w.load_test_column(glam::IVec2::ZERO, 64);
+            let mut system = System::new(7);
+            for _ in 0..20 {
+                system.animate_blocks(&w, DVec3::new(16.0, 100.0, 16.0), Setting::All);
+            }
+            system.pool.iter().map(|p| format!("{:?}", p.style)).collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(air(Biome::WarpedForest), ["WarpedSpore".to_string()].into());
+        assert_eq!(air(Biome::BasaltDeltas), ["WhiteAsh".to_string()].into());
+        for biome in [Biome::NetherWastes, Biome::TheEnd, Biome::TheVoid, Biome::Plains] {
+            assert_eq!(air(biome), [].into(), "{biome:?}");
+        }
     }
 
     #[test]
@@ -1373,7 +1480,10 @@ mod tests {
         }
         assert!(drips(icicle(false, Thickness::Tip, false, false)).is_empty());
         assert!(drips(icicle(true, Thickness::Frustum, false, false)).is_empty());
-        assert!(drips(icicle(true, Thickness::Tip, false, true)).is_empty());
+        // Under water there is only the water's own specks
+        // (`WaterFluid.Source.animateTick`).
+        let wet = drips(icicle(true, Thickness::Tip, false, true));
+        assert!(wet.iter().all(|(style, ..)| *style == Kind::Underwater), "{wet:?}");
         // It falls from rest, faster each tick, to at most 0.14.
         let w = world();
         let mut system = System::new(3);

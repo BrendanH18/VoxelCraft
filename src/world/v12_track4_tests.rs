@@ -162,7 +162,7 @@ fn fast_concrete_powder_passes_flowing_water() {
 
 /// `HoneyBlock.entityInside` for a falling block: one off the grid, its box
 /// in the honey block's side gap and falling fast, slides at
-/// `doSlideMovement`'s speed and its fall resets.
+/// `doSlideMovement`'s speed, less the tick's air drag, and its fall resets.
 #[test]
 fn a_falling_block_slides_down_honey() {
     for honey in [true, false] {
@@ -174,11 +174,11 @@ fn a_falling_block_slides_down_honey() {
         w.tick_falling(0.05);
         let f = w.falling[0];
         if honey {
-            let slide = (0.05 + 0.08) * f64::from(0.98_f32) * 20.0;
+            let slide = (0.05 + 0.08) * f64::from(0.98_f32) * 0.98 * 20.0;
             assert!((f.motion().y + slide).abs() < 1e-9, "{:?}", f.motion());
             assert_eq!(f.from_y, f.pos.y, "its fall resets");
         } else {
-            assert!(f.motion().y < -11.0, "{:?}", f.motion());
+            assert!((f.motion().y + (10.0 + 0.04 * 20.0) * 0.98).abs() < 1e-9, "{:?}", f.motion());
             assert_eq!(f.from_y, 150.0);
         }
     }

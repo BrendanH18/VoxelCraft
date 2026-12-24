@@ -260,8 +260,7 @@ impl Equipment {
                 });
             }
             let stack = self.get(Slot::of_piece(piece))?;
-            let (worn_piece, _) = stack.item.as_armor()?;
-            if worn_piece == piece { Worn::of(stack) } else { None }
+            Worn::on(stack, piece)
         })
     }
 
@@ -333,7 +332,7 @@ impl Equipment {
                 continue;
             }
             let mut stack = stack;
-            if !preserve && let Some(max) = stack.item.durability() {
+            if !preserve && let Some(max) = stack.durability() {
                 stack.damage = reroll_wear(max, rng);
             }
             out.push(stack);

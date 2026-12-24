@@ -376,7 +376,7 @@ mod tests {
         for sun in [Some(light), None] {
             mesh.clear();
             let visible = pose_filter(-Vec3::Z, Mat4::IDENTITY, 1., Viewport::full((160, 90)), sun);
-            let view = model::MobView { forward: -Vec3::Z, visible: Some(&visible) };
+            let view = model::MobView { forward: -Vec3::Z, visible: Some(&visible), light: None };
             assert_eq!(model::build(std::slice::from_ref(&cow), DVec3::ZERO, view, 64., 1., &mut mesh), 0);
             assert_eq!(mesh.shadow_only, usize::from(sun.is_some()));
             assert_eq!(mesh.skinned().is_empty(), sun.is_none());
@@ -388,7 +388,7 @@ mod tests {
     fn wide_labels_active_beams_and_scaled_wings_extend_the_body_bounds() {
         use crate::entity::{Mob, MobKind, model};
         let visible = pose_filter(-Vec3::Z, Mat4::IDENTITY, 0.2, Viewport::full((160, 160)), None);
-        let view = model::MobView { forward: -Vec3::Z, visible: Some(&visible) };
+        let view = model::MobView { forward: -Vec3::Z, visible: Some(&visible), light: None };
         let mut mesh = model::EntityMesh::default();
         let mut draw = |m: &Mob| {
             mesh.clear();

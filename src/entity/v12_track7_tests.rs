@@ -373,7 +373,7 @@ fn invisible_illusioners_show_their_images() {
 }
 
 /// v1.3 Track 3 (UX-02): shuffling an invisible illusioner emits 16 cloud
-/// (`Poof`) particles (`Illusioner.aiStep`).
+/// particles (`Illusioner.aiStep`).
 #[test]
 fn illusioner_shuffle_emits_sixteen_cloud_particles() {
     let w = crate::physics::test_util::Grid::flat(0);
@@ -385,7 +385,9 @@ fn illusioner_shuffle_emits_sixteen_cloud_particles() {
     e.update(0.05, &w, &no_players());
     let clouds: usize = std::iter::from_fn(|| e.particles.pop())
         .filter_map(|r| match r {
-            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Poof => Some(usize::from(b.count)),
+            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Cloud => {
+                Some(usize::from(b.count))
+            }
             _ => None,
         })
         .sum();
@@ -459,8 +461,19 @@ fn the_tridents_left_hand_uses_its_own_display() {
     assert_eq!(left_hand(&GOAT_HORN, third), t([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55));
     assert_eq!(left_hand(&BRUSH, first), t([55.0, -85.0, 0.0], [8.0, 0.5, -5.5], 1.0));
     assert_eq!(left_hand(&BRUSH, third), t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9));
-    assert_eq!(left_hand(&SPEAR_IN_HAND, first), t([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36));
-    assert_eq!(left_hand(&SPEAR_IN_HAND, third), t([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7));
+    // v1.14 Track 7: Java's transforms, half as thick as they are wide, on
+    // the icon turned half round, which puts its point where the point of
+    // Java's in-hand texture is.
+    let java = |r: [f32; 3], p: [f32; 3], s: f32| Transform::scaled(r, p, [s, s, s / 2.0]);
+    let turned = glam::Mat4::from_rotation_y(std::f32::consts::PI);
+    for (ours, java) in [
+        (SPEAR_IN_HAND.transform(first), java([-20.0, 90.0, -35.0], [3.13, 2.0, 0.13], 1.36)),
+        (SPEAR_IN_HAND.transform(third), java([5.0, 270.0, -40.0], [0.0, 2.0, 2.0], 1.7)),
+        (left_hand(&SPEAR_IN_HAND, first), java([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36)),
+        (left_hand(&SPEAR_IN_HAND, third), java([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7)),
+    ] {
+        assert!(ours.matrix().abs_diff_eq(java.matrix() * turned, 1e-5), "{ours:?}");
+    }
     assert_eq!(left_hand(&BLOCK, first), t([0.0, 225.0, 0.0], [0.0, 0.0, 0.0], 0.4));
     assert_eq!(left_hand(&BLOCK, third), BLOCK.transform(third));
     assert_eq!(left_hand(&STAIRS, third), t([75.0, -135.0, 0.0], [0.0, 2.5, 0.0], 0.375));

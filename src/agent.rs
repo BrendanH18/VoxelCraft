@@ -290,14 +290,18 @@ impl Agent {
     }
 
     /// As on a level change, except that a sole rider keeps their mount
-    /// for the next login. A dead player never reserves a seat.
-    pub fn disconnect(&mut self, entities: &mut Entities) {
+    /// for the next login. A dead player never reserves a seat. One in bed
+    /// gets up first, as in `ServerPlayer.disconnect`.
+    pub fn disconnect(&mut self, world: &World, entities: &mut Entities) {
+        self.session.wake(world);
         if !self.session.vitals.is_dead()
             && let Some(vehicle) = self.session.player.vehicle.take()
         {
             entities.park_vehicle(self.session.id, vehicle);
         }
         self.leave_level(entities);
+        // Whoever comes back is a new `ServerPlayer`, with its own eyes.
+        self.session.reset_camera();
     }
 
     /// Execute immediate actions on the authority; timed inputs complete after real game ticks.
@@ -332,6 +336,7 @@ impl Agent {
                     | Command::SummonLightning(..)
                     | Command::Clear
                     | Command::Kill
+                    | Command::Respawn
                     | Command::Say(..)
                     | Command::Leave
             )
@@ -520,7 +525,7 @@ impl Agent {
                 self.session.stop_riding(entities);
                 self.previous_pos = self.session.player.pos;
                 self.session.player.vel = DVec3::ZERO;
-                self.session.vitals.reset_fall();
+                self.session.vitals.arrive_at(self.session.player.pos.y);
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
@@ -551,10 +556,10 @@ impl Agent {
                 }
             }
             Command::Place
-                if self.session.inventory.get(self.selected).is_some_and(|s| s.item.equip_piece().is_some())
+                if self.session.inventory.get(self.selected).is_some_and(|s| s.equip_piece().is_some())
                     && !self.session.block_takes_use(self.selected, world, self.session.player.sneaking) =>
             {
-                if !self.session.equip_held(self.selected, world) {
+                if !self.session.equip_held(self.selected, world, entities) {
                     return Err("cannot equip held armor here".into());
                 }
                 self.swings += 1;
@@ -600,8 +605,13 @@ impl Agent {
                     Used::EyeInserted { cell, opened } => self.emit(Event::FrameFilled(cell, opened)),
                     Used::EyeReleased { from } => self.emit(Event::EyeThrown(from)),
                     // The agent protocol has no screens or beds: use its container,
-                    // trade and sleep commands, or sneak to build against the block.
-                    Used::Screen { .. } => return Err("that block opens a screen; use its command or sneak".into()),
+                    // trade and sleep commands, or sneak to build against the block
+                    // (empty hands use it sneaking or not).
+                    Used::Screen { .. } => {
+                        return Err(
+                            "that block opens a screen; use its command, or sneak with something in hand".into()
+                        );
+                    }
                     // v1.1 Track 5: `LockCode.canUnlock` refused the main hand.
                     Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),
@@ -812,11 +822,13 @@ impl Agent {
                 if !self.session.vitals.is_dead() {
                     return Err("player is alive".into());
                 }
+                // The game finds the place itself, by its own world spawn and
+                // game mode (`Game::respawn_from_screen`).
                 let personal = self.session.personal_spawn(world);
                 let at = personal
                     .position
                     .unwrap_or_else(|| world.generator.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
-                self.session.respawn(at, personal.yaw, self.keep_inventory);
+                self.respawn_at(at, personal.yaw);
             }
             Command::Observe(_) | Command::Help | Command::XpQuery | Command::Say(_) | Command::Recipes(..) => {}
             _ => return Err("command requires host console".into()),
@@ -824,22 +836,10 @@ impl Agent {
         Ok(())
     }
 
-    /// v1.1 Track 1 (PLY-03c): [`Command::Respawn`] once the ground it reads
-    /// has loaded, the host's rule (`PlayerSession::respawn_ground`): the
-    /// spawn bed and the cells round it, so the stand-up search never counts
-    /// an unloaded neighbour as solid, nor a bed in an unloaded chunk as
-    /// missing. Until then the dead player is held at the bed, which streams
-    /// the ground in round it, and this returns false; the adapter asks again
-    /// each tick.
-    pub fn respawn_when_loaded(&mut self, world: &mut World, entities: &mut Entities) -> Result<bool, String> {
-        if !self.session.vitals.is_dead() {
-            return Err("player is alive".into());
-        }
-        if self.hold_for_respawn_ground(world) {
-            return Ok(false);
-        }
-        self.execute(Command::Respawn, world, entities, &[])?;
-        Ok(true)
+    /// Back to life at `at`, facing `yaw`.
+    pub fn respawn_at(&mut self, at: DVec3, yaw: f32) {
+        self.session.respawn(at, yaw, self.keep_inventory);
+        self.previous_pos = at;
     }
 
     /// v1.2 Track 5 (PLY-03c): whether a respawn must still wait for the
@@ -1217,6 +1217,10 @@ impl Agent {
         self.session.tick_attack_strength(self.selected);
         // v1.0 second gap round R3: `onEquipItem`'s equip sounds.
         self.session.equip_sounds(entities);
+        // v1.14 Track 6: where a stack that saved this player's life sends them.
+        if let Some(from) = self.session.finish_teleport(world, entities) {
+            self.emit(Event::ChorusTeleport(from));
+        }
         if let Some(shot) = self.session.tick_weapons(entities) {
             self.emit(Event::Shot(shot));
         }
@@ -1240,17 +1244,16 @@ impl Agent {
             self.session.sleeping = None;
             return;
         }
-        let mut input = self.movement_input();
+        // v1.14 Track 9: nothing held moves who sees through another.
+        let mut input = if self.session.camera.is_some() { MoveInput::default() } else { self.movement_input() };
         input.sprint_blocked = !self.session.vitals.may_sprint(self.creative || self.session.mode.invulnerable());
         input.using_item = self.bite > 0 || self.session.using_item();
         let before = self.session.player.pos;
         if self.session.player.vehicle.is_some()
-            && input.descend
+            && (input.descend || entities.rider_sinks(world, &self.session.player, self.session.id))
             && let Some(pos) = entities.dismount(world, self.session.id)
         {
-            self.session.player.pos = pos;
-            self.session.player.vehicle = None;
-            self.session.player.vel = DVec3::ZERO;
+            self.session.set_down(pos);
         }
         // `LivingEntity.canFreeze` reads the current armour, riding or not.
         self.session.player.powder_snow_equipment(&self.session.inventory.armor, self.session.vitals.ticks_frozen);
@@ -1273,12 +1276,13 @@ impl Agent {
                 self.session.mode == crate::rules::GameMode::Spectator,
                 self.creative || self.session.mode.is_creative(),
             );
+            self.session.tread(world);
         } else {
             // v1.1 Track 2: the flight toggle runs while riding.
             let jumpable = entities.rides_jumpable(self.session.id, &self.session.player);
             self.session.player.ride_tick(input, jumpable);
             entities.mount_input(self.session.id, &self.session.player, input, &self.session.inventory, self.selected);
-            entities.seat_player(&mut self.session.player, self.session.id);
+            entities.seat_player(world, &mut self.session.player, self.session.id);
             self.session.player.refresh_riding_contact(world);
         }
         self.session.count_movement(before, world, entities);
@@ -1290,12 +1294,8 @@ impl Agent {
             self.session.inventory.armor.map(|s| s.map(|s| s.item)),
             self.session.event_source(),
         );
-        world.player_totems(
-            self.session.id,
-            self.session.player.pos,
-            self.session.vitals.totems_used,
-            self.session.event_source(),
-        );
+        let source = self.session.event_source();
+        world.player_totem(&self.session.player, &mut self.session.vitals.totem_burst, source);
         let moved = (self.session.player.pos - before).with_y(0.0).length();
         let env = simulation::survival::Env {
             respiration: crate::enchant::armor_level(
@@ -1326,10 +1326,10 @@ impl Agent {
         if self.session.sleeping.is_some() {
             self.session.vitals.time_since_rest = 0;
         }
-        // v1.0 Track 4: `FarmlandBlock.fallOn`, as the host's `Game::trample`.
-        let source = self.session.event_source();
         self.session.count_fall(hurts.landed);
-        world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
+        // v1.14 Track 8: dust of the block landed on, before its `fallOn`.
+        crate::particles::player_landing(&mut self.session.player, hurts.landed, hurts.landing_power, world);
+        self.session.land(world, hurts.landed);
         if hurts.fall > 0.0 || hurts.landed > 0.0 {
             let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
             self.emit(Event::Landed { damage: hurts.fall, landed: hurts.landed, on });
@@ -1342,12 +1342,21 @@ impl Agent {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
             world.douse_in_cauldron(self.session.player.pos, top);
         }
+        // v1.14 Track 8: entity event 67.
+        if hurts.drown > 0.0 {
+            let (pos, event) = (self.session.player.pos, crate::particles::Event::Drown);
+            world.particles.push(crate::particles::Request::Event { pos, event, data: 0 });
+        }
         // In the host's order (`Game::tick`); armor takes its share of the
         // types outside `#bypasses_armor` (lava, fire, magma, campfires and
         // stalactites), as `damage_player_armored` does for the host.
         // v1.0 R2: Poison and Wither first, as the rule tick's effects came
         // first before they went through the hurt path.
+        // v1.14 Track 3: the void and a smothering block before those, as in
+        // `LivingEntity.baseTick`.
         for (damage, cause) in [
+            (hurts.void, Cause::OUT_OF_WORLD),
+            (hurts.in_wall, Cause::IN_WALL),
             (hurts.poison, Cause::MAGIC),
             (hurts.wither, Cause::WITHER),
             (hurts.magic, Cause::MAGIC),
@@ -1361,6 +1370,8 @@ impl Agent {
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
             (hurts.campfire, Cause::CAMPFIRE),
+            (hurts.cactus, Cause::CACTUS),
+            (hurts.berries, Cause::SWEET_BERRY_BUSH),
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
@@ -1463,7 +1474,7 @@ impl Agent {
         self.session.player.pos = pos;
         self.previous_pos = pos;
         self.session.player.vel = DVec3::ZERO;
-        self.session.vitals.reset_fall();
+        self.session.vitals.reset_fall_at(pos.y);
         self.damage(crate::entity::pearl::DAMAGE, Cause::ENDER_PEARL);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
@@ -1517,19 +1528,22 @@ impl Agent {
         self.bite = (f64::from(step.progress) * EAT_TICKS as f64) as u32;
         // v1.0 gap Track 2h: Java's rhythm (`shouldEmitParticlesAndSounds`).
         if step.effects {
-            let held = self.session.consumable_in_hands(self.selected);
-            self.emit(if held == Some(Item::HONEY_BOTTLE) { Event::HoneyDrink } else { Event::Chew });
-            if let Some(item) = held.filter(|i| !i.is_drink()) {
-                self.emit(Event::EatParticles(item, 5));
+            use crate::content::consumption::MealSound;
+            match step.meal.map_or(MealSound::None, |m| m.sound) {
+                MealSound::Honey => self.emit(Event::HoneyDrink),
+                MealSound::Eat | MealSound::Drink => self.emit(Event::Chew),
+                MealSound::Named(event) => entities.named_sound(event, self.session.player.pos),
+                MealSound::None => {}
+            }
+            if let Some(meal) = step.meal.filter(|m| m.crumbs) {
+                self.emit(Event::EatParticles(meal.item, 5));
             }
         }
         if let Some(consumed) = step.completed {
-            if !consumed.item.is_drink() {
+            if step.meal.is_some_and(|m| m.crumbs) {
                 self.emit(Event::EatParticles(consumed.item, 16));
             }
-            if consumed.item == crate::content::chorus::CHORUS_FRUIT
-                && let Some(from) = self.session.chorus_teleport(world, entities)
-            {
+            if let Some(from) = self.session.finish_teleport(world, entities) {
                 self.emit(Event::ChorusTeleport(from));
             }
             self.damage(consumed.magic_damage, Cause::MAGIC);
@@ -1576,20 +1590,12 @@ impl Agent {
         self.bite as f32 / EAT_TICKS as f32
     }
 
-    /// Shows a remote player's eating progress (0..1) on this copy (LAN clients).
-    pub fn show_eating(&mut self, fraction: f32) {
-        self.bite = (fraction.clamp(0.0, 1.0) * EAT_TICKS as f32) as _;
-    }
-
     /// The targeted enchanting table and its offers for the held item.
     fn table_offers(&self, world: &World) -> Option<(IVec3, [crate::enchant::Offer; 3])> {
         let (pos, _) = self.target(world)?;
         let held = self.session.inventory.get(self.selected)?;
         (world.get_block(pos) == Some(Block::ENCHANTING_TABLE) && crate::enchant::table_accepts(held)).then(|| {
-            (
-                pos,
-                crate::enchant::offers(self.session.vitals.xp.seed, held.item, crate::enchant::bookshelves(world, pos)),
-            )
+            (pos, crate::enchant::offers(self.session.vitals.xp.seed, held, crate::enchant::bookshelves(world, pos)))
         })
     }
 
@@ -1619,7 +1625,7 @@ impl Agent {
         if out.item == Item::BOOK {
             out.item = Item::ENCHANTED_BOOK;
         }
-        for (e, l) in crate::enchant::offer_enchants(self.session.vitals.xp.seed, held.item, i, offer.cost) {
+        for (e, l) in crate::enchant::offer_enchants(self.session.vitals.xp.seed, held, i, offer.cost) {
             out.enchants.set(e, l);
         }
         let mut inv = self.session.inventory.clone();
@@ -1688,8 +1694,14 @@ impl Agent {
     /// agent killed this way drops everything. Returns the damage taken.
     pub fn hurt(&mut self, amount: f32, cause: impl Into<Cause>, knockback: DVec3, entities: &mut Entities) -> f32 {
         let cause = cause.into();
-        if knockback.with_y(0.0).length_squared() > 0.0 && self.shielded(amount, cause, -knockback, entities) {
-            return 0.0;
+        let mut amount = amount;
+        if knockback.with_y(0.0).length_squared() > 0.0
+            && let Some(left) = self.shielded(amount, cause, -knockback, entities)
+        {
+            if left <= 0.0 {
+                return 0.0;
+            }
+            amount = left;
         }
         self.hurt_through(amount, cause, true, knockback, None, entities)
     }
@@ -1697,8 +1709,9 @@ impl Agent {
     /// A raised shield facing `toward` (horizontally, from this agent to the
     /// attacker) stops the hit. v1.0 second gap round R3: a mob's axe
     /// disables it (`Player.blockUsingItem`), and the shield's block,
-    /// disable and break sounds play.
-    fn shielded(&mut self, amount: f32, cause: Cause, toward: DVec3, entities: &mut Entities) -> bool {
+    /// disable and break sounds play. The damage left of a hit it blocked,
+    /// none of it by a shield.
+    fn shielded(&mut self, amount: f32, cause: Cause, toward: DVec3, entities: &mut Entities) -> Option<f32> {
         let disables = entities.hit_disables_shield(cause);
         self.session.expect_hit(cause);
         let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
@@ -1706,7 +1719,7 @@ impl Agent {
         if hit.blocked {
             self.session.report_blocked(cause);
         }
-        hit.blocked
+        hit.blocked.then_some(hit.left)
     }
 
     /// Java's `setSprinting(false)` after a hit with extra knockback: held input stops
@@ -1725,15 +1738,19 @@ impl Agent {
         entities: &mut Entities,
     ) -> f32 {
         let cause = cause.into();
+        let mut amount = amount;
         if let Some(away) = hit.away()
-            && self.shielded(amount, cause, -away, entities)
+            && let Some(left) = self.shielded(amount, cause, -away, entities)
         {
             // A hoglin's or zoglin's `blockedByItem` tosses the agent all
             // the same (`HoglinBase.throwTarget`).
-            if entities.blocked_attacker_tosses(cause) {
-                self.session.thrown_while_blocking(hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+            if left <= 0.0 {
+                if entities.blocked_attacker_tosses(cause) {
+                    self.session.thrown_while_blocking(hit, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                }
+                return 0.0;
             }
-            return 0.0;
+            amount = left;
         }
         self.hurt_through(amount, cause, true, DVec3::ZERO, Some(hit), entities)
     }
@@ -1762,10 +1779,18 @@ impl Agent {
     /// reduce it, a shield raised toward the warden at `from` stops it, and it
     /// pushes by `push` (blocks per tick, before knockback resistance).
     pub fn hurt_sonic_boom(&mut self, damage: f32, push: DVec3, from: DVec3, entities: &mut Entities) -> f32 {
-        if self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities) {
+        let left = self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities);
+        if left.is_some_and(|left| left <= 0.0) {
             return 0.0;
         }
-        self.hurt_through(damage, Cause::SONIC_BOOM, false, push * crate::knockback::TICK_RATE, None, entities)
+        self.hurt_through(
+            left.unwrap_or(damage),
+            Cause::SONIC_BOOM,
+            false,
+            push * crate::knockback::TICK_RATE,
+            None,
+            entities,
+        )
     }
 
     /// v1.0 gap Track 8d: `GuardianAttackGoal.tick`'s two hits,
@@ -1812,8 +1837,7 @@ impl Agent {
         // `hurtArmor` call) or a zero hit.
         if wear > 0.0 {
             // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
-            let fire = cause.is(crate::simulation::damage::DamageTag::IsFire);
-            self.session.inventory.wear_armor_by(wear, fire);
+            self.session.inventory.wear_armor_by(wear, cause.kind);
         }
         self.session.sleeping = None;
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).
@@ -2636,6 +2660,13 @@ mod tests {
         }
         world.set_block(bed, Block::BED_FOOT);
         world.set_block(bed + IVec3::X, Block::BED_HEAD);
+        let mut respawn = |agent: &mut Agent, world: &mut World| {
+            let ready = !agent.hold_for_respawn_ground(world);
+            if ready {
+                agent.execute(Command::Respawn, world, &mut entities, &[]).unwrap();
+            }
+            ready
+        };
         let mut agent = Agent::new(DVec3::new(8.5, 150.0, 8.5));
         agent.spawn_bed = Some(bed);
         assert!(world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
@@ -2645,23 +2676,22 @@ mod tests {
         world.unload_test_column(west);
         assert!(!world.ground_loaded(bed, crate::session::BED_SEARCH_REACH));
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(!respawn(&mut agent, &mut world));
         assert!(agent.vitals.is_dead(), "still waiting");
         assert_eq!(agent.player.pos, bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), "held at the bed");
         assert_eq!(agent.previous_pos, agent.player.pos);
         world.load_test_column(west, 148);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
         assert!(!agent.vitals.is_dead());
         assert_eq!(agent.player.pos, beside, "beside the head (north), as when loaded");
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Err("player is alive".into()));
 
         // The bed's own column is out: the bed isn't forgotten as missing.
         world.unload_test_column(home);
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(false));
+        assert!(!respawn(&mut agent, &mut world));
         assert_eq!(agent.spawn_bed, Some(bed), "the bed is kept while it loads");
         world.load_test_column(home, 148);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
         assert_eq!(agent.player.pos, beside);
         assert_eq!(agent.spawn_bed, Some(bed));
 
@@ -2669,7 +2699,7 @@ mod tests {
         agent.spawn_bed = None;
         world.unload_test_column(west);
         agent.vitals.damage(100.0, "test", false);
-        assert_eq!(agent.respawn_when_loaded(&mut world, &mut entities), Ok(true));
+        assert!(respawn(&mut agent, &mut world));
     }
 
     /// v1.2 Track 5 (PLY-03c): the hold controller seats' and LAN guests'
@@ -2807,7 +2837,7 @@ mod tests {
         assert!(matches!(Command::parse("locate biome plains").unwrap(), Command::LocateBiome(Biome::Plains)));
         assert!(matches!(
             Command::parse("locate biome minecraft:crimson_forest").unwrap(),
-            Command::LocateNetherBiome(crate::world::nether_biome::NetherBiome::CrimsonForest)
+            Command::LocateBiome(Biome::CrimsonForest)
         ));
         assert!(tab_complete("/gamemode surv").unwrap().starts_with("/gamemode survival"));
     }

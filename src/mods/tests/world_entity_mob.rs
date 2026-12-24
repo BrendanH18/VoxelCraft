@@ -1403,3 +1403,25 @@ fn a_spawn_point_at_the_lowest_whole_number_is_outside_the_world() {
 }
 
 mod review;
+
+/// v1.14: a mod that takes a block away and puts back what it read. A hedge
+/// or a roof has no log in reach, and stays only while its leaves aren't
+/// taken for cut-off ones.
+#[test]
+fn a_leaf_put_back_as_it_was_read_stays() {
+    let mut s = Scene::new("w-leaf");
+    let (pos, p) = ([1, 60, 1], IVec3::new(1, 60, 1));
+    let natural = Block(7);
+    for mode in ["replace", "strict"] {
+        s.world().set_block(p, natural);
+        let read = s.ok(json!({"op": "world.block", "level": HERE, "pos": pos}));
+        assert_eq!(read["properties"]["persistent"], "false");
+        assert_eq!(s.ok(json!({"op": "world.state_id", "block": read})), 7);
+        s.put(pos, "air");
+        s.ok(json!({"op": "world.set_block", "level": HERE, "pos": pos, "block": read, "mode": mode}));
+        assert_eq!(s.world().get_block(p), Some(natural), "{mode}: {read}");
+        // It is still found by what was read of it.
+        let find = json!({"op": "world.find_blocks", "level": HERE, "from": pos, "to": pos, "block": read});
+        assert_eq!(s.ok(find), json!([pos]), "{mode}");
+    }
+}

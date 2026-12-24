@@ -55,6 +55,9 @@ pub struct State {
     pub(crate) long_jump: Option<Box<long_jump::LongJump>>,
     pub(crate) mid_jump_left: i32,
     pub horns: u8,
+    /// v1.14 Track 12: which horn a one-horned goat has: `hasLeftHorn` with
+    /// `hasRightHorn` gone (saved as `left_horn`, only when set).
+    pub left_horn: bool,
     pub horn_kind: u8,
     pub screaming: bool,
     /// `BreedGoal.partner`: its uid and latest position, kept by
@@ -75,6 +78,9 @@ pub struct State {
     pub shaking: bool,
     pub shake: f32,
     pub(crate) pet_ticks: u32,
+    /// v1.14 Track 5: `Chicken.isChickenJockey` (saved as `chicken_jockey`,
+    /// only when set).
+    pub chicken_jockey: bool,
 }
 
 /// R11b: Java 26.3's non-classic sound variants (`cow_sound_variant`,
@@ -190,6 +196,7 @@ impl State {
             long_jump: None,
             mid_jump_left: 0,
             horns: 2,
+            left_horn: false,
             horn_kind: 0,
             screaming: false,
             partner: None,
@@ -200,6 +207,7 @@ impl State {
             shaking: false,
             shake: 0.0,
             pet_ticks: 0,
+            chicken_jockey: false,
         }
     }
 }
@@ -240,7 +248,7 @@ impl MobKind {
                 matches!(food, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
                     && super::mounts::food(self, food).is_some()
             }
-            Self::Llama => {
+            Self::Llama | Self::TraderLlama => {
                 food == Item::from_block(crate::world::block::Block::HAY_BALE)
                     && super::mounts::food(self, food).is_some()
             }
@@ -278,20 +286,20 @@ impl MobKind {
                 | Self::Horse
                 | Self::Donkey
                 | Self::Llama
+                | Self::TraderLlama
                 | Self::Camel
                 | Self::Nautilus
         )
     }
     /// R11: Java's `Animal` class (`instanceof Animal`, which a boat's seat
     /// reads): the breedable kinds and the other `Animal` subclasses
-    /// (mules, trader llamas, undead horses, camel husks, parrots, polar
-    /// bears, zombie nautiluses, happy ghasts).
+    /// (mules, undead horses, camel husks, parrots, polar bears, zombie
+    /// nautiluses, happy ghasts).
     pub fn is_java_animal(self) -> bool {
         self.is_breedable()
             || matches!(
                 self,
                 Self::Mule
-                    | Self::TraderLlama
                     | Self::SkeletonHorse
                     | Self::ZombieHorse
                     | Self::CamelHusk
@@ -301,9 +309,15 @@ impl MobKind {
                     | Self::HappyGhast
             )
     }
-    /// Mates must match, except that a horse and a donkey make a mule.
+    /// Mates must match, except that a horse and a donkey make a mule. A
+    /// llama courts trader llamas too, never the other way around
+    /// (`BreedGoal`'s partner class is the animal's own).
     pub fn can_mate_with(self, other: MobKind) -> bool {
-        self == other || matches!((self, other), (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse))
+        self == other
+            || matches!(
+                (self, other),
+                (Self::Horse, Self::Donkey) | (Self::Donkey, Self::Horse) | (Self::Llama, Self::TraderLlama)
+            )
     }
 }
 /// `AgeableMob.getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
@@ -322,7 +336,9 @@ impl Mob {
                     && !a.sitting
                     && !a.pregnant
                     && (!matches!(self.kind, MobKind::Cat | MobKind::Wolf) || a.owner.is_some())
-                    && (!super::mounts::equine(self.kind) || self.mount.as_ref().is_some_and(|s| s.tame))
+                    // `AbstractHorse.canParent`: tamed and at full health.
+                    && (!super::mounts::equine(self.kind)
+                        || self.mount.as_ref().is_some_and(|s| s.tame) && self.health >= self.max_health())
             })
     }
     /// Feeding a baby removes 10% of its remaining growth time, rounded to
@@ -420,6 +436,7 @@ impl Entities {
         let m = self.mobs.get_mut(index)?;
         if !m.alive()
             || !m.baby
+            || m.age_lock_ticks > 0
             || (m.animal.is_none() && !matches!(m.kind, MobKind::SulfurCube | MobKind::Dolphin))
             // v1.8 Track 2: `#cannot_be_age_locked`, a pack's change first.
             || crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CannotBeAgeLocked, m.kind)
@@ -428,7 +445,10 @@ impl Entities {
             return None;
         }
         m.age_locked = !m.age_locked;
+        m.age_lock_ticks = 40;
         m.age = if m.kind == MobKind::Sniffer { -48000 } else { BABY_AGE };
+        // A turtle's age is this clock.
+        m.grow = 0.0;
         if m.age_locked {
             m.persistent = true;
         }
@@ -485,8 +505,14 @@ impl Entities {
             let pos = m.pos;
             m.expect_hit("player_attack", Some(super::trident::Owner::Player(player)));
             m.damage(f32::MAX, None, &mut self.rng);
-            let mut b = particles::Burst::new(particles::Kind::Effect, pos + DVec3::Y * 0.5, 12);
-            b.color = Some([0.2, 0.6, 0.15, 1.0]);
+            // v1.14 Track 8: `LivingEntity.tickEffects` of the poison over
+            // the twenty ticks it takes to die: one tick in four.
+            let shape = kind.shape();
+            let mut b = particles::Burst::one(particles::Kind::Effect, pos + DVec3::Y * shape.height * 0.5, DVec3::ONE);
+            b.count = 5;
+            b.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
+            let [r, g, b2] = crate::simulation::effects::Effect::Poison.colour().map(|c| f32::from(c) / 255.0);
+            b.color = Some([r, g, b2, 1.0]);
             self.particles.push(particles::Request::Burst(b));
             self.drop_loot_with_fire(kind, pos, 0, false, false);
             return Some(true);
@@ -494,6 +520,14 @@ impl Entities {
         // Untamed horses and foals take food through the mount rules (temper, healing, growth).
         if super::mounts::equine(m.kind) && (m.baby || !m.mount.as_ref().is_some_and(|s| s.tame)) {
             return None;
+        }
+        // v1.14 Track 5: and grown ones too, unless somebody rides them
+        // (`Animal.mobInteract` then).
+        if super::mount_feeding::feeds(m.kind)
+            && let Some(item) = food
+            && !m.mount.as_ref().is_some_and(|s| s.ridden())
+        {
+            return self.feed_mount(index, item, player).filter(|used| *used);
         }
         let (tame, owned) = {
             let a = m.animal.as_ref()?;
@@ -638,12 +672,8 @@ impl Entities {
             m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             self.animal_hearts(index);
         } else {
-            let pos = self.mobs[index].pos;
-            self.particles.push(particles::Request::Burst(particles::Burst::new(
-                particles::Kind::Smoke,
-                pos + DVec3::Y * 0.7,
-                7,
-            )));
+            let m = &self.mobs[index];
+            self.particles.push(particles::about_body(particles::Kind::Smoke, m.pos, m.shape(), 7, 0.5));
         }
         true
     }
@@ -671,7 +701,7 @@ impl Entities {
                 m.health = (m.health + heal).min(max_health);
             }
         }
-        m.persistent = true;
+        m.keep();
         // v1.0 Track 9: `Camel.handleEating` posts `eat`.
         if super::mounts::camel_like(m.kind) {
             self.post_mob_event(index, crate::world::vibration::GameEvent::Eat);
@@ -685,12 +715,11 @@ impl Entities {
         self.eating_sound(index);
         Some(true)
     }
+    /// Entity events 7 and 18 (`TamableAnimal.spawnTamingParticles`,
+    /// `Animal.handleEntityEvent`): seven hearts about it.
     pub(super) fn animal_hearts(&mut self, index: usize) {
         let m = &self.mobs[index];
-        let mut b = particles::Burst::new(particles::Kind::Heart, m.pos + DVec3::Y * (m.shape().height + 0.25), 7);
-        b.spread = DVec3::new(m.shape().half_width, 0.3, m.shape().half_width);
-        b.velocity_spread = DVec3::splat(0.02);
-        self.particles.push(particles::Request::Burst(b));
+        self.particles.push(particles::about_body(particles::Kind::Heart, m.pos, m.shape(), 7, 0.5));
     }
     /// Creates a species-appropriate baby; mounts can reuse this and then
     /// apply their own attribute/variant inheritance. Does not feed parents.
@@ -707,13 +736,14 @@ impl Entities {
         biome: Option<crate::world::terrain::Biome>,
     ) -> Mob {
         let (a, b) = (&self.mobs[first], &self.mobs[second]);
-        let kind = if a.kind == b.kind { a.kind } else { MobKind::Mule };
+        // `Llama.makeNewLlama`: the courting parent's own kind.
+        let kind = if a.kind == b.kind || a.kind.is_llama() { a.kind } else { MobKind::Mule };
         let mut child = Mob::new(kind, a.pos, self.rng.range(0.0, std::f32::consts::TAU));
         child.inherit_custom(a, b);
         super::mounts::inherit(&mut child, a, b, &mut self.rng);
         child.age = BABY_AGE;
         child.baby = true;
-        child.persistent = true;
+        child.keep();
         child.wool_color = inherit_color(a.wool_color, b.wool_color, &mut self.rng);
         let tame_wolf_health = child.custom_health().unwrap_or(40.0);
         if let Some(c) = child.animal.as_mut() {
@@ -814,10 +844,23 @@ impl Entities {
                     pos + DVec3::Y * (shape.height * 0.5 + 0.5),
                     1,
                 );
-                b.spread = DVec3::new(shape.half_width * 2.0, shape.height, shape.half_width * 2.0);
+                b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.5, shape.half_width * 2.0);
                 self.particles.push(particles::Request::Burst(b));
             }
+            // v1.14 Track 8: `AgeableMob.makeAgeLockedParticle`: every other
+            // tick after a golden dandelion, sinking from over its head as it
+            // locks and rising from there as it unlocks.
             let m = &mut self.mobs[i];
+            if m.age_lock_ticks > 0 {
+                if m.age_lock_ticks.is_multiple_of(2) {
+                    use particles::Kind;
+                    let (kind, up) = if m.age_locked { (Kind::PauseGrowth, 0.2) } else { (Kind::ResetGrowth, 0.0) };
+                    let mut b = particles::Burst::new(kind, pos + DVec3::Y * (shape.height * 1.1 + up), 1);
+                    b.spread = DVec3::new(shape.half_width * 2.0, shape.height * 0.1, shape.half_width * 2.0);
+                    self.particles.push(particles::Request::Burst(b));
+                }
+                m.age_lock_ticks -= 1;
+            }
             let Some(a) = m.animal.as_mut() else { continue };
             a.love = (a.love - dt).max(0.0);
             a.hearts -= dt;
@@ -831,7 +874,7 @@ impl Entities {
             let mate = |b: &Mob| {
                 b.simulation_active
                     && b.uid != m.uid
-                    && b.kind.can_mate_with(m.kind)
+                    && m.kind.can_mate_with(b.kind)
                     && b.ready_to_breed()
                     && b.ai != super::mob::Ai::Panic
             };
@@ -943,14 +986,23 @@ pub(super) fn save(a: &State) -> Value {
     if let Some(s) = a.sound_variant {
         v["sound_variant"] = json!(s.name());
     }
+    // v1.14 Track 12: written only when set.
+    if a.left_horn {
+        v["left_horn"] = json!(true);
+    }
     // R11c: written only when set.
     if a.more_carrot_ticks > 0 {
         v["more_carrot_ticks"] = json!(a.more_carrot_ticks);
+    }
+    // v1.14 Track 5: written only when set.
+    if a.chicken_jockey {
+        v["chicken_jockey"] = json!(true);
     }
     v
 }
 pub(super) fn load(a: &mut State, v: &Value) {
     a.sound_variant = v["sound_variant"].as_str().and_then(FarmVoice::from_name);
+    a.chicken_jockey = v["chicken_jockey"].as_bool().unwrap_or(false);
     a.more_carrot_ticks = v["more_carrot_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
     let timer =
         |key: &str, max: f32| v[key].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).clamp(0.0, max as f64) as f32;
@@ -968,6 +1020,7 @@ pub(super) fn load(a: &mut State, v: &Value) {
     a.mouth_time = timer("mouth_time", 30.0);
     a.perched = v["perched"].as_u64().filter(|n| *n < 2).map(|n| n as u8);
     a.horns = v["horns"].as_u64().unwrap_or(2).min(2) as u8;
+    a.left_horn = a.horns == 1 && v["left_horn"] == true;
     a.horn_kind = v["horn_kind"].as_u64().unwrap_or(0).min(7) as u8;
     a.screaming = v["screaming"].as_bool().unwrap_or(false);
     a.ram_cooldown = v["ram_cooldown"].as_f64().filter(|f| f.is_finite()).unwrap_or(30.0).clamp(0.0, 300.0) as f32;
@@ -1214,10 +1267,22 @@ impl State {
         self.jump_cooldown = long_jump::cooldown_seconds(rng);
         self.ram_cooldown = ram::cooldown_seconds(rng, false);
     }
+
+    /// `Goat.dropHorn`: either horn while it has both, then the other.
+    fn lose_horn(&mut self, rng: &mut Rng) {
+        self.left_horn = self.horns == 2 && rng.chance(0.5);
+        self.horns = self.horns.saturating_sub(1);
+    }
 }
 
 pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     super::armadillo::fresh(m, rng);
+    // v1.14 Track 12: `Goat.finalizeSpawn` takes one horn or the other off
+    // one grown goat in ten, here by a roll of its own so the shared
+    // stream is unchanged.
+    let seed = m.pos.x.to_bits().rotate_left(29) ^ m.pos.z.to_bits() ^ u64::from(m.yaw.to_bits()) ^ 0x60A7;
+    let mut horn = Rng::new(seed);
+    let loses_one = m.kind == MobKind::Goat && !m.is_baby() && horn.next_f32() < 0.1;
     let Some(a) = m.animal.as_mut() else { return };
     a.variant = if m.kind == MobKind::Parrot {
         rng.next_int(5) as u8
@@ -1230,6 +1295,9 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
         a.init_goat_cooldowns(rng);
         a.screaming = rng.chance(0.02);
         a.horn_kind = rng.next_int(4) as u8 + if a.screaming { 4 } else { 0 };
+        if loses_one {
+            a.lose_horn(&mut horn);
+        }
     }
 }
 impl Mob {
@@ -1297,7 +1365,7 @@ impl Mob {
     /// exact where they all are (armour, spawn bonuses on knockback
     /// resistance) and close otherwise.
     pub fn with_attribute_changes(&self, id: &str, game: f64) -> f64 {
-        let Some(a) = self.attributes.as_deref().filter(|a| a.instance(id).is_some()) else { return game };
+        let Some(a) = self.attributes.as_deref().filter(|a| a.touches(id)) else { return game };
         let d = super::attributes::by_id(id).expect("an attribute");
         let base = self.attribute_holder().default_base(d).unwrap_or(d.default);
         a.value(d, base, &[(game - base, super::attributes::Operation::AddValue)])
@@ -1306,7 +1374,7 @@ impl Mob {
     /// v1.8 Track 6: [`Mob::attribute_value`] when `/attribute` changed the
     /// attribute, else `None` (the game's own code, Java's defaults).
     pub fn changed_attribute(&self, id: &str) -> Option<f64> {
-        self.attributes.as_deref().filter(|a| a.instance(id).is_some()).map(|_| self.attribute_value(id))
+        self.attributes.as_deref().filter(|a| a.touches(id)).map(|_| self.attribute_value(id))
     }
 
     /// `getMaxHealth`.
@@ -1554,7 +1622,12 @@ impl Entities {
             m.health = m.max_health();
         }
         // v0.15 Track D: `VariantUtils.selectVariantToSpawn` by biome.
-        m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
+        let climate = crate::content::farm_variant::for_biome(biome.name());
+        m.set_farm_variant(climate);
+        // v1.14 Track 5: `Sheep.finalizeSpawn`'s wool, by the same climates.
+        if m.kind == MobKind::Sheep {
+            m.wool_color = m.wool_color.in_climate(climate);
+        }
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
             let builtin = matches!(biome, SnowyTaiga | Grove | IceCaves) as u8;
@@ -1576,7 +1649,8 @@ impl Entities {
         if (m.kind.is_breedable() || m.kind == MobKind::PolarBear) && m.kind != MobKind::Hoglin {
             let baby = match m.kind {
                 // FoxGroupData never rolls babies; the third fox on is one.
-                MobKind::Fox => pack_size >= 2,
+                // v1.14 Track 13: nor does AxolotlGroupData.
+                MobKind::Fox | MobKind::Axolotl => pack_size >= 2,
                 // R11d: `Strider.finalizeSpawn` hands every adult a fresh
                 // `AgeableMobGroupData(0.5F)` (or a jockey's `(0.0F)`) of
                 // size 0, so no pack member is rolled a baby.
@@ -1673,10 +1747,70 @@ mod tests {
         assert_eq!((e.mobs[0].age, e.mobs[0].baby), (BABY_AGE, true), "a locked baby stays one");
         let saved = super::super::nether::save_mob(&e.mobs[0]);
         assert_eq!(saved["age_locked"], true);
+        // `canUseGoldenDandelion`: not again while its 40 ticks of particles
+        // run (v1.14 Track 8).
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), None);
+        e.mobs[0].age_lock_ticks = 0;
         assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
         assert!(!e.mobs[0].age_locked);
         e.mobs[0].advance_animal_age(1200.0);
         assert!(!e.mobs[0].baby, "unlocked, it grows up");
+    }
+    /// `AgeableMob.makeAgeLockedParticle`: twenty over the 40 ticks after a
+    /// golden dandelion, `PAUSE_MOB_GROWTH` as it locks the age and
+    /// `RESET_MOB_GROWTH` as it frees it, from just over the baby's head.
+    #[test]
+    fn a_golden_dandelion_shows_what_it_did() {
+        use crate::particles::{Kind, Request};
+        let dandelion = Stack::new(crate::world::gen5_blocks::GOLDEN_DANDELION, 1);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let world = crate::physics::test_util::Grid::flat(1);
+        let mut e = Entities::new(7);
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 1.0, 0.5));
+        (e.mobs[0].age, e.mobs[0].baby) = (BABY_AGE, true);
+        for (kind, up) in [(Kind::PauseGrowth, 0.2), (Kind::ResetGrowth, 0.0)] {
+            assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+            let mut shown = Vec::new();
+            for _ in 0..60 {
+                e.tick_animals(0.05, &world, &ctx, &mut Vec::new());
+                let (pos, height) = (e.mobs[0].pos, e.mobs[0].shape().height);
+                shown.extend(e.particles.drain().filter_map(|r| match r {
+                    Request::Burst(b) if b.kind == kind => Some((b.pos.y - pos.y) - height * 1.1),
+                    _ => None,
+                }));
+            }
+            assert_eq!(shown.len(), 20, "{kind:?}");
+            assert!(shown.iter().all(|y| (y - up).abs() < 1e-6), "{kind:?} {shown:?}");
+        }
+    }
+
+    /// `AgeableMob.aiStep`'s `!isAgeLocked()` holds for a turtle, whose
+    /// growing is counted elsewhere.
+    #[test]
+    fn a_golden_dandelion_keeps_a_turtle_young() {
+        let dandelion = Stack::new(crate::world::gen5_blocks::GOLDEN_DANDELION, 1);
+        let mut e = Entities::new(7);
+        e.hatch_turtles(glam::IVec3::Y, 1);
+        e.grow_turtles(600.0);
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+        e.grow_turtles(10_000.0);
+        assert_eq!((e.mobs[0].age, e.mobs[0].baby, e.items.len()), (BABY_AGE, true, 0));
+        // Unlocked, it has its whole youth before it. A second flower waits
+        // for the first one's particles (`ageLockParticleTimer`).
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), None);
+        e.mobs[0].age_lock_ticks = 0;
+        assert_eq!(e.use_animal(0, Some(dandelion), PlayerId(4)), Some(true));
+        e.grow_turtles(1_199.0);
+        assert!(e.mobs[0].baby);
+        e.grow_turtles(2.0);
+        assert!(!e.mobs[0].baby);
     }
     #[test]
     fn tiny_steps_do_not_accelerate_growth() {

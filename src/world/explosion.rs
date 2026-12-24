@@ -1043,7 +1043,7 @@ impl World {
 /// item (`ItemEntity.areMergable`: only when the two fit in one stack) to
 /// at most 16, then starts a pile at `p` with what is left.
 fn add_or_append(piles: &mut Vec<(IVec3, Stack)>, mut stack: Stack, p: IVec3) {
-    let max = stack.item.max_stack();
+    let max = stack.max();
     for (_, pile) in piles.iter_mut() {
         if pile.stacks_with(&stack) && u32::from(pile.count) + u32::from(stack.count) <= u32::from(max) {
             let moved = max.min(PILE).saturating_sub(pile.count).min(stack.count);

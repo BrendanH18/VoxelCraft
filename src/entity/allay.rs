@@ -3,6 +3,7 @@
 //! v1.12 Track 5 gave it Java 26.4's `AllayAi` brain ([`brain`];
 //! docs/verification/2026-12-14-v1.12-track-5-mob-ai.md).
 use super::{Ctx, Entities, EntityEvent, ItemEntity, Mob, MobKind, MobWorld, PlayerId, Rng};
+use crate::particles::{Burst, Detail, Kind, Request};
 use crate::session::events::Trigger;
 use crate::{
     inventory::{Stack, stack_from_str, stack_to_string},
@@ -157,7 +158,13 @@ impl Entities {
                         .total_cmp(&eye.distance_squared(b.as_dvec3() + DVec3::splat(0.5)))
                 });
             if let Some(&p) = selected {
-                s.vibration = Some((p, eye.distance(p.as_dvec3() + DVec3::splat(0.5)).floor() as u16 + 1));
+                let source = p.as_dvec3() + DVec3::splat(0.5);
+                let ticks = eye.distance(source).floor() as u16;
+                s.vibration = Some((p, ticks + 1));
+                // v1.14 Track 8: `VibrationParticleOption`, as a sculk
+                // listener's ([`crate::world::vibration::VibrationData::signal`]).
+                let detail = Detail::Target { to: eye, ticks };
+                self.particles.push(Request::Burst(Burst::new(Kind::Vibration, source, 1).with(detail)));
             }
         }
         notes.clear();
@@ -409,11 +416,8 @@ impl Entities {
         self.spawn(MobKind::Allay, pos);
         self.mobs.last_mut().unwrap().allay.as_mut().unwrap().duplication_ticks = 6000;
         self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Allay(Sound::Duplicate), pos });
-        self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-            crate::particles::Kind::Heart,
-            pos + DVec3::Y * 0.5,
-            3,
-        )));
+        let shape = MobKind::Allay.shape();
+        self.particles.push(crate::particles::about_body(crate::particles::Kind::Heart, pos, shape, 3, 0.5));
         true
     }
 }

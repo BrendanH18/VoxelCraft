@@ -201,8 +201,6 @@ pub(crate) struct SculkState {
     /// Each player's health and armor last tick, for damage, death and
     /// equipment events; not saved.
     bodies: FxHashMap<PlayerId, (f32, [Option<crate::item::Item>; 4])>,
-    /// v1.0 Track 9: each player's totems used so far ([`World::player_totems`]).
-    totems: FxHashMap<PlayerId, u32>,
 }
 
 /// A player's movement as game events see it: Java's `moveDist`,
@@ -532,7 +530,9 @@ impl World {
                     continue;
                 };
                 let arrived = e.vibration.tick(tick, |d| d.floor().max(0.0) as u32, true);
+                let signal = e.vibration.signal(center(p));
                 self.sculk.entities.insert(key, e);
+                self.particles.extend(signal);
                 if let Some(info) = arrived {
                     self.sculk_receive(p, kind, info);
                 }
@@ -698,13 +698,7 @@ impl World {
         self.edit(p, cb::sculk_shrieker(true, can_summon, wet), false);
         self.schedule_redstone(p, SHRIEKING_TICKS, 0);
         self.sculk.sounds.push((center(p), SculkSound::Shriek));
-        self.particles.push(crate::particles::Request::Burst({
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, center(p) + DVec3::Y * 0.5, 6);
-            b.spread = DVec3::new(0.2, 0.1, 0.2);
-            b.velocity = DVec3::new(0.0, 0.08, 0.0);
-            b.color = Some([0.24, 0.75, 0.78, 1.0]);
-            b
-        }));
+        self.particles.push(crate::particles::Request::event(p, crate::particles::Event::Shriek, 0));
         self.emit_game_event(center(p), GameEvent::Shriek, source, None);
     }
 
@@ -897,14 +891,23 @@ impl World {
 
     /// v1.0 Track 9: a totem of undying saved the player
     /// (`checkTotemDeathProtection`'s `item_interact_finish`) since the last
-    /// call, by `Vitals::totems_used`. Nothing the first time a player is seen.
-    pub fn player_totems(&mut self, id: PlayerId, pos: DVec3, used: u32, source: EventSource) {
-        if self.remote {
+    /// call: `burst`, the player's `Vitals::totem_burst`, is full.
+    ///
+    /// v1.14 Track 7: and what entity event 35 shows everyone: `TOTEM_USE`
+    /// at the player and `createTrackingEmitter(entity, TOTEM_OF_UNDYING,
+    /// 30)`, a burst that follows the player for 30 ticks. Each tick asks
+    /// for its own share, since only the world here knows where the player is.
+    pub fn player_totem(&mut self, player: &crate::player::Player, burst: &mut u8, source: EventSource) {
+        if self.remote || *burst == 0 {
             return;
         }
-        if self.sculk.totems.insert(id, used).is_some_and(|last| used != last) {
-            self.emit_game_event(pos, GameEvent::ItemInteractFinish, source, None);
+        if *burst == crate::particles::TOTEM_TICKS {
+            self.emit_game_event(player.pos, GameEvent::ItemInteractFinish, source, None);
+            self.cue_sound(player.pos, crate::event_cues::Cue::TotemUse);
         }
+        *burst -= 1;
+        let (low, high) = player.collision_shape().aabb(player.pos);
+        self.particles.push(crate::particles::Request::totem((low + high) / 2.0, high - low));
     }
 
     /// An entity died at `pos` (Java `CatalystListener.handleGameEvent` for
@@ -936,10 +939,9 @@ impl World {
         self.schedule_redstone(q, BLOOM_TICKS, 0);
         self.sculk.sounds.push((center(q), SculkSound::Bloom));
         // `ParticleTypes.SCULK_SOUL`, two over the top.
-        let mut burst = crate::particles::Burst::new(crate::particles::Kind::SoulFlame, center(q) + DVec3::Y * 0.65, 2);
-        burst.spread = DVec3::new(0.2, 0.0, 0.2);
-        burst.velocity = DVec3::new(0.0, 0.03, 0.0);
-        self.particles.push(crate::particles::Request::Burst(burst));
+        let (top, spread) = (center(q) + DVec3::Y * 0.65, DVec3::new(0.2, 0.0, 0.2));
+        let souls = crate::particles::Burst::sent(crate::particles::Kind::SculkSoul, top, 2, spread, 0.0);
+        self.particles.push(crate::particles::Request::Burst(souls));
         true
     }
 

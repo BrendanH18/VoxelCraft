@@ -88,6 +88,11 @@ wakes adjacent comparators (both halves of a double chest).
 Wooden doors and fence gates respond to rising/falling power edges, preserving
 manual operation while power stays unchanged. Powered TNT primes once.
 
+Powered wire, lit torches, powered repeaters and levers, and lit redstone ore
+give off Java's red dust (v1.14): the wire in the colour of its power, the
+rest in full red. A comparator gives off none, as in Java. See
+[particles](particles.md).
+
 ## Reference contraptions
 
 `tests/contraptions` builds sixteen reference machines (clocks, piston
@@ -121,7 +126,8 @@ compares the game's per-tick states and update logs with them.
 ## Inputs, models and recipes
 
 Host right-click and generic CLI `place` call the same device use methods;
-gamepad views route through the host action path. Sneak-building bypasses use.
+gamepad views route through the host action path. Sneaking with something in
+either hand builds against a device instead of using it.
 Dust can toggle an isolated cross into a saved dot; the dot supplies power only
 below it. Mounted lever/buttons/torches, plates and diodes have compact shapes;
 wire, switches, torches and plates do not collide with walking entities.
@@ -137,7 +143,8 @@ rechecking after 30 ticks; stone buttons ignore arrows and release after 20.
 Contact inputs reuse a map and query only entity bounding-box cells. Spectators,
 dead and inactive players are excluded. Wooden and weighted plates also count
 XP orbs (0.5 box), primed TNT, minecarts, thrown items, ender pearls and eyes,
-splash potions, fireballs and fishing bobbers, as Java's `Entity` query does;
+splash potions, fireballs, fishing bobbers and falling blocks, as Java's
+`Entity` query does;
 the touch box is Java's 1/16-inset column (x and z 1/16 to 15/16, height 0.25).
 Bats (not implemented) would be excluded by `isIgnoringBlockTriggers`.
 Reference: pinned Java 26.3 `BasePressurePlateBlock` static initializer
@@ -348,7 +355,8 @@ resolves an item as `DispenserBlock.getDispenseMethod` does (the
   wind charges a block out at 1.0 (6.67), rockets half a block out at 0.5 (1).
   A fire charge launches a small fireball, which ignites where it lands.
 - Equippable items (armour, elytra, heads, carved pumpkins, shields,
-  saddles, horse and nautilus armour, carpets, harnesses) go into the empty
+  saddles, horse and nautilus armour, carpets, harnesses, and since v1.14
+  anything whose own `equippable` component says so) go into the empty
   slot of the first entity in front that `canEquipWithDispenser` allows: a
   mob that can pick up loot, a tamed horse, donkey, mule, camel or llama (a
   saddle, armour or carpet), a grown pig, strider or happy ghast (saddle or
@@ -368,7 +376,8 @@ resolves an item as `DispenserBlock.getDispenseMethod` does (the
   glass bottles fill at a full hive (honey) or from water; a water bottle
   turns dirt, coarse dirt or rooted dirt into mud; glowstone charges a
   respawn anchor (a full one keeps it); honeycomb waxes copper; bone meal
-  is spent only when it grew something; TNT is primed (kept without
+  grows the block in front, or seagrass and corals if that is water, and is
+  spent only when used; TNT is primed (kept without
   `tnt_explodes`); shulker boxes are placed.
 - Boats go a block up onto water in front, or onto water below an air cell;
   minecarts onto a rail in front or over one (through the cart API); an
@@ -553,9 +562,15 @@ and `FrontAndTop` in the pinned 26.3 server's bytecode
 Normal rails retain ids 500–509. Powered, detector and activator rail states
 use 1471–1506; 1469 is untouched. Special rails are straight or ascending only, as in
 Java 26.3 (`PoweredRailBlock` and the detector/activator rails use `RAIL_SHAPE_STRAIGHT`;
-only plain rails curve). Rail neighbour
-updates choose straight, corner and ascending connections, remove unsupported
-rails, and switch normal junction preference when powered. Both powered and
+only plain rails curve). A rail that is laid chooses its straight, corner or
+ascending shape from the rails around it and joins the ones that have an end
+free (`RailState.place`); between two higher rails it climbs to the south or
+west one. A rail that is there keeps its shape when a neighbour changes, so a
+rail laid beside the middle of a straight track leaves it straight. Only a
+plain rail with rails on three sides looks again, when the block that changed
+is a signal source: power switches which way the junction turns
+(`RailBlock.updateState`, v1.14 Track 1). Any change beside a rail that has
+lost its support drops it. Both powered and
 activator rails propagate along their own rail kind for eight additional rails
 from a directly powered rail. Detector rails emit strength 15 while a cart
 intersects their search box and recheck after 20 ticks; comparators read chest
@@ -661,7 +676,7 @@ no distance falloff (`0.75 × min(speed, 1)`, the underwater variant while
 their head is under water), both silent below 0.01 blocks a tick. They are
 original procedural sounds played as overlapping half-second stretches.
 
-Known gaps: textured cargo models (cargo is a coloured box). Arrows only burn
+Known gaps: arrows only burn
 with Flame, not after flying through fire or lava. A LAN guest hears the
 rolling sound the host plays but not its own inside sound. Mobs other than
 bats and ridden mounts count as pushable; Java's other `isPushable`
@@ -705,8 +720,9 @@ with instrument-specific timbre and octave plus semitone playback rate.
 
 Hooks (1557–1572) mount on solid horizontal faces and string items place
 tripwire (1573–1580). Opposing hooks connect across 1–40 string blocks, including
-chunk boundaries. Entities crossing the wire power both hooks with strength
-15; a hook strongly powers its supporting block. Occupancy rechecks every ten
+chunk boundaries. Entities crossing the wire, falling blocks among them, power
+both hooks with strength 15; a hook strongly powers its supporting block.
+Occupancy rechecks every ten
 game ticks. Cutting an armed string powers its hooks until their ten-tick
 recheck (`TripWireBlock.affectNeighborsAfterRemoval` updates them as a
 powered string); shears disarm before removal, so the line detaches at once.

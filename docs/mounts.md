@@ -10,7 +10,26 @@ seats and pick up nearby small mobs. Chest boats have one seat and 27 storage
 slots; sneak-use opens storage, as does use while riding. The keyboard
 storage screen supports normal click and shift-click transfers. Boats share
 the existing saved vehicle/rider plumbing with minecarts, including CLI and
-controller riders. Hulls, wood colours and animated paddles are procedural.
+controller riders.
+
+Since v1.14 Track 13
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md))
+boats, rafts and their chest versions have Java's models, with one original
+texture for each wood at Java's path (`textures/entity/boat/oak.png`,
+`textures/entity/chest_boat/bamboo.png`). No water shows inside a boat's
+hull, unless it is under water. Each paddle rows on its own, the hull rocks
+when it is hit and wobbles over a bubble column, and boats take the light
+of the place they float in. Cushions are drawn from Java's model and one
+texture for each colour.
+
+Since v1.14 Track 19
+([record](verification/2026-12-23-v1.14-track-19-standing.md)) minecarts have
+Java's model and one texture (`textures/entity/minecart/minecart.png`). They
+lie along their rails, slopes and bends included, rock when they are hit and
+take the light of the place. Each shows its own block at three quarters
+size, or the one a command gives it: `/summon minecart ~ ~ ~
+{DisplayState:"minecraft:glowstone",DisplayOffset:3}`, or `/data` on one that
+is there.
 
 Since v1.0 Track 7 boats run Java 26.3's `AbstractBoat` tick by tick
 ([record](verification/2026-11-25-v1.0-track-07-hostiles-mounts.md)): the
@@ -40,9 +59,17 @@ shivering slowdown. Sneak dismounts onto a nearby clear position away from lava.
 Horses spawn in plains/savannas, donkeys also in meadows; mules can be
 summoned. Use an empty hand to mount an untamed adult. Failed taming
 attempts add five temper, making later attempts more likely to succeed.
-Hearts indicate success. Wheat, sugar and apples heal and raise temper;
-golden carrots and apples are stronger. Hay heals twenty health points.
-Feeding foals speeds their twenty-minute growth.
+Hearts indicate success. Wheat, sugar, apples and (since v1.14) carrots
+heal and raise temper; golden carrots and apples are stronger. Hay heals twenty health points.
+Feeding foals speeds their twenty-minute growth. One bite can do several of
+these at once, and food that does none of them stays in the hand
+([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
+
+A rider whose eyes go under water leaves a mount in Java's
+`#dismounts_underwater`: horses, donkeys, mules, zombie horses, llamas,
+camels, pigs, striders, chickens, spiders, ravagers and happy ghasts (v1.14).
+The rider of a skeleton horse, a camel husk, a nautilus, a boat or a minecart
+stays on. The same goes for mobs that ride.
 
 A tamed horse needs a saddle for steering. Use horse armor to equip it;
 leather armor crafts from seven leather, while iron/gold/diamond armor and
@@ -58,8 +85,9 @@ Horse coats have seven colours and five marking patterns. Each has Java's
 random health (15–30), speed (0.1125–0.3375 attribute), and jump (0.4–1.0)
 distributions. Donkeys/mules use 0.175 speed and 0.5 jump. Hold jump to charge
 and release to jump; the blue charge bar replaces XP and mount hearts replace
-hunger while riding. Ridden horses, donkeys, mules and undead horses move by Java's
-`travelRidden` on land (v1.0 Track 7): step height 1, the jump strength
+hunger while riding (since v1.14 for every living mount, as Java's
+`extractVehicleHealth` does, up to 30 hearts). Ridden horses, donkeys, mules
+and undead horses move by Java's `travelRidden` on land (v1.0 Track 7): step height 1, the jump strength
 attribute as the launch speed, a 0.4 forward leap on a running jump. A fall
 hurts a horse `floor((fall − 6) × 0.5)`; only then does the rider take
 their own fall damage for the same distance. Since v1.0 gap Track 3 the
@@ -107,6 +135,17 @@ others within nine blocks fall in behind it as a caravan of up to ten, each
 following the one ahead until it is ridden, led itself, or left 16 blocks
 behind. Foals take a random strength up to the
 stronger parent's (rarely one more) and a parent's coat.
+
+Trader llamas are llamas in all of this since v1.14: a random coat and
+strength under the merchant's blue decor, tamed by riding, a chest, a carpet
+in place of the decor, breeding with their kind and with llamas. While the
+merchant leads one nobody gets on it. Use a lead of your own or shears on it to
+take it from the merchant. The merchant's lead falls as an item then, and
+also when either of them dies, when the llama boards a boat or minecart, and
+when the merchant leaves without it. It still leaves when its merchant's time
+is up, unless it is tamed, on a lead, ridden or named. A calf leaves in its
+own time too, 40 minutes, unless you tame it. A trader llama from an older
+save opens as it was: creamy, wild, and with one point of strength.
 
 Camels live in desert villages and need no taming: saddle one to steer it.
 Two players can ride; the rear rider moves forward when the front one gets

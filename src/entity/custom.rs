@@ -249,7 +249,12 @@ impl Entities {
     /// Makes the mob just spawned at the end of the list the custom mob
     /// `def`, at full health.
     pub fn dress_last(&mut self, def: &'static Definition) {
-        if let Some(m) = self.mobs.last_mut().filter(|m| m.kind == def.base) {
+        self.dress(self.mobs.len().wrapping_sub(1), def);
+    }
+
+    /// [`Entities::dress_last`] for mob `idx`.
+    pub fn dress(&mut self, idx: usize, def: &'static Definition) {
+        if let Some(m) = self.mobs.get_mut(idx).filter(|m| m.kind == def.base) {
             m.custom = Some(Box::new(Custom::new(def)));
             m.health = m.max_health();
         }

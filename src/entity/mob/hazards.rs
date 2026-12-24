@@ -21,7 +21,11 @@
 //! - Cobwebs (`WebBlock.entityInside`, `Entity.makeStuckInBlock`): a mob
 //!   inside one moves (0.25, 0.05, 0.25) of its motion, or (0.5, 0.25, 0.5)
 //!   under Weaving, its motion stops and its fall is forgotten. Spiders
-//!   (`Spider.makeStuckInBlock`) and the Wither aren't held.
+//!   (`Spider.makeStuckInBlock`) and the Wither aren't held. v1.14 Track 3:
+//!   a sweet berry bush does the same with (0.8, 0.75, 0.8), but not to
+//!   foxes and bees.
+//! - v1.14 Track 3: the void, a suffocating block round the eyes, and the
+//!   blocks that hurt by touch (`world::hazards`; [`Mob::touch_hazards`]).
 //! - Sun protection (`Mob.burnUndead`): an undead mob with anything on its
 //!   head doesn't catch fire in daylight; on each sun-burn tick a damageable
 //!   helmet takes 0 or 1 points instead, through Unbreaking, and breaks at
@@ -74,7 +78,9 @@ pub fn safe_fall_distance(kind: MobKind) -> f64 {
 /// What the landing block's `fallOn` hands `causeFallDamage`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Landing {
-    /// Blocks added to the distance fallen.
+    /// How much of the distance fallen counts.
+    pub share: f64,
+    /// Blocks added to it.
     pub extra: f64,
     /// The `damageModifier`.
     pub modifier: f32,
@@ -82,19 +88,28 @@ pub struct Landing {
     pub cause: Cause,
 }
 
+impl Landing {
+    /// The `fallDistance` a fall of `distance` blocks is handed on as.
+    pub fn fallen(&self, distance: f64) -> f64 {
+        distance * self.share + self.extra
+    }
+}
+
 /// `Block.fallOn` for a mob landing on `below`: `causeFallDamage(distance,
-/// 1, fall)`, with `HayBlock`'s and `HoneyBlock`'s 0.2, `SlimeBlock`'s 0
-/// (a mob never sneaks), `PointedDripstoneBlock`'s `distance + 2.5`, 2 and
-/// `stalagmite` on an upward tip; `PowderSnowBlock` calls nothing (only a
-/// sound), which is `None`. `BedBlock` has no `fallOn` in 26.3: a bed
-/// bounces but doesn't soften the landing.
+/// 1, fall)`, half the distance on a bed or a shelf mushroom, with
+/// `HayBlock`'s and `HoneyBlock`'s 0.2, `SlimeBlock`'s 0 (a mob never
+/// sneaks), `PointedDripstoneBlock`'s `distance + 2.5`, 2 and `stalagmite`
+/// on an upward tip; `PowderSnowBlock` calls nothing (only a sound), which
+/// is `None`.
 pub fn landing(below: Option<Block>) -> Option<Landing> {
-    let fall = |modifier| Some(Landing { extra: 0.0, modifier, cause: Cause::FALL });
+    let share = f64::from(1.0 - crate::player::fall_distance_reduction(below));
+    let fall = |modifier| Some(Landing { share, extra: 0.0, modifier, cause: Cause::FALL });
     match below {
         Some(b) if b == crate::world::scaffolding::POWDER_SNOW => None,
         Some(b) if b == crate::world::stone_blocks::SLIME_BLOCK => fall(0.0),
         Some(b) if b.base() == Block::HAY_BALE || b == Block::HONEY_BLOCK => fall(0.2),
         Some(b) if crate::world::speleothem::stalagmite_tip(b) => Some(Landing {
+            share,
             extra: crate::world::speleothem::STALAGMITE_FALL_EXTRA,
             modifier: crate::world::speleothem::STALAGMITE_FALL_MULTIPLIER,
             cause: Cause::STALAGMITE,
@@ -129,7 +144,25 @@ pub fn fall_damage(kind: MobKind, distance: f64, modifier: f32, jump_boost: u32)
     damage.max(0) as f32
 }
 
+/// v1.14 Track 8: `LivingEntity.calculateFallPower` in whole blocks, none
+/// for a fall within the `safe` distance.
+pub(super) fn landing_power(distance: f64, safe: f64) -> u16 {
+    (distance + 1.0e-6 - safe).clamp(0.0, 1000.0) as u16
+}
+
 impl Mob {
+    /// Its `SAFE_FALL_DISTANCE`, with Jump Boost's and `/attribute`'s changes.
+    pub(super) fn safe_fall(&self) -> f64 {
+        self.changed_attribute("safe_fall_distance").unwrap_or_else(|| {
+            let base = if super::super::mounts::equine(self.kind) {
+                super::equine::SAFE_FALL
+            } else {
+                safe_fall_distance(self.kind)
+            };
+            base + f64::from(self.effects.jump_boost())
+        })
+    }
+
     /// v1.8 Track 6: [`fall_damage`] with `/attribute`'s changes to
     /// `safe_fall_distance` and `fall_damage_multiplier`.
     pub(crate) fn fall_damage(&self, distance: f64, modifier: f32) -> f32 {
@@ -163,6 +196,13 @@ pub fn web_multiplier(weaving: bool) -> DVec3 {
     }
 }
 
+fn berry_bush(b: Block) -> bool {
+    crate::world::overworld_blocks::berry_age(b).is_some()
+}
+
+/// `SweetBerryBushBlock.entityInside`'s speed multiplier.
+const BUSH_MULTIPLIER: DVec3 = DVec3::new(0.8_f32 as f64, 0.75, 0.8_f32 as f64);
+
 impl Mob {
     /// Damage of a known type: armor, Protection and the type's own
     /// protection enchantments see it.
@@ -173,13 +213,99 @@ impl Mob {
         killed
     }
 
-    /// The cobweb hold on this move, if the mob is inside one.
-    pub(super) fn web_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider | MobKind::Wither) {
+    /// v1.14 Track 3: `LivingEntity.isSleeping`: a villager in bed, or a fox
+    /// (`Fox.isSleeping`).
+    fn asleep(&self) -> bool {
+        self.villager.as_ref().is_some_and(|v| v.sleeping) || self.animal.as_ref().is_some_and(|a| a.sleeping)
+    }
+
+    /// `Cat.isSteppingCarefully` and `Ocelot`'s: while they crouch (stalking,
+    /// or shy of a player with food).
+    fn steps_carefully(&self) -> bool {
+        self.feline_pose().0
+    }
+
+    /// v1.14 Track 3: what the world does to a living body after the tick's
+    /// move, `moved` from where the tick began. `LivingEntity.baseTick`
+    /// checks the void (`onBelowWorld`, 4) and a block round the eyes
+    /// (`isInWall`, 1); `Entity.applyEffectsFromBlocks` then steps on a
+    /// magma block and meets cacti, berry bushes and campfires. The hurt
+    /// cooldown spaces them all.
+    pub(super) fn touch_hazards<W: BlockSource + ?Sized>(&mut self, world: &W, moved: DVec3, rng: &mut super::Rng) {
+        use crate::simulation::effects::Effect;
+        use crate::world::hazards;
+        if !self.alive() {
+            return;
+        }
+        self.settle_size(world);
+        // A block or the void angers nobody (`setLastHurtByMob` has no mob).
+        let provoked = self.provoked;
+        if physics::below_world(world, self.pos) {
+            self.damage_from(crate::simulation::survival::VOID_DAMAGE, Cause::OUT_OF_WORLD, rng);
+        }
+        // `Vex.isAffectedByBlocks`, and its `noPhysics` for `isInWall`.
+        if self.kind == MobKind::Vex {
+            return;
+        }
+        let shape = self.shape();
+        if self.alive() && !self.asleep() && hazards::in_wall(world, self.look_eye(), shape.half_width * 2.0) {
+            self.damage_from(1.0, Cause::IN_WALL, rng);
+        }
+        let fire_proof = self.fire_immune()
+            || self.effects.has(Effect::FireResistance)
+            || crate::enchant::armor_level(&self.worn_stacks(), crate::enchant::Enchantment::FrostWalker) > 0;
+        if self.alive()
+            && self.on_ground
+            && self.riding.is_none()
+            && !fire_proof
+            && !self.steps_carefully()
+            && hazards::hot_floor(world, self.on_pos_legacy(world))
+        {
+            self.touch_hurt(1.0, Cause::HOT_FLOOR, rng);
+        }
+        let (min, max) = shape.aabb(self.pos);
+        let contact = hazards::touching(world, min, max);
+        if contact != hazards::Contact::default() {
+            if contact.cactus && self.alive() {
+                self.touch_hurt(1.0, Cause::CACTUS, rng);
+            }
+            // A passenger's own tick moves it nowhere.
+            let moved = if self.riding.is_some() { 0.0 } else { moved.x.abs().max(moved.z.abs()) };
+            if contact.berries
+                && self.alive()
+                && !matches!(self.kind, MobKind::Fox | MobKind::Bee)
+                && hazards::pricks(moved)
+            {
+                self.touch_hurt(1.0, Cause::SWEET_BERRY_BUSH, rng);
+            }
+            if contact.campfire > 0.0 && self.alive() && !fire_proof {
+                self.damage_from(contact.campfire, Cause::CAMPFIRE, rng);
+            }
+        }
+        self.provoked = provoked;
+    }
+
+    /// A block's hit, which a sulfur cube holding a block shrugs off
+    /// (`#sulfur_cube_with_block_immune_to`).
+    fn touch_hurt(&mut self, amount: f32, cause: Cause, rng: &mut super::Rng) {
+        if !self.sulfur_shrugs_off(cause.kind) {
+            self.damage_from(amount, cause, rng);
+        }
+    }
+
+    /// `Entity.makeStuckInBlock`: the hold on this move of the cobweb or
+    /// berry bush the mob is inside, if any. Spiders pass through webs
+    /// (`Spider.makeStuckInBlock`), foxes and bees through bushes
+    /// (`SweetBerryBushBlock.entityInside`), the Wither through both.
+    pub(super) fn stuck_hold<W: BlockSource + ?Sized>(&self, world: &W) -> Option<DVec3> {
+        let inside = |test: fn(Block) -> bool| physics::touches_block(world, self.pos, self.shape(), test);
+        if self.kind == MobKind::Wither || !inside(|b| b == Block::COBWEB || berry_bush(b)) {
             return None;
         }
-        physics::touches_block(world, self.pos, self.shape(), |b| b == Block::COBWEB)
-            .then(|| web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)))
+        if !matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && inside(|b| b == Block::COBWEB) {
+            return Some(web_multiplier(self.effects.has(crate::simulation::effects::Effect::Weaving)));
+        }
+        (!matches!(self.kind, MobKind::Fox | MobKind::Bee) && inside(berry_bush)).then_some(BUSH_MULTIPLIER)
     }
 
     /// `checkFallDamage` after a move from `from_y`: the fall grows, resets
@@ -201,6 +327,12 @@ impl Mob {
         if self.in_water || through_water || climbing || slow_falling {
             self.fall_distance = 0.0;
         } else {
+            // v1.14 Track 3: `applyEffectsFromBlocks` asks the blocks the
+            // mob is in before it adds the move: a cobweb or a berry bush
+            // forgets the fall down to it.
+            if self.fall_distance > 0.0 && self.stuck_hold(world).is_some() {
+                self.fall_distance = 0.0;
+            }
             self.fall_distance += (from_y - self.pos.y).max(0.0);
         }
         // v1.9 Track 6: Java 26.4's `getFallDistanceMultiplier`, 0.5 in lava
@@ -221,7 +353,7 @@ impl Mob {
             if distance > 0.0
                 && let Some(l) = landing(below)
             {
-                let fallen = distance + l.extra;
+                let fallen = l.fallen(distance);
                 let damage = self.fall_damage(fallen, l.modifier);
                 if damage > 0.0 {
                     self.pending_fall += damage;
@@ -234,8 +366,10 @@ impl Mob {
         }
     }
 
-    /// R11: a landing after `distance` blocks on farmland (`fallOn`).
+    /// R11: a landing after `distance` blocks on farmland (`fallOn`), and
+    /// v1.14 Track 8 the dust it throws up.
     pub(crate) fn note_landing(&mut self, below: Option<Block>, distance: f64) {
+        self.landing_power = landing_power(distance, self.safe_fall());
         if distance > 0.0 && below.is_some_and(Block::is_farmland) {
             self.trample = Some((super::super::item::below_pos(self.pos), distance));
         }
@@ -287,7 +421,7 @@ impl Mob {
         use super::super::equipment::Slot;
         let Some(head) = self.equipment.get(Slot::Head).copied() else { return false };
         if rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
-            && let Some(max) = head.item.durability()
+            && let Some(max) = head.durability()
         {
             let points = rng.next_int(2) as u16;
             let worn = (0..points).filter(|_| crate::enchant::wears(head.enchants, true, rng.next_f32())).count();
@@ -323,6 +457,30 @@ mod tests {
         assert_eq!(modifier(Block::HAY_BALE), 0.2);
         assert_eq!(modifier(Block::STONE), 1.0);
         assert_eq!(modifier(crate::world::stone_blocks::SLIME_BLOCK), 0.0);
+        // `Blocks.BED` and `SHELF_MUSHROOM`: `fallDistanceReduction(0.5F)`,
+        // which the straw bed hasn't.
+        let counts = |b| landing(Some(b)).unwrap().fallen(20.0);
+        assert_eq!(counts(Block::colored_bed(crate::color::DyeColor::Lime, false)), 10.0);
+        assert_eq!(counts(crate::world::gen5_blocks::shelf_mushroom(crate::world::block::Facing::North, 0)), 10.0);
+        assert_eq!(counts(Block(crate::world::colour_blocks::STRAW_BED_ORIGIN)), 20.0);
+        assert_eq!(counts(Block::STONE), 20.0);
+    }
+
+    /// `Cat.isSteppingCarefully` and `Ocelot.isSteppingCarefully`: one that
+    /// crouches to stalk its prey doesn't burn on magma.
+    #[test]
+    fn a_stalking_cat_steps_carefully_over_magma() {
+        let mut world = Grid::flat(0);
+        world.set(glam::IVec3::new(0, -1, 0), Block::MAGMA);
+        for kind in [MobKind::Cat, MobKind::Ocelot] {
+            for crouching in [true, false] {
+                let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
+                (m.on_ground, m.feline_mut().crouching) = (true, crouching);
+                let full = m.health;
+                m.touch_hazards(&world, DVec3::ZERO, &mut Rng::new(1));
+                assert_eq!(m.health, if crouching { full } else { full - 1.0 }, "{kind:?}, crouching {crouching}");
+            }
+        }
     }
 
     use crate::entity::{Rng, equipment::Slot};
@@ -442,7 +600,10 @@ mod tests {
             crate::world::gen5_blocks::SULFUR_SPIKE,
             Block::STONE,
         ] {
-            assert_eq!(landing(Some(other)).unwrap(), Landing { extra: 0.0, modifier: 1.0, cause: Cause::FALL });
+            assert_eq!(
+                landing(Some(other)).unwrap(),
+                Landing { share: 1.0, extra: 0.0, modifier: 1.0, cause: Cause::FALL }
+            );
         }
         assert_eq!(landing(Some(crate::world::scaffolding::POWDER_SNOW)), None, "powder snow calls nothing");
         // A zombie dropped from 25.5 onto a tip whose top is 11/16 up.

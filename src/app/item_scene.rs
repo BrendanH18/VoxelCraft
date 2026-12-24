@@ -34,7 +34,7 @@ impl Game {
             }),
             left_handed: self.settings.left_handed,
             shift: self.modifiers.shift_key(),
-            fishing: self.mobs.entities.has_bobber(session.id),
+            fishing: self.mobs.entities.has_bobber(self.own_id()),
             team: self.scoreboard.team_of(viewer).and_then(|t| t.color).map(|c| c.rgb()),
             frozen: !self.tick_rate.runs_normally(),
             keys: Vec::new(),

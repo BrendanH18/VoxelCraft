@@ -21,6 +21,7 @@
 //! wake-up goal: `InfestedBlock.spawnInfestation` puts it at the block's
 //! bottom centre with `spawnAnim`.
 use super::{Entities, EntityEvent, MobKind, MobWorld};
+use crate::particles::{Kind, about_body};
 use crate::world::block::Block;
 use crate::world::infested;
 use glam::{DVec3, IVec3};
@@ -91,14 +92,8 @@ impl Entities {
     }
 
     /// `Mob.spawnAnim`: twenty poof particles over the body.
-    fn spawn_anim(&mut self, at: DVec3, kind: MobKind) {
-        let shape = kind.shape();
-        let mut burst =
-            crate::particles::Burst::new(crate::particles::Kind::Poof, at + DVec3::Y * shape.height * 0.5, 20);
-        burst.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
-        burst.forced = true;
-        burst.velocity_spread = DVec3::splat(0.02);
-        self.particles.push(crate::particles::Request::Burst(burst));
+    pub(super) fn spawn_anim(&mut self, at: DVec3, kind: MobKind) {
+        self.particles.push(about_body(Kind::Poof, at, kind.shape(), 20, 0.0));
     }
 
     /// Per update, for every active silverfish: its merge and wake-up
@@ -147,7 +142,7 @@ impl Entities {
                     if s.look_for_friends == 0 {
                         for cell in wake_scan(pos.floor().as_ivec3()) {
                             let Some(b) = world.block(cell) else { continue };
-                            let Some(host) = infested::host(b) else { continue };
+                            let Some(host) = infested::host_state(b) else { continue };
                             if griefing {
                                 // `destroyBlock(testPos, true, silverfish)`.
                                 events.push(EntityEvent::AnimalBlock { cell, from: b, to: Block::AIR, by: Some(uid) });

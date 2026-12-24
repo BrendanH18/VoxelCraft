@@ -245,9 +245,7 @@ impl Actor<'_> {
             return;
         }
         if pressed && !self.equip_held() && !self.start_draw() {
-            if self.held().is_none_or(|i| i.food().is_none()) {
-                self.hand.swing();
-            }
+            self.hand.swing();
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
             // block isn't used or built on. The client's `useItem` follows,
             // so the off-hand bow, spyglass and shield below still work.
@@ -266,10 +264,9 @@ impl Actor<'_> {
             // or a shield held in either hand.
             // v1.2 Track 7 (UX-03c): raising a spyglass or shield is
             // `useItem` succeeding too: that hand dips (`itemUsed`).
-            let in_main =
-                |s: &Self, item: Item| s.session.inventory.get(s.body.actions.selected).is_some_and(|h| h.item == item);
+            let held = self.session.inventory.get(self.body.actions.selected).map(|s| s.item);
             if !did && self.session.start_scoping(self.body.actions.selected) {
-                let main = in_main(self, Item::SPYGLASS);
+                let main = held == Some(Item::SPYGLASS);
                 self.hand.item_used(!main);
                 // `SpyglassItem.use`: `player.playSound(SPYGLASS_USE, 1, 1)`.
                 let at = self.session.player.pos;
@@ -279,11 +276,13 @@ impl Actor<'_> {
                 && self.session.consumable_in_hands(self.body.actions.selected).is_none()
                 && self.session.start_blocking(self.body.actions.selected)
             {
-                let main = in_main(self, Item::SHIELD);
+                let main = self.session.shield_hand(self.body.actions.selected)
+                    == Some(voxelcraft::session::hands::Hand::Main);
                 self.hand.item_used(!main);
                 // v1.0 Track 9: raising a shield is `startUsingItem`.
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             }
+            self.keep_still(did);
             self.body.action_cooldown = ACTION_REPEAT;
         } else if !pressed {
             if self.session.stop_scoping() {
@@ -301,6 +300,20 @@ impl Actor<'_> {
             if let Some(shot) = self.session.release_draw(self.body.actions.selected, self.world, self.entities) {
                 self.present_shot(shot);
             }
+        }
+    }
+
+    /// v1.14 Track 7: a click that starts using an item doesn't swing the
+    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does. One that
+    /// nothing answered (`did`) is a meal's, which starts in [`Self::eat`].
+    fn keep_still(&mut self, did: bool) {
+        use voxelcraft::content::item_use::UseAnimation;
+        let slot = self.body.actions.selected;
+        let using = self.session.using(slot);
+        if using.is_some_and(|u| u.animation != UseAnimation::Bundle)
+            || !did && self.session.held_up_by_use(slot, self.world, self.sneaking)
+        {
+            self.hand.take_back_swing();
         }
     }
 
@@ -337,7 +350,8 @@ impl Actor<'_> {
             // v1.0 second gap round R5: an off-hand use swings that hand
             // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
-            self.guarded_use(false);
+            let did = self.guarded_use(false);
+            self.keep_still(did);
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -347,7 +361,6 @@ impl Actor<'_> {
         if let Some(stroke) =
             self.session.tick_brushing(self.body.actions.selected, acting && self.body.right_held, self.world)
         {
-            self.hand.swing();
             brush_sound(self.audio, stroke);
         }
         // v1.0 gap track 6: held use throws a bundle's contents out.
@@ -411,6 +424,21 @@ impl Actor<'_> {
         self.body.actions.breaking = self.session.breaking(self.world);
     }
 
+    /// The random teleport of something eaten, or of a stack that saved the
+    /// player's life.
+    pub(super) fn finish_teleport(&mut self) {
+        let Some(from) = self.session.finish_teleport(self.world, self.entities) else { return };
+        // `TeleportRandomlyConsumeEffect`: `CHORUS_FRUIT_TELEPORT` where the
+        // player landed, `PLAYERS`, 1, 1 (v1.2 Track 5, UX-02: not where
+        // they left), and its two particle events.
+        let to = self.session.player.pos;
+        self.audio.play_event(voxelcraft::event_cues::Cue::ChorusFruitTeleport, Some(to), None);
+        let shape = self.session.player.collision_shape();
+        for effect in voxelcraft::content::chorus::teleport_effects(from, to, shape) {
+            self.world.particles.push(effect);
+        }
+    }
+
     /// Held use advances the shared fixed-tick consumption clock.
     fn eat(&mut self, acting: bool) {
         let slot = self.body.actions.selected;
@@ -418,10 +446,8 @@ impl Actor<'_> {
         // click that placed a block doesn't also eat off-hand food.
         let off_allowed =
             !self.body.main_used || self.session.consuming() || self.session.consumption_duration(slot).is_ok();
-        let held = if off_allowed { self.session.consumable_in_hands(slot).or(self.held()) } else { self.held() };
-        let drink = held.is_some_and(Item::is_drink);
-        let food = held.and_then(|i| i.food());
-        let hungry = held.is_some_and(|item| self.session.can_eat(item));
+        // v1.14 Track 6: as the stack's own `consumable` has it, or the item.
+        let meal = if off_allowed { self.session.meal_in_hands(slot) } else { None };
         let targeted = self.session.block_target(self.world).and_then(|(pos, _)| self.world.get_block(pos));
         // Right-clicking a composter fills it instead, as in Java. A statue
         // consumes block use before food or drink, except when sneaking.
@@ -433,11 +459,8 @@ impl Actor<'_> {
         let statue_use = !self.session.consuming()
             && !self.sneaking
             && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
-        let using = acting
-            && self.body.right_held
-            && !statue_use
-            && !mudding
-            && (drink || (food.is_some() && hungry && !composting));
+        let using =
+            acting && self.body.right_held && !statue_use && !mudding && meal.is_some_and(|m| m.drink || !composting);
         if !using {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;
@@ -463,35 +486,26 @@ impl Actor<'_> {
             // at the player (honey's own; R16: eating and drinking their own
             // events), drinking at 0.5 and 0.9 to 1.
             let at = self.session.player.pos;
-            if held == Some(Item::HONEY_BOTTLE) {
-                self.audio.play(Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0));
-            } else if drink {
-                self.audio.play_event(voxelcraft::event_cues::Cue::GenericDrink, Some(at), None);
-            } else {
-                self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None);
+            use voxelcraft::content::consumption::MealSound;
+            match step.meal.map_or(MealSound::None, |m| m.sound) {
+                MealSound::Honey => self.audio.play(Sound::HoneyDrink, Some(at), 0.5, (0.9, 1.0)),
+                MealSound::Drink => {
+                    self.audio.play_event(voxelcraft::event_cues::Cue::GenericDrink, Some(at), None);
+                }
+                MealSound::Eat => self.audio.play_event(voxelcraft::event_cues::Cue::GenericEat, Some(at), None),
+                MealSound::Named(event) => self.entities.named_sound(event, at),
+                MealSound::None => {}
             }
-            if let Some(item) = held.filter(|_| !drink) {
-                self.eating_particles(item, 5, before.to_bits());
+            if let Some(meal) = step.meal.filter(|m| m.crumbs) {
+                self.eating_particles(meal.item, 5, before.to_bits());
             }
         }
         if let Some(consumed) = step.completed {
-            if !drink {
+            if step.meal.is_some_and(|m| m.crumbs) {
                 self.eating_particles(consumed.item, 16, before.to_bits() ^ 0x16);
             }
-            // v0.16 Track A: chorus fruit teleports (`CHORUS_FRUIT_TELEPORT`, `PLAYERS`).
-            if consumed.item == voxelcraft::content::chorus::CHORUS_FRUIT
-                && let Some(from) = self.session.chorus_teleport(self.world, self.entities)
-            {
-                // `TeleportRandomlyConsumeEffect`: `CHORUS_FRUIT_TELEPORT`
-                // where the player landed, `PLAYERS`, 1, 1 (v1.2 Track 5,
-                // UX-02: not where they left), and its two particle events.
-                let to = self.session.player.pos;
-                self.audio.play_event(voxelcraft::event_cues::Cue::ChorusFruitTeleport, Some(to), None);
-                let shape = self.session.player.collision_shape();
-                for effect in voxelcraft::content::chorus::teleport_effects(from, to, shape) {
-                    self.world.particles.push(effect);
-                }
-            }
+            // v0.16 Track A: chorus fruit teleports.
+            self.finish_teleport();
             self.requests.push(Request::MagicDamage(consumed.magic_damage));
         }
     }
@@ -506,7 +520,7 @@ impl Actor<'_> {
         // v1.0 second gap round R3: the equip sound (`Equippable.equipSound`,
         // the elytra's too) plays from the slot change, as `onEquipItem`
         // plays it for every way into the slot (`PlayerSession::equip_sounds`).
-        self.session.equip_held(slot, self.world)
+        self.session.equip_held(slot, self.world, self.entities)
     }
 
     /// v1.13 Track 5: whether a mod refuses this press of the use button.
@@ -541,7 +555,12 @@ impl Actor<'_> {
     /// spawn check), but nothing falls through to the block or the held
     /// item when it doesn't take the click.
     fn guarded_use(&mut self, tell: bool) -> bool {
-        let mob = self.session.mob_target(self.world, self.entities).is_some();
+        let mob = if self.session.mode.can_interact() {
+            self.session.mob_target(self.world, self.entities).is_some()
+        } else {
+            let nobody = std::iter::empty::<((), &PlayerSession)>();
+            voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()
+        };
         if !self.spawn_protected(tell && !mob) {
             return self.use_held(false);
         }

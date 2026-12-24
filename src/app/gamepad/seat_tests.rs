@@ -12,6 +12,9 @@ use super::super::dialogs::Answer;
 use super::*;
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::world::World;
+use crate::world::block::Block;
+use crate::world::terrain::{Dimension, Generator};
 
 /// A desktop world with one controller player.
 struct Couch {
@@ -314,4 +317,142 @@ fn a_controller_works_a_mod_menu() {
     let arrows: u8 = c.session().inventory.slots.iter().flatten().map(|s| s.count).sum();
     assert_eq!(arrows, 10);
     assert_eq!(c.mod_menus.take_events().len(), 1);
+}
+
+/// v1.14: what the seat uses, and where it stands.
+const CELL: glam::IVec3 = glam::IVec3::new(4, 64, 4);
+
+/// Puts the seat before `block` on flat stone.
+fn stand_before(c: &mut Couch, dimension: Dimension, block: Block) {
+    let generator = std::sync::Arc::new(Generator::for_dimension(1, dimension));
+    c.world = World::new_headless(generator, Default::default(), 4);
+    c.dimension = dimension;
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        c.world.load_test_column(glam::IVec2::new(x, z), 63);
+    }
+    assert!(c.world.set_block(CELL, block));
+    let s = c.session();
+    s.mode = GameMode::Survival;
+    s.player.pos = glam::DVec3::new(4.5, 64.0, 6.5);
+    let to = (CELL.as_dvec3() + glam::DVec3::splat(0.5) - s.player.eye()).normalize();
+    (s.player.yaw, s.player.pitch) = (to.z.atan2(to.x) as f32, to.y.asin() as f32);
+}
+
+/// LT down and up again.
+fn use_block(c: &mut Couch) {
+    c.pads.seats[0].presses = vec![Press::UseDown, Press::UseUp];
+    c.drive_pads(0.05);
+}
+
+/// The host's action bar, then the seat's, forgetting both.
+fn bars(c: &mut Couch) -> (String, String) {
+    let name = c.name.clone();
+    let host = c.view.bar.take();
+    (host, c.agents.players.get_mut(&name).unwrap().view.bar.take())
+}
+
+/// `sendChestLockedNotifications` and `setRespawnPosition` tell the player
+/// who used the block: the lock on their action bar, the respawn point in
+/// chat, as a bed's.
+#[test]
+fn a_locked_chest_and_a_respawn_anchor_answer_the_seat_that_used_them() {
+    let mut c = Couch::new("answers");
+    stand_before(&mut c, Dimension::Overworld, Block::CHEST);
+    c.run_console_command("data merge block 4 64 4 {lock:{items:\"minecraft:diamond\"}}");
+    use_block(&mut c);
+    assert!(c.menu().is_none(), "it stays shut");
+    assert_eq!(bars(&mut c), (String::new(), "Chest is locked!".into()));
+
+    stand_before(&mut c, Dimension::Nether, crate::world::utilities::respawn_anchor(1));
+    c.console.clear_lines();
+    for _ in 0..2 {
+        use_block(&mut c);
+        assert_eq!(c.session().spawn_anchor, Some(CELL));
+        let told = c.console.lines.iter().filter(|l| l.as_str() == "Respawn point set").count();
+        assert_eq!(told, 1, "only a new one is news");
+        assert_eq!(bars(&mut c), (String::new(), String::new()));
+    }
+}
+
+/// `Hud.extractRenderState` draws the sleep overlay with the HUD hidden too,
+/// and under the player's screen, whose A isn't Leave Bed's.
+#[test]
+fn a_sleeping_seat_sees_so_under_f1_and_beneath_its_menu() {
+    let mut c = Couch::new("asleep");
+    let shapes = |c: &Couch| {
+        let bot = &c.agents.players[&c.name];
+        c.follower_ui(&c.name, bot, (640, 480), Instant::now()).chunks(6).map(|q| q[0].color).collect::<Vec<_>>()
+    };
+    let dark = |shown: &[[f32; 4]], session: &PlayerSession| {
+        let colour = voxelcraft::simulation::sleep::overlay_colour(session.sleep_ticks(), 0).unwrap();
+        shown.iter().position(|c| *c == colour)
+    };
+    for hud in [true, false] {
+        c.show_hud = hud;
+        c.session().sleeping = None;
+        c.pads.seats[0].menu = None;
+        let awake = shapes(&c);
+        c.pads.seats[0].open(Menu::Pause { choice: 0 });
+        let paused = shapes(&c);
+        assert!(paused.len() > awake.len(), "F1 leaves a screen up (HUD {hud})");
+        c.session().sleeping = Some(3.0);
+        let over = shapes(&c);
+        assert_eq!(over.len(), paused.len() + 1, "the dark and no button (HUD {hud})");
+        let at = dark(&over, c.session()).expect("the dark");
+        assert!(over.len() - at > paused.len() - awake.len(), "beneath the menu (HUD {hud})");
+        c.pads.seats[0].menu = None;
+        let in_bed = shapes(&c);
+        assert!(dark(&in_bed, c.session()).is_some() && in_bed.len() > awake.len() + 1, "Leave Bed (HUD {hud})");
+    }
+}
+
+/// v1.14 leftovers: `ServerPlayerGameMode.useItemOn` passes over a block only
+/// for a player who sneaks with something in either hand. The keyboard's
+/// player and a controller's open the chest with both empty.
+#[test]
+fn sneaking_with_empty_hands_opens_a_chest_from_the_keys_and_from_a_seat() {
+    use crate::world::{World, chunk::ChunkData};
+    use glam::{DVec3, IVec3};
+    let mut c = Couch::new("sneak");
+    c.world = World::new_remote(c.world.generator.clone(), 2);
+    c.world.receive_chunk(IVec3::new(0, 4, 0), std::sync::Arc::new(ChunkData::Uniform(Block::AIR)));
+    let chest = IVec3::new(10, 141, 10);
+    c.world.set_block(chest, Block::CHEST);
+    let stand = |s: &mut PlayerSession| {
+        s.player.pos = DVec3::new(10.5, 140.0, 8.0);
+        (s.player.yaw, s.player.pitch) = (std::f32::consts::FRAC_PI_2, 0.0);
+        s.player.sneaking = true;
+        s.inventory = Default::default();
+    };
+    let sneak = c.settings.keys.get(crate::app::keys::Action::Sneak);
+    c.keys.insert(sneak);
+    let (stick, shield) = (Stack::new(Item::STICK, 1), Stack::new(Item::SHIELD, 1));
+    for (main, off, opens) in
+        [(Some(stick), None, false), (None, Some(stick), false), (None, Some(shield), false), (None, None, true)]
+    {
+        stand(&mut c.session);
+        (c.session.inventory.slots[0], c.session.inventory.offhand) = (main, off);
+        c.body.actions.selected = 0;
+        c.hand = Default::default();
+        c.use_button(true);
+        assert_eq!(c.inventory_open, opens, "the host: {main:?} {off:?}");
+        // The arm swings as it opens, and stays still as a shield goes up.
+        assert_eq!(c.hand.swing_time().is_some(), off != Some(shield), "the host: {main:?} {off:?}");
+        c.use_button(false);
+
+        let s = c.session();
+        stand(s);
+        (s.inventory.slots[0], s.inventory.offhand) = (main, off);
+        let name = c.name.clone();
+        let bot = c.agents.players.get_mut(&name).unwrap();
+        bot.agent.selected = 0;
+        bot.hand = Default::default();
+        c.press_pad(false, true);
+        c.drive_pads(0.05);
+        assert_eq!(c.menu().is_some(), opens, "the seat: {main:?} {off:?}");
+        let swings = c.agents.players[&name].hand.swing_time().is_some();
+        assert_eq!(swings, off != Some(shield), "the seat: {main:?} {off:?}");
+        c.press_pad(false, false);
+        c.drive_pads(0.05);
+    }
 }

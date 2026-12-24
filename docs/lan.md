@@ -8,7 +8,7 @@ own protocol; it does not connect to vanilla Minecraft servers.
 ## Host and join
 
 1. Load a world, press **Esc → Open to LAN**, select the joining players'
-   Survival/Creative mode (it starts at the world's default game mode),
+   game mode (it starts at the world's default game mode),
    Command Access and PvP, then **Start LAN World**.
    The pause menu and chat show the chosen port. The world keeps ticking
    while the host's menus are open after publishing, as in Java Edition.
@@ -92,7 +92,7 @@ runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
 no window, no sound and no host player.
 
 ```sh
-voxelcraft --server [DIR] [--port 25565] [--seed N] [--safeMode]
+voxelcraft --server [DIR] [--port 25565] [--seed N] [--bonusChest] [--safeMode]
            [--mods-dir FOLDER] [--no-mods] [--allow-missing-mods]
 ```
 
@@ -159,6 +159,9 @@ and a command that needs to update the file fails.
 | `server-ip`, `server-port` | every interface, `25565` | Where the server listens; `--port` overrides `server-port`. `0` picks a free port, which the log names. |
 | `level-name` | `world` | The world's folder in `DIR`. |
 | `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
+| `level-type` | `minecraft:normal` | The type of a new world, by the id of Java's world preset: `minecraft:normal`, `minecraft:flat`, `minecraft:large_biomes`, `minecraft:amplified`, `minecraft:single_biome_surface` or `minecraft:debug_all_block_states`. Any other makes a `minecraft:normal` world and a warning in the log. |
+| `generator-settings` | `{}` | A flat world's layers, biome and structures, as Java's JSON has them. Mistakes in it are logged and left out, and without `layers` it is Java's own flat world (bedrock, two of dirt and grass, with villages and strongholds); text that is no JSON object keeps the server from starting, as in Java. |
+| `generate-structures` | `true` | Off, a new world has no villages, strongholds, fortresses or other structures. |
 | `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
 | `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |
 | `difficulty` | `easy` | The server reads this at every start and writes changes made with `/difficulty` back to the file. Hardcore stays Hard. |
@@ -172,9 +175,21 @@ and a command that needs to update the file fails.
 | `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | The server list's status, and the operators and admission [below](#operators-whitelist-and-bans). Java 26.4 turns the whitelist **on** in a new file. |
 | `online-mode` | `false` | Always written `false`: VoxelCraft has no accounts. |
 
+`level-seed`, `level-type`, `generator-settings`, `generate-structures`,
+`hardcore` and the `--bonusChest` option matter only when the server creates
+its world ([record](verification/2026-12-22-v1.14-track-0-world-options.md)).
+A world that is there keeps what it was made with.
+
+`--bonusChest` puts a [bonus chest](gameplay.md#bonus-chest) at the world
+spawn before the server says `Done`. As in Java it does so in a Hardcore world
+too, which the Create World screen doesn't offer. It does nothing in a
+`debug_all_block_states` world. A new [debug world](gameplay.md#debug-mode)
+starts with Spectator as its default game mode whatever `gamemode` says; from
+the second start on `gamemode` holds, as in Java, so set it to `spectator` to
+keep new players in the air over the grid.
+
 The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
-`management-server-*`, `generate-structures`, `level-type`,
-`initial-enabled-packs` and the rest) are written with Java's defaults and
+`management-server-*`, `initial-enabled-packs` and the rest) are written with Java's defaults and
 ignored. Java 26.4 has no `pvp` or `enable-command-block` key: they are the
 `pvp` and `command_blocks_work` game rules. Players can hurt each other on
 a server (the `pvp` rule's default, which VoxelCraft doesn't store yet),
@@ -277,7 +292,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **23** requires an exact protocol and game-version match (7 since
+Protocol **24** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -299,12 +314,30 @@ in the existing State packet, tag 5, and adds
 [lectern pages](verification/2026-12-21-books-lore.md) on tag 61
 (2026-12-21). Protocol 23 (2026-12-22, v1.13) adds the
 [exchange of mods](#mods) on tags 62 and 63 and a mod's messages on tag 64,
-and carries mods' menus and custom mobs in the existing State packet. Use
-the same build on both ends.
+and carries mods' menus and custom mobs in the existing State packet.
+Protocol 24 (2026-12-23, v1.14) ends Welcome with the
+[world's type and options](verification/2026-12-22-v1.14-track-0-world-options.md)
+and measures [latency](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)
+on tag 37. Its State packet has optional fields for what a player is using
+or sees through, for more of a mob's look and for an evoker's fangs.
+Arrows, thrown potions and clouds in the State packet have an optional
+`colour` (three numbers from 0 to 255) when their potion has a colour of its
+own; its effects stay with the host. A Spectral Arrow's row says `spectral`,
+for its colour and the sparks behind it. A guest's own state has an optional
+`cooldowns` (group, seconds left, seconds in all) for what a stack's own
+`use_cooldown` started. A group's name over 128 bytes travels as its first 64
+and a hash, and the guest shortens its own stacks' names the same way. What
+its held and worn stacks add to its attributes isn't sent: the guest works
+that out from its inventory. Use the same build on both ends.
 Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
-Welcome supplies seed, dimension and player ID. Input contains a sequence,
+Welcome supplies seed, dimension and player ID, and from v1.14 the world's
+[type and structures](saves.md#a-worlds-type-and-options): a text of at most
+60,000 bytes, empty for a default world, else
+`{"generate_structures":…,"generator":…}`. The guest's own generator takes
+them for what the host doesn't send, such as biomes and the sea level, and a
+guest that can't read them leaves. Input contains a sequence,
 four `f32` values (yaw/pitch/forward/right), button bits and selected slot.
 Nonfinite values, movement outside −1…1, unknown buttons/slots, malformed RLE
 and out-of-range block states are rejected. Text is bounded to 1024 bytes.
@@ -344,9 +377,57 @@ bytes) and game mode (a byte: 0 Survival, 1 Creative, 2 Adventure, 3
 Spectator), at most 2048 players. It goes on joining and whenever a
 player joins, leaves or changes game mode, whatever level each is in, as
 Java's `ClientboundPlayerInfoUpdatePacket` does. The guest's Tab list names
-everyone on it, a spectator in italics, without latency bars; before the
+everyone on it, a spectator in italics; before the
 first list arrives (or from a host without tag 53) it names the players
 in its snapshots.
+
+A guest who spectates (v1.14 Track 9,
+[record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md))
+sends its look and its attack button as ever, and the host's rules decide
+what the click sees through. The guest's own state then has an optional
+`camera`: `eye`, the eye height to look from, and `player` or `entity` with
+the number of what it watches, or neither for something without a number.
+Then `of`, its kind and place, lets the guest find its own copy, to leave it
+out of the view and to move with it between snapshots. Through a player,
+`speed` and `use` (the item in use and the ticks it has been) say what
+widens or narrows that player's own view
+([record](verification/2026-12-23-v1.14-leftovers-spectators.md)). An older
+host sends none of the three, and an older guest ignores them.
+While the camera is there the guest takes its look and place from the host
+and predicts nothing. The attack and use buttons are the whole of what it
+asks for: the host decides what a click sees through, looks into or travels
+by, refuses every change in a screen a spectator looks into, and plays no
+sound for it. Two text commands carry the rest: `fly_speed <0..0.2>`,
+the wheel's speed, and `spectator_teleport <name>`, the menu's. The host
+takes either only from a spectator, refuses a speed that isn't a finite
+number in that range, and looks the name up among its players. No packet tag
+is used.
+
+Who watches a player goes along when that player changes level, and lets go
+of it there (`Entity.teleportSpectators`): the host's guests follow it, and
+the host, if it spectates, follows a guest. Until the one they watch has
+arrived they stay where it left. A player who dies or leaves the game is let
+go of at once, as in Java. A mob that goes through a portal is let go of,
+where Java takes its spectators along.
+
+Tag 37 (v1.14 Track 7, [record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)) measures each guest's latency for
+the Tab list's bars. Its first byte says which of two messages follows:
+
+- 0, a `u64`: every 15 seconds the host sends each joined guest a number,
+  and the guest sends it straight back. The host averages the round trips
+  as Java does, `(latency × 3 + time) / 4`. It waits for one number at
+  a time and ignores any other. The time is only for show.
+- 1, host to guest: a `u16` count, then a name (a `u16` length and at most
+  24 bytes) and a `u32` of milliseconds each, at most 2048. It goes to
+  everyone every 600 ticks and to a guest as it joins. A player it doesn't
+  name shows five bars: the host and those playing on its computer.
+
+A player's snapshot carries what either hand is using as `use`
+(`[animation, off-hand, ticks, length]`), which replaces `draw`,
+`draw_off` and `eat`, and a guest's own its `totems`, the count that starts
+the turn of whatever saved the player over the view, with the stack in `totem` when
+that isn't a plain Totem of Undying. The animation is the stack's own when
+its components choose one. `leave_bed` is the guest's Leave Bed button.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
@@ -366,38 +447,79 @@ binary framing:
 - the player's own state (vitals, XP, effects, seat) and its open
   screen (container contents, work slots, brewing stand, merchant offers or
   vehicle storage);
-- other players as a lite pose: position, look, held item, armor, health,
-  sneaking, seat, arm swing and eating. Book and storage contents
-  are omitted from other players' equipment;
+- other players as a lite pose, the host's own as anyone's: position, look,
+  held item, armor, health, seat, arm swing, eating, sneaking, sprinting
+  (`sprint`), gliding and `pose` (Java's `DATA_POSE`, numbered 0 standing,
+  1 crouching, 2 swimming, 3 gliding, 4 spinning, 5 sleeping). The guest moves
+  their legs, body, wings and swim itself, as `RemotePlayer.tick` does. Book
+  and storage contents are omitted from other players' equipment, and a stack
+  whose text is over 2 KiB leaves out what isn't seen on it;
 - time, weather and nearby mobs. Each pose includes the mob's age group,
-  animation clock and light. It also carries the active appearance fields,
+  animation clock and light. In a frozen game (`/tick freeze`) a mob whose
+  clock stands still isn't animated. It also carries the active appearance fields,
   including a cold strider's coat and shiver, a piglin's hands and pose,
-  conversion shake, an enderman's carried block and raised head, and a mount's
-  coat, gear, leather horse armor dye, reins, tail and jump charge. The
-  next pose clears any of these fields it omits. The larger look supplies
-  the name, lead, collar, wool, profession, mount health and other equipment
-  on first sight, after a level or mob kind change and once a second.
+  conversion shake, an enderman's carried block and raised head, an
+  illager's arms, a vex's charge, a ravager's bite, stun and roar, a copper
+  golem's reach and spin, the potion a witch is drinking, a mount's
+  coat, gear, leather horse armor dye, reins, tail and jump charge, a
+  breeze's or warden's pose, a shulker's lid, a wither's side heads and
+  charge, and a creeper's or sulfur cube's lit fuse. Since
+  v1.14 it also carries a parrot's dance, how far a goat has lowered its
+  head, what a panda holds to its mouth and whether a happy ghast has its
+  ropes out. A hunting zombie's or skeleton's raised arms, how far a skeleton
+  has drawn its `bow` and that a drowned or guardian `swims` travel the same
+  way, and `beam` is where a guardian's beam ends and how far it has charged.
+  `leash` is where a lead ends, with `knot` when that is a fence and `led_by`
+  when it is a player, mob or boat.
+  `act` is a short list of numbers for what a panda, polar bear, armadillo,
+  sniffer or fox is doing, such as how far into its roll a panda is, how far
+  a wet wolf has shaken and how long a sheep still grazes. `air` says that a
+  parrot, bee, chicken, rabbit, turtle or axolotl is off the ground. A frog's
+  croak, leap or tongue is its `pose`, a pufferfish's size `puff`, a glow
+  squid's dark ticks `dark` and an axolotl playing dead `dead`. The next pose
+  clears any of these fields it omits (a wither's heads stay where they were).
+  The larger look supplies a salmon's size, a tropical fish's variety, a
+  turtle's eggs, the name, collar, wool, profession, mount health and
+  other equipment on first sight, after a level or mob kind change and once a
+  second.
   The host sends the stride at the same times and while hurt. Guests
   derive the walk from motion in between.
-- boats and minecarts, dropped items, arrows, thrown pearls, potions,
-  snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs,
-  dragon breath, XP orbs, primed TNT, falling blocks and the Ender Dragon fight
-  (pose, health for the boss bar, crystals and beams, fireballs);
+- boats and minecarts (since v1.14 a boat's `row`, the angle of each paddle
+  that rows, and `hurt`, its rocking from a hit, both left out while still),
+  dropped items, arrows, thrown pearls, potions, snowballs, eggs and llama spit, fishing bobbers, eyes of ender, fireballs
+  (since v1.14 also how long a pearl, potion, eye or thrown item has flown,
+  how long an arrow that hit still shivers, which way an arrow, a trident or
+  spit in flight pointed a tick ago, whether a rocket burns or was
+  shot at an angle, and in an optional `stacks` the stacks of those thrown
+  things that are more than their plain item, for a resource pack's models),
+  an evoker's fangs once they rise (v1.14), dragon breath, XP orbs, primed
+  TNT, falling blocks and the Ender Dragon fight (pose, health for the boss
+  bar, crystals and beams, fireballs);
 - the raid bar (`raid_bar`: the title code and progress) while the player is
   in a raid, as Java's `ServerBossEvent` shows it to every raid player
   (v1.0 final F6; a snapshot without one hides it);
 - sounds (dense bank keys) and particle requests near the player (a
   teleport's portal particles as Java's two events, entity event 46 and
-  level event 2017, since v1.2), and every player's block-breaking
-  progress within 32 blocks. The guest plays its own riding and elytra
-  loops, as Java's client starts them;
+  level event 2017, since v1.2; most others too since v1.14, one event the
+  guest makes the particles of, see [particles](particles.md)), and every
+  player's block-breaking progress within 32 blocks. The guest plays its
+  own riding and elytra loops, as Java's client starts them;
 - the text of signs and the contents of shelves and chiseled bookshelves
   within 160 blocks, nearest first up to 64 KiB, sent when any of them
   changes or the player has moved 16 blocks since the last send;
 - the sides of the decorated pots within 160 blocks that aren't four
   bricks (the 128 nearest, `x,y,z=sides`), sent when they change (v1.2);
+- the food on the campfires within 160 blocks (`campfires`: each cell with
+  its four stacks, not how far done they are) and the mobs in the spawners
+  and trial spawners there (`cages`: the mob, and for a spawner how many
+  waits it has begun and the ticks left of the last), the 128 nearest of
+  each, sent when they change (v1.14). The guest draws them, turns the mobs
+  and makes their smoke itself. Both are optional fields: an older host
+  sends neither and an older guest ignores them;
 - an overlay message for the player, once: the "… is locked!" of a lock
   that refused them (Java's `sendOverlayMessage`, v1.2);
+- the song of a jukebox started within 64 blocks (`["nowplaying", song]` in
+  `shown`), for "Now Playing" in the guest's own language (v1.14);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
   places or uses a sign. The first request supplies the text, colour, side
   and a serial. Later snapshots keep the serial while the edit remains
@@ -428,7 +550,8 @@ Seated clients take their position from the host instead of predicting walking,
 so boats, minecarts, pigs, striders, horses, llamas and camels work. Snapshots
 are capped (256 mobs, items and arrows, 128 of each other entity) within 160
 blocks; a crowded frame sheds extras, sign and shelf contents (sent again
-next tick), decorations, items, mob looks and then mobs rather than exceeding
+next tick), decorations, items, mob looks, mobs, the detail of the open
+screen's stacks and then that screen's contents rather than exceeding
 256 KiB. Dropping the larger looks leaves the pose fields intact. Dropping
 the whole list clears the guest's mobs. Both cases make the host retry the
 looks on the next snapshot.
@@ -453,8 +576,9 @@ and keeps the saved profile for recovery. Held books get first use of
 the inventory payload budget. The host opens a held book for the guest
 and accepts edits only after sending its full stack.
 
-An open Ender chest travels in the 256 KiB tick snapshot. The host
-reserves room for every slot's item and count, then sends as much
+An open Ender chest travels in the 256 KiB tick snapshot, and so does a
+chest or barrel. For an Ender chest, and for one whose stacks have over 64 KiB
+to say, the host reserves room for every slot's item and count, then sends as much
 detail as fits. A large shulker box can appear without its contents
 while the host keeps the full stack and processes clicks against it.
 
@@ -588,6 +712,10 @@ release build):
 ```sh
 cargo build --release && python3 tools/lan_check.py
 ```
+
+It still speaks protocol 6, which a host refuses today, so it has to be
+brought up to date before it can run again. The tests in `src/app/lan/` and
+`tests/lan_*.rs` cover what changed since.
 
 It checks join timing; two players racing for one chest stack, one block and
 its drop (items are conserved, the drop is picked up once); movement

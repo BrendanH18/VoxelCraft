@@ -9,6 +9,7 @@ use crate::app::GameMode;
 use crate::simulation::difficulty::Difficulty;
 use crate::update::Version;
 use crate::world::storage::{Storage, VERSION_KEY};
+use crate::world::world_type::{BonusChest, WorldOptions};
 use voxelcraft::mods::manifest::{WORLD_KEY, WorldMod, read_world_record};
 
 const NAME_MAX: usize = 32;
@@ -38,6 +39,11 @@ pub(in crate::app) struct Summary {
     /// v1.13 Track 9: the mods it was last saved with, and those it has
     /// been without since.
     pub mods: Vec<WorldMod>,
+    /// v1.14 Track 0: its type and structures, and whether it was made with
+    /// a bonus chest, which Re-Create carries over. A world whose options
+    /// can't be read, for the reason here, neither opens nor re-creates.
+    pub options: Result<WorldOptions, String>,
+    pub bonus_chest: bool,
     /// Open in another VoxelCraft window.
     pub locked: bool,
     /// Why `level.txt` couldn't be read; the rest are then defaults.
@@ -121,6 +127,11 @@ pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
         played,
         version: prop(VERSION_KEY),
         mods: prop(WORLD_KEY).map(|m| read_world_record(&m)).unwrap_or_default(),
+        options: level
+            .as_ref()
+            .map_or_else(|| Ok(WorldOptions::default()), |l| WorldOptions::from_props(&l.props))
+            .inspect_err(|e| log::warn!("{}: {e}", path.display())),
+        bonus_chest: level.as_ref().is_some_and(|l| BonusChest::from_props(&l.props).wanted()),
         locked: storage.locked_elsewhere(),
         unreadable,
         dir: dir.to_string(),

@@ -146,6 +146,12 @@ impl Mob {
             }
     }
 
+    /// v1.14 Track 19: `AbstractVillager.getRopeHoldPosition`.
+    pub(super) fn villager_hand(&self) -> DVec3 {
+        let hold = DVec3::new(0.0, self.shape().height - 1.0, 0.2);
+        self.pos + facing(hold, f64::from(self.body_yaw) - std::f64::consts::FRAC_PI_2)
+    }
+
     /// The centre of its box, where `leashDistanceTo` measures from.
     pub fn box_center(&self) -> DVec3 {
         self.pos + DVec3::Y * (self.shape().height * 0.5)
@@ -194,6 +200,44 @@ pub struct Holder {
     pub quad: bool,
     /// Where the rope is drawn to.
     pub rope: DVec3,
+}
+
+/// v1.14 Track 19: what drawing a lead takes besides where it ends: where
+/// it ended a tick ago, for a holder on the move, and what
+/// [`super::Entities::settle`] finds for each view: the sky and block light
+/// there, the holder as it is drawn and a happy ghast's four ropes. Never
+/// saved.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RopeEnd {
+    was: Option<DVec3>,
+    pub light: (f32, f32),
+    held: Option<DVec3>,
+    pub quad: Option<Box<hold::Quad>>,
+}
+
+impl RopeEnd {
+    /// The rope runs to `end` from now on; it ran to `before`.
+    pub fn moved(&mut self, before: Option<DVec3>, end: DVec3) {
+        // Tied to something else, it is there at once.
+        self.was = before.filter(|b| b.distance_squared(end) < 4.0);
+    }
+
+    /// Where a view draws it.
+    fn drawn(&mut self, held: Option<DVec3>, quad: Option<hold::Quad>, light: (f32, f32)) {
+        (self.held, self.light, self.quad) = (held, light, quad.map(Box::new));
+    }
+
+    /// Where it ends `alpha` of the way through the tick, `now` at its end.
+    pub fn at(&self, now: DVec3, alpha: f64) -> DVec3 {
+        self.held.unwrap_or_else(|| self.was.map_or(now, |was| was.lerp(now, alpha)))
+    }
+}
+
+/// `Vec3.yRot(-yRot)` of Java's yaw in radians: `v` in the space of
+/// something facing that way, z ahead and x to its left.
+fn facing(v: DVec3, yaw: f64) -> DVec3 {
+    let (sin, cos) = yaw.sin_cos();
+    DVec3::new(v.x * cos - v.z * sin, v.y, v.x * sin + v.z * cos)
 }
 
 impl Holder {
@@ -278,6 +322,13 @@ pub fn elastic_pull(body: &Body, holder: &Holder) -> Option<(DVec3, f64)> {
     Some((pull, TORSION * torque))
 }
 
+/// `Player.getRopeHoldPosition` before it is turned with the player, for a
+/// right-handed one `height` tall on its feet: beside the hip.
+pub(super) fn hand(height: f64) -> DVec3 {
+    let crouching = height < 1.7;
+    DVec3::new(-0.22, height - 1.0, if crouching { -0.2 } else { 0.07 })
+}
+
 /// Whether a block takes a lead knot (`#fences`).
 pub fn fence(b: Block) -> bool {
     matches!(b.shaped(), Some(Shaped::Fence))
@@ -302,7 +353,7 @@ impl Entities {
                     yaw: (-t.look.x).atan2(t.look.z),
                     movement: t.vel / 20.0,
                     quad: false,
-                    rope: t.pos + DVec3::Y * 1.2,
+                    rope: t.pos + facing(hand(t.shape.height), (-t.look.x).atan2(t.look.z)),
                 })
             }
             // R11: the knot stays until its own check finds the fence gone
@@ -338,7 +389,8 @@ impl Entities {
                     yaw: m.java_yaw(),
                     movement: m.vel / 20.0,
                     quad: m.kind == MobKind::HappyGhast,
-                    rope: m.look_eye(),
+                    // `Entity.getRopeHoldPosition`.
+                    rope: m.pos + (m.look_eye() - m.pos) * 0.7,
                 })
             }
         }
@@ -349,6 +401,8 @@ impl Entities {
     pub(in crate::entity) fn drop_leash(&mut self, index: usize, drop: bool) {
         let m = &mut self.mobs[index];
         if m.leash.take().is_none() {
+            // v1.14 Track 5: or a merchant's, off its llama.
+            self.take_from_trader(index);
             return;
         }
         m.leash_pos = None;
@@ -406,12 +460,10 @@ impl Entities {
             return Some(false);
         }
         if held.is_some_and(|s| s.item == Item::LEAD) && m.can_be_leashed(controlled) {
-            if m.leash.is_some() {
-                self.drop_leash(index, true);
-            }
+            self.drop_leash(index, true);
             let m = &mut self.mobs[index];
             m.leash = Some(Leash::Player(player));
-            m.persistent = true;
+            m.keep();
             if let Some(a) = &mut m.animal {
                 a.perched = None;
             }
@@ -478,7 +530,17 @@ impl Entities {
         for &i in &tied {
             self.drop_leash(i, true);
         }
-        let dropped = leashed || !tied.is_empty();
+        // v1.14 Track 5: the lead between a merchant and its llamas, cut at
+        // either end.
+        let led = match self.mobs[index].villager.as_ref().filter(|_| self.mobs[index].trader.is_some()) {
+            Some(v) => self.led_by_merchant(v.id),
+            None => Vec::new(),
+        };
+        let mut from_trader = self.take_from_trader(index);
+        for i in led {
+            from_trader |= self.take_from_trader(i);
+        }
+        let dropped = leashed || from_trader || !tied.is_empty();
         if dropped {
             // R11: `SHEARS_SNIP` at the mob's block.
             let cell = self.mobs[index].pos.floor();
@@ -654,6 +716,7 @@ impl Entities {
             };
             let m = &mut self.mobs[i];
             m.leash_wait = 0;
+            m.rope.moved(m.leash_pos, holder.rope);
             m.leash_pos = Some(holder.rope);
             let (snap, elastic) = m.leash_distances();
             let distance = m.box_center().distance(holder.center());
@@ -768,7 +831,7 @@ pub(super) fn save(m: &Mob) -> Value {
         v["uuid"] = json!(m.uuid.to_string());
     }
     // v1.7 Track 6: `/attribute`'s changes, written only when there are some.
-    if let Some(a) = m.attributes.as_deref().filter(|a| !a.is_empty()) {
+    if let Some(a) = m.attributes.as_deref().filter(|a| !a.unsaved()) {
         v["attributes"] = a.to_json();
     }
     // v1.13 Track 3: the custom mob it is, by id.
@@ -808,7 +871,7 @@ pub(super) fn load_leash(v: &Value) -> Option<Leash> {
 }
 /// A lead in a cart line's comma-free form: `p<player>`, `m<uid>`,
 /// `b<cart id>` (R11b) or `f<x>:<y>:<z>`.
-pub(super) fn leash_code(leash: Leash) -> String {
+pub(in crate::entity) fn leash_code(leash: Leash) -> String {
     match leash {
         Leash::Player(id) => format!("p{}", id.0),
         Leash::Mob(uid) => format!("m{uid}"),
@@ -816,7 +879,7 @@ pub(super) fn leash_code(leash: Leash) -> String {
         Leash::Fence(p) => format!("f{}:{}:{}", p.x, p.y, p.z),
     }
 }
-pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
+pub(in crate::entity) fn leash_from_code(code: &str) -> Option<Leash> {
     let (tag, rest) = code.split_at_checked(1)?;
     match tag {
         "p" => Some(Leash::Player(PlayerId(rest.parse().ok()?))),
@@ -834,7 +897,7 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =
-        v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.is_empty()).map(Box::new);
+        v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.unsaved()).map(Box::new);
     m.load_custom(v);
     m.waypoint_icon = v
         .get(crate::waypoints::ICON_KEY)
@@ -844,12 +907,14 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.name = StackName::from_record(&v["name"], &v["name_text"]);
     m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
-    if m.name.as_str().is_some() || m.leash.is_some() {
+    // A trader llama's and a chicken's own records say whether they stay.
+    if m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken) {
         m.persistent = true;
     }
 }
 
 mod boats;
+pub mod hold;
 
 #[cfg(test)]
 mod tests {

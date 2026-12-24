@@ -541,8 +541,8 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     screen.activate(&mut host, accessibility::Id::HideSplashTexts);
     assert!(host.settings.hide_splash_texts);
     assert_eq!(label(&screen, &host, accessibility::Id::HideSplashTexts), "Hide Splash Texts: ON");
-    assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
-    assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
+    assert_eq!(voxelcraft::camera::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
+    assert!((voxelcraft::camera::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
 }
 
 /// v1.0 R17b: Skin Customization lists Java's parts in Java's order,
@@ -1086,6 +1086,26 @@ fn world_options_default_game_mode_and_allow_cheats_follow_java() {
     assert!(find(&WorldOptions::new(&guest), &guest, world::Id::AllowCommands).is_none());
 }
 
+/// v1.14 Track 9: `Options.autoSuggestions`, `reducedDebugInfo` and
+/// `saveChatDrafts`, with Java 26.4.1's labels, defaults and file keys.
+#[test]
+fn chat_settings_end_with_suggestions_debug_info_and_drafts() {
+    let mut host = Host::default();
+    let mut c = chat::ChatSettings;
+    for (id, name, key, on) in [
+        (chat::Id::Suggestions, "Command Suggestions", "autoSuggestions", true),
+        (chat::Id::ReducedDebugInfo, "Reduced Debug Info", "reducedDebugInfo", false),
+        (chat::Id::Drafts, "Save Unsent Chats", "saveChatDrafts", false),
+    ] {
+        for on in [on, !on] {
+            assert_eq!(label(&c, &host, id), format!("{name}: {}", if on { "ON" } else { "OFF" }));
+            let saved = host.settings.serialize();
+            assert!(saved.lines().any(|l| l == format!("{key}={on}")), "{key}");
+            c.activate(&mut host, id);
+        }
+    }
+}
+
 /// v1.0 final F6: Java 26.3's chat, video, sound and accessibility options
 /// with their labels, ranges, defaults and `options.txt` keys.
 #[test]
@@ -1310,10 +1330,21 @@ fn key_binds_list_every_action_under_javas_categories() {
             _ => None,
         })
         .collect();
-    // v0.18 Track 4: the saved-hotbar activators bring Java's Creative Mode category.
+    // v0.18 Track 4: the saved-hotbar activators bring Java's Creative Mode
+    // category; v1.14 Track 9: the spectator keys, Spectator.
     assert_eq!(
         headings,
-        ["Movement", "Miscellaneous", "Multiplayer", "Gameplay", "Inventory", "Creative Mode", "Debug", "VoxelCraft"]
+        [
+            "Movement",
+            "Miscellaneous",
+            "Multiplayer",
+            "Gameplay",
+            "Inventory",
+            "Creative Mode",
+            "Spectator",
+            "Debug",
+            "VoxelCraft"
+        ]
     );
     for action in Action::ALL {
         assert!(widgets.iter().any(|w| w.id == keybinds::Id::Change(action)), "{action:?} is listed");
@@ -1473,6 +1504,10 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     assert_eq!(label(&video, &host, video::Id::AttackIndicator), "Attack Indicator: Hotbar");
     video.activate(&mut host, video::Id::AttackIndicator);
     assert_eq!(label(&video, &host, video::Id::AttackIndicator), "Attack Indicator: OFF");
+    // `VideoSettingsScreen.interfaceOptions`' first.
+    assert_eq!(label(&video, &host, video::Id::AutosaveIndicator), "Autosave Indicator: ON");
+    video.activate(&mut host, video::Id::AutosaveIndicator);
+    assert!(!host.settings.show_autosave_indicator);
 }
 
 /// v1.9 Track 8: Java 26.4's Improved Fog toggle, on by default, right after

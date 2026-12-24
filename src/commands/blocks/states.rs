@@ -8,7 +8,7 @@
 //! built from it once, so every question after that is a look-up.
 //!
 //! The game doesn't hold everything Java does. A fence's arms are worked
-//! out from what stands beside it, and nobody notes that a barrel is open.
+//! out from what stands beside it.
 //! A property a state doesn't keep isn't shown by [`properties`], and asking
 //! for a value of it changes nothing: `oak_fence[north=true]` is the oak
 //! fence. A value of a property the block does keep is refused when no
@@ -194,6 +194,17 @@ pub(super) fn build() -> (States, Vec<String>) {
             }
         }
     }
+    // v1.14: a natural leaf stands for every distance of Java's but 7, and
+    // shows the one it has at most, so what is read of it doesn't name the
+    // leaf that is about to decay (a leaf's default in Java).
+    for i in (0..out.by_state.len()).filter(|&i| is_natural_leaf(Block(i as u16))) {
+        let Some(shown) = out.shown(Block(i as u16)) else { continue };
+        let definition = out.definition(shown.block);
+        let Some(p) = definition.find("distance") else { continue };
+        let Some(digit) = definition.properties[p].values.iter().position(|v| *v == NATURAL_DISTANCE) else { continue };
+        let state = definition.with_digit(shown.state, p, digit as u16);
+        out.by_state[i] = Shown { state, kept: shown.kept | 1 << p, ..shown };
+    }
     let names = crate::java_registry::registry_names()["blocks"].as_object();
     for (id, &i) in &out.by_id {
         let block = &out.blocks[usize::from(i)];
@@ -208,6 +219,14 @@ pub(super) fn build() -> (States, Vec<String>) {
             default.or_else(|| (0..definition.states).find_map(of).map(Block)).unwrap_or(UNKNOWN);
     }
     (out, wrong)
+}
+
+/// The `distance` a natural leaf shows where nobody works it out: the
+/// farthest from a log that doesn't decay.
+const NATURAL_DISTANCE: &str = "6";
+
+pub(super) fn is_natural_leaf(b: Block) -> bool {
+    world::growth_states::leaf(b) == Some(world::growth_states::Leaf::Natural)
 }
 
 /// Stands for a Java block the game doesn't have.
@@ -316,7 +335,7 @@ impl Asked {
             // The default state isn't one of the game's (a vine on no side):
             // the properties change what the game has for it.
             Some(shown) if shown.block == self.block => self.from(shown.state, given),
-            // A block the game has as another one (a wall torch) keeps none.
+            // A block the game has as another one (cave air) keeps none.
             _ => Some(default),
         })
     }
@@ -446,6 +465,7 @@ fn pillar_axis(d: Block) -> Option<usize> {
     };
     [IVec3::Y, IVec3::X, IVec3::Z].into_iter().position(|axis| placed(d, axis) == Some(d)).or_else(|| {
         let axis = world::end_blocks::pillar_axis(d)
+            .or_else(|| world::turned_blocks::axis(d))
             .or_else(|| world::infested::deepslate_axis(d))
             .or_else(|| world::frog_blocks::light_state(d).map(|(_, axis)| axis))
             .or_else(|| (901..=903).contains(&d.0).then(|| d.0 - 901))
@@ -597,6 +617,9 @@ fn copper(b: Block) -> Option<Vec<Pair>> {
 }
 
 fn wood(b: Block, d: Block) -> Option<Vec<Pair>> {
+    if let Some((_, facing)) = world::wall_torches::state(b) {
+        return Some(vec![("facing", facing_name(facing))]);
+    }
     if let Some(sign) = signs::sign(b) {
         return Some(match sign.mount {
             Mount::Standing { rotation } => vec![("rotation", number(rotation))],
@@ -641,8 +664,20 @@ fn wood(b: Block, d: Block) -> Option<Vec<Pair>> {
     if let Some(age) = world::overworld_blocks::propagule_age(d) {
         return Some(vec![("age", number(age)), ("hanging", "true")]);
     }
-    if let Some((age, leaves)) = world::overworld_blocks::bamboo_stalk(b) {
-        return Some(vec![("age", number(age)), ("leaves", ["none", "small", "large"][usize::from(leaves.min(2))])]);
+    if let Some((age, leaves, stage)) = world::growth_states::bamboo(b) {
+        let leaves = ["none", "small", "large"][usize::from(leaves.min(2))];
+        return Some(vec![("age", number(age)), ("leaves", leaves), ("stage", number(stage))]);
+    }
+    // v1.14 Track 2: how far a leaf is from a log is known only of one that is
+    // too far (`growth_states::Leaf`). `build` gives the natural ones a
+    // distance to show.
+    if let Some(kind) = world::growth_states::leaf(b) {
+        use world::growth_states::Leaf;
+        return Some(match kind {
+            Leaf::Natural => vec![("persistent", "false")],
+            Leaf::Persistent => vec![("persistent", "true")],
+            Leaf::CutOff => vec![("distance", "7"), ("persistent", "false")],
+        });
     }
     None
 }
@@ -728,11 +763,8 @@ fn containers(b: Block) -> Option<Vec<Pair>> {
             Contents::Water(level) | Contents::PowderSnow(level) => vec![("level", number(level))],
         });
     }
-    if b == world::village_blocks::BARREL_UP {
-        return Some(vec![("facing", "up")]);
-    }
-    if b == world::village_blocks::BARREL_DOWN {
-        return Some(vec![("facing", "down")]);
+    if let Some((open, facing)) = world::turned_blocks::barrel(b) {
+        return Some(vec![("facing", direction_name(facing)), ("open", flag(open))]);
     }
     if let Some((facing, has_book, powered)) = world::workstations::lectern(b.0) {
         return Some(vec![("facing", facing_name(facing)), ("has_book", flag(has_book)), ("powered", flag(powered))]);
@@ -767,9 +799,7 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
         return Some(vec![("age", number(age)), ("half", if upper { "upper" } else { "lower" })]);
     }
     if let Some((_, upper)) = ob::double_of(b).or_else(|| world::sniffer_plants::double(b)) {
-        // Tall dry grass is one block in Java.
-        let tall = super::ids().by_state[usize::from(b.0)].is_some_and(|id| id != "tall_dry_grass");
-        return Some(if tall { vec![("half", if upper { "upper" } else { "lower" })] } else { Vec::new() });
+        return Some(vec![("half", if upper { "upper" } else { "lower" })]);
     }
     if b == ob::TALL_SEAGRASS || b == ob::TALL_SEAGRASS_TOP {
         return Some(vec![("half", if b == ob::TALL_SEAGRASS_TOP { "upper" } else { "lower" })]);
@@ -835,9 +865,9 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
     if world::sniffer_egg::owns(b.0) {
         return Some(vec![("hatch", number(b.0 - world::sniffer_egg::EGG.0))]);
     }
-    if let Some((family, count)) = world::biome_plants::segments(b) {
-        let name = if family == world::biome_plants::LEAF_LITTER { "segment_amount" } else { "flower_amount" };
-        return Some(vec![(name, number(count))]);
+    if let Some(p) = world::petals::state(b) {
+        let name = if p.family == world::biome_plants::LEAF_LITTER { "segment_amount" } else { "flower_amount" };
+        return Some(vec![("facing", facing_name(p.facing)), (name, number(p.amount))]);
     }
     if b == ob::PALE_HANGING_MOSS || b == ob::PALE_HANGING_MOSS_TIP {
         return Some(vec![("tip", flag(b == ob::PALE_HANGING_MOSS_TIP))]);
@@ -849,6 +879,7 @@ fn plants(b: Block, d: Block) -> Option<Vec<Pair>> {
         .or_else(|| ob::berry_age(b))
         .or_else(|| world::sniffer_plants::torch_age(b))
         .or_else(|| world::sugar_cane::age(b))
+        .or_else(|| world::growth_states::cactus_age(b))
         .or_else(|| world::end_blocks::flower_age(b))
         .or_else(|| world::nether_biome_blocks::Vine::of(b).and_then(|(_, age)| age));
     age.map(|age| vec![("age", number(age))])
@@ -1023,13 +1054,22 @@ fn fittings(b: Block, d: Block) -> Option<Vec<Pair>> {
         return Some(vec![("bites", number(bites))]);
     }
     match (b.name(), b.fluid_level()) {
-        // `LiquidBlock.LEVEL`: 8 is falling. Lava's three steps are two of
-        // Java's levels each, as it flows where it isn't fast.
+        // `LiquidBlock.LEVEL`: 8 is falling.
         ("falling water" | "falling lava", _) => Some(vec![("level", "8")]),
-        ("water" | "flowing water" | "lava", Some(level)) => Some(vec![("level", number(level))]),
-        ("flowing lava", Some(level)) => Some(vec![("level", number(level * 2))]),
+        ("water" | "flowing water" | "lava" | "flowing lava", Some(level)) => Some(vec![("level", number(level))]),
         _ => None,
     }
+}
+
+/// The game's state for each state of Java's block `id`, in the order of its
+/// `StateDefinition`; `None` where it has none.
+pub(crate) fn java_states(id: &str) -> impl Iterator<Item = Option<Block>> + use<> {
+    let s = states();
+    let range = s.by_id.get(id).map_or(0..0, |&i| {
+        let first = s.blocks[usize::from(i)].first as usize;
+        first..first + usize::from(s.definition(i).states)
+    });
+    s.by_java[range].iter().map(|&b| (b != NO_STATE).then_some(Block(b)))
 }
 
 /// The ids of all of Java's blocks.

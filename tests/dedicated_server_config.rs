@@ -32,9 +32,14 @@ struct Server {
 impl Server {
     /// Starts it on `dir` with no `--port`: the properties file decides.
     fn start(dir: &Path) -> Self {
+        Self::start_with(dir, &[])
+    }
+
+    fn start_with(dir: &Path, options: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_voxelcraft"))
             .arg("--server")
             .arg(dir)
+            .args(options)
             .env("RUST_LOG", "info")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -266,6 +271,55 @@ fn a_server_runs_from_its_properties_and_logs_as_java_does() {
     guest.until("adventure", |g| g.mode.as_deref() == Some("adventure"));
     guest.client.close("Player left");
     server.wait_for("the leave", |l| l.ends_with("left the game"));
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// v1.14 Track 0: `level-type`, `generator-settings`, `generate-structures`
+/// and `--bonusChest` make the new world, which says so in its own file and
+/// to a guest; what a file gets wrong is logged as Java logs it.
+#[test]
+fn a_new_world_is_of_the_servers_level_type() {
+    use voxelcraft::world::world_type::{BonusChest, WorldOptions};
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dedicated-type-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("server.properties"),
+        "server-port=0\nwhite-list=false\nlevel-type=FLAT\ngenerate-structures=false\n\
+         generator-settings={\"layers\":[{\"block\":\"nope\",\"height\":1},{\"block\":\"stone\",\"height\":3}]}\n",
+    )
+    .unwrap();
+    let mut server = Server::start_with(&dir, &["--bonusChest"]);
+    let printed = server.seen.join("\n");
+    assert!(printed.contains("/ERROR]: Unknown registry key") && printed.contains("minecraft:nope"), "{printed}");
+    assert!(printed.contains("/ERROR]: Unknown biome, defaulting to plains"), "{printed}");
+    let mut client = Connection::connect(server.address, NAME).expect("the guest connects");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let options = 'welcome: loop {
+        assert!(Instant::now() < deadline, "no welcome");
+        for packet in client.poll().expect("the connection holds") {
+            if let Packet::Welcome { options, .. } = packet {
+                break 'welcome options;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    client.close("Player left");
+    server.wait_for("the leave", |l| l.ends_with("left the game"));
+    server.stop();
+    let saved = voxelcraft::world::storage::Storage::new(dir.join("world")).load_level().unwrap();
+    let read = WorldOptions::from_props(&saved.props).unwrap();
+    assert_eq!(read, *options);
+    assert!(read.is_flat() && !read.structures);
+    assert_eq!(BonusChest::from_props(&saved.props), BonusChest::Placed);
+
+    // An unknown one is an ordinary world.
+    std::fs::remove_dir_all(dir.join("world")).unwrap();
+    set(&dir, "level-type", "largebiomes");
+    let server = Server::start(&dir);
+    let warned = "/WARN]: Failed to parse level-type largebiomes, defaulting to minecraft:normal";
+    assert!(server.seen.iter().any(|l| l.contains(warned)), "{}", server.seen.join("\n"));
     server.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }

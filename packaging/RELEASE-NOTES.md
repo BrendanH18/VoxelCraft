@@ -1,16 +1,21 @@
-VoxelCraft 1.13.0 can be changed with **mods**. A mod can add blocks,
-items, mobs, commands, menus and things on your screen, or change how the
-game plays. Mods run in a sandbox: they can't read your files or use the
-internet. Nothing changes in your worlds if you don't install any.
+VoxelCraft 1.14.0 brings **new kinds of world**: Superflat, Large Biomes,
+Amplified and Single Biome. Every mob is now drawn with detailed textures.
+Many everyday things work as in Minecraft Java Edition for the first time:
+torches on walls, screenshots, the F3 keys, tooltips that say what an item
+does, and dozens of new particles.
 
-**Update the host and all players together.** 1.13.0 can't join a world or
-server running 1.12.0, or the other way round. Choose **Update and
+**Your worlds have new dangers.** Being buried in a block hurts players and
+mobs, cacti and campfires hurt animals, and you can sleep only at night or in
+a thunderstorm. Look at your farms after upgrading.
+
+**Update the host and all players together.** 1.14.0 can't join a world or
+server running 1.13.0, or the other way round. Choose **Update and
 Restart** on the title screen in 0.10.0 or later. From 0.9.0 or earlier,
-install by hand. Back up your worlds before upgrading, and before you add
-or remove a mod.
+install by hand. Back up your worlds before upgrading.
 
-If you're coming from 1.11.0, this also includes 1.12.0's faster loading
-and Enhanced graphics.
+If you're coming from 1.12.0, this also includes 1.13.0's
+[mods](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/modding.md).
+From 1.11.0, it also includes 1.12.0's faster loading and Enhanced graphics.
 
 **Enhanced graphics needs more graphics power than 1.11.0 did.** Its
 effects are on after you upgrade, unless you play with Classic. If the
@@ -33,8 +38,191 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.13.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.13.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.14.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.14.0-macos-apple-silicon.dmg`
+
+## What's new in 1.14.0 (if you're coming from 1.13.0)
+
+### New kinds of world
+
+- **Create New World** has a **World Type**: Default, Superflat, Large
+  Biomes, Amplified and Single Biome. Hold Alt for Debug Mode.
+- **Superflat** has Java's nine presets, from Classic Flat to The Void.
+  **Customize** removes layers and copies or pastes them as text, so you can
+  share a world's layers. Villages and other structures stand where the
+  preset allows them.
+- **Single Biome** covers a world with one biome of your choice, the
+  Nether's and the End's included.
+- **Debug Mode** shows every block in one grid, and every mob, boat and
+  minecart in another. Nothing can be changed there.
+- **Generate Structures** can be switched off and a **Bonus Chest** switched
+  on. **Re-Create** copies the world's type, game rules and data packs too.
+- A dedicated server reads `level-type`, `generator-settings` and
+  `generate-structures` from `server.properties` when it makes a world, and
+  takes `--bonusChest`.
+- Worlds you already have don't change, and neither does the land of a new
+  Default world.
+
+### Mobs
+
+- The mobs that were still plain coloured boxes have Java's shapes and
+  detailed textures: golems, illagers, witches, slimes, guardians, wardens,
+  the Wither, the Ender Dragon, cats, foxes, bees, pandas, fish, squid,
+  dolphins, turtles, frogs and more. So do boats and cushions. Resource packs
+  and mods can replace every one of these textures.
+- **Everything that flies, rolls or stands** has Java's shape and a detailed
+  texture too: arrows, tridents, snowballs, fireworks and experience orbs,
+  minecarts, armour stands, item frames, paintings and End crystals. So do
+  lightning, leads, beacon beams and a fishing line. All 51 paintings are new,
+  and the enchanting table has its book.
+- Slimes and magma cubes stretch and squash as they jump. Iron golems crack
+  as they weaken. A dying Ender Dragon breaks apart in rays of light.
+- Salmon come in three sizes, and tropical fish in all of Java's patterns
+  and colours. Buckets keep them.
+- **Zombies besiege villages** on some nights. Skeletons sometimes ride
+  spiders, and baby zombies chickens. Zombified piglins now and then step out
+  of Nether portals.
+- Light a creeper with flint and steel or a fire charge and it will blow up.
+- Horses eat carrots, a wandering trader's llamas can be tamed, and you fall
+  off a mount that goes too deep into water.
+- You see the hearts of every mount you ride, pigs and striders included.
+- A minecart tilts on slopes, rocks when it is hit and shows the light of its
+  place.
+- A lead runs from your hand, and a happy ghast carries a horse or a boat by
+  four ropes. What burns or glows shines in the dark.
+- Walking or landing on turtle eggs can break them.
+- New sheep suit their climate: mostly brown in warm places, black in cold
+  ones.
+- A spawner shows the mob it makes, turning in its cage. A copied spawner
+  keeps its mob.
+- On October 31 some zombies and skeletons wear pumpkins.
+
+### Survival
+
+- **Being buried hurts.** Players and mobs suffocate inside solid blocks.
+- **Cacti, berry bushes, magma and campfires** hurt mobs and items as they do
+  in Java.
+- **Falling out of the world** kills in every dimension, and takes what falls
+  with you.
+- Lava runs farther and faster in the Nether, and lava over soul soil beside
+  blue ice makes basalt.
+- Too many mobs crammed into one block hurt each other
+  (`max_entity_cramming`).
+- A bed halves the fall of whoever lands on it, and hay breaks the fall of a
+  horse and its rider.
+- **You can sleep only at night or in a thunderstorm.** Rain by day is no
+  longer enough. A bed tells you why you can't sleep, and it sets your
+  respawn point at any hour.
+- Only players in the Overworld need to sleep to skip the night.
+
+### Blocks
+
+- **Torches go on walls**, and all torches look like Java's small sticks.
+- **Leaves you place stay.** When you fell a tree, its other leaves fall away
+  over time. Hedges and leaf roofs in your old worlds stay as they are.
+- Cacti need sand and open sides, grow to three blocks and can flower.
+- Ice melts beside bright lights.
+- Bone meal brings up each biome's own flowers, spreads moss and works under
+  water.
+- Shovels and hoes work on every kind of soil Java allows, and more plants
+  grow on more of them.
+- Deepslate and muddy mangrove roots can lie on their side, petals and leaf
+  litter turn to face you, and barrels open while somebody looks inside.
+- Tracks laid side by side stay straight.
+- **Water washes away** redstone, levers, carpets, heads and more, and finds
+  its way to a drop as Java's does.
+- Sand and gravel break on torches and flowers. They fall when something
+  changes beside them, set off tripwires and pressure plates, and sculk hears
+  them.
+- With empty hands you can sneak and still open a chest or flip a lever.
+
+### Items
+
+- **Tooltips say what an item does**: a weapon's damage and speed, armour
+  points, and what a potion's effects change.
+- You can wear a carved pumpkin. It covers your view, and other players see
+  it.
+- Items from commands and data packs do what their components say, such as
+  damage of their own, food that teleports you, or a chestplate that glides.
+- Custom potions keep their colour in the bottle, on arrows, in the splash
+  and in the cloud.
+- All eight goat horns can be blown.
+
+### Hands, view and screen
+
+- Shields, brushes, spyglasses, horns, bows, tridents, food and drinks are
+  held and used as in Java, in your own view and on other players.
+- A totem of undying spins up over your view when it saves you.
+- With your head inside a block you see that block. Your view narrows under
+  water and in lava.
+- Items landing in your hotbar bounce, and the name of what you hold shows
+  whenever it changes.
+- The Tab list shows each player's face and connection strength.
+- There is a **Leave Bed** button, and you can chat from bed.
+- Dozens of new particles: smoking furnaces, redstone sparkles, dripping
+  water and lava, campfire smoke, dust from sprinting, trails behind
+  projectiles and more. Smoke is darker than before, as in Java.
+
+### Keys, F3 and Spectator
+
+- **F2 takes a screenshot.** Click its name in the chat to open it.
+- **F3** shows Java's debug screen, and F3 + F6 lets you choose its lines.
+  Hitboxes (F3 + B), chunk borders (F3 + G), the game mode switcher (F3 + F4)
+  and most other F3 keys work.
+- **Spectators** can teleport to a player from a menu on the number keys, and
+  see through a mob's or player's eyes with a left click. Sneak to stop. They
+  can also look into chests, furnaces and everything else with a screen, go
+  through a portal with a right click, and follow a player to another
+  dimension.
+
+### Commands
+
+- `/locate` finds ancient cities, trail ruins and trial chambers almost at
+  once. It, eyes of ender and treasure maps now choose the structure Java
+  would.
+- `/particle` takes nearly every particle type with its options.
+- `/summon` makes minecarts, and a command can put any block in one.
+- `/summon` with data makes a mob with nothing random about it, and
+  `/summon`, `/data` and `/item` reach saddles, harnesses, carpets and
+  animals' armour.
+- `/spreadplayers` no longer puts players inside buildings.
+- A loaded crossbow is a `minecraft:crossbow`, as in Java.
+
+### Multiplayer
+
+- Players on LAN and servers see each other sneak, swim, glide and sleep.
+  They also see mobs raise their arms, draw bows and shake off water, and a
+  guardian's beam.
+- **Open to LAN** offers all four game modes.
+- If the host is flying when you join, you start on the ground below.
+- Songs, locked chests and other messages about what you did go to you, not to
+  the host.
+- Items with a lot of data no longer break a player's connection.
+
+### Fixes
+
+- Arrows, thrown potions, fireworks, lit TNT and eyes of ender near you in the
+  Overworld are still there after you close and reopen a world.
+- You no longer start, respawn or join inside a tree or a building, and the
+  game no longer forgets a bed that is far away.
+- Landing on a horse or in a boat or minecart ends your fall.
+- Boats and minecarts wait while `/tick freeze` stops the game.
+- Switching to another window no longer closes your inventory or chat.
+- Resource packs show the right picture for open barrels, logs on their side,
+  door tops, growing crops, tall plants, lit furnaces and lamps, copper bulbs,
+  rails, respawn anchors and vaults.
+- Dark bands on frozen seas are gone.
+- A player who died in Spectator on LAN or in split screen can respawn.
+- Leaving the End takes you to your charged respawn anchor, if you have one.
+- Dying in The Void no longer kills you again as you respawn.
+- A renamed snowball, pearl or potion is still a renamed one when it is thrown.
+- Lanterns show their flame in your hand, tall flowers their blooms, and rabbit
+  stew and beetroot soup sit in bowls. Pitcher plants hold together.
+- The default skin has bare palms and proper soles.
+- The ice that Frost Walker makes holds you up.
+- Swords and tools in your hand face the right way. They were mirrored.
+- Blocks keep the way they face while a piston moves them.
+- A player's fall counts from its first tick after a teleport.
 
 ## What's new in 1.13.0 (if you're coming from 1.12.0)
 
@@ -1532,7 +1720,7 @@ and 26.4.1 changes. Here are some you may notice.
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
 
-1.13.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
+1.14.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
 terrain generator they were created with. For worlds from before 1.0.0,
 the first save moves terrain into region files and keeps the original
 `chunks.bin` as `chunks.bin_old`.
@@ -1543,7 +1731,18 @@ restore that copy. Older versions can lose new player and world data,
 including guest profiles after the first 32 in versions before 1.11.0.
 Versions before 1.0.0 also can't read region files. Versions before 1.13.0
 lose the blocks and items of mods, and the list of mods a world was played
-with.
+with. **Don't open a world of a new type in a version before 1.14.0.** It
+makes ordinary hills wherever you haven't built, and the world stays an
+ordinary one from then on.
+
+In worlds you already have:
+
+- An animal or villager that had grown into a wall steps out of it as the
+  world loads. Pens and farms that push mobs into blocks now hurt them.
+- Cacti beside a path or a pen hurt the animals that touch them.
+- Leaves you placed before 1.14.0 stay.
+- Lava in the Nether stays where it is until something beside it changes.
+  Then it flows farther than before.
 
 ## Installing
 

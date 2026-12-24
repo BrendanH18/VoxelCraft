@@ -23,7 +23,8 @@ use super::Game;
 use super::gui::style;
 use super::hud::{SLOT, SlotRef};
 use crate::inventory::Stack;
-use crate::render::ui::{Color, Ui, WHITE};
+use crate::render::ui::{Ui, WHITE};
+use voxelcraft::text::{BLUE, DARK_PURPLE, Text};
 
 thread_local! {
     /// v1.5 Track 4: the screen shows the operator's catalogue (an operator
@@ -56,11 +57,6 @@ pub(super) struct State {
     /// v1.12 Track 7: the last `#` search and its tags, for the tooltips.
     tags: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<cv::VisibleTag>>)>>,
 }
-
-/// v1.12 Track 7: `ChatFormatting.BLUE` (a tab's title in a tooltip) and
-/// `DARK_PURPLE` (a `#` search's tag).
-const BLUE: Color = [0.33, 0.33, 1.0, 1.0];
-const DARK_PURPLE: Color = [0.67, 0.0, 0.67, 1.0];
 
 /// What the grid scrolls through: a tab's stacks, the search hits, or the
 /// saved hotbars' 81 cells.
@@ -178,7 +174,7 @@ impl Game {
     /// search found that holds it (`visibleTags`). A category tab's own
     /// grid shows neither; its hotbar row, the search, Saved Hotbars and
     /// Survival Inventory tabs show the tabs.
-    pub(super) fn creative_front_lines(&self, stack: &Stack, hovered: Option<SlotRef>) -> Vec<(String, Color)> {
+    pub(super) fn creative_front_lines(&self, stack: &Stack, hovered: Option<SlotRef>) -> super::tooltips::Lines {
         if !self.shows_palette() {
             return Vec::new();
         }
@@ -187,7 +183,8 @@ impl Game {
         if kind == Kind::Category && grid {
             return Vec::new();
         }
-        let mut lines: Vec<(String, Color)> = cv::tab_titles(cat(), stack).into_iter().map(|t| (t, BLUE)).collect();
+        let line = |text: String, rgb| Text::plain(text).in_color(rgb);
+        let mut lines: Vec<Text> = cv::tab_titles(cat(), stack).into_iter().map(|t| line(t, BLUE)).collect();
         let query = self.search.query.trim().to_lowercase();
         if kind == Kind::Search
             && grid
@@ -198,7 +195,7 @@ impl Game {
                 *cache = Some((tag.to_string(), std::rc::Rc::new(cv::visible_tags(tag))));
             }
             let tags = cache.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
-            lines.extend(cv::tag_lines(stack, &tags).into_iter().map(|l| (l, DARK_PURPLE)));
+            lines.extend(cv::tag_lines(stack, &tags).into_iter().map(|l| line(l, DARK_PURPLE)));
         }
         lines
     }

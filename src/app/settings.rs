@@ -300,6 +300,8 @@ pub struct Settings {
     pub inactivity_fps: InactivityFps,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
+    /// v1.14 Track 7: Autosave Indicator (`showAutosaveIndicator`, on).
+    pub show_autosave_indicator: bool,
     /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
     /// quarters, 1): multiplies `Entity.viewScale`, how far entities draw.
     pub entity_distance: f64,
@@ -321,6 +323,15 @@ pub struct Settings {
     /// text's `open_url` clicks.
     pub chat_links: bool,
     pub chat_links_prompt: bool,
+    /// v1.14 Track 9: `pauseOnLostFocus` (F3+P, on): switching away from
+    /// the window opens the pause menu.
+    pub pause_on_lost_focus: bool,
+    /// v1.14 Track 9: Reduced Debug Info (`reducedDebugInfo`, off): the
+    /// `reduced_debug_info` game rule's limits for this player alone.
+    pub reduced_debug_info: bool,
+    /// v1.14 Track 9: Debug Text GUI Scale (`debugGuiScale`): -1 the same
+    /// as the rest of the screen, 0 Auto.
+    pub debug_gui_scale: i32,
     /// v1.10 Track 2 (UX-03b): Monochrome Logo
     /// (`darkMojangStudiosBackground`, off): the loading overlay's
     /// background black instead of the brand red (`LoadingOverlay`).
@@ -436,6 +447,12 @@ pub struct ChatOptions {
     pub height_focused: f32,
     /// Unfocused Height (`chatHeightUnfocused`, 90 pixels).
     pub height_unfocused: f32,
+    /// v1.14 Track 9: Command Suggestions (`autoSuggestions`, on): the list
+    /// opens as a command is typed; Tab opens it either way.
+    pub suggestions: bool,
+    /// v1.14 Track 9: Save Unsent Chats (`saveChatDrafts`, off): Escape
+    /// keeps what was typed for the next time the chat opens.
+    pub drafts: bool,
 }
 
 impl Default for ChatOptions {
@@ -450,6 +467,8 @@ impl Default for ChatOptions {
             width: 1.0,
             height_focused: 1.0,
             height_unfocused: CHAT_HEIGHT_UNFOCUSED_DEFAULT,
+            suggestions: true,
+            drafts: false,
         }
     }
 }
@@ -674,6 +693,7 @@ impl Default for Settings {
             sprint_window: SPRINT_WINDOW_DEFAULT,
             inactivity_fps: InactivityFps::Afk,
             attack_indicator: AttackIndicator::Crosshair,
+            show_autosave_indicator: true,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
             weather_opacity: 100,
@@ -681,6 +701,9 @@ impl Default for Settings {
             directional_audio: false,
             chat_links: true,
             chat_links_prompt: true,
+            pause_on_lost_focus: true,
+            reduced_debug_info: false,
+            debug_gui_scale: 0,
             monochrome_logo: false,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
@@ -861,6 +884,7 @@ impl Settings {
                     self.attack_indicator = AttackIndicator::from_id(id);
                 }
             }
+            "showAutosaveIndicator" => flag(&mut self.show_autosave_indicator),
             // v1.0 final F6.
             "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
             "weatherOpacity" => self.weather_opacity = value.parse().unwrap_or(self.weather_opacity),
@@ -876,6 +900,11 @@ impl Settings {
             "directionalAudio" => flag(&mut self.directional_audio),
             "chatLinks" => flag(&mut self.chat_links),
             "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
+            "pauseOnLostFocus" => flag(&mut self.pause_on_lost_focus),
+            "reducedDebugInfo" => flag(&mut self.reduced_debug_info),
+            "debugGuiScale" => self.debug_gui_scale = value.parse().unwrap_or(self.debug_gui_scale),
+            "autoSuggestions" => flag(&mut self.chat.suggestions),
+            "saveChatDrafts" => flag(&mut self.chat.drafts),
             "darkMojangStudiosBackground" => flag(&mut self.monochrome_logo),
             "darknessEffectScale" => {
                 self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
@@ -1004,6 +1033,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("inactivityFpsLimit={}\n", self.inactivity_fps.saved()));
+        out.push_str(&format!("showAutosaveIndicator={}\n", self.show_autosave_indicator));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
         out.push_str(&format!("hideSplashTexts={}\n", self.hide_splash_texts));
         out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
@@ -1025,6 +1055,15 @@ impl Settings {
         out.push_str(&format!(
             "directionalAudio={}\nchatLinks={}\nchatLinksPrompt={}\ndarkMojangStudiosBackground={}\n",
             self.directional_audio, self.chat_links, self.chat_links_prompt, self.monochrome_logo
+        ));
+        // v1.14 Track 9.
+        out.push_str(&format!(
+            "pauseOnLostFocus={}\nreducedDebugInfo={}\ndebugGuiScale={}\nautoSuggestions={}\nsaveChatDrafts={}\n",
+            self.pause_on_lost_focus,
+            self.reduced_debug_info,
+            self.debug_gui_scale,
+            self.chat.suggestions,
+            self.chat.drafts
         ));
         let c = &self.chat;
         out.push_str(&format!(
@@ -1103,6 +1142,7 @@ impl Settings {
             self.set_sound_volume(source, self.sound_volume(source).clamp(0.0, 1.0));
         }
         self.gui_scale = self.gui_scale.min(MAX_GUI_SCALE);
+        self.debug_gui_scale = self.debug_gui_scale.clamp(-1, MAX_GUI_SCALE as i32);
         self.mipmap_levels = self.mipmap_levels.clamp(MIPMAP_LEVELS.0, MIPMAP_LEVELS.1);
         self.biome_blend = self.biome_blend.min(BIOME_BLEND.1);
         self.menu_blur = self.menu_blur.clamp(MENU_BLUR.0, MENU_BLUR.1);
@@ -1448,6 +1488,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert!(!Settings::parse("autoJump=maybe").auto_jump);
         // Java's `bobView` and the older `view_bobbing` both load.
         assert!(!Settings::parse("bobView=false").view_bobbing);
+        assert!(d.show_autosave_indicator && text.contains("showAutosaveIndicator=true\n"));
+        assert!(!Settings::parse("showAutosaveIndicator=false").show_autosave_indicator);
         assert!(!Settings::parse("view_bobbing=false").view_bobbing);
         assert_eq!(
             [AttackIndicator::Off, AttackIndicator::Crosshair, AttackIndicator::Hotbar].map(AttackIndicator::next),
@@ -1820,6 +1862,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             operator_items_tab: true,
             inactivity_fps: InactivityFps::Minimized,
             attack_indicator: AttackIndicator::Hotbar,
+            show_autosave_indicator: false,
             entity_distance: 2.5,
             weather_radius: 5,
             improved_fog: false,
@@ -1832,6 +1875,9 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             directional_audio: true,
             chat_links: false,
             chat_links_prompt: false,
+            pause_on_lost_focus: false,
+            reduced_debug_info: true,
+            debug_gui_scale: 2,
             monochrome_logo: true,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
@@ -1846,6 +1892,8 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
                 width: 0.5,
                 height_focused: 0.25,
                 height_unfocused: 0.75,
+                suggestions: false,
+                drafts: true,
             },
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             sound_device: SoundDevice::new("USB Audio Device = Speakers"),

@@ -19,14 +19,19 @@ pub mod aquatic;
 pub mod armor;
 pub mod attributes;
 pub mod bat;
+pub mod bedside;
 pub mod bee;
 mod bell;
 mod bobber;
 pub mod breeze;
+pub mod brew;
 mod bubble_splash;
+pub mod capture_look;
+mod capture_monster;
 pub(crate) mod cat_spawner;
 pub mod category;
 mod chunk_storage;
+pub mod debug_grid;
 pub mod decor;
 pub mod dispensed;
 pub mod draw_distance;
@@ -37,6 +42,7 @@ pub mod camel_husk;
 pub mod conduit_hunt;
 pub mod copper_golem;
 pub mod creaking;
+pub mod creeper;
 pub mod crystal;
 pub mod custom;
 mod diagnostics;
@@ -48,6 +54,8 @@ pub mod equipment;
 pub mod eye;
 pub mod fireball;
 pub mod firework;
+#[cfg(test)]
+mod flat_worlds;
 pub mod fox;
 pub mod frog;
 pub mod frostbite;
@@ -56,7 +64,10 @@ pub mod happy_ghast;
 pub mod holder;
 pub mod hostiles;
 pub mod illager;
+pub mod in_flight;
 pub mod item;
+pub mod jockeys;
+pub mod land_air_look;
 pub mod leash;
 mod lifecycle;
 pub mod lightning;
@@ -76,16 +87,21 @@ pub mod mob_steps;
 pub(crate) mod mod_events;
 pub mod model;
 mod monster_spawns;
+pub(crate) use monster_spawns::legacy_solid;
 pub mod mooshroom;
 pub mod motion;
+mod mount_feeding;
 pub mod mounts;
 pub mod nautilus;
 pub mod nether;
 pub mod neutral;
+#[cfg(test)]
+mod noise_world_tests;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
 pub mod passengers;
+pub mod passing;
 pub mod pearl;
 pub mod pets;
 pub mod phantom;
@@ -95,6 +111,7 @@ pub mod player_model;
 mod player_pose;
 pub mod player_skin;
 pub mod polar_bear;
+mod portal_piglins;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
@@ -106,9 +123,11 @@ pub mod relations;
 mod replica;
 pub mod saved_projectiles;
 pub mod sculk_events;
+mod settle;
 pub mod shadow;
 pub mod shoulder;
 pub mod shulker;
+pub mod siege;
 pub mod silverfish;
 mod slime;
 pub mod sniffer;
@@ -117,6 +136,7 @@ pub mod spawn_egg;
 mod spawn_lists;
 mod spawn_rules;
 mod spawning;
+pub mod spear_pose;
 pub mod sulfur_cube;
 pub mod tags;
 mod target_state;
@@ -124,9 +144,11 @@ pub mod targets;
 pub mod thrown;
 mod tipped_arrow;
 pub mod tnt;
+mod trader_llama;
 pub mod trial;
 pub mod trident;
 pub mod undead_mounts;
+pub mod underwater;
 #[cfg(test)]
 mod v11_track4_tests;
 #[cfg(test)]
@@ -146,6 +168,7 @@ pub mod weapon_hits;
 pub mod wind;
 pub mod wither;
 pub mod wolf_armor;
+mod worn_gear;
 pub mod zombie;
 mod zombie_villager;
 // v1.0 round 2 R1: the entities players collide with.
@@ -333,6 +356,10 @@ pub enum MobSound {
     /// and break, and equip sounds, played at the player or mob in the
     /// player's sound category (`crate::combat_cues`).
     Combat(crate::combat_cues::Cue),
+    /// v1.14 Track 6: the sound event a stack's component names, in the
+    /// player's sound category; silent where neither the game nor a pack
+    /// has it.
+    Named(&'static str),
     /// v1.0 second gap round R3: a mob's equip sound (`onEquipItem`), in
     /// its category: hostile for monsters, neutral for animals.
     MobEquip(crate::combat_cues::Cue, bool),
@@ -500,6 +527,12 @@ pub enum EntityEvent {
         amplifier: u8,
         ticks: u32,
     },
+    /// v1.14 Track 6: the same for an effect that hides its swirls or its
+    /// icon, as a stack's own effects may.
+    PlayerActive {
+        player: PlayerId,
+        active: crate::simulation::effects::Active,
+    },
     /// v1.4: `Axolotl.onStopAttacking`: the axolotl at `pos` was fighting
     /// the mob `player` killed.
     AxolotlSupport {
@@ -518,12 +551,16 @@ pub enum EntityEvent {
     LingeringCloud {
         pos: DVec3,
         potion: crate::potion::Potion,
+        /// v1.14 Track 6: the potion's stack, where it holds more.
+        own: Option<crate::inventory::Stack>,
         owner: Option<PlayerId>,
     },
     /// A splash potion shattered: glass sound and coloured particles.
     PotionSplashed {
         pos: DVec3,
         colour: [u8; 3],
+        /// v1.14 Track 8: `Potion.hasInstantEffects`: the brighter burst.
+        instant: bool,
     },
     /// R14: a splash or lingering water bottle hit the solid `cell` on its
     /// `face` (`AbstractThrownPotion.onHitBlock`): the world puts out fire,
@@ -1022,6 +1059,17 @@ pub enum EntityEvent {
     },
 }
 
+impl EntityEvent {
+    /// A potion's effect on this player.
+    fn potion_effect(player: PlayerId, active: crate::simulation::effects::Active) -> Self {
+        let crate::simulation::effects::Active { effect, amplifier, ticks, .. } = active;
+        if active == crate::simulation::effects::Active::new(effect, amplifier, ticks) {
+            return Self::PlayerEffect { player, effect, amplifier, ticks };
+        }
+        Self::PlayerActive { player, active }
+    }
+}
+
 /// Java 26.3 `ServerExplosion.hurtEntities` for an entity standing `dist`
 /// blocks from a blast of `power`, `exposure` of it in view
 /// ([`crate::world::explosion::seen_percent`]): the damage
@@ -1042,16 +1090,6 @@ pub fn explosion_damage(power: f32, dist: f64, exposure: f32) -> Option<(f32, f6
 /// fluids ignored: whether nothing is in the way.
 pub fn clear_line<W: BlockSource + ?Sized>(world: &W, from: DVec3, to: DVec3) -> bool {
     mob::line_of_sight(world, from, to)
-}
-
-/// One cube of explosion smoke.
-pub struct Puff {
-    pub pos: DVec3,
-    pub previous_pos: DVec3,
-    vel: DVec3,
-    pub age: f32,
-    pub life: f32,
-    pub size: f32,
 }
 
 /// World queries mobs need beyond plain block access.
@@ -1208,6 +1246,11 @@ pub trait MobWorld: BlockSource {
     /// (`Sentry` marker, `None`) and the ships' elytra item frames (cell,
     /// `Some` facing out of the wall).
     fn end_city_entities(&self, _visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {}
+    /// v1.14 Track 15: the End crystals that come with the land of an
+    /// Overworld made of `the_end`, one to a pillar.
+    fn spike_crystals(&self) -> &[DVec3] {
+        &[]
+    }
     /// `findNearestMapStructure(DOLPHIN_LOCATED, p, 50, false)`: the nearest
     /// ocean ruin or shipwreck a fed dolphin leads to.
     fn dolphin_treasure(&self, _p: IVec3) -> Option<IVec3> {
@@ -1265,7 +1308,11 @@ impl MobWorld for World {
         }
     }
     fn generation_columns(&self, visit: &mut dyn FnMut(glam::IVec2)) {
-        self.visit_spawn_columns(visit);
+        // v1.14 Track 14: `FlatLevelSource.spawnOriginalMobs` does nothing,
+        // and a debug world's places its own.
+        if !self.generator.is_flat() && !self.generator.is_debug() {
+            self.visit_spawn_columns(visit);
+        }
     }
     fn generation_columns_revision(&self) -> Option<u64> {
         Some(self.spawn_columns_revision())
@@ -1352,9 +1399,15 @@ impl MobWorld for World {
     fn end_city_entities(&self, visit: &mut dyn FnMut(IVec3, Option<IVec3>)) {
         self.visit_end_city_entities(visit);
     }
+    fn spike_crystals(&self) -> &[DVec3] {
+        self.generator.spike_crystals()
+    }
     fn dolphin_treasure(&self, p: IVec3) -> Option<IVec3> {
+        use crate::world::structure_search::{DOLPHIN_RADIUS, Target, find};
         use crate::world::temples::Kind;
-        self.generator.temples.locate_rings(&self.generator, &[Kind::OceanRuin, Kind::Shipwreck], p, 50)
+        // `#dolphin_located`.
+        let treasure = [Target::Temple(Kind::OceanRuin), Target::Temple(Kind::Shipwreck)];
+        find(&self.generator, &treasure, p, DOLPHIN_RADIUS, &|_| false)
     }
     fn cave_biome(&self, p: IVec3) -> crate::world::terrain::Biome {
         self.biome_at(p)
@@ -1775,7 +1828,6 @@ pub struct Entities {
     vehicle_viewers: Vec<u32>,
     /// Ominous item spawners over trial chamber fights (see [`trial`]).
     pub item_spawners: Vec<trial::ItemSpawner>,
-    pub puffs: Vec<Puff>,
     pub lightning: Vec<lightning::Bolt>,
     lightning_remainder: f64,
     pub tnt: Vec<tnt::PrimedTnt>,
@@ -1845,6 +1897,8 @@ pub struct Entities {
     pub dimension: Dimension,
     /// R13: beds players sleep in (`BedBlock.OCCUPIED`), set by the host.
     pub player_beds: Vec<IVec3>,
+    /// v1.14 Track 4: `VillageSiege`. Not saved, as Java's isn't.
+    pub siege: siege::Siege,
     /// R13: the villagers' brain clock for `AcquirePoi` and the job-site
     /// walk (ticks counted by the village pass; Java reads the game time,
     /// and only intervals matter).
@@ -1871,6 +1925,9 @@ pub struct Entities {
     /// Set while a raid or patrol spawns a mob (`EVENT` or `PATROL`), which
     /// skips the natural captain roll.
     pub(crate) raids_event_spawn: bool,
+    /// v1.14 Track 5: `SpecialDates.isHalloween`, set by whoever knows the
+    /// date ([`crate::special_dates`]); off in simulations of their own.
+    pub halloween: bool,
     villager_births: rustc_hash::FxHashSet<IVec3>,
     village_timer: f32,
     cat_spawner: cat_spawner::Spawner,
@@ -1887,7 +1944,8 @@ pub struct Entities {
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
-    trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, bool)>,
+    /// Where each is, how long it stays and where it holds a lead.
+    trader_leaders: rustc_hash::FxHashMap<u64, (DVec3, f32, DVec3)>,
     /// R11c: each wandering trader's (by villager id) last attacker and its
     /// hurt stamp, for its trader llamas' defend goal (`mob::llama`).
     pub(crate) trader_hurt_by: rustc_hash::FxHashMap<u64, (mob::goals::Foe, u32)>,
@@ -1957,6 +2015,9 @@ pub struct Entities {
     /// Seconds until each active spawner tries again (not saved, like a
     /// fresh Java spawner's short first delay).
     spawner_delays: rustc_hash::FxHashMap<IVec3, f32>,
+    /// The spawners that began a new wait since the last client tick
+    /// (`BaseSpawner.delay`'s block event), for the mobs drawn in them.
+    pub spawner_waits: Vec<IVec3>,
     spawn_timer: f64,
     spawn_ticks: u64,
     generation_populated: rustc_hash::FxHashSet<glam::IVec2>,
@@ -2007,6 +2068,16 @@ pub struct Entities {
     structure_timer: f32,
     /// Mobs drawn last frame (F3).
     pub rendered: usize,
+    /// v1.14 Track 9: the entity the next view looks out of
+    /// (`Camera.entity`), which that view leaves out. Taken by
+    /// [`Entities::mesh`].
+    pub seen_through: Option<targets::Key>,
+    /// v1.14: whether the game is frozen, so that a view draws what has no
+    /// player aboard as its last tick left it
+    /// (`TickRateManager.isEntityFrozen`).
+    pub frozen: bool,
+    /// What the latest mesh left out, which has no shadow in it either.
+    undrawn: Option<targets::Key>,
     mesh: model::EntityMesh,
     /// v0.18 Track 6: `--still-mobs`, for comparison captures. A mob that has
     /// landed stops updating (no AI, movement, burning or sounds), faces this
@@ -2014,6 +2085,9 @@ pub struct Entities {
     pub still: Option<DVec3>,
     /// v1.0 gap Track 8d: `--burning`: still mobs hold still on fire.
     pub still_burning: bool,
+    /// v1.14 Tracks 10 and 12: the look (`capture_look`, [`land_air_look`])
+    /// each still mob (by uid) holds from its first update.
+    still_looks: Vec<(u32, String)>,
     /// Updates since `still` was set, after which fliers hold still too.
     still_ticks: u32,
     /// v0.18 Track 6: this frame's shadow casters, kept to reuse the allocation.
@@ -2114,7 +2188,6 @@ impl Entities {
             shulker_bullets: Vec::new(),
             vehicle_viewers: Vec::new(),
             item_spawners: Vec::new(),
-            puffs: Vec::new(),
             lightning: Vec::new(),
             lightning_remainder: 0.,
             tnt: Vec::new(),
@@ -2147,6 +2220,7 @@ impl Entities {
             player_boxes: Vec::new(),
             dimension: Dimension::Overworld,
             player_beds: Vec::new(),
+            siege: siege::Siege::default(),
             poi_clock: 0,
             trade_sequences: None,
             loot_players: Vec::new(),
@@ -2157,6 +2231,7 @@ impl Entities {
             next_villager_id: 1,
             raids: Default::default(),
             raids_event_spawn: false,
+            halloween: false,
             villager_births: Default::default(),
             village_timer: 0.0,
             cat_spawner: Default::default(),
@@ -2195,6 +2270,7 @@ impl Entities {
             rng: Rng::new(seed ^ 0x6d6f_6273),
             pvp: false,
             spawner_delays: Default::default(),
+            spawner_waits: Vec::new(),
             spawn_timer: 0.0,
             spawn_ticks: 0,
             generation_populated: Default::default(),
@@ -2216,9 +2292,13 @@ impl Entities {
             structures_populated: Default::default(),
             structure_timer: 0.0,
             rendered: 0,
+            seen_through: None,
+            frozen: false,
+            undrawn: None,
             mesh: model::EntityMesh::default(),
             still: None,
             still_burning: false,
+            still_looks: Vec::new(),
             still_ticks: 0,
             casters: Vec::new(),
             poses: Vec::new(),
@@ -2338,8 +2418,8 @@ impl Entities {
     pub fn spawn(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
         let mut mob = Mob::new(kind, pos, yaw);
-        mob.persistent =
-            kind.has_animal_state() || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
+        mob.persistent = kind.has_animal_state() && kind != MobKind::TraderLlama
+            || matches!(kind, MobKind::Tadpole | MobKind::CopperGolem | MobKind::Allay);
         if let Some(s) = &mut mob.mount {
             **s = mounts::State::new(kind, &mut self.rng);
             mob.health = s.max_health;
@@ -2353,9 +2433,6 @@ impl Entities {
         }
         if kind == MobKind::WanderingTrader {
             mob.villager.as_mut().unwrap().trader_stock(&mut self.rng);
-        }
-        if kind == MobKind::TraderLlama {
-            mob.health = (15 + self.rng.next_int(16)) as f32;
         }
         if kind == MobKind::Sheep {
             let roll = self.rng.next_int(100);
@@ -2457,6 +2534,19 @@ impl Entities {
             let mut roll = Rng::new(pos.x.to_bits().rotate_left(19) ^ pos.z.to_bits() ^ yaw.to_bits() as u64 ^ 0x50D);
             a.sound_variant = voices[roll.next_int(voices.len() as u32) as usize];
         }
+        // v1.14 Track 5: `Zombie` and `AbstractSkeleton.finalizeSpawn` on
+        // Halloween: a quarter of those with a bare head wear a carved
+        // pumpkin, one in ten of them a jack o'lantern, which never drops.
+        if self.halloween
+            && (zombie::calls_reinforcements(kind) || kind.is_bow_skeleton() || kind == MobKind::WitherSkeleton)
+            && mob.equipment.get(equipment::Slot::Head).is_none()
+            && self.rng.next_f32() < 0.25
+        {
+            use crate::world::pumpkin_blocks::{CARVED, JACK_O_LANTERN};
+            let pumpkin = if self.rng.next_f32() < 0.1 { JACK_O_LANTERN } else { CARVED };
+            mob.equipment.set(equipment::Slot::Head, Some(crate::inventory::Stack::new(pumpkin, 1)));
+            mob.equipment.set_drop_chance(equipment::Slot::Head, 0.0);
+        }
         // `Mob.finalizeSpawn`'s follow-range bonus and the zombie family's
         // `handleAttributes`, drawn last so earlier rolls keep their order.
         zombie::finalize_spawn(&mut mob, special, true, &mut self.rng);
@@ -2482,7 +2572,7 @@ impl Entities {
 
     /// Snapshot positions and advance entity simulation on Normal difficulty.
     /// Return events for the caller to apply world edits, damage, loot and sounds.
-    /// Hurts and flings mobs caught in an explosion, and puffs smoke. Call
+    /// Hurts and flings mobs caught in an explosion. Call
     /// it before the blast breaks any blocks: Java hurts entities first, so
     /// the walls about to go still shield them.
     pub fn explode<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32) {
@@ -2612,7 +2702,7 @@ impl Entities {
                 self.blamed_for_blast(i, by, dead);
             }
         }
-        self.particles.push(crate::particles::Request::Explosion { pos: center, large: power >= 2.0 });
+        self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
         let mut headless = charged && self.mob_loot;
         let pack = crate::datapack::game_loot::lookup("minecraft:charged_creeper/root");
         for &(i, kind, pos, _) in &killed {
@@ -2665,8 +2755,9 @@ impl Entities {
             let mut destroyed = Vec::new();
             self.items.retain_mut(|item| match hit(item.pos, item.aabb(), item::ItemEntity::EYE) {
                 // v0.16 Track C: the Nether star's `damage_resistant`
-                // spares it the damage, not the push.
-                Some((_, push)) if item.stack.item.explosion_proof() => {
+                // (v1.14 Track 6: or the stack's own) spares it the damage,
+                // not the push.
+                Some((_, push)) if !item.stack.hurt_by(crate::simulation::damage::DamageType::Explosion) => {
                     item.vel += push;
                     true
                 }
@@ -2868,6 +2959,11 @@ impl Entities {
                 size as u32
             } else if let Some(xp) = nether::xp(kind, baby) {
                 xp
+            } else if kind == MobKind::Chicken
+                && !baby
+                && self.mobs.iter().any(|m| m.chicken_jockey() && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+            {
+                jockeys::CHICKEN_JOCKEY_XP
             } else {
                 // Java gives baby zombies 2.5 times the base experience.
                 let base = if baby { 12 } else { kind.xp(&mut self.rng) };
@@ -3199,6 +3295,7 @@ impl Entities {
         arrow.spectral = stack.item == crate::item::Item::SPECTRAL_ARROW;
         arrow.tipped = stack.item == crate::item::Item::TIPPED_ARROW;
         arrow.potion = stack.arrow_potion();
+        arrow.with_own(&stack);
         self.arrows.push(arrow);
         // `Projectile.tick`'s first tick; a dispenser is no owner.
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
@@ -3555,12 +3652,17 @@ impl Entities {
                 m.previous_pos = m.pos;
             }
             m.previous_pose = m.pose_values();
+            if let Some(a) = &mut m.aquatic {
+                a.beam_was = a.beam;
+            }
         }
         for a in &mut self.arrows {
             a.previous_pos = a.pos;
+            a.previous_dir = a.dir;
         }
         for t in &mut self.tridents {
             t.previous_pos = t.pos;
+            t.previous_dir = t.dir;
         }
         for p in &mut self.pearls {
             p.previous_pos = p.pos;
@@ -3570,6 +3672,7 @@ impl Entities {
         }
         for t in &mut self.thrown {
             t.previous_pos = t.pos;
+            t.turn = t.turn.map(|[_, now]| [now; 2]);
         }
         for b in &mut self.bobbers {
             b.previous_pos = b.pos;
@@ -3592,9 +3695,23 @@ impl Entities {
         for t in &mut self.tnt {
             t.previous_pos = t.pos;
         }
-        for p in &mut self.puffs {
-            p.previous_pos = p.pos;
+        for b in &mut self.shulker_bullets {
+            b.previous_pos = b.pos;
         }
+        for d in &mut self.decor {
+            d.previous_pos = d.pos;
+        }
+        let dragon = self.fight.as_mut().and_then(|f| f.dragon.as_mut());
+        for d in dragon.into_iter().chain(self.wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
+            d.previous_pos = d.pos;
+        }
+    }
+
+    /// How far through its tick what has no player aboard is drawn: at its
+    /// end in a frozen game (`getGameTimeDeltaPartialTick`), or what goes by
+    /// its age would sway for as long as that lasts.
+    fn resting(&self, alpha: f64) -> f64 {
+        if self.frozen { 1.0 } else { alpha }
     }
 
     /// Camera-relative geometry for every visible mob and other entity,
@@ -3612,75 +3729,105 @@ impl Entities {
     ) -> &mut model::EntityMesh {
         let view = view.into();
         self.mesh.clear();
+        let (aboard, alpha) = (alpha, self.resting(alpha));
         // v0.18 Track 6: draw each mob turned and mid-stride as of `alpha`,
         // then put the simulation's values back.
         self.poses.clear();
         self.headings.clear();
+        // v1.14 Track 12: `--still-mobs` holds them between ticks too.
+        let mob_alpha = if self.still.is_some() { 0.0 } else { alpha };
         for m in &mut self.mobs {
             self.poses.push(m.pose_values());
             // v1.0 gap Track 2c: the models draw `yaw` as the body; the
             // simulation's heading (`yRot`) and body come back after.
             self.headings.push((m.yaw, m.body_yaw));
-            m.set_pose_values(m.render_pose(alpha as f32));
+            m.set_pose_values(m.render_pose(mob_alpha as f32));
         }
         let sight = sight.into();
         let forward = sight.forward;
-        self.rendered = model::build(&self.mobs, camera, sight, view, alpha, &mut self.mesh);
+        let watched = self.seen_through.take();
+        self.undrawn = watched;
+        let mob = watched.and_then(|k| if let targets::Key::Mob(i) = k { Some(i) } else { None });
+        self.rendered = all_but(mob, self.mobs.len())
+            .map(|run| model::build(&self.mobs[run], camera, sight, view, mob_alpha, &mut self.mesh))
+            .iter()
+            .sum();
         for ((m, &pose), &(yaw, body)) in self.mobs.iter_mut().zip(&self.poses).zip(&self.headings) {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
         }
-        model::build_arrows(&self.arrows, camera, forward, time, alpha, &mut self.mesh);
-        model::build_tridents(&self.tridents, camera, forward, time, alpha, &mut self.mesh);
-        model::build_fangs(&self.fangs, camera, &mut self.mesh);
-        model::build_pearls(&self.pearls, camera, alpha, &mut self.mesh);
-        model::build_fireworks(&self.fireworks, camera, alpha, &mut self.mesh);
-        model::build_potions(&self.potions, camera, alpha, &mut self.mesh);
+        // v1.14 Track 19: what flies, on Java's models and pictures.
+        let scene = model::flying::Scene { camera, sight, view, time, alpha };
+        let arrow = watched.and_then(|k| if let targets::Key::Arrow(i) = k { Some(i) } else { None });
+        for run in all_but(arrow, self.arrows.len()) {
+            model::flying::build_arrows(&self.arrows[run], &scene, &mut self.mesh);
+        }
+        let trident = watched.and_then(|k| if let targets::Key::Trident(i) = k { Some(i) } else { None });
+        for run in all_but(trident, self.tridents.len()) {
+            model::flying::build_tridents(&self.tridents[run], &scene, &mut self.mesh);
+        }
+        model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
+        model::flying::build_pearls(&self.pearls, &scene, &mut self.mesh);
+        model::flying::build_fireworks(&self.fireworks, &scene, &mut self.mesh);
+        model::flying::build_potions(&self.potions, &scene, &mut self.mesh);
         model::build_clouds(&self.clouds, camera, &mut self.mesh);
-        model::build_thrown(&self.thrown, camera, alpha, &mut self.mesh);
-        model::build_bobbers(&self.bobbers, camera, alpha, &mut self.mesh);
-        model::build_eyes(&self.eyes, camera, time, alpha, &mut self.mesh);
-        model::build_fireballs(&self.fireballs, camera, time, alpha, &mut self.mesh);
-        model::build_wither_skulls(&self.wither_skulls, camera, time, alpha, &mut self.mesh);
-        model::build_shulker_bullets(&self.shulker_bullets, camera, time, alpha, &mut self.mesh);
-        // v1.0 gap Track 8d: Java's flame on every other burning projectile
-        // (`displayFireAnimation`) over its box: thrown items, pearls,
-        // potions, fireballs (always alight, `shouldBurn`), rockets and
-        // hooks. Wither skulls and shulker bullets are never `isOnFire`.
-        let burning = self
-            .thrown
-            .iter()
-            .filter(|t| t.burning())
-            .map(|t| (t.previous_pos, t.pos, t.kind.size()))
-            .chain(self.pearls.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.potions.iter().filter(|p| p.burning()).map(|p| (p.previous_pos, p.pos, 0.25)))
-            .chain(self.fireballs.iter().map(|f| (f.previous_pos, f.pos, f.size())))
-            .chain(self.fireworks.iter().filter(|r| r.burning()).map(|r| (r.previous_pos, r.pos, 0.25)))
-            .chain(self.bobbers.iter().filter(|b| b.burning()).map(|b| (b.previous_pos, b.pos, 0.25)));
-        // Their positions are their models' centres; the flame stands on
-        // the box's bottom.
-        for (from, to, size) in burning {
-            let rel = (from.lerp(to, alpha) - camera - DVec3::Y * (size / 2.0)).as_vec3();
-            model::flame(&mut self.mesh, rel, (size as f32, size as f32), forward, 230, time);
+        // v1.14 leftovers: what only a spectator's crosshair finds.
+        use passing::Passing;
+        let passing = watched.and_then(|k| if let targets::Key::Passing(p) = k { Some(p) } else { None });
+        let charge = passing.and_then(|p| if let Passing::Thrown(i) = p { Some(i) } else { None });
+        for run in all_but(charge, self.thrown.len()) {
+            model::flying::build_thrown(&self.thrown[run.clone()], &scene, &mut self.mesh);
+            model::build_wind_charges(&self.thrown[run], &scene, &mut self.mesh);
+        }
+        model::flying::build_bobbers(&self.bobbers, &scene, &mut self.mesh);
+        model::flying::build_eyes(&self.eyes, &scene, &mut self.mesh);
+        let ball = passing.and_then(|p| if let Passing::Fireball(i) = p { Some(i) } else { None });
+        for run in all_but(ball, self.fireballs.len()) {
+            model::build_fireballs(&self.fireballs[run], camera, forward, alpha, &mut self.mesh);
+        }
+        model::build_wither_skulls(&self.wither_skulls, camera, alpha, &mut self.mesh);
+        let bullet = passing.and_then(|p| if let Passing::Bullet(i) = p { Some(i) } else { None });
+        for run in all_but(bullet, self.shulker_bullets.len()) {
+            model::build_shulker_bullets(&self.shulker_bullets[run], camera, time, alpha, &mut self.mesh);
+        }
+        // v1.0 gap Track 8d: Java's flame on fireballs, always alight
+        // (`shouldBurn`), over their boxes. v1.14 Track 19: what `flying`
+        // draws brings its own. Wither skulls and shulker bullets are never
+        // `isOnFire`.
+        // A fireball's position is Java's, the bottom of its box.
+        for (_, f) in self.fireballs.iter().enumerate().filter(|&(i, _)| ball != Some(i)) {
+            let (rel, size) = ((f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3(), f.size() as f32);
+            model::flame(&mut self.mesh, rel, (size, size), forward, 230, time);
         }
         model::build_lightning(&self.lightning, camera, &mut self.mesh);
-        model::build_puffs(&self.puffs, camera, alpha, &mut self.mesh);
-        model::build_orbs(&self.orbs, camera, &view, time, alpha, &mut self.mesh);
-        model::build_minecarts(&self.minecarts, camera, &view, alpha, &mut self.mesh);
-        decor::build(&self.decor, maps, camera, &view, alpha, &mut self.mesh);
+        let orb = watched.and_then(|k| if let targets::Key::Orb(i) = k { Some(i) } else { None });
+        for run in all_but(orb, self.orbs.len()) {
+            model::flying::build_orbs(&self.orbs[run], &scene, &mut self.mesh);
+        }
+        let cart = watched.and_then(|k| if let targets::Key::Cart(i) = k { Some(i) } else { None });
+        for run in all_but(cart, self.minecarts.len()) {
+            for carts in self.minecarts[run].chunk_by(|a, b| a.occupied() == b.occupied()) {
+                let alpha = if carts[0].occupied() { aboard } else { alpha };
+                model::build_minecarts(carts, camera, &view, alpha, &mut self.mesh);
+            }
+        }
+        let decor = watched.and_then(|k| if let targets::Key::Decor(i) = k { Some(i) } else { None });
+        for run in all_but(decor, self.decor.len()) {
+            decor::build(&self.decor[run], maps, camera, &view, alpha, &mut self.mesh);
+        }
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
-        for d in self.decor.iter().filter(|d| d.burning()) {
+        for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
             let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
             let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
             let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             model::flame(&mut self.mesh, rel, size, forward, sky, time);
         }
-        dragon_model::build_crystals(&self.crystals, camera, time, alpha, &mut self.mesh);
+        model::crystals::build_crystals(&self.crystals, watched, camera, alpha, &mut self.mesh);
         if let Some(fight) = &self.fight {
-            dragon_model::build_fight(fight, &self.crystals, camera, time, alpha, &mut self.mesh);
+            dragon_model::build_fight(fight, &self.crystals, watched, &scene, &mut self.mesh);
         }
-        dragon_model::build_wild(&self.wild_dragons, &self.crystals, camera, time, alpha, &mut self.mesh);
+        dragon_model::build_wild(&self.wild_dragons, &self.crystals, watched, &scene, &mut self.mesh);
         &mut self.mesh
     }
 
@@ -3708,22 +3855,34 @@ impl Entities {
         if !enabled {
             return &mut self.mesh;
         }
+        let (aboard, alpha) = (alpha, self.resting(alpha));
         let mut casters = std::mem::take(&mut self.casters);
         casters.clear();
-        shadow::mob_casters(&self.mobs, camera, alpha, &mut casters);
+        use targets::Key;
+        let undrawn = self.undrawn;
+        let mob = undrawn.and_then(|k| if let Key::Mob(i) = k { Some(i) } else { None });
+        for run in all_but(mob, self.mobs.len()) {
+            shadow::mob_casters(&self.mobs[run], camera, alpha, &mut casters);
+        }
         let near = |c: &shadow::Caster| c.pos.distance_squared(camera) < shadow::FADE_DISTANCE_SQ;
         let at = |radius: f32, strength: f32| move |pos: DVec3| shadow::Caster { pos, radius, strength };
         let (radius, strength) = shadow::ITEM;
-        let items = self.items.iter().map(|i| i.previous_pos.lerp(i.pos, alpha)).map(at(radius, strength));
-        let orbs = self.orbs.iter().map(|o| o.previous_pos.lerp(o.pos, alpha)).map(at(radius, strength));
-        let carts = self.minecarts.iter().map(|c| {
-            let pos = c.previous_pos.lerp(c.pos, alpha);
+        let drawn = |key: Key| undrawn != Some(key);
+        let items = self.items.iter().enumerate().filter(|&(i, _)| drawn(Key::Item(i)));
+        let items = items.map(|(_, i)| i.previous_pos.lerp(i.pos, alpha)).map(at(radius, strength));
+        let orbs = self.orbs.iter().enumerate().filter(|&(i, _)| drawn(Key::Orb(i)));
+        let orbs = orbs.map(|(_, o)| o.previous_pos.lerp(o.pos, alpha)).map(at(radius, strength));
+        let carts = self.minecarts.iter().enumerate().filter(|&(i, _)| drawn(Key::Cart(i))).map(|(_, c)| {
+            let pos = c.previous_pos.lerp(c.pos, if c.occupied() { aboard } else { alpha });
             shadow::Caster { pos, radius: shadow::cart_radius(c.kind), strength: 1.0 }
         });
-        let tnt = self.tnt.iter().map(|t| t.previous_pos.lerp(t.pos, alpha)).map(at(shadow::BLOCK_RADIUS, 1.0));
-        let crystals = self.crystals.list.iter().map(|c| c.pos).map(at(shadow::CRYSTAL_RADIUS, 1.0));
-        let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref());
-        let wild = self.wild_dragons.dragons.iter().map(|w| &w.dragon);
+        let tnt = self.tnt.iter().enumerate().filter(|&(i, _)| drawn(Key::Tnt(i)));
+        let tnt = tnt.map(|(_, t)| t.previous_pos.lerp(t.pos, alpha)).map(at(shadow::BLOCK_RADIUS, 1.0));
+        let crystals = self.crystals.list.iter().enumerate().filter(|&(i, _)| drawn(Key::Crystal(i)));
+        let crystals = crystals.map(|(_, c)| c.pos).map(at(shadow::CRYSTAL_RADIUS, 1.0));
+        let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).filter(|_| drawn(Key::Dragon));
+        let wild = self.wild_dragons.dragons.iter().enumerate();
+        let wild = wild.filter(|&(i, _)| drawn(Key::Passing(passing::Passing::Dragon(i)))).map(|(_, w)| &w.dragon);
         let dragon = dragon
             .into_iter()
             .chain(wild)
@@ -3915,6 +4074,22 @@ impl Entities {
 
     /// Player `owner` throws an ender pearl from `eye` along `dir`, carrying
     /// their velocity `carry`.
+    /// v1.14 Track 6: a player throws `stack`, a splash or lingering
+    /// potion, from `eye` along `dir`, with whatever it holds.
+    pub fn throw_potion_stack(
+        &mut self,
+        owner: PlayerId,
+        stack: &crate::inventory::Stack,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
+        let mut thrown = potion::ThrownPotion::thrown(potion, owner, eye, dir, carry);
+        thrown.lingering = stack.item == crate::item::Item::LINGERING_POTION;
+        self.potions.push(thrown.of(stack));
+    }
+
     /// A player throws a splash potion from `eye` along `dir`.
     pub fn throw_potion(
         &mut self,
@@ -3929,6 +4104,19 @@ impl Entities {
 
     pub fn throw_pearl(&mut self, owner: PlayerId, eye: DVec3, dir: DVec3, carry: DVec3) {
         self.pearls.push(pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng));
+    }
+
+    /// v1.14 Track 19: [`Entities::throw_pearl`] of `stack`.
+    pub fn throw_pearl_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let pearl = pearl::Pearl::thrown(owner, eye, dir, carry, &mut self.rng);
+        self.pearls.push(pearl.of(stack));
     }
 
     /// Casts this player's bobber. A bobber they already had is replaced.
@@ -4017,6 +4205,19 @@ impl Entities {
         self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng));
     }
 
+    /// v1.14 Track 19: [`Entities::throw_projectile`] of `stack`.
+    pub fn throw_stack(
+        &mut self,
+        stack: &crate::inventory::Stack,
+        owner: PlayerId,
+        eye: DVec3,
+        dir: DVec3,
+        carry: DVec3,
+    ) {
+        let Some(kind) = thrown::Kind::from_item(stack.item) else { return };
+        self.thrown.push(thrown::Thrown::launch(kind, owner, eye, dir, carry, &mut self.rng).of(stack));
+    }
+
     /// Spawns a baby that grows up after Java's 24000 ticks.
     pub fn spawn_baby(&mut self, kind: MobKind, pos: DVec3) {
         let yaw = self.rng.range(0.0, TAU);
@@ -4037,6 +4238,12 @@ impl Entities {
         self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives));
     }
 
+    /// v1.14 Track 19: [`Entities::release_eye`] of `stack`.
+    pub fn release_eye_stack(&mut self, stack: &crate::inventory::Stack, pos: DVec3, stronghold: DVec3) {
+        let survives = self.rng.next_f32() >= 0.2;
+        self.eyes.push(eye::EnderEye::signalled(pos, stronghold, survives).of(stack));
+    }
+
     /// Flies thrown eyes; those done drop back as an item or shatter.
     fn update_eyes<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, events: &mut Vec<EntityEvent>) {
         let mut i = 0;
@@ -4048,7 +4255,7 @@ impl Entities {
             let e = self.eyes.swap_remove(i);
             events.push(EntityEvent::Sound { sound: MobSound::EyeDeath, pos: e.pos });
             if e.survives {
-                let stack = crate::inventory::Stack::new(crate::item::Item::EYE_OF_ENDER, 1);
+                let stack = e.shown();
                 self.items.push(ItemEntity::new(stack, e.pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));
             } else {
                 // The old shatter puffs drew eight random scatters. Keep those
@@ -4117,7 +4324,7 @@ impl Entities {
         let mut taken: u8 = 0;
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            let take = !a.tipped && a.potion.is_none() && a.pickup && a.is_stuck() && near && taken < u8::MAX;
+            let take = !a.tipped && a.potion.is_none() && a.takeable() && near && taken < u8::MAX;
             taken += take as u8;
             !take
         });
@@ -4572,6 +4779,11 @@ pub fn near_world_spawn(world_spawn: Option<IVec3>, pos: DVec3) -> bool {
     })
 }
 
+/// The places of a list of `all`, in two runs around the one `at`.
+fn all_but(at: Option<usize>, all: usize) -> [std::ops::Range<usize>; 2] {
+    at.map_or([0..all, 0..0], |i| [0..i.min(all), (i + 1).min(all)..all])
+}
+
 /// The Nether spawn-cost key of `kind`, if it has one.
 fn nether_mob(kind: MobKind) -> Option<crate::world::nether_biome::NetherMob> {
     use crate::world::nether_biome::NetherMob;
@@ -4586,6 +4798,12 @@ fn nether_mob(kind: MobKind) -> Option<crate::world::nether_biome::NetherMob> {
         MobKind::Strider => NetherMob::Strider,
         _ => return None,
     })
+}
+
+/// The biome with the spawn costs at `p`, if one of the Nether's is there:
+/// in the Nether, or in an Overworld made of one.
+fn cost_biome<W: MobWorld + ?Sized>(world: &W, p: IVec3) -> Option<crate::world::nether_biome::NetherBiome> {
+    world.nether_biome_at(p).or_else(|| world.cave_biome(p).nether())
 }
 
 /// Java's `SpawnState` `PotentialCalculator`: the position and charge of
@@ -4608,14 +4826,12 @@ impl NetherPotential {
         if mobs.len() < self.seen {
             self.invalidate();
         }
-        use crate::world::nether_biome::NetherBiome;
-        let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
         for m in &mobs[self.seen..] {
             if m.persistent {
                 continue;
             }
             let p = m.pos.floor().as_ivec3();
-            if let Some(cost) = nether_mob(m.kind).and_then(|mob| biome_at(p).spawn_cost(mob)) {
+            if let Some(cost) = nether_mob(m.kind).and_then(|mob| cost_biome(world, p)?.spawn_cost(mob)) {
                 self.charges.push((p, cost.charge));
             }
         }
@@ -4637,9 +4853,7 @@ impl Entities {
         kind: MobKind,
         at: IVec3,
     ) -> bool {
-        use crate::world::nether_biome::NetherBiome;
-        let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
-        let Some(cost) = nether_mob(kind).and_then(|mob| biome_at(at).spawn_cost(mob)) else { return true };
+        let Some(cost) = nether_mob(kind).and_then(|mob| cost_biome(world, at)?.spawn_cost(mob)) else { return true };
         potential.extend(world, &self.mobs);
         let mut total = 0.0;
         for &(p, charge) in &potential.charges {
@@ -5059,6 +5273,56 @@ mod tests {
         }
     }
 
+    /// v1.14: a game at rest draws nothing between two places, shulker
+    /// bullets, armor stands and dragons included.
+    #[test]
+    fn what_rests_was_where_it_is() {
+        let mut e = Entities::new(5);
+        let (was, at) = (DVec3::new(6.5, 10.0, 0.5), DVec3::new(7.5, 10.0, 0.5));
+        e.shulker_bullets.push(shulker::Bullet::replica(at, was));
+        e.decor.push(decor::Decor::deserialize("S,7,10,0,0,-,-,-,-").unwrap());
+        (e.decor[0].previous_pos, e.decor[0].pos) = (was, at);
+        e.wild_dragons.spawn(at, 0.0);
+        e.wild_dragons.dragons[0].dragon.previous_pos = was;
+        let before = |e: &Entities| {
+            let dragon = e.wild_dragons.dragons[0].dragon.previous_pos;
+            [e.shulker_bullets[0].previous_pos, e.decor[0].previous_pos, dragon]
+        };
+        assert_eq!(before(&e), [was; 3]);
+        e.snapshot_positions();
+        assert_eq!(before(&e), [at; 3]);
+    }
+
+    /// v1.14: `TickRateManager.isEntityFrozen`: in a frozen game a cart that
+    /// was hit and a mob don't sway through one tick for ever, and a cart
+    /// with a player aboard goes on.
+    #[test]
+    fn a_frozen_view_moves_only_what_carries_a_player() {
+        let maps = crate::world::maps::MapStorage::default();
+        let drawn = |ridden: bool, frozen: bool, alpha: f64| {
+            let mut e = Entities::new(5);
+            let at = DVec3::new(6.5, 10.0, 0.5);
+            let mut cart = minecart::Minecart::new(3, minecart::CartKind::Rideable, at);
+            (cart.hurt_time, cart.damage) = (8, 30.0);
+            if ridden {
+                cart.previous_pos = at - DVec3::X * 0.4;
+                cart.rider = Some(PlayerId(4242));
+            } else {
+                e.spawn(MobKind::Blaze, at + DVec3::Z * 3.0);
+            }
+            e.minecarts.push(cart);
+            e.frozen = frozen;
+            let mesh = e.mesh(&maps, DVec3::Y * 10.0, Vec3::X, 100.0, 1.0, alpha);
+            mesh.expanded().iter().map(|v| v.pos).collect::<Vec<_>>()
+        };
+        for ridden in [false, true] {
+            assert_ne!(drawn(ridden, false, 0.2), drawn(ridden, false, 0.8), "a running game");
+        }
+        assert_eq!(drawn(false, true, 0.2), drawn(false, true, 0.8));
+        assert_eq!(drawn(false, true, 0.2), drawn(false, false, 1.0));
+        assert_eq!(drawn(true, true, 0.2), drawn(true, false, 0.2));
+    }
+
     /// v1.0 gap Track 7: a dead mob is drawn at Java's `deathTime` 1 to 19
     /// (toppled over by 13.5) and is gone as that reaches 20; it shows red
     /// throughout, as a hit does for exactly ten ticks, including on skins.
@@ -5126,6 +5390,49 @@ mod tests {
             let facing = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin()));
             assert!(facing.dot(DVec3::new(to.x, 0.0, to.z).normalize()) > 0.999, "{:?} faces the camera", m.kind);
             assert_eq!((m.limb_amp, m.head_yaw, m.burning), (0.0, 0.0, false));
+        }
+    }
+
+    /// v1.14 Track 12: a still mob with a look holds it from the start:
+    /// where it was put, turned as asked, in its state, landed or not.
+    #[test]
+    fn still_mobs_hold_the_looks_they_were_given() {
+        let mut e = Entities::new(5);
+        let camera = DVec3::new(2.5, 12.0, -8.0);
+        e.still = Some(camera);
+        let looks = [
+            (MobKind::Panda, 10.0, "brown:sitting:side"),
+            (MobKind::Panda, 10.0, "playful:rolling"),
+            (MobKind::Armadillo, 10.0, "rolled"),
+            (MobKind::Bat, 13.0, "resting"),
+            (MobKind::Allay, 12.0, "holding:dancing:side"),
+            (MobKind::HappyGhast, 20.0, "harness_red:ridden:ropes"),
+        ];
+        for (i, (kind, y, look)) in looks.iter().enumerate() {
+            e.spawn(*kind, DVec3::new(0.5 + 6.0 * i as f64, *y, 0.5));
+            e.ensure_mob_ids();
+            let uid = e.mobs[i].uid;
+            e.still_looks.push((uid, (*look).to_owned()));
+        }
+        let was: Vec<DVec3> = e.mobs.iter().map(|m| m.pos).collect();
+        let c = ctx(DVec3::new(2.5, 10.0, -8.0));
+        for _ in 0..60 {
+            e.snapshot_positions();
+            e.update(0.05, &Grid::flat(10), &c);
+        }
+        assert_eq!(e.mobs.iter().map(|m| m.pos).collect::<Vec<_>>(), was);
+        let m = &e.mobs;
+        assert!(m[0].panda.as_ref().unwrap().sitting && m[0].anim.sit == 1.0, "{:?}", m[0].anim);
+        assert!(m[1].panda.as_ref().unwrap().rolling == 12 && m[1].anim.tumble == 1.0);
+        assert_eq!(m[2].armadillo.as_ref().unwrap().pose, armadillo::SCARED);
+        assert!(m[3].bat.as_ref().unwrap().resting && !m[3].on_ground);
+        assert!(m[4].allay.as_ref().unwrap().dancing && m[4].allay.as_ref().unwrap().liked.is_some());
+        assert_eq!((m[4].anim.hold, m[4].anim.o_hold), (5.0, 5.0));
+        assert!(m[5].happy_ghast.as_ref().unwrap().ropes && m[5].mount.as_ref().unwrap().ridden());
+        for (m, side) in m.iter().zip([true, false, false, false, true, false]) {
+            let to = (camera - m.pos) * DVec3::new(1.0, 0.0, 1.0);
+            let facing = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin())).dot(to.normalize());
+            assert!((facing - f64::from(u8::from(!side))).abs() < 1e-3, "{:?}: {facing}", m.kind);
         }
     }
 
@@ -6487,6 +6794,17 @@ mod tests {
         assert!((m.pos.y - 10.0).abs() < 1e-3, "onto the ground: {}", m.pos);
         let vwoop = |ev: &EntityEvent| matches!(ev, EntityEvent::Sound { sound: MobSound::Teleport, .. });
         assert!(events.iter().any(vwoop));
+        // v1.14 Track 8: with the trail of entity event 46 where it left.
+        let trail = |r: crate::particles::Request| match r {
+            crate::particles::Request::EntityTeleport { old, new, width, height } => Some((old, new, width, height)),
+            _ => None,
+        };
+        let trails: Vec<_> = e.particles.drain().filter_map(trail).collect();
+        let shape = MobKind::Enderman.shape();
+        assert_eq!(trails.len(), events.iter().filter(|ev| vwoop(ev)).count() / 2, "one for each");
+        let (old, new, width, height) = trails[0];
+        assert!(old == new && old.distance(DVec3::new(6.5, 10.0, 0.5)) < 0.5, "{old} {new}");
+        assert_eq!((width, height), ((shape.half_width * 2.0) as f32, shape.height as f32));
         assert_eq!(MobKind::Enderman.loot(), [(crate::item::Item::ENDER_PEARL, 0, 1)]);
     }
 
@@ -6541,20 +6859,23 @@ mod tests {
         let mut c = ctx(DVec3::new(10.5, 10.0, 0.5));
         c.players[0].alive = false;
         e.run_spawners(2.0, &world, &c);
-        assert!(e.mobs.is_empty() && e.puffs.is_empty() && e.spawner_delays.is_empty());
+        assert!(e.mobs.is_empty() && e.spawner_delays.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.5, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5);
-        e.puffs.clear();
         c.players[0].alive = false;
         e.run_spawners(20.0, &world, &c);
         assert_eq!(e.spawner_delays[&cell], 0.5, "death pauses an active cage");
-        assert!(e.mobs.is_empty() && e.puffs.is_empty());
+        assert!(e.mobs.is_empty());
 
         c.players[0].alive = true;
         e.run_spawners(0.6, &world, &c);
         assert!((1..=4).contains(&e.count(MobKind::Blaze)), "living creative players activate cages too");
+        // What the cage's mob is shown to wait goes with the next tick.
+        assert_eq!(e.spawner_waits, [cell]);
+        e.run_spawners(0.05, &world, &c);
+        assert!(e.spawner_waits.is_empty(), "nobody took it, and it doesn't pile up");
     }
 
     #[test]
@@ -6832,7 +7153,7 @@ mod tests {
             matches!(
                 m.kind,
                 MobKind::ZombifiedPiglin | MobKind::Enderman | MobKind::MagmaCube | MobKind::Ghast | MobKind::Piglin
-            )
+            ) || m.chicken_jockey()
         }));
     }
 
@@ -7273,7 +7594,16 @@ mod tests {
         e.explode(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), 3.0);
         assert!(!e.mobs[0].alive() && e.mobs[0].vel.x > 0.0);
         assert!(e.mobs[1].alive());
-        assert!(e.particles.drain().any(|p| matches!(p, crate::particles::Request::Explosion { large: true, .. })));
+        let large =
+            |p: crate::particles::Request| matches!(p, crate::particles::Request::Explosion { large: true, .. });
+        assert!(e.particles.drain().any(large));
+        // v1.14 Track 8: `ServerExplosion.isSmall`: under two blocks across,
+        // or leaving the blocks.
+        for (power, breaks) in [(1.0, true), (3.0, false)] {
+            e.explode_with(&Grid::flat(10), DVec3::new(0.0, 10.5, 0.0), power, false, breaks);
+            let made: Vec<_> = e.particles.drain().collect();
+            assert!(!made.is_empty() && !made.into_iter().any(large), "{power} {breaks}");
+        }
     }
 
     #[test]

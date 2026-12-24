@@ -104,6 +104,53 @@ cooldown) and eating animations. View Bobbing is saved in options,
 defaults on, and affects both world and hand; hurt tilt remains when it is
 off. The options layout contracts spacing to fit split-screen views.
 
+## Hands in use (v1.14 Track 7)
+
+One record says what either hand is doing: `content::item_use::Using` holds
+Java's `ItemUseAnimation`, the hand, the ticks used and the use's length.
+The host's session fills it in, and LAN snapshots carry it as `use`, so
+your own view and everyone else's draw the same moment. As in Java, the
+animation is the stack's: its own `consumable` or `blocks_attacks` before its
+item's, so a stick drunk like a potion is held like one. A bow, trident,
+crossbow, spyglass, horn, brush or bundle always has its own animation. What
+goes by the item stays with it: a bow's and a spyglass's zoom, the scope, a
+crossbow's pull, and the models a shield, horn, trident and brush change to.
+
+- **First person** (`render/hand/pose.rs`) follows
+  `FirstPersonHandsAndItemsRenderer`: the shield's blocking transform and
+  the one that lays anything else that blocks across the view, the bow's and
+  crossbow's pull with their shake, the trident's and spear's raise, the
+  brush's strokes, eating and drinking. A spyglass hides both hands. An item
+  in a hand is no longer mirrored front to back, so tools and rods point the
+  way Java's do.
+- **Third person** (`entity/player_model.rs`, `entity/spear_pose.rs`)
+  follows `HumanoidModel`: the block, bow, crossbow, trident, spyglass,
+  horn, brush and spear arm poses, for either hand and any main hand.
+- **Field of view** (`camera.rs`, `app/fov.rs`): the speed, bow and
+  spyglass modifier eases half way each tick and stops at 1.5, scaled by
+  FOV Effects; the result stops at 135 degrees; then water and lava narrow
+  it to 6/7 and death narrows it further. Hands keep their own 70 degrees.
+- **Over the view** (`app/screen_effects.rs`): the block your eye is in,
+  darkened; water and fire, in first person only; then a spyglass's scope,
+  a carved pumpkin's face, powder snow's frost, a portal's swirl and
+  nausea, under the HUD. The first three stay with the HUD hidden (F1), and
+  so do the dark of falling asleep and a controller player's Leave Bed. The
+  pumpkin's face is a `camera_overlay`: a stack whose own `equippable` names
+  `misc/pumpkinblur` or `misc/nausea` shows it from the slot it is for, and
+  a pumpkin whose own names none shows nothing. Java draws any texture
+  there; the game has only those two pictures.
+- **Whatever saved you** spins up over the view (`app/view.rs`): the stack
+  with `death_protection` that was in the hands, a totem of undying or not.
+- **Names** (`entity/model/labels.rs`): white over a quarter-black plate,
+  and dimly through walls, within 64 blocks; a sneaking player's is dim,
+  hidden by walls and gone at 32. F1 hides them, except a team's, which
+  follow the team's rule.
+- **Glowing** outlines the body alone, as `SubmitNodeCollection` does: not a
+  name, a lead, flames, a guardian's beam or a charged creeper's light
+  (`EntityMesh::unoutlined_since`).
+
+See [the track record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md).
+
 ## Armor
 
 HumanoidArmorLayer draws the same posed boxes one pixel outside the body
@@ -175,12 +222,13 @@ stay GPU instances. The farm animals, villagers, zombies (husks and
 drowned share the macro), skeletons (strays, bogged and wither
 skeletons), creepers, spiders, endermen and wolves choose them box by box;
 every other mob's surface boxes take `model::default_pattern`'s choice for
-its kind. All of them also have hand-drawn faces and markings (the
-second to fourth rounds), and some follow their variants: a panda's
-personality on its face, frog spots, each axolotl variant's own vivid gill
-colour (`aquatic::AXOLOTL_GILLS`, pinned by a test), a wolf's mane and
-muzzle, a white rabbit's red eyes, the copper golem's rivets with its
-oxidation. The first group also has new
+its kind. A mob drawn from a texture takes none: its texture has its fur
+and its face, and since v1.14 that is every mob
+([land and air](#textured-land-and-air-mobs-v114-track-12),
+[water](#textured-water-mobs-boats-and-cushions-v114-track-13),
+[monsters and bosses](#textured-monsters-and-bosses-v114-track-11)).
+Before that the others had hand-drawn faces and markings (the
+second to fourth rounds). The first group also got new
 faces and markings: eye whites, hooves, an udder and more hide patches,
 teeth, torn shirts, eight spider eyes, a villager belt and hem, darker
 wing edges. Silhouettes and cuboid construction are unchanged apart from
@@ -294,7 +342,8 @@ Checked against the Java 26.3 client
   scale (`src/entity/model/baby_rigs.rs` and Track 7b's `babies.rs`),
   animated by its Java model, with the baby keyframes Java's babies run
   (camel calf, fox kit, rabbit kit, armadillo pup, axolotl, nautilus).
-  The ghastling is Java's adult happy ghast scaled by 0.2375, as before.
+  The ghastling is `HappyGhastModel`'s baby mesh scaled by 0.2375 (the
+  adult's mesh before v1.14 Track 12).
 - **Joints.** The guardian's three tail joints and twelve edge spikes, the
   phantom's wing tips and two-joint tail, the pufferfish's blue fins and
   the parrot's legs move as Java's do; the adult rabbit and bat are
@@ -309,7 +358,8 @@ Checked against the Java 26.3 client
   the viewer); a crossbow piglin draws its crossbow over the 25 ticks it
   loads; admiring piglins draw `ADMIRING_ITEM`.
 - **LAN.** Squid tentacle cycles, bee rolls and piglin draws reach guests
-  with every tick's pose.
+  with every tick's pose, and since v1.14 whether a guardian swims, its beam
+  and its charge, and a wolf's wet fur and shake.
 
 ## Model details (v1.0 gap Track 7d)
 
@@ -393,6 +443,69 @@ Checked against the Java 26.3 client
   head to 0.4 and rolls it `0.3 * sin(0.45 * ageInTicks)`, children too.
   Guests get the counter with the pose.
 
+## Textured monsters and bosses (v1.14 Track 11)
+
+The slime, sulfur cube, silverfish, phantom, guardians, shulker, breeze,
+creaking, warden, wither and Ender Dragon draw Java 26.4.1's models with
+original textures laid out as Java's sheets, from the mob atlas
+(`src/entity/model/mob_skins/`). They no longer use the coloured boxes and
+patterns described above. The
+[record](verification/2026-12-22-v1.14-track-11-textured-monsters-bosses.md)
+lists the sheets, layers and Java classes.
+
+- **Cubes.** `AbstractCubeMob`'s squish runs on every side, host and guest:
+  landing sets the target to -0.5, a jump to 1, and each tick closes half the
+  distance and lets the target fade (0.6 for a slime and sulfur cube, 0.9 for
+  a magma cube). The renderers' `1 / (squish / (size * 0.5 + 1) + 1)` widens
+  and flattens the cube.
+- **Blended layers.** Shells, wind, the warden's lights, the wither's armour
+  and the dragon's death rays are triangles in the translucent list, sorted
+  with the terrain's (material 12). A crowd still takes the one instanced draw
+  for its boxes and the one translucent draw the terrain shares.
+- **Lights.** The warden's spots pulse on two cosines, its tendrils flash with
+  a vibration and its heart with each beat (`WardenRenderer`'s layers).
+
+## Textured water mobs, boats and cushions (v1.14 Track 13)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md)).
+[Aquatic mobs](aquatic-mobs.md#looks-v114) and [boats](mounts.md) describe the
+looks.
+
+- **Models.** Every part and box is compared with the numbers Java's
+  `LayerDefinitions` builds (`water_boat_models.txt`). The art is original, on
+  Java's layout, sizes and paths, in the mob atlas.
+- **Fins and gills** are boxes without thickness, as in Java. One face is
+  painted and shows from both sides, and it takes the shade of the side the
+  eye is on.
+- **Tropical fish** draw two textures, each in its own dye: the body, then the
+  pattern 0.008 pixels larger.
+- **The water patch.** A boat's hull is filled with a box that is drawn into
+  the depth image alone, after the solid world and before the water, so the
+  water's surface doesn't show inside (`render/water_patch.rs`).
+
+## Things that roll, hang and stand (v1.14 Track 19)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-23-v1.14-track-19-standing.md)). The art is original, on Java's
+layout, sizes and paths.
+
+- **Minecarts** (`model/carts.rs`) lie along their rails, rock when hit and
+  show their block, or one set by a command, at Java's scale and height.
+- **Frames, paintings, armour stands, lead knots and End crystals**
+  (`model/decorations.rs`, `model/crystals.rs`) are Java's models. A painting
+  is cut into Java's one-block pieces, each in the light of its own cell.
+- **Light.** `Entities::settle` reads the world once for each view, before
+  anything is drawn, because a guest's copies never tick. It also works out
+  how each cart lies on its rails.
+- **Beams and bolts.** The End crystal's, guardian's and beacon's beams and
+  lightning (`model/bolt.rs`) take Java's shapes and colours. Only the
+  beacon's texture is a block layer (5701), because it repeats up the sky.
+- **Enchanting tables** have their book (`model/table_book.rs`). Each player's
+  game turns the pages for itself.
+- **Allays and vexes** draw their half-clear parts as blended layers, as the
+  monsters above do.
+
 ## Random block variants, fire's two textures and bells (v1.0 final track F3)
 
 Checked against the Java 26.3 client
@@ -421,3 +534,72 @@ Checked against the Java 26.3 client
   about z on the east or west, from the struck face for a player's use and
   from the bell's facing (north) for redstone and villagers. LAN guests get
   the swing in their snapshots.
+
+## Textured land and air mobs (v1.14 Track 12)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-22-v1.14-track-12-textured-land-air.md)).
+Cats, ocelots, foxes, parrots, goats, bees, bats, polar bears, pandas,
+armadillos, allays, sniffers, happy ghasts, their young, and wolf armor are
+Java's models drawn from original textures at Java's paths and sizes, so a
+resource pack's own files replace them.
+
+- **Where.** Each kind has a module in `src/entity/model/mob_skins/`: its
+  part tree, what `setupAnim` does to it, the layers it wears and its art.
+  `src/entity/model/skins/land_air.rs` lists the 96 textures with their
+  sizes and paths.
+- **Variants and states.** Eleven cat coats, five parrots and seven panda
+  faces have a texture each. A sleeping fox closes its eyes and an angry or
+  pollen-carrying bee changes texture. A cat's collar and a wolf armor's
+  overlay are layers the dye tints (`land_air::tint_layers`). Wolf armor's
+  three crack stages are a layer over it. A happy ghast's harness has one
+  texture for each colour, its goggles come down over its eyes while
+  someone rides it, and its ropes show while a mob or a boat is leashed to
+  it. Wolf armor, harnesses, goggles and ropes still show on an invisible
+  mob, as Java's layers do.
+- **Poses.** The parrot dances, sits and perches; the goat lowers its head
+  to ram and can lose either horn; the polar bear rears up; the panda sits,
+  eats, lies on its back, rolls and sneezes; the armadillo hides in its
+  shell; the allay dances and holds its item in both hands; the sniffer
+  digs, sniffs and scents by its keyframes.
+- **Attachments.** The bee's stinger left in a player is Java's two crossed
+  planes. Shoulder parrots draw the same model and coat. A grown mooshroom
+  carries three of its kind's mushrooms as blocks, where
+  `MushroomCowMushroomLayer` puts them (`src/entity/model/passive.rs`).
+- **Fixtures.** `tests/fixtures/java/26.4.1/land_air_models.json` is
+  Java's own list of every box, written by `tools/JavaModelLayers.java`.
+  A test compares each model with it box by box.
+
+## What flies (v1.14 Track 19)
+
+Checked against the Java 26.4.1 client
+([record](verification/2026-12-23-v1.14-track-19-flying.md)). Arrows,
+tridents, a llama's spit, fishing hooks and experience orbs are Java's models
+and pictures, drawn from original textures at Java's paths and sizes
+(`src/entity/model/skins/flying.rs`), so a resource pack's own files replace
+them.
+
+- **Where.** `src/entity/model/flying.rs` builds them all. Each has Java's
+  box, eye height, tracking range and drawing distance there, and takes the
+  light at its eyes, or block light 15 while it burns.
+- **Items in the air.** Snowballs, eggs, ice balls, pearls, eyes of ender,
+  bottles, potions and rockets are the item's own model as it lies on the
+  ground, turned to the camera, a pack's model included. Each keeps the
+  components of the stack it was thrown from, so one a pack models by them
+  keeps its look in the air. A rocket shot at an angle is laid over. Pearls,
+  potions, thrown items and eyes don't show in their first two ticks within
+  3.5 blocks of the camera.
+- **Arrows** in flight, in a block and in a player are one model. One that
+  has just hit shivers for 7 ticks.
+- **The trident** in a hand, in third person and in flight is one model with
+  one picture (`flying/held_trident.rs` lays it out again for the item
+  layers).
+- **Fishing lines** (`flying/line.rs`, `src/app/fishing_lines.rs`) run from
+  the hook to the rod before the camera in first person, and to beside the
+  body for everyone seen from outside, a guest's and each split-screen
+  seat's view alike, as long as the hook is within 64 blocks. The rod whose
+  line is out is drawn cast, without the hook that hangs from an idle one, in
+  the hand and in its slot. A bow or crossbow being drawn shows so in its slot
+  too.
+- **Experience orbs** are blended last, sorted with everything else that is
+  see-through.

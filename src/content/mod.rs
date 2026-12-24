@@ -12,6 +12,8 @@ pub mod chorus;
 pub mod compost;
 pub mod consumption;
 pub mod farm_variant;
+/// v1.14 Track 13: the salmon's sizes and the tropical fish's varieties.
+pub mod fish_variant;
 pub mod fishing;
 pub mod fuel;
 pub mod goat_horn;
@@ -22,13 +24,19 @@ pub mod ice_ball;
 pub mod interaction;
 pub mod item_display;
 pub mod item_models;
+/// v1.14 Track 7: how an item in use is held.
+pub mod item_use;
 pub mod mining;
 pub mod model_art;
 /// v1.12 Track 4: the mount screen's empty-slot sprites.
 pub mod mount_slots;
 pub mod placement;
+// v1.14 Track 7: the pictures laid over a whole view.
+pub mod potion_icons;
+pub mod screen_art;
 pub mod spawn_egg;
 pub mod spyglass;
+pub mod tooltip;
 pub mod trim;
 // v1.5 Track 1: wolf coats.
 pub mod wolf_variant;

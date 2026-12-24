@@ -20,10 +20,14 @@
 //! - `lock`, `can_place_on`, `can_break`, `profile` and `note_block_sound`
 //!   (`inventory::extra`), whose codec forms the game already keeps as JSON.
 //!
-//! A beehive's bees and honey, and the meanings the game packs into one
-//! number (`Stack::entity_data`: a bucket's creature, a stew's effect, a
-//! tipped arrow's potion, a crossbow's bolt), have no single Java form here:
-//! they go in `minecraft:custom_data` as `{voxelcraft: {hive: …,
+//! - v1.14 Track 6: the components of `inventory::own`, `potion_contents`,
+//!   `suspicious_stew_effects`, `dyed_color` and `charged_projectiles`, which
+//!   the game keeps in the item's number or in `Stack::entity_data`, and
+//!   `!minecraft:name` for a component taken away.
+//!
+//! A beehive's bees and honey, and the other meanings the game packs into
+//! one number (`Stack::entity_data`: a bucket's creature, a map's
+//! destination), have no single Java form here: they go in `minecraft:custom_data` as `{voxelcraft: {hive: …,
 //! entity_data: …}}`, so they move with the stack, and the hive's honey also
 //! as Java's `block_state` `{honey_level}`. The ominous banner's other
 //! components are `custom_data`'s `ominous_banner`.
@@ -419,14 +423,19 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
         c.put("translate", Tag::string(name.key()));
         out.put("minecraft:item_name", Tag::Compound(c));
     }
-    if let Some(p) = stack.payload {
+    // A loaded crossbow's payload is its rocket's.
+    if let Some(p) = stack.payload.filter(|_| stack.item != crate::item::Item::CHARGED_CROSSBOW) {
         payload_components(p.get(), out);
     }
+    let packed = packed_components(stack, out);
     if let Some(extra) = stack.extra
         && let Value::Object(o) = extra.get().to_json()
     {
         for (k, v) in o.iter().filter(|(k, _)| *k != "custom_data") {
-            out.put(full_id(k), json_tag(v));
+            match k.strip_prefix('!') {
+                Some(gone) => out.put(format!("!{}", full_id(gone)), json_tag(v)),
+                None => out.put(full_id(k), json_tag(v)),
+            };
         }
     }
     let mut ours = Compound::new();
@@ -436,7 +445,7 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
         state.put("honey_level", Tag::String(hive.honey.to_string()));
         out.put("minecraft:block_state", Tag::Compound(state));
     }
-    if stack.entity_data != 0 {
+    if stack.entity_data != 0 && !packed {
         ours.put("entity_data", Tag::Long(i64::from(stack.entity_data)));
     }
     if stack.payload.is_some_and(|p| matches!(p.get(), Payload::Banner(b) if b.ominous)) {
@@ -450,6 +459,47 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
     if !data.is_empty() {
         out.put("minecraft:custom_data", Tag::Compound(data));
     }
+}
+
+/// `ExtraCodecs.RGB_COLOR_CODEC`: a number, or three from 0 to 1.
+fn rgb_from(t: &Tag) -> Option<[u8; 3]> {
+    match tag_json(t) {
+        Value::Array(a) => {
+            let part = |i: usize| a.get(i)?.as_f64().map(|f| (f.clamp(0.0, 1.0) * 255.0).floor() as u8);
+            (a.len() == 3).then_some(())?;
+            Some([part(0)?, part(1)?, part(2)?])
+        }
+        v => {
+            let [.., r, g, b] = v.as_i64()?.to_be_bytes();
+            Some([r, g, b])
+        }
+    }
+}
+
+/// v1.14 Track 6: the Java components that a stack's item or its number
+/// (`Stack::entity_data`) stands for. Whether the number is one of them.
+fn packed_components(stack: &Stack, out: &mut Compound) -> bool {
+    use crate::item::Item;
+    if let Some(contents) = stack.potion_contents() {
+        out.put("minecraft:potion_contents", json_tag(&crate::inventory::own::potion_json(&contents)));
+        return true;
+    }
+    if stack.item == Item::CHARGED_CROSSBOW {
+        out.put("minecraft:charged_projectiles", stacks_list(stack.charged_projectiles().iter()));
+        return true;
+    }
+    if stack.item == Item::SUSPICIOUS_STEW && stack.entity_data != 0 {
+        out.put(
+            "minecraft:suspicious_stew_effects",
+            json_tag(&crate::inventory::own::stew_json(&stack.stew_effects())),
+        );
+        return true;
+    }
+    if let Some([r, g, b]) = crate::inventory::components::dyed_color(stack) {
+        out.put("minecraft:dyed_color", Tag::Int(i32::from_be_bytes([0, r, g, b])));
+        return true;
+    }
+    false
 }
 
 /// Reads [`put`]'s components onto `stack`; what doesn't read is left off.
@@ -474,9 +524,6 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
             }
         });
         stack.lodestone = Some(crate::inventory::Lodestone { target });
-    }
-    if let Some(Tag::Compound(n)) = get("item_name") {
-        stack.item_name = n.string("translate").and_then(crate::inventory::ItemName::new);
     }
     if let Some(p) = payload_from(c, &get).filter(Payload::is_valid) {
         stack.payload = if matches!(p, Payload::WrittenBook(_)) {
@@ -505,6 +552,21 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
         _ => {}
     }
     stack.extra = extra.intern();
+    if let Some(rgb) = get("dyed_color").and_then(rgb_from)
+        && crate::inventory::components::dyeable(stack.item)
+    {
+        *stack = crate::inventory::components::with_dyed_color(*stack, Some(rgb));
+    }
+    // v1.14 Track 6: the components of `inventory::own`.
+    for id in crate::inventory::own::KINDS {
+        let value = get(id).map(tag_json);
+        let gone = || c.get(&format!("!minecraft:{id}")).or_else(|| c.get(&format!("!{id}"))).is_some();
+        if (value.is_some() || gone())
+            && let Ok(with) = stack.with_own(id, value.as_ref())
+        {
+            *stack = with;
+        }
+    }
     if let Some(ours) = get("custom_data").and_then(Tag::as_compound).and_then(|d| d.compound("voxelcraft")) {
         if let Some(hive) = ours.string("hive").and_then(crate::world::bees::HiveItem::from_hex) {
             stack.hive = Some(hive.intern());

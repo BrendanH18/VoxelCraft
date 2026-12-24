@@ -88,6 +88,12 @@ pub const fn lectern_state(facing: Facing, has_book: bool, powered: bool) -> Blo
     }
 }
 
+/// v1.14 Track 19: whether a book is drawn over `b`: a lectern's or an
+/// enchanting table's.
+fn draws_book(b: Block) -> bool {
+    b == Block::ENCHANTING_TABLE || matches!(lectern(b.0), Some((_, true, _)))
+}
+
 pub const fn is_lectern(b: Block) -> bool {
     lectern(b.0).is_some()
 }
@@ -204,7 +210,7 @@ impl World {
         if old == new {
             return;
         }
-        if matches!(lectern(new.0), Some((_, true, _))) {
+        if draws_book(new) {
             self.book_lecterns.insert(p);
         } else {
             self.book_lecterns.remove(&p);
@@ -279,12 +285,19 @@ impl World {
         })
     }
 
-    /// v1.1 Track 1: indexes a loaded chunk's `has_book` lecterns.
+    /// v1.14 Track 19: every loaded enchanting table, for the book over it.
+    pub fn enchanting_tables(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.book_lecterns.iter().copied().filter(|&p| self.get_block(p) == Some(Block::ENCHANTING_TABLE))
+    }
+
+    /// v1.1 Track 1: indexes a loaded chunk's `has_book` lecterns (and
+    /// since v1.14 Track 19 its enchanting tables).
     pub(super) fn register_book_lecterns(&mut self, cpos: IVec3, data: &ChunkData) {
-        let book = |b: Block| matches!(lectern(b.0), Some((_, true, _)));
+        let book = draws_book;
         let may_hold = match data {
             ChunkData::Uniform(b) => book(*b),
-            ChunkData::Bytes(_) => false,
+            // An enchanting table is the only one with an id this small.
+            ChunkData::Bytes(b) => b.contains(&(Block::ENCHANTING_TABLE.0 as u8)),
             ChunkData::Paletted { palette, len, .. } => palette[..*len as usize].iter().any(|&b| book(b)),
             ChunkData::Dense(_) => true,
         };

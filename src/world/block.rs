@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 24] = [
+        const ENDS2: [u32; 27] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -444,6 +444,12 @@ pub mod tex {
             super::super::ice_calcite::TEX_END as u32,
             // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
             crate::content::mount_slots::TEX_END as u32,
+            // v1.14 Track 1: petal stems and pillars on their side (5670..5676).
+            super::super::turned_blocks::t::END as u32,
+            // v1.14 Track 6: potions in a colour of their own (5685..5690).
+            crate::content::potion_icons::TEX_END as u32,
+            // v1.14, after its tracks: the cactus's underside (5695).
+            super::super::cactus::TEX_END as u32,
             // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
             crate::mods::content::LAST_LAYER as u32 + 1,
         ];
@@ -587,7 +593,8 @@ impl Block {
     pub const DEAD_BUSH: Block = Block(35);
     pub const TORCH: Block = Block(36);
     pub const LAVA: Block = Block(37);
-    /// Flowing lava levels 1 (strongest) to 3 are ids 38..=40.
+    /// Flowing lava of Java's levels 2, 4 and 6 is ids 38..=40; the odd
+    /// levels are [`super::lava`]'s.
     pub const FALLING_LAVA: Block = Block(41);
     pub const OBSIDIAN: Block = Block(42);
     pub const WOOL: Block = Block(43);
@@ -855,8 +862,9 @@ impl Block {
         Block(23 + level as u16)
     }
 
+    /// Flowing lava of Java's `level` 1 (strongest) to 7.
     pub const fn flowing_lava(level: u8) -> Block {
-        Block(37 + level as u16)
+        super::lava::flowing(level)
     }
 
     /// Wheat crops at growth `stage` 0..=7 (7 is ripe).
@@ -1023,7 +1031,7 @@ impl Block {
         if self == super::frog_blocks::FROGSPAWN {
             return Some(Shaped::Custom);
         }
-        if super::cave_blocks::is_custom(self) {
+        if super::cave_blocks::is_custom(self) || super::wall_torches::owns(self.0) {
             return Some(Shaped::Custom);
         }
         // v1.9 Track 2: ice crystals (an amethyst cluster's shape).
@@ -1463,6 +1471,11 @@ impl Block {
         let c = super::bed_facing::original(c.0).unwrap_or(c);
         // A hung bell answers as the floor bell of its facing (v1.2 Track 6).
         let c = super::bell_states::alias(c.0).map_or(c, Block);
+        // v1.14 Track 1: a torch on a wall answers as the standing torch of
+        // its kind, and a pillar on its side, an open barrel and a turned
+        // bed of petals as the state they were turned or filled from.
+        let c = super::wall_torches::alias(c.0).map_or(c, Block);
+        let c = super::turned_blocks::alias(c.0).or(super::petals::alias(c.0)).map_or(c, Block);
         (c != self).then_some(c)
     }
 
@@ -1797,6 +1810,13 @@ impl Block {
         if let Some(b) = super::bell_states::with_facing(self, facing) {
             return b;
         }
+        // v1.14 Track 1: torches on walls, and petals keeping their amount.
+        if let Some(b) = super::wall_torches::with_facing(self, facing)
+            .or_else(|| super::turned_blocks::with_facing(self, facing))
+            .or_else(|| super::petals::with_facing(self, facing))
+        {
+            return b;
+        }
         if let Some(c) = self.alias() {
             return c.with_facing(facing).with_water(self.is_waterlogged());
         }
@@ -1883,14 +1903,14 @@ impl Block {
 
     #[inline(always)]
     pub fn is_lava(self) -> bool {
-        (37..=41).contains(&self.0)
+        (37..=41).contains(&self.0) || super::lava::owns(self.0)
     }
 
     #[inline(always)]
     pub fn fluid(self) -> Option<Fluid> {
         match self.0 {
             5 | 24..=31 => Some(Fluid::Water),
-            37..=41 => Some(Fluid::Lava),
+            37..=41 | super::lava::FIRST..=super::lava::LAST => Some(Fluid::Lava),
             _ if super::bubble::is_column(self) => Some(Fluid::Water),
             _ => None,
         }
@@ -1902,27 +1922,24 @@ impl Block {
     }
 
     /// Flow level of any fluid: 0 for sources and falling fluid, then
-    /// 1..=`max_level` for flowing.
+    /// Java's `level` 1..=7 for flowing.
     pub fn fluid_level(self) -> Option<u8> {
         match self.0 {
             5 | 31 | 37 | 41 => Some(0),
             24..=30 => Some((self.0 - 23) as u8),
-            38..=40 => Some((self.0 - 37) as u8),
             _ if super::bubble::is_column(self) => Some(0),
-            _ => None,
+            id => super::lava::level(id),
         }
     }
 
     /// How far (in 1/16 block) this fluid's surface sits below the top of
-    /// its cell when no fluid of the same kind is above it. Lava's three
-    /// levels drop like water's levels 2, 4 and 6.
+    /// its cell when no fluid of the same kind is above it.
     pub fn fluid_drop(self) -> u8 {
         match self.0 {
             5 | 37 => 2,
             _ if super::bubble::is_column(self) => 2,
             24..=30 => 2 + ((self.0 - 23) * 12 / 7) as u8,
-            38..=40 => 2 + ((self.0 - 37) * 24 / 7) as u8,
-            _ => 0,
+            id => super::lava::level(id).map_or(0, |l| 2 + l * 12 / 7),
         }
     }
 
@@ -3015,25 +3032,10 @@ impl Block {
     }
 
     /// Java `BlockBehaviour.canBeReplaced(state, fluid)`: replaceable, or not
-    /// solid. The retained non-solid set includes plants, rails and fragile
-    /// redstone controls (cobwebs are forced solid in Java).
+    /// solid (`BlockState.isSolid()`; a cobweb is forced solid). A bucket's
+    /// and a dispenser's fluid takes the place of these.
     pub fn fluid_replaceable(self) -> bool {
-        if let Some(c) = self.alias() {
-            return c.fluid_replaceable();
-        }
-        self.is_replaceable()
-            || (self.kind() == RenderKind::Cross && self != Block::COBWEB)
-            || self.is_rail()
-            || super::copper::is_wall_torch(self)
-            || matches!(
-                super::redstone_blocks::component(self),
-                Some(
-                    super::redstone_blocks::Component::Wire(_)
-                        | super::redstone_blocks::Component::Lever { .. }
-                        | super::redstone_blocks::Component::Button { .. }
-                        | super::redstone_blocks::Component::Plate { .. }
-                )
-            )
+        super::yielding::takes_fluid(self)
     }
 
     /// Colour index of a terracotta block (see [`Block::terracotta`]).
@@ -3096,6 +3098,11 @@ impl Block {
         if let Some(ok) = super::gen5_blocks::can_stay_on(self, below) {
             return ok;
         }
+        // v1.14 Track 1: a torch on a wall needs nothing below it
+        // (`World::drop_unsupported_wall_torches` asks for its wall).
+        if super::wall_torches::owns(self.0) {
+            return true;
+        }
         if self.alias().is_some() || below.alias().is_some() {
             return self.alias().unwrap_or(self).can_stay_on(below.alias().unwrap_or(below));
         }
@@ -3156,6 +3163,8 @@ impl Block {
             Block::SUGAR_CANE => {
                 matches!(below, Block::SUGAR_CANE | Block::GRASS | Block::DIRT | Block::SAND | Block::RED_SAND)
             }
+            // A cactus also needs open sides; see `World::cactus_survives`.
+            b if super::growth_states::cactus_age(b).is_some() => super::cactus::stands_on(below),
             // `TorchBlock.canSurvive`: `Block.canSupportCenter(below, UP)`.
             Block::TORCH => super::mount_states::supports_center(below, glam::IVec3::Y),
             // `BaseRailBlock.canSurvive`: `canSupportRigidBlock` below, which
@@ -3176,7 +3185,8 @@ impl Block {
                 matches!(below, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS) || below.is_farmland()
             }
             b if b.crop_stage().is_some() || super::crops::stem(b).is_some() => below.is_farmland(),
-            b if b.cake_bites().is_some() => below.is_opaque(),
+            // `CakeBlock.canSurvive`: `BlockState.isSolid()`.
+            b if b.cake_bites().is_some() => super::solid::is_solid(below),
             b if b.wart_age().is_some() => below == Block::SOUL_SAND,
             _ => true,
         }
@@ -3188,6 +3198,13 @@ impl Block {
             return true;
         }
         self.info().solid
+    }
+
+    /// v1.14 Track 1: whether something in flight can hit this block. Petals
+    /// and leaf litter are `noCollision`, and their registry says solid only
+    /// because world generation asks it.
+    pub fn stops_flight(self) -> bool {
+        self.is_solid() && super::petals::state(self).is_none()
     }
 
     pub fn name(self) -> &'static str {
@@ -3597,7 +3614,7 @@ impl RailShape {
 }
 
 /// A block type that flows: each has a source, a falling form and
-/// `max_level` flowing levels.
+/// [`Fluid::MAX_LEVEL`] flowing levels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fluid {
     Water,
@@ -3626,13 +3643,8 @@ impl Fluid {
         }
     }
 
-    /// Weakest flowing level: how far the fluid spreads over flat ground.
-    pub const fn max_level(self) -> u8 {
-        match self {
-            Fluid::Water => 7,
-            Fluid::Lava => 3,
-        }
-    }
+    /// Weakest flowing level.
+    pub const MAX_LEVEL: u8 = 7;
 }
 
 pub(super) const fn all(t: u16) -> [u16; 6] {
@@ -3724,7 +3736,22 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     if let Some(original) = super::bell_states::alias(id) {
         return make(original);
     }
+    // v1.14 Track 1: pillars on their side and open barrels look up as the
+    // state they were turned from, with their own faces; turned petals as
+    // the north ones of their amount.
+    if let Some(original) = super::turned_blocks::alias(id) {
+        let mut raw = make(original);
+        if let Some(tex) = super::turned_blocks::faces(id) {
+            raw.tex = tex;
+            raw.info.tex = tex;
+        }
+        return raw;
+    }
+    if let Some(original) = super::petals::alias(id) {
+        return make(original);
+    }
     let (name, kind, tex) = match id {
+        id if super::wall_torches::owns(id) => super::wall_torches::registry(id),
         id if super::trial::owns(id) => super::trial::registry(id),
         id if super::copper_golem_statue::owns(id) => match super::copper_golem_statue::registry(id) {
             Some(info) => info,
@@ -3916,7 +3943,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         16 => ("iron ore", Opaque, all(tex::IRON_ORE)),
         17 => ("gold ore", Opaque, all(tex::GOLD_ORE)),
         18 => ("diamond ore", Opaque, all(tex::DIAMOND_ORE)),
-        19 => ("cactus", Opaque, column(tex::CACTUS_SIDE, tex::CACTUS_TOP, tex::CACTUS_TOP)),
+        19 => ("cactus", Cutout, column(tex::CACTUS_SIDE, tex::CACTUS_TOP, super::cactus::BOTTOM_TEX)),
         20 => ("bricks", Opaque, all(tex::BRICKS)),
         21 => ("sandstone", Opaque, column(tex::SANDSTONE_SIDE, tex::SANDSTONE_TOP, tex::SANDSTONE_TOP)),
         22 => ("glowstone", Opaque, all(tex::GLOWSTONE)),
@@ -3929,7 +3956,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         35 => ("dead bush", Cross, all(tex::DEAD_BUSH)),
         36 => ("torch", Cross, all(tex::TORCH)),
         37 => ("lava", Translucent, all(tex::LAVA)),
-        38..=40 => ("flowing lava", Translucent, all(tex::LAVA)),
+        38..=40 | super::lava::FIRST..=super::lava::LAST => ("flowing lava", Translucent, all(tex::LAVA)),
         41 => ("falling lava", Translucent, all(tex::LAVA)),
         42 => ("obsidian", Opaque, all(tex::OBSIDIAN)),
         43 => ("wool", Opaque, all(tex::WOOL)),
@@ -4083,7 +4110,12 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         239 => ("tuff", Opaque, all(tex::TUFF)),
         240 => ("calcite", Opaque, all(tex::CALCITE)),
         241 => ("smooth stone", Opaque, all(tex::SMOOTH_STONE)),
-        242 => ("deepslate", Opaque, all(tex::DEEPSLATE)),
+        // v1.14 Track 1: Java's `cube_column`, with its own ends.
+        242 => (
+            "deepslate",
+            Opaque,
+            column(tex::DEEPSLATE, super::turned_blocks::t::DEEPSLATE_TOP, super::turned_blocks::t::DEEPSLATE_TOP),
+        ),
         243 => ("cobbled deepslate", Opaque, all(tex::COBBLED_DEEPSLATE)),
         244 => ("polished deepslate", Opaque, all(tex::POLISHED_DEEPSLATE)),
         245 => ("deepslate coal ore", Opaque, all(tex::DEEPSLATE_COAL_ORE)),
@@ -4152,10 +4184,13 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         || id == 8128
         || stained_glass
         || super::stone_blocks::translucent_solid(id)
-        || super::ice_blocks::translucent_solid(id))
+        || super::ice_blocks::translucent_solid(id)
+        || super::frosted_ice::owns(id))
         && id != 208
         && id != 210
-        && !super::cave_blocks::passable(id);
+        && !super::cave_blocks::passable(id)
+        // v1.14 Track 1: torches on walls are `noCollision`.
+        && !super::wall_torches::owns(id);
     let info = BlockInfo {
         kind,
         solid: solid && !(id >= 7936 && id <= 7968) && id != super::frog_blocks::FROGSPAWN.0,
@@ -4404,9 +4439,11 @@ const fn emission_of(i: usize) -> u8 {
             _ if super::frog_blocks::owns(i as u16) => super::frog_blocks::emission(i as u16),
             _ if super::trial::owns(i as u16) => super::trial::emission(i as u16),
             _ if super::end_blocks::owns(i as u16) => super::end_blocks::emission(i as u16),
+            _ if super::wall_torches::owns(i as u16) => super::wall_torches::emission(i as u16),
             12726 => 15,                                            // beacon
             30848..=30849 => super::conduit::LIGHT,                 // conduit
             22 | 37..=41 | 165..=180 | 208 | 210 => 15,             // glowstone, lava, fire, portals
+            32700..=32703 => 15,                                    // flowing lava's odd levels
             36 => 14,                                               // torch
             46 | 50..=52 | 913..=916 | 921..=924 => 13,             // lit furnace, every facing
             104 => 11,                                              // Nether portal
@@ -4502,6 +4539,8 @@ const fn opacity_of(i: usize) -> u8 {
         _ if shape_blocks_light(super::waterlog::canonical(i as u16)) => 0,
         // Dry copper grates are see-through like glass (`TransparentBlock`).
         _ if super::copper::clear(i as u16) => 0,
+        // A cactus's shape doesn't fill its cell (`propagatesSkylightDown`).
+        _ if super::growth_states::cactus_age(Block(i as u16)).is_some() => 0,
         RenderKind::Opaque => 15,
         // Kelp and seagrass dim light like the water they hold.
         _ if super::overworld_blocks::waterlogged(i as u16) => 1,
@@ -4718,7 +4757,7 @@ mod tests {
                 use super::super::nether_biome_blocks as nb;
                 match block {
                     nb::SHROOMLIGHT => return 15,
-                    nb::SOUL_FIRE | nb::SOUL_TORCH => return 10,
+                    nb::SOUL_FIRE => return 10,
                     _ => {}
                 }
             }
@@ -4732,6 +4771,7 @@ mod tests {
                 Block::CRYING_OBSIDIAN => 10,
                 Block::GLOWSTONE => 15,
                 Block::TORCH => 14,
+                super::super::nether_biome_blocks::SOUL_TORCH => 10,
                 Block::LIT_FURNACE | Block::LIT_SMOKER | Block::LIT_BLAST_FURNACE => 13,
                 Block::JACK_O_LANTERN => 15,
                 Block::NETHER_PORTAL => 11,
@@ -5042,7 +5082,7 @@ mod tests {
         for fluid in [Fluid::Water, Fluid::Lava] {
             assert_eq!(fluid.source().fluid(), Some(fluid));
             assert_eq!(fluid.falling().fluid_level(), Some(0));
-            for l in 1..=fluid.max_level() {
+            for l in 1..=Fluid::MAX_LEVEL {
                 let b = fluid.flowing(l);
                 assert_eq!((b.fluid(), b.fluid_level()), (Some(fluid), Some(l)));
                 assert!(b.fluid_drop() > fluid.source().fluid_drop());

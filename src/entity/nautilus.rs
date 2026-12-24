@@ -15,6 +15,7 @@ use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::datapack::game_tags::{ItemTag, item_or};
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::particles::{Kind, about_body};
 use crate::session::events::Trigger;
 use crate::simulation::effects::Effect;
 use glam::DVec3;
@@ -460,12 +461,8 @@ impl Entities {
                 }
                 m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             } else {
-                let p = m.pos + DVec3::Y * 0.7;
-                self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
-                    crate::particles::Kind::Smoke,
-                    p,
-                    7,
-                )));
+                let smoke = about_body(Kind::Smoke, m.pos, m.shape(), 7, 0.5);
+                self.particles.push(smoke);
             }
             return Some(Use::Tamed { tamed, bucket });
         }
@@ -754,17 +751,17 @@ fn boxes_touch(a: DVec3, sa: crate::physics::Shape, b: DVec3, sb: crate::physics
     amin.x < bmax.x && amax.x > bmin.x && amin.y < bmax.y && amax.y > bmin.y && amin.z < bmax.z && amax.z > bmin.z
 }
 
-/// `checkNautilusSpawnRules`: 5 to 25 blocks below sea level, water below
-/// and above.
+/// `checkNautilusSpawnRules`: 5 to 25 blocks below the sea level `sea`,
+/// water below and above.
 pub fn spawn_ok(
     at: crate::world::block::Block,
     below: crate::world::block::Block,
     above: crate::world::block::Block,
     y: i32,
+    sea: i32,
 ) -> bool {
-    use crate::world::terrain::SEA_LEVEL;
     let _ = at;
-    y >= SEA_LEVEL - SPAWN_DEPTH.0 && y <= SEA_LEVEL - SPAWN_DEPTH.1 && below.holds_water() && above.is_water()
+    y >= sea - SPAWN_DEPTH.0 && y <= sea - SPAWN_DEPTH.1 && below.holds_water() && above.is_water()
 }
 
 /// R16c: `getDashSound` / `getDashReadySound` of a nautilus or zombie

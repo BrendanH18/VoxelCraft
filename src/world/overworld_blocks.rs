@@ -483,14 +483,21 @@ pub const fn turtle_eggs_stage(count: u8, stage: u8) -> Block {
 }
 /// Lower half of a double plant (itself for the lower half), and whether `b` is the upper half.
 pub const fn double_of(b: Block) -> Option<(Block, bool)> {
-    if b.0 == super::biome_plants::TALL_DRY_GRASS.0 || b.0 == super::biome_plants::TALL_DRY_GRASS_TOP.0 {
-        return Some((super::biome_plants::TALL_DRY_GRASS, b.0 == super::biome_plants::TALL_DRY_GRASS_TOP.0));
-    }
     if b.0 < 2041 || b.0 > 2052 {
         return None;
     }
     let i = b.0 - 2041;
     Some((Block(2041 + i / 2 * 2), i % 2 == 1))
+}
+
+/// [`double_of`] as world generation pairs them: tall dry grass too, whose
+/// upper half it still makes (`biome_plants`).
+pub const fn generated_double_of(b: Block) -> Option<(Block, bool)> {
+    use super::biome_plants::{TALL_DRY_GRASS, TALL_DRY_GRASS_TOP};
+    if b.0 == TALL_DRY_GRASS.0 || b.0 == TALL_DRY_GRASS_TOP.0 {
+        return Some((TALL_DRY_GRASS, b.0 == TALL_DRY_GRASS_TOP.0));
+    }
+    double_of(b)
 }
 
 /// Kelp and seagrass: they always hold a water source (Java
@@ -921,7 +928,7 @@ pub fn sapling_stage_one(b: Block) -> Option<Block> {
 pub fn dirt_like(b: Block) -> bool {
     matches!(b, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)
         || b.is_farmland()
-        || matches!(b.0, 1900..=1904 | 1907 | 1908 | 2021)
+        || matches!(super::turned_blocks::plain(b).0, 1900..=1904 | 1907 | 1908 | 2021)
 }
 
 fn sturdy(b: Block) -> bool {

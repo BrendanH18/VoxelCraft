@@ -26,10 +26,11 @@ mod auxiliary;
 mod blend;
 mod capture;
 use capture::Capture;
-pub(crate) use capture::save_png;
+pub(crate) use capture::{save_png, write_png};
 mod presentation;
 mod quality;
 pub mod selection;
+mod spectator_view;
 mod submission;
 mod sun;
 mod support;
@@ -51,7 +52,10 @@ pub mod book_art;
 /// v1.7 Track 5: the world border's wall.
 pub mod border;
 pub mod brushable;
+pub mod campfires;
 pub mod clouds;
+/// v1.14 Track 9: hitboxes, chunk borders and the debug crosshair.
+pub mod debug_lines;
 mod draws;
 mod edges;
 pub mod entity;
@@ -67,18 +71,21 @@ mod meshes;
 mod outline;
 mod pack_textures;
 pub mod panorama;
+mod particle_sheet;
 pub mod particles;
 mod pipelines;
 pub mod portrait;
 mod post;
 #[cfg(test)]
 mod shader_equivalence;
+pub mod shot;
 pub mod signs;
 mod surface;
 pub mod textures;
 pub mod ui;
 #[cfg(test)]
 mod ui_blend_tests;
+mod water_patch;
 pub mod weather;
 
 use std::sync::Arc;
@@ -93,6 +100,7 @@ use crate::world::block::tex;
 use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
 pub use block_model::{BlockModel, extent_y};
 pub use pack_textures::TICK as TEXTURE_TICK;
+pub use spectator_view::SpectatorEffect;
 
 /// A chunk draw's instance: its origin relative to the camera, and its world
 /// origin in blocks (v1.0 gap track 6c: x and z seed the model offsets,
@@ -299,6 +307,9 @@ pub const MAX_CRACKS: usize = 16;
 pub struct FrameParams {
     /// Loaded mobs and drawn mob images (illusions can draw more than once).
     pub mob_counts: [usize; 2],
+    /// The world is a Superflat one: its Overworld's sea and the void's
+    /// darkness lie elsewhere.
+    pub flat: bool,
     pub camera: DVec3,
     pub forward: Vec3,
     /// Hurt tilt and walking bob in camera view space.
@@ -370,6 +381,8 @@ pub struct FrameParams {
     /// menu) is drawn sharp over them.
     pub blur: u32,
     pub ui_under_blur: usize,
+    /// v1.14 Track 9: the mob's eyes a spectator watches through.
+    pub spectator_effect: Option<SpectatorEffect>,
     /// Rain strength 0..1: hides the sun, moon and stars and thickens the
     /// clouds.
     pub rain: f32,
@@ -666,6 +679,8 @@ pub struct Renderer {
     outline: outline::Outline,
     /// v0.18 Track 2: the menu background blur.
     blur: blur::Blur,
+    /// v1.14 Track 9: made for the first view that needs it.
+    spectator_view: Option<spectator_view::SpectatorView>,
     edges: Option<edges::Edges>,
     particles: particles::ParticlePass,
     block_models: block_model::BlockModelPass,
@@ -675,6 +690,7 @@ pub struct Renderer {
     weather: weather::WeatherPass,
     /// v1.7 Track 5: the world border's wall.
     border: border::BorderPass,
+    debug_lines: debug_lines::DebugLines,
     clouds: clouds::CloudPass,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -690,7 +706,8 @@ pub struct Renderer {
     /// The Brightness option (Java's gamma), 0..1, for every lit pass.
     brightness: f32,
     pub stats: RenderStats,
-    pub gpu_name: String,
+    /// The debug text's adapter and driver lines ([`Renderer::device_lines`]).
+    device_lines: [String; 2],
     /// The name wgpu reports for the adapter, used to match it to its Metal device.
     adapter_name: String,
     backend: wgpu::Backend,
@@ -704,6 +721,8 @@ pub struct Renderer {
     /// frames so drawing allocates nothing once it has grown.
     instance_scratch: Vec<ChunkInstance>,
     capture: Capture,
+    /// v1.14 Track 9: a player's screenshot ([`shot`]).
+    shot: shot::Request,
     /// v0.18 Track 7: the next frame's first view is copied for a world icon.
     icon_requested: bool,
     /// v0.18 Track 7: why the requested icon couldn't be copied, for
@@ -865,6 +884,7 @@ const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color", "materials");
 const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
+const DEBUG_LINES_WGSL: &str = view_shader!("debug_lines");
 
 /// Specialize away paging branches on adapters that can hold all block
 /// layers. On smaller devices the shader divides by the same constant
@@ -967,7 +987,8 @@ fn create_ui_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                // `fs_ui` gives premultiplied colour.
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -1114,7 +1135,7 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -1214,6 +1235,7 @@ impl Renderer {
             block_models = block_model::BlockModelPass::new(&device, &layout, world_format, paged_blocks, inputs);
             weather = weather::WeatherPass::new(&device, &layout, world_format);
             border = border::BorderPass::new(&device, &layout, world_format, paged_blocks);
+            debug_lines = debug_lines::DebugLines::new(&device, &layout, world_format);
             clouds = clouds::CloudPass::new(&device, &layout, world_format);
             panorama = panorama::PanoramaPass::new(&device, format);
         }
@@ -1283,12 +1305,14 @@ impl Renderer {
             entities,
             outline,
             blur,
+            spectator_view: None,
             edges: None,
             particles,
             block_models,
             held_models: Vec::new(),
             weather,
             border,
+            debug_lines,
             clouds,
             quad_indices,
             instances,
@@ -1304,13 +1328,14 @@ impl Renderer {
             vsync,
             brightness: 0.5,
             stats: RenderStats::default(),
-            gpu_name,
+            device_lines: support::device_lines(&info),
             adapter_name: info.name.clone(),
             backend: info.backend,
             visible: Vec::new(),
             nearest: Vec::new(),
             instance_scratch: Vec::new(),
             capture: Capture::Idle,
+            shot: Default::default(),
             icon_requested: false,
             icon_error: None,
             icon_cancels: 0,
@@ -1377,6 +1402,16 @@ impl Renderer {
     pub fn present_modes(&self) -> (wgpu::PresentMode, wgpu::PresentMode) {
         let requested = self.config.present_mode;
         (requested, resolve_present_mode(requested, &self.present_modes))
+    }
+
+    /// Whether the terrain's draws go to the device as one buffer.
+    pub fn multi_draw(&self) -> bool {
+        self.draws.in_a_buffer()
+    }
+
+    /// The adapter with its kind, and the graphics API with its driver.
+    pub fn device_lines(&self) -> &[String; 2] {
+        &self.device_lines
     }
 
     /// Current GPU memory telemetry; device totals are absent on backends without an allocator report.
@@ -1733,17 +1768,6 @@ impl Renderer {
         })
     }
 
-    /// A 16x16 texture array of `layers` layers with the given mip levels.
-    fn create_texture_array(
-        device: &wgpu::Device,
-        queue: &submission::Uploads,
-        label: &str,
-        layers: u32,
-        mips: Vec<Vec<u8>>,
-    ) -> wgpu::TextureView {
-        Self::create_sized_texture_array(device, queue, label, textures::SIZE as u32, layers, &mips)
-    }
-
     /// A `size` x `size` texture array of `layers` layers with the given
     /// mip levels (v1.1 Track 7: the 32 × 32 page is the second size).
     fn create_sized_texture_array(
@@ -2035,7 +2059,7 @@ impl Renderer {
         let acquire_start = std::time::Instant::now();
         let acquired = self.acquire();
         let acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
-        let copying = self.capture_pending() || self.icon_requested;
+        let copying = self.capture_pending() || self.icon_requested || self.shot_asked();
         self.hidden = matches!(acquired, Acquisition::Unavailable);
         let frame = match acquired {
             Acquisition::Window(surface) => Some(surface),
@@ -2332,11 +2356,23 @@ impl Renderer {
         // Later views preserve the earlier rectangles of the output.
         // The intermediate only ever needs its current rectangle.
         let load = if frame.views == 0 { clear } else { wgpu::LoadOp::Load };
-        let world = post::WorldView { slot: frame.views, vp, output: &output, load, clear, lines, glowing };
+        // v1.14 Track 9: a view with an effect is drawn aside first.
+        let aside = p.spectator_effect.map(|effect| {
+            let (format, pass_format) = self.blur.formats();
+            self.spectator_view
+                .get_or_insert_with(|| spectator_view::SpectatorView::new(&self.device, format, pass_format))
+                .prepare(&self.device, &self.queue, (self.config.width, self.config.height), vp, effect)
+        });
+        let drawn = aside.as_ref().unwrap_or(&output);
+        let world = post::WorldView { slot: frame.views, vp, output: drawn, load, clear, lines, glowing };
         if effects {
             self.draw_effects(&mut encoder, &mut stats, p, world);
         } else {
             self.draw_plain(&mut encoder, &mut stats, p, world);
+        }
+        if let Some((effect, seen)) = p.spectator_effect.zip(self.spectator_view.as_ref()) {
+            let target = if blurring { self.blur.scene_ui() } else { None }.unwrap_or(&frame.ui_view);
+            seen.finish(&mut encoder, effect, target, vp, load);
         }
         // v1.0 R17b: the UI draws in passes of its own on a UI view
         // (`Frame::ui_view`, or the blur's), so it blends sRGB values.
@@ -2409,6 +2445,9 @@ impl Renderer {
     pub fn end_frame(&mut self, frame: Frame) {
         self.blends.truncate(frame.views);
         self.sun.retain_views(frame.views);
+        if let Some(seen) = &mut self.spectator_view {
+            seen.end_frame();
+        }
         self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
@@ -2452,6 +2491,9 @@ impl Renderer {
             );
             let result = self.read_target(frame.view.texture());
             self.capture.complete(result);
+        }
+        if self.shot_asked() {
+            self.copy_shot(frame.view.texture());
         }
         if let Some(timer) = &mut self.gpu_timer
             && let Some(commands) = timer.resolve(&self.device, self.stats.passes)
@@ -2616,8 +2658,10 @@ mod tests {
             ("entity", ENTITY_WGSL),
             ("particles", PARTICLES_WGSL),
             ("border", BORDER_WGSL),
+            ("debug_lines", DEBUG_LINES_WGSL),
             ("overlay", OVERLAY_WGSL),
             ("blur", include_str!("shaders/blur.wgsl")),
+            ("spectator_view", include_str!("shaders/spectator_view.wgsl")),
             ("edges", include_str!("shaders/edges.wgsl")),
             ("sky", SKY_WGSL),
             ("weather", WEATHER_WGSL),

@@ -16,7 +16,6 @@ use super::Game;
 use crate::audio::SoundSource;
 use crate::audio::sounds::Sound;
 use crate::render::ui::{Ui, WHITE};
-use crate::world::terrain::Dimension;
 
 /// How fast the text scrolls, in UI units per second.
 pub(super) const SPEED: f32 = 22.0;
@@ -121,7 +120,8 @@ impl Game {
             // v1.10 Track 1: the host sends this guest on.
             self.lan_command("credits_done");
         } else {
-            self.switch_dimension(Dimension::Overworld, super::dimension::Arrival::Respawn);
+            let (to, arrival) = self.home_trip();
+            self.switch_dimension(to, arrival);
         }
         self.set_grab(true);
     }

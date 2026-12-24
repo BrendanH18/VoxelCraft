@@ -19,7 +19,7 @@ impl super::Game {
         let held = inv.get(self.body.actions.selected);
         let hand = self.hand.selected(held.map(|s| s.item), inv.offhand);
         let dial = self.dial_of(&self.session.player);
-        let look = hand.appearance(&self.session.vitals, 0., 1., inv.armor, held, inv.offhand);
+        let look = hand.appearance(&self.session.vitals, 1., inv.armor, held, inv.offhand);
         Self::stamp_look(
             dial,
             PlayerAppearance {
@@ -159,7 +159,8 @@ pub(super) fn mob(
         let skinned = t[0].torch[1] == crate::entity::model::skins::SKIN_MATERIAL;
         let colour_at = |tx: f32, ty: f32| -> [f32; 4] {
             let lit = if skinned {
-                let px = crate::entity::model::skins::atlas_texel(tx as i32, ty as i32);
+                use crate::entity::model::skins;
+                let px = skins::atlas_texel(skins::wrap_texel(tx as i32, t[0].torch), ty as i32);
                 if px[3] < 26 {
                     return [0.0; 4];
                 }

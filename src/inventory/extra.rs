@@ -486,6 +486,9 @@ pub struct Extra {
     /// [`MISSING_ITEM`](crate::mods::content::MISSING_ITEM) stands for. Not
     /// a component: the stack's text has it in a field of its own.
     pub missing: Option<String>,
+    /// v1.14 Track 6: the components with a rule behind them that the stack
+    /// sets or takes away itself ([`super::own`]).
+    pub own: super::own::Patch,
 }
 
 /// v1.12 Track 6: `ItemLore.MAX_LINES`.
@@ -529,19 +532,24 @@ impl ContainerLoot {
 pub struct TooltipDisplay {
     pub hide_tooltip: bool,
     pub hidden_components: Vec<String>,
+    /// v1.14 Track 6: `split_lines` off: long lines aren't wrapped.
+    pub whole_lines: bool,
 }
 
 impl TooltipDisplay {
-    /// `TooltipDisplay.CODEC`: `hide_tooltip` (false when absent) and
-    /// `hidden_components`, a list of data component type ids.
+    /// `TooltipDisplay.CODEC`: `hide_tooltip` (false when absent),
+    /// `split_lines` (true when absent) and `hidden_components`, a list of
+    /// data component type ids.
     pub fn from_json(v: &Value) -> Result<Self, String> {
         let o = v.as_object().ok_or("tooltip_display is a compound")?;
-        let hide_tooltip = match o.get("hide_tooltip") {
-            None => false,
-            Some(Value::Bool(b)) => *b,
-            Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-            Some(_) => return Err("tooltip_display: hide_tooltip is a boolean".into()),
+        let flag = |key: &str, default: bool| match o.get(key) {
+            None => Ok(default),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(Value::Number(n)) => Ok(n.as_f64() != Some(0.0)),
+            Some(_) => Err(format!("tooltip_display: {key} is a boolean")),
         };
+        let hide_tooltip = flag("hide_tooltip", false)?;
+        let whole_lines = !flag("split_lines", true)?;
         let mut hidden_components = Vec::new();
         for c in o.get("hidden_components").and_then(Value::as_array).into_iter().flatten() {
             let id = c.as_str().ok_or("tooltip_display: hidden_components are component ids")?;
@@ -550,7 +558,7 @@ impl TooltipDisplay {
                 hidden_components.push(id);
             }
         }
-        Ok(Self { hide_tooltip, hidden_components })
+        Ok(Self { hide_tooltip, hidden_components, whole_lines })
     }
 
     pub fn to_json(&self) -> Value {
@@ -560,6 +568,9 @@ impl TooltipDisplay {
         }
         if !self.hidden_components.is_empty() {
             o.insert("hidden_components".into(), json!(self.hidden_components));
+        }
+        if self.whole_lines {
+            o.insert("split_lines".into(), json!(false));
         }
         Value::Object(o)
     }
@@ -817,17 +828,78 @@ impl Extra {
                 self.lore.iter().map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!(l))).collect();
             o.insert("lore".into(), Value::Array(lines));
         }
+        // v1.14 Track 6: `DataComponentPatch`'s keys, `!name` for one taken
+        // away.
+        o.append(&mut self.own_json());
         Value::Object(o)
     }
 
+    /// v1.14 Track 6: [`Self::own`] as a component patch's JSON.
+    fn own_json(&self) -> Map<String, Value> {
+        let entry = |(id, value): (&&'static str, &Option<String>)| match value {
+            Some(v) => (id.to_string(), serde_json::from_str(v).unwrap_or_default()),
+            None => (format!("!{id}"), json!({})),
+        };
+        self.own.iter().map(entry).collect()
+    }
+
+    /// The JSON of the saved field. Versions before 1.14 refuse a field with
+    /// a component they don't know, and the inventory it is in with it, so
+    /// [`Self::own`] rides in the game's own part of `custom_data`, which
+    /// they leave out: there the stack loads without those components.
+    fn saved_json(&self) -> Value {
+        if self.own.is_empty() {
+            return self.to_json();
+        }
+        let mut saved = Self { own: Default::default(), ..self.clone() }.to_json();
+        let mut data = self.custom_data().unwrap_or_default();
+        let mut ours = crate::nbt::Compound::new();
+        ours.put("components", crate::nbt::Tag::String(Value::Object(self.own_json()).to_string()));
+        data.put("voxelcraft", crate::nbt::Tag::Compound(ours));
+        saved["custom_data"] = json!(crate::nbt::Tag::Compound(data).to_snbt());
+        saved
+    }
+
+    /// Reads [`Self::saved_json`]. v1.14 Track 6: a component of a newer
+    /// version is left out, and the stack keeps the rest.
     fn from_json(v: &Value) -> Option<Self> {
         let mut e = Self::default();
         for (k, v) in v.as_object()? {
-            if !e.set_json(k, v).ok()? {
-                return None;
+            e.set_json(k, v).ok()?;
+        }
+        if let Some(own) = saved_own(&v["custom_data"]) {
+            for (k, v) in &own {
+                let (name, value) = match k.strip_prefix('!') {
+                    Some(name) => (name, None),
+                    None => (k.as_str(), Some(v)),
+                };
+                let Some(id) = super::own::kind(name) else { continue };
+                match value.map(|v| super::own::read(id, v)).transpose() {
+                    Ok(value) => _ = e.own.insert(id, value),
+                    // Something it names (an effect, an item of a mod) is
+                    // gone.
+                    Err(_) => continue,
+                }
             }
         }
         Some(e)
+    }
+
+    /// v1.14: leaves what the stack is drawn by, for those who see it in
+    /// another player's hand or on them, with those of its own components
+    /// that take no room.
+    pub fn keep_looks(&mut self) {
+        const DRAWN: [&str; 4] = ["charged_projectiles", "enchantment_glint_override", "equippable", "potion_contents"];
+        let all = std::mem::take(self);
+        let small = |json: &Option<String>| json.as_ref().is_none_or(|j| j.len() <= 32);
+        *self = Self {
+            profile: all.profile,
+            custom_model_data: all.custom_model_data,
+            item_model: all.item_model,
+            missing: all.missing,
+            own: all.own.into_iter().filter(|(id, json)| DRAWN.contains(id) || small(json)).collect(),
+            ..Self::default()
+        };
     }
 
     /// Interns these components; `None` when there are none.
@@ -845,17 +917,24 @@ impl Extra {
         }
         type Key = (Option<&'static str>, &'static str);
         static TABLE: OnceLock<Mutex<HashMap<Key, &'static Interned>>> = OnceLock::new();
-        let field = super::components::encode64(&serde_json::to_vec(&self.to_json()).expect("extra JSON"));
+        let field = super::components::encode64(&serde_json::to_vec(&self.saved_json()).expect("extra JSON"));
         if field.len() > limit {
             return Err(());
         }
-        let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        let table = || TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&found) = table().get(&(self.missing.as_deref(), field.as_str())) {
+            return Ok(Some(StackExtra(found)));
+        }
+        let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
+        // Without the lock: the stacks among its components (a crossbow's
+        // projectiles, a remainder) are interned here too.
+        let own = (!self.own.is_empty()).then(|| super::own::Own::of(&self.own));
+        let mut table = table();
         if let Some(&found) = table.get(&(self.missing.as_deref(), field.as_str())) {
             return Ok(Some(StackExtra(found)));
         }
         crate::interned::keep(3 * field.len());
-        let head_name = self.profile.as_ref().map(|p| format!("{}'s head", p.name));
-        let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name }));
+        let interned: &'static Interned = Box::leak(Box::new(Interned { extra: self, field, head_name, own }));
         table.insert((interned.extra.missing.as_deref(), interned.field.as_str()), interned);
         Ok(Some(StackExtra(interned)))
     }
@@ -867,6 +946,8 @@ struct Interned {
     field: String,
     /// `PlayerHeadItem.getName` with the profile's name.
     head_name: Option<String>,
+    /// v1.14 Track 6: [`Extra::own`], parsed.
+    own: Option<super::own::Own>,
 }
 
 /// A stack's interned [`Extra`].
@@ -921,10 +1002,23 @@ impl StackExtra {
         Some(Extra::from_json(&serde_json::from_slice(&bytes).ok()?)?.intern())
     }
 
+    /// v1.14 Track 6: the stack's own components, parsed once.
+    pub fn own(self) -> Option<&'static super::own::Own> {
+        self.0.own.as_ref()
+    }
+
     /// A player head's name from its profile ("Steve's head").
     pub fn head_name(self) -> Option<&'static str> {
         self.0.head_name.as_deref()
     }
+}
+
+/// v1.14 Track 6: the component patch [`Extra::saved_json`] put in the saved
+/// `custom_data`.
+fn saved_own(custom_data: &Value) -> Option<Map<String, Value>> {
+    let crate::nbt::Tag::Compound(data) = crate::nbt::parse(custom_data.as_str()?).ok()? else { return None };
+    let own = data.compound("voxelcraft")?.string("components")?;
+    serde_json::from_str(own).ok()
 }
 
 /// `Extra` with `f` applied, interned; the stack's other components kept.

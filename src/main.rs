@@ -19,6 +19,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 pub struct Args {
     pub seed: Option<u64>,
+    /// v1.14 Track 0: `--world-type` and `--no-structures`, for a world the
+    /// command line creates ([`app::world_options`]).
+    pub world_type: Option<world::world_type::WorldKind>,
+    pub no_structures: bool,
+    /// Java's server's `--bonusChest`: a new world starts with a bonus chest.
+    pub bonus_chest: bool,
     /// v1.11 Track 0: `--server [DIR]`: run the world in DIR (the current
     /// folder by default) as a dedicated server ([`app::server`]).
     pub server: Option<std::path::PathBuf>,
@@ -168,6 +174,8 @@ pub struct Args {
     /// `--command`: console lines to run once the scene is placed
     /// (debugging/screenshots).
     pub commands: Vec<String>,
+    /// v1.14 Track 9, `--press`: keys to press before the screenshot.
+    pub press: Vec<app::scripted_keys::Chord>,
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
@@ -207,12 +215,16 @@ pub struct Args {
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
     /// climate variant (`cold`, `warm` or `temperate`); v1.12 Track 4: a
-    /// mount's look ([`entity::mounts::Look`]).
+    /// mount's look ([`entity::mounts::Look`]); v1.14 Track 11: a monster's
+    /// or boss's ([`entity::Mob::pose_monster_for_capture`]).
     pub spawn_villager: Vec<(usize, String)>,
     /// Seconds to keep running after loading before `--screenshot`.
     pub wait: f64,
     /// `--animation-time`: hold the animation clock here, so captures can be compared.
     pub animation_time: Option<f32>,
+    /// v1.14 Track 11: `--spawn-dragon`: an Ender Dragon hovering at its
+    /// feet's position with Java yaw, dying for this many ticks already.
+    pub spawn_dragon: Vec<(glam::DVec3, f32, u32)>,
     /// `--still-mobs`: landed mobs hold still facing the camera, for comparable captures.
     pub still_mobs: bool,
     /// `--turn`: with `--screenshot`, degrees per second the camera turns
@@ -226,6 +238,8 @@ pub struct Args {
     /// player starts alight for ten minutes and still mobs hold still
     /// burning.
     pub burning: bool,
+    /// v1.14 Track 7: `--show`, for captures of something being done.
+    pub show: Vec<app::Show>,
     /// v0.18 Track 7: `--panorama DIR`, with `--screenshot`: render the six
     /// title panorama faces from the pose into DIR before the screenshot.
     pub panorama: Option<std::path::PathBuf>,
@@ -308,6 +322,14 @@ voxelcraft [options]
                           in split-screen views; /splitscreen changes it in game
   --split-layout <stacked|side>  two views top/bottom (default) or side by side
   --seed <n>        world seed (new worlds only)
+  --world-type <id>  the type of a world the command line creates, by Java's
+                    preset id: normal, large_biomes, amplified, flat,
+                    single_biome_surface or debug_all_block_states.
+                    flat=<preset or layers;biome> and
+                    single_biome_surface=<biome> customize it. A server has
+                    level-type in server.properties
+  --no-structures   create it without structures
+  --bonusChest      create it with a bonus chest (a server's new world, too)
   --world <name>    load or create this save, skipping the title screen
                     (letters, digits, - or _)
   --data-dir <dir>  override the per-user data folder (saves and logs)
@@ -374,10 +396,11 @@ voxelcraft [options]
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, mods, mod (the first one's page), world or lan in a world; title,
-                    select, create, edit, recreate, backup, missing-mods, pack-error, multiplayer,
+                    select, create, create-world, create-more, create-flat, create-flat-presets,
+                    create-biome, edit, recreate, backup, missing-mods, pack-error, multiplayer,
                     direct or mods-differ on the title screens (edit, recreate, backup and
                     missing-mods use --world's save, else the last played; pack-error and
-                    mods-differ show a sample)
+                    mods-differ show a sample; the create screens take --world-type)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
                     workstation, a lectern or a sign's editor after the scene's
@@ -386,6 +409,8 @@ voxelcraft [options]
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed
                     (repeatable; e.g. --command '/title @a title Hello')
+  --press <keys>    press keys right before the --screenshot, by Java's names
+                    (repeatable; e.g. f3+b, 1, mouse.left; f3+f4+ stays held)
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)
   --health <0..20>  starting health in half hearts (0 opens the death screen)
@@ -418,10 +443,24 @@ voxelcraft [options]
   --decor x,y,z,face,item[,held]
                     hang an item frame or painting on, or stand an armor stand
                     against, face up|down|north|south|east|west of block x,y,z;
-                    a frame holds `held`, a stand wears it (repeatable)
+                    a frame holds `held`, a stand wears it (repeat it for a
+                    stand's next piece); an End crystal stands anywhere
+                    (repeatable)
   --brush x,y,z,face,strokes
                     brush a suspicious block from that face (1-9 strokes,
                     loot added if it has none; repeatable, screenshots)
+  --show what       keep something going for a screenshot (repeatable):
+                    player,name,x,y,z,yaw[,item[,off]] another player there;
+                    use,ticks[,off][,player] the held item in use for so long;
+                    totem,ticks a totem spinning; players[,name=ms...] the
+                    Tab list; hotbar,text; saving; asleep; sneak,player;
+                    distortion,percent the Distortion Effects option;
+                    fov_effects,percent the FOV Effects option;
+                    fly,what,x,y,z[,dx,dy,dz][,fire] something held in the
+                    air, as arrow, trident:glint, splash_potion:poison,
+                    firework_rocket:shot, experience_orb:40 or
+                    fishing_bobber:player; stuck,count[,player] arrows
+                    stuck in a player
   --ride name      ride a scripted boat or saddled/tamed animal (screenshots)
   --spawn kind,x,y,z[,material[,glint]]
                     spawn a mob once loaded (repeatable; any mob name, such as
@@ -437,9 +476,16 @@ voxelcraft [options]
                     or an item in the other field); chicken|cow|pig,x,y,z,
                     cold|warm sets a farm animal's climate variant;
                     wolf,x,y,z[,baby],variant[:tame|:angry] a wolf's coat
-                    (pale, woods, rusty, ...) and the host's tame or an angry wolf
+                    (pale, woods, rusty, ...) and the host's tame or an angry wolf;
+                    salmon,x,y,z,small|medium|large a salmon's size,
+                    tropical_fish,x,y,z,pattern[:body[:pattern colour]] a
+                    tropical fish's variety (kob:orange:white), axolotl,x,y,z
+                    [,baby],lucy|wild|gold|cyan|blue|dead its colour or its
+                    playing dead, pufferfish,x,y,z,half|puffed, glow_squid,
+                    x,y,z,dark and turtle,x,y,z,egg
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
+  --spawn-dragon <x,y,z,yaw[,death]>  an Ender Dragon hovering there, or that many ticks into its death
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
   --turn <deg/s>    with --screenshot: the camera turns at this rate into the captured frame, which
                     keeps the --pose view (shows motion blur and temporal smoothing in motion)
@@ -492,6 +538,9 @@ fn finite_seconds(text: &str) -> Option<f64> {
 pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         seed: None,
+        world_type: None,
+        no_structures: false,
+        bonus_chest: false,
         server: None,
         server_port: None,
         allow_missing_mods: false,
@@ -574,6 +623,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         dimension: None,
         place: Vec::new(),
         commands: Vec::new(),
+        press: Vec::new(),
         signs: Vec::new(),
         pots: Vec::new(),
         open_block: None,
@@ -590,10 +640,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         spawn_villager: Vec::new(),
         wait: 0.0,
         animation_time: None,
+        spawn_dragon: Vec::new(),
         still_mobs: false,
         turn: None,
         gateway_age: None,
         burning: false,
+        show: Vec::new(),
         panorama: None,
         item_review: None,
         item_review_range: Vec::new(),
@@ -666,6 +718,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-console" => args.open_console = true,
             "--seed" => args.seed = Some(value("--seed")?.parse().map_err(|_| "bad seed")?),
+            "--world-type" => {
+                args.world_type = Some(
+                    app::world_options::parse_type(&value("--world-type")?)
+                        .map_err(|e| format!("--world-type: {e}"))?,
+                );
+            }
+            "--no-structures" => args.no_structures = true,
+            "--bonusChest" => args.bonus_chest = true,
             "--world" => args.world = Some(value("--world")?),
             "--data-dir" => args.data_dir = Some(value("--data-dir")?.into()),
             "--no-update-check" => args.no_update_check = true,
@@ -810,7 +870,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 30] = [
+                const MENUS: [&str; 35] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -833,6 +893,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "title",
                     "select",
                     "create",
+                    "create-world",
+                    "create-more",
+                    "create-flat",
+                    "create-flat-presets",
+                    "create-biome",
                     "edit",
                     "recreate",
                     "backup",
@@ -875,6 +940,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.open_block = Some(glam::IVec3::new(x, y, z));
             }
             "--command" => args.commands.push(value("--command")?),
+            "--press" => {
+                let v = value("--press")?;
+                let chord = app::scripted_keys::Chord::parse(&v).ok_or(format!("--press: no such keys: {v}"))?;
+                args.press.push(chord);
+            }
             "--place" => {
                 let v = value("--place")?;
                 let parts: Vec<&str> = v.split(',').collect();
@@ -1045,6 +1115,18 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 // donkey's, mule's, undead horse's or llama's coat,
                 // markings, saddle, chest, armor or carpet.
                 let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
+                // v1.14 Track 11: `kind,x,y,z,look`, a monster's or boss's
+                // turn, size, colour or state.
+                let monster_look = |p: &str| entity::Mob::new(kind, glam::DVec3::ZERO, 0.0).pose_monster_for_capture(p);
+                // v1.14 Track 13: `kind,x,y,z[,baby],look`, a fish's,
+                // axolotl's, glow squid's or turtle's.
+                let water_look = |p: &str| {
+                    let mut m = entity::Mob::new(kind, glam::DVec3::ZERO, 0.0);
+                    entity::aquatic::variant::dress(&mut m, p)
+                };
+                // v1.14 Track 12: a textured land or air mob's variant and
+                // state (`panda,x,y,z,brown:eating`).
+                let mount_look = |p: &str| mount_look(p) || entity::land_air_look::valid(kind, p) || water_look(p);
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -1062,6 +1144,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         }
                     }
                     armor
+                } else if parts.len() == 5 && parts[4] != "captain" && entity::capture_look::is_look(kind, parts[4]) {
+                    // v1.14 Track 10: `kind,x,y,z,look[:look]`, a golem's
+                    // cracks, a witch drinking, a ravager's roar and the
+                    // like, or any mob from its `side` or `back`.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
                 } else if parts.len() == 5 && parts[4] == "captain" {
                     // R13b: a raid or patrol captain (`--spawn pillager,x,y,z,captain`).
                     args.spawn_captain.push(args.spawn.len());
@@ -1113,7 +1201,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // sitting or lying pose, for the capture scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
-                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4])) {
+                } else if parts.len() == 5 && parts[4] == "spawner" {
+                    // v1.14 Track 11: `kind,x,y,z,spawner`, a trial spawner
+                    // showing the mob, in its place.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
+                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4]) || monster_look(parts[4])) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5
@@ -1151,6 +1244,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.spawn.push((kind, glam::IVec3::new(n[0], n[1], n[2]), armor));
             }
             "--wait" => args.wait = value("--wait")?.parse().map_err(|_| "bad --wait")?,
+            "--spawn-dragon" => {
+                let v = value("--spawn-dragon")?;
+                let bad = || format!("--spawn-dragon needs x,y,z,yaw[,death ticks] (got {v})");
+                let n: Vec<f64> =
+                    v.split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>().map_err(|_| bad())?;
+                let ([x, y, z, yaw] | [x, y, z, yaw, _]) = n[..] else { return Err(bad()) };
+                args.spawn_dragon.push((glam::DVec3::new(x, y, z), yaw as f32, n.get(4).map_or(0, |&t| t as u32)));
+            }
             "--still-mobs" => args.still_mobs = true,
             "--turn" => {
                 let rate = value("--turn")?.parse::<f32>().ok().filter(|r| r.is_finite());
@@ -1180,6 +1281,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.gateway_age = Some(value("--gateway-age")?.parse().map_err(|_| "bad --gateway-age")?)
             }
             "--burning" => args.burning = true,
+            "--show" => args.show.push(app::Show::parse(&value("--show")?)?),
             "--animation-time" => {
                 args.animation_time = Some(value("--animation-time")?.parse().map_err(|_| "bad --animation-time")?);
             }
@@ -1326,6 +1428,9 @@ impl Args {
         self.host_lan = None;
         self.join = None;
         self.seed = None;
+        self.world_type = None;
+        self.no_structures = false;
+        self.bonus_chest = false;
         self.mode = None;
         self.open_inventory = false;
         self.cursor = None;
@@ -1349,6 +1454,7 @@ impl Args {
         self.dimension = None;
         self.place.clear();
         self.commands.clear();
+        self.press.clear();
         self.carts.clear();
         self.signs.clear();
         self.decor.clear();
@@ -1361,10 +1467,12 @@ impl Args {
         self.spawn_effects.clear();
         self.spawn_trial.clear();
         self.spawn_villager.clear();
+        self.spawn_dragon.clear();
         self.still_mobs = false;
         self.turn = None;
         self.gateway_age = None;
         self.burning = false;
+        self.show.clear();
         self.pose = None;
         self.health = None;
         self.air = None;

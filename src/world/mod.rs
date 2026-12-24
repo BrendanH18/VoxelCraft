@@ -16,6 +16,7 @@ pub mod activity;
 pub mod ancient_city;
 pub mod archaeology;
 mod automation;
+mod bamboo;
 pub mod bastion;
 pub mod beacon;
 pub mod bed_facing;
@@ -30,10 +31,13 @@ pub mod biome_zoom;
 pub mod block;
 #[cfg(test)]
 mod block_state_tests;
+mod bone_meal;
+pub mod bonus_chest;
 pub mod border;
 pub mod brewing;
 pub mod bubble;
 pub mod buried_treasure;
+pub mod cactus;
 pub mod camp_maps;
 pub mod cave_blocks;
 pub mod caves;
@@ -55,8 +59,10 @@ pub mod copper_golem_statue;
 pub mod crafter;
 pub mod creaking;
 pub mod crops;
+pub mod debug_world;
 pub mod deep_dark;
 pub mod diagnostics;
+pub mod dirt_path;
 mod disks;
 pub mod dismount;
 pub mod dispense_behavior;
@@ -89,6 +95,8 @@ mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
+pub mod growth_states;
+pub mod hazards;
 pub mod heavy_core;
 mod honey;
 pub mod ice_blocks;
@@ -103,6 +111,8 @@ mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
 pub mod jukebox;
+pub mod lava;
+pub mod leaves;
 pub mod lids;
 mod light_shape;
 pub(crate) mod lighting;
@@ -133,8 +143,10 @@ pub mod ore;
 pub mod overworld_blocks;
 mod overworld_flora;
 pub mod pale_garden;
+pub mod petals;
 pub mod piston;
 pub mod plant_ages;
+pub mod plant_soils;
 pub mod poplar_trees;
 pub mod portal;
 pub mod potent_sulfur;
@@ -152,6 +164,7 @@ pub mod relics;
 pub mod ruined_portal;
 #[cfg(test)]
 mod rule_tests;
+pub mod solid;
 #[cfg(test)]
 mod v12_track4_tests;
 pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
@@ -176,6 +189,7 @@ pub mod stone_blocks;
 pub mod storage;
 pub mod stronghold;
 pub mod structure;
+pub mod structure_search;
 pub mod sugar_cane;
 pub mod sulfur_springs;
 pub mod temples;
@@ -185,19 +199,25 @@ pub mod trail_ruins;
 pub mod trees;
 pub mod trial;
 pub mod trial_chambers;
+pub mod turned_blocks;
+pub mod turtle_trample;
 pub mod underground;
 pub mod utilities;
 pub mod vibration;
+pub mod view_blocking;
 pub mod village;
 pub mod village_blocks;
 mod village_life;
 pub mod vines;
 pub mod wall_states;
+pub mod wall_torches;
 pub mod waterlog;
 pub mod wither_rose;
 pub mod wood;
 pub mod workstations;
+pub mod world_type;
 pub mod worldgen_random;
+mod yielding;
 
 use std::sync::Arc;
 
@@ -309,15 +329,25 @@ enum InstallLight<'a> {
 
 impl GeneratedChunk {
     pub fn new(generator: &Generator, pos: IVec3, mut data: ChunkData) -> Self {
-        foraging::decorate(generator, pos, &mut data);
+        // v1.14 Track 14: what grows on a flat world's land, and the fluids
+        // that flow in it, come with its own features.
+        let flat = generator.is_flat() && generator.dimension == terrain::Dimension::Overworld;
+        if !flat {
+            foraging::decorate(generator, pos, &mut data);
+        }
         let features = generator.structure_features(pos);
-        let mut fluid_ticks = if generator.dimension == terrain::Dimension::Overworld {
+        let mut fluid_ticks = if flat {
+            generator.flat_ticks(pos)
+        } else if generator.dimension == terrain::Dimension::Overworld {
             generator.geodes.fluid_ticks(generator, pos * CHUNK_SIZE_I)
         } else {
             Vec::new()
         };
         // GEN-02: generation 2's springs start flowing.
-        if generator.dimension == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V2 {
+        if !flat
+            && generator.dimension == terrain::Dimension::Overworld
+            && generator.generation >= terrain::Generation::V2
+        {
             fluid_ticks.extend(underground::spring_ticks(generator, pos, &data));
         }
         // GEN-04a: generation 6's and 7's Nether lava springs start flowing.
@@ -351,6 +381,8 @@ impl GeneratedChunk {
         } else {
             Vec::new()
         };
+        // Java has nothing above tall dry grass.
+        data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
 }
@@ -639,6 +671,8 @@ pub struct World {
     utilities: utilities::State,
     /// Spawner cages and the mob each makes (see `spawner`).
     spawners: FxHashMap<IVec3, crate::entity::MobKind>,
+    /// How the mob drawn in each loaded cage turns; not saved.
+    cage_turns: FxHashMap<IVec3, spawner::Turn>,
     village_pois: FxHashMap<IVec3, Block>,
     navigation_updates: navigation::Updates,
     /// Changes whenever a column may have become ready for
@@ -665,12 +699,13 @@ pub struct World {
     /// Banners in loaded chunks (see `colour_blocks`), which draw as models.
     banners: FxHashMap<IVec3, Block>,
     /// v1.1 Track 1 (AUT-04c): loaded lecterns whose state is `has_book`,
-    /// which draw a book whether or not they hold one (`LecternRenderer`).
+    /// which draw a book whether or not they hold one (`LecternRenderer`);
+    /// v1.14 Track 19: and enchanting tables.
     book_lecterns: FxHashSet<IVec3>,
     /// Straw beds in use (head, where the sleeper lies), which break when left.
     straw_sleepers: Vec<(IVec3, DVec3)>,
-    /// Leaves waiting to decay (seconds left) after a log near them went.
-    leaf_decay: FxHashMap<IVec3, f32>,
+    /// v1.14 Track 2: changes whose leaves are still to be looked at.
+    leaves: leaves::LeafChanges,
     /// Fractional random block ticks carried over between frames.
     random_ticks: f64,
     /// Random state for growth and chance drops.
@@ -759,6 +794,11 @@ pub struct World {
     pub(crate) potent_settle: Vec<IVec3>,
     /// Turtle eggs that hatched: cell and how many babies; the game spawns them.
     pub hatched_turtles: Vec<(IVec3, u8)>,
+    /// v1.14 Track 5: Overworld portal blocks whose random tick may send a
+    /// zombified piglin through, with the draw of 2000 that said so: it is
+    /// below 3, and has to be below the difficulty's number
+    /// (`entity::portal_piglins`).
+    pub portal_piglins: Vec<(IVec3, u8)>,
     pub hatched_tadpoles: Vec<(IVec3, u8)>,
     /// Sniffer eggs that cracked (false) or hatched (true); entities spawn and play them.
     pub sniffer_egg_events: Vec<(IVec3, bool)>,
@@ -981,6 +1021,11 @@ impl World {
         Self::with_meshing(generator, saved, distance, false)
     }
 
+    /// v1.14 Track 8: whether this is a guest's copy of its host's level.
+    pub fn is_remote(&self) -> bool {
+        self.remote
+    }
+
     /// Rendering replica: terrain only arrives from the LAN authority.
     pub fn new_remote(generator: Arc<Generator>, distance: i32) -> Self {
         let mut world = Self::new(generator, FxHashMap::default(), distance);
@@ -1075,6 +1120,7 @@ impl World {
             self.track_banner(p, old, block);
             self.track_workstations(p, old, block, false);
             self.track_shulker_box(p, old, block);
+            self.track_client_ticks(p, old, block);
         }
         self.update_block_light();
     }
@@ -1267,6 +1313,7 @@ impl World {
             wood: Default::default(),
             utilities: Default::default(),
             spawners: FxHashMap::default(),
+            cage_turns: FxHashMap::default(),
             village_pois: FxHashMap::default(),
             navigation_updates: navigation::Updates::default(),
             columns_changed: next_revision(),
@@ -1278,7 +1325,7 @@ impl World {
             banners: FxHashMap::default(),
             book_lecterns: FxHashSet::default(),
             straw_sleepers: Vec::new(),
-            leaf_decay: FxHashMap::default(),
+            leaves: Default::default(),
             random_ticks: 0.0,
             rng,
             tile_drops: true,
@@ -1314,6 +1361,7 @@ impl World {
             potent_events: Vec::new(),
             potent_settle: Vec::new(),
             hatched_turtles: Vec::new(),
+            portal_piglins: Vec::new(),
             hatched_tadpoles: Vec::new(),
             sniffer_egg_events: Vec::new(),
             dried_ghast_events: Vec::new(),
@@ -1693,6 +1741,15 @@ impl World {
             .all(|&(dx, dz)| self.column_loaded(target.x + dx, target.z + dz))
     }
 
+    /// Loads there and then what [`World::ground_loaded`] asks for.
+    pub fn load_ground_now(&mut self, target: IVec3, r: i32) {
+        for (dx, dz) in [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)] {
+            if !self.column_loaded(target.x + dx, target.z + dz) {
+                self.load_column_now(target + IVec3::new(dx, 0, dz));
+            }
+        }
+    }
+
     pub fn is_loaded(&self, block: IVec3) -> bool {
         !self.contains_y(block.y) || self.chunks.contains_key(&chunk_of(block))
     }
@@ -1869,10 +1926,30 @@ impl World {
     }
 
     /// Block at a world position; `None` if the chunk isn't loaded.
+    ///
+    /// Below the bottom this answers bedrock, which support, light and
+    /// generation rest on. Whatever moves or looks there asks
+    /// [`World::block_or_void`].
     pub fn get_block(&self, p: IVec3) -> Option<Block> {
         if p.y < self.min_y() {
             return Some(Block::BEDROCK);
         }
+        self.block_from_bottom(p)
+    }
+
+    /// [`World::get_block`] as Java's `Level.getBlockState` answers it for
+    /// anything that moves through the world, is aimed into it or flows in
+    /// it: air (`void_air`) below the bottom, as above the top.
+    #[inline]
+    pub fn block_or_void(&self, p: IVec3) -> Option<Block> {
+        if p.y < self.min_y() {
+            return Some(Block::AIR);
+        }
+        self.block_from_bottom(p)
+    }
+
+    #[inline]
+    fn block_from_bottom(&self, p: IVec3) -> Option<Block> {
         if p.y >= self.max_y() {
             return Some(Block::AIR);
         }
@@ -1946,6 +2023,7 @@ impl World {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });
         }
         if changed {
+            self.growth_placed_by_command(p);
             self.settle(p);
             self.break_unsupported_portals(p);
         }
@@ -2083,9 +2161,7 @@ impl World {
             self.potent_sulfur_neighbours(p);
             self.speleothem_neighbours(p);
         }
-        if old.is_log() && !block.is_log() {
-            self.log_removed(p);
-        }
+        self.track_leaves(p, old, block);
         self.extinguish_unsupported_fire(p);
         self.reheight_and_remesh(p, old, block, sync);
         self.reshape_stairs_beside(p, old, block, sync);
@@ -2325,8 +2401,6 @@ impl World {
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
             light_sources: Some(Box::new(sources)),
-            base_y: pos.y * CHUNK_SIZE_I,
-            min_y: self.min_y(),
             tints,
             blend: self.biome_blend,
             models,
@@ -2568,6 +2642,18 @@ impl World {
         self.chunks.contains_key(&pos)
     }
 
+    /// The blocks [`World::load_chunk_now`] would install at `pos`, for a
+    /// reader that needs no chunk: what was changed there, else generated.
+    pub(crate) fn unloaded_blocks(&self, pos: IVec3) -> Arc<ChunkData> {
+        let changed = || self.regions.as_ref().and_then(|store| store.reader().read(pos)?.blocks);
+        let saved = self.saved.get(&pos).cloned().or_else(changed);
+        let mut data = saved.unwrap_or_else(|| Arc::new(self.generator.generate(pos)));
+        if data.contains(biome_plants::TALL_DRY_GRASS_TOP) {
+            Arc::make_mut(&mut data).replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
+        }
+        data
+    }
+
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.
@@ -2618,7 +2704,12 @@ impl World {
         light: InstallLight,
     ) {
         // Saved portal blocks from before the `axis` state get theirs.
-        let data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        let mut data = if modified { self.axis_legacy_portals(pos, data) } else { data };
+        // And tall dry grass from before v1.14 loses its upper half, as what
+        // is generated does ([`GeneratedChunk::new`]).
+        if modified && data.contains(biome_plants::TALL_DRY_GRASS_TOP) {
+            Arc::make_mut(&mut data).replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
+        }
         // v1.0 final F7: walls from `chunks.bin` (saved before region
         // storage) take Java's post now (`wall_states`).
         let data = if modified && record.is_none() && self.regions.is_some() && !self.remote {
@@ -2685,6 +2776,8 @@ impl World {
         self.register_book_lecterns(pos, &data);
         self.register_shulker_boxes(pos, &data);
         self.register_campfires(pos, &data);
+        // v1.14 Track 1: barrels saved open.
+        self.register_open_barrels(pos, &data);
         self.register_beehives(pos, &data, modified);
         self.register_creaking_hearts(pos, &data);
         self.register_potent_sulfur(pos, &data);
@@ -3694,8 +3787,8 @@ mod tests {
         tick(&mut world, 5);
         assert_eq!(at(&world, 1, 0), Block::AIR, "lava is slow");
         tick(&mut world, 60);
-        assert_eq!(at(&world, 1, 0), Block::flowing_lava(1));
-        assert_eq!(at(&world, 3, 0), Block::flowing_lava(3));
+        assert_eq!(at(&world, 1, 0), Block::flowing_lava(2));
+        assert_eq!(at(&world, 3, 0), Block::flowing_lava(6));
         assert_eq!(at(&world, 4, 0), Block::AIR);
 
         // Water reaching flowing lava turns it to cobblestone, and the
@@ -3907,10 +4000,18 @@ mod tests {
             world.set_block(trunk, Block::AIR);
             trunk += IVec3::Y;
         }
-        for _ in 0..30 {
-            world.tick_leaf_decay(0.5);
+        world.tick_leaves();
+        assert_eq!(leaves(&world), 0, "every leaf is cut off without its logs");
+        let cut_off = growth_states::with_leaf(Block::LEAVES, growth_states::Leaf::CutOff);
+        let around: Vec<IVec3> = (-3..=3)
+            .flat_map(|dx| (0..=8).flat_map(move |dy| (-3..=3).map(move |dz| sapling + IVec3::new(dx, dy, dz))))
+            .filter(|&p| world.get_block(p) == Some(cut_off))
+            .collect();
+        assert!(around.len() > 10);
+        for p in around {
+            world.random_tick(p);
+            assert_eq!(world.get_block(p), Some(Block::AIR), "leaves decay without their logs");
         }
-        assert_eq!(leaves(&world), 0, "leaves decay without their logs");
     }
 
     #[test]

@@ -186,14 +186,26 @@ pub fn teleport_target(
     next: &mut impl FnMut() -> f64,
     blocked: &dyn Fn(DVec3, DVec3) -> bool,
 ) -> Option<DVec3> {
+    teleport_target_within(world, from, shape, DIAMETER, next, blocked)
+}
+
+/// [`teleport_target`] with a stack's own `diameter`.
+pub fn teleport_target_within(
+    world: &World,
+    from: DVec3,
+    shape: Shape,
+    diameter: f64,
+    next: &mut impl FnMut() -> f64,
+    blocked: &dyn Fn(DVec3, DVec3) -> bool,
+) -> Option<DVec3> {
     // v1.2 Track 4: `getMinY() + getLogicalHeight() - 1` (the Nether's 127,
     // not its 255 build top).
     let floor = world.min_y();
     let (lo, hi) = (f64::from(floor), f64::from(floor + world.generator.dimension.logical_height() - 1));
     for _ in 0..TRIES {
-        let x = from.x + (next() - 0.5) * DIAMETER;
-        let y = (from.y + (next() - 0.5) * DIAMETER).clamp(lo, hi);
-        let z = from.z + (next() - 0.5) * DIAMETER;
+        let x = from.x + (next() - 0.5) * diameter;
+        let y = (from.y + (next() - 0.5) * diameter).clamp(lo, hi);
+        let z = from.z + (next() - 0.5) * diameter;
         if let Some(to) = random_teleport(world, DVec3::new(x, y, z), shape, blocked) {
             return Some(to);
         }

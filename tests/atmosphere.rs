@@ -35,6 +35,7 @@ fn close3(a: [f32; 3], b: [f32; 3]) -> bool {
 fn plains_noon() -> Eye {
     Eye {
         dimension: Dimension::Overworld,
+        flat: false,
         local: Local::resolve(atmosphere::dimension(Dimension::Overworld), atmosphere::overworld_biome(Biome::Plains)),
         precipitation: true,
         day_ticks: 6000.0,
@@ -578,5 +579,29 @@ fn fog_colours_show_on_screen_as_java_computes_them() {
     for v in 0..=255u8 {
         let c = [f32::from(v) / 255.0; 3];
         assert_eq!(atmosphere::screen_rgb8(c), [v; 3]);
+    }
+}
+
+/// v1.14 Track 15: a Single Biome world's sky and fog are the biome's own,
+/// in the Overworld's dimension (`worldgen/biome/*.json` in Java 26.4.1): the
+/// End's black sky and fog, a Nether biome's fog under the ordinary sky, and
+/// none of them with rain.
+#[test]
+fn a_foreign_biomes_sky_comes_to_the_overworld() {
+    let overworld = atmosphere::dimension(Dimension::Overworld);
+    let of = |biome| Local::resolve(overworld, atmosphere::overworld_biome(biome));
+    let java = |hex: u32| atmosphere::rgb(hex);
+    let plains = of(Biome::Plains);
+    for biome in [Biome::TheEnd, Biome::EndHighlands, Biome::EndMidlands, Biome::EndBarrens, Biome::SmallEndIslands] {
+        assert_eq!((of(biome).sky, of(biome).fog), (java(0x000000), java(0x181318)), "{biome:?}");
+    }
+    assert_eq!(
+        (of(Biome::CrimsonForest).sky, of(Biome::CrimsonForest).fog),
+        (java(overworld.sky_color), java(0x330303))
+    );
+    assert_eq!(of(Biome::SoulSandValley).fog, java(0x1B4745));
+    assert_eq!((of(Biome::TheVoid).sky, of(Biome::TheVoid).fog), (java(0x7BA4FF), plains.fog));
+    for biome in Biome::ALL.into_iter().filter(|b| !b.is_overworld()) {
+        assert!(!atmosphere::overworld_biome(biome).precipitation, "{biome:?}");
     }
 }

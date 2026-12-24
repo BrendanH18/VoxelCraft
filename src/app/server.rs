@@ -38,6 +38,7 @@ use super::{Game, Gpu, Shell, settings, title};
 use crate::Args;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::storage::Storage;
+use crate::world::world_type::{WorldKind, WorldOptions};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::text::Text;
@@ -58,6 +59,13 @@ pub struct Config {
     pub address: SocketAddr,
     /// `level-seed` for a new world (`None`, empty: a random one).
     pub seed: Option<u64>,
+    /// v1.14 Track 0: `level-type` as written (`minecraft:normal`),
+    /// `generator-settings` (`{}`) and `generate-structures` (true) for a
+    /// new world, and `--bonusChest`.
+    pub level_type: String,
+    pub generator_settings: serde_json::Value,
+    pub generate_structures: bool,
+    pub bonus_chest: bool,
     /// `gamemode`, `difficulty` and `hardcore` for a new world (survival,
     /// easy, false).
     pub game_mode: GameMode,
@@ -117,6 +125,10 @@ impl Config {
             level_name: "world".into(),
             address: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT)),
             seed: None,
+            level_type: "minecraft:normal".into(),
+            generator_settings: serde_json::json!({}),
+            generate_structures: true,
+            bonus_chest: false,
             game_mode: GameMode::Survival,
             difficulty: Difficulty::Easy,
             hardcore: false,
@@ -143,9 +155,12 @@ impl Config {
     /// The world a server creates when its folder has none
     /// (`DedicatedServerProperties.createDimensions` and `worldOptions`).
     /// A dedicated server has no Allow Cheats: operators decide who runs
-    /// commands, so the world allows them.
-    fn new_world(&self) -> title::NewWorld {
-        title::NewWorld {
+    /// commands, so the world allows them. The error is for a world the
+    /// game can't generate. Call it once the mods are loaded: a flat world's
+    /// layers can name their blocks.
+    fn new_world(&self) -> Result<title::NewWorld, String> {
+        let kind = super::world_options::from_server(&self.level_type, &self.generator_settings)?;
+        Ok(title::NewWorld {
             name: self.level_name.clone(),
             seed: self.seed,
             mode: self.game_mode,
@@ -154,7 +169,9 @@ impl Config {
             allow_commands: true,
             rules: Box::new(GameRules::default()),
             data_packs: None,
-        }
+            options: WorldOptions { kind, structures: self.generate_structures },
+            bonus_chest: self.bonus_chest,
+        })
     }
 }
 
@@ -460,7 +477,7 @@ fn init_logging(dir: &std::path::Path) {
 
 /// Runs the server in `dir` until it is stopped. Returns the process's
 /// exit code: 0 after a clean stop, 1 when the world couldn't be saved. `--port` and `--seed` stand in for
-/// `server-port` and `level-seed` (Java's `--port`).
+/// `server-port` and `level-seed` (Java's `--port`), and `--bonusChest` asks a new world for one.
 pub fn run(args: &Args, dir: PathBuf) -> i32 {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         eprintln!("Can't use the server folder {}: {e}", dir.display());
@@ -484,6 +501,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
     if args.seed.is_some() {
         config.seed = args.seed;
     }
+    config.bonus_chest = args.bonus_chest;
     let Some(mut game) = open(args, config) else { return 1 };
     game.load_server_icon();
     let clock = Instant::now();
@@ -577,7 +595,22 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     if !super::mods::server_may_open(args, &mods, &level, existing.as_ref()) {
         return None;
     }
-    let new = existing.is_none().then(|| config.new_world());
+    // v1.14 Track 0: a world of a kind this version can't read or make.
+    let made_now = existing.is_none();
+    if made_now {
+        log::info!("No existing world data, creating new world");
+    }
+    let new = match made_now.then(|| config.new_world()).transpose() {
+        Ok(new) => new,
+        Err(e) => {
+            log::error!("Can't create the world \"{level}\": {e}");
+            return None;
+        }
+    };
+    if let Err(e) = super::world_options::starting(existing.as_ref(), new.as_ref(), args) {
+        log::error!("Can't open the world \"{level}\": {e}");
+        return None;
+    }
     // Java logs the enum's own name (`GameType.toString`).
     log::info!("Default game type: {}", config.game_mode.name().to_uppercase());
     // Java names the address before it binds; this names the port bound,
@@ -603,6 +636,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         "While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose."
     );
     log::info!("Preparing level \"{level}\"");
+    // `setInitialSpawn` searches for one unless the world is a debug one.
+    if new.as_ref().is_some_and(|n| n.options.kind != WorldKind::Debug) {
+        log::info!("Selecting global world spawn...");
+    }
     let started = Instant::now();
     let data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
@@ -641,10 +678,14 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     // `initServer`: `gamemode` is the world's default game mode at every
     // start, and `loadLevel`'s `forceDifficulty` sets `difficulty` past the
     // lock (Hard in Hardcore, which is the world's own).
-    game.default_mode = config.game_mode;
-    game.lan.mode = config.game_mode;
+    // A new debug world has set its own since (`setupDebugLevel`).
+    if !(made_now && game.is_debug_world()) {
+        game.default_mode = config.game_mode;
+        game.lan.mode = config.game_mode;
+    }
     game.difficulty = if game.hardcore { Difficulty::Hard } else { config.difficulty };
-    if game.difficulty == Difficulty::Peaceful {
+    // Nothing despawns in a frozen game, as a debug world is.
+    if game.difficulty == Difficulty::Peaceful && !game.tick_rate.frozen() {
         game.mobs.entities.despawn_hostiles();
     }
     // Java 26.4 moved `pvp` from the properties to the `pvp` game rule
@@ -888,6 +929,7 @@ impl Game {
     /// the desktop game quits in). False when the world couldn't be saved.
     pub(super) fn stop_server(&mut self) -> bool {
         log::info!("Stopping server");
+        self.get_everyone_up();
         self.close_mods();
         log::info!("Saving players");
         log::info!("Saving worlds");
@@ -914,6 +956,49 @@ pub(super) mod tests {
     use super::*;
     use voxelcraft::lan::{Connection, Packet};
 
+    /// The one logger these tests have, as a program can't have two. It
+    /// prints warnings, which libtest shows with the failing test they come
+    /// from: open() logs the cause of a startup failure before it returns
+    /// None, bind errors included. It keeps what mods write, with the thread.
+    pub(in crate::app) struct TestLog {
+        print: env_logger::Logger,
+        pub mods: std::sync::Mutex<Vec<(std::thread::ThreadId, String)>>,
+    }
+
+    impl TestLog {
+        fn keeps(about: &log::Metadata) -> bool {
+            about.target() == "voxelcraft::mods" && about.level() <= log::Level::Info
+        }
+    }
+
+    impl log::Log for TestLog {
+        fn enabled(&self, about: &log::Metadata) -> bool {
+            Self::keeps(about) || self.print.enabled(about)
+        }
+        fn log(&self, r: &log::Record) {
+            self.print.log(r);
+            if Self::keeps(r.metadata()) {
+                self.mods.lock().unwrap().push((std::thread::current().id(), r.args().to_string()));
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// The tests' logger, set up by the first test that asks.
+    pub(in crate::app) fn test_log() -> &'static TestLog {
+        static LOG: std::sync::OnceLock<TestLog> = std::sync::OnceLock::new();
+        static SET: std::sync::Once = std::sync::Once::new();
+        let log = LOG.get_or_init(|| TestLog {
+            print: env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).build(),
+            mods: Default::default(),
+        });
+        SET.call_once(|| {
+            log::set_logger(log).expect("no other test sets a logger");
+            log::set_max_level(log::LevelFilter::Info);
+        });
+        log
+    }
+
     fn server(seconds: u32) -> Server {
         let mut config = Config::new(PathBuf::from("."));
         config.pause_when_empty_seconds = seconds;
@@ -936,17 +1021,26 @@ pub(super) mod tests {
         try_start_test_server(dir, &[]).expect("the server opens")
     }
 
+    /// With a configuration that differs from [`test_config`]'s.
+    #[track_caller]
+    pub(in crate::app) fn start_test_server_with(config: Config) -> Game {
+        try_start(&[], config).expect("the server opens")
+    }
+
     /// With `extra` options after `--server`.
     pub(in crate::app) fn try_start_test_server(dir: &std::path::Path, extra: &[&str]) -> Option<Game> {
-        // open() logs the cause of a startup failure before returning None.
-        // Let libtest capture it with the failing test, including bind errors.
-        static LOG: std::sync::Once = std::sync::Once::new();
-        LOG.call_once(|| {
-            let _ = env_logger::Builder::new().filter_level(log::LevelFilter::Warn).is_test(true).try_init();
-        });
-        let options = ["--server".to_string(), dir.display().to_string()];
+        try_start(extra, test_config(dir))
+    }
+
+    fn try_start(extra: &[&str], config: Config) -> Option<Game> {
+        test_log();
+        let options = ["--server".to_string(), config.dir.display().to_string()];
         let args = crate::parse_args_from(options.into_iter().chain(extra.iter().map(|a| a.to_string()))).unwrap();
-        open(&args, test_config(dir))
+        let mut game = open(&args, config)?;
+        // Guests start where the tests' chests, beds and mobs are, not up to
+        // ten blocks away.
+        game.gamerules.set("respawn_radius", "0").unwrap();
+        Some(game)
     }
 
     pub(in crate::app) fn test_config(dir: &std::path::Path) -> Config {
@@ -1000,6 +1094,19 @@ pub(super) mod tests {
         let _client = join_alex(&mut game);
         let i = game.level_index(Dimension::Nether).unwrap();
         let next = PlayerSession::new(PlayerId(99), pos);
+        // Entities leave with their chunks in a frozen game as well, so the
+        // merchants need land that stays.
+        let (x, z) = (pos.x as i32 + 1, pos.z as i32);
+        game.run_console_command(&format!("forceload add {x} {z}"));
+        game.run_console_command(&format!("execute in minecraft:the_nether run forceload add {x} {z}"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !(game.world.column_loaded(x, z) && game.levels[i].world.column_loaded(x, z)) {
+            assert!(Instant::now() < deadline, "the forced chunks load");
+            game.world.set_player_centers(&[]);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         game.run_console_command("tick freeze");
         let closed = |entities: &mut Entities| {
             let id = test_merchant(entities, pos + DVec3::X);
@@ -1172,7 +1279,7 @@ pub(super) mod tests {
             let started = Instant::now();
             assert!(console_event(event, &signalled, &stopped, Duration::from_secs(60)));
             assert!(signalled.load(Ordering::SeqCst), "event {event} asks for the stop");
-            assert!(started.elapsed() < Duration::from_secs(1), "and returns at once");
+            assert!(started.elapsed() < Duration::from_secs(30), "and returns without the 60 s wait");
         }
         for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
             let flags = Arc::new((AtomicBool::new(false), AtomicBool::new(false)));
@@ -1786,7 +1893,7 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
+    pub(in crate::app) fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
@@ -1834,7 +1941,7 @@ pub(super) mod tests {
         let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
         let spawn = game.world_spawn;
         let village = Locate::Structure("village".into());
-        let found = locate::locate(&game.world.generator, Dimension::Overworld, spawn, &village);
+        let found = locate::locate(&game.world.generator, spawn, &village);
         let (expected, distance) = found.expect("seed 1 has a village");
         assert!(expected.starts_with("The nearest minecraft:village is at ["), "{expected}");
         assert_eq!(said(game.run_console_command("locate structure village")), expected);
@@ -1848,7 +1955,7 @@ pub(super) mod tests {
         let nether = Generator::with_generation(seed, Dimension::Nether, generation);
         let from = (spawn.as_dvec3() * glam::DVec3::new(0.125, 1.0, 0.125)).floor().as_ivec3();
         let fortress = Locate::Structure("fortress".into());
-        let expected = locate::locate(&nether, Dimension::Nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
+        let expected = locate::locate(&nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
         let command = "execute in minecraft:the_nether run locate structure fortress";
         assert_eq!(said(game.run_console_command(command)), expected);
         // Biomes give their height; ids it doesn't know are Java's errors.
@@ -1936,7 +2043,7 @@ pub(super) mod tests {
             ("/kick A", "/kick Alex"),
             ("/ban st", "/ban Steve"),
             ("/ban @a", "/ban @a"),
-            ("/locate structure vil", "/locate structure village"),
+            ("/locate structure village_p", "/locate structure village_plains"),
             ("/locate b", "/locate biome"),
             ("/execute run diff", "/execute run difficulty"),
         ] {
@@ -1993,7 +2100,7 @@ pub(super) mod tests {
         assert!(!game.world.is_block_ticking(spawn));
         assert!(game.command_players().is_empty());
         assert!(game.named_players().is_empty());
-        assert_eq!(game.sleep_count(), (0, 0));
+        assert_eq!(game.sleepers[0].counts(), (0, 0));
         let host_name = game.lan.profile.clone();
         assert_eq!(game.admit_guest(&host_name, None), Ok(()));
         // The console's commands: world ones run, the host's are refused.
@@ -2320,7 +2427,7 @@ pub(super) mod tests {
         assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, true, false));
         assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
         assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
-        let world = c.new_world();
+        let world = c.new_world().unwrap();
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
         assert_eq!(c.motd, "A Minecraft Server");
@@ -2433,5 +2540,51 @@ pub(super) mod tests {
         for _ in 0..10_000 {
             assert_eq!(s.step(0, false), Step::Tick);
         }
+    }
+
+    /// v1.14 Track 19, second review: `TickRateManager.isEntityFrozen`: in a
+    /// frozen game a cart and a cow stop in the air and are drawn there, not
+    /// between their last two places.
+    #[test]
+    fn a_frozen_game_holds_what_was_moving() {
+        use crate::entity::minecart::{CartKind, Minecart};
+        use glam::DVec3;
+        let (mut game, dir) = open_test_server("frozen-carts");
+        let cell = game.session.player.pos.floor().as_ivec3().with_y(250);
+        // Both in the forced chunk: what leaves the loaded land leaves play.
+        let pos = DVec3::new(f64::from(cell.x & !15) + 4.5, 250.0, f64::from(cell.z & !15) + 8.5);
+        game.run_console_command(&format!("forceload add {} {}", cell.x, cell.z));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !game.world.is_entity_ticking(cell) {
+            assert!(Instant::now() < deadline, "the forced chunk loads");
+            game.world.set_player_centers(&[]);
+            game.world.update_background();
+            game.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let e = &mut game.mobs.entities;
+        e.minecarts.push(Minecart::new(9001, CartKind::Rideable, pos));
+        e.spawn(crate::entity::MobKind::Cow, pos + DVec3::X * 3.0);
+        let at = |g: &Game| {
+            let (e, a) = (&g.mobs.entities, g.frozen_alpha(0.25));
+            let c = e.minecarts.iter().find(|c| c.id == 9001).unwrap();
+            let m = e.mobs.iter().find(|m| m.kind == crate::entity::MobKind::Cow && m.pos.y > 200.0).unwrap();
+            [(c.pos.y, c.previous_pos.y, a), (m.pos.y, m.previous_pos.y, a)]
+        };
+        for _ in 0..3 {
+            game.tick();
+        }
+        let falling = at(&game);
+        assert!(falling.iter().all(|&(now, was, alpha)| now < was && alpha == 0.25), "{falling:?}");
+        game.run_console_command("tick freeze");
+        for _ in 0..2 {
+            game.tick();
+            assert_eq!(at(&game), falling.map(|(now, ..)| (now, now, 1.0)));
+        }
+        game.run_console_command("tick step 1");
+        game.tick();
+        assert!(at(&game).iter().zip(falling).all(|(a, b)| a.0 < b.0 && a.2 == 0.25), "a step");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -8,7 +8,7 @@
 //! the parts' `x`, `y`, `z`, `xRot`, `yRot` and `zRot`; [`Rig::parts`] then
 //! composes each child with its parent (`ModelPart.translateAndRotate`:
 //! offset, then `rotationZYX`) and maps Java's space onto this game's by
-//! the half turn about X that [`Part::on_java_side`] describes: Java's
+//! a half turn about X: Java's
 //! right (-x) stays the mob's right (-X), y and z change sign, and the y
 //! and z turns with them. v1.0 gap Track 7d: parts scale as well
 //! (`xScale`, `yScale`, `zScale`, applied after the turn and carried to
@@ -61,7 +61,7 @@ pub(super) const fn jboxg(o: [f32; 3], s: [f32; 3], g: f32, color: Rgb, noise: u
 /// texture net, white (the texture's colours show as they are).
 pub(super) const fn jtex(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
     let mut c = jbox(o, s, [255; 3], 0);
-    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false, wrap: 0 });
     c
 }
 
@@ -69,7 +69,7 @@ pub(super) const fn jtex(o: [f32; 3], s: [f32; 3], uv: [i16; 2]) -> Cuboid {
 /// the box's own size).
 pub(super) const fn jtexg(o: [f32; 3], s: [f32; 3], g: f32, uv: [i16; 2]) -> Cuboid {
     let mut c = jboxg(o, s, g, [255; 3], 0);
-    c.tex = Some(skins::TexBox { uv, size: s, mirror: false });
+    c.tex = Some(skins::TexBox { uv, size: s, mirror: false, wrap: 0 });
     c
 }
 
@@ -78,6 +78,15 @@ impl Cuboid {
     pub(super) const fn mirrored(mut self) -> Cuboid {
         if let Some(t) = &mut self.tex {
             t.mirror = true;
+        }
+        self
+    }
+
+    /// v1.14 Track 13: a net that leaves its texture, `width` texels wide,
+    /// at one side and comes in again at the other.
+    pub(super) const fn wrapped(mut self, width: u8) -> Cuboid {
+        if let Some(t) = &mut self.tex {
+            t.wrap = width;
         }
         self
     }
@@ -126,6 +135,14 @@ impl Rig {
             (r.at[i], r.rot[i]) = (b.at, b.rot);
         }
         r
+    }
+
+    /// v1.14 Track 12: this pose on another table of the same bones (an
+    /// equipment layer's copy of the model, its boxes grown).
+    pub fn on(mut self, bones: &'static [Bone]) -> Self {
+        debug_assert_eq!(bones.len(), self.bones.len());
+        self.bones = bones;
+        self
     }
 
     /// The bone's rotation about each axis, Java's `xRot`, `yRot`, `zRot`.

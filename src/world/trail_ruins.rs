@@ -25,11 +25,13 @@ use super::noise::hash3;
 use super::overworld_blocks as ob;
 use super::structure::Rng;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 
 pub const SPACING: i32 = 34;
 pub const SEPARATION: i32 = 8;
 pub const SALT: u64 = 83_469_867;
+const START_POOL: &str = "trail_ruins/tower";
 const REACH: i32 = 96;
 const CACHE_LIMIT: usize = 256;
 
@@ -174,23 +176,39 @@ impl TrailRuins {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Ruin>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
             return None;
         }
         self.cache.get(region, || self.ruin(g, region))
+    }
+
+    /// The chunk the ruin of placement region `region` starts in, if one
+    /// generates there, without laying it out.
+    pub(super) fn start_in(&self, g: &Generator, region: IVec2) -> Option<IVec2> {
+        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
+            return None;
+        }
+        let start = self.start_chunk(region);
+        let start_box = jigsaw::start_box(jigsaw::trail_ruins(), START_POOL, start * 16, self.layout_seed(start * 16))?;
+        let centre = (start_box.min + start_box.max) / 2;
+        allowed(g.surface_biome(centre.x, centre.z)).then_some(start)
+    }
+
+    fn layout_seed(&self, at: IVec2) -> u64 {
+        hash3(at.x, 0, at.y, self.seed ^ SALT)
     }
 
     fn ruin(&self, g: &Generator, region: IVec2) -> Option<Arc<Ruin>> {
         let at = self.start_chunk(region) * 16;
         // Java projects the jigsaw target to first-air height minus 15,
         // then subtracts SinglePoolElement's ground-level delta of 1.
-        let surface = |x, z| g.column(x, z).height.max(crate::world::terrain::SEA_LEVEL - 1) - 15;
-        let pieces = jigsaw::assemble(
+        let surface = |x, z| g.column(x, z).height.max(g.sea_surface()) - 15;
+        let pieces = jigsaw::assemble_bounded(
             jigsaw::trail_ruins(),
-            &jigsaw::Settings { start_pool: "trail_ruins/tower", max_depth: 7, max_distance: 80 },
+            &jigsaw::Settings { start_pool: START_POOL, max_depth: 7, max_distance: 80 },
             at,
             &surface,
-            hash3(at.x, 0, at.y, self.seed ^ SALT),
+            self.layout_seed(at),
         );
         // Jigsaw's generation stub is the rotated start box's centre,
         // which can lie across a biome boundary from its chunk corner.

@@ -5,17 +5,17 @@
 //! record](../../docs/verification/2026-12-14-v1.12-track-2-server-leftovers.md)).
 //!
 //! Until v1.12 only the desktop host's console ran it, from the host's
-//! position; the searches themselves are the ones that console used
-//! ([`search`]). The desktop expands its older bare forms (`locate village`)
-//! before dispatch so they get the same clickable coordinates.
+//! position. The desktop expands its older bare forms (`locate village`)
+//! before dispatch so they get the same clickable coordinates. A structure
+//! is found by Java's own search since v1.14 ([`structure_search`]).
 
-use glam::{IVec2, IVec3};
+use glam::IVec3;
 
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
 use crate::text::{ClickEvent, GREEN, HoverEvent, Style, Text};
-use crate::world::nether_biome::NetherBiome;
-use crate::world::terrain::{Biome, Dimension, Generator};
+use crate::world::structure_search::{self, Target};
+use crate::world::terrain::{Biome, Generator};
 
 /// What `/locate` looks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,16 +23,14 @@ pub enum Locate {
     /// `locate structure <structure>`: a structure name [`search`] knows,
     /// without `minecraft:`.
     Structure(String),
-    /// `locate biome <biome>`, an Overworld biome.
+    /// `locate biome <biome>`, a biome of any dimension.
     Biome(Biome),
-    /// `locate biome <biome>`, a Nether one.
-    NetherBiome(NetherBiome),
 }
 
 /// The structure names [`search`] knows, which completion suggests: Java's
 /// structure ids and tags this game generates, and the older names its
 /// console took.
-pub const STRUCTURES: [&str; 26] = [
+pub const STRUCTURES: [&str; 32] = [
     "abandoned_camp",
     "abandoned_mineshaft",
     "ancient_city",
@@ -45,6 +43,7 @@ pub const STRUCTURES: [&str; 26] = [
     "jungle_pyramid",
     "mansion",
     "mineshaft",
+    "mineshaft_mesa",
     "monument",
     "nether_fortress",
     "nether_fossil",
@@ -59,30 +58,16 @@ pub const STRUCTURES: [&str; 26] = [
     "trail_ruins",
     "trial_chambers",
     "village",
+    "village_desert",
+    "village_plains",
+    "village_savanna",
+    "village_snowy",
+    "village_taiga",
 ];
 
 /// Whether [`search`] knows `name` (without `minecraft:`).
 pub fn is_structure(name: &str) -> bool {
-    matches!(
-        name,
-        "ocean_ruin_warm"
-            | "ocean_ruin_cold"
-            | "ruined_portal"
-            | "buried_treasure"
-            | "village"
-            | "stronghold"
-            | "fortress"
-            | "nether_fortress"
-            | "bastion_remnant"
-            | "bastion"
-            | "nether_fossil"
-            | "ancient_city"
-            | "trail_ruins"
-            | "trial_chambers"
-            | "end_city"
-            | "mineshaft"
-            | "abandoned_mineshaft"
-    ) || crate::world::temples::Kind::from_name(name).is_some()
+    Target::from_name(name).is_some()
 }
 
 /// `locate`'s arguments after the word (`LocateCommand.register`):
@@ -102,14 +87,10 @@ pub(super) fn parse(r: &mut Reader) -> Parse<Locate> {
             Ok(Locate::Structure(id.to_string()))
         }
         "biome" => {
-            let overworld = Biome::ALL.iter().map(|b| b.name());
-            let mut names: Vec<&str> = overworld.chain(NetherBiome::ALL.iter().map(|b| b.name())).collect();
+            let mut names: Vec<&str> = Biome::ALL.iter().map(|b| b.name()).collect();
             names.sort_unstable();
             r.suggest(start, names);
             let id = r.id()?;
-            if let Some(nether) = NetherBiome::from_name(id) {
-                return Ok(Locate::NetherBiome(nether));
-            }
             match Biome::from_name(id) {
                 Some(biome) => Ok(Locate::Biome(biome)),
                 None => r.error_at(start, unknown(id, "worldgen/biome")),
@@ -129,40 +110,15 @@ fn unknown(id: &str, registry: &str) -> String {
     format!("Can't find element '{id}' of type 'minecraft:{registry}'")
 }
 
-/// The nearest `what` to `from` in `dimension`, as the desktop console has
-/// found it since each structure was added; `None` when there is none in
-/// reach or none in that dimension. `generator` is that dimension's.
-pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Option<IVec3> {
-    let column = IVec2::new(from.x, from.z);
+/// Where the search for `what` from `from` in `generator`'s dimension leads;
+/// `None` when there is none in reach or none in that dimension.
+pub fn search(generator: &Generator, from: IVec3, what: &Locate) -> Option<IVec3> {
     match what {
-        Locate::Biome(biome) => generator.nearest_biome(column, *biome, 12_800),
-        Locate::NetherBiome(biome) => generator.nearest_nether_biome(from, *biome, 12_800),
-        Locate::Structure(key) => match key.as_str() {
-            "ocean_ruin_warm" | "ocean_ruin_cold" if dimension == Dimension::Overworld => {
-                generator.temples.nearest_ocean_ruin(generator, column, 6400, key == "ocean_ruin_warm")
-            }
-            "ocean_ruin_warm" | "ocean_ruin_cold" => None,
-            "ruined_portal" => generator.ruined_portals.nearest(generator, from, 10),
-            "buried_treasure" => generator.buried_treasure.nearest_buried_treasure(generator, from, 400),
-            "village" => generator.villages.nearest(generator, from),
-            "stronghold" => generator.strongholds.nearest(generator, from),
-            "fortress" | "nether_fortress" => generator.nearest_fortress(column),
-            "bastion_remnant" | "bastion" if dimension == Dimension::Nether => {
-                crate::world::bastion::Bastions::with_generation(generator.seed, generator.generation).nearest(column)
-            }
-            "bastion_remnant" | "bastion" => None,
-            "nether_fossil" => generator.nearest_nether_fossil(column, 6400),
-            "ancient_city" => generator.ancient_cities.nearest(generator, column, 6400),
-            "trail_ruins" => generator.trail_ruins.nearest(generator, column, 6400),
-            "trial_chambers" => generator.trial_chambers.nearest(generator, column, 6400),
-            // v0.16 Track A: generation 5's End cities.
-            "end_city" => generator.end().and_then(|e| e.nearest_city(column, 6400)),
-            "mineshaft" | "abandoned_mineshaft" => generator.mineshafts.nearest(generator, from),
-            other => {
-                let kind = crate::world::temples::Kind::from_name(other)?;
-                (dimension == Dimension::Overworld).then(|| generator.temples.nearest(generator, kind, column, 6400))?
-            }
-        },
+        Locate::Biome(biome) => generator.locate_biome(from, *biome, 12_800),
+        Locate::Structure(key) => {
+            let target = Target::from_name(key)?;
+            structure_search::find(generator, &[target], from, structure_search::COMMAND_RADIUS, &|_| false)
+        }
     }
 }
 
@@ -200,7 +156,6 @@ pub fn printable(what: &Locate) -> String {
     match what {
         Locate::Structure(key) => format!("minecraft:{key}"),
         Locate::Biome(b) => format!("minecraft:{}", b.name()),
-        Locate::NetherBiome(b) => format!("minecraft:{}", b.name()),
     }
 }
 
@@ -213,19 +168,14 @@ pub fn not_found(what: &Locate) -> String {
 }
 
 /// [`search`] and [`result`] together: the plain feedback and the distance, or the failure.
-pub fn locate(
-    generator: &Generator,
-    dimension: Dimension,
-    from: IVec3,
-    what: &Locate,
-) -> Result<(String, i32), String> {
-    find(generator, dimension, from, what).map(|at| result(what, from, at))
+pub fn locate(generator: &Generator, from: IVec3, what: &Locate) -> Result<(String, i32), String> {
+    find(generator, from, what).map(|at| result(what, from, at))
 }
 
 /// Java logs how long the search took, including an unsuccessful search.
-fn find(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Result<IVec3, String> {
+fn find(generator: &Generator, from: IVec3, what: &Locate) -> Result<IVec3, String> {
     let started = std::time::Instant::now();
-    let found = search(generator, dimension, from, what);
+    let found = search(generator, from, what);
     log::info!("Locating element {} took {} ms", printable(what), started.elapsed().as_millis());
     found.ok_or_else(|| not_found(what))
 }
@@ -238,12 +188,10 @@ impl Server<'_> {
     pub(super) fn locate(&mut self, source: &Source, what: &Locate) -> Result<i32, String> {
         let from = source.pos.floor().as_ivec3();
         let found = match self.level_of(source.dimension) {
-            Some(i) => find(&self.levels[i].world.generator, source.dimension, from, what),
+            Some(i) => find(&self.levels[i].world.generator, from, what),
             None => {
                 let any = self.levels.first().ok_or("That level isn't loaded")?;
-                let (seed, generation) = (any.world.generator.seed, any.world.generator.generation);
-                let generator = Generator::with_generation(seed, source.dimension, generation);
-                find(&generator, source.dimension, from, what)
+                find(&any.world.generator.sibling(source.dimension), from, what)
             }
         };
         let (line, distance) = result_text(what, from, found?);
@@ -271,7 +219,7 @@ mod tests {
         assert_eq!((line.as_str(), d), ("The nearest minecraft:plains is at [0, 100, 48] (60 blocks away)", 60));
         assert_eq!(not_found(&village), "Could not find a structure of type \"minecraft:village\" nearby");
         assert_eq!(
-            not_found(&Locate::NetherBiome(NetherBiome::CrimsonForest)),
+            not_found(&Locate::Biome(Biome::CrimsonForest)),
             "Could not find a biome of type \"minecraft:crimson_forest\" within a reasonable distance"
         );
     }
@@ -282,7 +230,7 @@ mod tests {
         for (what, coordinates, command) in [
             (Locate::Structure("village".into()), "[-31, ~, 47]", "/tp @s -31 ~ 47"),
             (Locate::Biome(Biome::Plains), "[-31, -8, 47]", "/tp @s -31 -8 47"),
-            (Locate::NetherBiome(NetherBiome::CrimsonForest), "[-31, -8, 47]", "/tp @s -31 -8 47"),
+            (Locate::Biome(Biome::CrimsonForest), "[-31, -8, 47]", "/tp @s -31 -8 47"),
         ] {
             let (line, _) = result_text(&what, IVec3::ZERO, at);
             let spans: Vec<_> = line.spans().collect();
@@ -304,7 +252,9 @@ mod tests {
         use super::super::{complete, handles, parses};
         assert_eq!(complete("/locate s", &[]).as_deref(), Some("/locate structure"));
         assert_eq!(complete("/locate structure vil", &[]).as_deref(), Some("/locate structure village"));
-        assert_eq!(complete("/locate structure village", &[]).as_deref(), Some("/locate structure village "));
+        // Java's `village_plains` and the like are names as well.
+        assert_eq!(complete("/locate structure village_p", &[]).as_deref(), Some("/locate structure village_plains"));
+        assert_eq!(complete("/locate structure monument", &[]).as_deref(), Some("/locate structure monument "));
         assert_eq!(
             complete("/locate biome minecraft:crimson_f", &[]).as_deref(),
             Some("/locate biome minecraft:crimson_forest")

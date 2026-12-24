@@ -303,6 +303,7 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         Jungle => &JUNGLE,
         BambooJungle => &BAMBOO_JUNGLE,
         MushroomFields | DeepDark => &[],
+        b if !b.is_overworld() => super::spawn_lists::foreign_list(b, MobCategory::Monster),
         _ => &DEFAULT,
     }
 }
@@ -370,7 +371,8 @@ fn conductor_override(name: &str) -> Option<bool> {
 /// covering the whole top of the cell) and emission below 14.
 fn sturdy_top(b: Block) -> bool {
     use crate::world::shape;
-    if !b.is_solid() || bottom_slab(b) {
+    // v1.14 Track 1: petals have no collision, so nothing stands on them.
+    if !b.is_solid() || bottom_slab(b) || crate::world::petals::state(b).is_some() {
         return false;
     }
     // Java's 15/16-high farmland and paths have no full top face.
@@ -499,7 +501,7 @@ pub(super) fn entity_can_stand_on(b: Block) -> bool {
 /// v1.0 second gap round R13: `BlockState.isSolid` (`calculateSolid`): a
 /// collision shape whose bounds average at least 0.7291667 of a block
 /// across their three sides, or are a full block high.
-pub(super) fn legacy_solid(b: Block) -> bool {
+pub(crate) fn legacy_solid(b: Block) -> bool {
     use crate::world::shape;
     let boxes = shape::collision_or_cube(b, |_| Block::AIR, Block::AIR, shape::Above::NONE);
     let s = boxes.as_slice();
@@ -564,7 +566,6 @@ fn slime_rules<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules, 
 /// in the cell and below it, no conducting block above, dark enough, then
 /// one attempt in 15 in rivers or one in 40 in deep water elsewhere.
 fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules, rng: &mut Rng) -> bool {
-    use crate::world::terrain::SEA_LEVEL;
     let (Some(below), Some(at), Some(above)) =
         (world.block(cell - IVec3::Y), world.block(cell), world.block(cell + IVec3::Y))
     else {
@@ -577,7 +578,7 @@ fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRul
     if world.cave_biome(cell).is_river() {
         rng.next_int(15) == 0 && can_spawn
     } else {
-        rng.next_int(40) == 0 && cell.y < SEA_LEVEL - 5 && can_spawn
+        rng.next_int(40) == 0 && cell.y < world.sea_level() - 5 && can_spawn
     }
 }
 
@@ -767,14 +768,17 @@ impl Entities {
                         });
                         !e.is_in(here, own.as_ref())
                     }
-                    || (rules.dimension == Dimension::Nether
+                    || (rules.dimension != Dimension::End
                         && !self.nether_cost_allows_in(world, &mut state.nether, kind, cell))
                 {
                     continue;
                 }
                 let before = self.mobs.len();
-                self.spawn_natural(kind, pos, world.cave_biome(cell), &mut group);
-                self.natural_jockeys(world, world.cave_biome(cell));
+                let biome = world.cave_biome(cell);
+                self.spawn_natural(kind, pos, biome, &mut group);
+                self.natural_jockeys(world, biome, &mut group);
+                // v1.14 Track 5: skeletons on spiders, babies on chickens.
+                self.add_company(Some(biome), before);
                 if let Some(def) = e.custom() {
                     self.dress_natural(before, def);
                 }
@@ -794,6 +798,9 @@ impl Entities {
                     }
                 {
                     return;
+                }
+                if group.over {
+                    break;
                 }
             }
         }
@@ -830,8 +837,11 @@ impl Entities {
             m.baby = true;
             m.age = super::animals::BABY_AGE;
         }
+        self.share_babies(self.mobs.len() - 1, group);
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
+        group.over |= super::aquatic::variant::join_school(m, &mut group.fish);
+        super::aquatic::variant::join_axolotls(m, &mut group.axolotls, &mut self.rng);
         // The first member picks the horse coat, llama colour, rabbit or fox
         // type (v1.5 Track 1: and the wolf coat, `Wolf.WolfPackData`); later
         // members copy it. Horse markings stay per horse.
@@ -855,6 +865,16 @@ impl Entities {
 pub(super) struct PackGroup {
     pub variant: Option<u8>,
     pub size: u32,
+    /// v1.14 Track 5: `Zombie.ZombieGroupData.isBaby`.
+    pub baby: Option<bool>,
+    /// v1.14 Track 5: `Spider.SpiderEffectsGroupData.effect`, once rolled.
+    pub spider: Option<Option<crate::simulation::effects::Effect>>,
+    /// v1.14 Track 13: the variety a school of tropical fish shares.
+    pub fish: Option<crate::content::fish_variant::Tropical>,
+    /// The two colours a group of axolotls takes.
+    pub axolotls: Option<[u8; 2]>,
+    /// `Mob.isMaxGroupSizeReached`: no more members after this one.
+    pub over: bool,
 }
 
 #[cfg(test)]
@@ -894,6 +914,31 @@ mod tests {
         let babies = e.mobs.iter().filter(|m| m.baby).count();
         assert!((150..=250).contains(&babies), "{babies} babies in 1999");
         assert!(e.mobs.iter().filter(|m| m.baby).all(|m| m.age == super::super::animals::BABY_AGE));
+    }
+
+    /// v1.14 Track 13: `Axolotl.AxolotlGroupData`: two common colours are
+    /// rolled for a group, each member is one of them, and from the third on
+    /// they are babies.
+    #[test]
+    fn axolotl_groups_share_two_colours_and_end_in_babies() {
+        let mut mixed = 0;
+        for seed in 0..60 {
+            let mut e = Entities::new(seed);
+            let mut group = PackGroup::default();
+            for _ in 0..6 {
+                e.spawn_natural(MobKind::Axolotl, DVec3::new(0.5, 40.0, 0.5), Biome::LushCaves, &mut group);
+            }
+            let colours: std::collections::BTreeSet<_> =
+                e.mobs.iter().map(|m| m.aquatic.as_ref().unwrap().variant).collect();
+            assert!(colours.len() <= 2 && colours.iter().all(|c| *c < 4), "{colours:?}");
+            mixed += u32::from(colours.len() == 2);
+            for (i, m) in e.mobs.iter().enumerate() {
+                assert_eq!((m.baby, m.age), if i < 2 { (false, 0) } else { (true, super::super::animals::BABY_AGE) });
+            }
+        }
+        // The two are alike one time in four, and six members of two colours
+        // show both 31 times in 32.
+        assert!((30..57).contains(&mixed), "{mixed} of 60");
     }
 
     /// R11d: `Strider.finalizeSpawn` gives each adult a fresh group of size
@@ -951,8 +996,17 @@ mod tests {
         let ours = |list: &[MonsterSpawn]| -> Vec<(String, u32, u32, u32)> {
             list.iter().map(|s| (s.mob.id().to_owned(), s.weight, s.min, s.max)).collect()
         };
-        for biome in Biome::ALL {
+        for biome in Biome::ALL.into_iter().filter(|b| b.is_overworld()) {
             assert_eq!(ours(monster_list(biome)), theirs(biome.name()), "{biome:?}");
+        }
+        // v1.14 Track 15: another dimension's biome brings its own list.
+        for biome in Biome::ALL.into_iter().filter(|b| !b.is_overworld()) {
+            let there = match biome.nether() {
+                Some(nether) => super::super::spawn_lists::dimension_list(nether, MobCategory::Monster),
+                None if biome.is_end() => super::super::spawn_lists::end_list(MobCategory::Monster),
+                None => &[],
+            };
+            assert_eq!(ours(monster_list(biome)), ours(there), "{biome:?}");
         }
     }
 
@@ -983,6 +1037,15 @@ mod tests {
         assert!(!valid_spawn_floor(Block::GLOWSTONE, MobKind::Zombie), "emission 15");
         assert!(!valid_spawn_floor(Block::slab_of(Block::STONE).unwrap(), MobKind::Zombie), "bottom slab");
         assert!(!valid_spawn_floor(Block::FARMLAND, MobKind::Zombie), "15/16 high");
+        // v1.14 Track 1: a flower bed is the cell a monster stands in, never its floor.
+        for b in [
+            crate::world::overworld_blocks::PINK_PETALS,
+            crate::world::biome_plants::WILDFLOWERS,
+            crate::world::biome_plants::LEAF_LITTER,
+        ] {
+            assert!(!valid_spawn_floor(b, MobKind::Zombie), "{b:?}");
+            assert!(valid_empty_cell(b, MobKind::Zombie), "{b:?}");
+        }
         assert!(!valid_empty_cell(Block::RAIL, MobKind::Zombie), "rails prevent spawning inside");
         assert!(!valid_empty_cell(Block::WATER, MobKind::Zombie));
         assert!(valid_empty_cell(Block::TORCH, MobKind::Zombie), "a torch is not a collision block");

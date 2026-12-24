@@ -16,9 +16,14 @@
 //!   `Age`, `ForcedAge` and `AgeLocked` for animals and villagers; `IsBaby`
 //!   for zombies and piglins; `Sheared` and `Color` for sheep; `powered`,
 //!   `Fuse`, `ExplosionRadius` and `ignited` for creepers; `Size` for slimes
-//!   and magma cubes; `variant` for wolves;
+//!   and magma cubes; `variant` for wolves and frogs; `type` for salmon;
+//!   `Variant` for tropical fish and axolotls; `PuffState`,
+//!   `DarkTicksRemaining` and `has_egg` for pufferfish, glow squids and
+//!   turtles;
 //! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
+//! - minecarts: `OnGround`, `PortalCooldown`, and `DisplayState` and
+//!   `DisplayOffset` where a command set them ([`super::carts`]);
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
 //!   `SelectedItem`, `EnderItems`, `XpLevel`, `XpP`, `XpTotal`, `XpSeed`,
 //!   `Score`, `foodLevel`, `foodSaturationLevel`, `foodExhaustionLevel`,
@@ -264,7 +269,7 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
     }
     let equipment: Compound = Slot::ALL
         .into_iter()
-        .filter_map(|s| m.equipment.get(s).map(|stack| (s.name().to_string(), Tag::Compound(stack_tag(stack)))))
+        .filter_map(|s| m.worn(s).map(|stack| (s.name().to_string(), Tag::Compound(stack_tag(stack)))))
         .collect();
     if !equipment.is_empty() {
         out.put("equipment", Tag::Compound(equipment));
@@ -294,7 +299,11 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
             out.put("powered", Tag::bool(m.lightning_charged));
             out.put("Fuse", Tag::Short(30));
             out.put("ExplosionRadius", Tag::Byte(3));
-            out.put("ignited", Tag::bool(false));
+            out.put("ignited", Tag::bool(m.ignited));
+        }
+        // v1.14 Track 5: `Chicken.addAdditionalSaveData`.
+        MobKind::Chicken => {
+            out.put("IsChickenJockey", Tag::bool(m.chicken_jockey()));
         }
         k if k.is_cube() => {
             out.put("Size", Tag::Int(i32::from(m.size) - 1));
@@ -303,7 +312,8 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         MobKind::Wolf => {
             out.put("variant", Tag::String(format!("minecraft:{}", m.wolf_variant().name())));
         }
-        _ => {}
+        // v1.14 Track 13: the fish, frogs, axolotls, glow squids and turtles.
+        _ => crate::entity::aquatic::variant::nbt(m, out),
     }
 }
 
@@ -330,11 +340,9 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if changed(old, new, "equipment") {
         let wanted = new.compound("equipment");
         for slot in Slot::ALL {
-            let stack = wanted
-                .and_then(|e| e.compound(slot.name()))
-                .and_then(|t| stack_from_tag_over(m.equipment.get(slot), t));
-            if m.equipment.get(slot) != stack.as_ref() {
-                m.equipment.set(slot, stack);
+            let stack = wanted.and_then(|e| e.compound(slot.name())).and_then(|t| stack_from_tag_over(m.worn(slot), t));
+            if m.worn(slot) != stack.as_ref() {
+                m.set_worn(slot, stack);
             }
         }
     }
@@ -376,8 +384,21 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
                 m.wool_color = crate::color::DyeColor::ALL[i.clamp(0, 15) as usize];
             }
         }
-        MobKind::Creeper if changed(old, new, "powered") => {
-            m.lightning_charged = new.boolean("powered").unwrap_or(false);
+        MobKind::Creeper => {
+            if changed(old, new, "powered") {
+                m.lightning_charged = new.boolean("powered").unwrap_or(false);
+            }
+            // `readAdditionalSaveData` only ever lights it.
+            if new.boolean("ignited").unwrap_or(false) {
+                m.ignited = true;
+            }
+        }
+        MobKind::Chicken => {
+            if changed(old, new, "IsChickenJockey")
+                && let Some(a) = m.animal.as_mut()
+            {
+                a.chicken_jockey = new.boolean("IsChickenJockey").unwrap_or(false);
+            }
         }
         // `Slime.readAdditionalSaveData`: `setSize(Size + 1, false)`, the
         // health kept.
@@ -390,11 +411,31 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
                 m.set_wolf_variant(v);
             }
         }
-        _ => {}
+        _ => crate::entity::aquatic::variant::apply_nbt(m, old, new),
     }
 }
 
 impl Server<'_> {
+    /// v1.14 Track 9: F3+I's data of what a crosshair is on in `dimension`'s
+    /// level: an entity, or the player `Seen` names.
+    pub fn seen_data(
+        &self,
+        dimension: crate::world::terrain::Dimension,
+        seen: &crate::spectating::Seen<crate::entity::PlayerId>,
+    ) -> Option<Compound> {
+        let target = match *seen {
+            crate::spectating::Seen::Player(id) => {
+                Target::Player(self.players.iter().position(|p| p.session.id == id)?)
+            }
+            // Nothing is kept of what is gone in moments.
+            crate::spectating::Seen::TooFar | crate::spectating::Seen::Entity(Key::Passing(_)) => return None,
+            crate::spectating::Seen::Entity(key) => {
+                Target::Entity(self.levels.iter().position(|l| l.dimension == dimension)?, key)
+            }
+        };
+        Some(self.entity_data(target))
+    }
+
     /// `NbtPredicate.getEntityTagToCompare`.
     pub(super) fn entity_data(&self, t: Target) -> Compound {
         let mut out = Compound::new();
@@ -434,6 +475,11 @@ impl Server<'_> {
                         out.put("Age", Tag::Short((e.age * 20.0).round() as i16));
                         out.put("Value", Tag::Short(e.value.min(32767) as i16));
                         out.put("Count", Tag::Int(e.count as i32));
+                    }
+                    Key::Cart(i) => {
+                        let e = &entities.minecarts[i];
+                        common(&mut out, e.vel * 20.0, e.on_ground, e.portal_cooldown);
+                        super::carts::cart_tag(e, &mut out);
                     }
                     _ => {
                         out.put("Motion", Tag::doubles([0.0; 3]));
@@ -590,6 +636,17 @@ impl Server<'_> {
                 }
                 if changed(old, new, "Count") {
                     e.count = new.int("Count").unwrap_or(1).max(1) as u32;
+                }
+            }
+            Key::Cart(i) => {
+                if let Some(v) = motion {
+                    entities.minecarts[i].vel = v / 20.0;
+                }
+                if changed(old, new, "DisplayState") || changed(old, new, "DisplayOffset") {
+                    super::carts::apply_cart(&mut entities.minecarts[i], new);
+                }
+                if let Some(p) = pos {
+                    entities.move_target(key, p, None);
                 }
             }
             _ => {

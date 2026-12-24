@@ -9,7 +9,7 @@ use crate::{
         World,
         block::{Block, Facing, RenderKind},
         colour_blocks::{self as cb, candle, straw_bed},
-        overworld_blocks as ob, slab_stair_states as ss,
+        overworld_blocks as ob, petals, slab_stair_states as ss,
         terrain::Dimension,
         waterlog,
     },
@@ -224,9 +224,11 @@ impl PlayerSession {
             hit + IVec3::Y
         } else if snow.is_some() {
             if normal == IVec3::Y && snow < Some(8) { hit } else { hit + normal }
-        } else if held.item.places().is_some_and(|b| crate::world::biome_plants::stacked(b, clicked).is_some()) {
-            // Another leaf litter or wildflower segment goes into the same cell.
-            hit
+        } else if let Some(petals) = held.item.places().filter(|&b| petals::same_kind(b, clicked)) {
+            // v1.14 Track 1 (`SegmentableBlock.canBeReplaced`): another
+            // segment goes into the same cell; a full bed, or a player
+            // holding sneak, starts one beside it.
+            if petals::stacks(petals, clicked, self.player.sneaking) { hit } else { hit + normal }
         } else if clicked.is_replaceable() {
             hit
         } else {
@@ -366,13 +368,24 @@ impl PlayerSession {
                 if crate::world::scaffolding::is_scaffolding(raw) {
                     raw = crate::world::scaffolding::placed(|p| world.get_block(p), at, false);
                 }
-                if let Some(more) = crate::world::biome_plants::stacked(raw, world.get_block(at).unwrap_or(Block::AIR))
-                {
-                    // One more segment of leaf litter or wildflowers in the cell.
-                    if blocked(at) {
-                        return Err("placement intersects a player");
+                if petals::state(raw).is_some() {
+                    // v1.14 Track 1: a bed of petals or leaf litter, or one
+                    // more segment of the bed that is there. Nothing stands
+                    // in its way: it has no collision shape.
+                    let there = world.get_block(at).unwrap_or(Block::AIR);
+                    if petals::same_kind(raw, there) {
+                        if !petals::stacks(raw, there, self.player.sneaking) {
+                            return Err("destination occupied or unloaded");
+                        }
+                    } else if !free(world, at) {
+                        return Err("destination occupied or unloaded");
                     }
-                    (at, more, None, Kind::Block)
+                    let bed = petals::placed(raw, there, facing).unwrap_or(raw);
+                    let ground = world.support_block(at - IVec3::Y);
+                    if !ground.is_some_and(|b| petals::may_place_on(bed, b) == Some(true)) {
+                        return Err("block cannot survive here");
+                    }
+                    (at, bed, None, Kind::Block)
                 } else if raw == ob::SNOW_LAYER
                     && let Some(layers) = world.get_block(at).and_then(ob::snow_layers).filter(|&n| n < 8)
                 {
@@ -438,6 +451,8 @@ impl PlayerSession {
                         .or_else(|| crate::world::mount_states::placed(raw, &ctx, |c| world.support_block(c)))
                         // v1.2 Track 6: bells' floor, ceiling and wall attachments.
                         .or_else(|| crate::world::bell_states::placed(raw, &ctx, |c| world.support_block(c)))
+                        // v1.14 Track 1: torches and soul torches on the floor or a wall.
+                        .or_else(|| crate::world::wall_torches::placed(raw, &ctx, |c| world.support_block(c)))
                     {
                         // v1.12 Track 7: these read their supports through
                         // `World::support_block`, as icicles and ice crystals
@@ -505,11 +520,13 @@ impl PlayerSession {
                     let support = world
                         .chorus_placement_ok(at, block)
                         .or_else(|| world.overworld_placement_ok(at, block))
-                        .unwrap_or_else(|| below.is_some_and(|b| block.can_stay_on(b)))
+                        .unwrap_or_else(|| below.is_some_and(|b| crate::world::plant_soils::stands_on(block, b)))
                         && (block != Block::SUGAR_CANE
                             || below.is_some_and(crate::world::sugar_cane::is_cane)
                             || world.cane_has_water(at))
                         && (!block.is_mushroom() || world.mushroom_survives(at))
+                        // v1.14 Track 2: `CactusBlock.canSurvive`'s open sides.
+                        && (block != Block::CACTUS || world.cactus_survives(at))
                         // `CropBlock.canSurvive`: seeds need light 8.
                         && (!crate::world::crops::needs_light(block) || world.crop_has_light(at));
                     if !support || !world.redstone_supported(at, block) {
@@ -535,6 +552,7 @@ impl PlayerSession {
                         return Err("placement intersects a player or occupied partner cell");
                     }
                     if block.is_water() && world.generator.dimension == Dimension::Nether {
+                        world.particles.push(crate::particles::evaporation(at));
                         return Ok(Outcome::WaterEvaporated { player: self.id, cell: at });
                     }
                     (at, block, partner, Kind::Block)
@@ -552,6 +570,12 @@ impl PlayerSession {
         let watered =
             |world: &World, at: IVec3, b: Block| b.with_water(world.get_block(at).is_some_and(waterlog::holds_source));
         block = watered(world, cell, block);
+        // v1.14 Track 2: `LeavesBlock.getStateForPlacement` (`persistent`) and
+        // `PathBlock.getStateForPlacement` (dirt under a solid block).
+        block = crate::world::leaves::placed(block);
+        if block == Block::DIRT_PATH && !world.path_survives(cell) {
+            block = Block::DIRT;
+        }
         let partner = partner.map(|(at, b)| (at, watered(world, at, b)));
         block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
         // v1.2 Track 8: `SnowyBlock.getStateForPlacement`: grass, podzol and
@@ -570,7 +594,7 @@ impl PlayerSession {
         if self.refuses_place(cell, block, held) {
             return Err(super::mod_events::REFUSED);
         }
-        world.touch_redstone_ore(hit);
+        world.strike_redstone_ore(hit);
         if kind == Kind::Block {
             world.before_overworld_place(cell, block);
         }
@@ -612,7 +636,7 @@ impl PlayerSession {
 }
 
 /// `RotatedPillarBlock.getStateForPlacement` and those like it (chains, hay,
-/// creaking hearts, infested deepslate): a pillar lies along the axis of the
+/// creaking hearts, deepslate): a pillar lies along the axis of the
 /// clicked side, `normal`. It comes after [`Block::with_facing`], which gives
 /// a block without a front its first, upright state when it faces south.
 pub(crate) fn along_side(block: Block, normal: IVec3) -> Block {
@@ -620,6 +644,8 @@ pub(crate) fn along_side(block: Block, normal: IVec3) -> Block {
     let block = crate::world::ice_calcite::placed(block, normal);
     let block = crate::world::infested::placed(block, normal).unwrap_or(block);
     let block = crate::world::frog_blocks::placed(block, normal);
+    // v1.14 Track 1: deepslate and muddy mangrove roots.
+    let block = crate::world::turned_blocks::placed(block, normal);
     crate::world::village_blocks::placed(crate::world::nether_blocks::placed(block, normal), normal)
 }
 

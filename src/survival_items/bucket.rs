@@ -4,7 +4,7 @@
 use glam::{DVec3, IVec3};
 
 use crate::{
-    content::interaction::block_use_precedes_item,
+    content::interaction::{block_use_precedes_item, skips_block_use},
     entity::Entities,
     inventory::Inventory,
     item::Item,
@@ -76,8 +76,9 @@ pub fn use_held(
     let Some(held) = inventory.get(slot).map(|stack| stack.item).filter(|&item| handles(item)) else {
         return Use::NotHeld;
     };
+    let skipped = skips_block_use(inventory, slot, sneaking);
     if let Some((pos, _)) = world.raycast(player.eye(), player.forward().as_dvec3(), reach)
-        && block_use_precedes_item(world, pos, Some(held), sneaking, (player.eye(), player.forward().as_dvec3()))
+        && block_use_precedes_item(world, pos, Some(held), skipped, (player.eye(), player.forward().as_dvec3()))
     {
         return Use::Block(pos);
     }
@@ -292,6 +293,7 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
         };
     }
     if water && world.generator.dimension == Dimension::Nether {
+        world.particles.push(crate::particles::evaporation(at));
         return Some(Effect::Evaporated { at });
     }
     if water && waterlog::liquid_container(old) {

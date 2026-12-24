@@ -25,6 +25,7 @@ use super::fortress::Feature;
 use super::noise::hash3;
 use super::redstone_blocks;
 use super::structure::{Bounds, Oriented, Paint, Rng};
+use super::world_type::StructureSet;
 use crate::entity::MobKind;
 #[cfg(test)]
 use crate::item::Item;
@@ -593,6 +594,12 @@ impl Stronghold {
     /// spiral staircase facing a random way, and sinks them with
     /// `moveBelowSeaLevel(63, -64, random, 10)`, until one has a portal room.
     pub fn generate_java(seed: u64, chunk: IVec2) -> Stronghold {
+        Self::generate_between(seed, chunk, (SEA_LEVEL, super::chunk::WORLD_MIN_Y))
+    }
+
+    /// [`Stronghold::generate_java`] in a world with this sea level and
+    /// lowest y ([`RingBiomes::depths`]).
+    fn generate_between(seed: u64, chunk: IVec2, (sea_level, lowest_y): (i32, i32)) -> Stronghold {
         let corner = chunk * 16 + IVec2::splat(2);
         for tries in 0u64.. {
             let rng = super::java_pieces::large_feature_random(seed.wrapping_add(tries), chunk);
@@ -624,13 +631,7 @@ impl Stronghold {
                 b.add_children(piece);
             }
             let all = b.pieces.iter().fold(bounds, |acc, p| acc.union(&p.bounds));
-            let dy = super::java_pieces::below_sea_level_shift(
-                &all,
-                SEA_LEVEL,
-                super::chunk::WORLD_MIN_Y,
-                &mut b.rng,
-                BELOW_SEA,
-            );
+            let dy = super::java_pieces::below_sea_level_shift(&all, sea_level, lowest_y, &mut b.rng, BELOW_SEA);
             if !b.portal {
                 continue;
             }
@@ -758,11 +759,36 @@ pub trait RingBiomes {
     /// Whether the biome at block `(x, 0, z)` is in
     /// `#stronghold_biased_to` (Java samples the noise biome at y 0).
     fn stronghold_biased(&self, x: i32, z: i32) -> bool;
+    /// The same for the whole world, where it is one biome everywhere.
+    fn biased_everywhere(&self) -> Option<bool> {
+        None
+    }
+    /// Whether the world has strongholds.
+    fn allowed(&self) -> bool {
+        true
+    }
+    /// `ChunkGenerator.getSeaLevel` and `getMinY`, which a stronghold is
+    /// sunk between.
+    fn depths(&self) -> (i32, i32) {
+        (SEA_LEVEL, super::chunk::WORLD_MIN_Y)
+    }
 }
 
 impl RingBiomes for super::terrain::Generator {
     fn stronghold_biased(&self, x: i32, z: i32) -> bool {
         BIASED_TO.contains(&self.biome_at(IVec3::new(x, 0, z)).name())
+    }
+
+    fn biased_everywhere(&self) -> Option<bool> {
+        self.fixed_biome().map(|b| BIASED_TO.contains(&b.name()))
+    }
+
+    fn allowed(&self) -> bool {
+        self.dimension == super::terrain::Dimension::Overworld && self.allows(StructureSet::Strongholds)
+    }
+
+    fn depths(&self) -> (i32, i32) {
+        (self.sea_level(), self.lowest_y())
     }
 }
 
@@ -782,6 +808,13 @@ fn biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
     let centre = chunk * 16 + IVec2::splat(8);
     let (qx, qz, radius) = (centre.x >> 2, centre.y >> 2, SEARCH_RADIUS >> 2);
     let mut random = crate::enchant::JavaRandom::new(fork);
+    // `FixedBiomeSource.findBiomeHorizontal`: any block of the square, x
+    // drawn first, or nowhere at all.
+    if let Some(biased) = biomes.biased_everywhere() {
+        let mut offset = || random.next_bounded(2 * SEARCH_RADIUS + 1) - SEARCH_RADIUS;
+        let (dx, dz) = (offset(), offset());
+        return if biased { ((centre + IVec2::new(dx, dz)) >> 4) * 16 + IVec2::splat(2) } else { corner };
+    }
     let mut kept = None;
     let mut found = 0;
     for z in -radius..=radius {
@@ -801,6 +834,8 @@ fn biome_search(biomes: &dyn RingBiomes, corner: IVec2, fork: i64) -> IVec2 {
 /// Every stronghold of one overworld, with cached layouts.
 pub struct Strongholds {
     seed: u64,
+    /// The seed their rings are drawn from.
+    ring_seed: u64,
     /// Generation 5 places and lays out strongholds by Java's random sequence.
     generation: super::terrain::Generation,
     starts: OnceLock<Vec<IVec2>>,
@@ -818,8 +853,16 @@ impl Strongholds {
     }
 
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
+        Self::with_ring_seed(seed, seed, generation)
+    }
+
+    /// v1.14 Track 14: strongholds whose rings are another seed's, as in
+    /// every flat world (`ChunkGeneratorStructureState.createForFlat` draws
+    /// them from seed 0). What they are built of is still the world's.
+    pub fn with_ring_seed(seed: u64, ring_seed: u64, generation: super::terrain::Generation) -> Self {
         Self {
             seed,
+            ring_seed,
             generation,
             starts: OnceLock::new(),
             forks: OnceLock::new(),
@@ -835,7 +878,8 @@ impl Strongholds {
     /// The ring positions (start corners before generation 7's biome
     /// search) of all 128 strongholds.
     pub fn starts(&self) -> &[IVec2] {
-        self.starts.get_or_init(|| if self.java() { java_ring_positions(self.seed) } else { ring_positions(self.seed) })
+        let seed = self.ring_seed;
+        self.starts.get_or_init(|| if self.java() { java_ring_positions(seed) } else { ring_positions(seed) })
     }
 
     /// Whether ring positions move to a nearby `#stronghold_biased_to`
@@ -857,7 +901,7 @@ impl Strongholds {
             return ring;
         }
         *self.moved[i].get_or_init(|| {
-            let forks = self.forks.get_or_init(|| java_rings(self.seed).into_iter().map(|(_, f)| f).collect());
+            let forks = self.forks.get_or_init(|| java_rings(self.ring_seed).into_iter().map(|(_, f)| f).collect());
             biome_search(biomes, ring, forks[i])
         })
     }
@@ -868,7 +912,7 @@ impl Strongholds {
         }
         let start = self.start(biomes, i);
         let stronghold = Arc::new(if self.java() {
-            Stronghold::generate_java(self.seed, start.div_euclid(IVec2::splat(16)))
+            Stronghold::generate_between(self.seed, start.div_euclid(IVec2::splat(16)), biomes.depths())
         } else {
             let rng = Rng(hash3(start.x, 0, start.y, self.seed ^ SALT));
             Stronghold::generate(rng, start.x, start.y)
@@ -879,6 +923,9 @@ impl Strongholds {
     /// Strongholds with blocks in the columns from `min` to `max`.
     pub fn near(&self, biomes: &dyn RingBiomes, min: IVec2, max: IVec2) -> Vec<Arc<Stronghold>> {
         let mut out = Vec::new();
+        if !biomes.allowed() {
+            return out;
+        }
         let reach = EXTENT + self.moved_by();
         for (i, &s) in self.starts().iter().enumerate() {
             if (s - reach).cmpgt(max).any() || (s + reach).cmplt(min).any() {
@@ -897,17 +944,36 @@ impl Strongholds {
         out
     }
 
-    /// Where an eye of ender leads from `p`: the nearest stronghold's
-    /// start (its spiral staircase), like Java's.
-    pub fn nearest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec3> {
-        let here = IVec2::new(p.x, p.z);
+    /// The start chunk of the stronghold a search from `p` leads to
+    /// (`ChunkGenerator.getNearestGeneratedStructure` for concentric rings):
+    /// the one the middle of whose chunk is closest across the ground, the
+    /// height being the same for all; the first of two as close.
+    pub(super) fn closest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec2> {
+        if !biomes.allowed() {
+            return None;
+        }
+        // Start corners are block (2, 2) of their chunks.
+        let here = IVec2::new(p.x, p.z) - 6;
+        self.closest_start(biomes, here).map(|i| self.start(biomes, i).div_euclid(IVec2::splat(16)))
+    }
+
+    /// The stronghold whose start corner is closest to `here`.
+    fn closest_start(&self, biomes: &dyn RingBiomes, here: IVec2) -> Option<usize> {
         let ring = |i: usize| (self.starts()[i] - here).as_vec2().length();
         let closest_ring = (0..self.starts().len()).map(ring).reduce(f32::min)?;
         // Only ring positions that could still be nearest once moved.
         let slack = 2.0 * std::f32::consts::SQRT_2 * self.moved_by() as f32;
-        let i = (0..self.starts().len())
+        (0..self.starts().len())
             .filter(|&i| ring(i) <= closest_ring + slack)
-            .min_by_key(|&i| (self.start(biomes, i) - here).as_i64vec2().length_squared())?;
+            .min_by_key(|&i| (self.start(biomes, i) - here).as_i64vec2().length_squared())
+    }
+
+    /// The staircase of the stronghold nearest `p`.
+    pub fn nearest(&self, biomes: &dyn RingBiomes, p: IVec3) -> Option<IVec3> {
+        if !biomes.allowed() {
+            return None;
+        }
+        let i = self.closest_start(biomes, IVec2::new(p.x, p.z))?;
         let s = self.start(biomes, i);
         Some(IVec3::new(s.x + 2, self.get(biomes, i).pieces[0].bounds.min.y, s.y + 2))
     }
@@ -919,9 +985,21 @@ impl Strongholds {
         let solid = |_: i32, _: i32, _: i32, _: i32| false;
         for sh in self.near(biomes, IVec2::new(base.x, base.z), IVec2::new(top.x, top.z)) {
             for piece in sh.pieces.iter().filter(|p| p.bounds.intersects(&chunk)) {
-                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS }.piece();
+                Paint { blocks: &mut *blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS, floor: 1 }
+                    .piece();
             }
         }
+    }
+
+    /// v1.14 Track 14: the water of the fountains in chunk `cpos`, which
+    /// `placeBlock` sets flowing. Rooms in thin flat land have no floor to
+    /// keep it.
+    pub fn fountains(&self, biomes: &dyn RingBiomes, cpos: IVec3) -> Vec<IVec3> {
+        let base = cpos * CHUNK_SIZE_I;
+        let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
+        let near = self.near(biomes, IVec2::new(base.x, base.z), IVec2::new(chunk.max.x, chunk.max.z));
+        let rooms = near.iter().flat_map(|s| &s.pieces).filter(|p| p.kind == Kind::RoomCrossing && p.flags == 1);
+        rooms.map(|p| p.world(5, 4, 5)).filter(|p| chunk.contains(*p)).collect()
     }
 
     /// Chests and the silverfish spawner strongholds put in a chunk.
@@ -1478,7 +1556,8 @@ mod tests {
                 let size = top - base + IVec3::ONE;
                 let mut blocks = vec![AIR; (size.x * size.y * size.z) as usize];
                 let solid = |_: i32, _: i32, _: i32, _: i32| false;
-                Paint { blocks: &mut blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS }.piece();
+                Paint { blocks: &mut blocks, base, top, piece, open: &solid, pillar: Block::STONE_BRICKS, floor: 1 }
+                    .piece();
                 let count = |f: &dyn Fn(Block) -> bool| blocks.iter().filter(|&&b| f(b)).count();
                 let iron = count(&|b| matches!(redstone_blocks::component(b), Some(Component::IronDoor { .. })));
                 let buttons =

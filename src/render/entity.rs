@@ -23,6 +23,8 @@ pub(super) struct EntityPass {
     pub(super) blended: super::blend::Triangles,
     /// Vertices before this index are opaque.
     opaque: u32,
+    /// v1.14 Track 7: the name tags' vertices, after the blended ones.
+    names: [std::ops::Range<u32>; 2],
     pub(super) shadow_only: usize,
     skin: wgpu::BindGroup,
     buffer: wgpu::Buffer,
@@ -52,6 +54,8 @@ pub(super) struct EntityPass {
     /// v1.6 Track 4 (DEF-05): the mob atlas, which resource packs' entity
     /// textures are written into.
     atlas_texture: wgpu::Texture,
+    /// v1.14 Track 13: the boats' insides, which hide the water there.
+    water_patches: super::water_patch::Boxes,
 }
 
 /// What draws into the world's image.
@@ -64,6 +68,9 @@ struct Pipelines {
     /// Alpha-blended, depth-tested but not depth-written (slime shells and
     /// ground shadows).
     translucent: wgpu::RenderPipeline,
+    /// v1.14 Track 7: the blended parts of name tags, through walls and not.
+    names: [wgpu::RenderPipeline; 2],
+    water_patches: wgpu::RenderPipeline,
 }
 
 impl super::pipelines::Retarget for EntityPass {
@@ -87,6 +94,11 @@ const SKINNED_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array!
 ];
 
 impl EntityPass {
+    /// The skins with the armor, and the mob atlas, for F3+S.
+    pub(super) fn sheets(&self) -> [wgpu::Texture; 2] {
+        [self.skin_texture.clone(), self.atlas_texture.clone()]
+    }
+
     pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
         [
             wgpu::BindGroupLayoutEntry {
@@ -128,7 +140,7 @@ impl EntityPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -174,8 +186,8 @@ impl EntityPass {
             bind_group_layouts: &[Some(globals), Some(blocks), Some(&skin_layout)],
             immediate_size: 0,
         });
-        // R15d: the lectern book's sheet follows the armor sheets; v1.5
-        // Track 6 (DEF-04): the custom skins' layers follow it.
+        // v1.5 Track 6 (DEF-04): the custom skins' layers follow the armor
+        // sheets.
         use crate::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS};
         let layers = u32::from(SKIN_SLOT_LAYER + SKIN_SLOTS);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -185,14 +197,12 @@ impl EntityPass {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
         let mut pixels = crate::entity::player_model::skin_pixels();
         pixels.extend(crate::entity::armor::layer_pixels());
-        debug_assert_eq!(u32::from(crate::entity::model::BOOK_SHEET_LAYER), crate::entity::armor::ARRAY_LAYERS);
-        pixels.extend(crate::entity::model::lectern_book_sheet());
         debug_assert_eq!(pixels.len(), usize::from(SKIN_SLOT_LAYER) * 64 * 64 * 4);
         // Until a custom skin is written there, each slot holds the default.
         for _ in 0..SKIN_SLOTS {
@@ -249,7 +259,7 @@ impl EntityPass {
             [caster("vs_box", &instances), caster("vs_skinned", &skinned_instances), caster("vs_main", &vertices)];
         let make = move |device: &wgpu::Device, format| {
             let make = |label, entry_point, buffer: &wgpu::VertexBufferLayout<'static>, blend: bool, cull| {
-                let state = blend.then_some(wgpu::BlendState::ALPHA_BLENDING);
+                let state = blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
                 Self::pipeline(
                     device,
                     &layout,
@@ -258,9 +268,25 @@ impl EntityPass {
                     label,
                     entry_point,
                     buffer.clone(),
-                    !blend,
+                    (!blend, wgpu::CompareFunction::Greater),
                     state,
                     cull,
+                )
+            };
+            let name = |label, compare| {
+                let state = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+                let buffer = vertices.clone();
+                Self::pipeline(
+                    device,
+                    &layout,
+                    &shader,
+                    format,
+                    label,
+                    "vs_main",
+                    buffer,
+                    (false, compare),
+                    state,
+                    true,
                 )
             };
             Pipelines {
@@ -268,6 +294,11 @@ impl EntityPass {
                 skinned: make("entity skinned boxes", "vs_skinned", &skinned_instances, false, false),
                 meshes: make("entities", "vs_main", &vertices, false, true),
                 translucent: make("translucent entities", "vs_main", &vertices, true, true),
+                names: [
+                    name("name tags through walls", wgpu::CompareFunction::Always),
+                    name("name tags", wgpu::CompareFunction::Greater),
+                ],
+                water_patches: super::water_patch::pipeline(device, &layout, &shader, format, &instances),
             }
         };
         let capacity = 4096;
@@ -281,6 +312,7 @@ impl EntityPass {
             box_capacity,
             box_count: 0,
             opaque: 0,
+            names: Default::default(),
             shadow_only: 0,
             blended: Default::default(),
             skin,
@@ -303,6 +335,7 @@ impl EntityPass {
             glow_skinned_count: 0,
             skin_texture,
             atlas_texture,
+            water_patches: Default::default(),
         }
     }
 
@@ -317,7 +350,7 @@ impl EntityPass {
         label: &str,
         entry_point: &str,
         buffer: wgpu::VertexBufferLayout<'_>,
-        depth_write: bool,
+        (depth_write, depth_compare): (bool, wgpu::CompareFunction),
         blend: Option<wgpu::BlendState>,
         cull: bool,
     ) -> wgpu::RenderPipeline {
@@ -335,14 +368,15 @@ impl EntityPass {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(depth_write),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
+                depth_compare: Some(depth_compare),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: shader,
-                entry_point: Some("fs_main"),
+                // v1.14 Track 11: blended colours come times their alpha.
+                entry_point: Some(if blend.is_some() { "fs_blended" } else { "fs_main" }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
             }),
@@ -425,6 +459,11 @@ impl EntityPass {
         self.draw_geometry(pass, [&self.pipelines.boxes, &self.pipelines.skinned, &self.pipelines.meshes])
     }
 
+    /// Keeps the water drawn after this out of the boats.
+    pub(super) fn draw_water_patches(&self, pass: &mut super::submission::Pass<'_>) {
+        self.water_patches.draw(pass, &self.pipelines.water_patches, &self.skin);
+    }
+
     /// A portrait uses the world skin bindings but independent geometry.
     pub(super) fn portrait_pipeline(&self, pass: &mut super::submission::Pass<'_>) {
         pass.set_pipeline(&self.pipelines.meshes);
@@ -477,6 +516,17 @@ impl EntityPass {
         pass.set_bind_group(2, &self.skin, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..self.opaque, 0..1);
+    }
+
+    /// v1.14 Track 7: the name tags, over everything in the world
+    /// (`FeatureRenderDispatcher.executeAlwaysOnTop`).
+    pub(super) fn draw_names(&self, pass: &mut super::submission::Pass<'_>) {
+        for (pipeline, range) in self.pipelines.names.iter().zip(&self.names).filter(|(_, r)| !r.is_empty()) {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(2, &self.skin, &[]);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            pass.draw(range.clone(), 0..1);
+        }
     }
 
     pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
@@ -556,6 +606,7 @@ impl Renderer {
         let sun = light.map(|(eye, d)| super::sun::Projection::new(eye, d));
         self.held_models.clear();
         self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
+        self.held_models.extend(mesh.placed_blocks().iter().map(super::block_model::placed_model));
         let e = &mut self.entities;
         e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();
@@ -571,6 +622,7 @@ impl Renderer {
             self.queue.write_buffer(&e.box_buffer, 0, bytemuck::cast_slice(boxes));
         }
         e.box_count = boxes.len() as u32;
+        e.water_patches.upload(&self.device, &self.queue, mesh.water_patches());
         // v1.2 Track 10: the textured boxes, and the glowing ones.
         let device = &self.device;
         let upload = |list: &[SkinnedBox], buffer: &mut wgpu::Buffer, capacity: &mut usize, label: &str| {
@@ -590,7 +642,8 @@ impl Renderer {
         // ground shadows) in their own list, so both go up as they are and
         // the translucent pipeline draws the second range.
         let (opaque, blended) = (&mesh[..], mesh.translucent());
-        let total = opaque.len() + blended.len();
+        let names = mesh.names();
+        let total = opaque.len() + blended.len() + names[0].len() + names[1].len();
         if total > e.capacity {
             e.capacity = total.next_power_of_two();
             e.buffer = EntityPass::create_buffer(
@@ -605,6 +658,15 @@ impl Renderer {
         if !blended.is_empty() {
             let offset = std::mem::size_of_val(opaque) as u64;
             self.queue.write_buffer(&e.buffer, offset, bytemuck::cast_slice(blended));
+        }
+        let mut end = opaque.len() + blended.len();
+        for (list, range) in names.iter().zip(&mut e.names) {
+            if !list.is_empty() {
+                let offset = (end * std::mem::size_of::<EntityVertex>()) as u64;
+                self.queue.write_buffer(&e.buffer, offset, bytemuck::cast_slice(list));
+            }
+            *range = end as u32..(end + list.len()) as u32;
+            end += list.len();
         }
         e.opaque = opaque.len() as u32;
         let [plain, skins, triangles] = &mut e.caster_runs;

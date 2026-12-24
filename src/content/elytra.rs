@@ -7,7 +7,7 @@
 //! against `tests/fixtures/java/26.3/flight.json`.
 
 use crate::inventory::Stack;
-use crate::item::{Item, ItemInfo, ItemKind, Sprite};
+use crate::item::{ArmorPiece, Item, ItemInfo, ItemKind, Sprite};
 use glam::DVec3;
 
 /// `Items.ELYTRA`.
@@ -57,7 +57,33 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
 /// use won't break it (`!nextDamageWillBreak`: at one durability left it
 /// stops working but stays).
 pub fn can_glide_with(stack: Option<Stack>) -> bool {
-    stack.is_some_and(|s| s.item == ELYTRA && s.damage < DURABILITY - 1)
+    stack.is_some_and(|s| glides_in(&s, ArmorPiece::Chestplate))
+}
+
+/// v1.14 Track 6: [`can_glide_with`] for any slot: a stack with `glider`,
+/// worn where its `equippable` says.
+fn glides_in(stack: &Stack, piece: ArmorPiece) -> bool {
+    stack.glides()
+        && stack.wear_slot() == Some(piece)
+        && stack.durability().is_none_or(|max| stack.damage < max.saturating_sub(1))
+}
+
+/// The armor slot of the worn piece that glides, the first of several
+/// (`updateFallFlying` wears one of them at random).
+pub fn worn_glider(armor: &[Option<Stack>; 4]) -> Option<usize> {
+    (0..4).find(|&i| armor[i].is_some_and(|s| glides_in(&s, ArmorPiece::ALL[i])))
+}
+
+/// Whether the worn chest piece shows wings (`WingsLayer`: the `elytra`
+/// equipment asset).
+pub fn shows_wings(chest: Option<Stack>) -> bool {
+    chest.is_some_and(|s| match s.equippable() {
+        Some(own) => {
+            own.slot.piece() == Some(ArmorPiece::Chestplate)
+                && own.asset_id.as_deref().is_some_and(|id| id.strip_prefix("minecraft:").unwrap_or(id) == "elytra")
+        }
+        None => s.item == ELYTRA && !s.removes("equippable"),
+    })
 }
 
 /// `LivingEntity.updateFallFlying`: whether the glider is used this tick,

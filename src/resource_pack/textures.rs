@@ -5,10 +5,13 @@
 //! the layers or atlas region that draw it:
 //!
 //! - **blocks**: each block state's six face layers against the faces of
-//!   its Java blockstate variants (`resource_packs.json`'s `blocks`, taken
-//!   from the jar's models): the first variant whose faces repeat the same
-//!   way the layers do (faces sharing a texture share a layer) names each
-//!   layer's texture. A face Java tints (`tintindex`) on a block the game
+//!   its Java blockstate variants: its own where its faces repeat the same
+//!   way the layers do (faces sharing a texture share a layer), else the
+//!   first of the block's that do (`resource_packs.json`'s `blocks`, taken
+//!   from the jar's models), of which only textures the state's own model
+//!   has count. They name each layer's texture. A layer that holds its
+//!   texture turned ([`Lay`]) gets the pack's turned too. A face Java
+//!   tints (`tintindex`) on a block the game
 //!   tints by biome is marked with its [`TintKind`], so a pack's grey art
 //!   is coloured as the game's tinted art is painted;
 //! - **items**: each item whose Java model is a plain `item/generated`
@@ -26,6 +29,8 @@ use std::sync::LazyLock;
 use crate::mesh::material::Coverage;
 use crate::world::biome_tint::{BlockTint, TintKind, block_tint};
 use crate::world::block::{Block, STATE_CAPACITY, tex};
+use crate::world::overworld_blocks::t as ob;
+use crate::world::{biome_plants, creaking, frog_blocks, ice_calcite, stone_blocks, turned_blocks::t as turned, wood};
 
 /// Where a texture goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -86,10 +91,76 @@ pub const GUI: &[(&str, u16)] = &[
     ("gui/sprites/hud/air", tex::BUBBLE),
 ];
 
-/// Block textures no model face names (fluids are drawn from their own
-/// layers): Java's still water and lava.
-const EXTRA_BLOCKS: &[(&str, u16, Option<TintKind>)] =
-    &[("block/water_still", tex::WATER, Some(TintKind::Water)), ("block/lava_still", tex::LAVA, None)];
+/// Block textures no face of a cell names: still water and lava, which are
+/// drawn from their own layers, and the beds of flowers and leaves, which
+/// are Java's models on these layers (`mesh::java_uv`).
+const EXTRA_BLOCKS: &[(&str, u16, Option<TintKind>)] = &[
+    ("block/water_still", tex::WATER, Some(TintKind::Water)),
+    ("block/lava_still", tex::LAVA, None),
+    // v1.14 Track 1: the blooms of the flower beds and the stems they stand on.
+    ("block/pink_petals", ob::PINK_PETALS, None),
+    ("block/pink_petals_stem", turned::PINK_PETALS_STEM, Some(TintKind::Grass)),
+    ("block/wildflowers", biome_plants::t::WILDFLOWERS + 3, None),
+    ("block/wildflowers_stem", turned::WILDFLOWERS_STEM, Some(TintKind::Grass)),
+    ("block/leaf_litter", biome_plants::t::LEAF_LITTER + 3, Some(TintKind::DryFoliage)),
+];
+
+/// v1.14: how a layer holds its texture where the terrain draws a turned
+/// block with a layer of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lay {
+    Upright,
+    /// Its axes swapped, for the sides of a pillar or barrel lying down
+    /// (`pillar_tex`).
+    Across,
+    /// Upside down, for what grows from a ceiling.
+    Hanging,
+    /// Turned this many quarters clockwise, as Java's `y` turns a rail.
+    Quarters(u8),
+}
+
+impl Lay {
+    pub fn of(layer: u16) -> Lay {
+        use Lay::*;
+        const SPECIAL_RAILS: u16 = crate::world::rails::TEXTURE;
+        let nth = |first: u16, count: u16| layer.checked_sub(first).filter(|&i| i < count);
+        match layer {
+            turned::DEEPSLATE_TURNED | turned::MUDDY_ROOTS_TURNED | turned::BARREL_TURNED => Across,
+            stone_blocks::t::QUARTZ_PILLAR_SIDE_TURNED | ice_calcite::t::CALCITE_PILLAR_SIDE_TURNED => Across,
+            wood::poplar::t::LOG_SIDE_TURNED | wood::poplar::t::STRIPPED_SIDE_TURNED => Across,
+            _ if nth(wood::tex::LOG_SIDE_TURNED, 20).is_some() => Across,
+            // A side, an end and a turned side for each heart and froglight.
+            _ if nth(creaking::TEX, 9).or(nth(frog_blocks::tex::BASE + 1, 9)).is_some_and(|i| i % 3 == 2) => Across,
+            // The amethyst buds and cluster of a floor, then of a ceiling.
+            _ if nth(ob::BUDS + 4, 4).is_some() => Hanging,
+            tex::RAIL_EW | tex::RAIL_SW => Quarters(1),
+            tex::RAIL_NW => Quarters(2),
+            tex::RAIL_NE => Quarters(3),
+            _ if nth(SPECIAL_RAILS, 12).is_some_and(|i| i % 2 == 1) => Quarters(1),
+            _ => Upright,
+        }
+    }
+
+    /// The upright image as this layer holds it. Layers are square.
+    #[cfg(feature = "client")]
+    fn turned(self, image: &Image) -> Image {
+        let last = image.w - 1;
+        let from = |x: usize, y: usize| match self {
+            Lay::Upright | Lay::Quarters(0 | 4..) => (x, y),
+            Lay::Across => (y, x),
+            Lay::Hanging => (x, last - y),
+            Lay::Quarters(1) => (y, last - x),
+            Lay::Quarters(2) => (last - x, last - y),
+            Lay::Quarters(3) => (last - y, x),
+        };
+        let px = (0..image.px.len()).map(|i| from(i % image.w, i / image.w)).map(|(x, y)| image.at(x, y)).collect();
+        Image { w: image.w, h: image.h, px }
+    }
+}
+
+/// v1.14 Track 19: `TridentModel`'s sheet, and the layer it is laid out
+/// again in for a hand ([`held_trident`]).
+const TRIDENT: (&str, u16) = ("entity/trident/trident", crate::content::item_models::TRIDENT_MODEL);
 
 impl Map {
     fn claim(&mut self, claimed: &mut HashMap<Target, String>, name: &str, target: Target, tint: Option<TintKind>) {
@@ -124,6 +195,14 @@ impl Map {
         let java = fixture["blocks"].as_object().unwrap();
         let mut matched: HashMap<&str, bool> = HashMap::new();
         crate::mods::content::seal();
+        for &(name, layer, tint) in EXTRA_BLOCKS {
+            map.claim(&mut claimed, name, Target::Layer(layer), tint);
+        }
+        // What a state's own model says goes first, and an upright layer
+        // before a turned one: a texture's first layer is the one a pack's
+        // model and a mod's picture take ([`super::models`]).
+        let mut own = super::models::JavaFaces::new();
+        let mut claims: Vec<(u8, String, u16, Option<TintKind>)> = Vec::new();
         for state in 1..STATE_CAPACITY as u16 {
             let b = Block(state);
             let Some(id) = ids.get(b.name()) else { continue };
@@ -134,26 +213,47 @@ impl Map {
                 BlockTint::WaterLayer => Some(TintKind::Water),
                 BlockTint::None => None,
             };
+            let mut face = |rank: u8, face: usize, name: &str, tints: i64| {
+                let tint = if tints & (1 << face) != 0 { tinted } else { None };
+                let rank = rank * 2 + u8::from(Lay::of(layers[face]) != Lay::Upright);
+                claims.push((rank, name.to_string(), layers[face], tint));
+            };
+            let entry = matched.entry(id.as_str()).or_insert(false);
+            let mine = own.of(b);
+            if let Some((faces, tints)) = &mine
+                && same_pattern(faces, &layers)
+            {
+                *entry = true;
+                for (i, name) in faces.iter().enumerate() {
+                    if let Some(name) = name {
+                        face(0, i, name, i64::from(*tints));
+                    }
+                }
+                continue;
+            }
             let found = variants.iter().find_map(|v| {
                 let row: Vec<i64> = v.as_array()?.iter().filter_map(|n| n.as_i64()).collect();
-                (row.len() == 7 && same_pattern(&row[..6], &layers)).then_some(row)
+                let name = |t: i64| usize::try_from(t).ok().map(|t| names[t]);
+                let faces: [Option<&str>; 6] = std::array::from_fn(|i| row.get(i).and_then(|&t| name(t)));
+                (row.len() == 7 && same_pattern(&faces, &layers)).then(|| (faces, row[6]))
             });
-            let entry = matched.entry(id.as_str()).or_insert(false);
-            let Some(row) = found else { continue };
+            let Some((faces, tints)) = found else { continue };
             *entry = true;
-            for (face, &t) in row[..6].iter().enumerate() {
-                if t < 0 {
-                    continue;
+            // Another state's picture is nothing to this one.
+            let has = |name: &str| mine.as_ref().is_none_or(|(own, _)| own.iter().flatten().any(|n| n == name));
+            let rank = u8::from(variants.len() > 1);
+            for (i, name) in faces.iter().enumerate() {
+                if let Some(name) = name.filter(|n| has(n)) {
+                    face(rank, i, name, tints);
                 }
-                let tint = if row[6] & (1 << face) != 0 { tinted } else { None };
-                map.claim(&mut claimed, names[t as usize], Target::Layer(layers[face]), tint);
             }
+        }
+        claims.sort_by_key(|c| c.0);
+        for (_, name, layer, tint) in claims {
+            map.claim(&mut claimed, &name, Target::Layer(layer), tint);
         }
         map.unmatched = matched.into_iter().filter(|(_, m)| !m).map(|(id, _)| id.to_string()).collect();
         map.unmatched.sort();
-        for &(name, layer, tint) in EXTRA_BLOCKS {
-            map.claim(&mut claimed, name, Target::Layer(layer), tint);
-        }
 
         // Items drawn from their own icon layer.
         let english = &registry["items"];
@@ -168,38 +268,34 @@ impl Map {
 
         // The mob atlas.
         for t in 0..crate::entity::model::skins::COUNT as u16 {
-            map.claim(
-                &mut claimed,
-                &format!("entity/{}", crate::entity::model::skins::java_path(t)),
-                Target::Entity(t),
-                None,
-            );
+            map.claim(&mut claimed, &crate::entity::model::skins::pack_path(t), Target::Entity(t), None);
         }
+        // v1.14 Track 19: the trident in a hand shows the thrown one's sheet.
+        map.claim(&mut claimed, TRIDENT.0, Target::Layer(TRIDENT.1), None);
+        // And the rod whose line is out has a sprite of its own.
+        map.claim(&mut claimed, "item/fishing_rod_cast", Target::Layer(crate::item::cast_rod_layer()), None);
         // v1.12 Track 4: the mount screen's empty-slot sprites.
-        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES) {
+        // v1.14 Track 7: the water before the eyes.
+        let water = [("misc/underwater", crate::content::screen_art::UNDERWATER)];
+        // v1.14 Track 19: the beams that repeat up the sky.
+        let beams = [
+            ("entity/beacon/beacon_beam", crate::entity::model::BEACON_BEAM_TEX),
+            ("entity/end_portal/end_gateway_beam", crate::world::end_blocks::GATEWAY_BEAM_TEX),
+        ];
+        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES).chain(&water).chain(&beams) {
             map.claim(&mut claimed, name, Target::Layer(layer), None);
         }
         map
     }
 }
 
-/// Whether Java's faces `java` (texture indices, -1 for none) repeat as the
+/// Whether Java's faces `java` (their textures, if any) repeat as the
 /// game's `layers` do: two faces Java draws share a texture exactly when
 /// they share a layer.
-fn same_pattern(java: &[i64], layers: &[u16; 6]) -> bool {
-    let mut any = false;
-    for i in 0..6 {
-        if java[i] < 0 {
-            continue;
-        }
-        any = true;
-        for j in 0..6 {
-            if java[j] >= 0 && (java[i] == java[j]) != (layers[i] == layers[j]) {
-                return false;
-            }
-        }
-    }
-    any
+fn same_pattern<T: PartialEq>(java: &[Option<T>; 6], layers: &[u16; 6]) -> bool {
+    let drawn = |i: &usize| java[*i].is_some();
+    let same = |i: usize, j: usize| (java[i] == java[j]) == (layers[i] == layers[j]);
+    (0..6).any(|i| drawn(&i)) && (0..6).filter(drawn).all(|i| (0..6).filter(drawn).all(|j| same(i, j)))
 }
 
 /// The map, built once.
@@ -412,6 +508,17 @@ impl Override {
     pub fn still(target: Target, pack: String, image: Image) -> Self {
         Self { target, pack, coverage: Coverage::pixels(&image.px), image, animation: None }
     }
+
+    /// Its upright pictures as a layer that lies this way holds them.
+    #[cfg(feature = "client")]
+    fn laid(mut self, lay: Lay) -> Self {
+        if lay != Lay::Upright {
+            self.image = lay.turned(&self.image);
+            let frames = self.animation.iter_mut().flat_map(|a| &mut a.frames);
+            frames.for_each(|f| *f = lay.turned(f));
+        }
+        self
+    }
 }
 
 /// v1.7 Track 4: an animated texture's distinct frames at its target's
@@ -564,6 +671,16 @@ impl Sprite {
     }
 }
 
+/// v1.14 Track 19: a pack's trident sheet as the layer the held one takes.
+#[cfg(feature = "client")]
+fn held_trident(sheet: &Image) -> Image {
+    let side = layer_size(sheet.w / 2, sheet.h / 2);
+    let sheet = sheet.resized(side * 2, side * 2);
+    let texel = |x: usize, y: usize| sheet.px[y * side * 2 + x];
+    let at = |i: usize| crate::entity::model::flying::held_trident::moved(side, i % side, i / side, texel);
+    Image { w: side, h: side, px: (0..side * side).map(|i| at(i).unwrap_or([0; 4])).collect() }
+}
+
 /// Every texture the selected packs replace, at each target's size (a
 /// layer's, the atlas texture's own size). The built-in pack placed
 /// above a pack keeps the game's art for what that pack would replace.
@@ -593,6 +710,9 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
         let mut sprite = None;
         for &target in &targets.targets {
             match target {
+                Target::Layer(layer) if layer == TRIDENT.1 => {
+                    out.push(Override::still(target, id.clone(), held_trident(&image)));
+                }
                 Target::Layer(layer) => {
                     let decoded = sprite.get_or_insert_with(|| {
                         let metadata = stack.get_bytes("minecraft", &format!("{path}.mcmeta"));
@@ -607,7 +727,7 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
                     // A failed tile animation does not affect entity sheets
                     // sharing the same PNG, whichever target came first.
                     if let Some(s) = decoded {
-                        out.push(s.clone().at(layer, id.clone(), None));
+                        out.push(s.clone().at(layer, id.clone(), None).laid(Lay::of(layer)));
                     }
                 }
                 Target::Entity(t) => {

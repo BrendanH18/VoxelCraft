@@ -1,7 +1,12 @@
 //! Potion components of tipped arrows and their pickup stacks. Potion indices
 //! use Stack's existing saved component payload; old ordinary arrows stay zero.
 use super::{Arrow, Entities, EntityEvent, Mob, PlayerId, Rng};
-use crate::{inventory::Stack, item::Item, potion::Potion, simulation::effects::Effect};
+use crate::{
+    inventory::Stack,
+    item::Item,
+    potion::Potion,
+    simulation::effects::{Active, Effect},
+};
 use glam::DVec3;
 
 /// Adapter transaction state for physical arrow damage and its potion effects.
@@ -64,6 +69,9 @@ impl Arrow {
     /// and its custom effect, a stray's, bogged's or parched's, which used
     /// to draw a generic purple. `None` for an arrow with no contents.
     pub fn tip_colour(&self) -> Option<[u8; 3]> {
+        if let Some(own) = super::brew::colour(self.own) {
+            return Some(own);
+        }
         if self.potion.is_none() && self.custom_effect.is_none() {
             return None;
         }
@@ -81,7 +89,104 @@ impl Arrow {
         }
         Some(if weight == 0 { BASE_POTION_COLOUR } else { sum.map(|c| (c / weight) as u8) })
     }
+    /// v1.14 Track 19: whether it flies as `arrow_tipped`
+    /// (`TippableArrowRenderer`: `getColor() > 0`). Java 26.4.1 works a
+    /// potion's colour out as an opaque ARGB number, which is negative, so
+    /// a brewed tipped arrow flies as a plain one; only a `custom_color`
+    /// given as plain RGB shows the tipped picture.
+    pub fn looks_tipped(&self) -> bool {
+        let own = self.own.and_then(|s| s.own()).filter(|o| !o.removes("potion_contents"));
+        own.and_then(|o| o.potion.as_ref()).and_then(|p| p.custom_color).is_some_and(|c| c > 0)
+    }
+
+    /// What a LAN guest is sent of an arrow in flight or stuck.
+    pub fn replica(&self) -> serde_json::Value {
+        // v1.14 Track 19: a fourth number where the colour isn't a plain
+        // RGB one ([`Arrow::looks_tipped`]).
+        let colour = super::brew::for_guests(self.own).map(|[r, g, b]| {
+            let rgb = [r, g, b].to_vec();
+            if self.looks_tipped() { rgb } else { [rgb, vec![255]].concat() }
+        });
+        let mut v = serde_json::json!({
+            "pos": self.pos.to_array(),
+            "previous": self.previous_pos.to_array(),
+            "dir": self.dir.to_array(),
+            "player": self.from_player,
+            "critical": self.critical,
+            "tipped": self.tipped,
+            // v1.14 Track 8: for its gold head and its trail.
+            "spectral": self.spectral,
+            "potion": self.potion.map(|p| p.0),
+            "effect": self.custom_effect.map(|(e, amp, ticks)| serde_json::json!([e.id(), amp, ticks])),
+            "colour": colour,
+            "fire": self.burning(),
+        });
+        // v1.14 Track 19: the ticks one in a block still shivers.
+        if self.is_stuck() {
+            v["stuck"] = (self.shake.ceil() as u8).into();
+        } else if self.previous_dir != glam::Vec3::ZERO {
+            // And which way one in flight pointed a tick ago.
+            v["turned"] = self.previous_dir.to_array().to_vec().into();
+        }
+        v
+    }
+    /// A guest's copy of it, `point` reading a position within the world.
+    pub fn from_replica(v: &serde_json::Value, point: fn(&serde_json::Value) -> Option<DVec3>) -> Option<Self> {
+        let (pos, dir) = (point(&v["pos"])?, point(&v["dir"])?);
+        let mut arrow = Self::shot(pos - dir * 0.3, dir, 0.0, false);
+        arrow.pos = pos;
+        arrow.previous_pos = point(&v["previous"]).unwrap_or(pos);
+        arrow.from_player = v["player"] == true;
+        arrow.critical = v["critical"] == true;
+        arrow.tipped = v["tipped"] == true;
+        arrow.spectral = v["spectral"] == true;
+        arrow.set_burning(v["fire"] == true);
+        arrow.potion = v["potion"].as_u64().filter(|i| *i < Potion::COUNT as u64).map(|i| Potion(i as u8));
+        // v1.1 Track 3: a mob's custom effect, for its colour (the
+        // snapshot's JSON gains a key that older builds ignore).
+        arrow.custom_effect = Self::replica_effect(&v["effect"]);
+        // v1.14 Track 6: the colour of contents of its own.
+        arrow.own = super::brew::from_host(&v["colour"]);
+        if let Some(shake) = v["stuck"].as_u64() {
+            arrow.set_stuck(shake.min(255) as u8);
+        }
+        arrow.previous_dir = point(&v["turned"]).unwrap_or_default().as_vec3().normalize_or_zero();
+        Some(arrow)
+    }
+    /// v1.14 Track 6: becomes the arrow `stack` is: its potion, a spectral
+    /// arrow's glow and its own components. Anything but an arrow, as a
+    /// crossbow loaded by a command may hold, flies as a plain one
+    /// (`ProjectileWeaponItem.createProjectile`) and is picked up as itself.
+    pub fn fill(&mut self, stack: &Stack) {
+        // The shot can already forbid pickup (Creative or Infinity).
+        // Apply the ammunition's restriction before with_own strips it.
+        if stack.own().is_some_and(|o| o.intangible) {
+            self.pickup = false;
+        }
+        self.potion = stack.arrow_potion().filter(|_| stack.item == Item::TIPPED_ARROW);
+        self.tipped = stack.item == Item::TIPPED_ARROW;
+        self.spectral = stack.item == Item::SPECTRAL_ARROW;
+        self.with_own(stack);
+        if !matches!(stack.item, Item::ARROW | Item::TIPPED_ARROW | Item::SPECTRAL_ARROW) {
+            self.own = Some(Stack { count: 1, ..*stack });
+        }
+    }
+    /// Takes on what `stack`, the arrow it was, says of itself. Multishot's
+    /// copies are only told apart until they leave the crossbow.
+    pub fn with_own(&mut self, stack: &Stack) {
+        let stack = stack.without_own("intangible_projectile");
+        self.own = stack.own().map(|_| Stack { count: 1, ..stack });
+    }
+    /// Whether it carries potion contents to give (or to lose in the ground).
+    pub fn is_filled(&self) -> bool {
+        self.potion.is_some()
+            || self.custom_effect.is_some()
+            || self.own.is_some_and(|s| super::brew::own(&s).is_some())
+    }
     pub fn pickup_stack(&self) -> Stack {
+        if let Some(own) = self.own {
+            return own;
+        }
         if self.spectral {
             return Stack::new(Item::SPECTRAL_ARROW, 1);
         }
@@ -90,17 +195,22 @@ impl Arrow {
             |p| Stack::tipped_arrow(p, 1),
         )
     }
-    fn effects(&self) -> impl Iterator<Item = (Effect, u8, u32)> + '_ {
-        self.potion
-            .into_iter()
-            .flat_map(|p| p.effects())
-            .map(|(effect, amp, ticks)| (effect, amp, (ticks / 8).max(1)))
-            .chain(self.custom_effect)
+    fn effects(&self) -> impl Iterator<Item = Active> + '_ {
+        // `potion_duration_scale`, an eighth for a tipped arrow.
+        let scale = super::brew::scale(self.own, 0.125);
+        let other = |(effect, amplifier, ticks)| Active::new(effect, amplifier, ticks);
+        super::brew::effects(self.own, self.potion)
+            .map(move |a| a.scaled(scale))
+            .chain(self.custom_effect.map(other))
             // v0.15 Track D: `SpectralArrow.doPostHurtEffects`.
-            .chain(self.spectral.then_some((Effect::Glowing, 0, crate::simulation::effects::SPECTRAL_GLOWING_TICKS)))
+            .chain(
+                self.spectral
+                    .then(|| Active::new(Effect::Glowing, 0, crate::simulation::effects::SPECTRAL_GLOWING_TICKS)),
+            )
     }
     pub(super) fn effects_on_player(&self, player: PlayerId, events: &mut Vec<EntityEvent>) {
-        for (effect, amplifier, ticks) in self.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier, .. } = active;
             if effect.is_instant() {
                 let base = if effect == Effect::InstantDamage { 6.0 } else { -4.0 };
                 // v1.0 gap Track 8g: `addEffect`, whose tick hurts with `magic`
@@ -111,18 +221,19 @@ impl Arrow {
                     cause: crate::simulation::damage::Cause::MAGIC,
                 });
             } else {
-                events.push(EntityEvent::PlayerEffect { player, effect, amplifier, ticks });
+                events.push(EntityEvent::potion_effect(player, active));
             }
         }
     }
     pub(super) fn effects_on_mob(&self, mob: &mut Mob, rng: &mut Rng) {
-        for (effect, amplifier, ticks) in self.effects() {
+        for active in self.effects() {
+            let Active { effect, amplifier, ticks, .. } = active;
             let undead = mob.kind.inverted_healing();
             if !mob.kind.accepts_potion_effect(effect) {
                 continue;
             }
             if !effect.is_instant() {
-                mob.effects.add(effect, amplifier, ticks);
+                mob.effects.add_instance(active);
                 if effect == Effect::Weakness {
                     mob.weakness_left = mob.weakness_left.max(ticks as f32 / 20.0);
                 }
@@ -153,7 +264,7 @@ impl Entities {
         let mut stacks: Vec<Stack> = Vec::new();
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
-            if !a.pickup || !a.is_stuck() || !near {
+            if !a.takeable() || !near {
                 return true;
             }
             let stack = a.pickup_stack();
@@ -188,6 +299,27 @@ mod tests {
             dimension: crate::world::terrain::Dimension::Overworld,
             spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
         }
+    }
+    /// v1.14 Track 8: a guest's copy of a spectral, critical or tipped arrow
+    /// keeps what its trail comes from; one without a place is dropped.
+    #[test]
+    fn a_guests_arrow_keeps_what_its_trail_comes_from() {
+        let point = |v: &serde_json::Value| {
+            let at: Vec<f64> = v.as_array()?.iter().filter_map(serde_json::Value::as_f64).collect();
+            <[f64; 3]>::try_from(at).ok().map(DVec3::from_array)
+        };
+        let mut arrow = Arrow::shot(DVec3::new(1.0, 2.0, 3.0), DVec3::X, 1., true);
+        arrow.previous_pos = arrow.pos - DVec3::X;
+        (arrow.spectral, arrow.critical) = (true, true);
+        let copy = Arrow::from_replica(&arrow.replica(), point).unwrap();
+        assert!(copy.spectral && copy.critical && copy.from_player);
+        assert_eq!((copy.pos, copy.previous_pos), (arrow.pos, arrow.previous_pos));
+        assert_eq!(copy.pickup_stack().item, Item::SPECTRAL_ARROW);
+        (arrow.spectral, arrow.potion) = (false, Potion::from_id("harming"));
+        let copy = Arrow::from_replica(&arrow.replica(), point).unwrap();
+        assert!(!copy.spectral);
+        assert_eq!((copy.potion, copy.tip_colour()), (arrow.potion, arrow.tip_colour()));
+        assert!(Arrow::from_replica(&serde_json::json!({"dir": [1.0, 0.0, 0.0]}), point).is_none());
     }
     #[test]
     fn harming_arrows_bypass_wolf_armor() {
@@ -273,7 +405,7 @@ mod tests {
             let p = Potion::from_id(potion).unwrap();
             let mut player_arrow = Arrow::shot(DVec3::ZERO, DVec3::X, 1., true);
             player_arrow.potion = Some(p);
-            assert_eq!(player_arrow.effects().next().unwrap().2, p.effects().next().unwrap().2 / 8);
+            assert_eq!(player_arrow.effects().next().unwrap().ticks, p.effects().next().unwrap().2 / 8);
         }
     }
     /// v1.1 Track 3: a mob's custom-effect arrow takes its effect's colour
@@ -322,7 +454,8 @@ mod tests {
                 None,
             );
         }
-        assert!(a.is_stuck());
+        assert!(a.is_stuck() && !a.takeable(), "nobody takes one that still shivers");
+        a.shake = 0.0;
         let mut e = Entities::new(7);
         let mut unpickupable = Arrow::aimed(a.pos, a.pos + DVec3::X, "mob", &mut Rng::new(8));
         unpickupable.custom_effect = MobKind::Bogged.arrow_effect();

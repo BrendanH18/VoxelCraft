@@ -28,6 +28,7 @@ mod states_tests;
 #[cfg(test)]
 mod timing_tests;
 
+pub(crate) use states::java_states;
 pub use states::unkept_defaults;
 use states::{Asked, Refused};
 
@@ -94,11 +95,15 @@ pub fn properties(b: Block) -> Vec<(&'static str, &'static str)> {
 /// v1.13 Track 14: [`properties`] of a block in the world, with those the game
 /// works out from the blocks beside it (`beside` gives them by their offset):
 /// what a fence, pane, wall, redstone dust, string or chorus plant joins,
-/// whether a gate is in a wall, and what a door's upper half has of its lower.
+/// whether a gate is in a wall, what a door's upper half has of its lower, and
+/// how far a natural leaf is from a log.
 pub fn properties_at(b: Block, beside: &dyn Fn(IVec3) -> Block) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = Vec::new();
     if let Some(kind) = Derived::of(b) {
         kind.props(kind.combo(b, beside), &mut out);
+    }
+    if states::is_natural_leaf(b) {
+        out.push(("distance", world::leaves::natural_distance(beside).to_string()));
     }
     for (key, value) in properties(b) {
         if !out.iter().any(|(k, _)| *k == key) {
@@ -359,9 +364,8 @@ impl BlockTest {
             return super::tags::block_tagged(&self.id, b);
         }
         java_id(b) == self.id
-            // Blocks of Java's that the game has as another: a torch on a
-            // wall, a cave's air.
-            || matches!(self.id.as_str(), "wall_torch" | "soul_wall_torch" | "cave_air" | "void_air")
+            // Blocks of Java's that the game has as another: a cave's air.
+            || matches!(self.id.as_str(), "cave_air" | "void_air")
                 && java_feature::is_block(&self.id, b)
     }
 

@@ -239,7 +239,7 @@ impl Entities {
     /// 2×3×2 box of empty collision shapes (`hasEnoughSpace`), the trader
     /// with its 48000-tick despawn delay, `setWanderTarget(reference)` and
     /// `setHomeTo(reference, 16)`, and two llamas within 4.
-    fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, reference: IVec3) -> bool {
+    pub(super) fn spawn_trader<W: MobWorld + ?Sized>(&mut self, world: &W, reference: IVec3) -> bool {
         let center = reference.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         let Some(pos) = spot(world, center, RADIUS, MobKind::WanderingTrader, &mut self.rng) else {
             return false;
@@ -263,6 +263,10 @@ impl Entities {
                 }
             }
         }
+        // The biome tag `without_wandering_trader_spawns` holds The Void alone.
+        if world.biome(cell.x, cell.z) == crate::world::terrain::Biome::TheVoid {
+            return false;
+        }
         self.spawn(MobKind::WanderingTrader, pos);
         let trader = self.mobs.last_mut().unwrap();
         trader.restrict = Some((reference, HOME_RADIUS));
@@ -281,27 +285,53 @@ impl Entities {
     pub(super) fn trader_upkeep(&mut self) {
         // Reused ID lookup: no llama-by-trader scan across the mob vector.
         self.trader_leaders.clear();
-        for m in &self.mobs {
-            if m.alive()
-                && m.kind == MobKind::WanderingTrader
+        // v1.14 Track 5: `Leashable.tickLeash`: a dead merchant's leads
+        // fall, and a dead llama's. (No allocation while none is dying.)
+        let (mut dead, mut dead_llamas) = (Vec::new(), Vec::new());
+        for (i, m) in self.mobs.iter().enumerate() {
+            if m.led_by_trader() && !m.alive() {
+                dead_llamas.push(i);
+            }
+            if m.kind == MobKind::WanderingTrader
                 && let Some(v) = &m.villager
             {
-                self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, v.trading));
+                if m.alive() {
+                    self.trader_leaders.insert(v.id, (m.pos, m.trader.as_ref().unwrap().despawn, m.villager_hand()));
+                } else {
+                    dead.push(v.id);
+                }
             }
+        }
+        for id in dead {
+            for i in self.led_by_merchant(id) {
+                self.take_from_trader(i);
+            }
+        }
+        for i in dead_llamas {
+            self.take_from_trader(i);
         }
         for m in &mut self.mobs {
             if !m.simulation_active || m.kind != MobKind::TraderLlama {
                 continue;
             }
+            let stays = m.trader_llama_stays();
             let Some(t) = &mut m.trader else { continue };
-            if let Some(&(pos, despawn, _)) = self.trader_leaders.get(&t.leader) {
-                t.despawn = despawn;
+            // v1.14 Track 5: somebody else's lead takes it off the
+            // merchant's for good.
+            if m.leash.is_some() {
+                t.leader = 0;
+            }
+            if let Some(&(pos, despawn, rope)) = self.trader_leaders.get(&t.leader) {
+                if !stays {
+                    t.despawn = despawn;
+                }
                 t.destination = Some(pos);
                 m.hunt = (m.pos.distance_squared(pos) > 4.0).then_some(pos);
                 // Use the existing lead renderer and replica projection. An
                 // explicit player/fence lead takes precedence over the merchant.
                 if m.leash.is_none() {
-                    m.leash_pos = Some(pos + DVec3::Y * 1.2);
+                    m.rope.moved(m.leash_pos, rope);
+                    m.leash_pos = Some(rope);
                 }
             } else if m.leash.is_none() {
                 m.leash_pos = None;
@@ -316,9 +346,10 @@ impl Mob {
     /// the goal stops; this is the item's 32-tick use, which goes on while it
     /// trades too.
     pub(super) fn update_trader(&mut self, dt: f32, _night: bool) {
+        let stays = self.kind == MobKind::TraderLlama && self.trader_llama_stays();
         let Some(t) = self.trader.as_mut() else { return };
         let trading = self.villager.as_ref().is_some_and(|v| v.trading);
-        if !trading {
+        if !trading && !stays {
             t.despawn = (t.despawn - dt).max(0.0);
         }
         if self.kind != MobKind::WanderingTrader {
@@ -469,10 +500,12 @@ mod tests {
         loaded.load_villagers(&saved);
         loaded.trader_upkeep();
         let trader = loaded.mobs.iter().find(|m| m.kind == MobKind::WanderingTrader).unwrap();
-        let anchor = trader.pos + DVec3::Y * 1.2;
+        // v1.14 Track 19: `AbstractVillager.getRopeHoldPosition`, 0.2 ahead.
+        let (sin, cos) = f64::from(trader.body_yaw).sin_cos();
+        let anchor = trader.pos + DVec3::new(cos * 0.2, 0.95, sin * 0.2);
         for llama in loaded.mobs.iter().filter(|m| m.kind == MobKind::TraderLlama) {
-            assert_eq!(llama.leash_pos, Some(anchor));
-            assert_eq!(llama.look()["leash"], serde_json::json!(anchor.to_array()));
+            assert!(llama.leash_pos.is_some_and(|p| p.distance(anchor) < 1e-6));
+            assert_eq!(llama.look()["leash"], serde_json::json!(llama.leash_pos.unwrap().to_array()));
         }
         loaded.mobs.retain(|m| m.kind != MobKind::WanderingTrader);
         loaded.trader_upkeep();

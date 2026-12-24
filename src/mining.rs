@@ -23,6 +23,23 @@ pub fn can_harvest(block: Block, held: Option<Item>) -> bool {
     }
 }
 
+/// v1.14 Track 6: `Player.hasCorrectToolForDrops`: [`can_harvest`] with a
+/// stack, whose own `tool` component counts.
+pub fn harvests(block: Block, held: Option<&Stack>) -> bool {
+    match held.and_then(Stack::own_tool) {
+        Some(own) => block.harvest_level().is_none() || own.is_some_and(|t| t.correct_for_drops(block)),
+        None => can_harvest(block, held.map(|s| s.item)),
+    }
+}
+
+/// `ItemStack.getDestroySpeed`: [`tool_speed`] with a stack.
+fn stack_speed(block: Block, held: Option<&Stack>) -> f32 {
+    match held.and_then(Stack::own_tool) {
+        Some(own) => own.map_or(1.0, |t| t.mining_speed(block)),
+        None => tool_speed(block, held.map(|s| s.item)),
+    }
+}
+
 /// Seconds to mine `block` holding `held` (infinite if unbreakable).
 pub fn break_time(block: Block, held: Option<Item>) -> f32 {
     block.hardness() * harvest_factor(block, held) / tool_speed(block, held)
@@ -83,8 +100,7 @@ pub struct DigAttributes {
 /// tool; eyes underwater (without aqua affinity) and leaving the ground
 /// each make digging five times slower.
 pub fn dig_time(block: Block, digger: Digger) -> f32 {
-    let held = digger.held.map(|s| s.item);
-    let mut speed = tool_speed(block, held);
+    let mut speed = stack_speed(block, digger.held.as_ref());
     if speed > 1.0 {
         speed += enchant::efficiency_bonus(digger.held.map_or(Enchants::NONE, |s| s.active_enchants()));
     }
@@ -94,7 +110,8 @@ pub fn dig_time(block: Block, digger: Digger) -> f32 {
     if !digger.on_ground {
         speed /= 5.0;
     }
-    block.hardness() * harvest_factor(block, held) / speed
+    let factor = if harvests(block, digger.held.as_ref()) { 1.5 } else { 5.0 };
+    block.hardness() * factor / speed
 }
 
 /// Java `Item.canDestroyBlock` in Creative: the sword's, trident's and mace's
@@ -105,6 +122,15 @@ pub fn can_destroy_in_creative(held: Item) -> bool {
         return can;
     }
     !matches!(held.as_tool(), Some((ToolKind::Sword, _)))
+}
+
+/// [`can_destroy_in_creative`] with a stack, whose own `tool` counts. A
+/// spear jabs whatever it says.
+pub fn stack_destroys_in_creative(held: &Stack) -> bool {
+    match held.own_tool() {
+        Some(own) if !crate::weapons::is_spear(held.item) => own.is_none_or(|t| t.can_destroy_blocks_in_creative),
+        _ => can_destroy_in_creative(held.item),
+    }
 }
 
 /// [`dig_progress_with`] without Haste.
@@ -121,8 +147,7 @@ pub fn dig_progress_with(block: Block, digger: Digger, haste: f32, effect_factor
     if !hardness.is_finite() || hardness < 0.0 {
         return 0.0;
     }
-    let held = digger.held.map(|s| s.item);
-    let mut speed = tool_speed(block, held);
+    let mut speed = stack_speed(block, digger.held.as_ref());
     if speed > 1.0 {
         speed += match digger.attrs {
             Some(a) => a.mining_efficiency,
@@ -142,7 +167,7 @@ pub fn dig_progress_with(block: Block, digger: Digger, haste: f32, effect_factor
     if !digger.on_ground {
         speed /= 5.0;
     }
-    let progress = speed / hardness / if can_harvest(block, held) { 30.0 } else { 100.0 };
+    let progress = speed / hardness / if harvests(block, digger.held.as_ref()) { 30.0 } else { 100.0 };
     // Java's NaN progress cannot satisfy a completion comparison; expose zero
     // progress instead of passing NaN into presentation/network state.
     if progress.is_nan() { 0.0 } else { progress }
@@ -162,6 +187,15 @@ pub fn wear(held: Item, hitting_mob: bool) -> u16 {
         | (Some((ToolKind::Pickaxe | ToolKind::Shovel | ToolKind::Axe, _)), true) => 2,
         (Some(_), _) => 1,
         (None, _) => 0,
+    }
+}
+
+/// [`wear`] of a stack for breaking a block, `None` without a `tool`
+/// component (`Item.mineBlock`).
+pub fn block_wear(held: &Stack) -> Option<u16> {
+    match held.own_tool() {
+        Some(own) => own.map(|t| t.wear()),
+        None => Some(wear(held.item, false)).filter(|&w| w > 0),
     }
 }
 

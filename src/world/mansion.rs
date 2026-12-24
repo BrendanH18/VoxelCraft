@@ -37,6 +37,7 @@ use super::fortress::Feature;
 use super::noise::hash3;
 use super::structure::Bounds;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 use crate::enchant::JavaRandom;
 use crate::entity::MobKind;
 
@@ -160,7 +161,8 @@ pub struct Start {
 /// `WoodlandMansionStructure.findGenerationPoint` followed by
 /// `Structure.isValidBiome`, at a start chunk the placement chose.
 pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
-    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld {
+    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions)
+    {
         return None;
     }
     let (x, z) = (chunk.x * 16 + START_OFFSET, chunk.y * 16 + START_OFFSET);
@@ -177,7 +179,10 @@ pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
         Rotation::Clockwise180 => (-5, -5),
         Rotation::Counterclockwise90 => (5, -5),
     };
-    let first_occupied = |x: i32, z: i32| g.structure_column(x, z).top(false) + 1;
+    // `getFirstOccupiedHeight` is the top block itself. Worlds of noise have
+    // their mansions one block over it, where existing ones stay.
+    let over = i32::from(!g.is_flat());
+    let first_occupied = |x: i32, z: i32| g.structure_column(x, z).top(false) + over;
     let y = [(x, z), (x, z + oz), (x + ox, z), (x + ox, z + oz)]
         .into_iter()
         .map(|(x, z)| first_occupied(x, z))

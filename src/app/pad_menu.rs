@@ -18,6 +18,7 @@ use glam::IVec3;
 
 use super::gui::{self, style};
 use super::hud::{SlotRef, draw_stack};
+use super::tooltips::Tip;
 use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::item::ArmorPiece;
@@ -1187,7 +1188,7 @@ impl Game {
         let offers = match (tab, work[0]) {
             (Tab::Enchanting(pos), Some(item)) if crate::enchant::table_accepts(item) => crate::enchant::offers(
                 bot.agent.session.vitals.xp.seed,
-                item.item,
+                item,
                 crate::enchant::bookshelves(&self.world, pos),
             ),
             _ => Default::default(),
@@ -1306,7 +1307,15 @@ impl Game {
                 {
                     super::hud::slot_hint(ui, x, y, layer);
                 }
-                if let Some(stack) = stack {
+                // v1.14 Track 19: the rod whose line is out, in its slot.
+                let used = match slot(tab, c, r, lists) {
+                    Slot::Ref(SlotRef::Inventory(i)) => bot.hand.slot_icon(inv, bot.agent.selected, Some(i)),
+                    _ => None,
+                };
+                if let (Some(stack), Some(layer)) = (stack, used) {
+                    super::hud::draw_flat(ui, (x - 0.5, y - 0.5), 16.0, &stack, layer);
+                    super::hud::draw_decorations(ui, x - 0.5, y - 0.5, stack, true);
+                } else if let Some(stack) = stack {
                     draw_stack(ui, x - 0.5, y - 0.5, stack, true, dial);
                 }
                 // v0.18 Track 5: recipes missing ingredients are red, as in the book.
@@ -1380,16 +1389,15 @@ impl Game {
             self.pad_trade_details(ui, (id, bot.agent.session.id), i, px, py + ph + 18.0);
         }
         if let Some((stack, x, y)) = hovered {
-            let stack =
-                stack.filter(|s| matches!(tab, Tab::Palette(_)) || !voxelcraft::inventory::extra::hides_tooltip(s));
+            let palette = matches!(tab, Tab::Palette(_));
+            let stack = stack.filter(|s| palette || !voxelcraft::inventory::extra::hides_tooltip(s));
             // v1.0 gap track 6b: a bundle's contents tooltip, with this
             // player's pick (the right stick), as the desktop shows it; Java
             // shows it even while a stack is held.
             if let Some(stack) = stack.filter(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 let selected = self.pad_bundle_pick(name);
-                let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
-                super::hud::set_tooltip_front(&stack, Vec::new());
-                self.bundle_tooltip_at(ui, stack, selected, colour, (x + 18.0, y + 6.0), dial);
+                let lines = self.tooltip_lines(&stack, palette, &bot.agent.session, Vec::new());
+                self.bundle_tooltip_at(ui, stack, selected, &Tip::of_item(&stack, lines), (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
                 draw_stack(ui, x + 6.0, y + 6.0, held, true, dial);
@@ -1402,17 +1410,13 @@ impl Game {
                 ui.rect(tx - 2.0, ty - 1.0, Ui::text_width(&text) + 4.0, 10.0, [0.0, 0.0, 0.0, 0.8]);
                 ui.text(tx, ty, &text, WHITE);
             } else if let Some(stack) = stack {
-                let name = stack.display_name();
-                let loot = voxelcraft::inventory::extra::container_loot_line(&stack);
-                let w = Ui::text_width(name).max(loot.as_deref().map_or(0.0, Ui::text_width));
-                let h = if loot.is_some() { 20.0 } else { 10.0 };
-                let tx = (x + 9.0 - w / 2.0).clamp(0.0, (sw - w).max(0.0));
-                let ty = (py + ph + 2.0).min(sh - h);
-                ui.rect(tx - 2.0, ty - 1.0, w + 4.0, h, [0.0, 0.0, 0.0, 0.8]);
-                ui.text(tx, ty, name, WHITE);
-                if let Some(line) = loot {
-                    ui.text(tx, ty + 10.0, &line, WHITE);
-                }
+                // v1.14 Track 6: the same tooltip as the mouse's, beside
+                // the slot, inside this player's part of the screen.
+                let lines = self.tooltip_lines(&stack, palette, &bot.agent.session, Vec::new());
+                let tip = Tip::of_item(&stack, lines);
+                let (w, h) = tip.size();
+                let (tx, ty) = super::tooltips::beside((x + 9.0, y + 9.0), (sw, sh), w, h);
+                tip.draw(ui, (tx, ty.max(4.0)));
             }
         }
     }

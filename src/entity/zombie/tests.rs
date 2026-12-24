@@ -252,6 +252,10 @@ fn a_player_melee_hit_calls_reinforcements_on_the_next_update() {
     assert_eq!(e.mobs[0].reinforce_call, None);
 }
 
+fn zombies(e: &Entities) -> usize {
+    e.mobs.iter().filter(|m| m.kind == MobKind::Zombie).count()
+}
+
 #[test]
 fn reinforcements_land_7_to_40_blocks_out_on_valid_dry_ground_away_from_players() {
     let world = DARK;
@@ -267,8 +271,9 @@ fn reinforcements_land_7_to_40_blocks_out_on_valid_dry_ground_away_from_players(
             let mut e = caller(MobKind::Zombie, 64.0, 1.0, seed + s);
             hit(&mut e);
             e.call_reinforcements(&world, &ctx(players.clone()));
-            assert_eq!(e.mobs.len(), 2, "a flat dark floor always has room");
-            let pos = e.mobs[1].pos;
+            assert_eq!(zombies(&e), 2, "a flat dark floor always has room");
+            // A baby may have come on a chicken's back.
+            let pos = e.mobs.get(2).unwrap_or(&e.mobs[1]).pos;
             assert_eq!(pos, pos.floor(), "Java places it on the block corner");
             let d = pos.as_ivec3();
             assert_eq!(d.y, 64, "only the floor's top is valid ground");
@@ -356,9 +361,9 @@ fn caller_charges_cut_the_expected_reinforcement_count() {
             hit(&mut e);
             e.call_reinforcements(&world, &ctx(vec![player_at(2.5, 0.5)]));
         }
-        let count = e.mobs.len() - 1;
+        let count = zombies(&e) - 1;
         assert!((e.mobs[0].attributes().caller_charge - CALLER_CHARGE * count as f64).abs() < 1e-9);
-        assert!(e.mobs[1..].iter().all(|r| r.attributes().callee_charge));
+        assert!(e.mobs[1..].iter().all(|r| r.attributes().callee_charge || r.chicken_jockey()));
         total += count as f64;
     }
     let se = (var / trials as f64).sqrt();

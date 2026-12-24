@@ -86,18 +86,29 @@ pub struct Rocket {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// v1.14 Track 19: the stack launched, where it is more than a rocket
+    /// with these `fireworks` ([`super::brew::kept`]).
+    pub(super) own: Option<Stack>,
 }
 
 impl Rocket {
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`).
+    pub(super) fn shown(&self) -> Stack {
+        self.own.unwrap_or_else(|| Self::plain(self.fireworks))
+    }
+
+    fn plain(fireworks: Option<StackPayload>) -> Stack {
+        Stack { payload: fireworks, ..Stack::new(fw::FIREWORK_ROCKET, 1) }
+    }
+
     /// v1.0 gap Track 8e: the level file's copy (`FireworkRocketEntity`'s
     /// `Life`, `LifeTime`, `FireworksItem` and `ShotAtAngle`, with `Fire`).
     /// A rocket a glider holds is saved loose: Java doesn't save
     /// `attachedToEntity` either.
     pub(super) fn save(&self) -> Option<serde_json::Value> {
         use super::saved_projectiles::{owner_json, v3};
-        let stack = Stack { payload: self.fireworks, ..Stack::new(fw::FIREWORK_ROCKET, 1) };
         Some(serde_json::json!({
-            "item": crate::inventory::stack_to_string(Some(stack)),
+            "item": crate::inventory::stack_to_string(Some(self.shown())),
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "life": self.life,
@@ -115,13 +126,14 @@ impl Rocket {
         let pos = s::read_v3(&v["pos"])?;
         let owner = s::read_owner(&v["owner"]);
         let small = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
+        let fireworks = stack.payload.filter(|p| matches!(p.get(), Payload::Fireworks(_)));
         Some(Self {
             pos,
             previous_pos: pos,
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             life: small("life").unwrap_or(0),
             lifetime: small("lifetime").unwrap_or(0),
-            fireworks: stack.payload.filter(|p| matches!(p.get(), Payload::Fireworks(_))),
+            fireworks,
             owner: s::player_of(owner),
             attached: None,
             shot_at_angle: v["shot_at_angle"].as_bool().unwrap_or(false),
@@ -129,6 +141,7 @@ impl Rocket {
             shooter: s::mob_of(owner),
             fire: s::read_fire(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            own: super::brew::kept(&stack, Self::plain(fireworks)),
         })
     }
 
@@ -157,6 +170,7 @@ impl Rocket {
             shooter: None,
             fire: 0,
             portal_cooldown: 0,
+            own: super::brew::kept(stack, Self::plain(fireworks)),
         }
     }
 
@@ -201,6 +215,7 @@ impl Rocket {
             shooter: None,
             fire: 0,
             portal_cooldown: 0,
+            own: None,
         }
     }
 
@@ -517,9 +532,11 @@ impl Entities {
             .take(256)
             .map(|r| {
                 // v1.0 gap Track 8d: a seventh number, 1, when it burns.
+                // v1.14 Track 19: 2 more when it was shot at an angle.
                 let mut v = vec![r.pos.x, r.pos.y, r.pos.z, r.previous_pos.x, r.previous_pos.y, r.previous_pos.z];
-                if r.burning() {
-                    v.push(1.0);
+                let looks = u8::from(r.burning()) | u8::from(r.shot_at_angle) << 1;
+                if looks != 0 {
+                    v.push(f64::from(looks));
                 }
                 v
             })
@@ -535,7 +552,9 @@ impl Entities {
             let n: Vec<f64> = a.iter().filter_map(serde_json::Value::as_f64).collect();
             if (6..=7).contains(&n.len()) && n.iter().all(|x| x.is_finite()) {
                 let mut r = Rocket::replica(DVec3::new(n[0], n[1], n[2]), DVec3::new(n[3], n[4], n[5]));
-                r.fire = u16::from(n.get(6) == Some(&1.0));
+                let looks = n.get(6).map_or(0, |&l| l as u8);
+                r.fire = u16::from(looks & 1);
+                r.shot_at_angle = looks & 2 != 0;
                 self.fireworks.push(r);
             }
         }

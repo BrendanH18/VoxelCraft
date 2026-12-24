@@ -167,7 +167,7 @@ pub(super) enum Owner {
 fn fits(slot: Slot, stack: Option<&Stack>) -> bool {
     match (slot, stack) {
         (Slot::Head | Slot::MainHand | Slot::OffHand, _) | (_, None) => true,
-        (_, Some(s)) => crate::world::dispensing::equippable(s.item).map_or(Slot::MainHand, |e| e.slot) == slot,
+        (_, Some(s)) => crate::world::dispensing::equippable_of(s).map_or(Slot::MainHand, |e| e.slot) == slot,
     }
 }
 
@@ -213,7 +213,7 @@ impl<'a> Server<'a> {
             }
             Target::Entity(l, Key::Mob(m)) => {
                 let slot = equipment_slot(i)?;
-                Some(self.levels[l].entities.mobs.get(m)?.equipment.get(slot).copied())
+                Some(self.levels[l].entities.mobs.get(m)?.worn(slot).copied())
             }
             Target::Entity(l, Key::Item(n)) if i == 0 => {
                 let item = self.levels[l].entities.items.get(n)?;
@@ -272,7 +272,7 @@ impl<'a> Server<'a> {
                 }
                 match self.levels[l].entities.mobs.get_mut(m) {
                     Some(mob) => {
-                        mob.equipment.set(slot, stack);
+                        mob.set_worn(slot, stack);
                         true
                     }
                     None => false,

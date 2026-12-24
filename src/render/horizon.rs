@@ -20,7 +20,7 @@ pub(super) fn aerial_haze(p: &super::FrameParams) -> f32 {
     {
         return 0.0;
     }
-    let height = (p.camera.y - f64::from(crate::world::terrain::SEA_LEVEL)) as f32;
+    let height = (p.camera.y - super::air::sea_level(p)) as f32;
     let t = ((height - 32.0) / 64.0).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

@@ -25,7 +25,7 @@ impl Palette for OutpostPalette {
 }
 
 fn surface(g: &Generator, x: i32, z: i32) -> i32 {
-    g.column(x, z).height.max(SEA_LEVEL - 1)
+    g.column(x, z).height.max(g.sea_surface())
 }
 
 pub(super) fn build(g: &Generator, centre: IVec2, seed: u64) -> Built {
@@ -76,7 +76,7 @@ pub(super) fn paint(g: &Generator, built: &Built, blocks: &mut [Block; CHUNK_VOL
             &OutpostPalette
         },
         &jigsaw::Ground {
-            surface: &|x, z| g.terrain_column(x, z).height.max(SEA_LEVEL - 1),
+            surface: &|x, z| g.terrain_column(x, z).height.max(g.sea_surface()),
             solid: &|x, z| g.terrain_column(x, z).height,
         },
         blocks,

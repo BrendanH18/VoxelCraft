@@ -26,7 +26,7 @@ use super::registered::{Reg, Slot as S, r};
 use super::selector::{JUMP, LOOK, MOVE, every_tick, reduced, spec};
 use super::{Ai, JavaGoals, Mob};
 use crate::entity::{Ctx, MobWorld, Rng};
-use crate::world::{block::Block, terrain::SEA_LEVEL};
+use crate::world::block::Block;
 
 /// `MoveToBlockGoal`'s search and stay state.
 #[derive(Clone, Copy, Debug, Default)]
@@ -121,8 +121,23 @@ impl Mob {
     }
 
     /// `Turtle.hasEgg`.
-    fn has_egg(&self) -> bool {
+    pub(crate) fn has_egg(&self) -> bool {
         self.animal.as_ref().is_some_and(|a| a.pregnant)
+    }
+
+    /// v1.14 Track 13: `Turtle.isLayingEgg`.
+    pub(crate) fn laying_egg(&self) -> bool {
+        self.turtle().is_some_and(|t| t.lay_counter > 0)
+    }
+
+    /// v1.14 Track 13: a guest's turtle shows what the host's carries.
+    pub(crate) fn show_eggs(&mut self, carries: bool, laying: bool) {
+        if let Some(a) = &mut self.animal {
+            a.pregnant = carries;
+        }
+        if laying || self.turtle().is_some() {
+            self.turtle_mut().lay_counter = i32::from(laying);
+        }
     }
 
     fn home(&self) -> IVec3 {
@@ -345,7 +360,7 @@ impl Mob {
                 let dx = rng.next_int(1025) as i32 - 512;
                 let mut dy = rng.next_int(9) as i32 - 4;
                 let dz = rng.next_int(1025) as i32 - 512;
-                if dy as f64 + pos.y > (SEA_LEVEL - 1) as f64 {
+                if dy as f64 + pos.y > (w.sea_level() - 1) as f64 {
                     dy = 0;
                 }
                 let t = self.turtle_mut();

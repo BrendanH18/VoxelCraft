@@ -57,6 +57,10 @@ impl PlayerSession {
     /// Lectern buttons 1, 2 and 100 + n: turn to `page`.
     pub fn turn_lectern_page(&self, world: &mut World, pos: IVec3, page: i64) -> Result<bool, &'static str> {
         self.usable_lectern(world, pos)?;
+        // `handleContainerButtonClick`.
+        if !self.mode.can_interact() {
+            return Err("spectators turn no pages");
+        }
         Ok(world.set_lectern_page(pos, page))
     }
 

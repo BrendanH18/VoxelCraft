@@ -480,7 +480,6 @@ impl Entities {
             if s.tick_count % 10 == 0 {
                 w.health = (w.health + 10.0).min(MAX_HEALTH);
             }
-            self.wither_particles(i);
             return;
         }
         let w_pos = self.mobs[i].pos;
@@ -582,7 +581,6 @@ impl Entities {
             let w = &mut self.mobs[i];
             w.health = (w.health + 1.0).min(MAX_HEALTH);
         }
-        self.wither_particles(i);
     }
 
     /// `performRangedAttack(head, x, y, z, dangerous)`: a skull from the
@@ -595,32 +593,6 @@ impl Entities {
         let uid = w.uid;
         self.wither_skulls.push(Skull::new(from, dir, dangerous, Some(uid)));
         self.sculk.shot(from, crate::world::vibration::EventSource::mob(uid));
-    }
-
-    /// The Wither's smoke at each head, its armor's motes and the charge's
-    /// swirl (`aiStep`'s particles, a few a tick).
-    fn wither_particles(&mut self, i: usize) {
-        let w = &self.mobs[i];
-        let (pos, yrot) = (w.pos, w.yrot());
-        let charging = w.wither.as_ref().is_some_and(|s| s.invul > 0);
-        let armored = powered(w);
-        for h in 0..3 {
-            let mut smoke = crate::particles::Burst::new(crate::particles::Kind::Smoke, head_pos(pos, yrot, h), 1);
-            smoke.spread = DVec3::splat(0.3);
-            self.particles.push(crate::particles::Request::Burst(smoke));
-            if armored && self.rng.next_int(4) == 0 {
-                let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, head_pos(pos, yrot, h), 1);
-                b.spread = DVec3::splat(0.3);
-                b.color = Some([0.7, 0.7, 0.5, 1.0]);
-                self.particles.push(crate::particles::Request::Burst(b));
-            }
-        }
-        if charging {
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * 1.65, 3);
-            b.spread = DVec3::new(1.0, 1.65, 1.0);
-            b.color = Some([0.7, 0.7, 0.9, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(b));
-        }
     }
 
     /// The Wither's `FlyingPathNavigation.tick` after its goals set or
@@ -859,7 +831,7 @@ impl Entities {
                 killed.push((m.kind, m.pos));
             }
         }
-        self.particles.push(crate::particles::Request::Explosion { pos: center, large: power >= 2.0 });
+        self.particles.push(crate::particles::explosion(center, power >= 2.0 && breaks_blocks));
         for (kind, pos) in killed {
             events.push(EntityEvent::WitherRose { pos });
             self.allay_equipment_drops(kind, pos);
@@ -989,7 +961,7 @@ impl Mob {
             !world.block(p).is_some_and(|b| b.holds_water())
                 && caps.malus.get(super::path::static_type(world, p)) == 0.0
         };
-        let in_world = |p: IVec3| (crate::world::chunk::WORLD_MIN_Y..crate::world::chunk::WORLD_MAX_Y).contains(&p.y);
+        let in_world = |p: IVec3| (world.min_y()..crate::world::chunk::WORLD_MAX_Y).contains(&p.y);
         let mut best: Option<(f32, IVec3)> = None;
         for _ in 0..10 {
             let Some(d) = direction_within(rng, f64::from(h), v, 0, view) else { continue };
@@ -1170,7 +1142,7 @@ impl Skull {
         let steps = (delta.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 return Some(Hit::Block);
             }
             self.pos = next;

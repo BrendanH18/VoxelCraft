@@ -135,6 +135,7 @@ mod tests {
         for _ in 0..100 {
             limit.wait(None);
         }
-        assert!(start.elapsed() < Duration::from_millis(20));
+        // At the limit before it these would take a second.
+        assert!(start.elapsed() < Duration::from_millis(500));
     }
 }

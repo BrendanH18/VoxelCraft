@@ -71,6 +71,10 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
     if stack.item == Item::SHIELD {
         return Some(Mesh { quads: shield(stack), display: SHIELD });
     }
+    // v1.14 Track 6: a potion in a colour of its own.
+    if let Some(m) = super::potion_icons::mesh(stack) {
+        return Some(m);
+    }
     match stack.item.block() {
         // v1.4 Track 4: `DecoratedPotSpecialRenderer`, the pot with its sides.
         Some(crate::world::utilities::DECORATED_POT) => {
@@ -134,25 +138,6 @@ const SPYGLASS_IN_HAND: [Element; 2] = {
     ]
 };
 
-/// v1.0 gap track 6d: Java's `TridentModel` in item model space: its parts
-/// (pixels) through the `minecraft:trident` special model's
-/// `transformation`, a scale of (1, -1, -1), so the spikes point up and the
-/// shaft hangs 27/16 below: the pole, the base, the left, middle and right
-/// spikes, sampling [`TRIDENT_MODEL`].
-const TRIDENT_IN_HAND: [Element; 5] = {
-    const fn all(side: [f32; 4], end: [f32; 4]) -> [Option<[f32; 4]>; 6] {
-        [Some(side), Some(side), Some(end), Some(end), Some(side), Some(side)]
-    }
-    const SPIKE: [Option<[f32; 4]>; 6] = all([6., 0., 7., 4.], [6., 0., 7., 1.]);
-    [
-        ([-0.5, -27., -0.5], [0.5, -2., 0.5], all([0., 0., 1., 16.], [0., 0., 1., 1.])),
-        ([-1.5, -2., -0.5], [1.5, 0., 0.5], all([2., 0., 5., 2.], [2., 0., 5., 1.])),
-        ([-2.5, -1., -0.5], [-1.5, 3., 0.5], SPIKE),
-        ([-0.5, 0., -0.5], [0.5, 4., 0.5], SPIKE),
-        ([1.5, -1., -0.5], [2.5, 3., 0.5], SPIKE),
-    ]
-};
-
 /// v1.0 gap track 6d: the model Java switches `stack` to in a hand (its
 /// item definition's `display_context` select falls back to it outside
 /// slots, the ground, frames and shelves): the trident's `TridentModel`
@@ -164,7 +149,7 @@ pub fn in_hand_mesh(stack: &Stack) -> Option<Mesh> {
     }
     if stack.item == crate::weapons::TRIDENT {
         Some(Mesh {
-            quads: element_quads(&TRIDENT_IN_HAND, [TRIDENT_MODEL; 6]),
+            quads: crate::entity::model::flying::held_trident::quads(TRIDENT_MODEL),
             display: super::item_display::TRIDENT_IN_HAND,
         })
     } else if stack.item == Item::SPYGLASS {
@@ -192,7 +177,7 @@ pub fn has_mesh_for(stack: &Stack) -> bool {
     match crate::resource_pack::models::item_kind(stack) {
         Kind::Mesh | Kind::Nothing => true,
         Kind::Flat => false,
-        Kind::Own => has_mesh(stack.item),
+        Kind::Own => has_mesh(stack.item) || super::potion_icons::colour(stack).is_some(),
     }
 }
 
@@ -294,10 +279,12 @@ fn shield(stack: &Stack) -> Vec<Quad> {
     for (x0, y0, x1, y1) in
         [(-6.0, -11.0, 6.0, -10.0), (-6.0, 10.0, 6.0, 11.0), (-6.0, -10.0, -5.0, 10.0), (5.0, -10.0, 6.0, 10.0)]
     {
+        // The foot is the picture's last row: the plate is taller than it.
+        let down = if y0 == 10.0 { 5.0 } else { 11.0 };
         out.push(flat(
             rect(x0, y0, x1, y1, front),
             iron,
-            spread(x0 + 8.0, y0 + 11.0, x1 + 8.0, y1 + 11.0).map(|[u, v]| [u, v.min(1.0)]),
+            spread(x0 + 8.0, y0 + down, x1 + 8.0, y1 + down).map(|[u, v]| [u, v.min(1.0)]),
             None,
         ));
     }
@@ -416,8 +403,9 @@ pub const DRIPLEAF_LEAF: u16 = TEX + 2;
 pub const DRIPLEAF_STEM: u16 = TEX + 3;
 /// v1.0 gap track 6d: the spyglass's in-hand model's texture (Java's
 /// `item/spyglass_model` layout: the eyepiece, narrow tube, wide tube and
-/// lens down columns 0-1) and the trident's in-hand model's (the shaft
-/// down column 0, the base at (2, 0), the spikes at (6, 0)).
+/// lens down columns 0-1) and the trident's in-hand model's: the thrown
+/// one's sheet, laid out again (v1.14 Track 19,
+/// `entity::model::flying::held_trident`).
 pub const SPYGLASS_MODEL: u16 = TEX + 4;
 pub const TRIDENT_MODEL: u16 = TEX + 5;
 /// v1.0 gap track 6f: the hopper's `#top` (the rim's top, a ring two
@@ -558,18 +546,7 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
             let glint = (y == 0 || y == 13) && x == 0;
             rgba(shade(c, if glint { 1.3 } else { grain * side }))
         }
-        TRIDENT_MODEL => {
-            // The shaft down column 0, the base at (2..5, 0..2), the spikes
-            // at (6, 0..4) with a bright tip, in the thrown trident's teals.
-            let c = match (x, y) {
-                (0, _) => [58, 116, 108],
-                (2..=4, 0..=1) => [96, 182, 168],
-                (6, 0) => [168, 236, 222],
-                (6, 1..=3) => [110, 200, 186],
-                _ => return [0; 4],
-            };
-            rgba(shade(c, grain))
-        }
+        TRIDENT_MODEL => crate::entity::model::flying::held_trident::pixel(x, y),
         HOPPER_TOP => {
             // The rim's top: a ring two texels wide in the hopper's
             // outside grey, lit on its outer edge and darker on the inner
@@ -657,6 +634,41 @@ mod tests {
             assert!(mesh.lowest(Context::Ground).abs() < 0.5, "{item:?}");
         }
         assert!(mesh(&Stack::new(Item::STICK, 1)).is_none());
+    }
+
+    /// Nothing is culled in a hand, so where the near plane cuts a raised
+    /// trident's shaft open, its end would show through the head it meets.
+    #[test]
+    fn no_face_of_a_trident_in_hand_lies_against_another() {
+        let quads = in_hand_mesh(&Stack::new(crate::weapons::TRIDENT, 1)).unwrap().quads;
+        let bounds = |q: &Quad| {
+            let from = q.corners.into_iter().reduce(Vec3::min).unwrap();
+            (from, q.corners.into_iter().reduce(Vec3::max).unwrap())
+        };
+        for (i, a) in quads.iter().enumerate() {
+            for b in quads.iter().filter(|b| b.normal == -a.normal) {
+                let ((a0, a1), (b0, b1)) = (bounds(a), bounds(b));
+                assert!(!(a0.cmpge(b0).all() && a1.cmple(b1).all()), "face {i}: {a0} to {a1}");
+            }
+        }
+    }
+
+    /// A face whose corners share one line of its picture shows noise: which
+    /// pixel each point takes is down to rounding.
+    #[test]
+    fn a_shields_faces_each_cover_some_of_their_picture() {
+        let banner = Stack::new(crate::content::banner_patterns::banner_item(DyeColor::Red), 1);
+        let decorated =
+            crate::content::banner_patterns::shield_decoration(&[Stack::new(Item::SHIELD, 1), banner]).unwrap();
+        for stack in [Stack::new(Item::SHIELD, 1), decorated] {
+            for (i, q) in mesh(&stack).unwrap().quads.iter().enumerate() {
+                for axis in 0..2 {
+                    let at = q.uv.map(|uv| uv[axis]);
+                    let [low, high] = [at.iter().copied().fold(1.0, f32::min), at.iter().copied().fold(0.0, f32::max)];
+                    assert!(high - low > 0.05, "face {i} of {:?}: {:?}", stack.item, q.uv);
+                }
+            }
+        }
     }
 
     #[test]

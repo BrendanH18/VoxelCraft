@@ -317,7 +317,10 @@ impl Mob {
         self.path_move = false;
         self.ai = super::Ai::Idle;
         self.lift = false;
-        self.fuse = 0.0;
+        // One lit by hand burns on (`Creeper.tick`).
+        if !self.ignited {
+            self.fuse = 0.0;
+        }
         self.swelling = false;
         if let Some(f) = self.fox.as_mut() {
             (f.sitting, f.crouching) = (false, false);
@@ -335,6 +338,13 @@ impl Mob {
     ) -> (Option<DVec3>, f64) {
         let ticks = ((dt / crate::entity::motion::TICK).round() as i32).max(1);
         s.wait = (s.wait - ticks).max(0);
+        // v1.14 Track 5: a creeper lit by hand goes off whatever it does.
+        if self.ignited {
+            self.creeper_swell(events);
+            if self.dying.is_some() {
+                return (None, 0.0);
+            }
+        }
         // `FloatGoal`, which only holds `JUMP`.
         if self.kind.floats() && self.ground_moves(world) && self.float_can_use(world) && rng.next_f32() < 0.8 {
             self.jump = true;
@@ -425,7 +435,7 @@ impl Mob {
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
         // No column has a path above or below the world.
-        let (low, high) = (f64::from(crate::world::chunk::WORLD_MIN_Y), 320.0);
+        let (low, high) = (f64::from(world.min_y()), 320.0);
         let goal = DVec3::new(goal.x, goal.y.clamp(low, high), goal.z);
         let goal = self.pos + (goal - self.pos).clamp_length_max(AHEAD);
         if self.kind.is_cube() {

@@ -79,19 +79,23 @@ impl KeyBinds {
         self.mods.get()?.get(i)
     }
 
-    /// What else the row's key does.
+    /// What else the row's key does. A debug key works only with the debug
+    /// modifier held, and a mod's key doesn't get that press, so those two
+    /// never clash.
     fn conflicts(&self, keys: &Bindings, row: Row) -> Vec<&str> {
         let mods = self.mods.get().map_or(&[][..], |m| m);
         match row {
             Row::Action(a) => {
                 let own = keys.conflicts(a).map(|a| a.label());
+                let mods = if a.with_modifier() { &[] } else { mods };
                 own.chain(keys.mods_on(keys.get(a), mods).map(|k| k.label.as_str())).collect()
             }
             Row::Mod(i) => {
                 let Some(key) = mods.get(i) else { return Vec::new() };
                 let input = keys.get_mod(key);
                 let others = keys.mods_on(input, mods).filter(|k| k.name != key.name);
-                keys.actions(input).map(|a| a.label()).chain(others.map(|k| k.label.as_str())).collect()
+                let own = keys.actions(input).filter(|a| !a.with_modifier()).map(|a| a.label());
+                own.chain(others.map(|k| k.label.as_str())).collect()
             }
         }
     }
@@ -129,6 +133,10 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
 
     fn title(&self, _: &H) -> String {
         "Key Binds".into()
+    }
+
+    fn captures_key(&self) -> bool {
+        self.selected.is_some()
     }
 
     fn list(&self, _: &H, (sw, sh): Size) -> Option<Rect> {
@@ -295,5 +303,45 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mod_key(id: &str, code: KeyCode) -> ModKey {
+        ModKey {
+            name: format!("m:{id}"),
+            mod_id: "m".into(),
+            mod_name: "M".into(),
+            id: id.into(),
+            label: id.into(),
+            default: Input::Key(code),
+            pad: None,
+        }
+    }
+
+    /// The letters `sdk/rust/src/key.rs` calls free are: the debug keys on
+    /// some of them work only with F3 held, and take that press.
+    #[test]
+    fn a_mods_key_clashes_with_what_it_is_pressed_with_and_not_with_debug_keys() {
+        use KeyCode::*;
+        let mut keys = Bindings::default();
+        let free = [KeyB, KeyI, KeyJ, KeyK, KeyN, KeyO, KeyU, KeyY, KeyZ];
+        let list: Vec<ModKey> = free.iter().map(|&code| mod_key(&format!("{code:?}"), code)).collect();
+        let binds = KeyBinds::default();
+        binds.mods.set(list.into()).unwrap();
+        for (i, code) in free.into_iter().enumerate() {
+            assert!(binds.conflicts(&keys, Row::Mod(i)).is_empty(), "{code:?}");
+        }
+        for a in [Action::ShowHitboxes, Action::CopyData, Action::CycleSpectator] {
+            assert!(a.with_modifier());
+            assert!(binds.conflicts(&keys, Row::Action(a)).is_empty(), "{}", a.label());
+        }
+        // A key both are pressed with is still marked on both, defaults or not.
+        keys.set(Action::Advancements, Input::Key(KeyB));
+        assert_eq!(binds.conflicts(&keys, Row::Mod(0)), ["Advancements"]);
+        assert_eq!(binds.conflicts(&keys, Row::Action(Action::Advancements)), ["Show Hitboxes", "KeyB"]);
     }
 }

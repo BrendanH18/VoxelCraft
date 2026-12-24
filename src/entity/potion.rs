@@ -9,7 +9,7 @@ use glam::DVec3;
 use super::projectile_tick::ProjectileTick;
 use super::{Ctx, EntityEvent, Mob, MobKind, PlayerId};
 use crate::potion::Potion;
-use crate::simulation::effects::Effect;
+use crate::simulation::effects::{Active, Effect};
 
 /// A player's throw speed (Java's 0.5 blocks a tick).
 pub const THROW_SPEED: f64 = 10.0;
@@ -27,6 +27,10 @@ const MAX_FLIGHT: f32 = 30.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThrownPotion {
     pub potion: Potion,
+    /// v1.14 Track 6: the stack thrown, where it holds more than `potion`
+    /// ([`super::brew`]); Track 19: or is more in any way
+    /// ([`super::brew::kept`]).
+    pub own: Option<crate::inventory::Stack>,
     pub lingering: bool,
     /// The throwing player; witches throw with `None`.
     pub owner: Option<PlayerId>,
@@ -61,7 +65,45 @@ pub fn aim_up(dir: DVec3) -> DVec3 {
     flat * pitch.cos() + DVec3::Y * pitch.sin()
 }
 
+/// A potion, and the stack that holds more than it.
+type Brew = (Potion, Option<crate::inventory::Stack>);
+
 impl ThrownPotion {
+    /// v1.14 Track 19: `Entity.tickCount`, for how it is drawn.
+    pub(super) fn ticks(&self) -> u32 {
+        (self.age * 20.0).round() as u32
+    }
+
+    /// v1.14 Track 19: a guest's copy, `ticks` old.
+    pub(super) fn set_ticks(&mut self, ticks: u32) {
+        self.age = ticks as f32 / 20.0;
+    }
+
+    /// v1.14 Track 19: the stack it is drawn as (`getItem`). A guest knows
+    /// only the colour of contents of their own, on a splash potion.
+    pub(super) fn shown(&self) -> crate::inventory::Stack {
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        match (self.own, self.lingering) {
+            (Some(own), true) => Stack { item: Item::LINGERING_POTION, ..own },
+            (Some(own), false) => own,
+            (None, true) => Stack::lingering_potion(self.potion),
+            (None, false) => Stack::new(Item::splash_potion(self.potion), 1),
+        }
+    }
+
+    /// v1.14 Track 19: thrown from `stack`, whose potion it already has.
+    pub(super) fn of(mut self, stack: &crate::inventory::Stack) -> Self {
+        self.own = None;
+        self.own = super::brew::kept(stack, self.shown());
+        self
+    }
+
+    /// The colour of its liquid and of its splash (`PotionContents.getColor`).
+    pub fn colour(&self) -> [u8; 3] {
+        super::brew::colour(self.own).unwrap_or_else(|| self.potion.colour())
+    }
+
     /// v1.0 gap Track 8e: the level file's copy, with its fire.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
@@ -86,6 +128,7 @@ impl ThrownPotion {
         if self.left_owner {
             v["left_owner"] = true.into();
         }
+        super::brew::save(self.own, &mut v);
         v
     }
 
@@ -101,6 +144,7 @@ impl ThrownPotion {
         Some(Self {
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             potion: Potion::from_id(v["potion"].as_str()?)?,
+            own: super::brew::saved(v),
             lingering: v["lingering"].as_bool().unwrap_or(false),
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).map(PlayerId),
             thrower: v["thrower"].as_u64().and_then(|u| u32::try_from(u).ok()),
@@ -128,6 +172,7 @@ impl ThrownPotion {
         Self {
             portal_cooldown: 0,
             potion,
+            own: None,
             lingering: false,
             owner: None,
             thrower: None,
@@ -144,6 +189,7 @@ impl ThrownPotion {
         Self {
             portal_cooldown: 0,
             potion,
+            own: None,
             lingering: false,
             owner,
             thrower: None,
@@ -189,7 +235,7 @@ impl ThrownPotion {
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid()) {
+            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 let cell = next.floor().as_ivec3();
                 events.push(super::projectile::block_hit(
                     cell,
@@ -264,7 +310,7 @@ impl ThrownPotion {
                 return false;
             }
         }
-        !(self.age >= MAX_FLIGHT || self.pos.y < -128.0)
+        self.age < MAX_FLIGHT && !crate::physics::below_world(world, self.pos)
     }
 
     /// R12e: `Projectile.isOutsideOwnerCollisionRange`: no box of its
@@ -295,25 +341,34 @@ impl ThrownPotion {
     }
 
     fn shatter<W: ?Sized>(&self, tick: &mut ProjectileTick<'_, W>) {
-        tick.events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
+        tick.events.push(EntityEvent::PotionSplashed {
+            pos: self.pos,
+            colour: self.colour(),
+            instant: super::brew::instant(self.own, self.potion),
+        });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`
         // only when it has effects: a lingering water, awkward, mundane or
         // thick potion leaves no cloud.
         let by = self.owner.map(super::trident::Owner::Player).or(self.thrower.map(super::trident::Owner::Mob));
-        if self.potion.is_water() {
+        if super::brew::is_water(self.own, self.potion) {
             let cause = crate::simulation::damage::Cause::potion_magic(by, false);
             splash_water(tick, self.pos, self.owner, cause);
         }
-        if !self.potion.has_effects() {
+        if super::brew::effects(self.own, Some(self.potion)).next().is_none() {
             return;
         }
         if self.lingering {
-            tick.events.push(EntityEvent::LingeringCloud { pos: self.pos, potion: self.potion, owner: self.owner });
+            tick.events.push(EntityEvent::LingeringCloud {
+                pos: self.pos,
+                potion: self.potion,
+                own: self.own.and_then(|s| super::brew::own(&s)),
+                owner: self.owner,
+            });
         } else {
             let cause = crate::simulation::damage::Cause::potion_magic(by, false);
-            splash_by(tick, self.potion, self.owner, cause, self.pos, self.age);
-            splash_dragons(self.potion, self.owner, self.pos, self.age, tick.boss, tick.events);
+            splash_by(tick, (self.potion, self.own), self.owner, cause, self.pos, self.age);
+            splash_dragons((self.potion, self.own), self.owner, self.pos, self.age, tick.boss, tick.events);
         }
     }
 }
@@ -422,14 +477,14 @@ fn splash_intensity(pos: DVec3, age: f32, min: DVec3, max: DVec3) -> Option<f64>
 /// Harming through `hurtServer` (its body; only a player's potion takes
 /// health), Healing through `heal`.
 fn splash_dragons(
-    potion: Potion,
+    (potion, own): Brew,
     owner: Option<PlayerId>,
     pos: DVec3,
     age: f32,
     boss: &super::dragon::Boxes,
     events: &mut Vec<EntityEvent>,
 ) {
-    for (effect, amplifier, _) in potion.effects() {
+    for Active { effect, amplifier, .. } in super::brew::effects(own, Some(potion)) {
         for &(hit, feet) in &boss.dragons {
             let (min, max) = super::dragon::WILD_SHAPE.aabb(feet);
             let Some(scale) = splash_intensity(pos, age, min, max) else { continue };
@@ -468,21 +523,29 @@ pub(super) fn splash<W: ?Sized>(
     age: f32,
 ) {
     let cause = crate::simulation::damage::Cause::potion_magic(owner.map(super::trident::Owner::Player), false);
-    splash_by(tick, potion, owner, cause, pos, age);
+    splash_by(tick, (potion, None), owner, cause, pos, age);
 }
 
 /// [`splash`], the harm to players dealt as `cause` (v1.0 gap Track 8g:
 /// `indirectMagic(potion, owner)`).
 pub(super) fn splash_by<W: ?Sized>(
     tick: &mut ProjectileTick<'_, W>,
-    potion: Potion,
+    (potion, own): Brew,
     owner: Option<PlayerId>,
     cause: crate::simulation::damage::Cause,
     pos: DVec3,
     age: f32,
 ) {
     let (ctx, mobs, rng, events) = (tick.ctx, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events);
-    for (effect, amplifier, ticks) in potion.effects() {
+    // `ThrownSplashPotion.onHitAsPotion`: `(int)(scale * duration *
+    // durationScale + 0.5)`; an endless effect stays endless.
+    let lasts = super::brew::scale(own, DURATION_SCALE);
+    let shorter = |active: Active, scale: f64| match active.is_infinite() {
+        true => active,
+        false => Active { ticks: (scale * f64::from(active.ticks) * f64::from(lasts) + 0.5) as u32, ..active },
+    };
+    for active in super::brew::effects(own, Some(potion)) {
+        let Active { effect, amplifier, .. } = active;
         for t in ctx.players.iter().filter(|t| t.alive) {
             let (min, max) = t.shape.aabb(t.pos);
             let Some(scale) = splash_intensity(pos, age, min, max) else { continue };
@@ -496,9 +559,9 @@ pub(super) fn splash_by<W: ?Sized>(
                     events.push(EntityEvent::PlayerMagic { player: t.id, amount: -amount, cause });
                 }
                 _ => {
-                    let ticks = (scale * f64::from(ticks) * f64::from(DURATION_SCALE) + 0.5) as u32;
-                    if ticks > 20 {
-                        events.push(EntityEvent::PlayerEffect { player: t.id, effect, amplifier, ticks });
+                    let active = shorter(active, scale);
+                    if !active.ends_within(20) {
+                        events.push(EntityEvent::potion_effect(t.id, active));
                     }
                 }
             }
@@ -514,9 +577,9 @@ pub(super) fn splash_by<W: ?Sized>(
                 let Some(scale) = splash_intensity(pos, age, min, max) else {
                     continue;
                 };
-                let duration = (scale * f64::from(ticks) * f64::from(DURATION_SCALE) + 0.5) as u32;
-                if duration > 20 {
-                    mob.effects.add(effect, amplifier, duration);
+                let active = shorter(active, scale);
+                if !active.ends_within(20) {
+                    mob.effects.add_instance(active);
                 }
             }
         }
@@ -527,9 +590,9 @@ pub(super) fn splash_by<W: ?Sized>(
                 }
                 let (min, max) = mob.aabb();
                 let Some(scale) = splash_intensity(pos, age, min, max) else { continue };
-                let ticks = (scale * f64::from(ticks) * f64::from(DURATION_SCALE) + 0.5) as u32;
-                if ticks > 20 {
-                    mob.weakness_left = mob.weakness_left.max(ticks as f32 / 20.0);
+                let active = shorter(active, scale);
+                if !active.ends_within(20) {
+                    mob.weakness_left = mob.weakness_left.max(active.ticks as f32 / 20.0);
                 }
             }
         }

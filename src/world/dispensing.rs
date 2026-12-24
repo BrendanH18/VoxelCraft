@@ -209,8 +209,19 @@ pub fn behaviour(item: Item) -> Behaviour {
     Behaviour::Default
 }
 
+/// [`behaviour`] for a stack: one with its own `equippable` is put on
+/// (`DispenserBlock.getDefaultDispenseMethod`) where its item has no
+/// behaviour of its own, and one without the component isn't.
+pub fn behaviour_of(stack: &Stack) -> Behaviour {
+    match behaviour(stack.item) {
+        Behaviour::Default if stack.equippable().is_some() => Behaviour::Equipment,
+        Behaviour::Equipment if stack.removes("equippable") => Behaviour::Default,
+        own => own,
+    }
+}
+
 /// `Equippable.allowedEntities`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Allowed {
     /// No restriction.
     Any,
@@ -226,6 +237,8 @@ pub enum Allowed {
     Saddle,
     /// Wolf armour.
     Wolf,
+    /// v1.14 Track 6: whom a stack's own `equippable` lets wear it.
+    Own(&'static crate::inventory::own::Equippable),
 }
 
 impl Allowed {
@@ -258,16 +271,35 @@ impl Allowed {
                 ) || is_nautilus(kind)
             }
             Allowed::Wolf => kind == MobKind::Wolf,
+            Allowed::Own(own) => own.worn_by(&crate::entity::draw_distance::java_name(kind)),
+        }
+    }
+
+    /// [`Self::admits`] for a player or an armor stand, by Java id.
+    pub fn admits_type(self, entity: &str) -> bool {
+        match self {
+            Allowed::Any => true,
+            Allowed::Own(own) => own.worn_by(entity),
+            _ => false,
         }
     }
 }
 
 /// An item's `EQUIPPABLE` component: its slot and who may wear it. Every
 /// one in 26.3 is `dispensable`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Equippable {
     pub slot: Slot,
     pub allowed: Allowed,
+}
+
+/// The `EQUIPPABLE` component of a stack: its own, or its item's.
+pub fn equippable_of(stack: &Stack) -> Option<Equippable> {
+    match stack.equippable() {
+        Some(own) => Some(Equippable { slot: own.slot, allowed: Allowed::Own(own) }),
+        None if stack.removes("equippable") => None,
+        None => equippable(stack.item),
+    }
 }
 
 /// The `EQUIPPABLE` component of `item`, if it has one.
@@ -553,7 +585,7 @@ impl World {
     /// Unbreaking may spare each point; a worn-out tool is gone.
     pub(super) fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
         let Some(mut stack) = self.container_stack(p, slot) else { return };
-        let Some(max) = stack.item.durability() else { return };
+        let Some(max) = stack.durability() else { return };
         let uses = (0..amount).filter(|_| crate::enchant::wears(stack.enchants, false, crate::enchant::roll())).count();
         stack.damage = stack.damage.saturating_add(uses as u16);
         self.set_container_stack(p, slot, (stack.damage < max).then_some(stack));
@@ -588,7 +620,7 @@ impl World {
             let front = p + r::direction(facing);
             let one = Stack { count: 1, ..stack };
             let outcome =
-                match behaviour(stack.item) {
+                match behaviour_of(&stack) {
                     Behaviour::Equipment => {
                         if entities.equip_dispensed(front, one, players) {
                             Outcome::Consume

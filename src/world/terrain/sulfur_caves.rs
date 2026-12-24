@@ -38,7 +38,7 @@ impl Generator {
     /// the sulfur caves.
     fn sulfur_cell(&self, columns: &ChunkColumns, x: usize, y: i32, z: usize) -> bool {
         let c = columns.at(x, z);
-        crate::world::deep_dark::cave_biome(self.generation, &c.climate, c.height, y) == Some(Biome::SulfurCaves)
+        self.cave_biome_in(&c.climate, c.height, y) == Some(Biome::SulfurCaves)
     }
 
     /// Whether any column of this chunk can hold sulfur caves (the climate
@@ -47,7 +47,7 @@ impl Generator {
         (0..CHUNK_SIZE).any(|z| {
             (0..CHUNK_SIZE).any(|x| {
                 let c = columns.at(x, z);
-                crate::world::biome::cave_in(&c.climate, 40, true) == Some(Biome::SulfurCaves)
+                self.cave_biome_under(&c.climate, 40) == Some(Biome::SulfurCaves)
             })
         })
     }
@@ -85,9 +85,7 @@ impl Generator {
     /// R7c: [`Generator::sulfur_bands`] at one block of stone or deepslate
     /// in column `col`: what generation 7's features see of the strata.
     pub(super) fn sulfur_band(&self, noise: &Perlin, col: &super::Column, p: IVec3) -> Option<Block> {
-        if crate::world::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y)
-            != Some(Biome::SulfurCaves)
-        {
+        if self.cave_biome_in(&col.climate, col.height, p.y) != Some(Biome::SulfurCaves) {
             return None;
         }
         band_at(noise, p)

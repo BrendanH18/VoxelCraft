@@ -23,7 +23,9 @@ by Java 26.3's 0.2f before flooring (shared player environment and landing tests
 
 Barrels face `getNearestLookingDirection().getOpposite()`, so placing one while
 looking mostly down or up opens it upward or downward (ids 2523 and 2524,
-`barrels_open_vertically_when_placed_looking_up_or_down`).
+`barrels_open_vertically_when_placed_looking_up_or_down`). While somebody
+looks inside, the block is its open state (32562–32567, `world::turned_blocks`)
+and its front shows the open top.
 
 Current simplifications: lectern books, loom banners, cartography maps,
 stonecutter UI and wall/ceiling grindstones (twelve attach/facing states and
@@ -41,8 +43,8 @@ Blast-furnace equipment recycling is not yet implemented.
 
 ## Generation
 
-`/locate village` or `/locate structure village` locates the nearest valid
-start. Only the Overworld generates villages: plains, desert, savanna,
+`/locate village` or `/locate structure village` locates the first valid
+start going outwards ([how](overworld-structures.md#how-a-search-works)). Only the Overworld generates villages: plains, desert, savanna,
 taiga and the generator's snowy biome map directly to the five Java sets.
 Placement uses Java's 16-block chunks, 34 spacing, 8 separation,
 10387312 salt, linear spread and legacy Java random, including negative
@@ -219,7 +221,7 @@ blocks), idle from 11000 and rest from 12000; babies play from 3000 to 6000
 and from 10000. Residents walk toward work, the bell or home, open wooden
 doors, sleep near their beds, and flee zombies, husks, drowned and zombie
 villagers within eight blocks, vexes within 8, vindicators and zoglins
-within 10, evokers, illusioners and ravagers within 12 and pillagers within 15. Sleeping villagers lie down. Unloaded or distant residents freeze
+within 10, evokers, illusioners and ravagers within 12 and pillagers within 15. Sleeping villagers lie down, and get up beside their beds. Unloaded or distant residents freeze
 and remain saved; their POIs leave the loaded index when chunks unload.
 
 Right-click a villager to see prices, stock, rank and level progress. Controller
@@ -253,6 +255,9 @@ Villagers that reach their bed snap onto the head half, face along it and lie wi
 head on the pillow (Java's sleeping pose: feet slid back `eyeHeight - 0.1`; the lying-down
 animation is not interpolated, and the render is covered by a pose test, not a screenshot).
 Villager-opened doors close again one second after no villager is within 1.6 blocks.
+A player who uses a bed a villager is asleep in turns it out: it stands up beside
+the bed and stays up for 100 ticks, and the player has to use the bed again to lie
+down (v1.14 Track 4; that time is saved as `woken`).
 
 Simplifications: procedural house templates/resident ages rather than vanilla
 NBT assets; residents walk Java ground paths to their walk targets and open
@@ -284,8 +289,7 @@ crack stages and 25-health ingot repairs. Player-built golems never attack
 players; other golems retaliate. They target nearby hostiles except creepers.
 Creepers do not flee golems in Java. Snow golems throw snowballs that leave
 their source correctly and do not award player-kill loot/XP; they suffer water
-and heat damage. Snow layers now exist (1 to 8), but snow golems do not yet
-leave snow-layer trails.
+and heat damage, and leave a trail of snow layers under `mob_griefing`.
 
 Village summoning requires sleep in the last 24000 ticks, no recently
 detected golem, and three such villagers in the asking villager's box grown
@@ -297,8 +301,9 @@ spherical golem sensor rather than the complete Java brain memory/sensor
 scheduling. Snow golem melting now follows Java 26.3's biome environment attribute: deserts,
 all badlands and savanna variants, plus the Nether dimension. Cave biomes override
 the surface biome. The extracted `mob_integrations.json` fixture and damage tests
-cover the heat locations; the retained once-a-second heat damage cadence still
-differs from Java's per-tick hurt attempts.
+cover the heat locations. Since v1.14 a golem that melts is hurt every tick as
+in Java, which its hurt cooldown lets through every tenth tick, so it lasts a
+second and a half ([record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
 
 Zombies/husks/drowned attack villagers. Fatal attacks infect on Normal (50%)
 and Hard (100%); Easy/Peaceful never infect. Natural zombies everywhere have
@@ -354,6 +359,18 @@ Hiding time survives saves. Bells are meeting POIs for trader spawning.
 Raid detection/glow is deferred with raids, and the fixed bell geometry does
 not yet swing. The existing floor-mounted model/orientation is retained.
 
+## Zombie sieges
+
+One Overworld night in ten, rolled at midnight (tick 18000), a siege is due
+(`VillageSiege`, v1.14 Track 4, [record](verification/2026-12-22-v1.14-track-4-nights.md)).
+It waits until a player who isn't a spectator stands in a village, picks a
+spot 32 blocks from them, and tries for a zombie round it every third tick,
+20 times. A zombie needs village ground that is dark enough, so a lit
+village meets fewer. There are no sieges in biomes tagged
+`#without_zombie_sieges` (mushroom fields), in Peaceful, or with
+`spawn_mobs` or `spawn_monsters` off, and daylight ends one. As in Java,
+none of it is saved: a world closed during the night forgets the siege.
+
 ## Wandering traders
 
 Overworld traders attempt every 24000 ticks with Java's `nextInt(100) <= chance`
@@ -361,7 +378,7 @@ roll (26/51/76 percent) and a further one-in-ten roll, resetting to 25 on
 success or when no player is alive. Attempts choose a living player and prefer a bell within 48 blocks;
 ten candidate ground locations within 48 blocks need clear spawn space.
 Two trader llamas attempt nearby spawns, follow their merchant through a
-reused ID index, and share its despawn lifetime. Trader event spawning is
+reused ID index, and share its despawn lifetime until somebody keeps them. Trader event spawning is
 independent of difficulty, gated by doMobSpawning and doTraderSpawning.
 
 Traders offer Java 26.3's two `buying`, two `uncommon` and five `common`
@@ -378,8 +395,10 @@ survive saves. Models and robes are original procedural geometry.
 Remaining simplifications: entries naming absent items are redrawn, shared resident
 navigation, merchant-linked trader llamas now render the existing procedural lead rope
 (including after save/reload and through mob replicas); physical merchant-lead
-breaking remains simplified. Trader llamas have no
-spitting/taming/riding, and no held potion/milk model.
+breaking remains simplified. No held potion/milk model is drawn. Since v1.14 a
+trader llama is a llama ([boats and riding](mounts.md#llamas-and-camels),
+[record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)): it can be taken from its merchant, tamed and
+kept.
 Java 26.3's only excluded trader biome is `the_void` (`without_wandering_trader_spawns`),
 which cannot generate here, so no exclusion is needed. A trader
 can remain frozen in a loaded chunk beyond the common 128-block activation

@@ -144,7 +144,7 @@ fn natural_husks_bring_camel_husks_with_a_parched_and_spears() {
     for seed in 0..400 {
         let mut e = Entities::new(seed);
         e.spawn(MobKind::Husk, DVec3::new(0.5, 1.0, 0.5));
-        e.natural_jockeys(&world, crate::world::terrain::Biome::Desert);
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Desert, &mut Default::default());
         let Some(c) = e.mobs.iter().position(|m| m.kind == MobKind::CamelHusk) else {
             assert_eq!(e.mobs.len(), 1);
             continue;
@@ -170,7 +170,7 @@ fn natural_husks_bring_camel_husks_with_a_parched_and_spears() {
     for seed in 0..100 {
         let mut e = Entities::new(seed);
         e.spawn(MobKind::Husk, DVec3::new(0.5, 1.0, 0.5));
-        e.natural_jockeys(&walled, crate::world::terrain::Biome::Desert);
+        e.natural_jockeys(&walled, crate::world::terrain::Biome::Desert, &mut Default::default());
         assert_eq!(e.mobs.len(), 1);
     }
 }
@@ -188,7 +188,7 @@ fn trident_drowned_ride_zombie_nautiluses_outside_rivers() {
                 crate::entity::equipment::Slot::MainHand,
                 Some(crate::inventory::Stack::new(crate::weapons::TRIDENT, 1)),
             );
-            e.natural_jockeys(&world, biome);
+            e.natural_jockeys(&world, biome, &mut Default::default());
             let z = e.mobs.iter().find(|m| m.kind == MobKind::ZombieNautilus);
             if biome.is_river() {
                 assert!(z.is_none());
@@ -279,7 +279,7 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
         e.difficulty = crate::simulation::difficulty::Difficulty::Normal;
         e.spawn(MobKind::Strider, DVec3::new(0.5, 1.0, 0.5));
         e.mobs[0].baby = false;
-        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains, &mut Default::default());
         if e.mobs.len() == 1 {
             continue;
         }
@@ -316,9 +316,29 @@ fn natural_striders_carry_piglin_and_baby_strider_jockeys() {
         e.monster_spawning = false;
         e.spawn(MobKind::Strider, DVec3::new(0.5, 1.0, 0.5));
         e.mobs[0].baby = false;
-        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains, &mut Default::default());
         assert!(e.mobs.iter().all(|m| m.kind != MobKind::ZombifiedPiglin));
     }
+}
+
+/// v1.14 Track 5: `Strider.finalizeSpawn` hands its zombified piglin
+/// `ZombieGroupData(getSpawnAsBabyOdds(random), false)`: a baby one time in
+/// twenty, and never on a chicken.
+#[test]
+fn a_striders_piglin_is_a_baby_one_time_in_twenty() {
+    let mut babies = 0;
+    for x in 0..4000 {
+        let mut e = Entities::new(x);
+        e.spawn(MobKind::Strider, DVec3::new(x as f64 + 0.5, 1.0, 0.5));
+        e.mobs[0].baby = false;
+        e.spawn_strider_jockey(0, MobKind::ZombifiedPiglin);
+        assert_eq!(e.mobs.len(), 2);
+        let rider = &e.mobs[1];
+        assert_eq!(rider.riding, Some(MOB_VEHICLE | e.mobs[0].uid));
+        assert_eq!(rider.equipment.main_hand().map(|s| s.item), Some(Item::WARPED_FUNGUS_ON_A_STICK));
+        babies += usize::from(rider.baby);
+    }
+    assert!((130..=275).contains(&babies), "{babies} of 4000");
 }
 
 /// v1.0 R2: `Spider.finalizeSpawn`: on Hard a tenth of the special
@@ -338,7 +358,7 @@ fn natural_spiders_roll_hard_effects() {
         e.clock_time = 3_600_000;
         e.moon_brightness = 1.0;
         e.spawn(kind, DVec3::new(0.5, 1.0, 0.5));
-        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains);
+        e.natural_jockeys(&world, crate::world::terrain::Biome::Plains, &mut Default::default());
         e
     };
     let mut effects = 0;

@@ -16,7 +16,7 @@ use super::equipment::Slot;
 use super::{Entities, MobKind};
 use crate::inventory::Stack;
 use crate::item::Item;
-use crate::world::dispensing::{self, Allowed};
+use crate::world::dispensing;
 
 /// A player a dispenser can dress (`LivingEntity.canEquipWithDispenser` for
 /// a player): the app lends each one's worn armour and off hand.
@@ -70,7 +70,7 @@ impl Entities {
     /// its empty slot; a mob also keeps it on death and stops despawning.
     /// Returns whether one did.
     pub fn equip_dispensed(&mut self, cell: IVec3, stack: Stack, players: &mut [DispenseTarget<'_>]) -> bool {
-        let Some(e) = dispensing::equippable(stack.item) else { return false };
+        let Some(e) = dispensing::equippable_of(&stack).filter(|_| stack.dispensable()) else { return false };
         let one = Stack { count: 1, ..stack };
         for i in self.mobs_in_cell(cell) {
             let m = &mut self.mobs[i];
@@ -110,7 +110,7 @@ impl Entities {
         }
         // `ArmorStand.canUseSlot`: no body or saddle slot. VoxelCraft's
         // stands hold the four armour pieces only.
-        if let Some(index) = armor_index(e.slot) {
+        if let Some(index) = armor_index(e.slot).filter(|_| e.allowed.admits_type("armor_stand")) {
             for d in &mut self.decor {
                 if d.kind == super::decor::Kind::Stand && overlaps(d.aabb(), cell) && d.armor[index].is_none() {
                     d.armor[index] = Some(one);
@@ -118,7 +118,7 @@ impl Entities {
                 }
             }
         }
-        if e.allowed != Allowed::Any {
+        if !e.allowed.admits_type("player") {
             return false;
         }
         for p in players.iter_mut() {
@@ -242,24 +242,22 @@ impl Entities {
         let Some(config) = dispensing::projectile(stack.item) else { return false };
         let pos = block.as_dvec3() + DVec3::splat(0.5) + dispensing::projectile_offset(stack.item, step);
         if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
-            self.thrown.push(super::thrown::Thrown::dispensed(
-                kind,
-                pos,
-                step.as_dvec3(),
-                config.power,
-                config.uncertainty,
-                &mut self.rng,
-            ));
+            let step = step.as_dvec3();
+            let thrown =
+                super::thrown::Thrown::dispensed(kind, pos, step, config.power, config.uncertainty, &mut self.rng);
+            self.thrown.push(thrown.of(&stack));
             self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
             return true;
         }
         let lingering = stack.item == Item::LINGERING_POTION;
-        let potion = if lingering { stack.lingering_contents() } else { stack.item.as_splash_potion() };
-        let Some(potion) = potion else { return false };
+        if !lingering && stack.item.as_splash_potion().is_none() {
+            return false;
+        }
+        let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
         let vel = super::thrown::shot_movement(step.as_dvec3(), config.power, config.uncertainty, &mut self.rng) * 20.0;
         let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
         thrown.lingering = lingering;
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(&stack));
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
         true
     }
@@ -270,24 +268,21 @@ impl Entities {
     /// (arrows, fire charges, rockets), which keep their `DispenseConfig`.
     pub fn dispense_shot(&mut self, stack: Stack, pos: DVec3, step: IVec3, power: f64, uncertainty: f64) -> bool {
         if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
-            self.thrown.push(super::thrown::Thrown::dispensed(
-                kind,
-                pos,
-                step.as_dvec3(),
-                power,
-                uncertainty,
-                &mut self.rng,
-            ));
+            let thrown =
+                super::thrown::Thrown::dispensed(kind, pos, step.as_dvec3(), power, uncertainty, &mut self.rng);
+            self.thrown.push(thrown.of(&stack));
             self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
             return true;
         }
         let lingering = stack.item == Item::LINGERING_POTION;
-        let potion = if lingering { stack.lingering_contents() } else { stack.item.as_splash_potion() };
-        let Some(potion) = potion else { return false };
+        if !lingering && stack.item.as_splash_potion().is_none() {
+            return false;
+        }
+        let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
         let vel = super::thrown::shot_movement(step.as_dvec3(), power, uncertainty, &mut self.rng) * 20.0;
         let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
         thrown.lingering = lingering;
-        self.potions.push(thrown);
+        self.potions.push(thrown.of(&stack));
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
         true
     }

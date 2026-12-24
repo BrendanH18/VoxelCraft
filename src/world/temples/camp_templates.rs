@@ -477,7 +477,7 @@ impl Palette for CampPalette {
 
 /// The surface camps stand on (`WORLD_SURFACE_WG`, water included).
 fn surface(g: &Generator, x: i32, z: i32) -> i32 {
-    g.column(x, z).height.max(SEA_LEVEL - 1)
+    g.column(x, z).height.max(g.sea_surface())
 }
 
 /// The camp biome sampled for a start chunk: the centre of an unturned
@@ -564,7 +564,7 @@ pub(super) fn paint(g: &Generator, built: &Built, blocks: &mut [Block; CHUNK_VOL
             &CampPalette
         },
         &jigsaw::Ground {
-            surface: &|x, z| g.terrain_column(x, z).height.max(SEA_LEVEL - 1),
+            surface: &|x, z| g.terrain_column(x, z).height.max(g.sea_surface()),
             solid: &|x, z| g.terrain_column(x, z).height,
         },
         blocks,

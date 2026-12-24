@@ -44,11 +44,7 @@ pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
 
 /// Every biome id, for arguments.
 pub fn biomes() -> impl Iterator<Item = &'static str> {
-    Biome::ALL
-        .into_iter()
-        .map(Biome::name)
-        .chain(crate::world::nether_biome::NetherBiome::ALL.into_iter().map(|b| b.name()))
-        .chain(["the_end", "end_highlands", "end_midlands", "small_end_islands", "end_barrens"])
+    Biome::ALL.into_iter().map(Biome::name)
 }
 
 fn mode_name(mode: GameMode) -> &'static str {
@@ -78,18 +74,7 @@ pub(super) fn item_name(stack: &Stack) -> String {
 /// rarity's colour (`Rarity.color()`: epic light purple, rare or
 /// enchanted aqua, uncommon yellow, else white), showing the item on hover.
 pub(super) fn item_display(stack: &Stack) -> crate::text::Text {
-    use crate::text::{AQUA, HoverEvent, LIGHT_PURPLE, Style, Text, WHITE, YELLOW};
-    let rgb = if stack.item.is_epic() {
-        LIGHT_PURPLE
-    } else if stack.item == crate::item::Item::ENCHANTED_BOOK {
-        YELLOW
-    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
-        AQUA
-    } else if stack.item.is_uncommon() {
-        YELLOW
-    } else {
-        WHITE
-    };
+    use crate::text::{HoverEvent, Style, Text};
     let name = match stack.name.text() {
         Some(name) => name.under(&Style::italic()),
         None => Text::plain(title_case(stack.display_name())),
@@ -99,7 +84,7 @@ pub(super) fn item_display(stack: &Stack) -> crate::text::Text {
     let mut out = Text::plain("[");
     out.append(&name);
     out.append(&Text::plain("]"));
-    out.under(&Style::color(rgb).with_hover(hover))
+    out.under(&Style::color(stack.rarity().color()).with_hover(hover))
 }
 
 impl Server<'_> {
@@ -328,6 +313,7 @@ impl Server<'_> {
                 Ok(players.len() as i32)
             }
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonCart(kind, pos, nbt) => self.summon_cart(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::DataPack(cmd) => self.datapack(source, cmd),
@@ -837,6 +823,10 @@ impl Server<'_> {
             return Err("Invalid position for teleport".into());
         }
         let from = self.dimension_of(t);
+        // `ServerPlayer.teleportTo`'s `resetCamera`.
+        if let Target::Player(i) = t {
+            self.players[i].session.reset_camera();
+        }
         match t {
             Target::Entity(..) if from != to => {
                 return Err("Entities can't be moved to another dimension by command yet".into());
@@ -863,7 +853,7 @@ impl Server<'_> {
                 if !s.player.fall_flying {
                     s.player.vel.y = 0.0;
                 }
-                s.vitals.reset_fall();
+                s.vitals.arrive_at(pos.y);
                 if let Some([yaw, pitch]) = rotation {
                     (s.player.yaw, s.player.pitch) = from_java_rotation(yaw, pitch);
                 }
@@ -911,8 +901,8 @@ impl Server<'_> {
         }
         let s = &mut *self.players[i].session;
         s.expect_hit(cause);
+        let (points, toughness) = s.armor();
         let inv = &s.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let (landed, taken) = s.vitals.hurt(amount, cause, s.mode.invulnerable(), |a| {
             let (a, _) = crate::simulation::damage::after_armor(a, cause, points, toughness);
             enchant::protect(a, &inv.armor, cause)
@@ -1122,6 +1112,17 @@ impl Server<'_> {
         Ok(1)
     }
 
+    /// Whether `/summon` can place anything at `pos`.
+    pub(super) fn summonable_at(&self, level: usize, pos: DVec3) -> Result<(), String> {
+        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+            return Err("Invalid position for summon".into());
+        }
+        if !chunk_loaded(self.levels[level].world, pos.floor().as_ivec3()) {
+            return Err("Unable to summon entity".into());
+        }
+        Ok(())
+    }
+
     /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
     /// which it is unless it is lightning (`mob` is `None`).
     pub(super) fn summon_at(
@@ -1131,25 +1132,24 @@ impl Server<'_> {
         mob: Option<Summoned>,
         nbt: Option<&crate::nbt::Compound>,
     ) -> Result<(String, Option<Target>), String> {
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
-            return Err("Invalid position for summon".into());
-        }
+        self.summonable_at(level, pos)?;
         let l = &mut self.levels[level];
-        if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
-            return Err("Unable to summon entity".into());
-        }
         Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
                 return Err("Monsters cannot be summoned in Peaceful difficulty".into());
             }
             Some(Summoned { kind, custom }) => {
                 l.entities.spawn(kind, pos);
+                // `SummonCommand.createEntity`: `finalizeSpawn` (gear, a
+                // rolled coat, the biome's for a wolf or rabbit) only when no
+                // NBT is given.
+                if let Some(m) = l.entities.mobs.last_mut().filter(|_| nbt.is_some()) {
+                    m.unfinalize();
+                }
                 if let Some(def) = custom {
                     l.entities.dress_last(def);
                 }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
-                // `SummonCommand.createEntity`: `finalizeSpawn` (the biome
-                // coat of a wolf or rabbit) only when no NBT is given.
                 if nbt.is_none() {
                     let idx = l.entities.mobs.len() - 1;
                     l.entities.finalize_biome_variant(&*l.world, idx, pos.floor().as_ivec3());
@@ -1263,7 +1263,7 @@ impl Server<'_> {
     }
 
     fn give(&mut self, source: &Source, targets: &Selector, stack: Stack, count: i32) -> Result<i32, String> {
-        let size = i32::from(stack.item.max_stack());
+        let size = i32::from(stack.max());
         let name = format!("[{}]", item_name(&stack));
         if count > size * 100 {
             return Err(format!("Can't give more than {} of {name}", size * 100));
@@ -1404,11 +1404,14 @@ impl Server<'_> {
         let n = (*count).clamp(1, 16_384) as u16;
         let request = |pos: DVec3, vel: DVec3| match particle {
             Particle::Explosion(large) => Request::Explosion { pos, large: *large },
+            Particle::GustEmitter(large) => Request::GustEmitter { pos, large: *large },
+            Particle::Event(event, data) => Request::Event { pos, event: *event, data: *data },
             Particle::Item(item) => Request::Item { pos, vel, item: *item },
             Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
             // v1.12 Track 6.
             Particle::BlockOption(kind, block) => Request::BlockOption { kind: *kind, pos, vel, block: *block },
-            Particle::Plain(_) | Particle::FallingDust(_) => {
+            Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..) => {
+                let mut detail = None;
                 let (kind, color) = match particle {
                     // v1.12 Track 6: `FallingDustParticle.Provider`, in the
                     // block's dust colour.
@@ -1416,14 +1419,22 @@ impl Server<'_> {
                         (crate::particles::Kind::FallingDust, Some(crate::particles::dust_color(*b)))
                     }
                     Particle::Plain(kind) => (*kind, None),
+                    // v1.14 Track 8.
+                    Particle::Detailed(kind, d, color) => {
+                        detail = Some(*d);
+                        (*kind, *color)
+                    }
                     _ => unreachable!("a burst"),
                 };
                 let mut burst = Burst::new(kind, pos, n);
                 burst.color = color;
+                burst.detail = detail;
                 burst.forced = *force;
                 if still {
                     burst.velocity = vel;
                 } else {
+                    // v1.14 Track 8: a standard deviation, as Java's is.
+                    burst.gaussian = true;
                     burst.spread = *delta;
                     burst.velocity_spread = DVec3::splat(speed);
                 }
@@ -1437,7 +1448,7 @@ impl Server<'_> {
             b != crate::world::block::Block::AIR && (b == crate::world::redstone_blocks::MOVING || b.is_fluid())
         };
         let hidden = matches!(particle, Particle::FallingDust(b) if invisible(*b));
-        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_)) {
+        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..)) {
             if !hidden {
                 made.push(request(pos, *delta * speed));
             }

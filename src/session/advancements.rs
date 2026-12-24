@@ -769,9 +769,9 @@ fn in_structure(world: &World, s: Structure, p: IVec3) -> bool {
                     .iter()
                     .any(|s| s.pieces.iter().any(|q| q.bounds.contains(p)))
         }
-        Structure::EndCity => g.end().is_some_and(|e| {
-            e.cities_near(column, column).iter().any(|c| c.pieces.iter().any(|q| q.bounds.contains(p)))
-        }),
+        Structure::EndCity => {
+            g.end_cities_near(column, column).iter().any(|c| c.pieces.iter().any(|q| q.bounds.contains(p)))
+        }
     }
 }
 

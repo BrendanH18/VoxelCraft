@@ -86,6 +86,26 @@ pub(crate) struct Ground {
     colliders: Vec<Collider>,
 }
 
+impl Ground {
+    /// v1.14 Track 5: what a passenger's goals asked of its move control,
+    /// for the mount it drives (`mob::steering`).
+    pub(super) fn take_orders(&mut self) -> (Operation, DVec3, bool) {
+        (std::mem::take(&mut self.op), self.wanted, std::mem::take(&mut self.fresh))
+    }
+
+    /// The same orders, to this mount's move control. A jump under way ends
+    /// by itself (`Operation::Jumping`), as when navigation asks.
+    pub(super) fn give_orders(&mut self, op: Operation, wanted: DVec3, fresh: bool) {
+        if fresh {
+            self.wanted = wanted;
+            self.fresh = true;
+        }
+        if op != Operation::Wait && self.op != Operation::Jumping {
+            self.op = op;
+        }
+    }
+}
+
 impl MobKind {
     /// Kinds that walk with [`Mob::ground_tick`] when nothing else moves
     /// them (out of water and lava, not steered, not riding). Swimmers,
@@ -554,6 +574,16 @@ impl Mob {
         }
     }
 
+    /// `Entity.getOnPosLegacy`: a walker's from the block that holds it up;
+    /// the kinds that move otherwise keep no such block, and ask the one
+    /// under their middle.
+    pub(super) fn on_pos_legacy<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
+        if self.ground_moves(world) {
+            return self.on_pos(world, &self.move_ctl.ground, 0.2);
+        }
+        (self.pos - DVec3::Y * f64::from(0.2_f32)).floor().as_ivec3()
+    }
+
     /// `Entity.getBlockJumpFactor`.
     fn block_jump_factor<W: BlockSource + ?Sized>(&self, world: &W, g: &Ground) -> f32 {
         let here = jump_factor(world.block(self.pos.floor().as_ivec3()));
@@ -702,13 +732,14 @@ impl Mob {
         }
     }
 
-    /// `Entity.move(SELF, dm)`: a cobweb's hold, Java's collision and
+    /// `Entity.move(SELF, dm)`: a cobweb's or bush's hold, Java's collision and
     /// step-up, the collided axes stopped (or bounced by slime and beds)
     /// and the block speed factor. Returns whether it landed.
     fn ground_move<W: BlockSource + ?Sized>(&mut self, world: &W, g: &mut Ground, dm: &mut DVec3) -> bool {
         let mut delta = *dm;
-        // `makeStuckInBlock` in a cobweb (v1.0 Track 5).
-        if let Some(hold) = self.web_hold(world) {
+        // `makeStuckInBlock` in a cobweb (v1.0 Track 5) or a berry bush
+        // (v1.14 Track 3).
+        if let Some(hold) = self.stuck_hold(world) {
             delta *= hold;
             *dm = DVec3::ZERO;
             self.restore_fall_distance(0.0);

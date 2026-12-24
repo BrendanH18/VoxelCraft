@@ -196,18 +196,15 @@ impl Entities {
     /// on the existing visual roll (about six times a second) so this tick
     /// does not change the spawner RNG stream.
     pub(super) fn run_spawners<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, ctx: &Ctx) {
+        // The game took the last tick's before this one; a simulation that
+        // shows no cages leaves them.
+        self.spawner_waits.clear();
         let spawners = world.spawners();
         self.spawner_delays.retain(|p, _| spawners.iter().any(|(q, _)| q == p));
         for (cell, kind) in spawners {
             let centre = cell.as_dvec3() + DVec3::splat(0.5);
             if !ctx.players.iter().any(|t| t.alive && t.pos.distance_squared(centre) < SPAWNER_RANGE * SPAWNER_RANGE) {
                 continue;
-            }
-            if self.rng.chance(dt * 6.0) {
-                let p = centre + DVec3::new(self.rng.range(-0.4, 0.4) as f64, self.rng.range(-0.4, 0.4) as f64, 0.0);
-                for kind in [crate::particles::Kind::Smoke, crate::particles::Kind::Flame] {
-                    self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(kind, p, 1)));
-                }
             }
             let delay = self.spawner_delays.entry(cell).or_insert(1.0);
             *delay -= dt;
@@ -236,16 +233,23 @@ impl Entities {
                 }
                 self.spawn(kind, pos);
                 spawned = true;
+                let new = self.mobs.len() - 1;
+                // v1.14 Track 8: level event 2004, and `Mob.spawnAnim`.
+                self.particles.push(crate::particles::Request::event(cell, crate::particles::Event::MobSpawn, 0));
+                self.spawn_anim(pos, kind);
                 // v1.0 Track 9: `BaseSpawner.serverTick` posts `entity_place`
                 // at the spawner, from the new mob.
                 if let Some(m) = self.mobs.last() {
                     let source = super::warden::mob_source(m);
                     self.sculk.post(centre, crate::world::vibration::GameEvent::EntityPlace, source, None);
                 }
+                // v1.14 Track 5: `finalizeSpawn(SPAWNER)`'s riders.
+                self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), new);
             }
             if spawned {
                 let next = self.rng.range(SPAWNER_DELAY.0, SPAWNER_DELAY.1);
                 self.spawner_delays.insert(cell, next);
+                self.spawner_waits.push(cell);
             }
         }
     }
@@ -304,7 +308,7 @@ pub(super) fn structure_list<W: MobWorld + ?Sized>(
         e(J::Skeleton, 2, 5, 5),
         e(J::Known(MobKind::MagmaCube), 3, 4, 4),
     ];
-    if dimension == Dimension::Nether {
+    if dimension != Dimension::End {
         // `fortress.json`'s monster override holds inside a piece
         // (`BoundingBoxType.PIECE`); `NaturalSpawner.isInNetherFortressBounds`
         // also gives the list on nether bricks anywhere in the fortress's
@@ -316,9 +320,8 @@ pub(super) fn structure_list<W: MobWorld + ?Sized>(
         {
             return Some(&FORTRESS);
         }
-        return None;
     }
-    if dimension == Dimension::End {
+    if dimension != Dimension::Overworld {
         return None;
     }
     // `ancient_city.json`: every category's override is empty over the

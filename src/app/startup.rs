@@ -75,6 +75,9 @@ impl WorldData {
         };
         let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
         let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        // v1.14 Track 0: before anything is written.
+        super::world_options::starting(existing.as_ref(), new, &app.args)
+            .map_err(|e| OpenFailure::Access(format!("Can't open \"{world_dir}\": {e}")))?;
         let can_recover = existing.is_some();
         let data = if app.args.join.is_some() {
             Self::guest()
@@ -215,6 +218,8 @@ impl Game {
             .or(args.mode)
             .or_else(|| existing.as_ref().and_then(|l| l.props.get("mode")).and_then(|m| GameMode::from_name(m)))
             .unwrap_or_default();
+        let previous_mode = existing.as_ref().and_then(|l| l.props.get(super::save::PREVIOUS_MODE_KEY));
+        let previous_mode = previous_mode.and_then(|m| GameMode::from_name(m));
         let hardcore = starting_hardcore(new.as_ref(), existing.is_some(), args, &root_props);
         let world_name = new
             .as_ref()
@@ -360,8 +365,12 @@ impl Game {
         }
 
         let generation = world_generation(existing.as_ref());
-        let generator = Arc::new(Generator::with_generation(seed, dimension, generation));
-        let overworld = Generator::with_generation(seed, Dimension::Overworld, generation);
+        // v1.14 Track 0: `WorldData::read` and `server::open` refused the
+        // world already if its options can't be read.
+        let (options, bonus_chest) =
+            super::world_options::starting(existing.as_ref(), new.as_ref(), args).expect("options checked before");
+        let overworld = Generator::with_options(seed, Dimension::Overworld, generation, options);
+        let generator = Arc::new(overworld.sibling(dimension));
         let mut player = Player::new(overworld.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
         // v1.11 Track 0: a dedicated server ignores the saved host player
         // (Java's reads level.dat's `Player` only for a single-player owner).
@@ -526,7 +535,7 @@ impl Game {
             screen_mouse: Default::default(),
             frame_limit: Default::default(),
             menu_moves: false,
-            distortion: Default::default(),
+            view: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),
             end_flash_sound: None,
@@ -577,6 +586,7 @@ impl Game {
             // R15c: older saves start the End's clock at 0, as a world new to
             // Java's clocks does.
             end_clock: super::save::saved_end_clock(&root_props),
+            bonus_chest,
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),
@@ -606,8 +616,10 @@ impl Game {
             fps: 0.0,
             cpu_ms: 0.0,
             show_debug: args.debug_overlay,
-            debug_key_used: false,
-            popup: (voxelcraft::text::Text::new(), now - Duration::from_secs(10)),
+            debug: super::debug::Debug::new(settings_path.as_deref(), previous_mode),
+            shots: Default::default(),
+            smooth: Default::default(),
+            spectator: Default::default(),
             save_error: None,
             screenshot: args.screenshot.clone(),
             // v0.18 Track 7: a world this game hosts takes its icon; scripted
@@ -623,6 +635,7 @@ impl Game {
             open_book: args.open_book,
             place: args.place.clone(),
             scripted_commands: args.commands.clone(),
+            scripted_keys: args.press.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
             carts: args.carts.clone(),
@@ -647,6 +660,7 @@ impl Game {
                 .captains(args.spawn_captain.clone())
                 .villagers(args.spawn_villager.clone())
                 .dressed(args.spawn_effects.clone(), args.spawn_trial.clone())
+                .dragons(args.spawn_dragon.clone())
                 .still(args.still_mobs)
                 .burning(args.burning),
             particles: crate::particles::System::new(seed),
@@ -660,6 +674,7 @@ impl Game {
             pack_records: Vec::new(),
             system_toast: None,
             had_focus: false,
+            away: false,
             settings,
             // v1.5 Track 6 (DEF-04): the data folder's skins folder,
             // or `--skin` for this session.
@@ -737,6 +752,9 @@ impl Game {
             guest_pearls: Vec::new(),
             deferred_travels: Vec::new(),
             across: Default::default(),
+            sleepers: Default::default(),
+            saving: Default::default(),
+            shows: (args.show.clone(), 0),
             pearl_trip: None,
             terrain_version: existing
                 .as_ref()
@@ -827,6 +845,20 @@ impl Game {
         if let Some(notice) = load_notice {
             game.report_load_damage(&notice);
         }
+        // A LAN guest gets the host's world for this one.
+        if args.join.is_none() {
+            if existing.is_none() && game.dimension == Dimension::Overworld {
+                game.world_spawn = game.world.initial_spawn(game.world_spawn);
+            }
+            game.settle_bonus_chest();
+            game.set_up_debug_world(existing.is_none());
+            // A saved host, one set down with `--pose` and one on a trip
+            // have their place.
+            let placed = args.server.is_some() || args.pose.is_some() || game.arrival.is_some();
+            if !placed && game.dimension == Dimension::Overworld && existing.is_none_or(|l| l.player.is_none()) {
+                game.stand_new_host(args.screenshot.is_some() || args.bench_render || args.benchmark_scene.is_some());
+            }
+        }
         game
     }
 }
@@ -901,7 +933,7 @@ fn copy_new_packs<T>(
 }
 
 /// `CreateWorldScreen.copyBetweenDirs`.
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+pub(super) fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     if crate::world::storage::is_link(from) || crate::world::storage::is_link(to) {
         return Err(std::io::Error::other("Data pack folders cannot be symbolic links"));
     }

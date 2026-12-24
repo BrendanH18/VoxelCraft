@@ -72,6 +72,10 @@ pub struct State {
     pub(crate) brain: brain::Brain,
     /// Someone is aboard: the harness goggles are down (`HARNESS_GOGGLES_DOWN`).
     pub goggles_down: bool,
+    /// v1.14 Track 12: a mob or boat is leashed to it (`isLeashHolder`), so
+    /// a harnessed one is drawn with ropes. Never saved: worked out each
+    /// tick ([`Entities::tick_ghast_ropes`]).
+    pub ropes: bool,
     /// v1.2 Track 2c: an adult's goal selector ([`GOAL_SPECS`]), its full
     /// update count, and whether the adult's goals are registered
     /// (`adultGhastSetup`; a ghastling's `babyGhastSetup` removes them).
@@ -84,6 +88,42 @@ pub struct State {
     tempt_calm: i32,
     /// `LivingEntity.noJumpDelay`.
     no_jump_delay: i32,
+}
+
+impl Entities {
+    /// `Entity.isLeashHolder` for the happy ghasts, once the leads have
+    /// ticked.
+    pub(super) fn tick_ghast_ropes(&mut self) {
+        use super::leash::Leash;
+        // A `--still-mobs` one keeps the ropes its look gave it.
+        if self.still.is_some() {
+            return;
+        }
+        let mut any = false;
+        for h in self.mobs.iter_mut().filter_map(|m| m.happy_ghast.as_mut()) {
+            (h.ropes, any) = (false, true);
+        }
+        if !any {
+            return;
+        }
+        // Few leads end at a mob, so each looks its holder up.
+        fn tie(mobs: &mut [Mob], leash: Option<Leash>) {
+            let Some(Leash::Mob(holder)) = leash else { return };
+            let ghast = mobs.iter_mut().find(|m| m.uid == holder).and_then(|m| m.happy_ghast.as_mut());
+            if let Some(h) = ghast {
+                h.ropes = true;
+            }
+        }
+        for i in 0..self.mobs.len() {
+            if self.mobs[i].alive() {
+                let leash = self.mobs[i].leash;
+                tie(&mut self.mobs, leash);
+            }
+        }
+        for boat in &self.minecarts {
+            tie(&mut self.mobs, boat.leash);
+        }
+    }
 }
 
 /// v1.2 Track 2c: the adult's goals (`HappyGhast.registerGoals`).
@@ -619,7 +659,13 @@ fn good_float_target<W: BlockSource + ?Sized>(world: &W, target: DVec3) -> bool 
 /// solid or fluid block at or below `from + 64`.
 pub(super) fn surface_height<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, from: i32) -> Option<i32> {
     let mut y = from + 64;
+    // v1.14 Track 3: an empty column's height is the world's bottom
+    // (`LevelChunk.getHeight`), not that of anything below it.
+    let bottom = world.min_y();
     while y > from - 128 {
+        if y < bottom {
+            return Some(bottom);
+        }
         let b = world.block(IVec3::new(x, y, z))?;
         if b.is_solid() || b.is_fluid() {
             return Some(y + 1);
@@ -654,7 +700,7 @@ pub fn avoids(b: crate::world::block::Block) -> bool {
         return v;
     }
     use crate::world::block::Block;
-    b == Block::CACTUS
+    b.canonical() == Block::CACTUS
         || b == Block::MAGMA
         || b.is_fire()
         || matches!(b.name(), "sweet berry bush" | "wither rose")

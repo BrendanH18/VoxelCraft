@@ -10,7 +10,7 @@ use super::*;
 pub(super) fn skeleton_limbs(m: &Mob, time: f32, sword: bool) -> Humanoid {
     let mut h = Humanoid::walk(m, 1.0);
     let aggressive = m.ai == Ai::Chase;
-    // Java's `head.yRot` (Track 7b: on Java's sides, see `Part::on_java_side`).
+    // Java's `head.yRot`.
     let (hx, hy) = (head_x(m), m.head_yaw);
     if aggressive && !sword {
         h.right_arm = Limb { x: -FRAC_PI_2 + hx, y: -0.1 + hy, z: 0.0 };

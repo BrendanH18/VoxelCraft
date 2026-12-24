@@ -145,6 +145,8 @@ pub(super) struct Separation {
     next: Vec<u32>,
     parts: Vec<Part>,
     push: Vec<DVec3>,
+    /// v1.14 Track 5: the vehicle ids mobs ride, sorted.
+    ridden: Vec<u32>,
     /// R10 (MOB-02a): per mob, the other mobs in its `getPushableEntities`
     /// list that aren't passengers (`pushEntities`' cramming count).
     pub(super) crowd: Vec<u16>,
@@ -193,12 +195,18 @@ impl Separation {
         self.next.clear();
         self.push.clear();
         self.crowd.clear();
+        self.ridden.clear();
+        self.ridden.extend(mobs.iter().filter_map(|m| m.riding));
+        self.ridden.sort_unstable();
         let mut widest = 0.0f64;
         for m in mobs.iter() {
             let shape = m.shape();
             let asleep = m.villager.as_ref().is_some_and(|v| !v.active || v.sleeping);
             let pushes = m.simulation_active && m.alive() && m.kind != super::MobKind::Bat;
-            let vehicle = m.mount.as_ref().is_some_and(|s| s.rider.is_some());
+            // `Entity.push`: `!isVehicle()`. A mob's own rider would push it
+            // along otherwise.
+            let vehicle = m.mount.as_ref().is_some_and(|s| s.rider.is_some())
+                || self.ridden.binary_search(&(super::mounts::MOB_VEHICLE | m.uid)).is_ok();
             widest = widest.max(shape.half_width);
             self.parts.push(Part {
                 pos: m.pos,
@@ -288,7 +296,7 @@ impl MobIndex {
 
 impl Separation {
     pub(super) fn soak_len(&self) -> usize {
-        self.heads.len() + self.next.len() + self.parts.len() + self.push.len() + self.crowd.len()
+        self.heads.len() + self.next.len() + self.parts.len() + self.push.len() + self.crowd.len() + self.ridden.len()
     }
 }
 

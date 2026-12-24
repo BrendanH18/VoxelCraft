@@ -40,6 +40,7 @@ use super::noise::hash3;
 use super::overworld_blocks as ob;
 use super::structure::{Bounds, Rng};
 use super::terrain::{Dimension, Generator, SEA_LEVEL};
+use super::world_type::StructureSet;
 use crate::color::DyeColor;
 use crate::enchant::JavaRandom;
 use crate::inventory::Stack;
@@ -107,6 +108,22 @@ impl Kind {
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 
+    /// The structure set this kind belongs to.
+    pub fn set(self) -> StructureSet {
+        match self {
+            Kind::DesertPyramid => StructureSet::DesertPyramids,
+            Kind::JungleTemple => StructureSet::JungleTemples,
+            Kind::SwampHut => StructureSet::SwampHuts,
+            Kind::Igloo => StructureSet::Igloos,
+            Kind::Outpost => StructureSet::PillagerOutposts,
+            Kind::Shipwreck => StructureSet::Shipwrecks,
+            Kind::OceanRuin => StructureSet::OceanRuins,
+            Kind::Monument => StructureSet::OceanMonuments,
+            Kind::Mansion => StructureSet::WoodlandMansions,
+            Kind::AbandonedCamp => StructureSet::AbandonedCamp,
+        }
+    }
+
     /// Java's `(spacing, separation, salt)` in 16×16 chunks.
     fn placement(self) -> (i32, i32, u64) {
         match self {
@@ -123,6 +140,11 @@ impl Kind {
         }
     }
 
+    /// Chunks between the placement's regions.
+    pub(super) fn spacing(self) -> i32 {
+        self.placement().0
+    }
+
     /// Furthest a build reaches from its start chunk's centre.
     fn reach(self) -> i32 {
         match self {
@@ -137,7 +159,8 @@ impl Kind {
         }
     }
 
-    fn allowed(self, biome: Biome) -> bool {
+    /// Whether its structures start in `biome`.
+    pub(super) fn allowed(self, biome: Biome) -> bool {
         use Biome::*;
         match self {
             Kind::DesertPyramid => biome == Desert,
@@ -533,11 +556,6 @@ impl Temples {
         region * spacing + IVec2::new(ox, oz)
     }
 
-    /// Whether an abandoned camp generates in placement region `region`.
-    pub fn camp_at(&self, g: &Generator, region: IVec2) -> bool {
-        self.get(g, Kind::AbandonedCamp, region).is_some()
-    }
-
     /// The start chunk `kind` would use in placement region `region`.
     pub fn start_chunk(&self, kind: Kind, region: IVec2) -> IVec2 {
         self.start(kind, region)
@@ -557,7 +575,7 @@ impl Temples {
 
     /// The structure of `kind` in `region`, built on first use.
     fn get(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<Arc<Built>> {
-        if g.dimension != Dimension::Overworld {
+        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) {
             return None;
         }
         if let Some(found) = self.cache.lock().unwrap().get(&(kind, region)) {
@@ -604,6 +622,9 @@ impl Temples {
     /// Whether a structure of `kind` generates at its start chunk `start`:
     /// the biome and ground checks `get` builds after, without building it.
     fn valid_start(&self, g: &Generator, kind: Kind, start: IVec2) -> bool {
+        if !g.allows(kind.set()) {
+            return false;
+        }
         if kind == Kind::Mansion {
             return super::mansion::start(g, start).is_some();
         }
@@ -625,60 +646,46 @@ impl Temples {
         let centre = start * 16 + IVec2::splat(8);
         let col = g.column(centre.x, centre.y);
         kind.allowed(col.biome)
-            // Outposts keep away from villages, and stay on dry land.
+            // Outposts keep away from villages, and stay on dry land where
+            // the sea has biomes of its own.
             && (kind != Kind::Outpost
-                || (self.outpost_frequency(start) && col.height > SEA_LEVEL && !self.near_village(g, centre)))
+                || (self.outpost_frequency(start) && g.dry_start(col.height) && !self.near_village(g, centre)))
             && match kind {
                 Kind::OceanRuin if g.generation >= super::terrain::Generation::V3 => true,
                 Kind::Shipwreck | Kind::OceanRuin => col.height < SEA_LEVEL - 4 || col.biome.is_beach(),
                 Kind::Monument => col.height < SEA_LEVEL - 18 && self.monument_biomes(g, centre),
-                _ => col.height >= SEA_LEVEL - 1,
+                _ => g.fixed_biome().is_some() || col.height >= g.sea_level() - 1,
             }
     }
 
-    /// `ChunkGenerator.findNearestMapStructure` for random-spread structures,
-    /// as `DolphinSwimToTreasureGoal` calls it (`DOLPHIN_LOCATED`: ocean
-    /// ruins and shipwrecks, 50 rings, no reference). Ring `r` holds the
-    /// placement regions `r` regions out from the origin's; each kind takes
-    /// the first valid start on the ring in Java's order (x outer, z inner),
-    /// the nearer kind wins, and the search ends on the first ring with a
-    /// find. The position is `getLocatePos`: the start chunk's lowest corner
-    /// at y 0.
-    pub fn locate_rings(&self, g: &Generator, kinds: &[Kind], origin: IVec3, max_rings: i32) -> Option<IVec3> {
+    /// The chunk `kind`'s structure of placement region `region` starts in,
+    /// if one generates there, building it only where its pieces decide that.
+    pub(super) fn start_in(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<IVec2> {
         if g.dimension != Dimension::Overworld {
             return None;
         }
-        let chunk = IVec2::new(origin.x, origin.z).div_euclid(IVec2::splat(16));
-        let dist = |p: IVec3| (p - origin).as_i64vec3().length_squared();
-        for ring in 0..=max_rings {
-            let mut nearest: Option<IVec3> = None;
-            for &kind in kinds {
-                let (spacing, _, _) = kind.placement();
-                let home = chunk.div_euclid(IVec2::splat(spacing));
-                let found = (-ring..=ring).find_map(|x| {
-                    (-ring..=ring).find_map(|z| {
-                        if x.abs() != ring && z.abs() != ring {
-                            return None;
-                        }
-                        let start = self.start(kind, home + IVec2::new(x, z));
-                        (self.valid_start(g, kind, start)
-                            && (!matches!(kind, Kind::Outpost | Kind::AbandonedCamp)
-                                || (kind == Kind::Outpost && g.generation < super::terrain::Generation::V3)
-                                || self.get(g, kind, home + IVec2::new(x, z)).is_some()))
-                        .then(|| IVec3::new(start.x * 16, 0, start.y * 16))
-                    })
-                });
-                if let Some(p) = found
-                    && nearest.is_none_or(|n| dist(p) < dist(n))
-                {
-                    nearest = Some(p);
-                }
-            }
-            if nearest.is_some() {
-                return nearest;
-            }
-        }
-        None
+        let start = self.start(kind, region);
+        let assembled = match kind {
+            Kind::Outpost => g.generation >= super::terrain::Generation::V3,
+            Kind::AbandonedCamp => true,
+            _ => false,
+        };
+        let generates = self.valid_start(g, kind, start) && (!assembled || self.get(g, kind, region).is_some());
+        generates.then_some(start)
+    }
+
+    /// [`Temples::start_in`] for a camp of `biome` alone.
+    pub(super) fn camp_in(&self, g: &Generator, biome: Biome, region: IVec2) -> Option<IVec2> {
+        let start = self.start(Kind::AbandonedCamp, region);
+        // Its biome is far cheaper to ask for than its tents.
+        let here = g.allows(StructureSet::AbandonedCamp)
+            && camp_templates::start_biome(g, start).is_some_and(|c| c.biome == biome);
+        here.then(|| self.start_in(g, Kind::AbandonedCamp, region)).flatten()
+    }
+
+    /// The box of `kind`'s structure of placement region `region`.
+    pub(super) fn bounds_in(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<Bounds> {
+        self.get(g, kind, region).map(|b| b.bounds)
     }
 
     /// Java checks deep-ocean biomes within 16 blocks, and ocean/river
@@ -959,7 +966,7 @@ impl Temples {
         max_blocks: i32,
         ocean_warm: Option<bool>,
     ) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld || max_blocks < 0 {
+        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) || max_blocks < 0 {
             return None;
         }
         let (spacing, _, _) = kind.placement();

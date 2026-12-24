@@ -564,7 +564,9 @@ impl World {
         }
         // `updateNeighbourShapes` reaches observers facing the box.
         self.notify_observers(p);
-        self.update_neighbors_at(p);
+        if let Some(b) = self.get_block(p) {
+            self.update_neighbors_from(p, b);
+        }
     }
 
     /// Writes `block` into the cell `p` without any of a change's effects

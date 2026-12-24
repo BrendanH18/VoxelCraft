@@ -72,6 +72,23 @@ impl Wild {
         id
     }
 
+    /// v1.14 Track 11: `--spawn-dragon`: a dragon at `pos` gliding round a
+    /// gentle turn to Java yaw `yaw`, or `death` ticks into its death.
+    /// `--still-mobs` holds it so.
+    pub fn spawn_for_capture(&mut self, pos: DVec3, yaw: f32, death: u32) {
+        self.spawn(pos, yaw);
+        let Some(WildDragon { dragon, .. }) = self.dragons.last_mut() else { return };
+        // Wings level, their tips a little up.
+        (dragon.flap, dragon.previous_flap) = (0.45, 0.45);
+        for ticks in 0..dragon.history.len() {
+            dragon.history[(dragon.history_at + 64 - ticks) % 64].0 -= ticks as f32;
+        }
+        if death > 0 {
+            (dragon.phase, dragon.health) = (Phase::Dying, 0.0);
+            dragon.death_ticks = death.min(super::DEATH_TICKS - 1);
+        }
+    }
+
     /// Advances the dragons by `dt` game seconds, in whole 20 Hz ticks.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::entity) fn update<W: BlockSource + ?Sized>(
@@ -265,8 +282,7 @@ impl Wild {
             let i = match self.dragons.iter().position(|w| w.id == id) {
                 Some(i) => i,
                 None => {
-                    let at = super::replica_v3(&d["dragon"]["pos"]).unwrap_or_default();
-                    self.dragons.push(WildDragon { id, dragon: Dragon::new(at) });
+                    self.dragons.push(WildDragon { id, dragon: super::new_dragon_replica(&d["dragon"]) });
                     self.dragons.len() - 1
                 }
             };
@@ -386,6 +402,11 @@ mod tests {
         client.apply_replica(&wild.replica_json());
         assert_eq!(client.dragons.len(), 1);
         assert_eq!(client.dragons[0].dragon.pos, wild.dragons[0].dragon.pos);
+        // v1.14 Track 11: its neck, body and tail along its heading from
+        // the first, not still turning from south.
+        for ticks in 0..24 {
+            assert_eq!(client.dragons[0].dragon.latency(ticks), (10.0, 80.0), "{ticks} ticks back");
+        }
         client.apply_replica(&Wild::default().replica_json());
         assert!(client.dragons.is_empty());
     }

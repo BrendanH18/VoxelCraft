@@ -177,14 +177,32 @@ pub fn face_uv(face: usize, p: [f32; 3]) -> [f32; 2] {
 /// the jar's `*_trapdoor_bottom` maps them; end rods, as `end_rod` does),
 /// shifted into one texture repeat (0..=1).
 pub fn item_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let (lo, hi) = face_rect(face, min, max);
+    turned_uvs(java_uv::item_face_transform(block.canonical(), face, lo, hi), uv)
+}
+
+/// v1.14 Track 1: [`item_face_uvs`] for the placed state `block`, which a
+/// falling or pushed block keeps: a trapdoor's rims by its own facing, half
+/// and whether it is open, an end rod's sides by the way it points.
+pub fn placed_face_uvs(block: Block, face: usize, min: [u8; 3], max: [u8; 3], uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let (lo, hi) = face_rect(face, min, max);
+    turned_uvs(java_uv::placed_face_transform(block.canonical(), face, lo, hi), uv)
+}
+
+/// The flat rectangle (sixteenths) of the face `face` of the box
+/// `min`..`max`.
+fn face_rect(face: usize, min: [u8; 3], max: [u8; 3]) -> ([u8; 3], [u8; 3]) {
     let d = face / 2;
     let (mut lo, mut hi) = (min, max);
     let depth = if face.is_multiple_of(2) { max[d] } else { min[d] };
     lo[d] = depth;
     hi[d] = depth;
-    let Some((sym, offset)) = java_uv::item_face_transform(block.canonical(), face, lo, hi) else {
-        return uv;
-    };
+    (lo, hi)
+}
+
+/// `uv` under one of Java's transforms, shifted into one texture repeat.
+fn turned_uvs(transform: Option<(u32, [f32; 2])>, uv: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
+    let Some((sym, offset)) = transform else { return uv };
     let mut out = uv.map(|t| java_uv::apply(sym, offset, t));
     for a in 0..2 {
         let shift = out.iter().map(|t| t[a]).fold(f32::MAX, f32::min);
@@ -231,6 +249,46 @@ pub fn java_block_faces(block: Block) -> Option<Vec<JavaItemFace>> {
     let b = block.canonical();
     let jm = java_uv::java_model(b, |_| Block::AIR).filter(|jm| jm.replaces())?;
     Some(java_faces_of(b, jm))
+}
+
+/// v1.14: [`java_block_faces`] for the models the terrain draws from the
+/// jar's element layout instead (hoppers, end rods, lanterns, bars, diodes),
+/// as they stand alone: a minecart's hopper has its own rim and inside.
+pub fn java_layout_faces(block: Block) -> Option<Vec<JavaItemFace>> {
+    let b = block.canonical();
+    let layout = java_uv::model_faces(b, |_| Block::AIR)?.iter().map(|f| {
+        let (face, d) = (usize::from(f.face), usize::from(f.face) / 2);
+        let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+        let inset = if !f.inset {
+            0.0
+        } else if f.tenth {
+            0.1 / 16.0
+        } else {
+            0.001
+        };
+        let corner = |high_u: bool, high_v: bool| {
+            let mut p = f.lo.map(|c| f32::from(c) / 16.0);
+            p[d] += if f.lo[d] == 0 { inset } else { -inset };
+            for (axis, high) in [(u, high_u), (v, high_v)] {
+                p[axis] = f32::from(if high { f.hi[axis] } else { f.lo[axis] }) / 16.0;
+            }
+            p
+        };
+        let corners = [(false, false), (true, false), (true, true), (false, true)];
+        let corners = corners.map(|(a, c)| if face % 2 == 0 { corner(a, c) } else { corner(c, a) });
+        let mut normal = [0.0; 3];
+        normal[d] = if face % 2 == 0 { 1.0 } else { -1.0 };
+        JavaItemFace {
+            corners,
+            uv: turned_uvs(Some((u32::from(f.sym), f.offset.map(f32::from))), corners.map(|c| face_uv(face, c))),
+            layer: java_uv::model_layer(b, f.tex, u32::from(b.info().tex[face])) as u16,
+            normal,
+            shade: face,
+        }
+    });
+    // The planes baked apart from it: a lantern's handle, a lit diode's glow.
+    let apart = java_uv::java_model(b, |_| Block::AIR).map_or_else(Vec::new, |jm| java_faces_of(b, jm));
+    Some(layout.chain(apart).collect())
 }
 
 /// v1.0 second gap round R6: the faces of `block`'s item model where it is
@@ -317,10 +375,6 @@ pub struct MeshInput {
     /// Where `light` is still to be read from, for a job queued on the main
     /// thread; [`MeshInput::resolve_light`] fills it on the worker.
     pub light_sources: Option<Box<crate::world::LightSources>>,
-    /// World Y of the chunk's lowest block.
-    pub base_y: i32,
-    /// The dimension's lowest block y: missing chunks below it are bedrock.
-    pub min_y: i32,
     /// v1.2 Track 9: the biome colour ids
     /// ([`crate::world::biome_tint`]) of the 3 × 3 chunk columns around the
     /// chunk, index `(dx + 1) + (dz + 1) * 3`, each indexed
@@ -429,9 +483,10 @@ impl Default for Region {
 }
 
 impl Region {
-    /// Copies blocks from the neighbourhood. Missing neighbours are air
-    /// above the world and bedrock below `min_y`.
-    fn fill(&mut self, n: &Neighborhood, base_y: i32, min_y: i32) {
+    /// Copies blocks from the neighbourhood. Missing neighbours are air:
+    /// the cells above the world, and (v1.14 Track 3) the void below it, so
+    /// the bottom row shows its underside from down there.
+    fn fill(&mut self, n: &Neighborhood) {
         // Per axis: (neighbour offset index, first local coord, first region coord, len).
         let spans = [
             (0usize, CHUNK_SIZE - MARGIN, 0usize, MARGIN),
@@ -451,10 +506,7 @@ impl Region {
                                     let src = crate::world::chunk::index(lx0, ly0 + y, lz0 + z);
                                     data.copy_row(src, dst);
                                 }
-                                None => {
-                                    let wy = base_y + (ry0 + y) as i32 - MARGIN as i32;
-                                    dst.fill(if wy < min_y { Block::BEDROCK } else { Block::AIR });
-                                }
+                                None => dst.fill(Block::AIR),
                             }
                         }
                     }
@@ -502,6 +554,13 @@ fn face_visible(b: Block, n: Block) -> bool {
     }
 }
 
+/// One cactus on another: the top of the lower fills the bottom of the upper,
+/// so neither is drawn (`Block.shouldRenderFace` compares the faces of their
+/// shapes). `cull` is the side `n` is on.
+fn cactus_join(b: Block, n: Block, cull: u8) -> bool {
+    cull / 2 == 1 && b.canonical() == Block::CACTUS && n.canonical() == Block::CACTUS
+}
+
 /// Identical panes attach to one another horizontally. Their end caps and
 /// the shared planes of vertically stacked panes lie inside the glass.
 /// The water state does not change the glass material.
@@ -533,7 +592,7 @@ const FULL_BRIGHT: u32 = 0xFFFF_FFFF;
 
 /// Whether `b` draws full bright ([`EMISSIVE`]).
 #[inline(always)]
-fn emissive(b: Block) -> bool {
+pub fn emissive(b: Block) -> bool {
     light_classes()[usize::from(b.0)] & EMISSIVE != 0
 }
 
@@ -841,11 +900,8 @@ fn fluid_data(blocks: &[Block], i: isize, face: usize, strides: [isize; 3]) -> u
     let Some(fluid) = b.fluid() else { return 0 };
     let same = |c: Block| c.fluid() == Some(fluid);
     let (sx, sy, sz) = (strides[0], strides[1], strides[2]);
-    // `FluidState.getOwnHeight`: lava's three levels step by two.
-    let height = |c: Block| {
-        let step = if fluid == crate::world::block::Fluid::Lava { 2 } else { 1 };
-        if same(c) { f32::from(8 - (c.fluid_level().unwrap_or(0) * step).min(7)) / 9.0 } else { 0.0 }
-    };
+    // `FluidState.getOwnHeight`.
+    let height = |c: Block| if same(c) { f32::from(8 - c.fluid_level().unwrap_or(0)) / 9.0 } else { 0.0 };
     let sides = [(sx, 1.0f32, 0.0f32), (-sx, -1.0, 0.0), (sz, 0.0, 1.0), (-sz, 0.0, -1.0)];
     match face {
         2 => {
@@ -1058,6 +1114,18 @@ const WORD_DETAIL_LAYER_BIT_12: u32 = 31;
 /// fluid surface's flag (its AO bits holding its drop) in bit 96.
 const WORD3_SHIFT: u32 = 64;
 const FLUID: u128 = 1 << 96;
+/// A fluid's face against something see-through, such as the sea under ice:
+/// it stays a quad of one cell, above the fluid data of the merge key.
+const FLUID_TOUCHES: u128 = 1 << 105;
+
+/// Whether a face against `n` is seen through `n`'s own blended faces.
+/// Those are sorted cell by cell. A patch of four by four cells has one
+/// centre, which is nearer the camera than the cells over its far part, so
+/// it was drawn after them and covered them.
+fn blends_over_fluid(n: Block) -> bool {
+    n.fluid().is_none()
+        && (n.kind() == RenderKind::Translucent || material::Coverage::shaped(n) as usize == TRANSLUCENT)
+}
 
 /// What face culling and water surfaces see: waterlogged blocks are water
 /// (their own model is added separately), except a waterlogged cube that
@@ -1435,22 +1503,28 @@ fn push_java_faces(
         if if f.turned() { face != 0 } else { dir != face } {
             continue;
         }
-        if f.cull < 6 && blocks[beside(i, usize::from(f.cull))].is_opaque() {
-            continue;
+        if f.cull < 6 {
+            let n = blocks[beside(i, usize::from(f.cull))];
+            if n.is_opaque() || cactus_join(b, n, f.cull) {
+                continue;
+            }
         }
         let edge = f.on_edge();
-        let front = if edge { beside(i, dir) } else { i };
+        let cubic = edge || jm.cubic();
+        let front = if cubic { beside(i, dir) } else { i };
         if edge && blocks[front].is_opaque() {
             continue;
         }
         let base = u32::from(b.info().tex[dir]);
         let layer = jm.layer(b, f, base);
-        let tint = tinter.bits(b, layer, x, z);
+        let tint = if jm.untinted(f) { 0 } else { tinter.bits(b, layer, x, z) };
         let (ao, light, extra) = if emissive(b) {
             // v1.10 Track 5 (ENV-05): `prepareQuadFlat` reads the
             // block's own (emissive) state: full bright.
             (0xFF, FULL_BRIGHT, 0)
         } else if f.no_ao() || emits || jm.flat() {
+            // `tesselateFlat`: the cell on the side that would hide it.
+            let front = if jm.cubic() { beside(i, usize::from(f.cull)) } else { front };
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
@@ -1461,7 +1535,7 @@ fn push_java_faces(
             // corner.
             let verts = f.pos.map(|p| [f32::from(p[u]) / java_uv::J_UNIT, f32::from(p[v]) / java_uv::J_UNIT]);
             let (ao, light, extra) =
-                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge, verts);
+                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, cubic, verts);
             (ao as u32, light as u32, extra as u32)
         };
         let pass = if f.turned() {
@@ -1528,7 +1602,7 @@ fn push_pack_faces(
         }
         if f.cull < 6 {
             let n = blocks[beside(i, usize::from(f.cull))];
-            if !face_visible(b, n) || pane_join(b.canonical(), n) {
+            if !face_visible(b, n) || pane_join(b.canonical(), n) || cactus_join(b, n, f.cull) {
                 continue;
             }
         }
@@ -1595,7 +1669,7 @@ fn emit(mut light: u32, mut extra: u32, level: u32) -> (u32, u32) {
 /// Lights and meshes one chunk.
 pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     debug_assert!(input.light_sources.is_none(), "mesh input light not resolved");
-    region.fill(&input.neighbors, input.base_y, input.min_y);
+    region.fill(&input.neighbors);
     for c in &input.models {
         let (x, y, z) = (c.x as usize + MARGIN, c.y as usize + MARGIN, c.z as usize + MARGIN);
         region.blocks[ridx(x, y, z)] = Block::AIR;
@@ -1872,6 +1946,11 @@ fn mesh_region(
                                 FLUID
                             } else {
                                 0
+                            }
+                            | if fluid && kind as usize == TRANSLUCENT && blends_over_fluid(n) {
+                                FLUID_TOUCHES
+                            } else {
+                                0
                             };
                         present[vv] |= 1 << uu;
                     }
@@ -1888,13 +1967,14 @@ fn mesh_region(
                     // Low blocks never merge: the shader only lowers a
                     // quad's upper edge. Bound the span sorted by one
                     // translucent centre. Keep glass at cell resolution,
-                    // and retain small patches on broad fluid surfaces.
+                    // with the fluid it touches, and retain small patches
+                    // on broad fluid surfaces.
                     let low = (key >> DROP_SHIFT) & 31 != 0;
                     let kind = ((key >> KIND_SHIFT) & 3) as usize;
                     let limit = if low {
                         1
                     } else if kind == TRANSLUCENT {
-                        if key & FLUID != 0 { 4 } else { 1 }
+                        if key & FLUID != 0 && key & FLUID_TOUCHES == 0 { 4 } else { 1 }
                     } else {
                         CHUNK_SIZE
                     };
@@ -2906,8 +2986,50 @@ mod tests {
     /// over 126,076 quads). The graphics overhaul moves 39 clear and 555
     /// stained pane faces out of opaque. Bounded translucent merging adds
     /// 1,129 water quads with unchanged surface area and palette (before:
-    /// `0xc813_6ab8_890f_0b98` over 126,103 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x894b_ddf4_9f0d_ae6c, 127_232);
+    /// `0xc813_6ab8_890f_0b98` over 126,103 quads). v1.14 Track 1's states
+    /// joined the hashed chunk, and torches, petals and leaf litter take
+    /// Java's models (before: `0x894b_ddf4_9f0d_ae6c` over 127,232 quads).
+    /// Its Track 7 made frosted ice solid, which moved no quad (before:
+    /// `0xd021_2815_3121_ca42`), and water that touches ice or glass is
+    /// drawn by the cell, 4 quads more (before: `0xe284_c271_a950_8228`
+    /// over 127,356 quads). After the tracks the old upper half of tall dry
+    /// grass draws nothing and left the sampled states, a cactus takes Java's
+    /// model, and monster and trial spawners Java's inner bars (before:
+    /// `0x7707_5408_c13a_0f18` over 127,360 quads).
+    const NO_PACK_MESH: (u64, usize) = (0x5b9b_bea5_495c_31e8, 127_296);
+
+    /// The sea is drawn in patches of four by four cells, but cell by cell
+    /// under ice and against glass, which are sorted by the cell. The top of
+    /// a patch covered the ice over its far part: dark bands lay on frozen
+    /// seas, one every four blocks.
+    #[test]
+    fn water_under_ice_is_drawn_by_the_cell() {
+        let sizes = |over: Block| {
+            let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+            let mut world = crate::world::lighting::flat_test_world(columns, -64);
+            for (x, z) in (0..8).flat_map(|x| (0..8).map(move |z| (x, z))) {
+                world.edit(glam::IVec3::new(8 + x, 69, 8 + z), Block::STONE, false);
+                world.edit(glam::IVec3::new(8 + x, 70, 8 + z), Block::WATER, false);
+                world.edit(glam::IVec3::new(8 + x, 71, 8 + z), over, false);
+            }
+            let m = build(&world.mesh_input(glam::IVec3::new(0, 2, 0)), &mut Region::default());
+            let mut sizes: Vec<_> = m
+                .quads
+                .iter()
+                .filter(|q| {
+                    let layer = (q[1] & 255) | (q[1] >> 21 & 15) << 8;
+                    q[1] & DETAIL == 0 && layer == u32::from(tex::WATER) && q[0] >> 18 & 7 == 2
+                })
+                .map(|q| ((q[0] >> 21 & 31) + 1, (q[0] >> 26 & 31) + 1))
+                .collect();
+            sizes.sort_unstable();
+            sizes
+        };
+        assert_eq!(sizes(Block::AIR), [(4, 4); 4]);
+        for over in [Block::ICE, Block(638)] {
+            assert_eq!(sizes(over), [(1, 1); 64], "{over:?}");
+        }
+    }
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -3637,20 +3759,45 @@ mod tests {
 
     #[test]
     fn plants_are_two_crossed_quads_that_hide_nothing() {
-        let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 5, 5], Block::TALL_GRASS), ([9, 9, 9], Block::TORCH)]);
+        let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 5, 5], Block::TALL_GRASS)]);
         // The stone keeps all six faces, including the one behind the grass.
         assert_eq!(m.pass_quads(OPAQUE), 6);
-        assert_eq!(m.pass_quads(CROSS), 4);
-        assert_eq!(m.face_quads[CROSS], [4, 0, 0, 0, 0, 0]);
-        let cross = &m.quads[m.quads.len() - 4..];
+        assert_eq!(m.pass_quads(CROSS), 2);
+        assert_eq!(m.face_quads[CROSS], [2, 0, 0, 0, 0, 0]);
+        let cross = &m.quads[m.quads.len() - 2..];
         let faces: Vec<u32> = cross.iter().map(|q| (q[0] >> 18) & 7).collect();
-        assert_eq!(faces, [6, 7, 6, 7]);
+        assert_eq!(faces, [6, 7]);
         let grass = cross[0];
         assert_eq!([grass[0] & 63, grass[0] >> 6 & 63, grass[0] >> 12 & 63], [6, 5, 5]);
         assert_eq!(grass[1] & 0xFF, crate::world::block::tex::TALL_GRASS as u32);
-        // Open sky: full skylight on every corner. The torch lights its own cell.
+        // Open sky: full skylight on every corner.
         assert_eq!(grass[2] & 15, 15);
-        assert_eq!(cross[2][2] >> 4 & 15, 14);
+    }
+
+    /// v1.14 Track 1: `template_torch.json` and `template_torch_wall.json`:
+    /// four faces around the stick, its top and its bottom, lit by the
+    /// torch's own light.
+    #[test]
+    fn torches_mesh_javas_stick_standing_or_leaning() {
+        use crate::world::{nether_biome_blocks::SOUL_TORCH, wall_torches};
+        for (standing, soul, layer, light) in
+            [(Block::TORCH, false, tex::TORCH, 14), (SOUL_TORCH, true, tex::SOUL_TORCH, 10)]
+        {
+            let mut blocks = vec![standing];
+            blocks.extend(wall_torches::FACINGS.map(|f| wall_torches::block(soul, f)));
+            for b in blocks {
+                let m = mesh_blocks(&[([9, 9, 9], b)]);
+                assert_eq!(m.quads.len(), 6, "{b:?}");
+                // Leaning faces look along no axis, so they go with the
+                // faces drawn from every side.
+                assert_eq!(m.pass_quads(CROSS), if b == standing { 0 } else { 6 }, "{b:?}");
+                for q in &m.quads {
+                    assert_eq!(q[1] & 0xFF, u32::from(layer) & 0xFF, "{b:?}");
+                    // A face on the cell's edge takes the light beside it.
+                    assert!((light - 1..=light).contains(&(q[2] >> 4 & 15)), "{b:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -4917,6 +5064,43 @@ mod tests {
         }
     }
 
+    /// v1.14: what a minecart shows of them is Java's model too: every face
+    /// where the jar has it, with its UVs, a hopper's rim and inside in their
+    /// own textures.
+    #[test]
+    fn layouts_shown_by_entities_are_javas() {
+        use crate::content::item_models::{HOPPER_INSIDE, HOPPER_TOP};
+        let fixture = model_fixture();
+        let rods = [("up", crate::world::end_blocks::END_ROD)];
+        let hoppers = [("down", crate::world::redstone_blocks::HOPPER)];
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.02);
+        let off = |x: f32, y: f32| ((x - y).rem_euclid(16.0)).min((y - x).rem_euclid(16.0));
+        for (group, cases) in [("hoppers", hoppers), ("end_rods", rods)] {
+            for (facing, b) in cases {
+                let java = &fixture[group][&format!("facing={facing}")];
+                let ours = java_layout_faces(b).unwrap();
+                assert_eq!(ours.len(), java.len(), "{group} {facing}");
+                for f in &ours {
+                    let corners = f.corners.map(|c| c.map(|x| x * 16.0));
+                    let same = java
+                        .iter()
+                        .find(|j| j.0 == f.shade && corners.iter().all(|c| j.3.iter().any(|(at, _)| near(*at, *c))));
+                    let (_, _, _, verts) = same.unwrap_or_else(|| panic!("{group} {facing}: {corners:?} isn't Java's"));
+                    for (c, t) in corners.iter().zip(f.uv) {
+                        let (_, want) = verts.iter().find(|(at, _)| near(*at, *c)).unwrap();
+                        assert!(off(t[0] * 16.0, want[0]) < 1e-2 && off(t[1] * 16.0, want[1]) < 1e-2, "{t:?} {want:?}");
+                    }
+                }
+            }
+        }
+        let layer_up = |y: f32| {
+            let faces = java_layout_faces(crate::world::redstone_blocks::HOPPER).unwrap();
+            faces.iter().find(|f| f.shade == 2 && f.corners[0][1] == y / 16.0).unwrap().layer
+        };
+        assert_eq!((layer_up(16.0), layer_up(11.0)), (HOPPER_TOP, HOPPER_INSIDE));
+        assert!(java_layout_faces(Block::STONE).is_none());
+    }
+
     /// v1.0 gap track 6f: hoppers are Java's `hopper` and `hopper_side`
     /// models in each facing, with the rim's top, the inside and the outside
     /// textures where the jar puts them; the rim's inner faces and the
@@ -5138,5 +5322,159 @@ mod tests {
         assert_eq!(light.get(6, 5, 5), 13);
         assert_eq!(light.get(5, 8, 7), 9);
         assert_eq!(light.get(30, 30, 30), 0);
+    }
+
+    /// The baked Java faces `m` draws, each with its quad.
+    fn java_faces(m: &MeshData) -> Vec<(&'static java_uv::JFace, [u32; 4])> {
+        m.quads
+            .iter()
+            .filter(|q| q[1] & DETAIL != 0 && (q[1] >> 26 & 31) == PLANE_JAVA_FACE)
+            .map(|q| (java_uv::jface(((q[0] >> 21 & 511) | (q[1] >> 16 & 511) << 9) as u16), *q))
+            .collect()
+    }
+
+    /// `block/cactus.json`: a top and a bottom as wide as the block, whose
+    /// rim the picture leaves clear, between four sides a pixel in, each as
+    /// wide and as high as the block, all cut out and lit from its own cell.
+    #[test]
+    fn a_cactus_of_any_age_has_its_sides_a_pixel_in() {
+        use crate::world::{cactus::BOTTOM_TEX, growth_states::cactus};
+        let m = mesh_blocks(&[([5, 5, 5], Block::CACTUS)]);
+        assert_eq!((m.quads.len(), m.pass_quads(CUTOUT)), (6, 6));
+        let mut dirs: Vec<u8> = Vec::new();
+        for (f, q) in java_faces(&m) {
+            let d = usize::from(f.dir / 2);
+            let plane = [15.0, 1.0, 16.0, 0.0, 15.0, 1.0][usize::from(f.dir)] / 16.0;
+            let layer = [tex::CACTUS_SIDE, tex::CACTUS_SIDE, tex::CACTUS_TOP, BOTTOM_TEX][usize::from(f.dir.min(3))];
+            let layer = if f.dir > 3 { tex::CACTUS_SIDE } else { layer };
+            assert_eq!(quad_layer(q), layer, "face {}", f.dir);
+            let at: [[f32; 3]; 4] = std::array::from_fn(|k| f.vertex(k));
+            assert!(at.iter().all(|p| p[d] == plane), "face {}: {at:?}", f.dir);
+            for a in (0..3).filter(|&a| a != d) {
+                let (lo, hi) = at.iter().fold((9.0f32, -9.0f32), |(lo, hi), p| (lo.min(p[a]), hi.max(p[a])));
+                assert_eq!((lo, hi), (0.0, 1.0), "face {}", f.dir);
+            }
+            // Open sky at every corner, none of them darkened.
+            assert!((0..4).all(|c| q[2] >> (c * 8) & 15 == 15), "face {}: {:#x}", f.dir, q[2]);
+            assert_eq!(q[1] >> 8 & 0xFF, 0xFF, "face {}", f.dir);
+            dirs.push(f.dir);
+        }
+        dirs.sort_unstable();
+        assert_eq!(dirs, [0, 1, 2, 3, 4, 5]);
+        for age in 1..16 {
+            assert_eq!(mesh_blocks(&[([5, 5, 5], cactus(age))]).quads, m.quads, "age {age}");
+        }
+        // The item in the hand and the inventory, one in an enderman's arms.
+        for faces in [java_item_faces(Block::CACTUS), java_block_faces(cactus(7))] {
+            let faces = faces.expect("the block's own model");
+            let mut wide: Vec<f32> = faces.iter().filter(|f| f.shade < 2).map(|f| f.corners[0][0]).collect();
+            wide.sort_by(f32::total_cmp);
+            assert_eq!((faces.len(), wide), (6, vec![1.0 / 16.0, 15.0 / 16.0]));
+        }
+    }
+
+    /// `Block.shouldRenderFace`: in a stack only the topmost top shows, on
+    /// sand no bottom; a cactus, not filling its cell, hides nothing of what
+    /// it stands on or beside.
+    #[test]
+    fn a_cactus_hides_no_neighbours_face_and_a_stack_has_one_top() {
+        let count = |blocks: &[([usize; 3], Block)]| {
+            let m = mesh_blocks(blocks);
+            let faces = java_faces(&m);
+            let of = |dir: u8| faces.iter().filter(|(f, _)| f.dir == dir).count();
+            (of(2), of(3), faces.len(), m.quads.len() - faces.len())
+        };
+        let (cactus, sand) = (Block::CACTUS, Block::SAND);
+        let old = crate::world::growth_states::cactus(9);
+        assert_eq!(count(&[([5, 5, 5], cactus), ([5, 6, 5], old), ([5, 7, 5], cactus)]), (1, 1, 14, 0));
+        assert_eq!(count(&[([5, 5, 5], sand)]), (0, 0, 0, 6));
+        assert_eq!(count(&[([5, 5, 5], sand), ([5, 6, 5], cactus)]), (1, 0, 5, 6));
+        assert_eq!(count(&[([5, 5, 5], sand), ([6, 5, 5], cactus)]), (1, 1, 6, 6), "and its sides are inside its cell");
+        // Under a block, and a cactus beside a cactus.
+        assert_eq!(count(&[([5, 5, 5], cactus), ([5, 6, 5], sand)]), (0, 1, 5, 6));
+        assert_eq!(count(&[([5, 5, 5], cactus), ([6, 5, 5], old)]), (2, 2, 12, 0));
+    }
+
+    /// A resource pack's `cactus.json` of Java's own shape draws as the
+    /// game's does, with a stack's inner tops and bottoms left out.
+    #[test]
+    fn a_packs_cactus_stacks_as_the_games_does() {
+        use crate::resource_pack::models::tests::MemoryPack;
+        use serde_json::json;
+        let side = json!({"uv": [0, 0, 16, 16], "texture": "#side"});
+        let pack = MemoryPack::default().with(
+            "minecraft/models/block/cactus.json",
+            json!({"parent": "block/block",
+                "textures": {"particle": "block/cactus_side", "bottom": "block/cactus_bottom",
+                    "top": "block/cactus_top", "side": "block/cactus_side"},
+                "elements": [
+                    {"from": [0, 0, 0], "to": [16, 16, 16], "faces": {
+                        "down": {"texture": "#bottom", "cullface": "down"},
+                        "up": {"texture": "#top", "cullface": "up"}}},
+                    {"from": [0, 0, 1], "to": [16, 16, 15], "faces": {"north": side, "south": side}},
+                    {"from": [1, 0, 0], "to": [15, 16, 16], "faces": {"west": side, "east": side}}]}),
+        );
+        let baked = Arc::new(crate::resource_pack::models::bake_all(&pack));
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        for y in 70..73 {
+            world.edit(glam::IVec3::new(4, y, 4), Block::CACTUS, false);
+        }
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let own = build(&input, &mut Region::default());
+        input.pack = Some(baked.clone());
+        let packed = build(&input, &mut Region::default());
+        let faces = pack_faces(&packed, &baked);
+        assert_eq!((faces.len(), packed.quads.len(), own.quads.len()), (14, 14, 14));
+        let mut layers: Vec<u16> = faces.iter().map(|(f, _)| f.layer).collect();
+        let mut owns: Vec<u16> = own.quads.iter().map(|q| quad_layer(*q)).collect();
+        layers.sort_unstable();
+        owns.sort_unstable();
+        assert_eq!(layers, owns, "the same three pictures");
+        // The rim of its top is clear, so it is cut out, never blended.
+        assert_eq!(packed.pass_quads(CUTOUT) + packed.pass_quads(OPAQUE), 14);
+    }
+
+    /// `cube_all_inner_faces` and `cube_bottom_top_inner_faces`: a cage's
+    /// bars are drawn again just inside them, turned inward, so its far ones
+    /// show behind its mob. A block beside it hides both of that side; the
+    /// cage, one beside it too, hides nothing.
+    #[test]
+    fn a_cages_far_bars_show_from_inside() {
+        use crate::world::trial::{SPAWNER_FIRST, TRIAL_SPAWNER};
+        let fixture = baked_fixture();
+        let trial = "ominous=false,trial_spawner_state=inactive";
+        for (b, java) in [
+            (Block::SPAWNER, &fixture["j_spawners"][""]),
+            (TRIAL_SPAWNER, &fixture["j_trial_spawners"][trial]),
+            (Block(SPAWNER_FIRST + 8), &fixture["j_trial_spawners"][trial]),
+        ] {
+            let m = mesh_blocks(&[([5, 5, 5], b)]);
+            assert_eq!(check_java_faces(&m, java, b.name()).len(), 12);
+            assert_eq!((m.quads.len(), m.pass_quads(CUTOUT)), (12, 12));
+            let t = b.info().tex;
+            for (f, q) in java_faces(&m) {
+                // The inner top is the outer one's picture seen from below.
+                let layer = if f.dir / 2 == 1 { t[if f.pos[0][1] > 2048 { 2 } else { 3 }] } else { t[0] };
+                assert_eq!(quad_layer(q), layer, "{} face {}", b.name(), f.dir);
+                // The cell below is in its shade. A face is lit from the cell
+                // it faces, but where the block shines from the one whose
+                // block would hide it (`tesselateFlat`).
+                let low = f.pos.iter().all(|p| p[1] < 2048);
+                let shaded = if b.emission() > 0 { low } else { f.dir == 3 };
+                let sky = if shaded { 14 } else { 15 };
+                assert!((0..4).all(|c| q[2] >> (c * 8) & 15 == sky), "face {}: {:#x}", f.dir, q[2]);
+            }
+            let count = |others: &[([usize; 3], Block)]| {
+                let m = mesh_blocks(&[others, &[([5, 5, 5], b)]].concat());
+                let cage = java_faces(&m).len();
+                (cage, m.quads.len() - cage)
+            };
+            assert_eq!(count(&[([5, 4, 5], Block::STONE)]), (10, 6), "{}", b.name());
+            assert_eq!(count(&[([6, 5, 5], Block::STONE), ([5, 6, 5], Block::STONE)]), (8, 12));
+            assert_eq!(count(&[([6, 5, 5], b)]), (24, 0));
+            // The item too.
+            assert_eq!(java_item_faces(b).expect("the block's own model").len(), 12);
+        }
     }
 }

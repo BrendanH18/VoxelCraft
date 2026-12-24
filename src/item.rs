@@ -212,6 +212,8 @@ pub enum ItemKind {
 pub enum Sprite {
     Stick,
     Shears,
+    /// v1.14 Track 7: a goat horn.
+    Horn,
     Bowl(Option<[u8; 3]>),
     /// A white egg.
     Egg,
@@ -322,6 +324,9 @@ pub enum Sprite {
     /// v1.1 Track 7: a crossbow being loaded, stage 0 to 2 (Java's
     /// `item/crossbow_pulling_0` to `_2`).
     CrossbowPulling(u8),
+    /// v1.14 Track 19: a fishing rod whose line is out (Java's
+    /// `item/fishing_rod_cast`).
+    FishingRodCast,
     /// v1.1 Track 7: a tipped arrow whose head is this potion colour (Java's
     /// `tipped_arrow_head` layer tinted, under `tipped_arrow_base`).
     TintedArrow([u8; 3]),
@@ -641,17 +646,17 @@ static ANIMAL_ITEMS: [ItemInfo; 21] = [
         name: "rabbit stew",
         kind: ItemKind::Food { hunger: 10, saturation: saturation_by_modifier(10, 0.6) },
         max_stack: 1,
-        sprite: Sprite::Lump([161, 109, 62]),
+        sprite: Sprite::Bowl(Some([186, 104, 44])),
     },
     food("cookie", 2, 0.1, Sprite::Lump([190, 128, 61])),
-    item("goat horn ponder", Sprite::Lump([191, 185, 170])),
-    item("goat horn sing", Sprite::Lump([191, 185, 170])),
-    item("goat horn seek", Sprite::Lump([191, 185, 170])),
-    item("goat horn feel", Sprite::Lump([191, 185, 170])),
-    item("goat horn admire", Sprite::Lump([191, 185, 170])),
-    item("goat horn call", Sprite::Lump([191, 185, 170])),
-    item("goat horn yearn", Sprite::Lump([191, 185, 170])),
-    item("goat horn dream", Sprite::Lump([191, 185, 170])),
+    item("goat horn ponder", Sprite::Horn),
+    item("goat horn sing", Sprite::Horn),
+    item("goat horn seek", Sprite::Horn),
+    item("goat horn feel", Sprite::Horn),
+    item("goat horn admire", Sprite::Horn),
+    item("goat horn call", Sprite::Horn),
+    item("goat horn yearn", Sprite::Horn),
+    item("goat horn dream", Sprite::Horn),
     item("melon seeds", Sprite::Seeds),
     item("beetroot seeds", Sprite::Seeds),
     food("raw mutton", 2, 0.3, Sprite::Lump([198, 88, 90])),
@@ -1334,7 +1339,7 @@ impl Item {
                 name: "beetroot soup",
                 kind: ItemKind::Food { hunger: 6, saturation: saturation_by_modifier(6, 0.6) },
                 max_stack: 1,
-                sprite: Sprite::Lump([152, 34, 54]),
+                sprite: Sprite::Bowl(Some([152, 34, 54])),
             };
         }
         // v1.1 Track 7: a stack shows its potion's colour
@@ -1625,6 +1630,12 @@ impl Item {
         }
     }
 
+    /// Java's item for this one: its one crossbow, loaded or not, which has
+    /// two numbers here.
+    pub fn unloaded(self) -> Item {
+        if self == Self::CHARGED_CROSSBOW { Self::CROSSBOW } else { self }
+    }
+
     /// Uses before breaking, for tools and armor.
     pub fn durability(self) -> Option<u16> {
         if crate::mods::content::owns_item(self.0) {
@@ -1763,18 +1774,24 @@ impl Item {
     /// Java's `DataComponents.ENCHANTMENT_GLINT_OVERRIDE`: drawn with the
     /// enchantment glint though it carries no enchantment.
     pub fn has_glint(self) -> bool {
-        matches!(self, Item::ENCHANTED_GOLDEN_APPLE | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK)
-            || self == crate::entity::wither::NETHER_STAR
+        matches!(
+            self,
+            Item::ENCHANTED_GOLDEN_APPLE | Item::ENCHANTED_BOOK | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK
+        ) || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
             || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
     }
 
     /// The equipment slot this goes on (`Equippable.slot`): armor its
-    /// piece, a mob head the head (`equippableUnswappable(HEAD)`).
-    /// Unlike [`Item::equip_piece`], heads can't be swapped on by using
+    /// piece, a mob head the head (`equippableUnswappable(HEAD)`), and
+    /// since v1.14 a carved pumpkin (`Items.CARVED_PUMPKIN`).
+    /// Unlike [`Item::equip_piece`], those can't be swapped on by using
     /// them, only placed in the slot.
     pub fn wear_slot(self) -> Option<ArmorPiece> {
-        self.equip_piece().or_else(|| crate::world::skulls::kind_of_item(self).map(|_| ArmorPiece::Helmet))
+        self.equip_piece().or_else(|| {
+            let pumpkin = self.block().is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN);
+            (pumpkin || crate::world::skulls::kind_of_item(self).is_some()).then_some(ArmorPiece::Helmet)
+        })
     }
 
     /// Java's `Rarity.EPIC` (light purple names): v0.16 Track B's elytra and
@@ -1914,6 +1931,11 @@ impl Item {
             return Some(Item::WRITABLE_BOOK);
         }
         if let Some(b) = Block::from_name(name) {
+            // v1.14 Track 1: a torch on a wall is the standing torch's item
+            // (`StandingAndWallBlockItem`), and no item has its name.
+            if crate::world::wall_torches::owns(b.0) || crate::world::copper::is_wall_torch(b) {
+                return None;
+            }
             // Doors and nether wart are placed by an item, not as a block.
             return Some(match b {
                 b if (149..=164).contains(&b.0) => Item::OAK_DOOR,
@@ -2419,7 +2441,7 @@ pub const fn animated_icons() -> u32 {
 
 /// Where the player is facing, where the world spawn is, and what time it is.
 /// Inventory and hand icons read this when they draw a compass or clock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Dial {
     pub yaw: f32,
     pub x: f64,
@@ -2630,8 +2652,8 @@ pub const LATE_STACK_ICONS: u32 = 1;
 /// pulling sprites, the crossbow's three, then a tipped arrow and a
 /// lingering potion for every potion in [`crate::potion::Potion`] order
 /// (Java's tinted layers, baked per potion as the potion and splash potion
-/// icons are).
-pub const TRACK7_ICONS: u32 = 6 + 2 * crate::potion::Potion::COUNT as u32;
+/// icons are). v1.14 Track 19: last, a fishing rod whose line is out.
+pub const TRACK7_ICONS: u32 = 6 + 2 * crate::potion::Potion::COUNT as u32 + 1;
 
 /// The first of [`TRACK7_ICONS`].
 pub fn track7_icon_base() -> u16 {
@@ -2647,8 +2669,15 @@ pub fn track7_sprite(index: u16) -> Option<Sprite> {
         3..=5 => Sprite::CrossbowPulling(i as u8 - 3),
         _ if i < 6 + potions => Sprite::TintedArrow(crate::potion::Potion((i - 6) as u8).colour()),
         _ if i < 6 + 2 * potions => Sprite::LingeringBottle(crate::potion::Potion((i - 6 - potions) as u8).colour()),
+        _ if i < TRACK7_ICONS as u16 => Sprite::FishingRodCast,
         _ => return None,
     })
+}
+
+/// v1.14 Track 19: the sprite `items/fishing_rod.json` draws while its
+/// holder's line is out (`minecraft:fishing_rod/cast`).
+pub fn cast_rod_layer() -> u16 {
+    tex::item_layer(track7_icon_base() + TRACK7_ICONS as u16 - 1)
 }
 
 /// v1.1 Track 7: the sprite Java's `items/bow.json` and `items/crossbow.json`
@@ -2706,8 +2735,16 @@ impl Item {
         if let Some(layer) = crate::content::grass_items::flat_layer(self) {
             return Some(layer);
         }
-        self.block().map(|b| b.info().tex[0]).or_else(|| self.icon_layer())
+        self.block().map(|b| flat_block(b).info().tex[0]).or_else(|| self.icon_layer())
     }
+}
+
+/// The block whose sprite a flat block item shows: of a tall plant, its
+/// upper half, where the flowers are (Java's `item/peony` shows
+/// `block/peony_top`).
+pub(crate) fn flat_block(block: Block) -> Block {
+    use crate::world::{overworld_blocks::DOUBLE_PLANTS, sniffer_plants::PITCHER_PLANT};
+    if DOUBLE_PLANTS.contains(&block) || block == PITCHER_PLANT { Block(block.0 + 1) } else { block }
 }
 
 /// v1.0 gap track 6b: whether a stack draws translucent held, dropped or
@@ -2968,6 +3005,22 @@ mod tests {
         assert_eq!(Item::from(Block::STONE).icon_layer(), None);
     }
 
+    /// Java's tall plants show their upper half as items, and a soup is a
+    /// bowl of it.
+    #[test]
+    fn tall_plants_show_their_flowers_and_soups_their_bowls() {
+        use crate::world::{overworld_blocks::DOUBLE_PLANTS, sniffer_plants::PITCHER_PLANT};
+        for lower in DOUBLE_PLANTS.into_iter().chain([PITCHER_PLANT]) {
+            let layer = Item::from_block(lower).flat_layer().unwrap();
+            // Tall grass and the large fern have a layer in the items' green.
+            let art = crate::content::grass_items::source(layer).unwrap_or(layer);
+            assert_eq!(art, Block(lower.0 + 1).info().tex[0], "{}", lower.name());
+        }
+        for stew in [Item::MUSHROOM_STEW, Item::RABBIT_STEW, Item::BEETROOT_SOUP] {
+            assert!(matches!(stew.info().sprite, Sprite::Bowl(Some(_))), "{}", stew.name());
+        }
+    }
+
     /// v1.1 Track 7 (UX-03c): a drawn bow and a loading crossbow show
     /// Java's pulling sprites at `items/bow.json`'s and
     /// `items/crossbow.json`'s thresholds, worked in `f32` as Java does:
@@ -2991,6 +3044,7 @@ mod tests {
         assert_eq!(track7_sprite(base), Some(Sprite::BowPulling(0)));
         assert_eq!(track7_sprite(base + 2), Some(Sprite::BowPulling(2)));
         assert_eq!(track7_sprite(base + 5), Some(Sprite::CrossbowPulling(2)));
+        assert_eq!(track7_sprite(tex::item_index(cast_rod_layer()).unwrap()), Some(Sprite::FishingRodCast));
         assert_eq!(track7_sprite(base + TRACK7_ICONS as u16), None);
         assert_eq!(track7_sprite(base - 1), None);
     }

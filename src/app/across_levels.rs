@@ -46,6 +46,8 @@ pub(super) struct Across {
     /// On a LAN guest: the host's player list (`Packet::PlayerList`), once
     /// it sends one.
     pub tab: Option<Vec<(String, GameMode)>>,
+    /// v1.14 Track 7: the latencies the Tab list shows.
+    pub latency: super::tab_list::Latencies,
 }
 
 /// Where a player other than the host is.
@@ -128,17 +130,6 @@ impl Game {
         others.sort_by(|a, b| a.1.cmp(&b.1));
         let host = self.has_host().then(|| (PlayerId::HOST, self.lan.profile.clone(), self.session.mode));
         host.into_iter().chain(others).collect()
-    }
-
-    /// The Tab list's entries, a spectator's in italics: the host's list
-    /// on a LAN guest that has it, else every player in the game.
-    pub(super) fn tab_entries(&self) -> Vec<(String, bool)> {
-        if self.lan.client.is_some()
-            && let Some(list) = &self.across.tab
-        {
-            return list.iter().map(|(n, mode)| (n.clone(), *mode == GameMode::Spectator)).collect();
-        }
-        self.player_list().into_iter().map(|(_, n, mode)| (n, mode == GameMode::Spectator)).collect()
     }
 
     /// Each joined LAN guest's copy of the server's player list (LAN tag
@@ -277,8 +268,6 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, SocketAddr};
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     use voxelcraft::agent::Agent;
@@ -286,34 +275,7 @@ mod tests {
 
     use super::*;
     use crate::app::guest_travel::Place;
-
-    /// A dedicated server on a new world under `target/`, as
-    /// `server.rs`' tests open one.
-    fn open_server(name: &str) -> (Game, PathBuf) {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/test-servers")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
-        let mut config = super::super::server::Config::new(dir.clone());
-        config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        config.seed = Some(1);
-        config.white_list = false;
-        (super::super::server::open(&args, config).expect("the server opens"), dir)
-    }
-
-    fn join(game: &mut Game, name: &str) -> Connection {
-        let online = game.online_guests().len();
-        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, name).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().len() == online {
-            game.poll_lan();
-            let _ = client.poll();
-            assert!(Instant::now() < deadline, "{name} joins");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        client
-    }
+    use crate::app::server::tests::{join_player as join, open_test_server as open_server};
 
     /// Polls until `client` gets a packet `want` accepts.
     #[track_caller]
@@ -330,6 +292,55 @@ mod tests {
             assert!(Instant::now() < deadline, "the client gets what it waits for");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// v1.14 Track 7: a guest's round trip reaches its line of everyone's
+    /// Tab list (LAN tag 37), and a number it wasn't sent does nothing.
+    #[test]
+    fn a_guests_latency_reaches_the_tab_list() {
+        use voxelcraft::lan::latency::{RoundTrip, SEND_TICKS};
+        let (mut game, dir) = open_server("latency");
+        let mut alex = join(&mut game, "Alex");
+        game.send_lan_state();
+        let list = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::Latencies(list) => Some(list),
+            _ => None,
+        });
+        assert!(list.is_empty(), "nothing is measured yet: {list:?}");
+        // As if Alex had joined 15 seconds ago.
+        game.lan.peers[0].round_trip = Some(RoundTrip::new(Instant::now() - Duration::from_secs(15)));
+        game.send_lan_state();
+        let id = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::KeepAlive(id) => Some(id),
+            _ => None,
+        });
+        // As if that had been 800 ms ago.
+        let sent = Instant::now() - Duration::from_millis(800);
+        let mut trip = RoundTrip::new(sent - Duration::from_secs(15));
+        assert_eq!(trip.due(sent), Some(id));
+        game.lan.peers[0].round_trip = Some(trip);
+        alex.send(Packet::KeepAlive(id + 1)).unwrap();
+        alex.send(Packet::KeepAlive(id)).unwrap();
+        alex.flush().unwrap();
+        let latency = |game: &Game| game.lan.peers[0].round_trip.as_ref().unwrap().latency();
+        while latency(&game) == 0 {
+            game.poll_lan();
+            assert!(sent.elapsed() < Duration::from_secs(20), "the host hears it");
+        }
+        let measured = latency(&game);
+        assert!((200..=sent.elapsed().as_millis() as u32 / 4 + 1).contains(&measured), "{measured}");
+        // Everyone hears of it within 600 ticks.
+        for _ in 0..=SEND_TICKS {
+            game.tick_latency();
+        }
+        assert_eq!(game.tab_entries()[0].latency, measured);
+        let list = wait_for(&mut game, &mut alex, |p| match p {
+            Packet::Latencies(list) => Some(list),
+            _ => None,
+        });
+        assert_eq!(list, [("Alex".to_string(), measured)]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn chat(packet: Packet) -> Option<String> {
@@ -513,6 +524,54 @@ mod tests {
         let centre = at.as_dvec3() + DVec3::splat(0.5);
         let heard = game.levels[nether].tap.as_ref().is_some_and(|tap| tap.iter().any(|t| t.1 == Some(centre)));
         assert!(heard, "the guest in the Nether hears its dispenser");
+        drop((alex, game));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal`: an End
+    /// portal forgets a guest's fall and `/tp` to another level keeps it.
+    /// Either way the next move is measured from where they arrive.
+    #[test]
+    fn a_guests_fall_ends_at_an_end_portal_and_not_with_a_teleport() {
+        use crate::app::guest_travel::TripRoute;
+        use crate::app::portal_travel::Route;
+        use voxelcraft::simulation::survival::Env;
+        let (mut game, dir) = open_server("across-falls");
+        let alex = join(&mut game, "Alex");
+        let end = game.open_level(Dimension::End);
+        let platform = glam::IVec3::new(100, 49, 0);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !game.with_level(end, |g| {
+            g.hold_ground(platform, 32);
+            // The columns the trip asks for lie between those of the wide look.
+            g.ground_loaded(platform, 32) && g.ground_loaded(platform, 2)
+        }) {
+            game.tick();
+            assert!(Instant::now() < deadline, "the End loads");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for (route, kept) in [
+            (TripRoute::Portal(Route::EndSpawn { vel: DVec3::ZERO }), 0.0),
+            (TripRoute::At { pos: DVec3::new(100.5, 60.0, 0.5) }, 9.0),
+        ] {
+            if game.place_of("Alex") != Some(Place::Here) {
+                game.bring_home("Alex");
+            }
+            let bot = game.agents.players.get_mut("Alex").unwrap();
+            bot.dimension = None;
+            let vitals = &mut bot.agent.session.vitals;
+            vitals.arrive_at(99.0);
+            vitals.tick(0.05, &Env { y: 90.0, ..Env::default() }, false);
+            assert_eq!(vitals.fall_distance(90.0), 9.0);
+            // The ground is there, so the trip takes no tick of its own.
+            game.depart_player("Alex", Dimension::End, route);
+            game.resolve_player_trips();
+            assert!(game.player_trips.is_empty(), "Alex arrives at once");
+            let Some(Place::Level(end)) = game.place_of("Alex") else { panic!("Alex is in the End") };
+            let s = &game.levels[end].players["Alex"].agent.session;
+            let y = s.player.pos.y;
+            assert_eq!((s.vitals.fall_distance(y), s.vitals.fall_distance(y - 2.0)), (kept, kept + 2.0));
+        }
         drop((alex, game));
         let _ = std::fs::remove_dir_all(&dir);
     }

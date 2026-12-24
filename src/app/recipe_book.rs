@@ -180,11 +180,11 @@ impl Game {
     /// 2x2 grid, the crafting table and the furnaces. Creative's inventory
     /// is the palette, as in Java.
     pub(super) fn book_menu(&self) -> Option<BookMenu> {
-        if !self.inventory_open || self.session.mode == GameMode::Spectator {
+        if !self.inventory_open {
             return None;
         }
         match self.body.container {
-            Container::Inventory if self.session.mode.is_survival() => {
+            Container::Inventory if !self.session.mode.is_creative() => {
                 Some(BookMenu { book: BookType::Crafting, grid: Some(2) })
             }
             Container::CraftingTable(_) => Some(BookMenu { book: BookType::Crafting, grid: Some(3) }),
@@ -525,6 +525,10 @@ impl Game {
     /// the click.
     pub(super) fn recipe_book_click(&mut self, right: bool) -> bool {
         let Some(menu) = self.book_menu() else { return false };
+        // A spectator can show and hide the book, and no more.
+        if self.session.mode == GameMode::Spectator && self.book_control() != Some(Control::Toggle) {
+            return false;
+        }
         let shift = self.modifiers.shift_key();
         // v1.12 Track 7: `RecipeBookComponent.mouseClicked` (Java 26.4):
         // while the alternatives show, a left click on one places it and any
@@ -679,7 +683,7 @@ impl Game {
     /// False when there is none (the key then does what else it is bound to).
     pub(super) fn repeat_last_recipe(&mut self, max: bool) -> bool {
         let Some(menu) = self.book_menu() else { return false };
-        if !self.book_open() {
+        if !self.book_open() || self.session.mode == GameMode::Spectator {
             return false;
         }
         let Some((id, saved)) = self.recipe_book.last.clone() else { return false };
@@ -700,6 +704,9 @@ impl Game {
     pub(super) fn recipe_book_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         use winit::keyboard::{KeyCode, PhysicalKey};
         let Some(menu) = self.book_menu() else { return false };
+        if self.session.mode == GameMode::Spectator {
+            return false;
+        }
         if !self.book_open() || event.state != winit::event::ElementState::Pressed {
             return false;
         }
@@ -748,7 +755,7 @@ impl Game {
     }
 
     /// Draws the book, its button and the ghost recipe. Returns a tooltip.
-    pub(super) fn recipe_book_ui(&self, ui: &mut Ui, now: Instant) -> Option<String> {
+    pub(super) fn recipe_book_ui(&self, ui: &mut Ui, now: Instant) -> Option<Hint> {
         let menu = self.book_menu()?;
         let screen = ui.size();
         let pointer = self.pointer_px();
@@ -825,7 +832,7 @@ impl Game {
             ui.rect(f.x + (f.w - w) / 2.0, f.y + 4.0 + 3.0 * k as f32, w, 2.0, WHITE);
         }
         if hover {
-            tip = Some(if filtering { menu.book.filter_label() } else { rb::SHOWING_ALL }.to_string());
+            tip = Some(if filtering { menu.book.filter_label() } else { rb::SHOWING_ALL }.into());
         }
         // The recipe buttons.
         for (i, r) in l.buttons.iter().enumerate() {
@@ -852,11 +859,11 @@ impl Game {
             self.stack_ui(ui, r.x + 3.0, r.y + 3.0, recipe.result);
             if r.contains(mouse) && self.recipe_book.overlay.is_none() {
                 ui.rect(r.x + 1.0, r.y + 1.0, r.w - 4.0, r.h - 4.0, [1.0, 1.0, 1.0, 0.25]);
-                let mut text = recipe.result.display_name().to_string();
-                if many {
-                    text = format!("{text}\n{}", rb::MORE_RECIPES);
-                }
-                tip = Some(text);
+                let more = match self.keyboard_focus_rect() {
+                    Some(_) => rb::MORE_RECIPES_KEYBOARD,
+                    None => rb::MORE_RECIPES,
+                };
+                tip = Some(Hint::Item(recipe.result, many.then_some(more)));
             }
         }
         // Paging.
@@ -867,13 +874,13 @@ impl Game {
             if self.recipe_book.page + 1 < pages {
                 arrow(ui, l.forward, true, l.forward.contains(mouse));
                 if l.forward.contains(mouse) {
-                    tip = Some(rb::NEXT_PAGE.to_string());
+                    tip = Some(rb::NEXT_PAGE.into());
                 }
             }
             if self.recipe_book.page > 0 {
                 arrow(ui, l.back, false, l.back.contains(mouse));
                 if l.back.contains(mouse) {
-                    tip = Some(rb::PREVIOUS_PAGE.to_string());
+                    tip = Some(rb::PREVIOUS_PAGE.into());
                 }
             }
         }
@@ -961,13 +968,13 @@ impl Game {
     }
 
     /// The ghost item under the mouse, for its tooltip.
-    pub(super) fn ghost_tooltip(&self, slot: Option<SlotRef>) -> Option<String> {
+    pub(super) fn ghost_tooltip(&self, slot: Option<SlotRef>) -> Option<Hint> {
         let recipe = self.recipe_book.ghost.and_then(RecipeId::recipe)?;
         let menu = self.book_menu()?;
         let cycle = View::cycle(Instant::now(), self.started);
         let slot = slot?;
         match (slot, menu.grid) {
-            (SlotRef::CraftResult | SlotRef::FurnaceOutput, _) => Some(recipe.result.display_name().to_string()),
+            (SlotRef::CraftResult | SlotRef::FurnaceOutput, _) => Some(Hint::Item(recipe.result, None)),
             (SlotRef::Craft(cell), Some(n)) if self.craft.cells[cell].is_none() => {
                 let (w, h) = if recipe.kind == rb::Kind::Shaped { (recipe.width, recipe.height) } else { (n, n) };
                 let mut found = None;
@@ -976,17 +983,30 @@ impl Game {
                         && let Some(i) = ingredient
                     {
                         let options = &recipe.ingredients[i];
-                        found = Some(Stack::new(options[cycle % options.len()], 1).display_name().to_string());
+                        found = Some(Hint::Item(Stack::new(options[cycle % options.len()], 1), None));
                     }
                 });
                 found
             }
             (SlotRef::FurnaceInput, None) => {
                 let options = &recipe.ingredients[0];
-                Some(Stack::new(options[cycle % options.len()], 1).display_name().to_string())
+                Some(Hint::Item(Stack::new(options[cycle % options.len()], 1), None))
             }
             _ => None,
         }
+    }
+}
+
+/// What the book shows under the mouse: a button's text, or an item's whole
+/// tooltip, with the line a button with several recipes adds.
+pub(super) enum Hint {
+    Text(&'static str),
+    Item(Stack, Option<&'static str>),
+}
+
+impl From<&'static str> for Hint {
+    fn from(text: &'static str) -> Self {
+        Self::Text(text)
     }
 }
 

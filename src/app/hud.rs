@@ -9,34 +9,12 @@ use crate::render::ui::{Color, Ui, UiVertex, WHITE};
 use crate::simulation::effects::{self, Effects};
 use crate::simulation::experience::Experience;
 use crate::world::block::tex;
-use crate::world::chunk::{chunk_of, local_of};
 
 use super::gui::style::{self, token};
 use super::recipe_book::Rect;
-use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
-use super::{Container, Game, GameMode, item_title};
+use super::survival::{self, AIR_BUBBLES, MAX_AIR};
+use super::{Container, Game, GameMode};
 use voxelcraft::text::Text;
-
-thread_local! {
-    /// Lines under the name shared by every tooltip kind, including the
-    /// creative screen's tabs and tags and a waiting loot table's line.
-    static FRONT_LINES: std::cell::RefCell<Vec<(String, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Shared details directly under the name, before the item's own lines.
-pub(super) fn set_tooltip_front(stack: &Stack, mut lines: Vec<(String, Color)>) {
-    if let Some(line) = voxelcraft::inventory::extra::container_loot_line(stack) {
-        lines.push((line, WHITE));
-    }
-    FRONT_LINES.set(lines);
-}
-
-/// Append the item's own lines and take the result for this tooltip.
-pub(super) fn with_front(lines: &[(String, Color)]) -> Vec<(String, Color)> {
-    let mut out = FRONT_LINES.take();
-    out.extend_from_slice(lines);
-    out
-}
 
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -116,19 +94,22 @@ const CRAFT_H: f32 = 3.0 * SLOT + 14.0;
 /// sits at Java's y 84 (`InventoryScreen`'s slots, frames a pixel up-left).
 const SURVIVAL_TOP: f32 = 84.0 - 1.0 - 18.0;
 
-const DEBUG_TEXT: Color = [0.88, 0.88, 0.88, 1.0];
-const HIGHLIGHT: Color = [1.0, 1.0, 0.6, 1.0];
+/// v1.14 Track 7: the hotbar's top edge, from the bottom of the view.
+const HOTBAR_TOP: f32 = 24.0;
 /// Duration of the red screen flash after taking damage.
 pub(super) const HURT_FLASH: f32 = 0.3;
 
 /// Whose hotbar, health and hunger a HUD shows.
 pub(super) struct HudPlayer<'a> {
     pub inventory: &'a crate::inventory::Inventory,
+    /// `getArmorValue`, the equipment's own modifiers included.
+    pub armor: u32,
     pub vitals: &'a survival::Vitals,
     pub selected: usize,
     pub survival: bool,
     pub underwater: bool,
     pub dial: crate::item::Dial,
+    /// What the player rides, or the one a spectator sees through.
     pub vehicle: Option<u32>,
     /// Share of a disabled shield's cooldown left, 0..1.
     pub shield_cooldown: f32,
@@ -141,6 +122,12 @@ pub(super) struct HudPlayer<'a> {
     pub left_handed: bool,
     /// v1.8 Track 7: this player's locator bar, when it has waypoints.
     pub locator: Option<super::locator::BarView<'a>>,
+    /// v1.14 Track 9: a spectator's menu, which stands in for the hotbar.
+    pub spectator: Option<&'a super::spectator::Bar>,
+    /// v1.14 Track 7: the slots whose stacks have just arrived.
+    pub pops: &'a super::view::Pops,
+    /// v1.14 Track 19: what they use, for how its slot shows it.
+    pub hand: &'a super::hand::HandAnim,
 }
 
 impl Game {
@@ -156,24 +143,23 @@ impl Game {
         // v1.8 Track 5: `keybind` components show these keys.
         self.settings.keys.publish(self.mods.keys.list());
 
-        if self.session.player.head_in_water(&self.world) {
-            ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);
+        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
+        // (over an in-game screen) captions still draw.
+        let hud = self.show_hud;
+        let captions = hud || self.inventory_open;
+        let first_person = self.camera.first_person();
+        // v1.14 Track 7: the block, water and fire before the eye, then the
+        // HUD's own pictures over the view.
+        let eye = self.view.eye.get();
+        if let Some(eye) = eye {
+            self.screen_effects_ui(&mut ui, &self.session, first_person, eye);
         }
-
-        frozen_overlay(&mut ui, sw, sh, self.session.vitals.ticks_frozen);
         // v1.7 Track 5: `Hud.extractVignette`'s world border warning.
         let (x, z) = (self.session.player.pos.x, self.session.player.pos.z);
         super::world_border::border_warning_overlay(&mut ui, sw, sh, self.world.border.warning(x, z));
-        if self.session.vitals.burning() {
-            let frame = ((now - self.started).as_secs_f32() * 10.0) as u32 % tex::FIRE_FRAMES as u32;
-            for (x, tilt) in [(-sw * 0.1, -sw * 0.12), (sw * 0.55, sw * 0.12)] {
-                ui.quad(
-                    [[x + tilt, sh * 0.35], [x + sw * 0.55 + tilt, sh * 0.35], [x + sw * 0.55, sh], [x, sh]],
-                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                    (tex::FIRE_0 as u32 + frame) as f32,
-                    [1.0, 1.0, 1.0, 0.75],
-                );
-            }
+        if hud {
+            let selected = self.body.actions.selected;
+            self.camera_overlays_ui(&mut ui, &self.session, selected, &self.view, first_person, eye);
         }
 
         if let Some(t) = self.credits {
@@ -185,29 +171,6 @@ impl Game {
         if self.item_review_ui(&mut ui) {
             self.toasts_frame(None);
             return (ui.verts, None, None);
-        }
-        // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
-        // (over an in-game screen) captions still draw.
-        let hud = self.show_hud;
-        let captions = hud || self.inventory_open;
-        if hud && self.camera.first_person() && self.session.scoping() {
-            spyglass_overlay(&mut ui, sw, sh, self.session.scoping_ticks());
-        }
-        let portal = self.distortion.portal(1.0);
-        if portal > 0.0 {
-            // The portal's purple swims in as it takes hold: the client's
-            // own intensity (v1.0 gap Track 8b), through
-            // `Hud.extractPortalOverlay`'s curve (`a⁴ × 0.8 + 0.2` below
-            // full), as a flat tint for the portal texture.
-            let alpha = if portal < 1.0 { portal.powi(4) * 0.8 + 0.2 } else { 1.0 };
-            ui.rect(0.0, 0.0, sw, sh, [0.45, 0.1, 0.75, 0.7 * alpha]);
-        } else {
-            // Java's green nausea overlay, which takes over from the warp as
-            // Distortion Effects goes down (a flat tint: no nausea texture).
-            let green = self.distortion.overlay(1.0, self.settings.distortion);
-            if green > 0.0 {
-                ui.rect(0.0, 0.0, sw, sh, [0.2, 0.4, 0.2, 0.45 * green]);
-            }
         }
         if self.arrival.is_some() {
             ui.rect(0.0, 0.0, sw, sh, [0.03, 0.0, 0.06, 1.0]);
@@ -221,8 +184,10 @@ impl Game {
         }
 
         // Crosshair: `Hud.extractCrosshair` draws it, and its attack
-        // indicator, in first person only (v1.0 Track 9).
-        if hud && !self.session.vitals.is_dead() && self.camera.first_person() {
+        // indicator, in first person only (v1.0 Track 9), and the debug
+        // text's axes in its place (v1.14 Track 9).
+        let aims = self.session.mode != GameMode::Spectator || self.spectator_crosshair(&self.session, None);
+        if hud && aims && !self.session.vitals.is_dead() && self.camera.first_person() && !self.axes_crosshair() {
             let (cx, cy) = ((sw / 2.0).floor(), (sh / 2.0).floor());
             ui.rect(cx - 5.0, cy - 0.5, 10.0, 1.0, [1.0, 1.0, 1.0, 0.85]);
             ui.rect(cx - 0.5, cy - 5.0, 1.0, 10.0, [1.0, 1.0, 1.0, 0.85]);
@@ -276,20 +241,11 @@ impl Game {
         }
         // v1.13 Track 10: mods' HUDs, over the game's own.
         self.mods_hud_ui(&mut ui, &self.lan.profile, || self.dial_of(&self.session.player));
-        if hud && self.show_debug {
-            self.debug_ui(&mut ui);
-        }
-        if let Some(t) = self.session.sleeping {
-            // Falling asleep: the screen fades to black.
-            let k = (t / super::bed::SLEEP_TIME).min(1.0);
-            ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.02, 0.97 * k]);
-            let (asleep, players) = self.sleep_count();
-            if k >= 1.0 && asleep < players {
-                let msg = format!("{asleep}/{players} players sleeping");
-                ui.text(((sw - Ui::text_width(&msg)) / 2.0).floor(), (sh / 2.0 - 10.0).floor(), &msg, WHITE);
-                let hint = "Jump to leave the bed";
-                ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
-            }
+        // v1.14 Track 4: Java draws the sleep overlay over the HUD and the
+        // messages (`Hud.extractOverlayMessage`) over it.
+        super::bed::sleep_ui(&mut ui, &self.session);
+        if hud {
+            self.action_bar_ui(&mut ui, &self.view.bar);
         }
         // v0.18 Track 9: Java draws captions under a menu screen and over
         // in-game screens such as the inventory.
@@ -303,6 +259,11 @@ impl Game {
         if self.session.vitals.is_dead() && !self.respawn_due {
             self.death_ui(&mut ui);
         } else if self.menu.is_open() {
+            // `Gui.extractRenderState`: the debug text is over every screen
+            // but the one that edits it.
+            if self.menu.top_is_debug_options() {
+                self.debug_overlay_ui(&mut ui);
+            }
             if self.menu.blurs() && self.settings.menu_blur > 0 {
                 blur_from = Some(ui.verts.len());
             }
@@ -311,11 +272,14 @@ impl Game {
             style::container_backdrop(&mut ui);
             container_open = true;
             self.inventory_ui(&mut ui);
+        } else if self.debug.switching() {
+            self.switcher_ui(&mut ui);
         } else if !self.console.open && !self.mouse_grabbed && self.screenshot.is_none() {
             ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.35]);
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);
         }
+        self.saving_ui(&mut ui);
         self.toasts_frame(Some((ui.size(), container_open)));
         // Java's toasts draw over every screen, and go with the HUD (F1).
         if hud {
@@ -333,13 +297,16 @@ impl Game {
         if captions && !self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
+        if !self.menu.top_is_debug_options() {
+            self.debug_overlay_ui(&mut ui);
+        }
         // v1.10 Track 2: the loading overlay over every screen.
         if let Some(opacity) = self.loading.and_then(|o| o.opacity(now)) {
             super::loading::draw(&mut ui, opacity, self.settings.monochrome_logo);
         }
         // F3 already includes the same FPS measurement. Draw last so the
         // compact counter stays readable above menus and screen effects.
-        if self.settings.show_fps && self.show_hud && !self.show_debug {
+        if self.settings.show_fps && self.show_hud && !self.debug_shows(super::debug::entries::Entry::FPS) {
             let text = if self.fps > 0.0 { format!("{:.0} FPS", self.fps) } else { "-- FPS".into() };
             ui.rect(3.0, 3.0, Ui::text_width(&text) + 6.0, 13.0, style::veil(0, 0.5));
             ui.text(6.0, 6.0, &text, WHITE);
@@ -384,20 +351,23 @@ impl Game {
     fn hotbar_ui(&self, ui: &mut Ui, now: Instant) {
         let hud = HudPlayer {
             inventory: &self.session.inventory,
+            armor: self.session.armor().0,
             vitals: &self.session.vitals,
             selected: self.body.actions.selected,
             survival: self.session.mode.is_survival(),
             underwater: self.session.player.head_in_water(&self.world),
             dial: self.dial_of(&self.session.player),
-            vehicle: self.session.player.vehicle,
+            vehicle: self.view_vehicle(&self.session),
             shield_cooldown: self.session.shield_cooldown_fraction(),
             hearts: &self.hearts,
             hardcore: self.hardcore,
             left_handed: self.settings.left_handed,
             locator: Some(self.host_bar_view()),
+            spectator: (self.session.mode == GameMode::Spectator).then(|| self.spectator_bar()),
+            pops: &self.view.pops,
+            hand: &self.hand,
         };
         let y0 = self.bar_ui(ui, &hud, now);
-        let survival = hud.survival;
         let sw = ui.size().0;
         // v1.0 Track 9: `Hud.extractItemHotbar`'s attack indicator, beside
         // the hotbar on the main hand's side, while the charge is below full.
@@ -419,14 +389,9 @@ impl Game {
         // v1.4 Track 5: `/title`.
         super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
 
-        // Popup message (item names, mode changes), fading out.
-        let age = (now - self.popup.1).as_secs_f32();
-        let alpha = ((2.5 - age) / 0.5).clamp(0.0, 1.0);
-        if alpha > 0.0 {
-            // v1.8 Track 5: an item's name keeps its styles and rarity colour.
-            let text = &self.popup.0;
-            let y = y0 - if survival { 31.0 } else { 14.0 };
-            ui.styled((sw - Ui::styled_width(text)) / 2.0, y, text, [1.0, 1.0, 1.0, alpha]);
+        // `Hud.extractItemHotbar`: a spectator holds nothing up.
+        if self.session.mode != GameMode::Spectator {
+            self.held_name_ui(ui, &self.view.name, self.session.mode.is_survival());
         }
     }
 
@@ -436,7 +401,24 @@ impl Game {
         let (sw, sh) = ui.size();
         let slot = 20.0;
         let total = slot * 9.0 + 2.0;
-        let (x0, y0) = (((sw - total) / 2.0).floor(), sh - slot - 4.0);
+        let (x0, y0) = (((sw - total) / 2.0).floor(), sh - HOTBAR_TOP);
+        // v1.14 Track 9: `Hud.extractHotbarAndDecorations` for a spectator:
+        // its menu, no hearts and only the locator bar.
+        if let Some(menu) = hud.spectator {
+            if let Some(view) = &hud.locator
+                && Game::contextual_bar(view, false, false, self.client_ticks as i64)
+                    == voxelcraft::waypoints::Contextual::Locator
+            {
+                self.locator_bar_ui(ui, view, y0 - 7.0);
+            }
+            // `extractVehicleHealth` asks no game mode.
+            self.mount_hearts_ui(ui, hud, x0 + total, y0 - 17.0);
+            // A controller seat has no number keys to show.
+            let keys = std::ptr::eq(menu, self.spectator_bar());
+            self.spectator_bar_ui(ui, menu, (x0, y0), keys, now);
+            effects_ui(ui, &hud.vitals.effects);
+            return y0;
+        }
         // v0.18 Track 2: a dark strip in a black frame, each slot in its
         // own grey frame so the slots stay apart over any scene.
         hotbar_strip(ui, x0, y0, total, slot + 2.0);
@@ -447,7 +429,7 @@ impl Game {
         for i in 0..HOTBAR_SLOTS {
             let sx = x0 + 1.0 + i as f32 * slot;
             if let Some(stack) = hud.inventory.get(i) {
-                draw_stack(ui, sx + 1.0, y0 + 2.0, stack, hud.survival, hud.dial);
+                self.slot_ui(ui, hud, i, (sx + 1.0, y0 + 2.0), stack);
                 // Java's item cooldown: a pale veil that drains downward.
                 let cooling = if stack.item == crate::world::trial::WIND_CHARGE {
                     hud.vitals.wind_charge_cooldown / (voxelcraft::entity::wind::COOLDOWN_TICKS as f32 * 0.05)
@@ -467,6 +449,7 @@ impl Game {
                     let h = (16.0 * cooling).ceil();
                     ui.rect(sx + 2.0, y0 + 3.0 + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
                 }
+                cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 2.0, y0 + 3.0);
                 shield_veil(ui, stack, hud.shield_cooldown, sx + 2.0, y0 + 3.0);
             }
         }
@@ -479,7 +462,8 @@ impl Game {
             let sx = if hud.left_handed { x0 + total + 2.0 } else { x0 - slot - 4.0 };
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
-            draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
+            self.slot_ui(ui, hud, super::view::Pops::OFFHAND, (sx + 2.0, y0 + 2.0), stack);
+            cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 3.0, y0 + 3.0);
             shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
         // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
@@ -511,6 +495,69 @@ impl Game {
         y0
     }
 
+    /// v1.14 Track 7: `Hud.extractSlot`: the stack in a hotbar slot, squashed
+    /// for a moment when it arrives; its count and bar stay still.
+    fn slot_ui(&self, ui: &mut Ui, hud: &HudPlayer, slot: usize, (x, y): (f32, f32), stack: Stack) {
+        let start = ui.verts.len();
+        let of = (slot != super::view::Pops::OFFHAND).then_some(slot);
+        match hud.hand.slot_icon(hud.inventory, hud.selected, of) {
+            Some(layer) => draw_flat(ui, (x, y), 16.0, &stack, layer),
+            None => draw_model(ui, x, y, stack, hud.dial),
+        }
+        hud.pops.squash(slot, self.clock.alpha() as f32, ui, start, (x + 1.0, y + 1.0));
+        draw_decorations(ui, x, y, stack, hud.survival);
+    }
+
+    /// v1.14 Track 7: `extractSelectedItemName`: 37 pixels over the hotbar,
+    /// lower without hearts. `Hud`'s `textWithBackdrop` draws both lines.
+    pub(super) fn held_name_ui(&self, ui: &mut Ui, name: &super::view::HeldName, can_be_hurt: bool) {
+        let Some((text, opacity)) = name.shown() else { return };
+        let (sw, sh) = ui.size();
+        let y = sh - HOTBAR_TOP - if can_be_hurt { 37.0 } else { 23.0 };
+        let x = ((sw - Ui::styled_width(&text)) / 2.0).floor();
+        self.backed_text(ui, x, y, &text, [1.0, 1.0, 1.0, opacity]);
+    }
+
+    /// v1.14 Track 7: `extractOverlayMessage`: the action bar, over the
+    /// item's name.
+    pub(super) fn action_bar_ui(&self, ui: &mut Ui, bar: &super::view::ActionBar) {
+        let Some((text, color)) = bar.shown(self.clock.alpha() as f32) else { return };
+        let (sw, sh) = ui.size();
+        let width = Ui::styled_width(text);
+        self.backed_text(ui, (sw / 2.0).floor() - (width / 2.0).floor(), sh - HOTBAR_TOP - 50.0, text, color);
+    }
+
+    /// `GuiGraphicsExtractor.textWithBackdrop`: a backing behind it when the
+    /// Text Background option is on everywhere.
+    pub(super) fn backed_text(&self, ui: &mut Ui, x: f32, y: f32, text: &voxelcraft::text::Text, color: Color) {
+        let backing = self.settings.background_opacity(0.0);
+        if backing > 0.0 {
+            ui.rect(x - 2.0, y - 2.0, Ui::styled_width(text) + 4.0, 13.0, [0.0, 0.0, 0.0, backing * color[3]]);
+        }
+        ui.styled(x, y, text, color);
+    }
+
+    /// `Hud.extractVehicleHealth`: a living mount's hearts, right to left in
+    /// the place of the hunger, ten to a row. Returns the rows; none
+    /// without a mount.
+    fn mount_hearts_ui(&self, ui: &mut Ui, hud: &HudPlayer, right: f32, y: f32) -> u32 {
+        const ICON: f32 = 9.0;
+        const STEP: f32 = 8.0;
+        let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id)) else { return 0 };
+        // `getVehicleMaxHearts`.
+        let hearts = ((m.max_health() + 0.5) as u32 / 2).min(30);
+        for i in 0..hearts {
+            let layer = match (m.health.ceil() as u32).saturating_sub(i * 2) {
+                0 => tex::HEART_EMPTY,
+                1 => tex::HEART_HALF,
+                _ => tex::HEART_FULL,
+            };
+            let (x, up) = (right - 1. - ICON - (i % 10) as f32 * STEP, (i / 10) as f32 * 10.);
+            ui.icon(x, y - up, ICON, layer, [1., 0.75, 0.55, 1.]);
+        }
+        hearts.div_ceil(10)
+    }
+
     /// Hearts above the left half of the hotbar and air bubbles above the
     /// right half, like Minecraft. v1.0 R2: the hearts follow Java's
     /// `Hud.extractHearts` ([`super::hearts`]): their style, the blink after
@@ -540,7 +587,7 @@ impl Game {
 
         // Armor points sit above the hearts: a full chestplate per two
         // points, a dim one for an odd point.
-        let armor = hud.inventory.armor_points();
+        let armor = hud.armor;
         if armor > 0 {
             let layer = Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron).icon_layer().unwrap_or(0);
             let armor_y = y - (rows - 1) as f32 * row_step - 10.0;
@@ -554,25 +601,8 @@ impl Game {
             }
         }
 
-        if let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id))
-            && crate::entity::mounts::equine(m.kind)
-            && let Some(s) = &m.mount
-        {
-            for i in 0..(s.max_health / 2.).floor() as u32 {
-                let layer = match (m.health.ceil() as u32).saturating_sub(i * 2) {
-                    0 => tex::HEART_EMPTY,
-                    1 => tex::HEART_HALF,
-                    _ => tex::HEART_FULL,
-                };
-                ui.icon(
-                    right - 1. - ICON - (i % 10) as f32 * STEP,
-                    y - (i / 10) as f32 * 10.,
-                    ICON,
-                    layer,
-                    [1., 0.75, 0.55, 1.],
-                );
-            }
-        } else {
+        let mount_rows = self.mount_hearts_ui(ui, hud, right, y);
+        if mount_rows == 0 {
             // Hunger, right to left; drumsticks shiver when nearly empty.
             let half_food = v.hunger.food.ceil() as u32;
             let starving = v.hunger.food <= 0.0;
@@ -587,10 +617,12 @@ impl Game {
             }
         }
 
-        // Air bubbles sit above the hunger bar.
+        // Air bubbles sit above the hunger bar, or all of the mount's rows
+        // (`Hud.getAirBubbleYLine`).
         if hud.underwater || v.air < MAX_AIR {
+            let air_y = y - mount_rows.max(1) as f32 * 10.0;
             for i in 0..v.bubbles().min(AIR_BUBBLES) {
-                ui.icon(right - 1.0 - ICON - i as f32 * STEP, y - 10.0, ICON, tex::BUBBLE, WHITE);
+                ui.icon(right - 1.0 - ICON - i as f32 * STEP, air_y, ICON, tex::BUBBLE, WHITE);
             }
         }
     }
@@ -679,8 +711,11 @@ impl Game {
         hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
         // v1.8 Track 3: the renderer asks a resource pack's model for the
         // hand it draws in; here any stack a pack draws may be a mesh.
-        let packed =
-            |s: &Stack| voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own;
+        // v1.14 Track 6: and so is a potion in a colour of its own.
+        let packed = |s: &Stack| {
+            voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own
+                || voxelcraft::content::potion_icons::colour(s).is_some()
+        };
         hand.mesh = held.filter(|s| {
             packed(s)
                 || voxelcraft::content::item_models::has_mesh(s.item)
@@ -696,17 +731,10 @@ impl Game {
         // (`ItemInHandRenderer.renderHandsWithItems`), raised.
         // v1.0 second gap round R5: the off-hand's own swing, height and
         // draw, and the stack it shows until it is lowered out of view.
-        let (shown, swing, equip, draw_ticks, pull_icon) =
-            hand.off.take().map_or((None, 0.0, 0.0, None, None), |o| (o.stack, o.swing, o.equip, o.draw_ticks, o.icon));
-        let charge_ticks = hand.charge_ticks;
-        hand.off = shown.filter(|_| hand.off_map.is_none()).map(|off| {
+        // v1.14 Track 7: and what it is used for.
+        let moving = hand.off.take().map(|o| *o).unwrap_or_default();
+        hand.off = moving.stack.filter(|_| hand.off_map.is_none()).map(|off| {
             Box::new(crate::render::hand::Hand {
-                swing,
-                equip,
-                draw_ticks,
-                charge_ticks,
-                // v1.1 Track 7: its drawn bow's or crossbow's pulling sprite.
-                icon: pull_icon,
                 item: Some(off.item),
                 block: voxelcraft::world::copper_golem_statue::item_model(off),
                 sky_light: hand.sky_light,
@@ -720,7 +748,7 @@ impl Game {
                         || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
                 }),
                 stack: Some(off),
-                ..Default::default()
+                ..moving
             })
         });
         hand
@@ -740,6 +768,17 @@ impl Game {
     ) -> crate::entity::model::PlayerAppearance {
         look.held_icon = look.held.and_then(|item| item.dial_layer(dial)).or(look.held_icon);
         look
+    }
+
+    /// v1.14 Track 19: what this player's hand is using, in its own slot of
+    /// the open screen.
+    fn used_slot_icon(&self, slot: SlotRef) -> Option<u16> {
+        let slot = match slot {
+            SlotRef::Inventory(i) => Some(i),
+            SlotRef::Offhand => None,
+            _ => return None,
+        };
+        self.hand.slot_icon(&self.session.inventory, self.body.actions.selected, slot)
     }
 
     /// Item icon, durability bar and stack count in an 18x18 slot at (x, y).
@@ -939,12 +978,34 @@ fn hotbar_selection(ui: &mut Ui, x: f32, y: f32) {
     style::outline(ui, [x + 2.0, y + 2.0, 20.0, 20.0], white);
 }
 
+/// v1.14 Track 9: the hotbar's strip and selection for a spectator's menu,
+/// which fades.
+pub(super) fn spectator_strip(ui: &mut Ui, x: f32, y: f32, selected: Option<usize>, alpha: f32) {
+    let first = ui.verts.len();
+    hotbar_strip(ui, x, y, 182.0, 22.0);
+    for i in 0..HOTBAR_SLOTS {
+        style::outline(ui, [x + 1.0 + i as f32 * 20.0, y + 1.0, 20.0, 20.0], style::veil(token::SLOT, 0.6));
+    }
+    if let Some(slot) = selected {
+        hotbar_selection(ui, x - 1.0 + slot as f32 * 20.0, y - 1.0);
+    }
+    ui.verts[first..].iter_mut().for_each(|v| v.color[3] *= alpha);
+}
+
 /// Item icon, durability bar and (when `counts`) stack size in an 18x18
 /// slot at (x, y).
 /// A disabled shield's cooldown: the pale veil that drains downward.
 fn shield_veil(ui: &mut Ui, stack: Stack, cooldown: f32, x: f32, y: f32) {
-    if stack.item == Item::SHIELD && cooldown > 0.0 {
-        let h = (16.0 * cooldown).ceil();
+    if stack.item == Item::SHIELD {
+        cooldown_veil(ui, cooldown, x, y);
+    }
+}
+
+/// Java's item cooldown (`GuiGraphics.renderItemCooldown`) with `share` of
+/// it left.
+fn cooldown_veil(ui: &mut Ui, share: f32, x: f32, y: f32) {
+    if share > 0.0 {
+        let h = (16.0 * share).ceil();
         ui.rect(x, y + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
     }
 }
@@ -976,17 +1037,21 @@ pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: St
     }
     match (crate::item::model_block(&stack), layer) {
         (Some(block), _) => ui.block_icon(x + px, y + px, size, block, stack.has_foil()),
-        (None, Some(layer)) => {
-            // A flat item's GUI transform only moves it (the amethyst buds
-            // sit two pixels up).
-            let t = voxelcraft::content::item_display::of(&stack).gui.translation;
-            let (x, y) = (x + px + t[0] * px, y + px - t[1] * px);
-            ui.icon(x, y, size, layer, crate::entity::wolf_armor::item_tint(stack));
-            if stack.has_foil() {
-                glint(ui, x, y, size, layer);
-            }
-        }
+        (None, Some(layer)) => draw_flat(ui, (x, y), size, &stack, layer),
         (None, None) => {}
+    }
+}
+
+/// [`draw_model_sized`] of a flat item that shows `layer`.
+pub(super) fn draw_flat(ui: &mut Ui, (x, y): (f32, f32), size: f32, stack: &Stack, layer: u16) {
+    let px = size / 16.0;
+    // A flat item's GUI transform only moves it (the amethyst buds sit two
+    // pixels up).
+    let t = voxelcraft::content::item_display::of(stack).gui.translation;
+    let (x, y) = (x + px + t[0] * px, y + px - t[1] * px);
+    ui.icon(x, y, size, layer, crate::entity::wolf_armor::item_tint(*stack));
+    if stack.has_foil() {
+        glint(ui, x, y, size, layer);
     }
 }
 
@@ -1051,13 +1116,13 @@ impl Game {
     /// Whether the screen has a top section (crafting grid or furnace)
     /// above the inventory; only the creative inventory doesn't.
     fn has_top_section(&self) -> bool {
-        self.session.mode.is_survival() || self.body.container != Container::Inventory
+        !self.session.mode.is_creative() || self.body.container != Container::Inventory
     }
 
     /// Whether the middle grid shows the creative palette instead of the
     /// main inventory.
     fn shows_armor(&self) -> bool {
-        self.session.mode.is_survival() && self.body.container == Container::Inventory
+        !self.session.mode.is_creative() && self.body.container == Container::Inventory
     }
 
     /// Height of the top section: room for the four armor slots in the
@@ -1551,6 +1616,9 @@ impl Game {
                 if let Some(chosen) = chosen {
                     let dial = self.dial_of(&self.session.player);
                     super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
+                } else if let Some(layer) = self.used_slot_icon(r).filter(|_| dragged.is_none()) {
+                    draw_flat(ui, (x, y), 16.0, &stack, layer);
+                    draw_decorations(ui, x, y, stack, true);
                 } else if matches!(self.body.container, Container::Trading(_)) {
                     draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
                 } else if dragged.is_some_and(|(.., full)| *full) {
@@ -1601,15 +1669,9 @@ impl Game {
             .or_else(|| hovered_stack.is_none().then(|| self.ghost_tooltip(hovered)).flatten());
         self.keyboard_focus_ui(ui);
         if let Some(hint) = recipe_hint {
-            for (k, line) in hint.lines().enumerate() {
-                if k == 0 {
-                    self.tooltip(ui, line);
-                } else {
-                    let (ox, oy) = self.tooltip_origin(ui, Ui::text_width(line), 8.0);
-                    let (x, y) = (ox, oy + 12.0 * k as f32);
-                    style::tooltip_box(ui, x, y, Ui::text_width(line), 8.0);
-                    ui.text(x, y, line, style::srgb(token::GREY_TEXT));
-                }
+            match hint {
+                super::recipe_book::Hint::Text(text) => self.tooltip(ui, text),
+                super::recipe_book::Hint::Item(stack, more) => self.recipe_tooltip(ui, stack, more),
             }
         } else if let (Some(p), Some(SlotRef::Chest(i)), None, None) =
             (crafter, hovered, hovered_stack, self.session.inventory.cursor)
@@ -1736,137 +1798,15 @@ impl Game {
         }
     }
 
-    /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
-    /// chat `show_item` hover's, with no slot).
-    pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
-        // v1.10 Track 7: `tooltip_display`'s `hide_tooltip` leaves no
-        // tooltip outside the creative screen (`ItemStack.getTooltipLines`).
-        if voxelcraft::inventory::extra::hides_tooltip(&stack) && !(self.inventory_open && self.shows_palette()) {
-            return;
-        }
-        set_tooltip_front(&stack, self.creative_front_lines(&stack, hovered));
-        self.kind_tooltip(ui, stack, hovered);
-        // A tooltip that drew none of them leaves none for the next.
-        FRONT_LINES.take();
-    }
-
-    /// [`Self::stack_tooltip`]'s tooltip of each kind.
-    fn kind_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
-        // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
-        // chest over a jukebox, adds "Playing Next" to the disc the
-        // playlist plays next.
-        if self.playing_next(hovered) {
-            let colour = if stack.item.is_rare() {
-                [0.33, 1.0, 1.0, 1.0]
-            } else if stack.item.is_uncommon() {
-                [1.0, 1.0, 0.33, 1.0]
-            } else {
-                WHITE
-            };
-            let line = voxelcraft::resource_pack::lang::text("record.playingNext", "Playing Next").into_owned();
-            return self.item_tooltip_with(ui, stack, colour, (line, WHITE));
-        }
-        match stack
-            .item
-            .as_potion()
-            .or(stack.item.as_splash_potion())
-            .or(stack.lingering_contents())
-            .or(stack.arrow_potion())
-        {
-            Some(potion) => self.potion_tooltip(ui, stack, potion),
-            // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
-            None if voxelcraft::content::bundle::is_bundle(stack.item) => {
-                let selected = hovered.and_then(|h| self.bundle_selected_at(h));
-                let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
-                self.bundle_tooltip(ui, stack, selected, colour)
-            }
-            // v0.15 Track D: armor trims and trim templates.
-            None if stack.trim.is_some() || voxelcraft::content::trim::template_pattern(stack.item).is_some() => {
-                self.trim_tooltip(ui, stack)
-            }
-            // v0.16 Track B: shulker box contents, fireworks, epic elytra.
-            None if stack.item.is_epic()
-                || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
-                || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
-                || matches!(
-                    stack.item,
-                    voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
-                ) =>
-            {
-                self.flight_tooltip(ui, stack)
-            }
-            // v1.0 second gap round R7b: a filled map's id, lock and scale
-            // (`MapId.addToTooltip`).
-            None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
-                self.map_tooltip(ui, stack)
-            }
-            None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
-            // Java's `Rarity.RARE` names are aqua.
-            None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
-            // `Rarity.UNCOMMON` names are yellow.
-            None if stack.item.is_uncommon() => self.item_tooltip(ui, stack, [1.0, 1.0, 0.33, 1.0]),
-            None => self.item_tooltip(ui, stack, WHITE),
-        }
-    }
-
     pub(super) fn tooltip(&self, ui: &mut Ui, text: &str) {
         self.tooltip_coloured(ui, &Text::plain(capitalize(text)), WHITE);
     }
 
-    /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
-    /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
-    pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
-        // v1.12 Track 6: the lore (`ItemLore`), after the item's own lines
-        // and before `can_break` and `can_place_on`, styled.
-        let purple = [0.67, 0.0, 0.67, 1.0];
-        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
-            .iter()
-            .map(|line| {
-                (voxelcraft::text::styled_line(&line.with_keys(|key| self.settings.keys.key_name(key))), purple)
-            })
-            .collect();
-        // v1.1 Track 5: `can_break` and `can_place_on` come just before the
-        // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
-        out.extend(
-            voxelcraft::inventory::extra::tooltip_lines(stack)
-                .into_iter()
-                .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] })),
-        );
-        if !self.settings.advanced_tooltips {
-            return out;
-        }
-        out.extend(voxelcraft::content::advanced_tooltip::lines(stack).into_iter().map(|(line, c)| {
-            let [r, g, b] = c.rgb().map(|v| f32::from(v) / 255.0);
-            (line, [r, g, b, 1.0])
-        }));
-        out
-    }
-
-    /// v1.0 second gap round R7b: a filled map's name with Java's grey
-    /// `MapId` lines under it, then the advanced lines.
-    fn map_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let data = stack.map_id.and_then(|id| self.world.maps.maps.get(&id));
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::world::maps::tooltip_lines(&stack, data, self.settings.advanced_tooltips)
-                .into_iter()
-                .map(|l| (l, grey))
-                .collect();
-        lines.extend(self.advanced_lines(&stack));
-        let colour = if stack.item.is_uncommon() { [1.0, 1.0, 0.33, 1.0] } else { WHITE };
-        if lines.is_empty() {
-            return self.tooltip_coloured(ui, &item_title(&stack), colour);
-        }
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    /// A stack's name in `colour` (its rarity's), with the advanced lines
-    /// under it when they are on.
     /// v1.9 Track 6: whether `hovered` is the chest slot the jukebox under
     /// the open chest plays next (`JukeboxScreen.createSlotTooltip`; the
     /// screen opens for a single chest's own menu, `ChestBlockEntity
     /// .createMenu`, over any jukebox).
-    fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
+    pub(super) fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
         let (Container::Chest(p), Some(SlotRef::Chest(i))) = (self.body.container, hovered) else { return false };
         let single = self
             .world
@@ -1876,51 +1816,9 @@ impl Game {
         single && self.world.jukebox_playing_next(p - glam::IVec3::Y) == Some(i)
     }
 
-    /// [`Self::item_tooltip`] with one more line after the rest.
-    fn item_tooltip_with(&self, ui: &mut Ui, stack: Stack, colour: Color, extra: (String, Color)) {
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
-        lines.extend(self.advanced_lines(&stack));
-        lines.push(extra);
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
-        // R15c (AUT-04c): a banner's or shield's layers, grey
-        // (`BannerPatternLayers.addToTooltip`), before the advanced lines.
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
-        lines.extend(self.advanced_lines(&stack));
-        if lines.is_empty() {
-            return self.tooltip_coloured(ui, &item_title(&stack), colour);
-        }
-        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
-    }
-
-    /// A title over lines of text, each in its own colour.
-    fn lines_tooltip(&self, ui: &mut Ui, title: &Text, colour: Color, lines: &[(String, Color)]) {
-        let lines = &with_front(lines);
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
-    }
-
     /// [`Self::tooltip`] with the name in `colour` (an item's rarity
     /// colour) wherever its own styles set none (v1.8 Track 5).
     fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
-        if FRONT_LINES.with_borrow(|front| !front.is_empty()) {
-            return self.lines_tooltip(ui, text, colour, &[]);
-        }
         let (sw, sh) = ui.size();
         let w = Ui::styled_width(text);
         let (ox, oy) = self.tooltip_origin(ui, w, 8.0);
@@ -2040,293 +1938,6 @@ impl Game {
             ui.text(x, y + 11.0 * n as f32, line, *colour);
         }
     }
-
-    /// An enchanted item's name (aqua; an enchanted book's yellow) with a
-    /// grey line per enchantment, curses in red, like Java.
-    pub(super) fn enchant_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = item_title(&stack);
-        let mut lines: Vec<(String, Color)> = enchant_lines(&stack)
-            .into_iter()
-            .map(|(line, curse)| (line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
-            .collect();
-        lines.extend(self.advanced_lines(&stack));
-        let colour = if stack.item == Item::ENCHANTED_BOOK { [1.0, 1.0, 0.33, 1.0] } else { [0.33, 1.0, 1.0, 1.0] };
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// v0.15 Track D: a trimmed piece of armor (`ArmorTrim.addToTooltip`:
-    /// "Upgrade:", then the pattern and material in the material's colour,
-    /// before any enchantments) or a trim template
-    /// (`SmithingTemplateItem.appendHoverText`), named in its rarity's colour.
-    fn trim_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let rgb = |c: [u8; 3]| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, 1.0];
-        let title = item_title(&stack);
-        let colour = match voxelcraft::content::trim::title_colour(stack.item) {
-            Some(c) => rgb(c),
-            None if !stack.enchants.is_empty() => [0.33, 1.0, 1.0, 1.0],
-            None => WHITE,
-        };
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::trim::tooltip_lines(&stack).into_iter().map(|(l, c)| (l, rgb(c))).collect();
-        for (line, curse) in enchant_lines(&stack) {
-            lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
-        }
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// v0.16 Track B: a shulker box's contents
-    /// (`ItemContainerContents.addToTooltip`, the "more" line italic in
-    /// Java), a firework's flight and stars in grey (`Fireworks` and
-    /// `FireworkExplosion.addToTooltip`), a decorated pot's sides in grey
-    /// (`PotDecorations.addToTooltip`), then enchantments; epic items
-    /// (the elytra) are named in light purple.
-    fn flight_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = item_title(&stack);
-        let colour = if stack.item.is_epic() {
-            [1.0, 0.33, 1.0, 1.0]
-        } else if !stack.enchants.is_empty() {
-            [0.33, 1.0, 1.0, 1.0]
-        } else {
-            WHITE
-        };
-        let grey = [0.67, 0.67, 0.67, 1.0];
-        let mut lines: Vec<(String, Color)> =
-            voxelcraft::content::shulker_box::tooltip_lines(&stack).into_iter().map(|l| (l, WHITE)).collect();
-        lines.extend(voxelcraft::content::fireworks::tooltip_lines(&stack).into_iter().map(|l| (l, grey)));
-        // v1.0 second gap round R5: a decorated pot's sides.
-        lines.extend(
-            voxelcraft::world::utilities::pots::tooltip_lines(&stack).into_iter().map(|l| (capitalize(&l), grey)),
-        );
-        for (line, curse) in stack.enchants.lines() {
-            lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
-        }
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &title, colour, &lines);
-    }
-
-    /// A potion's name with Java's effect line under it: blue for good
-    /// effects, red for harmful, grey for none.
-    fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
-        let effects: Vec<_> = potion.effects().collect();
-        let mut lines: Vec<(String, Color)> = potion
-            .describe_lines()
-            .into_iter()
-            .enumerate()
-            .map(|(i, detail)| {
-                let colour = match effects.get(i) {
-                    None => [0.6, 0.6, 0.6, 1.0],
-                    Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
-                    Some(_) => [0.33, 0.33, 1.0, 1.0],
-                };
-                (detail, colour)
-            })
-            .collect();
-        // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
-        lines.extend(self.advanced_lines(&stack));
-        self.lines_tooltip(ui, &item_title(&stack), WHITE, &lines);
-    }
-
-    /// Draw F3 world/player statistics, including completed gameplay ticks and offline pause state.
-    fn debug_ui(&self, ui: &mut Ui) {
-        let p = self.session.player.pos;
-        let b = p.floor().as_ivec3();
-        let c = chunk_of(b);
-        let l = local_of(b);
-        let f = self.session.player.forward();
-        let facing = if f.x.abs() > f.z.abs() {
-            if f.x > 0.0 { "east (+X)" } else { "west (-X)" }
-        } else if f.z > 0.0 {
-            "south (+Z)"
-        } else {
-            "north (-Z)"
-        };
-        let hours = (self.day_time * 24.0 + 6.0) % 24.0;
-        let s = self.renderer.stats;
-        let biome = self.world.generator.column(b.x, b.z).biome;
-        let target = self
-            .target()
-            .and_then(|(pos, _)| self.world.get_block(pos).map(|blk| (pos, blk)))
-            .map(|(pos, blk)| format!("Looking at: {} @ {} {} {}", blk.name(), pos.x, pos.y, pos.z))
-            .unwrap_or_else(|| "Looking at: nothing".into());
-
-        // v1.10 Track 6 (PLY-03d): each line with whether
-        // `reduced_debug_info` keeps it ([`debug_lines`]).
-        let left = [
-            (true, format!("VoxelCraft {}", env!("CARGO_PKG_VERSION"))),
-            (
-                true,
-                format!(
-                    "{:.0} fps ({:.2} ms cpu){}",
-                    self.fps,
-                    self.cpu_ms,
-                    if self.renderer.vsync() { " vsync" } else { "" }
-                ),
-            ),
-            (true, String::new()),
-            (false, format!("XYZ: {:.3} / {:.3} / {:.3}", p.x, p.y, p.z)),
-            (false, format!("Block: {} {} {}", b.x, b.y, b.z)),
-            (false, format!("Chunk: {} {} {} in {} {} {}", l.x, l.y, l.z, c.x, c.y, c.z)),
-            (
-                false,
-                format!(
-                    "Facing: {facing} ({:.1} / {:.1})",
-                    self.session.player.yaw.to_degrees(),
-                    self.session.player.pitch.to_degrees()
-                ),
-            ),
-            (
-                false,
-                match self.dimension {
-                    crate::world::terrain::Dimension::Overworld => format!("Biome: {biome:?}"),
-                    d if let Some(nether) = self.world.generator.nether_biome_at(b) => {
-                        format!("Biome: minecraft:{} ({})", nether.name(), d.name())
-                    }
-                    d => format!("Dimension: {}", d.name()),
-                },
-            ),
-            (
-                false,
-                format!(
-                    "Weather: {} ({:.0} s left)",
-                    if self.weather.raining { "rain" } else { "clear" },
-                    self.weather.timer
-                ),
-            ),
-            (true, format!("Game mode: {}", self.session.mode.name())),
-            (
-                true,
-                format!(
-                    "Health: {:.1} / {}, air: {:.1} / {}{}",
-                    self.session.vitals.health,
-                    MAX_HEALTH,
-                    self.session.vitals.air,
-                    MAX_AIR,
-                    if self.session.vitals.is_dead() { " (dead)" } else { "" }
-                ),
-            ),
-            (false, format!("Time: {:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32)),
-            (
-                true,
-                format!(
-                    "Tick: {} (20 Hz{})",
-                    self.clock.ticks(),
-                    if (self.menu.is_open() || self.console.open) && self.agents.host.is_none() {
-                        ", paused"
-                    } else {
-                        ""
-                    }
-                ),
-            ),
-            (
-                false,
-                format!(
-                    "Mode: {}{}{}",
-                    if self.session.player.flying { "flying" } else { "walking" },
-                    if self.session.player.on_ground { ", on ground" } else { "" },
-                    if self.session.player.in_water { ", swimming" } else { "" },
-                ),
-            ),
-            (true, String::new()),
-            (false, target),
-        ];
-        let terrain = s.coverage[0];
-        let right = [
-            (true, self.renderer.gpu_name.clone()),
-            (
-                true,
-                format!(
-                    "Render distance: {} chunks ({} blocks)",
-                    self.world.render_distance(),
-                    self.world.render_distance() * 32
-                ),
-            ),
-            (
-                true,
-                format!("Chunks: {} loaded, {} meshed, {} visible", self.world.loaded_chunks(), s.meshes, s.visible),
-            ),
-            (true, format!("Draws: {} in {} passes, {:.2}M quads", s.draw_calls, s.passes, s.quads as f64 / 1e6)),
-            (
-                true,
-                format!(
-                    "Terrain: {}/{} columns, {:.0}/{:.0} blocks",
-                    terrain.complete, terrain.columns, terrain.resident, terrain.requested
-                ),
-            ),
-            (
-                true,
-                format!(
-                    "Quad memory: {:.1} MB used, {:.1} MB reserved",
-                    s.gpu_used_bytes as f64 / 1e6,
-                    s.gpu_bytes as f64 / 1e6
-                ),
-            ),
-            (
-                true,
-                format!(
-                    "Uploads: {:.1} KiB, {} discarded meshes since load",
-                    (s.buffer_uploads + s.texture_uploads) as f64 / 1024.,
-                    self.world.mesh_stats().discarded
-                ),
-            ),
-            (true, format!("Workers: {}, jobs in flight: {}", self.world.worker_threads(), self.world.pending_jobs())),
-            (
-                true,
-                format!("Water: {} active, last tick {:.2} ms", self.world.active_fluids(), self.world.fluid_tick_ms()),
-            ),
-        ];
-        let [mobs, falling] = self.mobs_debug_lines();
-        let right = right.into_iter().chain([
-            (true, mobs),
-            (true, falling),
-            (false, format!("Seed: {}", self.world.generator.seed)),
-        ]);
-        let reduced = self.gamerules.bool("reduced_debug_info");
-        // v1.13 Track 3: a mod's mob under the crosshair.
-        let left = debug_lines(left.into_iter().chain(self.custom_mob_line().map(|l| (false, l))), reduced);
-        let right = debug_lines(right, reduced);
-
-        for (i, line) in left.iter().enumerate() {
-            if !line.is_empty() {
-                let color = if i == 0 { HIGHLIGHT } else { DEBUG_TEXT };
-                ui.label(2.0, 2.0 + i as f32 * 10.0, line, color);
-            }
-        }
-        let sw = ui.size().0;
-        let left_ends: Vec<f32> =
-            left.iter().map(|l| if l.is_empty() { 0.0 } else { 2.0 + Ui::text_width(l) }).collect();
-        let mut row = 0;
-        for line in right {
-            let x = sw - Ui::text_width(&line) - 2.0;
-            row = debug_right_row(&left_ends, row, x);
-            ui.label(x, 2.0 + row as f32 * 10.0, &line, DEBUG_TEXT);
-            row += 1;
-        }
-    }
-}
-
-/// v1.10 Track 6 (PLY-03d): the F3 lines to draw, each given with whether
-/// `reduced_debug_info` keeps it. Java's `DebugScreenEntryList` shows only
-/// the entries whose `isAllowed(showOnlyReducedInfo)` holds: the version,
-/// frame rate, tick rate, memory, system specs and render statistics stay;
-/// position, facing, biome, light, day, environment attributes, speed and
-/// the block or entity looked at go. The seed goes with them, and lines
-/// Java has no entry for follow what they show (game mode, health and the
-/// tick count stay; time of day, weather and movement go).
-fn debug_lines(lines: impl IntoIterator<Item = (bool, String)>, reduced: bool) -> Vec<String> {
-    lines.into_iter().filter(|(kept, _)| *kept || !reduced).map(|(_, line)| line).collect()
-}
-
-/// The first row at or after `row` where a right-column line starting at
-/// `x` clears the left column's text (`left_ends`, the right edge of each
-/// left line, 0 for a blank one) by a small gap, so a narrow window moves
-/// the line down instead of drawing it over the left column.
-fn debug_right_row(left_ends: &[f32], mut row: usize, x: f32) -> usize {
-    const GAP: f32 = 6.0;
-    while left_ends.get(row).is_some_and(|&end| end > 0.0 && x < end + GAP) {
-        row += 1;
-    }
-    row
 }
 
 /// Small integer hash for HUD jitter.
@@ -2403,7 +2014,7 @@ pub(super) fn slot_hint(ui: &mut Ui, x: f32, y: f32, layer: u16) {
     }
 }
 
-fn capitalize(s: &str) -> String {
+pub(super) fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
@@ -2498,38 +2109,4 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     let faint = [0.0, 0.0, 0.0, 0.35];
     ui.rect(cx - r * 0.25, cy, r * 0.5, 1.0, faint);
     ui.rect(cx, cy - r * 0.25, 1.0, r * 0.5, faint);
-}
-
-/// A stack's enchantment lines, unless `tooltip_display` hides its
-/// `enchantments` (`stored_enchantments` on a book; v1.10 Track 7).
-fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
-    let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
-    if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{debug_lines, debug_right_row};
-
-    /// v1.10 Track 6 (PLY-03d): `reduced_debug_info` drops the lines
-    /// Java's `isAllowed(true)` refuses and keeps the rest in order.
-    #[test]
-    fn reduced_debug_info_keeps_only_the_allowed_lines() {
-        let lines = || [(true, "VoxelCraft"), (false, "XYZ: 1 / 2 / 3"), (true, "Tick: 4"), (false, "Seed: 5")];
-        let all = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), false);
-        assert_eq!(all, ["VoxelCraft", "XYZ: 1 / 2 / 3", "Tick: 4", "Seed: 5"]);
-        let reduced = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), true);
-        assert_eq!(reduced, ["VoxelCraft", "Tick: 4"]);
-    }
-
-    #[test]
-    fn f3_right_column_moves_down_past_wide_left_lines() {
-        // Rows 0 and 1 reach x 300; row 2 is blank; row 3 reaches x 100.
-        let left = [300.0, 300.0, 0.0, 100.0];
-        assert_eq!(debug_right_row(&left, 0, 400.0), 0, "room beside a left line");
-        assert_eq!(debug_right_row(&left, 0, 250.0), 2, "skips both overlapping rows");
-        assert_eq!(debug_right_row(&left, 3, 104.0), 4, "too close to row 3's text");
-        assert_eq!(debug_right_row(&left, 3, 106.0), 3, "clears row 3 by the gap");
-        assert_eq!(debug_right_row(&left, 9, 0.0), 9, "below the left column");
-    }
 }

@@ -21,6 +21,7 @@ pub fn equine(kind: MobKind) -> bool {
             | MobKind::Donkey
             | MobKind::Mule
             | MobKind::Llama
+            | MobKind::TraderLlama
             | MobKind::Camel
             | MobKind::CamelHusk
     )
@@ -64,11 +65,11 @@ pub fn has_mount_screen(m: &Mob) -> bool {
 }
 /// Donkeys, mules and llamas can carry a chest.
 pub fn chested(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Donkey | MobKind::Mule | MobKind::Llama)
+    matches!(kind, MobKind::Donkey | MobKind::Mule) || kind.is_llama()
 }
 /// Java's `getMaxTemper`: llamas tame within 30 temper, other horses within 100.
 pub fn max_temper(kind: MobKind) -> u8 {
-    if kind == MobKind::Llama { 30 } else { 100 }
+    if kind.is_llama() { 30 } else { 100 }
 }
 /// Carpets are llama decor.
 pub fn is_carpet(item: Item) -> bool {
@@ -119,7 +120,7 @@ impl MountScreen {
 /// donkey, mule and undead horse rears; llamas, trader llamas and camels
 /// (and camel husks) don't.
 pub fn rears(kind: MobKind) -> bool {
-    equine(kind) && !matches!(kind, MobKind::Llama | MobKind::TraderLlama) && !camel_like(kind)
+    equine(kind) && !kind.is_llama() && !camel_like(kind)
 }
 
 /// v1.0 gap Track 3b: a mount sound Java plays from `Camel` (`CAMEL_SIT`,
@@ -395,7 +396,7 @@ pub(super) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, rng: &mut Rng) {
         return;
     }
     c.max_health = offspring_attribute(x.max_health as f64, y.max_health as f64, 15., 30., rng) as f32;
-    if child.kind == MobKind::Llama {
+    if child.kind.is_llama() {
         // Java: a random strength up to the stronger parent's, rarely one more; a parent's coat.
         let top = x.strength.max(y.strength) as u32 + u32::from(rng.chance(0.03));
         c.strength = (1 + rng.next_int(top.max(1))).min(5) as u8;
@@ -430,6 +431,10 @@ pub struct State {
     pub variant: u8,
     pub marking: u8,
     pub chest: bool,
+    /// v1.14 Track 5: ticks a mule is in love for (`Animal.inLove`), which
+    /// only keeps it from eating another golden food; the kinds that breed
+    /// keep theirs with their animal state. Not saved.
+    pub(super) love: u16,
     /// Llama strength 1..=5: three chest slots per point.
     pub strength: u8,
     /// A camel's second (rear) seat.
@@ -575,7 +580,7 @@ impl State {
             0.175
         };
         // Java: strength 1..=3, or 1..=5 one time in 25.
-        let strength = if kind == MobKind::Llama {
+        let strength = if kind.is_llama() {
             let top = if rng.chance(0.04) { 5 } else { 3 };
             1 + rng.next_int(top) as u8
         } else {
@@ -601,11 +606,12 @@ impl State {
             jump,
             variant: match kind {
                 MobKind::Horse => rng.next_int(7) as u8,
-                MobKind::Llama => rng.next_int(4) as u8,
+                k if k.is_llama() => rng.next_int(4) as u8,
                 _ => 0,
             },
             marking: if horse { rng.next_int(5) as u8 } else { 0 },
             chest: false,
+            love: 0,
             strength,
             passenger: None,
             caravan: None,
@@ -691,9 +697,10 @@ impl State {
         match kind {
             MobKind::HappyGhast => 2,
             k if super::nautilus::is_nautilus(k) => 2,
-            MobKind::Llama if self.chest => 2 + 3 * self.strength as usize,
+            k if k.is_llama() && self.chest => 2 + 3 * self.strength as usize,
             _ if self.chest => 17,
-            MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Llama => 2,
+            MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse => 2,
+            k if k.is_llama() => 2,
             _ => 1,
         }
     }
@@ -713,7 +720,7 @@ impl State {
         }
         match slot {
             0 => item == Item::SADDLE && takes_saddle(kind),
-            1 => wears_horse_armor(kind) && horse_material(item).is_some() || kind == MobKind::Llama && is_carpet(item),
+            1 => wears_horse_armor(kind) && horse_material(item).is_some() || kind.is_llama() && is_carpet(item),
             2..=16 => self.chest && slot < self.slot_count(kind),
             _ => false,
         }
@@ -1040,8 +1047,9 @@ impl State {
         // Happy ghasts and nautiluses keep their fixed attribute speeds.
         let speeds =
             if kind == MobKind::HappyGhast || super::nautilus::is_nautilus(kind) { 0.01..=1.2 } else { 0.05..=0.4 };
+        // v1.14: a horse no spawn gave strength of its own has 53.
         if !s.max_health.is_finite()
-            || !(1. ..=40.).contains(&s.max_health)
+            || !(1. ..=53.).contains(&s.max_health)
             || !speeds.contains(&s.speed)
             || !(0.4..=1.).contains(&s.jump)
         {
@@ -1081,7 +1089,7 @@ impl State {
                 s.pose_time = camel::STANDUP_TICKS - left.min(u64::from(camel::STANDUP_TICKS)) as u32;
             }
         }
-        if kind == MobKind::Llama {
+        if kind.is_llama() {
             s.variant = s.variant.min(3);
         }
         for (i, piece) in v["slots"].as_array()?.iter().take(17).enumerate() {
@@ -1126,7 +1134,7 @@ pub fn takes_harness(kind: MobKind) -> bool {
 /// change (v1.8 Track 2), else every one but the llama.
 pub fn takes_saddle(kind: MobKind) -> bool {
     use crate::datapack::game_tags::{EntityTag, entity};
-    entity(EntityTag::CanEquipSaddle, kind).unwrap_or(kind != MobKind::Llama)
+    entity(EntityTag::CanEquipSaddle, kind).unwrap_or(!kind.is_llama())
 }
 
 /// v1.12 Track 4: a capture scene's look for a horse, donkey, mule,
@@ -1297,12 +1305,17 @@ fn food_override(kind: MobKind, item: Item) -> Option<bool> {
     let tag = match kind {
         MobKind::Horse | MobKind::Donkey | MobKind::Mule => ItemTag::HorseFood,
         MobKind::ZombieHorse => ItemTag::ZombieHorseFood,
-        MobKind::Llama => ItemTag::LlamaFood,
+        MobKind::Llama | MobKind::TraderLlama => ItemTag::LlamaFood,
         MobKind::Camel => ItemTag::CamelFood,
         MobKind::CamelHusk => ItemTag::CamelHuskFood,
         _ => return None,
     };
     game_tags::item(tag, item)
+}
+
+/// `isFood`: the kind's food tag, as the packs leave it.
+pub fn is_food(kind: MobKind, item: Item) -> bool {
+    food_override(kind, item).unwrap_or_else(|| food(kind, item).is_some())
 }
 
 /// Java `handleEating`: health healed, temper gained and baby growth in ticks.
@@ -1316,7 +1329,7 @@ pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
         return (item == mushroom).then_some((3., 3, 0));
     }
     let hay = Item::from_block(crate::world::block::Block::HAY_BALE);
-    if kind == MobKind::Llama {
+    if kind.is_llama() {
         return match item {
             Item::WHEAT => Some((2., 3, 200)),
             i if i == hay => Some((10., 6, 1800)),
@@ -1334,8 +1347,8 @@ pub fn food(kind: MobKind, item: Item) -> Option<(f32, u8, i32)> {
         Item::SUGAR => (1., 3, 600),
         Item::WHEAT => (2., 3, 400),
         Item::APPLE => (3., 3, 1200),
+        Item::CARROT => (3., 3, 1200),
         // `AbstractHorse.handleEating` is also used by zombie horses.
-        Item::CARROT if changed == Some(true) => (3., 3, 1200),
         i if i == mushroom && changed == Some(true) => (3., 3, 0),
         Item::GOLDEN_CARROT => (4., 5, 1200),
         Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE => (10., 10, 4800),
@@ -1390,7 +1403,7 @@ fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
 
 impl MobKind {
     /// R11b: a llama or trader llama (`Llama` and its subclass).
-    pub(crate) fn is_llama(self) -> bool {
+    pub fn is_llama(self) -> bool {
         matches!(self, MobKind::Llama | MobKind::TraderLlama)
     }
 }
@@ -1604,6 +1617,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         return None;
     }
     let ticks = (dt * 20.).round() as u32;
+    s.love = s.love.saturating_sub(ticks as u16);
     s.regen_ticks += dt as f32 * 20.;
     if equine(mob.kind) && s.regen_ticks >= 900. {
         mob.health = (mob.health + 1.).min(max_health);
@@ -1777,7 +1791,7 @@ impl Entities {
             let trader_hurt = m
                 .trader
                 .as_ref()
-                .filter(|_| m.kind == MobKind::TraderLlama && m.leash.is_none() && m.leash_pos.is_some())
+                .filter(|_| m.led_by_trader())
                 .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
             let full = super::mob::selector::full_update(m.goals.ticks, uid);
             let mut rng =
@@ -1837,6 +1851,7 @@ impl Entities {
             }
             s.spit_time = 40;
             let spit = super::thrown::Thrown::spit(mouth, target, m.uid, &mut self.rng);
+            let spit_vel = spit.vel / 20.0;
             self.sculk.shot(mouth, crate::world::vibration::EventSource::mob(m.uid));
             // R16c: `Llama.spit`'s `LLAMA_SPIT` (1, `1 ± 0.2`) at the llama.
             let at = m.pos;
@@ -1855,10 +1870,12 @@ impl Entities {
                 s.spit_at = None;
             }
             self.thrown.push(spit);
-            let mut b = crate::particles::Burst::new(crate::particles::Kind::Poof, mouth, 4);
-            b.velocity_spread = DVec3::splat(0.01);
-            b.color = Some([0.95, 0.95, 0.9, 1.0]);
-            self.particles.push(crate::particles::Request::Burst(b));
+            // `LlamaSpit.recreateFromPacket`: seven drops along its way.
+            for i in 0..7 {
+                let way = spit_vel * DVec3::new(0.4 + 0.1 * f64::from(i), 1.0, 0.4 + 0.1 * f64::from(i));
+                let drop = crate::particles::Burst::one(crate::particles::Kind::Spit, mouth, way);
+                self.particles.push(crate::particles::Request::Burst(drop));
+            }
         }
         // Caravans (`LlamaFollowCaravanGoal`, llamas and trader llamas): per
         // llama its uid, position, whether it is leashed (a trader llama on
@@ -1877,7 +1894,7 @@ impl Entities {
             .map(|m| L {
                 uid: m.uid,
                 pos: m.pos,
-                leashed: m.leash.is_some() || m.kind == MobKind::TraderLlama && m.leash_pos.is_some(),
+                leashed: m.leash.is_some() || m.led_by_trader(),
                 caravan: m.mount.as_ref().and_then(|s| s.caravan),
             })
             .collect();
@@ -1938,7 +1955,7 @@ impl Entities {
         }
     }
     /// Keep the physical player and camera on their seat, or clear a lost vehicle.
-    pub fn seat_player(&self, player: &mut Player, id: PlayerId) {
+    pub fn seat_player(&self, world: &crate::world::World, player: &mut Player, id: PlayerId) {
         let Some(vehicle) = player.vehicle else { return };
         let seat = self.mount_seat(vehicle, id).or_else(|| self.cart(vehicle)?.seat_for(id));
         if let Some(pos) = seat {
@@ -1946,9 +1963,15 @@ impl Entities {
             player.vel = DVec3::ZERO;
             player.on_ground = true;
         } else {
-            if let Some(cart) = self.cart(vehicle) {
-                player.pos = cart.pos + DVec3::X;
-            }
+            // v1.14 Track 3: `LivingEntity.dismountVehicle`: beside a cart
+            // that threw the player out, else out of the ground the seat of
+            // a broken one dips into.
+            player.pos = match self.cart(vehicle) {
+                Some(cart) => cart.dismount_position(world),
+                None => {
+                    super::mob::fit::step_clear(world, player.pos, crate::player::SHAPE, player.collision_context())
+                }
+            };
             player.vehicle = None;
             player.vel = DVec3::ZERO;
         }
@@ -2220,9 +2243,21 @@ impl Entities {
         // v1.7 Track 6 review: food heals up to `getMaxHealth`, with
         // `/attribute`'s changes.
         let max_health = m.max_health();
-        let s = m.mount.as_mut().unwrap();
         let kind = m.kind;
         let held = inventory.get(selected).map(|s| s.item);
+        // v1.14 Track 5: the horse and llama families eat before anything
+        // else (`mobInteract`), while nobody rides them.
+        if !m.mount.as_ref().is_some_and(|s| s.ridden())
+            && let Some(used) = held.and_then(|item| self.feed_mount(i, item, player))
+        {
+            if used && !creative {
+                inventory.take_one(selected);
+            }
+            return used;
+        }
+        let m = &mut self.mobs[i];
+        let by_merchant = m.led_by_trader();
+        let s = m.mount.as_mut().unwrap();
         let mut consume = false;
         if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && takes_saddle(kind) {
             s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
@@ -2233,7 +2268,8 @@ impl Entities {
                 self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos });
             }
         } else if let Some(item) = held
-            && (matches!(kind, MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Llama)
+            && (matches!(kind, MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse)
+                || kind.is_llama()
                 || super::nautilus::is_nautilus(kind))
             && !m.baby
             && s.accepts(kind, 1, item)
@@ -2245,7 +2281,7 @@ impl Entities {
             if !creative {
                 inventory.take_one(selected);
             }
-            m.persistent = true;
+            m.keep();
             let pos = m.pos;
             // v1.0 second gap round R3: `onEquipItem`'s equip sound for
             // horse or nautilus armor (`entity.horse.armor`,
@@ -2254,7 +2290,7 @@ impl Entities {
                 if let Some(cue) = crate::combat_cues::Cue::equip(item) {
                     self.pending_sounds
                         .push(super::EntityEvent::Sound { sound: super::MobSound::MobEquip(cue, false), pos });
-                } else if kind == MobKind::Llama {
+                } else if kind.is_llama() {
                     // R16c: a carpet's `Equippable.llamaSwag` equip sound.
                     let sound = super::MobSound::Event(crate::event_cues::Cue::LlamaSwag);
                     self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
@@ -2283,46 +2319,37 @@ impl Entities {
             };
             self.pending_sounds
                 .push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos: m.pos + DVec3::Y });
-        } else if equine(kind)
-            && let Some((heal, temper, growth)) = held.and_then(|i| food(kind, i))
+        } else if camel_like(kind)
+            && let Some((heal, _, growth)) = held.and_then(|i| food(kind, i))
         {
             if m.baby && !super::undead_mounts::undead(kind) {
                 m.age = (m.age + growth).min(0);
                 m.baby = m.age < 0;
                 consume = true;
             }
-            let max = max_temper(kind);
-            if m.health < max_health || !s.tame && s.temper < max {
+            let grew = consume && growth > 0;
+            if m.health < max_health {
                 m.health = (m.health + heal).min(max_health);
-                s.temper = s.temper.saturating_add(temper).min(max);
                 consume = true;
             } else if !consume {
                 return false;
             }
-            // v1.0 gap Track 2c: `AbstractHorse.eating` opens the mouth.
-            if rears(kind) {
-                s.open_mouth();
-            }
-            // v1.0 Track 9: `AbstractHorse.handleEating` posts `eat` once the
-            // food did something.
+            // v1.0 Track 9: `Camel.handleEating` posts `eat` once the food
+            // did something.
             let source = super::warden::mob_source(m);
             self.sculk.post(m.pos, crate::world::vibration::GameEvent::Eat, source, None);
-            // R16b: and plays `getEatingSound` (1, `1 ± 0.2`).
-            let eat = match kind {
-                MobKind::Horse if m.baby => Some(crate::event_cues::Cue::BabyHorseEat),
-                MobKind::Horse => Some(crate::event_cues::Cue::HorseEat),
-                MobKind::Donkey => Some(crate::event_cues::Cue::DonkeyEat),
-                MobKind::Mule => Some(crate::event_cues::Cue::MuleEat),
-                MobKind::ZombieHorse => Some(crate::event_cues::Cue::ZombieHorseEat),
-                MobKind::Llama => Some(crate::event_cues::Cue::LlamaEat),
-                MobKind::Camel => Some(crate::event_cues::Cue::CamelEat),
-                MobKind::CamelHusk => Some(crate::event_cues::Cue::CamelHuskEat),
-                _ => None,
-            };
-            if let Some(cue) = eat {
-                let pos = m.pos + DVec3::Y;
-                self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos });
+            // v1.14 Track 8: with a sparkle over a foal it makes older.
+            if grew {
+                self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
             }
+            // R16b: and plays `getEatingSound` (1, `1 ± 0.2`).
+            let cue = if kind == MobKind::Camel {
+                crate::event_cues::Cue::CamelEat
+            } else {
+                crate::event_cues::Cue::CamelHuskEat
+            };
+            let pos = m.pos + DVec3::Y;
+            self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Event(cue), pos });
         } else if held.is_some_and(|i| food_override(kind, i) == Some(true)) {
             // A pack can make an item food without giving it an eating
             // effect. `fedFood` passes the click instead of riding or rearing.
@@ -2333,6 +2360,11 @@ impl Entities {
                 || super::nautilus::is_nautilus(kind) && s.tame && !held.is_some_and(super::nautilus::food)
                 || !equine(kind) && !super::nautilus::is_nautilus(kind) && s.saddled())
         {
+            // `TraderLlama.doPlayerRide`: the click counts, but nobody gets
+            // on while the merchant leads it.
+            if by_merchant {
+                return true;
+            }
             s.rider = Some(player);
         } else if !m.baby
             && camel_like(kind)
@@ -2345,7 +2377,8 @@ impl Entities {
         } else if !m.baby
             && !s.tame
             && held.is_some()
-            && matches!(kind, MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::Llama | MobKind::ZombieHorse)
+            && (matches!(kind, MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::ZombieHorse)
+                || kind.is_llama())
         {
             // v1.0 gap Track 3b: `Horse`, `ZombieHorse` and
             // `AbstractChestedHorse.mobInteract`: any item that isn't food
@@ -2359,7 +2392,7 @@ impl Entities {
         if consume && !creative {
             inventory.take_one(selected);
         }
-        m.persistent = true;
+        m.keep();
         true
     }
     pub fn boost_mount(
@@ -2377,7 +2410,7 @@ impl Entities {
             _ => return false,
         };
         let Some(stack) = inventory.get(selected) else { return false };
-        if stack.item != item || stack.damage >= item.durability().unwrap() {
+        if stack.item != item || stack.durability().is_some_and(|max| stack.damage >= max) {
             return false;
         }
         let s = m.mount.as_mut().unwrap();
@@ -2510,7 +2543,7 @@ impl Entities {
         // `inventoryColumns`: a donkey's or mule's chest is 5 wide, a
         // llama's 3 slots a strength point.
         let columns = match m.kind {
-            MobKind::Llama if s.chest => usize::from(s.strength),
+            k if k.is_llama() && s.chest => usize::from(s.strength),
             _ if s.chest => 5,
             _ => 0,
         };
@@ -2519,7 +2552,7 @@ impl Entities {
             saddle: takes_saddle(m.kind),
             // `#can_wear_horse_armor` or a llama, or a nautilus's body slot.
             armor: match m.kind {
-                MobKind::Llama => Some(MountArmor::Llama),
+                k if k.is_llama() => Some(MountArmor::Llama),
                 k if super::nautilus::is_nautilus(k) => Some(MountArmor::Nautilus),
                 // v1.8 Track 2: a horse-family mount a pack lets wear it
                 // (`Horse.canUseSlot(BODY)` holds for the family).
@@ -2919,6 +2952,12 @@ mod tests {
         assert!(e.use_mount(DVec3::new(5., 140.5, 3.), DVec3::Z, 5., PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(e.mobs[0].health, 9.);
         assert_eq!(e.mobs[0].age, -22800);
+        // v1.14 Track 8: `AbstractHorse.handleEating`'s one sparkle.
+        let sparkle = |r: crate::particles::Request| {
+            matches!(r, crate::particles::Request::Burst(b)
+                if (b.kind, b.count) == (crate::particles::Kind::HappyVillager, 1))
+        };
+        assert_eq!(e.particles.drain().filter(|r| sparkle(*r)).count(), 1);
         assert_eq!(e.mobs[0].mount.as_ref().unwrap().temper, 5);
         assert_eq!(e.mount_for_player(PlayerId::HOST), None);
         assert_eq!(inv.get(0).unwrap().count, 1);

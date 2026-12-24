@@ -841,6 +841,14 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.25, 0.15);
             (o, 0.55)
         }
+        // Softer and rounder than the air bar's.
+        BubbleColumnBubblePop => {
+            let mut o = blip(rng, 0.09, 480.0, 980.0, 0.0);
+            let n = noise(rng, samples(0.04), |t| dsp::ad(t, 0.001, 0.012));
+            mix_at(&mut o, &n, 0.2, 0.0);
+            Biquad::lowpass(2600.0, 0.7).run(&mut o);
+            (o, 0.3)
+        }
         HudBubblePop => {
             let mut o = blip(rng, 0.07, 700.0, 1400.0, 0.0);
             let n = noise(rng, samples(0.03), |t| dsp::ad(t, 0.001, 0.008));
@@ -1021,6 +1029,20 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
                 glint(&mut o, at, f * rng.range(0.95, 1.05), 0.18);
             }
             (o, 0.55)
+        }
+        // A stalactite breaking on the floor: a heavy crack, a spray of
+        // stone chips and the bigger pieces rattling to rest. A sulfur spike
+        // is lighter and drier.
+        PointedDripstoneLand | SulfurSpikeLand => {
+            let up = if cue == SulfurSpikeLand { 1.35 } else { 1.0 };
+            let mut o = knock(rng, 0.12, 260.0 * up, 2400.0 * up, 0.14 / up);
+            let chips = crackle(rng, samples(0.45), (2.0, 5.0), |t| 2600.0 * dsp::ad(t, 0.002, 0.13 / up));
+            mix_at(&mut o, &chips, 0.7, 0.012);
+            for (at, f) in [(0.06, 620.0), (0.13, 480.0), (0.21, 720.0)] {
+                let piece = knock(rng, 0.05, f * up, f * up * 4.0, 0.07);
+                mix_at(&mut o, &piece, 0.35, at);
+            }
+            (o, 0.6)
         }
         // Brittle ice giving under a foot: a dry snap with a short,
         // splintering tail and a low groan of the sheet.

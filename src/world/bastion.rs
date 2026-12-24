@@ -177,6 +177,10 @@ pub struct Bastions {
     seed: u64,
     /// The world's generation: generation 3 builds bastions from templates.
     pub generation: super::terrain::Generation,
+    /// Whether the world has bastions.
+    pub(super) allowed: bool,
+    /// The one biome round them ([`super::fortress::Fortresses::everywhere`]).
+    pub(super) everywhere: Option<super::nether_biome::NetherBiome>,
     cache: Mutex<FxHashMap<IVec2, Arc<Bastion>>>,
     /// Java only starts bastions in biomes tagged `has_structure/bastion_remnant`.
     biomes: super::nether_biome::NetherBiomeSource,
@@ -190,6 +194,8 @@ impl Bastions {
         Self {
             seed,
             generation,
+            allowed: true,
+            everywhere: None,
             cache: Mutex::new(FxHashMap::default()),
             biomes: super::nether_biome::NetherBiomeSource::new(seed),
         }
@@ -197,9 +203,18 @@ impl Bastions {
     /// Java tests the biome at the centre of the start chunk (`start` is its
     /// corner + 2); basalt deltas reject the bastion and leave the region empty.
     fn biome_allows(&self, start: IVec2) -> bool {
-        self.biomes.biome(start.x + 6, start.y + 6).has_bastions()
+        self.everywhere.unwrap_or_else(|| self.biomes.biome(start.x + 6, start.y + 6)).has_bastions()
+    }
+    /// The chunk the bastion of `region` starts in, if it has one.
+    pub(super) fn start_in(&self, region: IVec2) -> Option<IVec2> {
+        let (corner, kind) = nether_complexes::placement(self.seed, region);
+        let bastion = self.allowed && kind == Complex::Bastion && self.biome_allows(corner);
+        bastion.then(|| corner.div_euclid(IVec2::splat(16)))
     }
     pub fn get(&self, region: IVec2) -> Option<Arc<Bastion>> {
+        if !self.allowed {
+            return None;
+        }
         let (start, selected) = nether_complexes::placement(self.seed, region);
         if selected != Complex::Bastion || !self.biome_allows(start) {
             return None;
@@ -224,6 +239,9 @@ impl Bastions {
         Some(cache.entry(region).or_insert(b).clone())
     }
     pub(super) fn near(&self, min: IVec2, max: IVec2) -> Vec<Arc<Bastion>> {
+        if !self.allowed {
+            return Vec::new();
+        }
         let reach = if self.generation >= super::terrain::Generation::V3 { 100 } else { 65 };
         let lo = (min - START_MAX - reach).div_euclid(IVec2::splat(REGION));
         let hi = (max + reach).div_euclid(IVec2::splat(REGION));
@@ -291,7 +309,7 @@ impl Bastions {
             }
             for piece in &b.pieces {
                 if piece.bounds.intersects(&chunk) {
-                    Paint { blocks, base, top, piece, open: &|_, _, _, _| false, pillar: Block::BLACKSTONE }
+                    Paint { blocks, base, top, piece, open: &|_, _, _, _| false, pillar: Block::BLACKSTONE, floor: 1 }
                         .bastion_piece();
                 }
             }
@@ -555,6 +573,7 @@ mod generation_tests {
                                         piece,
                                         open: &|_, _, _, _| false,
                                         pillar: BLACK,
+                                        floor: 1,
                                     }
                                     .bastion_piece();
                                 }
@@ -575,6 +594,7 @@ mod generation_tests {
                                             piece,
                                             open: &|_, _, _, _| false,
                                             pillar: BLACK,
+                                            floor: 1,
                                         }
                                         .bastion_piece();
                                     }

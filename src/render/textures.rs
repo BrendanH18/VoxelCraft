@@ -39,6 +39,8 @@ mod overworld;
 pub(super) mod pottery;
 #[path = "stone_textures.rs"]
 mod stone;
+#[path = "turned_textures.rs"]
+mod turned;
 #[path = "utility_textures.rs"]
 mod utility;
 #[path = "wood_textures.rs"]
@@ -58,6 +60,77 @@ fn rnd(layer: u16, x: usize, y: usize, variation: i32) -> f32 {
 fn shade(c: [u8; 3], f: f32) -> Rgba {
     let s = |v: u8| (v as f32 * f).clamp(0.0, 255.0) as u8;
     [s(c[0]), s(c[1]), s(c[2]), 255]
+}
+
+/// A cactus (`world::cactus`). Its side is drawn on a face as wide as the
+/// block but a pixel in, so the columns at the edges, clear but for the
+/// spines, stand out past the corner: between them five ribs run down, lit
+/// on their left, with spines in rows that step down from rib to rib. The top
+/// and bottom are clear round the rim, where the sides are inset: the top's
+/// ribs meet in the middle, the bottom is the pale flesh in a green skin.
+fn cactus_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
+    const GREEN: [u8; 3] = [76, 140, 48];
+    const SPINE: [u8; 3] = [232, 230, 192];
+    if layer == tex::CACTUS_SIDE {
+        if x == 0 || x == SIZE - 1 {
+            // One spine a third of the way down each step of the ribs'.
+            let row = if x == 0 { y } else { y + 3 };
+            return if row % 5 == 2 { shade(SPINE, 0.95) } else { [0, 0, 0, 0] };
+        }
+        let (rib, across) = ((x - 1) / 3, (x - 1) % 3);
+        if across == 1 && (y + rib * 2) % 5 == 2 {
+            return shade(SPINE, 0.94 + r * 0.08);
+        }
+        // Rounded at the corners of the plant, grooved between the ribs.
+        let light: f32 = [1.08, 0.97, 0.74][across];
+        let corner = if x == 1 || x == SIZE - 2 { 0.86 } else { 1.0 };
+        return shade(GREEN, light * corner * (0.95 + r * 0.1));
+    }
+    let edge = x.min(y).min(SIZE - 1 - x).min(SIZE - 1 - y);
+    if edge == 0 {
+        return [0, 0, 0, 0];
+    }
+    if edge == 1 {
+        return shade(GREEN, 0.78 + r * 0.08);
+    }
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+    if layer == tex::CACTUS_TOP {
+        // Eight ribs from a pale crown, a spine near the end of each.
+        let reach = dx.abs().max(dy.abs());
+        let on_rib = (dx.abs() - dy.abs()).abs() < 1.0 || dx.abs() < 1.0 || dy.abs() < 1.0;
+        return if reach < 1.0 {
+            shade(SPINE, 0.86 + r * 0.08)
+        } else if on_rib && (reach - 4.5).abs() < 0.25 && (x + y).is_multiple_of(2) {
+            shade(SPINE, 0.96)
+        } else {
+            shade([88, 150, 58], if on_rib { 1.06 } else { 0.86 } + r * 0.08)
+        };
+    }
+    // The cut end: flesh round a woody ring.
+    let ring = (dx * dx + dy * dy).sqrt();
+    let woody = (ring - 3.2).abs() < 0.6;
+    if woody { shade([150, 140, 84], 0.95 + r * 0.1) } else { shade([176, 190, 120], 0.94 + r * 0.1) }
+}
+
+/// v1.14 Track 1: a torch as Java's `template_torch` and
+/// `template_torch_wall` read its texture: a flame two texels square (rows 6
+/// and 7, which the model's top shows too) over a stick down to the tile's
+/// foot, whose first texel is charred or, on a copper torch, a band of
+/// metal. `flame` is lit from its upper left.
+fn torch_pixel(x: usize, y: usize, flame: [[u8; 3]; 4], band: Option<[u8; 3]>) -> Rgba {
+    if !(7..=8).contains(&x) || y < 6 {
+        return [0; 4];
+    }
+    if y < 8 {
+        let [r, g, b] = flame[(y - 6) * 2 + x - 7];
+        return [r, g, b, 255];
+    }
+    let light = if x == 7 { 1.0 } else { 0.78 };
+    match band {
+        Some(metal) if y == 8 => shade(metal, light * 1.05),
+        None if y == 8 => shade([98, 72, 42], light),
+        _ => shade([138, 106, 62], light),
+    }
 }
 
 fn noisy(layer: u16, x: usize, y: usize, c: [u8; 3], amount: f32) -> Rgba {
@@ -146,6 +219,14 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     {
         return voxelcraft::entity::player_model::skin_tile_pixel(layer, x, y);
     }
+    // v1.14 Track 7: the water before the eyes.
+    if layer == voxelcraft::content::screen_art::UNDERWATER {
+        return voxelcraft::content::screen_art::underwater_pixel(x, y);
+    }
+    // v1.14 Track 19: a beacon's beam.
+    if layer == voxelcraft::entity::model::BEACON_BEAM_TEX {
+        return voxelcraft::entity::model::beacon_beam_pixel(x, y);
+    }
     // v1.0 final track F3: fire's second texture, packed.
     if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
         return fire_1::packed(layer - tex::FIRE_1, x, y);
@@ -197,9 +278,17 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.14 Track 6: the parts of a potion in a colour of its own (5685..5690).
+    if let Some((sprite, tinted)) = voxelcraft::content::potion_icons::part(layer) {
+        return super::item_sprites::potion_part(sprite, tinted, x, y);
+    }
     // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
     if voxelcraft::content::mount_slots::is_sprite(layer) {
         return voxelcraft::content::mount_slots::pixel(layer, x, y);
+    }
+    // v1.14 Track 1: petal stems and pillars on their side (5670..5676).
+    if turned::owns(layer) {
+        return turned::pixel(layer, x, y);
     }
     // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
     if (voxelcraft::waypoints::art::TEX..voxelcraft::waypoints::art::TEX_END).contains(&layer) {
@@ -617,22 +706,8 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
                 [0, 0, 0, 0]
             }
         }
-        tex::CACTUS_SIDE => {
-            let line = x % 4 == 1;
-            let spike = rnd(layer, x, y, 8) < 0.05;
-            if spike { [230, 230, 190, 255] } else { shade([76, 140, 48], if line { 0.75 } else { 0.95 + r * 0.1 }) }
-        }
-        tex::CACTUS_TOP => {
-            let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
-            shade([88, 150, 58], if border { 0.75 } else { 0.95 + r * 0.1 })
-        }
-        tex::TORCH => match (x, y) {
-            (7..=8, 5) => [255, 250, 210, 255],
-            (7..=8, 4) => [255, 216, 90, 255],
-            (7..=8, 6) => [255, 160, 40, 255],
-            (7..=8, 7..=15) => shade([138, 106, 62], if x == 7 { 1.0 } else { 0.78 }),
-            _ => [0, 0, 0, 0],
-        },
+        tex::CACTUS_SIDE | tex::CACTUS_TOP | crate::world::cactus::BOTTOM_TEX => cactus_pixel(layer, x, y, r),
+        tex::TORCH => torch_pixel(x, y, [[255, 248, 200], [255, 224, 120], [255, 192, 72], [250, 150, 44]], None),
         tex::LAVA => {
             // Molten cells: bright yellow-orange centres, darker red crust between.
             let pts = points(layer, 8);
@@ -900,6 +975,27 @@ fn special_rail_pixel(layer: u16, x: usize, y: usize) -> Rgba {
     }
 }
 
+/// A curved rail's texel, bending round the corner at (`cx`, `cy`): whether
+/// it is a rail, whether it is a sleeper, and whether it catches the light.
+/// The rails keep the straight track's places on the two edges they join.
+fn rail_bend(x: usize, y: usize, cx: f32, cy: f32) -> (bool, bool, bool) {
+    let from = |x: f32, y: f32| ((x + 0.5 - cx).abs(), (y + 0.5 - cy).abs());
+    let bar = |x: f32, y: f32| {
+        let (dx, dy) = from(x, y);
+        matches!(dx.hypot(dy) as u8, 4 | 5 | 10 | 11)
+    };
+    let (x, y) = (x as f32, y as f32);
+    let (dx, dy) = from(x, y);
+    // Three sleepers, a quarter of the bend apart and two texels wide.
+    let sleeper = (3.0..13.0).contains(&dx.hypot(dy))
+        && [22.5f32, 45.0, 67.5].iter().any(|a| {
+            let (sin, cos) = a.to_radians().sin_cos();
+            (dx * sin - dy * cos).abs() < 1.0
+        });
+    // Lit from the top left, as the straight tracks are.
+    (bar(x, y), sleeper, !bar(x - 1.0, y) || !bar(x, y - 1.0))
+}
+
 fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let iron = |lit: bool| shade([148, 148, 156], if lit { 1.18 } else { 0.78 } * (0.92 + r * 0.12));
     let wood = shade([110, 78, 46], 0.88 + r * 0.18);
@@ -916,26 +1012,10 @@ fn rail_pixel(layer: u16, x: usize, y: usize, r: f32) -> Rgba {
     let (bar, sleeper, lit) = match layer {
         tex::RAIL => ns(x, y),
         tex::RAIL_EW => ew(x, y),
-        tex::RAIL_SE => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x >= 7), (n.1 && y >= 7) || (e.1 && x >= 7), n.2 || e.2)
-        }
-        tex::RAIL_SW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y >= 7) || (e.0 && x <= 8), (n.1 && y >= 7) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        tex::RAIL_NW => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x <= 8), (n.1 && y <= 8) || (e.1 && x <= 8), n.2 || e.2)
-        }
-        _ => {
-            let n = ns(x, y);
-            let e = ew(x, y);
-            ((n.0 && y <= 8) || (e.0 && x >= 7), (n.1 && y <= 8) || (e.1 && x >= 7), n.2 || e.2)
-        }
+        tex::RAIL_SE => rail_bend(x, y, 16.0, 16.0),
+        tex::RAIL_SW => rail_bend(x, y, 0.0, 16.0),
+        tex::RAIL_NW => rail_bend(x, y, 0.0, 0.0),
+        _ => rail_bend(x, y, 16.0, 0.0),
     };
     if bar {
         iron(lit)
@@ -1416,6 +1496,62 @@ mod tests {
         }
     }
 
+    /// v1.14, after its tracks: the cactus's side is drawn on a face as wide
+    /// as the block a pixel in from it, so its outermost columns are clear
+    /// but for the spines, which stand out of the plant there; the rim of
+    /// its top and bottom is clear, where the sides are inset.
+    #[test]
+    fn a_cactus_has_spines_at_its_edge_and_a_clear_rim() {
+        let solid = |layer: u16, x: usize, y: usize| match texel(layer, x, y)[3] {
+            255 => true,
+            0 => false,
+            a => panic!("layer {layer} is {a} at {x}, {y}"),
+        };
+        let edge = SIZE - 1;
+        for x in [0, edge] {
+            let spines: Vec<usize> = (0..SIZE).filter(|&y| solid(tex::CACTUS_SIDE, x, y)).collect();
+            assert!((2..=5).contains(&spines.len()), "column {x}: {spines:?}");
+            assert!(spines.windows(2).all(|w| w[1] - w[0] > 1), "single spines, column {x}: {spines:?}");
+        }
+        assert!((0..SIZE).all(|y| (1..edge).all(|x| solid(tex::CACTUS_SIDE, x, y))));
+        let bottom = crate::world::cactus::BOTTOM_TEX;
+        for layer in [tex::CACTUS_TOP, bottom] {
+            for (x, y) in (0..SIZE).flat_map(|y| (0..SIZE).map(move |x| (x, y))) {
+                let rim = [0, edge].contains(&x) || [0, edge].contains(&y);
+                assert_eq!(solid(layer, x, y), !rim, "layer {layer} at {x}, {y}");
+            }
+        }
+        assert!((1..edge).any(|x| texel(bottom, x, 8) != texel(tex::CACTUS_TOP, x, 8)), "a cut end of its own");
+    }
+
+    /// v1.14 Track 6: a potion's two layers are its whole sprite between
+    /// them, and `potion_icons::MASKS`, which the extruded edges follow,
+    /// are the sprites' own outlines.
+    #[test]
+    fn the_parts_of_a_potion_make_up_its_sprite() {
+        use crate::render::item_sprites::pixel;
+        use voxelcraft::content::potion_icons::{MASKS, TEX, TEX_END, part};
+        let solid = |layer: u16, x: usize, y: usize| texel(layer, x, y)[3] >= 128;
+        for layer in TEX..TEX_END {
+            let count = (0..256).filter(|i| solid(layer, i % 16, i / 16)).count();
+            assert!(count > 5, "layer {layer} draws {count} texels");
+        }
+        for (kind, mask) in MASKS.iter().enumerate() {
+            let layer = TEX + kind as u16;
+            let (whole, tinted) = part(layer).unwrap();
+            for (y, row) in mask.iter().enumerate() {
+                for x in 0..16 {
+                    let drawn = if kind < 3 { pixel(whole, x, y)[3] >= 128 } else { solid(layer, x, y) };
+                    assert_eq!(row >> x & 1 == 1, drawn, "mask {kind} at ({x}, {y})");
+                    if solid(layer, x, y) {
+                        assert_eq!(texel(layer, x, y), pixel(whole, x, y));
+                        assert!(tinted || kind == 4);
+                    }
+                }
+            }
+        }
+    }
+
     /// Threads only share the work out: a page's layers are the ones drawn
     /// one at a time, at every mip, on both sides of each span's edge.
     #[test]
@@ -1426,6 +1562,41 @@ mod tests {
             for (level, (all, one)) in page.iter().zip(layer_mips(first + l as u16, None, SIZE)).enumerate() {
                 assert_eq!(all.len(), one.len() * count);
                 assert!(all[l * one.len()..][..one.len()] == one[..], "layer {l}, mip {level}");
+            }
+        }
+    }
+
+    /// Each of a curve's two rails runs unbroken from one straight track to
+    /// the other, and they never meet.
+    #[test]
+    fn a_curved_track_bends_both_rails() {
+        // The curve's open edges: along `y` for the north or south one,
+        // along `x` for the east or west one.
+        for (layer, y, x) in
+            [(tex::RAIL_SE, 15, 15), (tex::RAIL_SW, 15, 0), (tex::RAIL_NW, 0, 0), (tex::RAIL_NE, 0, 15)]
+        {
+            // Rails are grey and sleepers brown.
+            let bar = |x: usize, y: usize| {
+                let p = pixel(layer, x, y);
+                p[3] != 0 && p[2] >= p[0]
+            };
+            let edges = |x0: usize, y0: usize| {
+                let (mut seen, mut next) = ([[false; 16]; 16], vec![(x0, y0)]);
+                while let Some((x, y)) = next.pop() {
+                    if x < 16 && y < 16 && !seen[y][x] && bar(x, y) {
+                        seen[y][x] = true;
+                        next.extend([(x + 1, y), (x, y + 1), (x.wrapping_sub(1), y), (x, y.wrapping_sub(1))]);
+                    }
+                }
+                let on = |cells: [bool; 16]| (0..16).filter(|&i| cells[i]).collect::<Vec<_>>();
+                (on(seen[y]), on(std::array::from_fn(|y| seen[y][x])))
+            };
+            // The rail nearer the curve's own corner is the inner one.
+            let (near, far) = (vec![4, 5], vec![10, 11]);
+            let pick = |high: bool, inner: bool| if high == inner { far.clone() } else { near.clone() };
+            for inner in [false, true] {
+                let (a, b) = (pick(x == 15, inner), pick(y == 15, inner));
+                assert_eq!(edges(a[0], y), (a, b), "layer {layer}, inner rail: {inner}");
             }
         }
     }

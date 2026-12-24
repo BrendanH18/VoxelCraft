@@ -551,7 +551,7 @@ mod tests {
             assert_eq!(skins::java_path(want.0[0]), format!("equipment/llama_body/{}", skins::DYE_NAMES[dye as usize]));
         }
         let trader = llama(MobKind::TraderLlama);
-        assert!(trader.mount.is_none());
+        assert!(trader.mount.as_ref().is_some_and(|s| s.slots[1].is_none()));
         let p = adult(&trader);
         for boxes in [DECOR_NECK_BOXES, DECOR_BODY_BOXES] {
             assert_eq!(p[find(&p, boxes).unwrap()].skin, Skin::one(skins::TRADER_LLAMA));

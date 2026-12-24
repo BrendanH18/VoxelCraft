@@ -15,6 +15,9 @@ const DROWN_DAMAGE: f32 = 2.0;
 const DROWN_INTERVAL: f32 = 1.0;
 /// Damage per hit while in lava; hurt immunity spaces hits 0.5 s apart.
 const LAVA_DAMAGE: f32 = 4.0;
+/// v1.14 Track 3: `LivingEntity.onBelowWorld`'s `out_of_world` damage each
+/// tick, which the hurt cooldown spaces as well.
+pub const VOID_DAMAGE: f32 = 4.0;
 /// Full hunger bar, in half drumsticks.
 pub const MAX_FOOD: f32 = 20.0;
 /// Hunger and saturation of a fresh player (Minecraft's).
@@ -119,6 +122,8 @@ pub struct Env {
     pub in_water: bool,
     /// On a ladder: also breaks falls.
     pub climbing: bool,
+    /// On a mount or in a vehicle, where nobody falls (`LivingEntity.rideTick`).
+    pub riding: bool,
     /// v1.0 final F8: `FallLocation.getCurrentFallLocation`: the block at
     /// the last climbable cell held since standing on the ground, else
     /// water when in it.
@@ -144,6 +149,15 @@ pub struct Env {
     pub on_magma: bool,
     /// Fire damage of a lit campfire the body touches (`CampfireBlock.entityInside`).
     pub campfire: f32,
+    /// v1.14 Track 3: more than 64 blocks under the world
+    /// (`Entity.checkBelowWorld`).
+    pub below_world: bool,
+    /// The eyes are inside a suffocating block (`LivingEntity.isInWall`).
+    pub in_wall: bool,
+    /// Touching a cactus.
+    pub cactus: bool,
+    /// Moving through a grown sweet berry bush.
+    pub berries: bool,
     /// Damage of a stalactite that landed on the body this tick.
     pub stalactite: f32,
     /// Standing on a hay bale, which cushions a landing.
@@ -185,6 +199,9 @@ pub struct Env {
 pub struct Hurts {
     /// Blocks fallen by a landing this tick (0 otherwise), for trampling.
     pub landed: f64,
+    /// v1.14 Track 8: `calculateFallPower` of that landing in whole blocks,
+    /// for its dust.
+    pub landing_power: f64,
     pub fall: f32,
     pub drown: f32,
     pub lava: f32,
@@ -196,6 +213,14 @@ pub struct Hurts {
     pub hot_floor: f32,
     /// Touching a lit campfire (`campfire`).
     pub campfire: f32,
+    /// v1.14 Track 3: under the world, in Creative too (`out_of_world`).
+    pub void: f32,
+    /// Smothering in a block (`in_wall`).
+    pub in_wall: f32,
+    /// Touching a cactus (`cactus`).
+    pub cactus: f32,
+    /// Moving through a sweet berry bush (`sweet_berry_bush`).
+    pub berries: f32,
     pub starve: f32,
     pub freeze: f32,
     /// A falling stalactite (`DamageTypes.FALLING_STALACTITE`).
@@ -344,6 +369,8 @@ pub struct Vitals {
     /// (`InstrumentItem.use`'s 140-tick cooldown on the `goat_horn` item,
     /// which every instrument shares).
     pub horn_cooldown: f32,
+    /// v1.14 Track 6: the cooldowns of stacks with their own `use_cooldown`.
+    pub cooldowns: super::cooldowns::Cooldowns,
     /// Potion and other status effects.
     pub effects: super::effects::Effects,
     /// Seconds since the last damage (drives the hurt flash).
@@ -419,8 +446,12 @@ pub struct Vitals {
     /// rolled them for silverfish (`InfestedMobEffect.onMobHurt`); v1.0 R2:
     /// adapters roll them as each hit lands. Not saved.
     pub infested_hits: u8,
-    /// v1.0 Track 9: totems of undying used, for the game event. Not saved.
+    /// v1.0 Track 9: totems of undying used, for the view the last one spins
+    /// up over. Not saved.
     pub totems_used: u32,
+    /// v1.14 Track 7: ticks the last totem's burst still lasts
+    /// ([`crate::world::World::player_totem`]). Not saved.
+    pub totem_burst: u8,
     /// v1.0 R2 / v1.3 Track 4 (PLY-03a): `DAMAGE_TAKEN`, `DAMAGE_ABSORBED`
     /// and `DAMAGE_RESISTED` awards (tenths, rounded per hit) not yet added
     /// to the session's statistics
@@ -449,6 +480,7 @@ impl Default for Vitals {
             wind_charge_cooldown: 0.0,
             chorus_cooldown: 0.0,
             horn_cooldown: 0.0,
+            cooldowns: Default::default(),
             effects: Default::default(),
             since_damage: 1e3,
             blocked_window: false,
@@ -481,6 +513,7 @@ impl Default for Vitals {
             freeze_tick: 0,
             infested_hits: 0,
             totems_used: 0,
+            totem_burst: 0,
             damage_stats: [0; 3],
         }
     }
@@ -580,10 +613,18 @@ impl Vitals {
         self.attributes.value(d, default, &all)
     }
 
+    /// v1.14 Track 6: `getAttributeBaseValue`, which a tooltip's green
+    /// lines add an item's damage and speed to.
+    pub fn attribute_base(&self, id: &str) -> f64 {
+        use crate::entity::attributes::{Holder, by_id};
+        let d = by_id(id).expect("an attribute");
+        self.attributes.base(d, Holder::Player.default_base(d).unwrap_or(d.default))
+    }
+
     /// `getMaxAbsorption`: Absorption's 4 per level, with `/attribute`'s
     /// changes.
     pub fn max_absorption(&self) -> f32 {
-        if self.attributes.instance("max_absorption").is_none() {
+        if !self.attributes.touches("max_absorption") {
             return self.effects.max_absorption();
         }
         self.attribute("max_absorption", &[]) as f32
@@ -899,6 +940,7 @@ impl Vitals {
         self.wind_charge_cooldown = (self.wind_charge_cooldown - dt).max(0.0);
         self.chorus_cooldown = (self.chorus_cooldown - dt).max(0.0);
         self.horn_cooldown = (self.horn_cooldown - dt).max(0.0);
+        self.cooldowns.tick(dt);
         if self.is_dead() {
             self.time_since_rest = 0;
             // `LivingEntity.baseTick` keeps counting effects down on the death
@@ -967,7 +1009,7 @@ impl Vitals {
         // level) and `fall_damage_multiplier`, with `/attribute`'s changes.
         let safe_fall = self.attribute("safe_fall_distance", &[]);
         let fall_multiplier =
-            self.attributes.instance("fall_damage_multiplier").map(|_| self.attribute("fall_damage_multiplier", &[]));
+            self.attributes.touches("fall_damage_multiplier").then(|| self.attribute("fall_damage_multiplier", &[]));
         // v1.1 Track 2 (PLY-02c): Java's `fallDistance`, which
         // `Entity.checkFallDamage` adds every downward move to (a rise, from
         // a wind charge or a bounce, takes nothing off), and which a landing
@@ -988,7 +1030,12 @@ impl Vitals {
         }
         // The move: out of water, a descent adds to it. Flight, water,
         // climbing, cobwebs, powder snow and honey slides reset it.
-        if env.flying || env.in_water || env.climbing {
+        if env.riding {
+            // The way out of the seat is no fall either: whoever takes the
+            // rider down says where they stand ([`Vitals::reset_fall_at`]).
+            fall = 0.0;
+            self.previous_fall_y = None;
+        } else if env.flying || env.in_water || env.climbing {
             fall = 0.0;
         } else {
             fall += descent;
@@ -1005,6 +1052,7 @@ impl Vitals {
             // `Block.fallOn` runs for any fall at all, and the landing resets it.
             if fall > 0.0 {
                 hurts.landed = fall;
+                hurts.landing_power = (fall + 1.0e-6 - safe_fall).floor().max(0.0);
                 // `LivingEntity.causeFallDamage` after a mace smash: the fall
                 // counts only from the impact height, and the context ends on
                 // landing above it, once its grace runs out or once it hurts.
@@ -1105,9 +1153,20 @@ impl Vitals {
         if env.on_magma && !env.frost_walker && !creative {
             hurts.hot_floor = 1.0;
         }
-        // Campfires hurt without setting anyone alight.
-        if env.campfire > 0.0 && !creative {
+        // Campfires hurt without setting anyone alight, and Frost Walker's
+        // `damage_immunity` (`#burn_from_stepping`) covers them too.
+        if env.campfire > 0.0 && !env.frost_walker && !creative {
             hurts.campfire = env.campfire;
+        }
+        // v1.14 Track 3: `LivingEntity.onBelowWorld`'s 4 spare nobody.
+        if env.below_world {
+            hurts.void = VOID_DAMAGE;
+        }
+        if !creative {
+            let one = |hurt: bool| if hurt { 1.0 } else { 0.0 };
+            hurts.in_wall = one(env.in_wall);
+            hurts.cactus = one(env.cactus);
+            hurts.berries = one(env.berries);
         }
         if !creative {
             hurts.stalactite = env.stalactite;
@@ -1250,10 +1309,43 @@ impl Vitals {
         self.impulse_grace = v["grace"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32;
     }
 
-    /// Forgets the height a fall started from (after a teleport).
+    /// Forgets a fall (`Entity.resetFallDistance`), and where the feet were:
+    /// for a player on its way out of a level. [`Vitals::arrive_at`] follows
+    /// where the trip ends.
     pub fn reset_fall(&mut self) {
         self.critical_fall_distance = 0.0;
         self.previous_fall_y = None;
+    }
+
+    /// A totem of undying was used up (entity event 35 for everyone near).
+    pub fn use_totem(&mut self) {
+        self.totems_used = self.totems_used.wrapping_add(1);
+        self.totem_burst = crate::particles::TOTEM_TICKS;
+    }
+
+    /// v1.14 Track 3: [`Vitals::reset_fall`] for a teleport that ends at feet
+    /// height `y` (`ThrownEnderpearl.onHit`, chorus fruit, an End gateway).
+    pub fn reset_fall_at(&mut self, y: f64) {
+        self.critical_fall_distance = 0.0;
+        self.arrive_at(y);
+    }
+
+    /// v1.14 Track 3: a teleport put the feet at `y`. The distance fallen so
+    /// far stays, as Java's `fallDistance` does through `/tp` and a Nether
+    /// portal, and the next move is measured from here, so a fall's first
+    /// tick counts.
+    pub fn arrive_at(&mut self, y: f64) {
+        self.previous_fall_y = Some(y);
+    }
+
+    /// v1.14 Track 3: `ServerPlayer.isFallDamageResettingPortal` and the
+    /// other ways out of a level: only a Nether portal the player had to
+    /// stand in and a command keep the distance fallen.
+    pub fn depart(&mut self, keeps_fall: bool) {
+        self.previous_fall_y = None;
+        if !keeps_fall {
+            self.critical_fall_distance = 0.0;
+        }
     }
 
     /// Full health and air, alive, no experience, nothing pending. v1.7

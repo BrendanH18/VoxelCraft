@@ -6,13 +6,30 @@ use std::collections::VecDeque;
 
 use glam::{DVec3, IVec3};
 
-use crate::physics::{self, BlockSource, Shape};
+use crate::physics::{BlockSource, Collider};
 use crate::world::block::Block;
 
 mod ambient;
+mod blast;
+mod blocks;
+mod bodies;
+mod events;
 mod firework;
+mod motions;
+mod moving;
+mod providers;
+pub mod sheet;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod track8_tests;
 mod types;
+mod vents;
+pub use blast::{blast, explosion};
+pub use bodies::{about_body, damage_hearts, landing_dust, player_landing, sparkle, sprint_dust};
+pub use events::{Event, evaporation, leaf_data, side_data};
 pub use firework::Spark;
+pub use motions::{Facing, Own};
+pub use providers::{DUST_SCALE, Detail, REDSTONE, SCULK, wire_color};
 pub use types::{BlockOption, BlockSound, Burst, Kind, System, dust_color};
 
 pub const CAPACITY: usize = 16_384;
@@ -21,6 +38,9 @@ const TRAIL_CAPACITY: usize = 2048;
 /// v1.0 gap track 6e: dripstone landings reported in one tick, at most.
 const LANDED_CAPACITY: usize = 64;
 const REQUEST_CAPACITY: usize = 1024;
+/// v1.14 Track 7: how long a totem's particles keep coming
+/// (`createTrackingEmitter(entity, TOTEM_OF_UNDYING, 30)`).
+pub const TOTEM_TICKS: u8 = 30;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Setting {
@@ -48,7 +68,7 @@ impl Setting {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Texture {
     /// The renderer resolves the block's particle icon, independently of mesh packing.
     Block(Block),
@@ -68,6 +88,10 @@ pub enum Texture {
     /// that keeps the sprite its provider picked for life
     /// (`SpriteSet.get(random)`) instead of ageing through the frames.
     Frame(u16),
+    /// v1.14 Track 8: a set of the sheet's sprites, by age.
+    Sheet(sheet::Set),
+    /// v1.14 Track 8: one of the sheet's sprites.
+    Cell(sheet::Set, u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -83,6 +107,7 @@ pub enum Motion {
     /// v1.0 R15b: `WaterCurrentDownParticle.tick`'s spiral angle.
     CurrentDown {
         angle: f32,
+        radius: f32,
     },
     /// v1.0 second gap round R16: Java's `FallingParticle` (falling
     /// leaves): its flow-away and swirl scales (`xaFlowScale`,
@@ -105,6 +130,8 @@ pub enum Motion {
     FallingDust {
         rot_speed: f32,
     },
+    /// v1.14 Track 8: one of the motions in `particles::motions`.
+    Own(Own),
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.
@@ -146,6 +173,12 @@ pub struct Particle {
     pub roll_o: f32,
     pub spin: f32,
     pub spin_accel: f32,
+    /// v1.14 Track 8: the colour it has turned to by the end of its life
+    /// (`DustColorTransitionParticle`).
+    pub fade_to: Option<[f32; 3]>,
+    /// v1.14 Track 8: it pops as it leaves the water
+    /// (`BubbleColumnUpParticle.popChance`, drawn as it is made).
+    pub pops: bool,
     /// Set by the tick a dripstone drop lands in, for [`Pool::tick`].
     landed: bool,
     stopped: bool,
@@ -183,6 +216,8 @@ impl Particle {
             roll_o: 0.0,
             spin: 0.0,
             spin_accel: 0.0,
+            fade_to: None,
+            pops: false,
             landed: false,
             stopped: false,
             on_ground: false,
@@ -190,10 +225,25 @@ impl Particle {
         }
     }
 
+    #[cfg(test)]
     fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) -> bool {
+        self.tick_in(world, &mut Vec::new())
+    }
+
+    /// One tick; `near` is room for the blocks round it.
+    fn tick_in<W: BlockSource + ?Sized>(&mut self, world: &W, near: &mut Vec<Collider>) -> bool {
         self.previous = self.pos;
+        // v1.14 Track 8: a shriek's later rings wait their turn.
+        if let Motion::Own(Own::Shriek { delay: delay @ 1.. }) = self.motion {
+            self.motion = Motion::Own(Own::Shriek { delay: delay - 1 });
+            return true;
+        }
         if self.age >= self.lifetime {
-            if self.motion == Motion::DripHang {
+            if let Motion::Own(own) = self.motion
+                && own.renew(self)
+            {
+                // It goes on as something else.
+            } else if self.motion == Motion::DripHang {
                 self.motion = Motion::Normal;
                 self.age = 0;
                 self.lifetime = self.successor_lifetime;
@@ -201,6 +251,7 @@ impl Particle {
                 // 0.01) in its falling colour.
                 self.gravity = if self.honey { 0.25 } else { 1.5 };
                 self.friction = 0.98;
+                self.texture = Texture::Cell(sheet::Set::Drip, 1);
                 if self.honey {
                     self.color = [0.582, 0.448, 0.082, 1.0];
                 } else if self.style == Kind::LavaDrip {
@@ -224,7 +275,8 @@ impl Particle {
                 if self.style == Kind::LavaDrip && !self.honey {
                     self.color = [1.0, 16.0 / (self.age as f32 + 16.0), 4.0 / (self.age as f32 + 8.0), 1.0];
                 }
-                self.velocity.y -= 0.0012;
+                // `HoneyHangProvider`: honey a hundredth as heavy.
+                self.velocity.y -= if self.honey { 1.2e-5 } else { 0.0012 };
             }
             Motion::Portal => {
                 self.pos = self.origin + self.velocity * (1.0 + t - 2.0 * t * t) + DVec3::Y * (1.0 - t);
@@ -233,9 +285,11 @@ impl Particle {
             // v1.0 R15b: `WaterCurrentDownParticle.tick`: the sideways speed
             // swings toward the angle and keeps 0.07 of itself; the angle
             // turns 0.08 a tick; it sinks at 0.05.
-            Motion::CurrentDown { ref mut angle } => {
-                self.velocity.x = (self.velocity.x + f64::from(0.6f32 * angle.cos())) * 0.07;
-                self.velocity.z = (self.velocity.z + f64::from(0.6f32 * angle.sin())) * 0.07;
+            // v1.14 Track 8: round `radius`, 0.5 in a whirlpool since 26.4
+            // (0.6 before).
+            Motion::CurrentDown { ref mut angle, radius } => {
+                self.velocity.x = (self.velocity.x + f64::from(radius * angle.cos())) * 0.07;
+                self.velocity.z = (self.velocity.z + f64::from(radius * angle.sin())) * 0.07;
                 *angle += 0.08;
             }
             Motion::Glyph => {
@@ -287,95 +341,78 @@ impl Particle {
             Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
             Motion::Normal => self.velocity.y -= 0.04 * self.gravity,
+            Motion::Own(own) => match own.before(self) {
+                motions::Step::Move => {}
+                motions::Step::Moved(kept) => return kept,
+            },
         }
+        if !self.stopped {
+            // `Particle.move`: held sideways it only loses that speed; held
+            // up or down it stays where it is from the next tick on.
+            let wanted = self.velocity;
+            let moved = if self.physics { moving::allowed(world, self, near) } else { wanted };
+            self.pos += moved;
+            self.stopped = wanted.y.abs() >= 1.0e-5 && moved.y.abs() < 1.0e-5;
+            self.on_ground = wanted.y != moved.y && wanted.y < 0.0;
+            for axis in [0, 2] {
+                if wanted[axis] != moved[axis] {
+                    self.velocity[axis] = 0.0;
+                }
+            }
+            if self.on_ground {
+                // `FreezingParticle.tick` replaces the base tick
+                // that slows a grounded particle.
+                // v1.10 Track 5: as does `FallingDustParticle.tick`.
+                if !matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
+                    self.velocity.x *= 0.7;
+                    self.velocity.z *= 0.7;
+                }
+                // The falling drop gives way to `LANDING_LAVA` where it
+                // lands; a dripstone's also sounds (`landed`).
+                if self.nectar {
+                    return false;
+                }
+                if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
+                    self.motion = Motion::Stationary;
+                    self.texture = Texture::Cell(sheet::Set::Drip, 2);
+                    self.age = 0;
+                    self.lifetime = self.landing_lifetime;
+                    self.landed = self.dripstone || self.honey;
+                    // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
+                    // ticks, in the landed colour.
+                    if self.honey {
+                        self.lifetime = self.landing_lifetime * 8;
+                        self.color = [0.522, 0.408, 0.082, 1.0];
+                    }
+                }
+                // v1.0 gap track 6e: a falling dripstone water drop is
+                // gone where it lands; `Pool::tick` reports it, and the
+                // system spawns Java's `SPLASH` there and its sound
+                // (`DripstoneFallAndLandParticle.postMoveUpdate`).
+                if self.style == Kind::WaterDrip && self.motion == Motion::Normal {
+                    self.landed = true;
+                    return false;
+                }
+            }
+        }
+        // `WaterDropParticle.tick`: half of those on the ground go each tick.
         if self.motion == Motion::Splash && self.on_ground {
             self.random_state = self.random_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             if self.random_state >> 63 == 0 {
                 return false;
             }
         }
-        if !self.stopped {
-            let delta = self.velocity;
-            if self.physics {
-                // Substeps avoid tunnelling; use the shared shaped-block collision path.
-                let steps = (delta.abs().max_element() / 0.1).ceil().clamp(1.0, 32.0) as usize;
-                for _ in 0..steps {
-                    let hit = physics::move_box(
-                        world,
-                        &mut self.pos,
-                        &mut self.velocity,
-                        delta / steps as f64,
-                        Shape::new(self.collision_size * 0.5, self.collision_size),
-                    );
-                    if hit.on_ground || hit.ceiling {
-                        self.stopped = true;
-                    }
-                    if hit.on_ground {
-                        self.on_ground = true;
-                        // `FreezingParticle.tick` replaces the base tick
-                        // that slows a grounded particle.
-                        // v1.10 Track 5: as does `FallingDustParticle.tick`.
-                        if !matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
-                            self.velocity.x *= 0.7;
-                            self.velocity.z *= 0.7;
-                        }
-                        // The falling drop gives way to `LANDING_LAVA` where it
-                        // lands; a dripstone's also sounds (`landed`).
-                        if self.nectar {
-                            return false;
-                        }
-                        if self.style == Kind::LavaDrip && self.motion == Motion::Normal {
-                            self.motion = Motion::Stationary;
-                            self.age = 0;
-                            self.lifetime = self.landing_lifetime;
-                            self.landed = self.dripstone || self.honey;
-                            // R16b: `HoneyLandProvider`: 128 / (r × 0.8 + 0.2)
-                            // ticks, in the landed colour.
-                            if self.honey {
-                                self.lifetime = self.landing_lifetime * 8;
-                                self.color = [0.522, 0.408, 0.082, 1.0];
-                            }
-                        }
-                        // v1.0 gap track 6e: a falling dripstone water drop is
-                        // gone where it lands; `Pool::tick` reports it, and the
-                        // system spawns Java's `SPLASH` there and its sound
-                        // (`DripstoneFallAndLandParticle.postMoveUpdate`).
-                        if self.style == Kind::WaterDrip && self.motion == Motion::Normal {
-                            self.landed = true;
-                            return false;
-                        }
-                        if self.motion == Motion::Splash {
-                            self.random_state =
-                                self.random_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                            if self.random_state >> 63 == 0 {
-                                return false;
-                            }
-                        }
-                    }
-                    if self.stopped {
-                        break;
-                    }
-                }
-            } else {
-                self.pos += delta;
-            }
-        }
-        if matches!(self.texture, Texture::Sprite(_)) && matches!(self.style, Kind::Crit | Kind::MagicCrit) {
+        if matches!(self.texture, Texture::Sprite(_) | Texture::Sheet(_))
+            && matches!(self.style, Kind::Crit | Kind::MagicCrit | Kind::DamageIndicator)
+        {
             self.color[1] *= 0.96;
             self.color[2] *= 0.9;
         }
-        if matches!(self.texture, Texture::Sprite(_))
-            && matches!(self.style, Kind::Smoke | Kind::LargeSmoke)
-            && self.pos.y == self.previous.y
-        {
+        if self.style.speeds_up() && self.pos.y == self.previous.y {
             self.velocity.x *= 1.1;
             self.velocity.z *= 1.1;
         }
         if self.style == Kind::DragonBreath {
-            if self.pos.y == self.previous.y {
-                self.velocity.x *= 1.1;
-                self.velocity.z *= 1.1;
-            }
             self.velocity.x *= self.friction;
             self.velocity.z *= self.friction;
         } else {
@@ -387,17 +424,19 @@ impl Particle {
         if matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
             self.velocity.y = (self.velocity.y - 0.003).max(-0.14);
         }
-        // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway
-        // (`1 - (age - lifetime / 2) / lifetime`), and sinking 0.0074 a tick
-        // where its block is air.
-        if matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk) {
+        // v1.2 Track 7: `SimpleAnimatedParticle.tick`: fading from halfway
+        // (`1 - (age - lifetime / 2) / lifetime`).
+        let ink = matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk);
+        if ink || self.style == Kind::Totem {
             let half = i32::from(self.lifetime / 2);
             if i32::from(self.age) > half {
                 self.color[3] = 1.0 - (f32::from(self.age) - half as f32) / f32::from(self.lifetime.max(1));
             }
-            if world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
-                self.velocity.y -= 0.0074;
-            }
+        }
+        // `SquidInkParticle.tick`: sinking 0.0074 a tick where its block is
+        // air.
+        if ink && world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
+            self.velocity.y -= 0.0074;
         }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
             return false;
@@ -415,6 +454,8 @@ impl Particle {
         if matches!(self.motion, Motion::Bubble | Motion::CurrentDown { .. })
             && !world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water)
         {
+            // v1.14 Track 8: `BubbleColumnUpParticle.tick`: some pop.
+            self.landed = self.pops;
             return false;
         }
         if self.motion == Motion::Splash
@@ -423,6 +464,9 @@ impl Particle {
                 .is_some_and(|b| b.is_fluid() && self.pos.y.fract() < 1.0 - b.fluid_drop() as f64 / 16.0)
         {
             return false;
+        }
+        if let Motion::Own(own) = self.motion {
+            return own.after(self, world);
         }
         true
     }
@@ -540,7 +584,27 @@ pub enum Request {
         from: IVec3,
         to: IVec3,
     },
+    /// v1.14 Track 8: one of Java's level events that make particles, at
+    /// `pos` (a block's centre), with the event's `data`.
+    Event {
+        pos: DVec3,
+        event: Event,
+        data: u32,
+    },
+    /// v1.14 Track 8: `ServerLevel.sendParticles` of `count` `block`
+    /// particles: `spread` and `speed` are standard deviations.
+    Blocks {
+        pos: DVec3,
+        block: Block,
+        count: u16,
+        spread: DVec3,
+        speed: f64,
+    },
 }
+
+/// v1.14 Track 8: the most particles one [`Request::Blocks`] makes: the
+/// hardest landing's 2.5 × 150.
+const BLOCKS_LIMIT: u16 = 375;
 
 /// v1.0 gap Track 2g: `LivingEntity.spawnItemParticles(stack, count)`, for
 /// eating (`Consumable.emitParticlesAndSounds`: 5 a chew, 16 on finishing)
@@ -569,6 +633,18 @@ pub fn living_item_particles(
 }
 
 impl Request {
+    /// v1.14 Track 8: `event` at the block `cell`.
+    pub fn event(cell: IVec3, event: Event, data: u32) -> Request {
+        Request::Event { pos: cell.as_dvec3() + DVec3::splat(0.5), event, data }
+    }
+
+    /// v1.14 Track 7: one tick of a totem's `TrackingEmitter` round an
+    /// entity whose box is `size` about `middle`: particles start within a
+    /// quarter of the box and fly outward.
+    pub fn totem(middle: DVec3, size: DVec3) -> Self {
+        Self::Tracking(Burst { spread: size / 4.0, ..Burst::new(Kind::Totem, middle, 16) })
+    }
+
     /// Where the effect happens, for range checks.
     pub fn pos(&self) -> DVec3 {
         match self {
@@ -583,6 +659,8 @@ impl Request {
             | Request::Item { pos, .. }
             | Request::Sprint { pos, .. }
             | Request::BlockOption { pos, .. }
+            | Request::Event { pos, .. }
+            | Request::Blocks { pos, .. }
             | Request::Firework { pos, .. } => *pos,
             Request::EntityTeleport { new, .. } => *new,
             Request::BlockTeleport { from, .. } => from.as_dvec3() + DVec3::splat(0.5),
@@ -603,7 +681,8 @@ impl Request {
             Request::Burst(b) | Request::Tracking(b) => json!({
                 "t": if matches!(self, Request::Burst(_)) { "b" } else { "t" },
                 "k": b.kind as u8, "p": v(b.pos), "v": v(b.velocity), "s": v(b.spread), "vs": v(b.velocity_spread),
-                "n": b.count, "c": b.color, "f": b.forced, "i": b.important,
+                "n": b.count, "c": b.color, "f": b.forced, "i": b.important, "g": b.gaussian,
+                "x": b.detail.map(Detail::to_json),
             }),
             Request::Explosion { pos, large } => json!({"t": "x", "p": v(*pos), "l": large}),
             Request::GustEmitter { pos, large } => json!({"t": "ge", "p": v(*pos), "l": large}),
@@ -629,6 +708,10 @@ impl Request {
                 json!({"t": "et", "o": v(*old), "p": v(*new), "w": width, "h": height})
             }
             Request::BlockTeleport { from, to } => json!({"t": "bt", "p": c(*from), "d": c(*to)}),
+            Request::Event { pos, event, data } => json!({"t": "ev", "p": v(*pos), "k": *event as u8, "d": data}),
+            Request::Blocks { pos, block, count, spread, speed } => {
+                json!({"t": "bs", "p": v(*pos), "b": block.0, "n": count, "s": v(*spread), "v": speed})
+            }
         })
     }
 
@@ -667,6 +750,10 @@ impl Request {
                 });
                 b.forced = j["f"] == true;
                 b.important = j["i"] == true;
+                b.gaussian = j["g"] == true;
+                if !j["x"].is_null() {
+                    b.detail = Some(Detail::from_json(&j["x"])?);
+                }
                 if t == "b" { Request::Burst(b) } else { Request::Tracking(b) }
             }
             "x" => Request::Explosion { pos: v("p")?, large: j["l"] == true },
@@ -708,6 +795,18 @@ impl Request {
                 height: (j["h"].as_f64()? as f32).clamp(0.0, 16.0),
             },
             "bt" => Request::BlockTeleport { from: c("p")?, to: c("d")? },
+            "ev" => Request::Event {
+                pos: v("p")?,
+                event: *Event::ALL.get(usize::try_from(j["k"].as_u64()?).ok()?)?,
+                data: u32::try_from(j["d"].as_u64()?).ok()?,
+            },
+            "bs" => Request::Blocks {
+                pos: v("p")?,
+                block: block()?,
+                count: u16::try_from(j["n"].as_u64()?).ok()?.min(BLOCKS_LIMIT),
+                spread: v("s")?.clamp(DVec3::ZERO, DVec3::splat(8.0)),
+                speed: j["v"].as_f64()?.clamp(0.0, 4.0),
+            },
             "gr" => Request::Growth {
                 cell: c("p")?,
                 count: u8::try_from(j["n"].as_u64()?).ok()?.min(64),
@@ -737,6 +836,10 @@ impl Default for Requests {
 }
 
 impl Requests {
+    pub fn extend(&mut self, requests: impl IntoIterator<Item = Request>) {
+        requests.into_iter().for_each(|r| self.push(r));
+    }
+
     pub fn push(&mut self, request: Request) {
         if self.0.len() == REQUEST_CAPACITY {
             self.0.pop_front();
@@ -772,6 +875,13 @@ pub struct Pool {
     /// whether each was lava.
     /// R16b: and whether it was a dripstone's (which sounds).
     pub(super) landed: Vec<(DVec3, bool, bool, bool)>,
+    /// v1.14 Track 8: where a bubble column's bubbles popped this tick.
+    pub(super) popped: Vec<DVec3>,
+    /// The block boxes round the particle being moved.
+    near: Vec<Collider>,
+    /// v1.14 Track 8: how many drifting spore blossom motes there are
+    /// (`ParticleLimit.SPORE_BLOSSOM`), as of the last tick.
+    pub(super) spores: usize,
 }
 
 impl Default for Pool {
@@ -780,12 +890,16 @@ impl Default for Pool {
             particles: VecDeque::with_capacity(CAPACITY),
             trails: Vec::with_capacity(TRAIL_CAPACITY),
             landed: Vec::with_capacity(LANDED_CAPACITY),
+            popped: Vec::with_capacity(LANDED_CAPACITY),
+            near: Vec::with_capacity(64),
+            spores: 0,
         }
     }
 }
 
 impl Pool {
     pub fn spawn(&mut self, particle: Particle) {
+        self.spores += usize::from(particle.style == Kind::SporeAir);
         if self.particles.len() == CAPACITY {
             self.particles.pop_front();
         }
@@ -794,6 +908,7 @@ impl Pool {
 
     pub fn clear(&mut self) {
         self.particles.clear();
+        self.spores = 0;
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Particle> {
@@ -802,12 +917,19 @@ impl Pool {
 
     pub fn tick<W: BlockSource + ?Sized>(&mut self, world: &W) {
         let mut trails = std::mem::take(&mut self.trails);
-        let landed = &mut self.landed;
+        let (landed, popped, near) = (&mut self.landed, &mut self.popped, &mut self.near);
+        self.spores = 0;
+        let spores = &mut self.spores;
         self.particles.retain_mut(|p| {
-            let keep = p.tick(world);
+            let keep = p.tick_in(world, near);
+            *spores += usize::from(keep && p.style == Kind::SporeAir);
             if p.landed {
                 p.landed = false;
-                if landed.len() < LANDED_CAPACITY {
+                if p.pops {
+                    if popped.len() < LANDED_CAPACITY {
+                        popped.push(p.pos);
+                    }
+                } else if landed.len() < LANDED_CAPACITY {
                     landed.push((p.pos, p.style == Kind::LavaDrip, p.dripstone, p.honey));
                 }
             }

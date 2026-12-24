@@ -1077,8 +1077,11 @@ impl Mob {
     /// `Creeper.tick`: the swell follows `swellDir` each tick (the primed
     /// hiss as it starts), and the creeper explodes once it reaches
     /// `maxSwell` (30 ticks). `fuse` keeps the swell in seconds, as saved.
-    fn creeper_swell(&mut self, events: &mut Vec<EntityEvent>) {
+    pub(super) fn creeper_swell(&mut self, events: &mut Vec<EntityEvent>) {
         const MAX_SWELL: f32 = super::FUSE_TIME;
+        // `isIgnited`: `setSwellDir(1)` every tick, over what its
+        // `SwellGoal` set after the last.
+        self.swelling |= self.ignited;
         if self.swelling && self.fuse == 0.0 {
             events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.pos });
             events.push(EntityEvent::Vibration {
@@ -1509,6 +1512,13 @@ impl Mob {
     /// Visual use time for the item in the mob's hand.
     pub(crate) fn bow_draw_ticks(&self) -> Option<u32> {
         self.hostile_goals()?.bow.drawn
+    }
+
+    /// v1.14: a guest's skeleton draws its bow with the host's.
+    pub(crate) fn show_bow_draw(&mut self, ticks: Option<u32>) {
+        if self.bow_draw_ticks() != ticks {
+            self.hostile_goals_mut().bow.drawn = ticks;
+        }
     }
 
     /// Whether the skeleton is drawing its bow (`isUsingItem`).

@@ -1,6 +1,16 @@
 //! Fixed gameplay tick coordination, separate from frame rendering.
 use super::*;
+
 impl Game {
+    /// v1.14 Track 19, second review: how far through its tick what waits in
+    /// a frozen game is drawn (`getGameTimeDeltaPartialTick(false)`): at its
+    /// end while it is frozen, or what was moving would go through its last
+    /// tick for ever. The players move on, and what carries one, which
+    /// `Entities::frozen` tells apart.
+    pub(super) fn frozen_alpha(&self, alpha: f64) -> f64 {
+        if self.tick_rate.runs_normally() { alpha } else { 1.0 }
+    }
+
     /// R15c (AUT-02): the moving-piston block entities, after the entities
     /// moved, then the pushes they made. R15d (AUT-01b): the vibration
     /// listeners' block-entity tick first, with every game event the
@@ -24,6 +34,7 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        self.settle_bonus_chest();
         self.begin_mod_tick();
         // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a
         // frozen game runs only its players.
@@ -68,6 +79,7 @@ impl Game {
         // in another, then the arrivals whose ground has loaded.
         self.take_guest_pearl_trips();
         self.resolve_player_trips();
+        self.take_spectators_along();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
@@ -122,8 +134,10 @@ impl Game {
         let runs = self.tick_rate.runs_normally();
         if runs {
             self.weather.update_rules(dt, self.gamerules.bool("advance_weather"));
-            self.update_sleep(dt);
         }
+        // v1.14 Track 4: after the weather, and in a frozen game too, as in
+        // `ServerLevel.tick`.
+        self.update_sleep();
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
@@ -209,10 +223,8 @@ impl Game {
             super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
             _ => None,
         };
-        let pads = self
-            .pads
-            .open_chests()
-            .filter_map(|(name, p)| self.agents.players.get(name)?.agent.session.mode.can_interact().then_some(p));
+        let opens = |name: &str| self.agents.players.get(name).is_some_and(|b| b.agent.session.mode.can_interact());
+        let pads = self.pads.open_chests().filter_map(|(name, p)| opens(name).then_some(p));
         let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
         // v0.16 Track B: open shulker boxes lift their lids.
         self.world.set_shulker_viewers(&open);
@@ -220,12 +232,7 @@ impl Game {
         self.world.set_container_viewers(&open);
         self.world.set_chest_viewers(open);
         // v1.0 Track 9: vehicle stores closing post `container_close`.
-        let host_vehicle = match self.body.container {
-            super::Container::Minecart(id) if self.inventory_open => Some(id),
-            _ => None,
-        };
-        let vehicles: Vec<u32> =
-            host_vehicle.into_iter().chain(self.pads.open_vehicles()).chain(self.open_vehicles()).collect();
+        let vehicles = self.viewed_vehicles();
         self.mobs.entities.set_vehicle_viewers(vehicles);
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
@@ -234,6 +241,15 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            // `entityManager.tick` runs in a frozen game as well: entities
+            // leave with their chunks and come back with them. Those made
+            // meanwhile get their numbers, by which guests know them.
+            self.mobs.entities.ensure_mob_ids();
+            self.mobs.entities.sync_chunk_entities(&mut self.world);
+            // Nothing is drawn between two places it isn't moving between
+            // (`getGameTimeDeltaPartialTick` for what is frozen).
+            self.mobs.entities.snapshot_positions();
+            self.world.snapshot_falling_positions();
             self.tick_particles();
             return;
         }
@@ -407,16 +423,23 @@ impl Game {
         let input = self.movement_input(arriving || away);
         self.jump_pressed = false;
         // v1.7 Track 6: `/spectate`'s camera holds the host on its entity.
-        if self.session.camera.is_some() {
+        let away_watched = super::spectator::along::watched_player(&self.session)
+            .is_some_and(|id| !input.descend && self.plays_elsewhere(id));
+        if away_watched {
+            super::spectator::along::hold_camera(&mut self.session);
+        } else if self.session.camera.is_some() {
             let agents = &self.agents;
             let others = |id| {
                 let bot = agents.players.values().find(|b| b.id == id && b.active)?;
-                let p = &bot.agent.session.player;
-                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
-                Some((p.pos, [yaw, pitch]))
+                // `ServerPlayer.tick`: only while `camera.isAlive()`.
+                let alive = !bot.agent.session.vitals.is_dead();
+                alive.then(|| voxelcraft::spectating::Watched::of(&bot.agent.session, bot.agent.selected))
             };
-            self.session.follow_camera(&self.mobs.entities, others, input.descend);
+            self.session.follow_camera(&self.world, &self.mobs.entities, others, input.descend);
         }
+        // v1.14 Track 9: `LocalPlayer.isControlledCamera`: the keys move
+        // nobody while the view is another's.
+        let input = if self.session.camera.is_some() { MoveInput::default() } else { input };
         self.previous_eye = self.session.player.eye();
         let before = self.session.player.pos;
         if !arriving && !away {
@@ -427,7 +450,8 @@ impl Game {
                 .and_then(|id| self.mobs.entities.cart(id))
                 .is_some_and(|c| c.kind.cushion().is_some());
             if self.session.player.vehicle.is_some()
-                && input.descend
+                && (input.descend
+                    || self.mobs.entities.rider_sinks(&self.world, &self.session.player, crate::entity::PlayerId::HOST))
                 && let Some(pos) = self.mobs.entities.dismount(&self.world, crate::entity::PlayerId::HOST)
             {
                 // `Cushion.removePassenger`: `CUSHION_GET_UP` (1, 1).
@@ -436,9 +460,7 @@ impl Game {
                     let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::CushionGetUp);
                     self.audio.play_in(source, sound, Some(pos), 1.0, (1.0, 1.0));
                 }
-                self.session.player.pos = pos;
-                self.session.player.vehicle = None;
-                self.session.player.vel = DVec3::ZERO;
+                self.session.set_down(pos);
             }
             // `LivingEntity.canFreeze` reads the current armour, riding or not.
             self.session.player.powder_snow_equipment(&self.session.inventory.armor, self.session.vitals.ticks_frozen);
@@ -464,6 +486,7 @@ impl Game {
                     self.session.mode == GameMode::Spectator,
                     self.session.mode.is_creative(),
                 );
+                self.session.tread(&mut self.world);
                 self.update_portal();
             } else {
                 // v1.1 Track 2: the flight toggle runs while riding.
@@ -476,7 +499,7 @@ impl Game {
         }
         let nausea = self.session.vitals.effects.get(voxelcraft::simulation::effects::Effect::Nausea).map(|e| e.ticks);
         let in_portal = self.portal_effect();
-        self.distortion.tick(nausea, in_portal);
+        self.view.distortion.tick(nausea, in_portal);
         self.tick_lightmap_clock();
         // Damage, death and armor changes as game events.
         self.world.player_vitals(
@@ -486,12 +509,8 @@ impl Game {
             self.session.inventory.armor.map(|s| s.map(|s| s.item)),
             self.session.event_source(),
         );
-        self.world.player_totems(
-            self.session.id,
-            self.session.player.pos,
-            self.session.vitals.totems_used,
-            self.session.event_source(),
-        );
+        let source = self.session.event_source();
+        self.world.player_totem(&self.session.player, &mut self.session.vitals.totem_burst, source);
         let moved = (self.session.player.pos - before).with_y(0.0).length();
         self.session.tick_lodestones(&self.world);
         // A LAN guest's recipe book is the host's to unlock.
@@ -558,9 +577,8 @@ impl Game {
             self.session.vitals.time_since_rest = 0;
         }
         // Wither damage lands inside the rule tick, not through `damage_player`.
-        if was_alive && self.session.vitals.is_dead() && self.session.totem_saves(self.body.actions.selected) {
-            self.show_popup("Totem of Undying");
-            self.audio.play_event(voxelcraft::event_cues::Cue::TotemUse, None, None);
+        if was_alive && self.session.vitals.is_dead() {
+            self.session.totem_saves(self.body.actions.selected);
         }
         if burning {
             let top = self.session.player.collision_shape().aabb(self.session.player.pos).1.y;
@@ -590,9 +608,15 @@ impl Game {
         use voxelcraft::simulation::damage::Cause;
         // v1.0 R2: Poison (magic) and Wither through the full hurt path,
         // first, as the rule tick's effects came first before.
-        for (damage, cause) in
-            [(hurts.poison, Cause::MAGIC), (hurts.wither, Cause::WITHER), (hurts.magic, Cause::MAGIC)]
-        {
+        // v1.14 Track 3: after the void and a smothering block, which
+        // `LivingEntity.baseTick` checks before its effects.
+        for (damage, cause) in [
+            (hurts.void, Cause::OUT_OF_WORLD),
+            (hurts.in_wall, Cause::IN_WALL),
+            (hurts.poison, Cause::MAGIC),
+            (hurts.wither, Cause::WITHER),
+            (hurts.magic, Cause::MAGIC),
+        ] {
             if damage > 0.0 {
                 let before = self.session.vitals.health;
                 self.damage_player_armored(damage, cause);
@@ -607,7 +631,10 @@ impl Game {
         if hurts.freeze > 0.0 {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
-        self.trample(hurts.landed);
+        // v1.14 Track 8: dust of the block landed on, before its `fallOn`.
+        let player = &mut self.session.player;
+        crate::particles::player_landing(player, hurts.landed, hurts.landing_power, &mut self.world);
+        self.session.land(&mut self.world, hurts.landed);
         self.session.count_fall(hurts.landed);
         // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
         // `fallOn`) plays them.
@@ -636,6 +663,15 @@ impl Game {
         }
         let spectator = self.session.mode == voxelcraft::rules::GameMode::Spectator;
         self.audio.bubble_column(column, spectator);
+        // v1.14 Track 8: entity event 67, seen by everyone.
+        if hurts.drown > 0.0 {
+            let pos = self.session.player.pos;
+            self.world.particles.push(crate::particles::Request::Event {
+                pos,
+                event: crate::particles::Event::Drown,
+                data: 0,
+            });
+        }
         // Armor takes its share of each type outside `#bypasses_armor`.
         for (damage, cause) in [
             (hurts.fall, Cause::FALL),
@@ -647,6 +683,8 @@ impl Game {
             (hurts.fire, Cause::IN_FIRE),
             (hurts.hot_floor, Cause::HOT_FLOOR),
             (hurts.campfire, Cause::CAMPFIRE),
+            (hurts.cactus, Cause::CACTUS),
+            (hurts.berries, Cause::SWEET_BERRY_BUSH),
             (hurts.burn, Cause::ON_FIRE),
             (hurts.starve, Cause::STARVE),
         ] {
@@ -707,6 +745,7 @@ impl Game {
             self.respawn_if_due();
             self.clock.count_tick();
             self.tick_rate.record(started.elapsed().as_nanos() as u64, true);
+            self.tick_views();
             self.send_lan_state();
             self.count_autosave();
         }
@@ -716,15 +755,17 @@ impl Game {
     /// every player of the level outside it and past its safe zone.
     fn border_damage(&mut self) {
         use voxelcraft::simulation::damage::Cause;
-        let hurt = |border: &crate::world::border::WorldBorder, s: &voxelcraft::session::PlayerSession| {
+        let hurt = |world: &voxelcraft::world::World, s: &voxelcraft::session::PlayerSession| {
             if s.vitals.is_dead() {
                 return None;
             }
             let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-            border.damage(s.player.pos.x, s.player.pos.z, min, max)
+            let damage = world.border.damage(s.player.pos.x, s.player.pos.z, min, max)?;
+            // v1.14 Track 3: whoever smothers in a block takes that instead.
+            (!voxelcraft::simulation::player_in_wall(&s.player, world)).then_some(damage)
         };
         if self.has_host()
-            && let Some(damage) = hurt(&self.world.border, &self.session)
+            && let Some(damage) = hurt(&self.world, &self.session)
         {
             self.damage_player_armored(damage, Cause::OUTSIDE_BORDER);
         }
@@ -739,7 +780,9 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             let s = &bot.agent.session;
             let (min, max) = s.player.collision_shape().aabb(s.player.pos);
-            if let Some(damage) = self.world.border.damage(s.player.pos.x, s.player.pos.z, min, max) {
+            if let Some(damage) = self.world.border.damage(s.player.pos.x, s.player.pos.z, min, max)
+                && !voxelcraft::simulation::player_in_wall(&s.player, &self.world)
+            {
                 bot.agent.hurt(damage, Cause::OUTSIDE_BORDER, DVec3::ZERO, &mut self.mobs.entities);
             }
         }

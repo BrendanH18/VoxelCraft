@@ -142,7 +142,7 @@ impl Mob {
                         );
                     // `Level.isEmptyBlock` (`isAir`): v1.10 Track 3: outside
                     // the build height Java reads void air, which counts.
-                    let outside = !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&c.y);
+                    let outside = !(world.min_y()..=319).contains(&c.y);
                     if outside || world.block(c) == Some(crate::world::block::Block::AIR) {
                         let at = c.as_dvec3() + DVec3::splat(0.5);
                         if let Some(s) = self.illager.as_mut() {

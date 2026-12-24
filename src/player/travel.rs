@@ -25,8 +25,6 @@ const JUMP_STRENGTH: f32 = 0.42;
 const SNEAKING_SPEED: f32 = 0.3;
 /// `UseEffects.DEFAULT.speedMultiplier`.
 const ITEM_USE_SPEED: f32 = 0.2;
-/// `Abilities.flyingSpeed`.
-const FLYING_SPEED: f32 = 0.05;
 /// `LocalPlayer.aiStep`: ticks a second jump press has to toggle flight.
 const FLIGHT_TOGGLE_WINDOW: u8 = 7;
 /// `Attributes.STEP_HEIGHT` for players, as `maxUpStep` returns it.
@@ -107,6 +105,13 @@ pub fn bounciness(b: Option<Block>) -> f64 {
         Some(crate::world::stone_blocks::SLIME_BLOCK) => 1.0,
         _ => 0.0,
     }
+}
+
+/// `Block.getFallDistanceReduction`, by which `Block.fallOn` shortens a
+/// fall: half on a bed or a shelf mushroom, for whatever falls on it.
+pub fn fall_distance_reduction(b: Option<Block>) -> f32 {
+    let soft = |b: Block| b.is_bed() || crate::world::gen5_blocks::shelf_of(b).is_some();
+    if b.is_some_and(soft) { 0.5 } else { 0.0 }
 }
 
 /// Java's `Math.signum`: zero stays zero.
@@ -205,7 +210,7 @@ impl Player {
         }
         // `LivingEntity.tick`: `fallFlyTicks` counts the glide; the wings ease.
         self.fall_fly_ticks = if self.fall_flying { self.fall_fly_ticks + 1 } else { 0 };
-        self.tick_elytra_animation();
+        self.tick_elytra_animation(self.vel / 20.0);
         // `Player.tick` ends with `updatePlayerPose`.
         self.pose = resolve_pose(self, world, self.sneaking);
         self.animation.update(
@@ -214,14 +219,7 @@ impl Player {
             self.yaw,
             self.flying,
         );
-        self.tick_fov();
-        // `LivingEntity.updateSwimAmount`.
-        // `isVisuallySwimming` is false while gliding in the low pose.
-        self.swim_amount = if self.pose.visually_swimming() && !self.fall_flying {
-            (self.swim_amount + 0.09).min(1.0)
-        } else {
-            (self.swim_amount - 0.09).max(0.0)
-        };
+        self.tick_swim_amount();
     }
 
     /// v1.1 Track 2 (PLY-02a): what of `LocalPlayer.aiStep` and
@@ -446,7 +444,7 @@ impl Player {
         if self.flying {
             let ya = input.jump as i32 - shift as i32;
             if ya != 0 {
-                dm.y += (ya as f32 * FLYING_SPEED * 3.0) as f64;
+                dm.y += (ya as f32 * self.fly_speed * 3.0) as f64;
             }
         }
 
@@ -676,7 +674,7 @@ impl Player {
             }
         } else if self.flying {
             // `Player.getFlyingSpeed`.
-            if self.sprinting { FLYING_SPEED * 2.0 } else { FLYING_SPEED }
+            if self.sprinting { self.fly_speed * 2.0 } else { self.fly_speed }
         } else if self.sprinting {
             0.025999999
         } else {
@@ -853,18 +851,14 @@ impl Player {
     /// `LocalPlayer.suffocatesAt`: a suffocating block's collision in the
     /// column `cell` over the body's height.
     fn suffocates_at<W: BlockSource + ?Sized>(&self, world: &W, cell: IVec3) -> bool {
-        use crate::datapack::game_tags::{BlockTag, block};
         let (bmin, bmax) = self.collision_shape().aabb(self.pos);
         let min = DVec3::new(cell.x as f64, bmin.y, cell.z as f64) + DVec3::splat(JAVA_EPSILON);
         let max = DVec3::new(cell.x as f64 + 1.0, bmax.y, cell.z as f64 + 1.0) - DVec3::splat(JAVA_EPSILON);
         let mut boxes = Vec::new();
         physics::colliders_context(world, min, max, Some(self.collision_context()), &mut boxes);
         boxes.iter().any(|c| {
-            world.block(c.cell).is_none_or(|b| match block(BlockTag::CausesSuffocation, b) {
-                Some(true) => physics::full_collision(world, c.cell),
-                Some(false) => false,
-                None => b.is_opaque() && b.is_solid(),
-            }) && c.min.cmplt(max).all()
+            world.block(c.cell).is_none_or(|b| crate::world::hazards::suffocating(world, c.cell, b))
+                && c.min.cmplt(max).all()
                 && c.max.cmpgt(min).all()
         })
     }
@@ -1317,7 +1311,7 @@ impl Player {
 
     /// `Entity.getOnPos(offset)`: the supporting block moved down to the
     /// offset's depth, except walls and gates (and fences for small offsets).
-    fn on_pos<W: BlockSource + ?Sized>(&self, world: &W, offset: f32) -> IVec3 {
+    pub(crate) fn on_pos<W: BlockSource + ?Sized>(&self, world: &W, offset: f32) -> IVec3 {
         let y = (self.pos.y - offset as f64).floor() as i32;
         match self.motion.supporting {
             Some(s) => {
@@ -1329,6 +1323,12 @@ impl Player {
             }
             None => IVec3::new(self.pos.x.floor() as i32, y, self.pos.z.floor() as i32),
         }
+    }
+
+    /// `Entity.getOnPosLegacy`: the block that holds the feet up, whose
+    /// `stepOn` runs, even with the body's middle over its edge.
+    pub fn on_pos_legacy<W: BlockSource + ?Sized>(&self, world: &W) -> IVec3 {
+        self.on_pos(world, 0.2)
     }
 
     /// `getBlockPosBelowThatAffectsMyMovement`.

@@ -443,7 +443,7 @@ impl<'a> Ctx<'a> {
     /// All nested tables append to the caller's list.
     pub(crate) fn push_reward(&mut self, out: &mut Vec<Stack>, mut stack: Stack) {
         const MAX_STACKS: usize = 65_536;
-        let max = stack.item.max_stack().max(1);
+        let max = stack.max().max(1);
         if out.len() + stack.count.div_ceil(max) as usize > MAX_STACKS {
             log::warn!("Loot table produced more than {MAX_STACKS} stacks");
             self.remaining_work = None;

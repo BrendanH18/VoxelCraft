@@ -53,11 +53,8 @@ impl Entities {
             m.ocelot.as_mut().unwrap().trusting = true;
             self.animal_hearts(index);
         } else {
-            self.particles.push(particles::Request::Burst(particles::Burst::new(
-                particles::Kind::Smoke,
-                m.pos + DVec3::Y * 0.5,
-                7,
-            )));
+            let smoke = particles::about_body(particles::Kind::Smoke, m.pos, m.shape(), 7, 0.5);
+            self.particles.push(smoke);
         }
         true
     }

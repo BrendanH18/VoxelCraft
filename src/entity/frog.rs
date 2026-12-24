@@ -104,6 +104,15 @@ impl State {
         self.age_locked = data & (1 << 26) != 0;
         Some((((data >> 16) & 1023) as f32 / 100.0).clamp(0.01, 6.0))
     }
+
+    /// v1.14 Track 13: the climate a command names (`Frog.setVariant`),
+    /// which the biome no longer picks.
+    pub(super) fn set_climate(&mut self, variant: u8) {
+        self.variant = variant.min(2);
+        if !self.initialized {
+            (self.initialized, self.jump_cooldown) = (true, 100);
+        }
+    }
 }
 /// 26.3 uses biome tag selectors, rather than a numeric temperature cutoff.
 pub fn variant(biome: Biome, dimension: Dimension) -> u8 {
@@ -129,6 +138,9 @@ fn builtin_variant(biome: Biome, dimension: Dimension) -> u8 {
         | DeepDark | FrozenRiver | SnowyTaiga | SnowyBeach | IceCaves => 1,
         Desert | WarmOcean | Jungle | SparseJungle | BambooJungle | Savanna | SavannaPlateau | WindsweptSavanna
         | Badlands | WoodedBadlands | ErodedBadlands | MangroveSwamp => 2,
+        // `#is_end` is in the cold tag, and `#is_nether` in the warm one.
+        b if b.is_end() => 1,
+        b if b.nether().is_some() => 2,
         _ => 0,
     }
 }
@@ -197,6 +209,7 @@ impl Entities {
         if !m.kind.breeding_food(item) || m.frog.as_ref().unwrap().age_locked {
             return false;
         }
+        self.particles.push(crate::particles::sparkle(m.pos, m.shape()));
         let s = m.frog.as_mut().unwrap();
         if !s.age_locked {
             s.age += (GROW_TICKS.saturating_sub(s.age) / 20 / 10) * 20;

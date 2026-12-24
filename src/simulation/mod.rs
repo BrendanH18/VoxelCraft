@@ -1,12 +1,14 @@
 //! Fixed game time and device-independent gameplay steps shared by clients
 //! and headless callers. Input and presentation stay with the caller.
 
+pub mod cooldowns;
 pub mod damage;
 pub mod death_message;
 pub mod difficulty;
 pub mod effects;
 pub mod experience;
 pub mod lighting;
+pub mod sleep;
 pub mod survival;
 pub mod tick_rate;
 pub mod weather;
@@ -229,7 +231,7 @@ fn world_rules_after_time(
     world.tick_inhabited_time();
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, player, random_tick_speed, fire_tick);
-    world.tick_leaf_decay(TICK_SECONDS);
+    world.tick_leaves();
     world.flush_redstone_changes();
     mark(4);
     world.run_block_events();
@@ -332,7 +334,7 @@ fn unattended_world_rules_after_time(
     world.update_block_light_within(LIGHT_TICK_BUDGET);
     world.tick_precipitation(random_tick_speed);
     world.tick_random_rules(TICK_SECONDS, nowhere, random_tick_speed, fire_tick);
-    world.tick_leaf_decay(TICK_SECONDS);
+    world.tick_leaves();
     world.flush_redstone_changes();
     world.run_block_events();
     if entities && pistons {
@@ -381,16 +383,34 @@ pub fn tick_player(
     PlayerStep { moved, hurts: vitals.tick(TICK_SECONDS as f32, &env, creative) }
 }
 
+/// v1.14 Track 3: `LivingEntity.isInWall` for a player: the eyes are in a
+/// suffocating block. A sleeper or a spectator smothers in none.
+pub fn player_in_wall(player: &Player, world: &World) -> bool {
+    !player.noclip
+        && !player.sleeping
+        && crate::world::hazards::in_wall(world, player.eye(), player.collision_shape().half_width * 2.0)
+}
+
 /// Collect survival inputs after movement; `moved` is horizontal distance for this step.
 pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
+    use crate::world::hazards;
     use crate::world::utilities::Contents;
-    let cauldron = world.cauldron_contents_around(player.pos, player.collision_shape().aabb(player.pos).1.y);
+    let (min, max) = player.collision_shape().aabb(player.pos);
+    let cauldron = world.cauldron_contents_around(player.pos, max.y);
+    // v1.14 Track 3: `Entity.isAffectedByBlocks`: a spectator passes
+    // through them all.
+    let contact = if player.noclip {
+        hazards::Contact::default()
+    } else {
+        hazards::touching_or_met(world, min, max, &player.swept_blocks)
+    };
     Env {
         y: player.pos.y,
         on_ground: player.on_ground,
         flying: player.flying,
         in_water: player.in_water,
         climbing: player.climbing || player.in_web || player.honey_sliding,
+        riding: player.vehicle.is_some(),
         head_in_water: player.head_in_water(world) && !player.eye_in_bubble_column(world),
         // `LavaCauldronBlock.entityInside`: lava contents hurt like lava.
         in_lava: player.in_lava(world) || matches!(cauldron, Some(Contents::Lava)),
@@ -399,21 +419,21 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         in_soul_fire: player.in_soul_fire(world),
         on_magma: player.on_ground
             && !player.sneaking
-            && world.get_block((player.pos - DVec3::Y * 0.01).floor().as_ivec3())
-                == Some(crate::world::block::Block::MAGMA),
+            && player.vehicle.is_none()
+            && hazards::hot_floor(world, player.on_pos_legacy(world)),
         on_honey: player.on_honey(world),
         on_slime: player.on_slime(world),
-        campfire: crate::world::utilities::campfire::contact_damage(world, player),
+        campfire: contact.campfire,
+        below_world: crate::physics::below_world(world, player.pos),
+        in_wall: player_in_wall(player, world),
+        cactus: contact.cactus,
+        berries: contact.berries && hazards::pricks(moved),
         stalactite: {
             let (min, max) = player.collision_shape().aabb(player.pos);
             world.stalactite_damage(min, max)
         },
-        fall_reduction: if player.on_ground
-            && world
-                .get_block((player.pos - DVec3::Y * 0.01).floor().as_ivec3())
-                .is_some_and(|b| crate::world::gen5_blocks::shelf_of(b).is_some())
-        {
-            0.5
+        fall_reduction: if player.on_ground {
+            crate::player::fall_distance_reduction(world.get_block((player.pos - DVec3::Y * 0.01).floor().as_ivec3()))
         } else {
             0.0
         },

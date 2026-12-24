@@ -155,7 +155,12 @@ impl Entities {
         if let Some(v) = &mut self.mobs[index].villager {
             v.gossip.add(player, MINOR_NEGATIVE, 25);
         }
-        if killed {
+        if !killed {
+            // v1.14 Track 8: `setLastHurtByMob`'s entity event 13.
+            let shape = self.mobs[index].shape();
+            let angry = crate::particles::about_body(crate::particles::Kind::Angry, pos, shape, 5, 1.0);
+            self.particles.push(angry);
+        } else {
             self.mob_index.rebuild(&self.mobs);
             self.mob_index.visit(pos, 16.0, |j| {
                 if self.mobs[j].kind == MobKind::Villager
@@ -221,6 +226,28 @@ mod tests {
         e.note_villager_hurt(0, PlayerId::HOST, true);
         assert_eq!(e.mobs[1].villager.as_ref().unwrap().gossip.reputation(PlayerId::HOST), -125);
         assert_eq!(e.mobs[2].villager.as_ref().unwrap().gossip.reputation(PlayerId::HOST), 0);
+    }
+    /// v1.14 Track 8: `Villager.setLastHurtByMob`'s entity event 13: five
+    /// angry clouds over a villager a player hurt, none over a dead one.
+    #[test]
+    fn a_struck_villager_shows_its_anger() {
+        use crate::particles::{Kind, Request};
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Villager, glam::DVec3::Y * 64.0);
+        e.spawn(MobKind::Pig, glam::DVec3::Y * 64.0);
+        let clouds = |e: &mut Entities| -> Vec<(u16, f64)> {
+            let all = e.particles.drain().filter_map(|r| match r {
+                Request::Burst(b) if b.kind == Kind::Angry => Some((b.count, b.pos.y)),
+                _ => None,
+            });
+            all.collect()
+        };
+        e.note_villager_hurt(0, PlayerId::HOST, false);
+        // `getRandomY() + 1` up its height of 1.95.
+        assert_eq!(clouds(&mut e), [(5, 64.0 + 1.0 + MobKind::Villager.shape().height * 0.5)]);
+        e.note_villager_hurt(0, PlayerId::HOST, true);
+        e.note_villager_hurt(1, PlayerId::HOST, false);
+        assert_eq!(clouds(&mut e), []);
     }
     #[test]
     fn cures_are_per_player_caps_decay_and_roundtrip() {

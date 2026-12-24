@@ -50,6 +50,7 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.saving.begin();
         self.before_mod_save();
         self.settle_crystal_hits();
         let mut props = std::collections::BTreeMap::new();
@@ -80,6 +81,9 @@ impl Game {
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());
+        if let Some(before) = self.debug.previous_mode() {
+            props.insert(PREVIOUS_MODE_KEY.into(), before.name().into());
+        }
         props.insert("difficulty".to_string(), self.difficulty.name().to_string());
         props.insert("hardcore".to_string(), self.hardcore.to_string());
         props.insert("difficulty_locked".to_string(), self.difficulty_locked.to_string());
@@ -102,7 +106,7 @@ impl Game {
         props.insert("xp".to_string(), self.session.vitals.xp.serialize());
         props.insert("effects".to_string(), self.session.vitals.effects.serialize());
         // v1.7 Track 6: `/attribute`'s base values and modifiers.
-        if !self.session.vitals.attributes.is_empty() {
+        if !self.session.vitals.attributes.unsaved() {
             props.insert("attributes".into(), self.session.vitals.attributes.serialize());
         }
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());
@@ -194,6 +198,9 @@ impl Game {
         }
         let seed = self.world.generator.seed;
         record_generation(&mut props, self.world.generator.generation);
+        // v1.14 Track 0: neither has a line in a default world.
+        self.world.generator.options().to_props(&mut props);
+        self.bonus_chest.to_props(&mut props);
         // v1.0 final F11: the levels running in the background first (an
         // Overworld among them gives the root level file its state).
         // v1.11 integration: a background level's failed write stays
@@ -201,6 +208,7 @@ impl Game {
         let background_saved = self.save_background_levels(seed);
         if self.world.writes_records() {
             self.save_regions(seed, props, mods, wait, background_saved);
+            self.saving.follow(&self.world);
             self.last_save = Instant::now();
             return;
         }
@@ -217,6 +225,7 @@ impl Game {
             self.last_save = Instant::now();
             return;
         }
+        self.world.finish_leaves();
         let chunks = self.world.modified_chunks();
         // The overworld saves with the player; the Nether in its own folder.
         // A mod's file that can't be written is an error of this save, but
@@ -259,6 +268,10 @@ impl Game {
     }
 }
 
+/// v1.14 Track 9: the level file's key for the game mode the host was in
+/// before this one (Java's `previousPlayerGameType`), once there was one.
+pub(super) const PREVIOUS_MODE_KEY: &str = "previous_mode";
+
 /// v1.13 Track 4: the level file's key for what mods' kept menus hold.
 pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 
@@ -266,6 +279,7 @@ pub(super) const MOD_MENUS_KEY: &str = "mod_menus";
 /// which a dedicated server doesn't write.
 pub(super) const HOST_KEYS: &[&str] = &[
     "mode",
+    PREVIOUS_MODE_KEY,
     "inventory",
     "health",
     "air",

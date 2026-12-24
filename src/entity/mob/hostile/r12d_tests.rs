@@ -358,6 +358,27 @@ fn endermen_take_and_leave_blocks() {
     });
     let cell = placed.expect("placed on grass");
     assert_eq!(cell.y, 0, "at its feet, over the grass");
+
+    // v1.14 Track 2: a cactus wants its four sides open too.
+    let (mut sand, mut rows) = (Grid::flat(0), Grid::flat(0));
+    for x in -4..=4 {
+        for z in -4..=4 {
+            sand.set(IVec3::new(x, -1, z), Block::SAND);
+            rows.set(IVec3::new(x, -1, z), Block::SAND);
+            if x % 2 != 0 {
+                rows.set(IVec3::new(x, 0, z), Block::STONE);
+            }
+        }
+    }
+    m.carried_block = Some(Block::CACTUS);
+    for _ in 0..200 {
+        m.leave_block_tick(&rows, &mut rng, &|_| false, &mut Vec::new());
+    }
+    assert_eq!(m.carried_block, Some(Block::CACTUS), "stone beside every cell");
+    for _ in 0..200 {
+        m.leave_block_tick(&sand, &mut rng, &|_| false, &mut Vec::new());
+    }
+    assert_eq!(m.carried_block, None);
 }
 
 /// Save and reload: the carried block (`carriedBlockState`) and the

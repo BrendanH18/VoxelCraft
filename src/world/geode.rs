@@ -403,7 +403,8 @@ impl Geodes {
     /// overlapping geodes resolve the same way whichever chunk loads first.
     pub fn near(&self, generator: &Generator, base: IVec3) -> Vec<Arc<Geode>> {
         let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
-        if top.y < MIN_Y - GEN_OFFSET || base.y > MAX_Y + GEN_OFFSET {
+        // Only the Overworld's biomes list geodes.
+        if top.y < MIN_Y - GEN_OFFSET || base.y > MAX_Y + GEN_OFFSET || generator.foreign_biome().is_some() {
             return Vec::new();
         }
         let chunk = Bounds { min: base, max: top };

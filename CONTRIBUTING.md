@@ -150,7 +150,7 @@ and let CI do the rest.
 CI runs the full set on every pull request ([workflow](.github/workflows/ci.yml)):
 
 - on Linux, macOS and Windows: clippy, `cargo test` and the headless
-  generation and meshing benchmark (`cargo run --profile ci --locked -- --bench --rd 4`);
+  generation and meshing benchmark (`target/ci/voxelcraft --bench --rd 4`, as the tests built it);
 - on Linux: `cargo fmt --check`; the simulation built without the renderer
   (`--no-default-features` clippy, tests and the `headless` example); the
   asset check; Ruff on the Python tools; the Python tool tests and the

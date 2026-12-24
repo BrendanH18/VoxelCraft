@@ -8,6 +8,7 @@ use winit::{dpi::PhysicalSize, event_loop::EventLoop, platform::x11::EventLoopBu
 pub(super) fn scene() -> FrameParams {
     FrameParams {
         mob_counts: [0; 2],
+        flat: false,
         camera: DVec3::new(16., 16., 20.),
         coverage: Default::default(),
         forward: Vec3::NEG_Z,
@@ -53,6 +54,7 @@ pub(super) fn scene() -> FrameParams {
         lightmap: Default::default(),
         blur: 0,
         ui_under_blur: 0,
+        spectator_effect: None,
     }
 }
 
@@ -394,7 +396,7 @@ fn offscreen_casters(r: &mut Renderer) {
     assert_eq!(model::build(&mobs, p.camera, p.forward, 64., 1., &mut mesh), 0);
     let light = Some((p.camera, p.sun_dir));
     let visible = pose_filter(p.forward, p.view_effect, p.fov_y, Viewport::full(r.size()), light);
-    let sight = model::MobView { forward: p.forward, visible: Some(&visible) };
+    let sight = model::MobView { forward: p.forward, visible: Some(&visible), light: None };
     let visible_cows = model::build(&mobs, p.camera, sight, 64., 1., &mut mesh);
     assert_eq!(visible_cows, 0);
     assert_eq!(mesh.shadow_only, 1);
@@ -887,7 +889,7 @@ fn restore_and_split(r: &mut Renderer) {
     // applied it. Query the server until we can lay out the new view.
     let size = PhysicalSize::new(193, 109);
     let _ = r.window.request_inner_size(size);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while r.window.inner_size() != size {
         assert!(std::time::Instant::now() < deadline, "resize to {size:?} stalled at {:?}", r.window.inner_size());
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -935,6 +937,114 @@ fn restore_and_split(r: &mut Renderer) {
         let timings = r.take_gpu_times();
         assert!(timings.iter().any(|(i, _)| *i == r.frame_serial()));
         assert_eq!(r.gpu_timer_losses(), Some((0, 0)));
+    }
+}
+
+/// v1.14 Track 9: the world through a mob's eyes, against the same frame
+/// worked out here by Java's `invert.fsh`, `color_convolve.fsh`,
+/// `bits.fsh` and `spiderclip.fsh`, in one view and four, plain and
+/// Enhanced, and under a menu that blurs.
+fn spectator_views(r: &mut Renderer) {
+    use super::SpectatorEffect::{Creeper, Invert, Spider};
+    let mut p = scene();
+    // Half of it sky, plain graphics.
+    p.forward = Vec3::new(0., 0.3, -1.).normalize();
+    p.enhanced_graphics = false;
+    let (w, h) = (r.size().0 as usize, r.size().1 as usize);
+    let plain = capture(r, &p);
+    let colors: std::collections::HashSet<[u8; 4]> = plain.as_chunks::<4>().0.iter().copied().collect();
+    assert!(colors.len() > 8, "the view has something to change: {}", colors.len());
+    let luma = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let unit = |c: [u8; 4]| [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0);
+    let saturated = |c: [f32; 3], by: f32| c.map(|v| (luma(c) + (v - luma(c)) * by).clamp(0.0, 1.0));
+    for effect in [Creeper, Invert] {
+        p.spectator_effect = Some(effect);
+        let through = capture(r, &p);
+        assert_eq!(r.stats.per_view[0].count(Phase::SpectatorView), 1);
+        let near = (0..w * h).filter(|i| {
+            let (x, y) = (i % w, i / w);
+            let want = match effect {
+                Invert => unit(pixel(&plain, w, x, y)).map(|v| 0.8 - 0.6 * v),
+                _ => {
+                    // The pixel in the lower left corner of its square.
+                    let (cx, cy) = (x / 4 * 4, h - 1 - (h - 1 - y) / 4 * 4);
+                    let green = saturated([0.0, luma(unit(pixel(&plain, w, cx, cy))), 0.0], 1.8);
+                    saturated(green.map(|v| (v * 16.0).floor() / 16.0), 1.5)
+                }
+            };
+            let got = unit(pixel(&through, w, x, y));
+            got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2.5 / 255.0)
+        });
+        // A value on the edge of two levels may round either way, more so
+        // where the passes turn linear light into sRGB values and back.
+        let near = near.count();
+        assert!(near * 100 >= w * h * 94, "{effect:?}: {near} of {} pixels", w * h);
+    }
+    // The middle of a spider's view is its main eye's, which shows what is
+    // a tenth from the top there (0.5 * 2.0 - 0.1), a little redder.
+    p.spectator_effect = Some(Spider);
+    let through = capture(r, &p);
+    assert_eq!(r.stats.per_view[0].count(Phase::SpectatorView), 5);
+    let (got, from) = (unit(pixel(&through, w, w / 2, h / 2)), unit(pixel(&plain, w, w / 2, h / 10)));
+    for ((g, f), tint) in got.into_iter().zip(from).zip([1.0, 0.8, 0.8]) {
+        assert!((g - f * tint).abs() < 6.0 / 255.0, "{got:?} from {from:?}");
+    }
+    for (enhanced, blur) in [(false, 3), (true, 0), (true, 3)] {
+        (p.enhanced_graphics, p.blur) = (enhanced, blur);
+        for effect in [Creeper, Spider, Invert] {
+            p.spectator_effect = Some(effect);
+            assert!(capture(r, &p) != plain);
+            let mut frame = r.begin_frame().unwrap();
+            for vp in Viewport::split(r.size(), 4, false) {
+                r.draw_view(&mut frame, &p, vp, None);
+            }
+            r.end_frame(frame);
+            for work in &r.stats.per_view[..4] {
+                assert_eq!(work.count(Phase::SpectatorView), if effect == Spider { 5 } else { 1 });
+            }
+        }
+    }
+    // Nothing is left of it in the next plain frame.
+    (p.enhanced_graphics, p.blur, p.spectator_effect) = (false, 0, None);
+    assert!(capture(r, &p) == plain);
+}
+
+/// v1.14 Track 9: F2 copies the window as the scripted capture reads it,
+/// with one view and four, and F3+S the textures the game fills itself.
+fn player_shots(r: &mut Renderer) {
+    let p = scene();
+    assert!(r.take_shot().is_none(), "nobody asked");
+    for count in [1, 4] {
+        let views = Viewport::split(r.size(), count, false);
+        let draw = |r: &mut Renderer| {
+            let mut frame = r.begin_frame().unwrap();
+            for &vp in &views {
+                r.draw_view(&mut frame, &p, vp, None);
+            }
+            r.end_frame(frame);
+        };
+        r.request_readback();
+        draw(r);
+        let (_, _, mut want) = r.take_readback().unwrap();
+        want.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px[3] = 255);
+        r.request_shot();
+        assert!(r.take_shot().is_none(), "the next frame is still to come");
+        draw(r);
+        let shot = r.take_shot().unwrap().unwrap();
+        // More frames don't change what was copied.
+        assert!(r.render(&FrameParams { forward: Vec3::Y, ..scene() }));
+        let (w, h, got) = shot.pixels().unwrap();
+        assert_eq!((w, h), r.size());
+        assert!(got == want, "{count} views");
+        assert!(r.take_shot().is_none(), "one press, one picture");
+    }
+    let sheets = r.dump_textures();
+    assert_eq!(sheets.iter().map(|s| s.0).collect::<Vec<_>>(), ["ui_images", "player_skins", "mob_atlas"]);
+    for (name, sheet) in sheets {
+        let (w, h, pixels) = sheet.unwrap().pixels().unwrap();
+        assert_eq!(pixels.len(), (w * h * 4) as usize, "{name}");
+        // No screen has put an image up yet; the others are drawn at startup.
+        assert!(name == "ui_images" || pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 0), "{name}");
     }
 }
 
@@ -1014,6 +1124,8 @@ fn window_and_reduced_device() {
         animated_cutouts(&mut r);
         multiple_bindings(&mut r);
         restore_and_split(&mut r);
+        spectator_views(&mut r);
+        player_shots(&mut r);
         independent_views(&mut r);
         shrink_during_recovery(&mut r);
     }

@@ -422,3 +422,74 @@ fn invisible_mobs_draw_only_their_eyes() {
     cow[0].effects.add(Effect::Invisibility, 0, 200);
     assert_eq!(size(&cow), 0);
 }
+
+/// How much a mesh draws, and how much of it is outlined.
+fn drawn_and_outlined(mesh: &model::EntityMesh) -> (usize, usize) {
+    (
+        mesh.boxes().len() + mesh.len() + mesh.translucent().len() + mesh.skinned().len(),
+        mesh.glow_boxes().len() + mesh.glow_verts().len() + mesh.glow_skinned().len(),
+    )
+}
+
+/// `SubmitNodeCollection`: a name tag, a lead, flames, a guardian's beam and
+/// a creeper's `energySwirl` never reach the outline, which goes round the
+/// mob alone whatever hangs on it.
+#[test]
+fn a_glowing_mobs_name_lead_and_flames_have_no_outline() {
+    let build = |kind: MobKind, change: &dyn Fn(&mut Mob)| {
+        let mut m = Mob::new(kind, DVec3::new(4.0, 0.0, 0.0), 0.0);
+        m.effects.add(Effect::Glowing, 0, 200);
+        change(&mut m);
+        let mut mesh = model::EntityMesh::default();
+        model::build(&[m], DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
+        drawn_and_outlined(&mesh)
+    };
+    let named = |m: &mut Mob| m.name = crate::inventory::StackName::new("Toast").unwrap();
+    let leashed = |m: &mut Mob| m.leash_pos = Some(m.pos + DVec3::new(0.0, 1.0, 3.0));
+    let charged = |m: &mut Mob| m.lightning_charged = true;
+    let beaming = |m: &mut Mob| {
+        let state = m.aquatic.as_mut().unwrap();
+        (state.beam, state.charge) = (Some(DVec3::new(8.0, 1.0, 0.0)), 0.5);
+    };
+    let check = |kind: MobKind, what: &str, change: &dyn Fn(&mut Mob)| {
+        let (plain, changed) = (build(kind, &|_| {}), build(kind, change));
+        // Only the client build draws names.
+        if cfg!(feature = "client") || what != "named" {
+            assert!(changed.0 > plain.0, "{kind:?} {what}: drawn {} for {}", changed.0, plain.0);
+        }
+        assert!(plain.1 > 0);
+        assert_eq!(changed.1, plain.1, "{kind:?} {what}: outlined");
+    };
+    check(MobKind::Cow, "leashed", &leashed);
+    check(MobKind::Cow, "burning", &|m| m.burning = true);
+    check(MobKind::Creeper, "charged", &charged);
+    check(MobKind::Guardian, "beaming", &beaming);
+    check(MobKind::Cow, "named", &named);
+    check(MobKind::Zombie, "named", &named);
+    check(MobKind::Cow, "all of it", &|m| {
+        named(m);
+        leashed(m);
+        m.burning = true;
+    });
+}
+
+/// The same for a burning player, and the mob drawn after one that isn't
+/// outlined.
+#[test]
+fn a_glowing_players_flames_have_no_outline() {
+    let build = |burning: bool, glowing: bool| {
+        let player = crate::player::Player::new(DVec3::new(4.0, 0.0, 0.0));
+        let look = model::PlayerAppearance { burning, ..Default::default() };
+        let mut mesh = model::EntityMesh::default();
+        for glowing in [false, glowing] {
+            let mark = mesh.glow_start();
+            model::build_player(&player, player.pos, DVec3::ZERO, (1.0, 0.0), 0.0, look, &mut mesh);
+            mesh.glow_end(mark, glowing);
+        }
+        drawn_and_outlined(&mesh)
+    };
+    let (plain, burning) = (build(false, true), build(true, true));
+    assert!(plain.1 > 0 && burning.0 > plain.0);
+    assert_eq!(burning.1, plain.1, "the flames are outlined");
+    assert_eq!(build(true, false).1, 0);
+}

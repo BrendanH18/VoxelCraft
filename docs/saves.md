@@ -16,7 +16,7 @@ Each world is a folder `saves/<name>` in the player data folder:
 
 | File | What it holds |
 | --- | --- |
-| `level.txt` | `key=value` lines: the seed, the player and everything global, the containers, block entities and entities of the overworld chunks that were loaded when it was saved (`region_chunks` names those chunks), the version that saved it (`version`, from v0.11) and the world generator (`worldgen`, from v0.13) |
+| `level.txt` | `key=value` lines: the seed, the player and everything global, the containers, block entities and entities of the overworld chunks that were loaded when it was saved (`region_chunks` names those chunks), the version that saved it (`version`, from v0.11), the world generator (`worldgen`, from v0.13) and, when it isn't a default world, its [type and options](#a-worlds-type-and-options) (from v1.14) |
 | `level.txt_old` | The `level.txt` the last save replaced (Java's `level.dat_old`), from 1.0 |
 | `region/r.<x>.<z>.vxr` | The overworld's chunk records, one file per region of 16 x 16 columns (see [region files](#region-files)), from 1.0 |
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
@@ -27,7 +27,10 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
 
 Beside the worlds, `saves/options.txt` holds the options and
-`saves/hotbars.txt` the saved creative hotbars. Recovery can leave
+`saves/hotbars.txt` the saved creative hotbars. The folder above holds
+`debug-profile.json`, the Debug Options' choice in Java's own form
+(v1.14; an entry this game doesn't have is kept as it is), and
+`screenshots/`. Recovery can leave
 `chunks.bin.unknown-<secs>`, `chunks.bin.damaged-<secs>`,
 `level.txt.damaged-<secs>`, `level.txt_corrupted_<date>`,
 `region/r.<x>.<z>.vxr.damaged-<secs>` and `region.unsaved-<secs>` in a world
@@ -164,6 +167,26 @@ Java places. When the world opens, a dimension the player isn't in whose
 level file has tickets runs in the background until they run out. Saves
 without the key load as before.
 
+**What v1.14's mob rules add.** Each is a key in the mob's own record,
+written only when it says something new, so a world that uses none of it
+saves as 1.13 did and an older build reads past it: a lit creeper's
+`ignited`, a jockey's chicken's `chicken_jockey`, and in a trader llama's
+record (in `villagers`, where it always was) `mount`, `age`, `forced_age`,
+`age_locked`, `animal` and `persistent`. A rider and its mount are both
+saved while one rides the other, with the `riding` id mounts have used since
+0.15. A trader llama without `mount` loads creamy, wild and at its old
+health. A Halloween pumpkin is equipment like any other. A villager turned
+out of bed keeps the game time it got up (Java's `LAST_WOKEN`) in `woken`,
+for the 100 ticks it matters.
+
+**What flies or burns** when a world closes is there when it opens again:
+arrows, thrown items and potions, fireworks, fireballs, eyes of ender,
+shulker bullets, a dragon's fireballs and primed TNT. Before v1.14 this held
+in the Nether, the End and chunks that had unloaded, but those in the
+Overworld's loaded chunks were lost: they were in `level.txt`, and the game
+passed over them as it opened the world. A world an older version saved still
+has them.
+
 The dimension's `kept` entry records the names and components of placed
 blocks. Its original row has a position, a plain name and the component
 field, which can include a lock and a pending loot table. A styled name
@@ -256,6 +279,71 @@ for any item 1.12 doesn't know. Falling, pushed and carried mod blocks are
 skipped. The next save in 1.12 then drops all of these, so take the backup
 the game offers before going back.
 
+## A world's type and options
+
+From v1.14 ([record](verification/2026-12-22-v1.14-track-0-world-options.md))
+`level.txt` names what a world was created with, in three keys. Each is
+written only when the world differs from a default one, so an ordinary
+world's files stay as they were.
+
+| Key | What it holds | Without it |
+| --- | --- | --- |
+| `world_type` | The world type, as the Overworld's generator in Java's world presets is written: `{"type":"minecraft:flat","settings":{…}}` for Superflat, with its layers, biome, lakes, features and structures as Java's flat settings have them; `minecraft:noise` with a `biome_source` and `settings` for Large Biomes, Amplified and Single Biome; `{"type":"minecraft:debug"}` for Debug Mode | Default |
+| `generate_structures` | `false` when Generate Structures was off | On |
+| `bonus_chest` | `pending` until the bonus chest stands, then `placed`. The chest is placed as the world is made, so `pending` is only on disk if the game ended before its first save was complete. The next start then keeps the chest that reached the disk or places it again in the same spot | None was asked for |
+
+A debug world's mobs have `"exhibit": true` in their records, for Java's
+`NoAI` and `Invulnerable` together. Older versions ignore it, and the mobs
+then move, fall and can be hurt.
+
+Everything is by name, and blocks of mods can be layers. The options hold
+for all of the world's dimensions and never change: chunks nobody has changed
+aren't saved, so unexplored land depends on them as it does on the seed. The
+game, the dedicated server and Optimize World read them before they write
+anything. If one can't be read, names something this version doesn't know, a
+biome for example, or has a setting it doesn't know, **the
+world doesn't open** and nothing in it is changed. The error says what is
+wrong. Re-Create says so too, instead of making another kind of world; from a
+world it can read it copies all three, whatever the type
+([record](verification/2026-12-22-v1.14-track-17-create-world-screens.md)). A
+setting this version doesn't know isn't passed over, because the next save
+would drop it.
+
+**An older VoxelCraft ignores these keys.** v1.13 and earlier open such a
+world as an ordinary one: explored and built land is what was saved, but
+every chunk nobody has changed comes out as Default land, so a flat world
+grows hills beside its buildings, and structures are back. Its first save
+also drops the three keys, and from then on the world is a Default one in
+every version. The only guard is the question every world from a newer
+version asks (Downgrading a world is not supported): choose **Create Backup
+and Load** there, or restore the keys from a backup's `level.txt`.
+
+## Item components set on a stack
+
+A command, a data pack or a mod can give a stack components of its own, such
+as `attribute_modifiers`, `potion_contents` or `max_damage` (v1.14). They
+are saved with the stack, in the game's part of its `custom_data`: the
+key `voxelcraft`, then `components`, a JSON object with Java's ids and
+values, and `!minecraft:food` for one that is taken away.
+
+- A stack without them is written byte for byte as before
+  ([test](../tests/save_bytes.rs)).
+- Versions before 1.14 leave that part of `custom_data` out. There the stack
+  opens without these components, and stays without them once saved.
+- A component a later version adds is left out when this one reads it, and the
+  stack keeps the rest.
+- An item's own value is not kept: `iron_sword[max_damage=250]` is a plain
+  iron sword.
+- A potion, arrow or cloud in flight that has contents of its own keeps
+  the stack it came from in the optional key `item`.
+- A cooldown that a stack's own `use_cooldown` started isn't saved, as in
+  Java (`Player.cooldowns` is kept in memory only).
+- Attribute modifiers that worn or held items give are worked out again
+  on loading and never saved.
+
+A loaded crossbow keeps the item number it had, 841. Commands, data packs
+and mods see `minecraft:crossbow` with `minecraft:charged_projectiles`.
+
 ## Which saves open
 
 - **Every tagged build from v0.8.0 to v0.18** has a fixture world in
@@ -331,7 +419,19 @@ saved `time` is a fraction of a day, so a world from the ten-minute days
 loads at the same time of day. A world keeps the generator that made it for
 life: `worldgen` names it (worlds from before v0.13 have none and are
 generation 1), because unmodified chunks are never saved and a different
-generator would move the terrain around the player's builds.
+generator would move the terrain around the player's builds. The host's game
+mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
+`previousPlayerGameType`) names the one before, for F3 + N to go back to.
+
+**Water mobs' looks (v1.14).** A salmon keeps its size in `salmon_size`
+(`"small"`, `"medium"`, `"large"`), a tropical fish its variety in
+`tropical_fish` (`pattern`, `base_color` and `pattern_color`, by Java's
+names) and a glow squid that was hit its dark ticks in `dark_ticks`. Only
+mobs spawned since v1.14 have them, and older builds ignore them. A mob
+saved without them writes none: a salmon is medium and a tropical fish keeps
+its old number, which picks one of Java's named fish. A filled fish bucket
+stores the new looks in unused bits of the number it always had, and bit 28
+says they are there.
 
 **Options.** `options.txt` is read the same tolerant way: an unknown key is
 ignored, a value that can't be read keeps its default, and values out of
@@ -471,6 +571,10 @@ Bug** button is left out.
 - A world's generator: `worldgen` numbers are never reused or changed, a new
   generator takes a new number, and each old generator's output stays pinned
   by its chunk hash tests.
+- The names and form of [`world_type`, `generate_structures` and
+  `bonus_chest`](#a-worlds-type-and-options), that they are missing in a
+  default world, and what the generator makes of each type once a release has
+  made worlds of it.
 - The `version` key, written by every save.
 - Every [published release from 1.0 on](#published-release-fixtures) adds
   a fixture made by its own build to `tests/fixtures/saves/`.

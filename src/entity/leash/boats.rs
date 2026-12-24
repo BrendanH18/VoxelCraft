@@ -136,6 +136,7 @@ impl Entities {
             let center = self.boat_center(i);
             let c = &mut self.minecarts[i];
             c.leash_wait = 0;
+            c.rope.moved(c.leash_pos, holder.rope);
             c.leash_pos = Some(holder.rope);
             if center.distance(holder.center()) > super::SNAP_DISTANCE {
                 self.drop_boat_leash(i, true);

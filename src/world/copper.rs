@@ -33,7 +33,7 @@
 //! [`trapdoor_reskin`] puts a computed oak state back on the copper stage.
 //! Stairs and slabs are `slab_stair_states` families 53..=56.
 
-use glam::{DVec3, IVec3};
+use glam::IVec3;
 
 use super::World;
 use super::block::{Block, Facing, RenderKind, Shaped};
@@ -759,6 +759,12 @@ fn lantern(c: Copper, hanging: bool) -> Block {
     encode(Copper { local: hanging as u16 * 2, ..c })
 }
 
+/// v1.14 Track 8: the way a lightning rod points, or `None` for any other
+/// block.
+pub fn rod_axis(b: Block) -> Option<IVec3> {
+    state(b).filter(|c| c.family == Family::Rod).map(|c| rod_direction(c.local))
+}
+
 /// Lightning rod direction index: up, down, then [`Facing::ALL`].
 pub(crate) fn rod_direction(local: u16) -> IVec3 {
     match local % 6 {
@@ -1036,7 +1042,7 @@ impl World {
             };
             self.set_copper_wax(p, c, true);
         }
-        self.copper_interaction_particles(p, [1., 0.7, 0.2, 1.]);
+        self.particles.push(crate::particles::Request::event(p, crate::particles::Event::WaxOn, 0));
         true
     }
 }
@@ -1069,18 +1075,10 @@ impl World {
             }
             c.waxed
         };
-        self.copper_interaction_particles(p, if waxed { [1., 0.8, 0.3, 1.] } else { [0.42, 0.82, 0.74, 1.] });
+        // Level events 3004 and 3005.
+        let event = if waxed { crate::particles::Event::WaxOff } else { crate::particles::Event::Scrape };
+        self.particles.push(crate::particles::Request::event(p, event, 0));
         true
-    }
-
-    /// Shared visible feedback for block and living-golem wax/scrape actions.
-    pub fn copper_interaction_particles(&mut self, p: IVec3, color: [f32; 4]) {
-        // `ParticleUtils.spawnParticlesOnBlockFaces(.., SCRAPE, 3..5)`.
-        let mut burst =
-            crate::particles::Burst::new(crate::particles::Kind::Effect, p.as_dvec3() + DVec3::splat(0.5), 12);
-        burst.spread = DVec3::splat(0.45);
-        burst.color = Some(color);
-        self.particles.push(crate::particles::Request::Burst(burst));
     }
 
     /// `CopperBulbBlock.checkAndFlip`: on a change of neighbour signal the

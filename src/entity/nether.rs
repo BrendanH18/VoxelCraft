@@ -570,6 +570,7 @@ fn piglin_repellent_block(b: Block) -> bool {
     let fire = utilities::campfire_of(b).filter(|c| c.soul);
     block_or(BlockTag::PiglinRepellents, b, || {
         matches!(b, nb::SOUL_FIRE | nb::SOUL_TORCH)
+            || crate::world::wall_torches::state(b).is_some_and(|(soul, _)| soul)
             || mount_states::lantern_of(b).is_some_and(|l| l.soul)
             || fire.is_some()
     }) && fire.is_none_or(|c| c.lit)
@@ -1459,6 +1460,7 @@ impl Entities {
                     // v1.4 Track 5: a tagged mob keeps its tags.
                     || !m.tags.is_empty()
                     || m.lightning_charged
+                    || m.ignited
                     || m.kind.never_distance_despawns()
                     || m.kind.has_animal_state()
                     || super::camel_husk::mob_mount(m.kind)
@@ -1564,7 +1566,8 @@ impl Entities {
     /// piglins and brutes spawn, persistent and staying near their piece.
     /// Populated bastions are remembered in the level file.
     pub(super) fn populate_bastions<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W, ctx: &Ctx) {
-        if ctx.dimension != Dimension::Nether {
+        // An Overworld made of a Nether biome has bastions too.
+        if ctx.dimension == Dimension::End {
             return;
         }
         self.bastion_timer -= dt;
@@ -1778,7 +1781,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
             return np;
         }
     }
-    let (na, ca) = (super::mob_combat::attack_modifier(new.item), super::mob_combat::attack_modifier(current.item));
+    let (na, ca) = (super::mob_combat::attack_modifier(new), super::mob_combat::attack_modifier(current));
     if na != ca { na > ca } else { replaces_equal(new, current) }
 }
 
@@ -1786,7 +1789,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
 /// `None`. An armor piece its slot won't take goes in an empty main hand.
 pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipment::Slot> {
     use super::equipment::Slot;
-    let mut slot = super::mob_combat::slot_for(stack.item);
+    let mut slot = super::mob_combat::slot_for(m.kind, stack);
     let mut replace = piglin_can_replace(m, stack, slot);
     if slot.is_armor() && !replace {
         slot = Slot::MainHand;
@@ -1826,7 +1829,7 @@ pub(super) fn piglin_wants(m: &Mob, stack: &Stack) -> bool {
         && !is_loved(item)
         && item != Item::GOLD_NUGGET
         && !is_food(item)
-        && piglin_can_replace(m, stack, super::mob_combat::slot_for(item))
+        && piglin_can_replace(m, stack, super::mob_combat::slot_for(m.kind, stack))
 }
 
 impl Entities {
@@ -2260,6 +2263,9 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.age_locked {
         v["age_locked"] = true.into();
     }
+    if m.exhibit {
+        v["exhibit"] = true.into();
+    }
     // v1.0 gap Track 3b: `ForcedAge`, written only once a feeding forced it.
     if m.forced_age != 0 {
         v["forced_age"] = m.forced_age.into();
@@ -2287,6 +2293,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     }
     if m.lightning_charged {
         v["lightning_charged"] = json!(true);
+    }
+    // v1.14 Track 5: `Creeper.addAdditionalSaveData`'s `ignited`.
+    if m.ignited {
+        v["ignited"] = json!(true);
     }
     // v1.9 Track 3: Java's `TicksFrozen`, kept only while frozen.
     if m.ticks_frozen > 0 {
@@ -2441,6 +2451,7 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     {
         v["puff_state"] = json!(a.puff);
     }
+    super::aquatic::variant::save(m, &mut v);
     v
 }
 
@@ -2482,15 +2493,18 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         if kind == MobKind::Pufferfish {
             a.puff = v["puff_state"].as_u64().unwrap_or(0).min(2) as u8;
         }
+        super::aquatic::variant::load(kind, a, v);
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;
+    m.ignited = kind == MobKind::Creeper && v["ignited"] == true;
     m.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
     m.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
     // Before health, which the leader's max health bounds.
     m.attrs = super::zombie::Attrs::load(&v["attributes"]);
     m.baby = v["baby"].as_bool().unwrap_or(false);
     m.age_locked = v["age_locked"] == true;
+    m.exhibit = v["exhibit"] == true;
     // Snifflets take twice as long as other babies to grow up.
     let youngest = if kind == MobKind::Sniffer { -48000 } else { -24000 };
     // A forced dolphin comes of age at up to 24000 (v1.0 gap Track 3b).
@@ -2737,6 +2751,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     m.restore_fall_distance(v["fall_distance"].as_f64().unwrap_or(0.0));
     m.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
+    m.free_itself_after_loading();
     Some(m)
 }
 
@@ -3711,10 +3726,10 @@ mod tests {
         assert!(loaded.mobs.iter().all(|m| m.nether.as_ref().unwrap().home.is_some()));
         run(&mut loaded, &world, &ctx, 2.0);
         assert_eq!(loaded.mobs.len(), residents);
-        // No residents outside the Nether, or on Peaceful.
+        // No residents in the End, or on Peaceful.
         let mut e = Entities::new(8);
-        let overworld = Ctx { dimension: Dimension::Overworld, ..nether(vec![far]) };
-        e.update(0.05, &world, &overworld);
+        let end = Ctx { dimension: Dimension::End, ..nether(vec![far]) };
+        e.update(0.05, &world, &end);
         e.update_difficulty(0.05, &world, &ctx, crate::simulation::difficulty::Difficulty::Peaceful);
         assert!(e.mobs.is_empty());
     }

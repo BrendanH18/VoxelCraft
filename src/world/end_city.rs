@@ -579,7 +579,7 @@ impl Cities {
         out
     }
 
-    /// `/locate structure end_city`: the nearest start within `max_blocks`
+    /// The nearest start within `max_blocks`
     /// of `origin` (horizontal), searched ring by ring of regions.
     pub fn nearest(&self, t: &impl Terrain, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
         let span = SPACING * 16;
@@ -619,11 +619,10 @@ impl super::World {
         if self.remote {
             return;
         }
-        let Some(end) = self.generator.end() else { return };
         let base = pos * CHUNK_SIZE_I;
         let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
         let min = IVec2::new(base.x, base.z);
-        for city in end.cities_near(min, min + IVec2::splat(CHUNK_SIZE_I - 1)) {
+        for city in self.generator.end_cities_near(min, min + IVec2::splat(CHUNK_SIZE_I - 1)) {
             if !city.bounds.intersects(&chunk) {
                 continue;
             }

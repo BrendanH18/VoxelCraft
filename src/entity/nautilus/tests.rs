@@ -384,11 +384,11 @@ fn gear_air_anger_and_variant_survive_save_and_lan() {
 fn nautiluses_spawn_in_javas_ocean_lists_and_depths() {
     use crate::world::terrain::SEA_LEVEL;
     let water = Block::WATER;
-    assert!(spawn_ok(water, water, water, SEA_LEVEL - 5));
-    assert!(spawn_ok(water, water, water, SEA_LEVEL - 25));
-    assert!(!spawn_ok(water, water, water, SEA_LEVEL - 4));
-    assert!(!spawn_ok(water, water, water, SEA_LEVEL - 26));
-    assert!(!spawn_ok(water, Block::SAND, water, SEA_LEVEL - 10));
+    assert!(spawn_ok(water, water, water, SEA_LEVEL - 5, SEA_LEVEL));
+    assert!(spawn_ok(water, water, water, SEA_LEVEL - 25, SEA_LEVEL));
+    assert!(!spawn_ok(water, water, water, SEA_LEVEL - 4, SEA_LEVEL));
+    assert!(!spawn_ok(water, water, water, SEA_LEVEL - 26, SEA_LEVEL));
+    assert!(!spawn_ok(water, Block::SAND, water, SEA_LEVEL - 10, SEA_LEVEL));
     assert!(MobKind::Nautilus.spawns_in(Dimension::Overworld));
     assert!(!MobKind::ZombieNautilus.spawns_in(Dimension::Overworld));
 }

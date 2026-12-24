@@ -279,3 +279,257 @@ fn only_bounded_render_fields_cross_the_wire() {
         assert_eq!(enderman.carried_block, None);
     }
 }
+
+/// v1.14 Track 10: an illager's arms, a vex's charge and a ravager's bite
+/// last less than the second between full looks, so they come with every
+/// pose.
+#[test]
+fn illager_poses_reach_guests_between_refreshes() {
+    use crate::entity::illager::{Spell, State};
+    let act = |kind, weapon: Option<Item>, set: fn(&mut State)| {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        host.equipment.set(Slot::MainHand, weapon.map(|i| Stack::new(i, 1)));
+        host.sky_light = 0.4;
+        transfer(&host, &mut guest, true);
+        let calm = mesh(&guest);
+        set(host.illager.as_mut().unwrap());
+        transfer(&host, &mut guest, false);
+        assert_ne!(calm.skinned(), mesh(&guest).skinned(), "{kind:?} acts");
+        let acting = guest.illager.as_ref().unwrap().look();
+        assert_eq!(acting, host.illager.as_ref().unwrap().look());
+        // A host from before this track sends no arms with the pose.
+        let mut row = json!({});
+        host.write_lan_look(&mut row, false);
+        row.as_object_mut().unwrap().remove("illager");
+        guest.apply_lan_look(&row);
+        assert_eq!(guest.illager.as_ref().unwrap().look(), acting);
+        host.illager = mob(kind).illager;
+        transfer(&host, &mut guest, false);
+        assert_eq!(calm.skinned(), mesh(&guest).skinned(), "{kind:?} is calm again");
+    };
+    let sword = Item::tool(ToolKind::Sword, Tier::Iron);
+    act(MobKind::Pillager, Some(Item::CROSSBOW), |s| (s.charging_crossbow, s.use_ticks) = (true, 15));
+    act(MobKind::Vindicator, Some(Item::tool(ToolKind::Axe, Tier::Iron)), |s| s.aggressive = true);
+    act(MobKind::Evoker, None, |s| (s.spell, s.spell_ticks) = (Spell::Fangs, 40));
+    act(MobKind::Illusioner, Some(Item::BOW), |s| s.aggressive = true);
+    act(MobKind::Vex, Some(sword), |s| s.charging = true);
+    act(MobKind::Ravager, None, |s| s.attack_tick = 6);
+    act(MobKind::Ravager, None, |s| s.stun_tick = 30);
+    act(MobKind::Ravager, None, |s| s.roar_tick = 10);
+}
+
+/// v1.14 Track 10: the golems' and the witch's quick poses, and what the
+/// copper golem carries, on the guest's side.
+#[test]
+fn golem_and_witch_poses_reach_guests_between_refreshes() {
+    let (mut host, mut guest) = (mob(MobKind::IronGolem), mob(MobKind::IronGolem));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    host.attack_anim = 0.35;
+    transfer(&host, &mut guest, false);
+    assert_ne!(calm.skinned(), mesh(&guest).skinned());
+
+    let (mut host, mut guest) = (mob(MobKind::CopperGolem), mob(MobKind::CopperGolem));
+    let s = host.copper_golem.as_mut().unwrap();
+    s.stage = crate::world::copper::Stage::Weathered;
+    s.cargo = Some(Stack::new(Item::DIAMOND, 3));
+    s.antenna = Some(Stack::new(Block::POPPY, 1));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    assert_eq!((calm.held_items().len(), calm.placed_blocks().len()), (1, 1));
+    for (pose, reach, spin) in [(1, 25, 0), (4, 60, 0), (0, 0, 31), (0, 0, 70)] {
+        let s = host.copper_golem.as_mut().unwrap();
+        (s.pose, s.interaction_ticks, s.spin_ticks) = (pose, reach, spin);
+        transfer(&host, &mut guest, false);
+        let s = guest.copper_golem.as_ref().unwrap();
+        assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (pose, reach, spin));
+    }
+    // Out of range from a hostile host: held to the longest of each.
+    guest.apply_lan_look(&json!({"golem": [255, 255, 255]}));
+    let s = guest.copper_golem.as_ref().unwrap();
+    assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (4, 60, copper_golem::SPIN_TICKS));
+    mesh(&guest);
+    guest.apply_lan_look(&json!({"golem": [-1, "x", null]}));
+    let s = guest.copper_golem.as_ref().unwrap();
+    assert_eq!((s.pose, s.interaction_ticks, s.spin_ticks), (0, 0, 0));
+
+    let (mut host, mut guest) = (mob(MobKind::Witch), mob(MobKind::Witch));
+    transfer(&host, &mut guest, true);
+    let calm = mesh(&guest);
+    assert!(calm.held_items().is_empty());
+    host.show_witch_potion(Potion::from_id("fire_resistance"));
+    transfer(&host, &mut guest, false);
+    assert_eq!(guest.witch_potion(), Potion::from_id("fire_resistance"));
+    assert_eq!(mesh(&guest).held_items().len(), 1);
+    assert_ne!(calm.skinned(), mesh(&guest).skinned(), "her nose lifts");
+    host.show_witch_potion(None);
+    transfer(&host, &mut guest, false);
+    assert_eq!(calm.skinned(), mesh(&guest).skinned());
+    guest.apply_lan_look(&json!({"drink": "no_such_potion"}));
+    assert_eq!(guest.witch_potion(), None);
+}
+
+/// v1.14 Track 12: every variant and state of the land and air mobs a host
+/// shows is what its guest draws, coat, layers, tint and pose, and ends on
+/// the guest when it ends on the host.
+#[test]
+fn land_and_air_variants_and_poses_reach_a_guest() {
+    use crate::entity::land_air_look;
+    // Both ends tick their own animations, as the game and a guest do.
+    let settle = |m: &mut Mob| {
+        for _ in 0..40 {
+            m.tick_count += 1;
+            m.tick_anim(DVec3::ZERO);
+        }
+    };
+    for (kind, looks) in [
+        (MobKind::Cat, &["persian:collar_blue", "jellie", "calico:sitting", "siamese:lying"][..]),
+        (MobKind::Ocelot, &["side"]),
+        (MobKind::Fox, &["snow", "sleeping", "snow:sitting", "crouching"]),
+        (MobKind::Parrot, &["blue", "yellow_blue:dancing", "grey:sitting"]),
+        (MobKind::Goat, &["one_horn", "no_horns", "ramming"]),
+        (MobKind::Bee, &["angry", "nectar", "angry:nectar:stung"]),
+        (MobKind::Bat, &["resting", "flying"]),
+        (MobKind::PolarBear, &["standing"]),
+        (MobKind::Panda, &["brown", "lazy:sitting", "eating", "weak:sneezing", "playful:rolling", "scared", "on_back"]),
+        (MobKind::Armadillo, &["rolled", "peeking"]),
+        (MobKind::Allay, &["holding", "dancing"]),
+        (MobKind::Sniffer, &["digging", "sniffing", "scenting", "happy"]),
+        (MobKind::HappyGhast, &["harness_lime", "harness_lime:ridden", "harness_black:ropes"]),
+        (MobKind::Wolf, &["rusty:armor", "ashen:armor_red:high", "woods:tame:armor_blue:low"]),
+    ] {
+        for baby in [false, true] {
+            let fresh = || {
+                let mut m = mob(kind);
+                m.baby = baby;
+                m
+            };
+            for look in looks {
+                let (mut host, mut guest) = (fresh(), fresh());
+                assert!(land_air_look::pose(&mut host, look).is_some(), "{kind:?} {look}");
+                let send = |host: &Mob, guest: &mut Mob| {
+                    let mut row = json!({});
+                    host.write_lan_look(&mut row, true);
+                    let bytes = Packet::State(json!({"mobs":[row]})).encode().unwrap();
+                    let Packet::State(state) = Packet::decode(&bytes[4..]).unwrap() else { panic!("expected a state") };
+                    guest.apply_lan_look(&state["mobs"][0]);
+                };
+                // Twice: a guest eases a fox's crouch from one look to the next.
+                send(&host, &mut guest);
+                send(&host, &mut guest);
+                settle(&mut host);
+                settle(&mut guest);
+                let (a, b) = (mesh(&host), mesh(&guest));
+                assert_eq!(a.skinned(), b.skinned(), "{kind:?} {look} (baby: {baby})");
+                assert_eq!(a.held_items().len(), b.held_items().len(), "{kind:?} {look}");
+                assert_eq!(a.placed_blocks(), b.placed_blocks(), "{kind:?} {look}");
+                for (a, b) in a.held_items().iter().zip(b.held_items()) {
+                    assert_eq!((a.stack.item, a.transform), (b.stack.item, b.transform), "{kind:?} {look}");
+                }
+                // It is over.
+                let mut done = fresh();
+                settle(&mut done);
+                done.uuid = host.uuid;
+                send(&done, &mut guest);
+                send(&done, &mut guest);
+                settle(&mut done);
+                settle(&mut guest);
+                assert_eq!(mesh(&done).skinned(), mesh(&guest).skinned(), "{kind:?} {look} stays on the guest");
+            }
+        }
+    }
+}
+
+/// The optional keys take nothing out of range from a guest's connection.
+#[test]
+fn land_and_air_fields_are_bounded() {
+    for lower in [json!(-1.0), json!(7), json!("1"), json!(null)] {
+        let mut goat = mob(MobKind::Goat);
+        goat.apply_lan_look(&json!({ "lower": lower }));
+        assert!((0.0..=1.0).contains(&goat.animal.as_ref().unwrap().ramming), "{lower}");
+    }
+    let mut panda = mob(MobKind::Panda);
+    for snack in [json!(65536), json!([1, 0, 0, "", 0, null, false]), json!("bamboo")] {
+        panda.apply_lan_look(&json!({ "snack": snack }));
+        assert_eq!(panda.animal.as_ref().unwrap().mouth, None);
+    }
+    let mut parrot = mob(MobKind::Parrot);
+    parrot.apply_lan_look(&json!({ "dancing": 1 }));
+    assert!(!parrot.animal.as_ref().unwrap().dancing);
+    let mut ghast = mob(MobKind::HappyGhast);
+    ghast.apply_lan_look(&json!({ "ropes": "yes" }));
+    assert!(!ghast.happy_ghast.as_ref().unwrap().ropes);
+}
+
+/// v1.14 Track 13: what the host's mob did in `ticks` ticks, streamed to a
+/// guest's copy between two full looks.
+fn stream(host: &mut Mob, guest: &mut Mob, ticks: u32) {
+    for _ in 0..ticks {
+        host.advance_walk(DVec3::ZERO);
+        let mut row = json!({});
+        host.write_lan_look(&mut row, false);
+        guest.tick_count = host.tick_count.wrapping_sub(1);
+        guest.apply_lan_look(&row);
+        guest.animate_replica(crate::entity::motion::TICK);
+    }
+}
+
+/// Whether a mob stands on the ground decides its pose: an axolotl lies
+/// down, a turtle walks on its flippers, birds and bees fold their wings.
+#[test]
+fn guests_know_which_mobs_stand_on_the_ground() {
+    for (kind, baby) in [
+        (MobKind::Axolotl, false),
+        (MobKind::Axolotl, true),
+        (MobKind::Turtle, false),
+        (MobKind::Turtle, true),
+        (MobKind::Chicken, false),
+        (MobKind::Parrot, false),
+        (MobKind::Bee, false),
+        (MobKind::Rabbit, false),
+    ] {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        (host.baby, guest.baby) = (baby, baby);
+        for ground in [true, false] {
+            host.on_ground = ground;
+            stream(&mut host, &mut guest, 15);
+            assert_eq!(guest.on_ground, ground, "{kind:?}");
+            let drawn = |m: &Mob| {
+                let mut mesh = model::EntityMesh::default();
+                model::build(std::slice::from_ref(m), DVec3::NEG_X * 8.0, Vec3::X, 100.0, 0.5, &mut mesh);
+                format!("{:?} {:?}", mesh.skinned(), mesh.boxes())
+            };
+            assert_eq!(drawn(&host), drawn(&guest), "{kind:?} {baby} {ground}");
+        }
+    }
+}
+
+/// A frog's tongue is out for half a second and a full look comes once a
+/// second, so what a water mob does for a moment goes with its pose.
+#[test]
+fn a_water_mob_s_short_poses_reach_guests_between_looks() {
+    type Act = fn(&mut Mob, bool);
+    let set: [(MobKind, Act); 6] = [
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 1 } else { 0 }),
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 3 } else { 0 }),
+        (MobKind::Frog, |m, on| m.frog.as_mut().unwrap().pose = if on { 4 } else { 0 }),
+        (MobKind::GlowSquid, |m, on| m.aquatic.as_mut().unwrap().dark = if on { 100 } else { 0 }),
+        (MobKind::Axolotl, |m, on| m.aquatic.as_mut().unwrap().play_dead = if on { 10.0 } else { 0.0 }),
+        (MobKind::Pufferfish, |m, on| m.aquatic.as_mut().unwrap().puff = if on { 2 } else { 0 }),
+    ];
+    for (i, (kind, act)) in set.into_iter().enumerate() {
+        let (mut host, mut guest) = (mob(kind), mob(kind));
+        (host.in_water, host.block_light) = (kind != MobKind::Frog, 0.0);
+        transfer(&host, &mut guest, true);
+        stream(&mut host, &mut guest, 12);
+        for on in [true, false] {
+            let before = mesh(&guest).skinned().to_vec();
+            act(&mut host, on);
+            // Far enough in for a croak's throat to show.
+            stream(&mut host, &mut guest, if i == 1 && on { 12 } else { 3 });
+            let after = mesh(&guest).skinned().to_vec();
+            assert_eq!(after, mesh(&host).skinned(), "{kind:?} {i} {on}");
+            assert_ne!(after, before, "{kind:?} {i} {on}: it shows");
+        }
+    }
+}

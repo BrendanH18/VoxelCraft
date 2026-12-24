@@ -1,6 +1,7 @@
 //! Entity tick coordination, lifetime and event collection.
 use super::projectile_tick::ProjectileTick;
 use super::*;
+use crate::particles::{Event, Kind, Request, about_body};
 use crate::session::events::{Blow, Fact, Subject, Trigger};
 impl Entities {
     /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s particles for a body
@@ -185,7 +186,7 @@ impl Entities {
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
-            m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
+            m.simulation_active = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {
                 v.active = m.simulation_active;
             }
@@ -304,18 +305,26 @@ impl Entities {
         self.tick_animals(dt as f32, world, ctx, &mut events);
         self.tick_leashes(dt as f32, world, ctx);
         self.tick_boat_leashes(dt as f32, world, ctx);
+        self.tick_ghast_ropes();
         self.tick_llamas(world, ctx);
         // v1.1 Track 4: the snow golems' throws.
         self.snow_golem_throws();
+        self.snow_golems(world);
+        self.drop_sunken_riders(world);
         self.tick_undead_mounts(dt, world, ctx);
         self.piglin_rides(world, ctx);
         self.sense_goals(world);
         // v1.0 gap Track 2c: what the mobs' look goals and brains see.
         self.sense_looks(world);
+        // v1.14 Track 5: spiders and chickens go where their riders want.
+        self.steer_jockeys();
         self.sense_schools();
         self.sense_dolphins(world, &moved);
         // v0.16 Track C: the Wither's server AI before the mobs move.
-        self.wither_tick(dt, world, ctx, &mut events);
+        // v1.14 Track 11: `--still-mobs` holds its fight too.
+        if self.still.is_none() {
+            self.wither_tick(dt, world, ctx, &mut events);
+        }
         // v1.0 gap Track 2b: lowered mob spears stab before the mobs move.
         self.mob_spear_stabs(world, ctx, &mut events);
         if self.still.is_some() {
@@ -325,11 +334,15 @@ impl Entities {
         let mut solids = self.mob_solids();
         let mut i = 0;
         while i < self.mobs.len() {
-            let m = &self.mobs[i];
-            if !m.simulation_active {
+            let m = &mut self.mobs[i];
+            if !m.simulation_active
+                // v1.14 Track 16: a debug world's mobs only die.
+                && !(m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3()) && m.tick_exhibit(dt as f32))
+            {
                 i += 1;
                 continue;
             }
+            let m = &self.mobs[i];
             let resident = matches!(
                 m.kind,
                 MobKind::Allay
@@ -339,7 +352,7 @@ impl Entities {
                     | MobKind::SnowGolem
                     | MobKind::WanderingTrader
                     | MobKind::TraderLlama
-            ) || m.kind.never_distance_despawns()
+            ) || m.kind.never_distance_despawns() && !m.chicken_jockey()
                 || m.kind == MobKind::Warden
                 // v0.16 Track C: `WitherBoss.checkDespawn` only leaves in Peaceful.
                 || m.kind == MobKind::Wither
@@ -347,6 +360,8 @@ impl Entities {
                 || m.persistent
                 // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
                 || m.carried_block.is_some()
+                // v1.14 Track 5: `Mob.requiresCustomPersistence` on a lead.
+                || m.leash.is_some()
                 || m.creaking.as_ref().is_some_and(|s| s.home.is_some())
                 || m.built
                 || m.riding.is_some()
@@ -369,7 +384,7 @@ impl Entities {
             let idle_out = super::raid::no_action_time(m) > 600
                 && near.is_some_and(|d| d > calm * calm)
                 && (!patrolling || near.is_some_and(|d| d > super::raid::PATROL_DESPAWN_SQR));
-            let gone = m.trader.as_ref().is_some_and(|t| t.despawn <= 0.0)
+            let gone = m.trader_leaves()
                 || m.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                 || !resident
                     && (near.is_some_and(|d| d > far * far) || idle_out && self.rng.chance(dt as f32 * 20.0 / 800.0));
@@ -381,21 +396,27 @@ impl Entities {
             }
             let m = &self.mobs[i];
             if gone {
-                if m.dying.is_some_and(|t| t >= mob::DEATH_TIME) {
-                    let mut burst = crate::particles::Burst::new(
-                        crate::particles::Kind::Poof,
-                        m.pos + DVec3::Y * m.shape().height * 0.5,
-                        20,
-                    );
-                    burst.spread = DVec3::new(m.shape().half_width, m.shape().height * 0.5, m.shape().half_width);
-                    burst.forced = true;
-                    burst.velocity_spread = DVec3::splat(0.02);
-                    self.particles.push(crate::particles::Request::Burst(burst));
+                // A creaking that falls to bits leaves no puff.
+                let torn = m.creaking.as_ref().is_some_and(|s| s.teardown > 0.0);
+                if m.dying.is_some_and(|t| t >= mob::DEATH_TIME) && !torn {
+                    // Entity event 60 (`makePoofParticles`).
+                    self.particles.push(about_body(Kind::Poof, m.pos, m.shape(), 20, 0.0));
                 }
                 let dead = self.mobs.swap_remove(i);
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
+                // v1.14 Track 5: a merchant whose time is up lets go of the
+                // llamas that stay.
+                if dead.kind == MobKind::WanderingTrader
+                    && let Some(v) = &dead.villager
+                {
+                    for led in self.led_by_merchant(v.id) {
+                        if self.mobs[led].trader_llama_stays() {
+                            self.take_from_trader(led);
+                        }
+                    }
+                }
                 if dead.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                     && let Some(stack) = dead
                         .wolf_armor
@@ -469,10 +490,15 @@ impl Entities {
                 continue;
             }
             // Fliers never land: they hold still after ten ticks.
+            let uid = self.mobs[i].uid;
+            let look = self.still_looks.iter().find(|(at, _)| *at == uid);
             if let Some(face) = self.still
-                && (self.mobs[i].on_ground || self.still_ticks > 10)
+                && (self.mobs[i].on_ground || self.still_ticks > 10 || look.is_some())
             {
                 self.mobs[i].hold_still(world, face);
+                if let Some((_, look)) = look {
+                    self.mobs[i].keep_capture_look(look);
+                }
                 self.mobs[i].burning = self.still_burning;
                 i += 1;
                 continue;
@@ -494,6 +520,17 @@ impl Entities {
             if let Some((pos, vel, cell, block)) = self.mobs[i].goals.hop.dust.take() {
                 self.particles.push(crate::particles::Request::Sprint { pos, vel, cell, block });
             }
+            // v1.14 Track 8: an enderman's trail where it left, and a
+            // villager glad of its last tick's trades (entity event 14).
+            if let Some(from) = self.mobs[i].teleported.take() {
+                let shape = self.mobs[i].shape();
+                let (width, height) = ((shape.half_width * 2.0) as f32, shape.height as f32);
+                self.particles.push(Request::EntityTeleport { old: from, new: from, width, height });
+            }
+            if self.mobs[i].villager.as_mut().is_some_and(|v| std::mem::take(&mut v.pleased)) {
+                let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
+                self.particles.push(about_body(Kind::HappyVillager, pos, shape, 5, 1.0));
+            }
             // R13b: `TradeWithVillager`'s gaze lock reaches its partner now.
             self.apply_gaze_lock(i);
             // R13b: `HoldGroundAttackGoal`'s shout reaches the raiders now.
@@ -512,18 +549,25 @@ impl Entities {
                 && !tame
                 && (s.tame || rider.is_some() && s.rider.is_none())
             {
-                let mut burst = crate::particles::Burst::new(
-                    if s.tame { crate::particles::Kind::Heart } else { crate::particles::Kind::Angry },
-                    m.pos + DVec3::Y * m.shape().height,
-                    7,
-                );
-                burst.spread = DVec3::new(0.5, 0.5, 0.5);
-                self.particles.push(crate::particles::Request::Burst(burst));
+                // `AbstractHorse.spawnTamingParticles` (entity events 7, 6).
+                let kind = if s.tame { Kind::Heart } else { Kind::Smoke };
+                self.particles.push(about_body(kind, m.pos, m.shape(), 7, 0.5));
             }
-            if m.kind == MobKind::MagmaCube && !grounded && m.on_ground && m.alive() {
-                let mut b = crate::particles::Burst::new(crate::particles::Kind::Flame, m.pos, m.size as u16 * 8);
-                b.spread = DVec3::new(m.shape().half_width, 0.0, m.shape().half_width);
-                self.particles.push(crate::particles::Request::Burst(b));
+            // v1.14 Track 8: `AbstractCubeMob.tick`'s landing (a sulfur
+            // cube's is its own upkeep's).
+            if matches!(m.kind, MobKind::Slime | MobKind::MagmaCube) && !grounded && m.on_ground && m.alive() {
+                let event = if m.kind == MobKind::Slime { Event::SlimeLand } else { Event::MagmaLand };
+                let data = (m.shape().half_width * 200.0).round() as u32;
+                self.particles.push(Request::Event { pos: m.pos, event, data });
+            }
+            // And the dust of the block something fell on.
+            let power = std::mem::take(&mut self.mobs[i].landing_power);
+            if power > 0 {
+                let feet = self.mobs[i].pos;
+                let block = world.block(super::item::below_pos(feet));
+                if let Some(dust) = crate::particles::landing_dust(block, feet, f64::from(power)) {
+                    self.particles.push(dust);
+                }
             }
             // v1.2 Track 7: a splash into water's bubbles and splashes.
             if let Some((movement, sound)) = self.mobs[i].splash.take() {
@@ -537,11 +581,8 @@ impl Entities {
             // when its images shuffle.
             if self.mobs[i].illusion.as_mut().is_some_and(|il| std::mem::take(&mut il.shuffled)) {
                 let shape = self.mobs[i].shape();
-                let mut b = crate::particles::Burst::new(
-                    crate::particles::Kind::Poof,
-                    self.mobs[i].pos + DVec3::Y * (shape.height * 0.5),
-                    16,
-                );
+                let mut b =
+                    crate::particles::Burst::new(Kind::Cloud, self.mobs[i].pos + DVec3::Y * (shape.height * 0.5), 16);
                 b.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
                 self.particles.push(crate::particles::Request::Burst(b));
             }
@@ -618,7 +659,10 @@ impl Entities {
         }
         let dragons_from = events.len();
         let ritual = self.fight.as_ref().is_some_and(|f| f.dragon.is_none() && f.respawn.is_some());
-        self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
+        // v1.14 Track 11: `--still-mobs` holds these in the air.
+        if self.still.is_none() {
+            self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
+        }
         if let Some(fight) = &mut self.fight {
             fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
             // The End's crystals tick with the fight.
@@ -631,6 +675,11 @@ impl Entities {
             }
         } else {
             self.crystal_time = 0.0;
+        }
+        // v1.14 Track 8: level event 2006 where a dragon's fireball burst.
+        let fight = self.fight.iter_mut().flat_map(|f| &mut f.clouds);
+        for cell in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
+            self.particles.push(Request::event(cell, Event::DragonBreath, 0));
         }
         self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
@@ -726,11 +775,6 @@ impl Entities {
                     let mut ball =
                         if large { fireball::Fireball::large(from, dir) } else { fireball::Fireball::new(from, dir) };
                     ball.owner = Some(super::trident::Owner::Mob(shooter));
-                    if large {
-                        let mut burst = crate::particles::Burst::new(crate::particles::Kind::LargeSmoke, from, 6);
-                        burst.spread = DVec3::splat(0.4);
-                        self.particles.push(crate::particles::Request::Burst(burst));
-                    }
                     // R15d (AUT-01b): from its owner, the ghast or blaze.
                     self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
                     self.fireballs.push(ball);
@@ -942,6 +986,12 @@ impl Entities {
                         let cue = crate::event_cues::Cue::FishingBobberSplash;
                         events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: b.pos });
                     }
+                    // v1.14 Track 8: the fish's wake, teasing splashes and bite.
+                    if let Some(sign) = b.sign.take() {
+                        for burst in sign.particles(b.pos).into_iter().flatten() {
+                            self.particles.push(Request::Burst(burst));
+                        }
+                    }
                     if let Some(cell) = b.struck.take() {
                         events.push(super::projectile::block_hit(
                             cell,
@@ -959,8 +1009,10 @@ impl Entities {
             }
         }
         for e in &events {
-            if let EntityEvent::LingeringCloud { pos, potion, owner } = *e {
-                self.clouds.push(super::lingering::Cloud::new(pos, potion, owner));
+            if let EntityEvent::LingeringCloud { pos, potion, own, owner } = *e {
+                let mut cloud = super::lingering::Cloud::new(pos, potion, owner);
+                cloud.own = own;
+                self.clouds.push(cloud);
             }
         }
         events.retain(|e| !matches!(e, EntityEvent::LingeringCloud { .. }));
@@ -1062,7 +1114,14 @@ impl Entities {
                 EntityEvent::Hatched { pos, count, variant } => {
                     for _ in 0..count {
                         self.spawn_baby(MobKind::Chicken, pos);
-                        self.mobs.last_mut().unwrap().set_farm_variant(variant);
+                        let chick = self.mobs.last_mut().unwrap();
+                        chick.set_farm_variant(variant);
+                        // v1.14 Track 3: one that hatches at a wall steps
+                        // clear of it, or doesn't hatch at all.
+                        if !chick.make_room(world, crate::physics::Shape::new(0.0, 0.0)) {
+                            self.mobs.pop();
+                            break;
+                        }
                     }
                 }
                 EntityEvent::ExperienceBurst { pos, toward, points } => self.spawn_xp_toward(pos, toward, points),
@@ -1099,8 +1158,9 @@ impl Entities {
                 return true;
             }
             let alive = item.update_among(dt, world, &solids);
-            // Burnt, not despawned: a bundle spills what it holds.
-            if !alive && item.age < item::LIFETIME {
+            // Burnt or pricked to bits, not despawned or lost to the void: a
+            // bundle spills what it holds (`ItemStack.onDestroyed`).
+            if !alive && item.age < item::LIFETIME && !crate::physics::below_world(world, item.pos) {
                 destroyed.push(*item);
             }
             alive
@@ -1148,14 +1208,6 @@ impl Entities {
             item::merge_active(&mut self.items, |p| world.entity_ticking(p.floor().as_ivec3()));
         }
 
-        let dtf = dt as f32;
-        self.puffs.retain_mut(|p| {
-            p.age += dtf;
-            p.pos += p.vel * dt;
-            p.vel *= 1.0 - (dt * 3.0).min(1.0);
-            p.vel.y += 1.5 * dt;
-            p.age < p.life
-        });
         for e in &events {
             if let EntityEvent::Vibration { pos, event, source } = *e {
                 self.sculk.post(pos, event, source, None);

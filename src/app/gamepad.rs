@@ -29,9 +29,11 @@ use crate::inventory::Stack;
 use crate::player::MoveInput;
 use crate::world::block::Block;
 use voxelcraft::agent::Agent;
+use voxelcraft::rules::GameMode;
 
 pub(super) mod pad_books;
 mod pad_screens;
+mod pad_spectator;
 
 /// Stick travel ignored around the centre, as a fraction of full tilt.
 const DEADZONE: f32 = 0.15;
@@ -44,8 +46,6 @@ const NAV_DELAY: Duration = Duration::from_millis(350);
 const NAV_REPEAT: Duration = Duration::from_millis(120);
 /// Holding B this long drops the rest of the stack.
 const DROP_STACK_HOLD: Duration = Duration::from_millis(500);
-/// How long a controller player's own messages stay up.
-const MESSAGE_TIME: Duration = Duration::from_secs(2);
 
 /// One-shot actions pressed since the last gameplay tick.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,10 +124,6 @@ impl Body {
     pub(super) fn breaking(&self) -> Option<(glam::IVec3, f32)> {
         self.actions.breaking
     }
-    /// Eating progress 0..1.
-    pub(super) fn eating(&self) -> f32 {
-        (self.actions.eat_timer / super::EAT_TIME) as f32
-    }
     /// Lets go of both triggers (opening a screen, sleeping, dying).
     pub(super) fn let_go(&mut self) {
         self.left_held = false;
@@ -148,6 +144,8 @@ struct Seat {
     id: Option<GamepadId>,
     held: Held,
     presses: Vec<Press>,
+    /// v1.14 Track 9: this player's spectator menu.
+    spectator: super::spectator::Bar,
     /// Last trigger states (RT, LT), for press and release edges.
     triggers: (bool, bool),
     /// v1.0 Track 9: RT and LT toggled on, with Attack/Destroy or Use
@@ -169,8 +167,6 @@ struct Seat {
     /// Left-stick menu direction and when it next repeats.
     nav: Option<(Nav, Instant)>,
     body: Body,
-    /// A message for this player's view ("Respawn point set").
-    message: Option<(String, Instant)>,
     /// The lines of the sign side open in [`Menu::Sign`].
     sign_text: [String; 4],
     /// v1.0 second gap round R15: the pages and title of the book and
@@ -247,6 +243,7 @@ impl Seat {
             id,
             held: Held::default(),
             presses: Vec::new(),
+            spectator: Default::default(),
             triggers: (false, false),
             toggled: (false, false),
             drop_since: None,
@@ -258,7 +255,6 @@ impl Seat {
             dialog: None,
             nav: None,
             body: Body::default(),
-            message: None,
             sign_text: Default::default(),
             book_pages: Vec::new(),
             book_title: String::new(),
@@ -520,12 +516,11 @@ impl Pads {
 
 /// What a controller player's view shows of their hands and bed.
 #[derive(Default)]
-pub(super) struct PadView<'a> {
+pub(super) struct PadView {
     pub breaking: Option<(IVec3, f32)>,
     /// Bite progress, 0..1.
     pub eating: f32,
     pub bow: Option<f32>,
-    pub message: Option<&'a str>,
 }
 
 /// Start and the face button that jumps skip the end credits, like Escape and Space.
@@ -574,9 +569,9 @@ impl Pads {
     }
 
     /// v1.0 Track 9: the vehicle stores the seats have open.
-    pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
+    pub(super) fn open_vehicles(&self) -> impl Iterator<Item = (&str, u32)> + '_ {
         self.seats.iter().filter_map(|s| match s.menu {
-            Some(Menu::Items { tab: Tab::Vehicle(id), .. }) => Some(id),
+            Some(Menu::Items { tab: Tab::Vehicle(id), .. }) => Some((s.name.as_str(), id)),
             _ => None,
         })
     }
@@ -842,7 +837,7 @@ impl Game {
             .ok_or("No free player profile")?;
         self.resume_profile(&name)?;
         if !self.agents.players.contains_key(&name) {
-            let mut agent = Agent::new(self.beside_host());
+            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
             agent.session.player.yaw = self.session.player.yaw;
             // v1.0 R17d: a new player starts in the world's default game mode.
             agent.set_mode(self.default_mode);
@@ -859,19 +854,72 @@ impl Game {
         Ok(name)
     }
 
+    /// Where a new player in `mode` starts: beside the host, or without one,
+    /// on a dedicated server, at the world spawn (`PlayerSpawnFinder`).
+    pub(super) fn newcomer_place(&mut self, mode: GameMode) -> DVec3 {
+        if self.has_host() { self.beside_host(mode) } else { self.world_spawn_point(mode) }
+    }
+
     /// A free standing spot next to the host, or the host's own (players
     /// don't collide, but a shared spot puts the camera inside the host).
-    pub(super) fn beside_host(&self) -> DVec3 {
+    /// v1.14 Track 3: for everyone the game stands beside the host, joining
+    /// or following it to another level. All but a new controller player
+    /// used to be put two blocks east of it, whatever was there: in a tunnel
+    /// that is inside the rock, where they now smother. A host in the air
+    /// flies, which nobody new does: they start on the ground or in the
+    /// water under it, or over the void and lava at the world spawn.
+    pub(super) fn beside_host(&mut self, mode: GameMode) -> DVec3 {
+        use voxelcraft::{physics, player::SHAPE, world::hazards};
         let host = self.session.player.pos;
-        let open = |p: IVec3| self.world.get_block(p).is_some_and(|b| !b.is_solid());
-        [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
+        let world = &self.world;
+        let block = |p: DVec3| world.block_or_void(p.floor().as_ivec3());
+        let free = |p: DVec3, shape| !physics::overlaps_solid(world, p, shape);
+        let safe = |p: DVec3| {
+            let (min, max) = SHAPE.aabb(p - DVec3::Y * 0.5);
+            let under = p - DVec3::Y;
+            ![p, under].iter().any(|&p| block(p).is_some_and(|b| b.is_lava() || b.is_fire()))
+                && hazards::touching(world, min, max) == hazards::Contact::default()
+                && !hazards::hot_floor(world, under.floor().as_ivec3())
+        };
+        let stands = |p: &DVec3| {
+            let solid = |up: f64| block(*p + DVec3::Y * up).map(|b| b.is_solid());
+            (solid(0.0), solid(1.0), solid(-1.0)) == (Some(false), Some(false), Some(true))
+                && free(*p, SHAPE)
+                && safe(*p)
+        };
+        let beside = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]
             .into_iter()
             .map(|(x, z)| host + DVec3::new(x as f64, 0.0, z as f64))
-            .find(|p| {
-                let feet = p.floor().as_ivec3();
-                open(feet) && open(feet + IVec3::Y) && !open(feet - IVec3::Y)
-            })
-            .unwrap_or(host)
+            .find(stands);
+        if let Some(at) = beside {
+            return at;
+        }
+        // A host may crawl. One in the rock itself, spectating, is no place
+        // for a body: then it is the first room above.
+        if !free(host, physics::Shape::new(SHAPE.half_width, 0.6)) {
+            let above = (host.y.floor() as i32..world.max_y()).map(|y| host.with_y(f64::from(y))).find(stands);
+            return above.unwrap_or(host);
+        }
+        // Where the host stands, swims or climbs nobody falls.
+        let lava = |p: DVec3| block(p).is_some_and(|b| b.is_lava());
+        let holds = |p: DVec3| block(p).is_none_or(|b| b.is_solid() || b.holds_water() || b.is_climbable());
+        if mode == GameMode::Spectator || (holds(host) || holds(host - DVec3::Y)) && !lava(host) {
+            return host;
+        }
+        let ends = |p: DVec3| {
+            block(p).is_none_or(|b| b.holds_water() || b.is_climbable() || b.is_lava())
+                || block(p - DVec3::Y).is_none_or(|b| b.is_solid())
+        };
+        let landing = (world.min_y()..=host.y.floor() as i32)
+            .rev()
+            .map(|y| DVec3::new(host.x.floor() + 0.5, f64::from(y), host.z.floor() + 0.5))
+            .find(|&p| ends(p))
+            .filter(|&p| free(p, SHAPE) && safe(p));
+        match landing {
+            Some(at) => at,
+            None if self.dimension == crate::world::terrain::Dimension::Overworld => self.world_spawn_point(mode),
+            None => host,
+        }
     }
 
     /// Free the seat and its view. The profile stays saved for next time.
@@ -881,7 +929,7 @@ impl Game {
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.active = false;
             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-            bot.agent.disconnect(&mut self.mobs.entities);
+            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
         }
         self.track_leaving(name, None);
     }
@@ -896,6 +944,13 @@ impl Game {
             (false, true) => Press::UseDown,
             (false, false) => Press::UseUp,
         };
+        self.pads.seats.last_mut().unwrap().presses.push(press);
+    }
+
+    /// Its hotbar buttons, RB for the slot to the right.
+    #[cfg(test)]
+    pub(super) fn press_pad_hotbar(&mut self, right: bool) {
+        let press = if right { Press::Next } else { Press::Previous };
         self.pads.seats.last_mut().unwrap().presses.push(press);
     }
 
@@ -974,7 +1029,7 @@ impl Game {
     }
 
     /// One menu press. Returns whether the player left the game.
-    fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
+    pub(super) fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
         let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
@@ -1081,7 +1136,7 @@ impl Game {
     }
 
     /// Hands, bed and messages of a controller player, for their view.
-    pub(super) fn pad_view(&self, name: &str) -> Option<PadView<'_>> {
+    pub(super) fn pad_view(&self, name: &str) -> Option<PadView> {
         let seat = self.pads.seats.iter().find(|s| s.name == name)?;
         let a = &seat.body.actions;
         let session = &self.agents.players.get(name)?.agent.session;
@@ -1089,7 +1144,6 @@ impl Game {
             breaking: a.breaking,
             eating: (a.eat_timer / super::EAT_TIME) as f32,
             bow: session.draw_power(a.selected),
-            message: seat.message.as_ref().filter(|(_, t)| t.elapsed() < MESSAGE_TIME).map(|(m, _)| m.as_str()),
         })
     }
 
@@ -1156,9 +1210,11 @@ impl Game {
                 continue;
             }
             let mut presses = Vec::new();
+            let spectates = agent.session.mode == super::GameMode::Spectator;
             for action in tick.actions {
                 match action {
                     Press::Camera => bot.camera.cycle(),
+                    Press::Next | Press::Previous if spectates => presses.push(action),
                     Press::Next => agent.selected = (agent.selected + 1) % 9,
                     Press::Previous => agent.selected = (agent.selected + 8) % 9,
                     other => presses.push(other),
@@ -1172,6 +1228,9 @@ impl Game {
             let fighter = super::lan::PlayerRef::Agent(name.clone());
             let mut requests = Vec::new();
             for press in presses {
+                if spectates && self.pad_spectates(i, press) {
+                    continue;
+                }
                 let done = match press {
                     Press::MineDown => {
                         let (slot, sprint, interact) = self.agent_attack_context(&name);
@@ -1209,7 +1268,7 @@ impl Game {
         use voxelcraft::session::interact::Used;
         let name = self.pads.seats[i].name.clone();
         match request {
-            Request::Popup(text) | Request::Overlay(text) => self.pads.seats[i].message = Some((text, Instant::now())),
+            Request::Popup(text) | Request::Overlay(text) => self.pad_message(&name, text),
             Request::StopSprint => self.stop_sprint(&name),
             Request::Smash(smash) => {
                 if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -1230,10 +1289,9 @@ impl Game {
                 self.start_pad_trade(i, id);
             }
             Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => self.pad_use_block(i, cell),
-            // v1.1 Track 5: "… is locked!" on the shared screen.
+            // v1.1 Track 5: "… is locked!" over their own hotbar.
             Request::Open(Used::Locked { cell }) => {
-                let name = super::hud::locked_name(&self.world, cell);
-                self.show_popup(&format!("{name} is locked!"));
+                self.pad_message(&name, format!("{} is locked!", super::hud::locked_name(&self.world, cell)));
             }
             Request::Open(Used::EditSign { cell, front }) => {
                 let Some((sign, entity)) = self.world.sign_at(cell) else { return };
@@ -1250,6 +1308,10 @@ impl Game {
             }) => {
                 self.pads.seats[i].open(Menu::items(Tab::EnderChest(cell)));
             }
+            Request::Open(Used::Utility {
+                effect: voxelcraft::world::utilities::interact::Effect::AnchorSpawn,
+                ..
+            }) => self.tell_spawn_set(&super::lan::PlayerRef::Agent(name)),
             // v1.0 second gap round R15 (AUT-04c): lecterns and books.
             Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
             Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
@@ -1599,6 +1661,10 @@ impl Game {
         let Some(bot) = self.agents.players.get_mut(name) else { return };
         let slot = bot.agent.selected;
         let s = &mut bot.agent.session;
+        // `Minecraft.handleKeybinds`: a spectator drops nothing.
+        if !s.mode.can_interact() {
+            return;
+        }
         let Some(stack) = s.inventory.slots[slot] else { return };
         let count = if whole_stack { stack.count } else { 1 };
         if s.refuses_drop(Stack { count, ..stack }) {
@@ -1649,8 +1715,8 @@ impl Game {
         }
     }
 
-    /// Lies controller player `i` down in the bed at `pos`, if the host's
-    /// bed rules allow (night or rain, no monsters, not in the Nether).
+    /// Lies controller player `i` down in the bed at `pos`, if the rules
+    /// everyone shares allow it ([`Game::agent_use_bed`]).
     fn pad_sleep(&mut self, i: usize, pos: IVec3) {
         let name = self.pads.seats[i].name.clone();
         let (slept, message) = self.agent_use_bed(&name, pos);
@@ -1659,7 +1725,7 @@ impl Game {
             seat.body.let_go();
         }
         if let Some(message) = message {
-            seat.message = Some((message, Instant::now()));
+            self.pad_message(&name, message);
         }
     }
 
@@ -1676,16 +1742,18 @@ impl Game {
     fn respawn_pad(&mut self, i: usize) -> bool {
         let name = self.pads.seats[i].name.clone();
         let Some(missing) = self.respawn_from_screen(&name) else { return false };
-        let seat = &mut self.pads.seats[i];
         if missing {
-            seat.message = Some(("Your home bed was missing".into(), Instant::now()));
+            self.pad_message(&name, "Your home bed was missing".into());
         }
+        let seat = &mut self.pads.seats[i];
         seat.sneaking = false;
         seat.body = Body::default();
         true
     }
 }
 
+#[cfg(test)]
+mod beside_tests;
 #[cfg(test)]
 mod seat_tests;
 #[cfg(test)]

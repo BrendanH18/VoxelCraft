@@ -120,7 +120,6 @@ fn tabs_labels_settings_and_constants_match_java() {
     for (ours, key) in [
         (book::SHOWING_ALL, "gui.recipebook.toggleRecipes.all"),
         (book::SEARCH_HINT, "gui.recipebook.search_hint"),
-        (book::MORE_RECIPES, "gui.recipebook.moreRecipes"),
         (book::NEXT_PAGE, "gui.recipebook.next_page"),
         (book::PREVIOUS_PAGE, "gui.recipebook.previous_page"),
         (book::TOAST_TITLE, "recipe.toast.title"),
@@ -128,6 +127,11 @@ fn tabs_labels_settings_and_constants_match_java() {
     ] {
         assert_eq!(ours, labels[key].as_str().unwrap(), "{key}");
     }
+    // 26.4.1's en_us.json hyphenates `gui.recipebook.moreRecipes`, "Right
+    // Click for More" in this fixture's 26.3, and adds `.keyboard`.
+    assert_eq!(labels["gui.recipebook.moreRecipes"], "Right Click for More");
+    assert_eq!(book::MORE_RECIPES, "Right-Click for More");
+    assert_eq!(book::MORE_RECIPES_KEYBOARD, "Control + Enter for More");
     let c = &f["constants"];
     assert_eq!(book::IMAGE_WIDTH, c["RecipeBookComponent"]["IMAGE_WIDTH"].as_f64().unwrap() as f32);
     assert_eq!(book::IMAGE_HEIGHT, c["RecipeBookComponent"]["IMAGE_HEIGHT"].as_f64().unwrap() as f32);

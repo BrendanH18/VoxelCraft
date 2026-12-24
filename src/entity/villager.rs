@@ -243,6 +243,9 @@ pub struct Villager {
     /// Host-only discount retained for compatibility with old saves.
     pub reputation: i16,
     pub(super) last_slept: Option<i64>,
+    /// v1.14 Track 4: the game time a player turned it out of bed
+    /// (`LAST_WOKEN`), which keeps it up for a while.
+    pub(super) last_woken: Option<i64>,
     pub(super) golem_seen: f32,
     /// The 8-slot inventory (`AbstractVillager.inventory`, saved as `food`:
     /// older saves hold only food; v1.0 gap Track 2g adds seeds, wheat and
@@ -280,6 +283,9 @@ pub struct Villager {
     pub meeting: Option<IVec3>,
     /// Java `lastGossipTime` (absolute ticks); gossip waits 1200 ticks.
     pub(super) last_gossip: Option<i64>,
+    /// v1.14 Track 8: it traded since its last tick (`lastTradedPlayer`).
+    /// Not saved, as in Java.
+    pub(super) pleased: bool,
     seed: u64,
     /// Java `lastRestockCheckDay`: the day the last restock check saw.
     restock_day: i64,
@@ -387,6 +393,11 @@ impl Mob {
 }
 
 impl Villager {
+    /// v1.14 Track 4: `SleepInBed.checkExtraStartConditions`' `LAST_WOKEN`.
+    fn just_woken(&self, now: i64) -> bool {
+        self.last_woken.is_some_and(|t| (0..super::bedside::UP_AFTER_WAKING).contains(&now.saturating_sub(t)))
+    }
+
     pub fn new(id: u64, seed: u64) -> Self {
         Self {
             id,
@@ -408,6 +419,7 @@ impl Villager {
             active: true,
             reputation: 0,
             last_slept: None,
+            last_woken: None,
             golem_seen: 0.0,
             food: [None; 8],
             food_level: 0,
@@ -426,6 +438,7 @@ impl Villager {
             gossip: Default::default(),
             meeting: None,
             last_gossip: None,
+            pleased: false,
             restock_day: 0,
             restocks: 0,
             last_restock: 0,
@@ -1035,28 +1048,34 @@ pub(super) fn sleepable(b: crate::world::block::Block) -> bool {
     block_or(BlockTag::VillagersCanSleepOnBed, b, || b.is_bed())
 }
 
-/// Where a sleeping villager lies: the head half's centre on top of the mattress, turned so
-/// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
-/// toward the pillow). `None` if the bed's foot half cannot be found.
-fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)> {
+/// The step from a bed's head half `head` to its foot half, `None` if the
+/// foot cannot be found.
+pub(super) fn toward_foot<W: crate::physics::BlockSource + ?Sized>(world: &W, head: IVec3) -> Option<IVec3> {
     let half = world.block(head)?;
     let color = half.bed_color()?;
     // v1.2 Track 8: either foot state of the colour (facing kept or not).
     let is_foot = |b: crate::world::block::Block| b.bed_color() == Some(color) && !b.is_bed_head();
-    let toward = match crate::world::bed_facing::facing(half) {
+    match crate::world::bed_facing::facing(half) {
         Some(f) => Some(-f.offset()).filter(|o| world.block(head + *o).is_some_and(is_foot)),
         None => crate::world::block::Facing::ALL
             .into_iter()
             .map(crate::world::block::Facing::offset)
             .find(|o| o.y == 0 && world.block(head + *o).is_some_and(is_foot)),
-    }?;
-    let at = DVec3::new(
-        head.x as f64 + 0.5,
-        head.y as f64 + crate::world::block::Block::BED_FOOT.height(),
-        head.z as f64 + 0.5,
-    );
+    }
+}
+
+/// Where a villager asleep in the bed whose head half is `head` lies: the
+/// head half's centre, on top of the mattress.
+pub(super) fn lies_at(head: IVec3) -> DVec3 {
+    DVec3::new(head.x as f64 + 0.5, head.y as f64 + crate::world::block::Block::BED_FOOT.height(), head.z as f64 + 0.5)
+}
+
+/// Where a sleeping villager lies ([`lies_at`]), turned so the body stretches toward the
+/// foot (Java's `SLEEPING` pose; the renderer lays the head toward the pillow).
+fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)> {
+    let toward = toward_foot(world, head)?;
     // The model lies with its head along (-sin yaw, cos yaw); the pillow end is away from the foot.
-    Some((at, (toward.x as f32).atan2(-(toward.z as f32))))
+    Some((lies_at(head), (toward.x as f32).atan2(-(toward.z as f32))))
 }
 impl Entities {
     /// Resolve deferred exploration modifiers before the merchant screen opens.
@@ -1197,6 +1216,7 @@ impl Entities {
         let m =
             self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
         let xp = traded?;
+        m.villager.as_mut().unwrap().pleased = m.kind == MobKind::Villager;
         m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
@@ -1225,6 +1245,7 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let taken = v.take_from_payment(payment, hint, owner)?;
+        v.pleased = m.kind == MobKind::Villager;
         m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // R16c: `notifyTrade` holds the next call (and trade sound) off.
         let interval = super::mob_steps::ambient_interval(m.kind, false);
@@ -1411,6 +1432,8 @@ impl Entities {
                 R::Camel => {}
                 _ => m.persistent = true,
             }
+            let i = self.mobs.len() - 1;
+            self.finalize_biome_variant(world, i, p);
         }
     }
 
@@ -1685,6 +1708,7 @@ impl Entities {
                 && !v.fleeing
                 && v.bell_hide <= 0.0
                 && !v.trading
+                && !v.just_woken(now)
                 && let Some(p) = v.home
             {
                 v.sleeping = m.pos.distance_squared(p.as_dvec3() + DVec3::new(0.5, 0.6, 0.5)) < 2.25
@@ -1734,6 +1758,9 @@ impl Entities {
                     if let Some(uid) = m.enderman_angry_mob().filter(|_| m.kind == MobKind::IronGolem) {
                         saved["anger_mob"] = json!(uid);
                     }
+                    if m.kind == MobKind::TraderLlama {
+                        super::trader_llama::save(m, &mut saved);
+                    }
                     if m.attributes() != super::zombie::Attrs::default() {
                         saved["attributes"] = m.attrs.save();
                     }
@@ -1750,6 +1777,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 MobKind::Villager | MobKind::ZombieVillager | MobKind::WanderingTrader => {
@@ -1769,6 +1797,12 @@ impl Entities {
                     // R13: times still on an older save's day clock.
                     if v.day_clock {
                         saved["day_clock"] = json!(true);
+                    }
+                    // v1.14 Track 4: `LAST_WOKEN`, written only while it matters
+                    // (a level that hasn't ticked yet doesn't know the time).
+                    let recent = |t: &i64| self.game_time.saturating_sub(*t) < super::bedside::UP_AFTER_WAKING;
+                    if let Some(t) = v.last_woken.filter(recent) {
+                        saved["woken"] = json!(t);
                     }
                     // R13: `POTENTIAL_JOB_SITE` and memories of another dimension.
                     if let Some(p) = v.potential_job {
@@ -1796,6 +1830,7 @@ impl Entities {
                     if m.saved_fall_distance() > 0.0 {
                         saved["fall_distance"] = json!(m.saved_fall_distance());
                     }
+                    super::debug_grid::save(m, &mut saved);
                     Some(saved)
                 }
                 _ => None,
@@ -1866,6 +1901,9 @@ impl Entities {
                         m.trader = Some(Box::new(super::wandering_trader::Trader::load(&a["trader"], p)?));
                     }
                     m.health = health.min(kind.max_health());
+                    if kind == MobKind::TraderLlama {
+                        super::trader_llama::load(&mut m, a, health)?;
+                    }
                     m.built = a["built"].as_bool().unwrap_or(false);
                     m.sheared = a["sheared"].as_bool().unwrap_or(false);
                     // v1.2 integration: a player-built iron golem never
@@ -1932,6 +1970,7 @@ impl Entities {
                 v.food_level = a["food_level"].as_u64().unwrap_or(0).min(15) as u8;
                 v.bell_hide = a["bell_hide"].as_f64().unwrap_or(0.0).clamp(0.0, 15.0) as f32;
                 v.last_slept = a["slept"].as_i64();
+                v.last_woken = a["woken"].as_i64();
                 v.golem_seen = a["golem_seen"].as_f64().unwrap_or(0.0).clamp(0.0, 30.0) as f32;
                 v.gossip = super::villager_gossip::Gossip::load(&a["gossip"]);
                 v.day_clock = game_clock.is_none() || a["day_clock"] == true;
@@ -1989,8 +2028,10 @@ impl Entities {
             if let Some(mut m) = load() {
                 m.effects = crate::simulation::effects::Effects::deserialize(a["effects"].as_str().unwrap_or(""));
                 super::leash::load(&mut m, &a["identity"]);
+                super::debug_grid::load(&mut m, a);
                 m.riding = a["riding"].as_u64().and_then(|u| u32::try_from(u).ok());
                 m.restore_fall_distance(a["fall_distance"].as_f64().unwrap_or(0.0));
+                m.free_itself_after_loading();
                 // v1.0 Track 3b: the uid it had, unless another mob has it.
                 if let Some(uid) = a["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|&u| u != 0)
                     && !self.mobs.iter().any(|o| o.uid == uid)
@@ -2651,6 +2692,7 @@ mod map_tests {
     }
     #[test]
     fn cartographer_explorer_offer_points_at_located_monument_and_reloads() {
+        use crate::world::structure_search::{Target, find};
         let generator = Arc::new(Generator::new(42));
         let mut world = World::new_headless(generator.clone(), Default::default(), 1);
         let mut entities = Entities::new(42);
@@ -2678,10 +2720,8 @@ mod map_tests {
         assert_eq!(offer.cost, Stack::new(Item::EMERALD, 13));
         assert_eq!(offer.second, Some(Stack::new(Item::COMPASS, 1)));
         let data = &world.maps.maps[&offer.output.map_id.unwrap()];
-        let target = generator
-            .temples
-            .locate_rings(&generator, &[crate::world::temples::Kind::Monument], IVec3::new(0, 80, 0), 100)
-            .unwrap();
+        let monument = Target::Temple(crate::world::temples::Kind::Monument);
+        let target = find(&generator, &[monument], IVec3::new(0, 80, 0), 100, &|_| false).unwrap();
         assert_eq!((data.decorations[0].x, data.decorations[0].z), (target.x as f64, target.z as f64));
         let saved = entities.villagers_to_string();
         let mut loaded = Entities::new(42);
@@ -2865,6 +2905,58 @@ mod resident_tests {
         assert!(reloaded.mobs.is_empty(), "a reloaded world respawned {:?}", reloaded.mobs.len());
     }
 
+    /// v1.14 Track 5: `SinglePoolElement` places its mobs with
+    /// `setFinalizeEntities(true)`: a village's animals take the climate's
+    /// colours, and a zombie villager that is a baby may ride a chicken.
+    #[test]
+    fn a_villages_mobs_are_finalized_for_their_biome() {
+        use crate::content::farm_variant::FarmVariant;
+        use crate::world::terrain::Biome;
+        struct Cold(Village);
+        impl BlockSource for Cold {
+            fn block(&self, p: IVec3) -> Option<Block> {
+                self.0.block(p)
+            }
+            fn block_biome(&self, _: IVec3) -> Option<Biome> {
+                Some(Biome::SnowyPlains)
+            }
+        }
+        impl MobWorld for Cold {
+            fn loaded(&self, _: IVec3) -> bool {
+                true
+            }
+            fn surface(&self, _: i32, _: i32) -> Option<i32> {
+                Some(-1)
+            }
+            fn exposed(&self, _: IVec3) -> bool {
+                true
+            }
+            fn village_residents(&self, visit: &mut dyn FnMut(IVec3, Resident)) {
+                self.0.village_residents(visit)
+            }
+        }
+        let kinds = ["cow:persistent", "pig:persistent", "sheep:persistent", "zombie_villager:none:snow:persistent"];
+        let residents =
+            (0..8000).map(|i| (IVec3::new(i * 8, 0, 0), Resident::parse(kinds[i as usize % 4]).unwrap())).collect();
+        let w = Cold(Village(residents));
+        let mut e = Entities::new(7);
+        e.populate_village_residents(&w, Difficulty::Normal);
+        let of = |kind| e.mobs.iter().filter(move |m: &&Mob| m.kind == kind);
+        for kind in [MobKind::Cow, MobKind::Pig] {
+            assert_eq!(of(kind).count(), 2000);
+            assert!(of(kind).all(|m| m.farm_variant() == FarmVariant::Cold && m.persistent));
+        }
+        let black = of(MobKind::Sheep).filter(|m| m.wool_color == crate::color::DyeColor::Black).count();
+        assert!((1550..=1720).contains(&black), "{black} of 2000");
+        assert_eq!(of(MobKind::ZombieVillager).count(), 2000);
+        assert!(of(MobKind::ZombieVillager).all(|m| m.persistent));
+        let riding = of(MobKind::ZombieVillager).filter(|m| m.riding.is_some()).count();
+        let babies = of(MobKind::ZombieVillager).filter(|m| m.baby).count();
+        assert!((1..=30).contains(&riding), "{riding} of {babies} babies");
+        assert_eq!(of(MobKind::Chicken).filter(|m| m.chicken_jockey() && !m.persistent).count(), riding);
+        assert_eq!(e.mobs.len(), 8000 + riding);
+    }
+
     /// R8c: loaded but not ticking (beyond the simulation distance), a
     /// generation 7 village's residents arrive with their chunk, as Java's
     /// `postProcess` adds them; earlier generations wait for the tick.
@@ -2957,6 +3049,51 @@ mod merchant_menu_tests {
         // Swapped slots pay too (`getRecipeFor(buyB, buyA)`).
         assert_eq!(v.sell_item(with_book, Some(3), host), (Some((3, true)), Some(Stack::new(Item::PAPER, 9))));
         assert!(!v.satisfied_by(3, Some(Stack::new(Item::EMERALD, 2)), Some(Stack::new(Item::BOOK, 1)), host));
+    }
+
+    /// v1.14 Track 8: `Villager.customServerAiStep`'s entity event 14 the
+    /// tick after its trades: five green stars, however many it made.
+    #[test]
+    fn a_villager_is_pleased_with_a_trade() {
+        use crate::entity::{Ctx, Entities, Target};
+        use crate::particles::{Kind, Request};
+        let world = crate::physics::test_util::Grid::flat(64);
+        let ctx = Ctx {
+            players: vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 64.0, 0.5), true)],
+            daylight: 1.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        for (kind, pleased) in [(MobKind::Villager, 1), (MobKind::WanderingTrader, 0)] {
+            let mut e = Entities::new(5);
+            e.spawn(kind, DVec3::new(0.5, 64.0, 0.5));
+            let mut v = farmer();
+            v.wandering = kind == MobKind::WanderingTrader;
+            // Experienced, so it keeps its trade without a workstation.
+            v.xp = 1;
+            let id = v.id;
+            e.mobs[0].villager = Some(Box::new(v));
+            let stars = |e: &mut Entities, ticks: usize| {
+                for _ in 0..ticks {
+                    e.update(0.05, &world, &ctx);
+                }
+                let green =
+                    |r: &Request| matches!(r, Request::Burst(b) if b.kind == Kind::HappyVillager && b.count == 5);
+                e.particles.drain().filter(green).count()
+            };
+            assert_eq!(stars(&mut e, 3), 0);
+            let mut pay = [Some(Stack::new(Item::EMERALD, 2)), None];
+            for _ in 0..2 {
+                assert!(e.take_trade(id, &mut pay, None, PlayerId::HOST).is_some());
+            }
+            assert_eq!(stars(&mut e, 3), pleased, "{kind:?}");
+            let mut inventory = Inventory::default();
+            inventory.slots[0] = Some(Stack::new(Item::EMERALD, 1));
+            e.trade_for(id, 2, &mut inventory, PlayerId::HOST).unwrap();
+            assert_eq!(stars(&mut e, 3), pleased, "{kind:?}");
+        }
     }
 
     #[test]

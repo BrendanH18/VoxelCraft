@@ -6,9 +6,20 @@
 use super::FrameParams;
 use crate::world::{
     nether::LAVA_SEA,
-    terrain::{Dimension, SEA_LEVEL},
+    terrain::{Dimension, SEA_LEVEL, options::FLAT_SEA_LEVEL},
 };
 use voxelcraft::atmosphere::{self, Medium};
+
+/// The height of the sea the Overworld's air is laid over.
+pub(super) fn sea_level(p: &FrameParams) -> f64 {
+    f64::from(if p.flat && p.dimension == Dimension::Overworld { FLAT_SEA_LEVEL } else { SEA_LEVEL })
+}
+
+/// How far the void's darkness has closed in on the eye, 0 to 1.
+pub(super) fn void_darkness(p: &FrameParams) -> f32 {
+    let range = atmosphere::void_darkness_range(p.flat);
+    ((range + atmosphere::dimension(p.dimension).min_y - p.camera.y as f32) / range).clamp(0.0, 1.0)
+}
 
 /// How much of the detailed sky `p` shows, 0 to 1. Water, lava and powder
 /// snow keep Java's fog. So do Blindness, Darkness and the void, which
@@ -18,8 +29,7 @@ pub(super) fn detail(p: &FrameParams) -> f32 {
         return 0.0;
     }
     let d = atmosphere::dimension(p.dimension);
-    let depth = (atmosphere::VOID_DARKNESS_RANGE + d.min_y - p.camera.y as f32) / atmosphere::VOID_DARKNESS_RANGE;
-    let open = 1.0 - depth.clamp(0.0, 1.0);
+    let open = 1.0 - void_darkness(p);
     // Java's fog in clear air ends here at its nearest, in full rain.
     let nearest = (d.fog_end - 256.0).max(d.fog_end.min(96.0));
     if p.fog_start <= d.fog_start && p.fog_end >= nearest {
@@ -35,9 +45,7 @@ pub(super) fn detail(p: &FrameParams) -> f32 {
 /// sea. The End keeps its flash.
 pub(super) fn inputs(p: &FrameParams) -> [f32; 4] {
     match p.dimension {
-        Dimension::Overworld => {
-            [(p.camera.y - f64::from(SEA_LEVEL)) as f32, mist(p), 0.0, f32::from(lightning_flash(p))]
-        }
+        Dimension::Overworld => [(p.camera.y - sea_level(p)) as f32, mist(p), 0.0, f32::from(lightning_flash(p))],
         Dimension::Nether => [(p.camera.y - f64::from(LAVA_SEA + 1)) as f32, 0.0, 0.0, 0.0],
         Dimension::End => p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
     }
@@ -54,7 +62,7 @@ pub(super) fn mist(p: &FrameParams) -> f32 {
         t * t * (3.0 - 2.0 * t)
     };
     let dawn = smooth(-0.30, -0.02, p.sun_dir.y) * (1.0 - smooth(0.10, 0.36, p.sun_dir.y));
-    let above = smooth(-14.0, -2.0, (p.camera.y - f64::from(SEA_LEVEL)) as f32);
+    let above = smooth(-14.0, -2.0, (p.camera.y - sea_level(p)) as f32);
     dawn * above * (1.0 - p.rain.clamp(0.0, 1.0))
 }
 

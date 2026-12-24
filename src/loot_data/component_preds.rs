@@ -325,26 +325,24 @@ impl More {
                 song.as_ref().is_none_or(|s| s.has("jukebox_song", have))
             }
             More::Potions(potions, list) => {
-                if !has_default(stack, "potion_contents") {
-                    return false;
-                }
-                let potion = potion_of(stack);
+                // v1.14 Track 6: with the stack's own effects.
+                let Some(contents) = stack.potion_contents() else { return false };
+                let potion = contents.potion;
                 if let Some(ids) = potions
                     && !potion.is_some_and(|p| ids.has("potion", p.info().id))
                 {
                     return false;
                 }
-                // `PotionContents.getAllEffects`: the potion's instances,
-                // neither ambient nor hidden.
-                let all: Vec<(String, u8, u32)> =
-                    potion.into_iter().flat_map(|p| p.effects()).map(|(e, a, d)| (full_id(e.id()), a, d)).collect();
+                // `PotionContents.getAllEffects`.
+                let all: Vec<_> = contents.effects().collect();
                 list.as_ref().is_none_or(|c| {
-                    c.test(&all, |map, (id, amplifier, duration)| {
-                        map.iter().find(|e| e.id == *id).is_some_and(|e| {
-                            e.amplifier.is_none_or(|b| b.matches(f64::from(*amplifier)))
-                                && e.duration.is_none_or(|b| b.matches(f64::from(*duration)))
-                                && e.ambient.is_none_or(|a| !a)
-                                && e.visible.is_none_or(|v| v)
+                    c.test(&all, |map, have| {
+                        let id = full_id(have.effect.id());
+                        map.iter().find(|e| e.id == id).is_some_and(|e| {
+                            e.amplifier.is_none_or(|b| b.matches(f64::from(have.amplifier)))
+                                && e.duration.is_none_or(|b| b.matches(have.java_duration() as f64))
+                                && e.ambient.is_none_or(|a| a == have.ambient)
+                                && e.visible.is_none_or(|v| v == have.particles)
                         })
                     })
                 })
@@ -387,7 +385,6 @@ pub struct Modifier {
 }
 
 struct Defaults {
-    modifiers: HashMap<String, Vec<Modifier>>,
     songs: HashMap<String, String>,
     has: HashMap<String, Vec<String>>,
 }
@@ -397,26 +394,6 @@ fn defaults() -> &'static Defaults {
     DEFAULTS.get_or_init(|| {
         let v: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/item_predicates.json"))
             .expect("item_predicates.json");
-        let modifiers = v["attribute_modifiers"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(item, list)| {
-                let mods = list
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|m| Modifier {
-                        attribute: full_id(m[0].as_str().unwrap_or_default()),
-                        amount: m[1].as_f64().unwrap_or_default(),
-                        id: full_id(m[2].as_str().unwrap_or_default()),
-                        operation: m[3].as_str().unwrap_or_default().to_string(),
-                        slot: m[4].as_str().unwrap_or("any").to_string(),
-                    })
-                    .collect();
-                (item.clone(), mods)
-            })
-            .collect();
         let songs = v["jukebox_playable"]
             .as_object()
             .into_iter()
@@ -429,7 +406,7 @@ fn defaults() -> &'static Defaults {
             .flatten()
             .map(|(c, items)| (c.clone(), items.as_object().into_iter().flatten().map(|(i, _)| i.clone()).collect()))
             .collect();
-        Defaults { modifiers, songs, has }
+        Defaults { songs, has }
     })
 }
 
@@ -457,10 +434,19 @@ fn payload(stack: &Stack) -> Option<&'static Payload> {
 }
 
 /// The stack's `attribute_modifiers`: every item has the component, most
-/// with an empty list. The game keeps no modifiers of a stack's own, so
-/// this is the item's default.
+/// with an empty list. v1.14 Track 6: a stack may have its own.
 pub fn modifiers(stack: &Stack) -> Option<Vec<Modifier>> {
-    Some(defaults().modifiers.get(&item_id(stack)).cloned().unwrap_or_default())
+    if stack.removes("attribute_modifiers") {
+        return None;
+    }
+    let entry = |m: crate::inventory::own::Modifier| Modifier {
+        attribute: full_id(m.attribute),
+        amount: m.amount,
+        id: m.id,
+        operation: crate::entity::attributes::operation_name(m.operation).to_owned(),
+        slot: m.slot.name().to_owned(),
+    };
+    Some(stack.modifiers().into_iter().map(entry).collect())
 }
 
 fn bundle(stack: &Stack) -> Option<Vec<Stack>> {
@@ -491,16 +477,6 @@ fn fireworks(stack: &Stack) -> Option<(u8, &'static [crate::content::fireworks::
         _ if has_default(stack, "fireworks") => Some((1, &[])),
         _ => None,
     }
-}
-
-/// `potion_contents`' potion.
-fn potion_of(stack: &Stack) -> Option<crate::potion::Potion> {
-    stack
-        .item
-        .as_potion()
-        .or_else(|| stack.item.as_splash_potion())
-        .or_else(|| stack.lingering_contents())
-        .or_else(|| stack.arrow_potion().filter(|_| stack.item == Item::TIPPED_ARROW))
 }
 
 #[cfg(test)]

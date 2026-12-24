@@ -257,7 +257,7 @@ impl Game {
             _ => {}
         }
         if let Some(menu) = self.book_menu() {
-            if self.book_open() {
+            if self.book_open() && self.session.mode.can_interact() {
                 out.push(self.book_group(menu, screen));
             }
             let narrow_open = self.book_open() && Self::book_narrow(screen.0);
@@ -507,7 +507,7 @@ impl Game {
         if let Some(r) = self.keyboard_focus_rect() {
             return below_or_above(r, ui.size(), w, h);
         }
-        (self.cursor_px.0 / ui.scale + 10.0, self.cursor_px.1 / ui.scale - 12.0)
+        super::tooltips::beside((self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale), ui.size(), w, h)
     }
 
     /// The carried stack's frame corner: under the mouse, or eased toward

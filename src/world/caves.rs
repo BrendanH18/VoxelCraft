@@ -55,6 +55,8 @@ pub struct Caves {
     flood: Perlin,
     spread: Perlin,
     lava: Perlin,
+    /// Whether ravines (Java's canyon carver) cut the land.
+    ravines: bool,
     /// The caves of chunks carved or read lately ([`Caves::chunk`]).
     chunks: GenCache<IVec3, Arc<CaveChunk>>,
 }
@@ -229,8 +231,13 @@ impl Caves {
             flood: p(48),
             spread: p(49),
             lava: p(50),
+            ravines: true,
             chunks: GenCache::new(CHUNKS),
         }
+    }
+
+    pub fn with_ravines(self, ravines: bool) -> Self {
+        Self { ravines, ..self }
     }
 
     fn fine_at(&self, x: f32, y: f32, z: f32) -> Fine {
@@ -258,7 +265,7 @@ impl Caves {
             let base = pos * CHUNK_SIZE_I;
             let field = self.field(base);
             let busy = field.busy(base.y);
-            Arc::new(CaveChunk { field, ravines: self.ravines(base), busy })
+            Arc::new(CaveChunk { field, ravines: self.ravines.then(|| self.ravines(base)).flatten(), busy })
         })
     }
 

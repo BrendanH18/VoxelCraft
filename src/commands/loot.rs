@@ -472,7 +472,7 @@ const FISHING: &str = "minecraft:gameplay/fishing";
 fn split(drops: Vec<Stack>) -> Vec<Stack> {
     let mut out = Vec::new();
     for mut s in drops {
-        let max = s.item.max_stack().max(1);
+        let max = s.max().max(1);
         while s.count > max {
             out.push(Stack { count: max, ..s });
             s.count -= max;
@@ -498,8 +498,8 @@ fn distribute(slots: &mut [Option<Stack>], mut stack: Stack) -> bool {
                 *slot = Some(stack);
                 return true;
             }
-            Some(current) if current.count <= current.item.max_stack() && current.stacks_with(&stack) => {
-                let space = stack.item.max_stack().saturating_sub(current.count);
+            Some(current) if current.count <= current.max() && current.stacks_with(&stack) => {
+                let space = stack.max().saturating_sub(current.count);
                 let n = stack.count.min(space);
                 stack.count -= n;
                 current.count += n;

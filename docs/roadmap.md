@@ -161,6 +161,14 @@ integrator chose mod support (DEF-06), the only side feature of
 hasn't reviewed either yet. The plan also takes in Java 26.4.1, released
 on 2026-12-17 ([§1.2](#12-reference-version-policy)).
 
+**Plan (2026-12-22): v1.14 is everyday Java, world types and textured
+mobs.** With v1.13 merged, the owner asked for the next big steps and left
+the choice open. A [gap audit](verification/2026-12-22-gap-audit.md) that
+started from Java's own lists found everyday things missing that no row
+tracked, so the integrator put those first in the
+[v1.14 plan](#v114-plan-2026-12-22), and wrote down what would follow as a
+[v1.15 proposal](#v115-proposal). The owner hasn't reviewed either yet.
+
 **Next three months (owner request, 2026-12-21).** The
 [three milestones](#three-month-build) pick up the open work on the
 unreleased 1.12 build. The release plan has no calendar dates, so the
@@ -901,6 +909,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 ([preparation](delivery-records.md#112-release-preparation)); publication waits for the owner |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23 |
+| v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. It waits for the owner's play |
 
 Notes:
 
@@ -4333,7 +4342,10 @@ without WebAssembly beyond content files.
 Known gaps of v1.13, for a later version. Each is in the record of its
 track:
 
-- **Older than v1.13.** The game doesn't keep every property Java's blocks
+- **Older than v1.13.** [v1.14](#v114-plan-2026-12-22) closes most of these:
+  its tracks 1, 3, 6 and 16 take the barrel, the torches, turned blocks on
+  pistons, the rails, the first tick of a fall, `/locate`'s speed and the
+  crossbow's id. The game doesn't keep every property Java's blocks
   have, such as a barrel's `open` or the side a torch hangs on; commands take
   them without effect ([record](verification/2026-12-22-v1.13-track-14-block-properties.md)).
   The game's own facing blocks may be drawn turned to the north while a piston
@@ -4361,6 +4373,204 @@ track:
   yet, such as `dust`.
 - **The Mods screen.** A change needs a restart of the game, and a mod that
   a player removed for good stays in the world's record.
+
+<a id="v114-plan-2026-12-22"></a>
+
+**v1.14 plan: everyday Java, world types and textured mobs (owner request,
+2026-12-22).** The owner asked for the next big steps in the project and left
+the choice to the integrator. Java 26.4.1 is still the latest release (checked
+2026-12-22, [§1.2](#12-reference-version-policy)). The
+[gap audit](verification/2026-12-22-gap-audit.md) lists each gap with Java's
+behaviour and where the game stands, and names the track that takes it.
+
+v1.12 waits as a draft and v1.13 is merged but unplayed, so v1.14 is a third
+version the owner hasn't played. [§7](#7-feature-completion-and-release-policy)
+allows one. The integrator reads the owner's request as lifting that for
+v1.14, as on 2026-11-12, and starts nothing after it until the owner has
+played. That reading is the owner's to change.
+
+Each track works in its own worktree and Boat sandbox, checks every item
+against the Java 26.4.1 source before changing anything, allocates only from
+its [reservation](architecture.md#v114-track-reservations), tests its work the
+way a player reaches it (save and reload evidence where state is saved) and
+writes a record under `docs/verification/`. A second agent then tries to break
+each track before it is merged. No track changes what an existing world
+generates: a new world still uses generation 12, and a world of the default
+type saves no new line. The integrator updates this plan, the
+[inventory](requirements.md) and the release notes, bumps the version to
+1.14.0 and the LAN protocol to 24 once, and merges the tracks into one pull
+request.
+
+First wave:
+
+0. **World options, groundwork**: one type for a world's type and settings and
+   its structures switch, saved, sent to guests and handed to every generator;
+   a sea level per world. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-0-world-options.md)).
+1. **Blocks that hang, lie and turn**: torches and soul torches on walls, with
+   Java's torch model; deepslate and muddy mangrove roots on their side;
+   petals' facing and amounts; open barrels; blocks keeping their facing while
+   a piston moves them; parallel rails. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-1-wall-torches-and-turned-blocks.md)).
+2. **Leaves and growth**: placed leaves stay and cut-off leaves decay by
+   random ticks; cactus growth and support; ice melting; bone meal on grass
+   and moss; bamboo; dirt paths; every soil a shovel or hoe turns.
+   Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-2-leaves-and-growth.md)).
+3. **Hazards, lava and the void**: suffocation, cactus, berry bushes, magma
+   and campfires for players and mobs; Nether lava; the basalt generator;
+   falling out of the world; cramming; the first tick of a fall. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-3-hazards-lava-void.md)).
+4. **Nights**: Java's bed rules, sleep counted per dimension, villagers turned
+   out of beds, village sieges. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-4-nights.md)).
+5. **Small mob rules**: lighting creepers, horses and carrots, mounts under
+   water, turtle eggs, portal piglins, jockeys, sheep colours by climate,
+   Halloween, pets' death messages, trader llamas as mounts. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-5-small-mob-rules.md)).
+6. **Items and tooltips**: attribute and "When Applied" lines, stacks' own
+   modifiers, potion colours and effects, the loaded crossbow's id, wearing a
+   carved pumpkin. The PR review also covered intangible arrow pickup and
+   when a bow or crossbow starts its custom cooldown. Implemented, unverified (2026-12-23,
+   [record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md)).
+7. **Hands, view and HUD**: shield, brush, spyglass and horn poses, the
+   totem's animation, views inside blocks, fluids and pumpkins, the hotbar's
+   pop and names, name tags of sneaking players, the Tab list's heads and
+   ping. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-7-hands-view-hud.md)).
+8. **Particles**: what Java's blocks and entities give off. Implemented,
+   unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-8-particles.md)).
+9. **Keys, debugging and spectators**: screenshots, the F3 keys and text, the
+   game mode switcher, hitboxes and chunk borders, the spectator menu and
+   seeing through a mob. Implemented, unverified (2026-12-22,
+   [record](verification/2026-12-22-v1.14-track-9-keys-debug-spectators.md)).
+10. **Textured mobs, golems and illagers**: iron, snow and copper golems,
+    witch, pillager, vindicator, evoker, illusioner, vex, ravager.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-10-textured-golems-illagers.md)).
+11. **Textured mobs, monsters and bosses**: slime and sulfur cube with every
+    cube's squash and stretch, silverfish, phantom, guardians, shulker,
+    breeze, creaking, warden, wither, Ender Dragon. Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-11-textured-monsters-bosses.md)).
+12. **Textured mobs, land and air**: cat, ocelot, fox, parrot, goat, bee, bat,
+    polar bear, panda, armadillo, allay, sniffer, happy ghast, wolf armour.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-12-textured-land-air.md)).
+13. **Textured mobs, water and boats**: cod, salmon, tropical fish,
+    pufferfish, squids, dolphin, axolotl, turtle, tadpole, frog, boats and
+    rafts. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-13-textured-water-boats.md)).
+
+Second wave, on track 0:
+
+14. **Superflat**: layers, presets, structures, features and lakes.
+    Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-14-superflat.md)).
+15. **Large Biomes, Amplified and Single Biome.** Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-15-noise-world-types.md)).
+16. **Structures switch, Bonus Chest, server settings and Debug Mode**, and
+    `/locate` searching outwards. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md)).
+17. **Create New World**: World Type, Customize and its three screens, the two
+    switches, and Re-Create. Implemented, unverified (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-17-create-world-screens.md)).
+18. **CI and test reliability**: issue
+    [#203](https://github.com/BrendanH18/VoxelCraft/issues/203) and tests that
+    wait for a clock instead of an answer. Implemented, unverified
+    (2026-12-22,
+    [record](verification/2026-12-22-v1.14-track-18-ci-and-tests.md)).
+
+Added on 2026-12-23, once the others were together:
+
+19. **Everything else still drawn as boxes**, on Java's models with original
+    textures. Arrows, tridents, thrown items, rockets, hooks with their lines
+    and experience orbs. Implemented, unverified (2026-12-23,
+    [record](verification/2026-12-23-v1.14-track-19-flying.md)). Minecarts,
+    item frames, paintings, armor stands, End crystals, leads, lightning and
+    beams. Implemented, unverified (2026-12-23,
+    [record](verification/2026-12-23-v1.14-track-19-standing.md)).
+
+**Leftovers** the tracks' records had listed as open, taken up the same day,
+all implemented, unverified:
+[spawners, cactus, fireballs, campfires and item names](verification/2026-12-23-v1.14-leftovers-looks.md);
+[what fluids wash away, what falling blocks land on and sneaking with empty hands](verification/2026-12-23-v1.14-leftovers-fluids.md);
+[spectators' menus, portals and cameras](verification/2026-12-23-v1.14-leftovers-spectators.md);
+and the features of
+[flat worlds of the Nether's and the End's biomes](verification/2026-12-22-v1.14-track-14-superflat.md).
+
+All twenty were merged on 2026-12-23. A second agent tried to break each track
+before it went in, eleven more read the joined code where the tracks meet, and
+what they found is fixed or listed below
+([integration](verification/2026-12-23-v1.14-integration.md)).
+
+<a id="v114-known-gaps"></a>
+
+Known gaps of v1.14, for a later version. Each is in the record of its
+track:
+
+- **Needs a new terrain generation.** Structures' torches still stand on the
+  floor where Java hangs them on walls. Some trunks stand on leaf litter, ice
+  caves have glow lichen and magma where Java's have none, mineshafts stand in
+  water, and a Nether fortress is missing where a bastion was turned away in
+  basalt deltas. The torches round a plains village's lamp hang beside its
+  post, a block under the lamp.
+- **Blocks.** Pale moss carpets have no sides, so bone meal on one does
+  nothing. Leaves know their distance only as near or cut off, and leaves that
+  never had a log don't decay, so builds in older worlds stay. Lava has no
+  slower rise and no sideways spread while it falls between three sources.
+  Sideways deepslate has one look where Java picks from four, and the sides of
+  hay, basalt, bone blocks, purpur pillars and Nether stems keep their grain
+  upright when they lie down. About 156 blocks take no texture from a resource
+  pack. `/clone` leaves a campfire's food behind, and a spawner keeps only the
+  kind of its mob.
+- **Items.** 65 item components are refused with a message, among them
+  `jukebox_playable`, `instrument` and the data of placed blocks and spawned
+  mobs; the [items
+  record](verification/2026-12-22-v1.14-track-6-items-and-tooltips.md) names
+  them all. `tooltip_style` is kept and not drawn. Of the pictures a worn item
+  can lay over the view the game has three. About forty items, such as leads,
+  name tags, raw meat and ores, still share a plain round picture.
+- **Mobs.** Bodies push each other whatever a team's collision rule says.
+  Copper golem statues keep their own shape beside the textured golem. Striders
+  take no damage from a fall on land, and a landing minecart hurts nobody.
+  Armor stands have no arms, poses or small size. Boats turn once a tick
+  instead of smoothly, chests are never Christmas chests, and a minecart told
+  to show an enchanting table or a conduit lacks its moving part. In a
+  dimension with only LAN guests in it, boats and minecarts don't move by
+  themselves.
+- **View.** Names below 32 blocks show with F1 pressed for mobs. The spear in
+  the hand is the item's own picture. A mob 3 to 4.5 blocks away doesn't cover
+  the block behind it, except for spectators, who lose sight of a creature that
+  goes through a portal.
+- **Worlds.** Debug Mode has no barrier floor and leaves out the twelve blocks
+  and 42 entity types the game lacks; the blocks are in the [v1.15
+  proposal](#v115-proposal). Features of one chunk of a flat world don't see
+  their neighbours', so plants that lose their hold are taken out. A flat world
+  of a heavy biome is slower to make than a Default one.
+
+Out of scope: the audit's "Later" and "For the owner" lists, a new terrain
+generation, and everything in the proposal below.
+
+<a id="v115-proposal"></a>
+
+**v1.15 proposal: worlds made by players (2026-12-22, for the owner to
+approve).** Scouted together with v1.14 and not started
+([findings](verification/2026-12-22-v1.15-scouting.md)):
+
+- **Custom dimensions** from data packs and mods, on the game's own terrain
+  (FE-01): about 10,000 lines, starting with a foundation every other part
+  needs. Packs that bring their own noise, features or biomes would be refused
+  with a clear message.
+- **Map-making blocks**: barrier, light, structure block, structure void,
+  jigsaw and debug stick, the last of Java's blocks the game lacks apart from
+  the test blocks; `/summon` for everything, entity flags and display entities.
+- **Split-screen and agent players in their own dimension**: about 3,000
+  lines, most of it in the renderer.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

@@ -145,6 +145,9 @@ type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
 #[derive(Default)]
 pub(super) struct RedstoneState {
     pub(super) contacts: FxHashMap<IVec3, super::redstone_contacts::Contacts>,
+    /// The boxes falling blocks swept over plates and strings this tick,
+    /// from [`World::tick_falling`] to the next contacts.
+    pub(super) fell_through: Vec<(glam::DVec3, glam::DVec3)>,
     pub(super) tick: u64,
     sequence: u64,
     /// Components to re-evaluate once: chunk-load refreshes and saved queues.
@@ -975,6 +978,9 @@ impl World {
         if super::archaeology::owns(b.0) {
             return self.archaeology_tick(p);
         }
+        if b.has_gravity() {
+            return self.hanging_tick(p);
+        }
         if super::lightning::rod(b).is_some() {
             return self.reset_lightning_rod(p, b);
         }
@@ -995,6 +1001,13 @@ impl World {
         }
         if super::scaffolding::is_scaffolding(b) {
             return self.tick_scaffolding(p);
+        }
+        // v1.14 Track 2: `CactusBlock.tick` and `PathBlock.tick`.
+        if super::growth_states::cactus_age(b).is_some() {
+            return self.cactus_scheduled_tick(p, b);
+        }
+        if b == Block::DIRT_PATH {
+            return self.path_to_dirt(p);
         }
         if super::gadgets::is_hook(b) {
             return self.hook_tick(p);
@@ -1314,6 +1327,14 @@ impl World {
         true
     }
 
+    /// v1.14 Track 8: [`World::touch_redstone_ore`] by a player's hand
+    /// (`RedStoneOreBlock.attack`, `useItemOn`), which dusts its sides.
+    pub fn strike_redstone_ore(&mut self, p: IVec3) {
+        if self.touch_redstone_ore(p) {
+            self.particles.push(crate::particles::Request::event(p, crate::particles::Event::OreTouched, 0));
+        }
+    }
+
     /// `TargetBlock.onProjectileHit`'s `TARGET_BLOCK_HIT` for the player who
     /// shot: the strength is the hit's own, whatever the block already gives.
     pub fn report_target_hit(&mut self, p: IVec3, hit: glam::DVec3, normal: IVec3, by: Option<Owner>) {
@@ -1406,7 +1427,10 @@ impl World {
                 continue;
             }
             self.redstone.queued.remove(&p);
-            self.neighbor_changed_at(p);
+            // Java has no such refresh, so it passes the block itself: a rail
+            // that loads keeps the shape it was saved with.
+            let Some(b) = self.get_block(p) else { continue };
+            self.neighbor_changed_from(p, b);
         }
     }
 
@@ -1507,6 +1531,9 @@ impl World {
             // `LeverBlock.pull`: set and update, then update around the lever and its support.
             Some(Component::Lever { mount, on }) => {
                 let changed = self.set_block_flags(p, r::lever(mount, !on), flags::UPDATE_ALL);
+                if changed && !on {
+                    self.particles.push(crate::particles::Request::event(p, crate::particles::Event::LeverOn, 0));
+                }
                 self.update_attached_neighbours(p, mount);
                 return changed;
             }
@@ -1641,6 +1668,9 @@ impl World {
                             || family == i64::from(super::eyeblossom::CLOSED.0)
                             || u16::try_from(family).is_ok_and(super::archaeology::owns)
                             || family == i64::from(super::scaffolding::SCAFFOLDING.0)
+                            // v1.14 Track 2: a cactus or path about to give way.
+                            || family == i64::from(Block::CACTUS.0)
+                            || family == i64::from(Block::DIRT_PATH.0)
                             // A pending coral death (`CoralPlantBlock.tryScheduleDieTick`).
                             || u16::try_from(family)
                                 .is_ok_and(|f| super::overworld_flora::live_coral_plant(Block(f))))
@@ -1816,6 +1846,9 @@ impl World {
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
+        if self.growth_shape_update(p, b, toward, flags, limit) {
+            return;
+        }
         match r::component(b) {
             // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
             // any side off its own axis (up and down too) it stores
@@ -1911,11 +1944,11 @@ impl World {
         // straight-only rail (powered, detector, activator).
         if let Some(shape) = old.rail_shape().filter(|_| !moved) {
             if shape.is_ascending() {
-                self.update_neighbors_at(p + IVec3::Y);
+                self.update_neighbors_from(p + IVec3::Y, old);
             }
             if rails::is_special(old) {
-                self.update_neighbors_at(p);
-                self.update_neighbors_at(p - IVec3::Y);
+                self.update_neighbors_from(p, old);
+                self.update_neighbors_from(p - IVec3::Y, old);
             }
         }
         match r::component(old) {

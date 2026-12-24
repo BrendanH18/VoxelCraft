@@ -103,7 +103,8 @@ pub fn values(kind: &str, tag: &str) -> Vec<String> {
     builtin_tag_ids(kind, tag)
 }
 
-fn builtin_tag_ids(kind: &str, tag: &str) -> Vec<String> {
+/// The ids a built-in tag holds, nested tags expanded.
+pub(crate) fn builtin_tag_ids(kind: &str, tag: &str) -> Vec<String> {
     let mut out = Vec::new();
     for v in table()[kind][tag].as_array().into_iter().flatten().filter_map(Value::as_str) {
         match v.strip_prefix('#') {

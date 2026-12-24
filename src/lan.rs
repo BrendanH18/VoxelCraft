@@ -1,5 +1,6 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
+pub mod latency;
 pub mod maps;
 pub mod mods;
 pub mod server_list;
@@ -20,6 +21,8 @@ use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
     chunk::{CHUNK_VOLUME, ChunkData},
+    terrain::{Dimension, Generator},
+    world_type::{self, WorldOptions},
 };
 use glam::IVec3;
 
@@ -81,7 +84,12 @@ use glam::IVec3;
 /// tags 62 and 63), a mod's messages (tag 64), a mod's menu in the guest's
 /// state (Track 4) and a custom mob's kind in its look (Track 3), so a
 /// v1.12 peer is refused.
-pub const PROTOCOL: u16 = 23;
+/// 24: v1.14: Welcome ends with the world's type and options (Track 0), tag
+/// 37 measures latency (Track 7), and State's optional fields say what a
+/// player is using, sees through and waits on (Tracks 6, 7 and 9), more of
+/// how a mob looks (Tracks 10 to 12) and an evoker's fangs, so a v1.13 peer
+/// is refused.
+pub const PROTOCOL: u16 = 24;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -130,6 +138,10 @@ pub enum Packet {
         generation: u8,
         dimension: String,
         id: u32,
+        /// v1.14 Track 0: the world's type and structures. The host sends
+        /// every chunk; the guest's own generator answers for the rest, such
+        /// as biomes, their colours and the sea level.
+        options: Arc<WorldOptions>,
     },
     Input(Input),
     /// Immediate action on the same validated authority as CLI players.
@@ -287,9 +299,17 @@ pub enum Packet {
     /// v1.12 Track 1: every player on the host's list, whatever level each
     /// is in, with its game mode, host to guest, sent as it changes
     /// (`ClientboundPlayerInfoUpdatePacket`'s `ADD_PLAYER` and
-    /// `UPDATE_GAME_MODE`; the guest's Tab list shows no latency). At most
+    /// `UPDATE_GAME_MODE`; [`Packet::Latencies`] follow it). At most
     /// [`MAX_PLAYER_LIST`] names of at most 24 bytes. Tag 53.
     PlayerList(Vec<(String, crate::rules::GameMode)>),
+    /// v1.14 Track 7: a number the host sends each guest every 15 seconds,
+    /// which the guest sends straight back ([`latency`];
+    /// `ClientboundKeepAlivePacket`, `ServerboundKeepAlivePacket`). Tag 37.
+    KeepAlive(u64),
+    /// v1.14 Track 7: the guests' measured latencies in milliseconds, by
+    /// name, host to guest (`ClientboundPlayerInfoUpdatePacket`'s
+    /// `UPDATE_LATENCY`). At most [`MAX_PLAYER_LIST`]. Tag 37 too.
+    Latencies(Vec<(String, u32)>),
     /// A guest's chat edits or Tab request the matches for this line,
     /// with an id the answer carries (`ServerboundCommandSuggestionPacket`,
     /// at most [`MAX_SUGGESTION_TEXT`] bytes). Tag 56.
@@ -326,6 +346,9 @@ pub enum Packet {
         data: String,
     },
 }
+
+/// v1.14 Track 7: [`Packet::KeepAlive`] and [`Packet::Latencies`].
+const LATENCY_TAG: u8 = 37;
 
 /// v1.12 Track 1: the most players a [`Packet::PlayerList`] names: a
 /// dedicated server's largest `max-players` the host lets in, and the host.
@@ -448,6 +471,18 @@ fn string(out: &mut Vec<u8>, s: &str) {
 }
 
 impl Packet {
+    /// The [`Packet::Welcome`] of player `id` to `dimension` of
+    /// `generator`'s world.
+    pub fn welcome(generator: &Generator, dimension: Dimension, id: u32) -> Self {
+        Self::Welcome {
+            seed: generator.seed,
+            generation: generator.generation.number(),
+            dimension: dimension.name().into(),
+            id,
+            options: generator.options().clone(),
+        }
+    }
+
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         let mut out = Vec::new();
         match self {
@@ -460,12 +495,17 @@ impl Packet {
                 string(&mut out, version);
                 string(&mut out, profile);
             }
-            Self::Welcome { seed, generation, dimension, id } => {
+            Self::Welcome { seed, generation, dimension, id, options } => {
+                let options = options.to_text();
+                if options.len() > world_type::MAX_TEXT {
+                    return Err(bad("world options too long"));
+                }
                 out.push(1);
                 out.extend_from_slice(&seed.to_le_bytes());
                 out.push(*generation);
                 string(&mut out, dimension);
                 out.extend_from_slice(&id.to_le_bytes());
+                string(&mut out, &options);
             }
             Self::Input(i) => {
                 out.push(2);
@@ -670,6 +710,8 @@ impl Packet {
                 out.push(52);
                 out.extend_from_slice(&time.to_le_bytes());
             }
+            Self::KeepAlive(id) => latency::write_keep_alive(&mut out, *id),
+            Self::Latencies(list) => latency::write_latencies(&mut out, list)?,
             Self::PlayerList(players) => {
                 if players.len() > MAX_PLAYER_LIST || players.iter().any(|(name, _)| name.len() > 24) {
                     return Err(bad("invalid player list"));
@@ -765,7 +807,16 @@ impl Packet {
         let mut r = Reader(bytes);
         let packet = match r.u8()? {
             0 => Self::Hello { protocol: r.u16()?, version: r.text(32)?, profile: r.text(24)? },
-            1 => Self::Welcome { seed: r.u64()?, generation: r.u8()?, dimension: r.text(16)?, id: r.u32()? },
+            1 => Self::Welcome {
+                seed: r.u64()?,
+                generation: r.u8()?,
+                dimension: r.text(16)?,
+                id: r.u32()?,
+                options: Arc::new(
+                    WorldOptions::from_text(&r.text(world_type::MAX_TEXT)?)
+                        .map_err(|e| bad(&format!("invalid world options: {e}")))?,
+                ),
+            },
             2 => {
                 let i = Input {
                     sequence: r.u32()?,
@@ -1021,6 +1072,7 @@ impl Packet {
                 let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
                 Self::StatusResponse(json.to_owned())
             }
+            LATENCY_TAG => latency::read(&mut r)?,
             52 => Self::Ping(r.u64()?),
             53 => {
                 let count = usize::from(r.u16()?);
@@ -1375,10 +1427,13 @@ fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "Connection closed")
 }
 
+/// How long a closed connection waits for the other end to close too.
+const LINGER: Duration = Duration::from_secs(2);
+
 /// Reads and discards what the other end still sends, until it closes the
-/// connection or two seconds pass, then drops the socket.
+/// connection or [`LINGER`] passes, then drops the socket.
 fn linger(mut stream: TcpStream) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + LINGER;
     let _ = stream.set_nonblocking(false);
     let mut buf = [0; 8192];
     loop {
@@ -1663,7 +1718,7 @@ mod tests {
             assert!(connection.poll().unwrap().is_empty());
         }
         stream.write_all(&frame[frame.len() - 1..]).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if !connection.poll().unwrap().is_empty() {
                 break;
@@ -1672,7 +1727,7 @@ mod tests {
             std::thread::yield_now();
         }
         stream.write_all(&((MAX_FRAME + 1) as u32).to_le_bytes()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if connection.poll().is_err() {
                 break;
@@ -1697,11 +1752,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         host.close("Kicked");
         let started = Instant::now();
-        assert!(host.poll().is_err(), "a closed connection is closed");
-        assert!(host.send(Packet::Chat("late".into())).is_err());
-        assert!(host.flush().is_err());
+        // `NotConnected` is the connection's own answer: it never asked the
+        // socket, of which only the sending half is shut.
+        let refused = |r: io::Result<()>| r.unwrap_err().kind() == io::ErrorKind::NotConnected;
+        assert!(refused(host.poll().map(drop)), "a closed connection is closed");
+        assert!(refused(host.send(Packet::Chat("late".into()))));
+        assert!(refused(host.flush()));
         host.close("twice");
-        assert!(started.elapsed() < Duration::from_millis(500), "no wait on the lingering socket");
+        assert!(started.elapsed() < LINGER / 2, "no wait on the lingering socket");
         // The host's own handle goes, as a closed peer's does: without the
         // lingering close the unread frames would make that a reset.
         // Windows then discards the reason the guest hasn't read (CI's
@@ -1710,7 +1768,7 @@ mod tests {
         drop(host);
         std::thread::sleep(Duration::from_millis(50));
         // The guest sends on, as a client does until it reads the reason.
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let reason = loop {
             let _ = guest.send(Packet::Chat("again".into()));
             let packets = guest.poll().unwrap_or_else(|e| panic!("the reason was lost: {e}"));

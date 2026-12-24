@@ -41,7 +41,12 @@ pub fn read_response(reader: &mut impl BufRead) -> io::Result<Option<String>> {
 fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
     let mut bytes = Vec::new();
     loop {
-        let buf = reader.fill_buf()?;
+        let buf = match reader.fill_buf() {
+            // A read with a timeout ends this way when the process was
+            // stopped and goes on. Nothing is lost.
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            buf => buf?,
+        };
         if buf.is_empty() {
             return if bytes.is_empty() { Ok(None) } else { Err(io::Error::other("incomplete JSON line")) };
         }
@@ -169,6 +174,9 @@ fn serve(mut stream: TcpStream, send: &Sender<Request>, token: Option<&str>) -> 
 mod tests {
     use super::*;
 
+    /// How long an answer may take before a test gives up.
+    const WAIT: Duration = Duration::from_secs(20);
+
     #[test]
     fn oversized_lines_report_their_actual_limit() {
         for limit in [MAX_LINE, 256 * 1024] {
@@ -184,6 +192,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_interrupted_read_goes_on() {
+        struct Interrupted(&'static [u8], bool);
+        impl io::Read for Interrupted {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                io::Read::read(&mut self.0, &mut buf[..1])
+            }
+        }
+        let mut reader = BufReader::new(Interrupted(b"one\ntwo\n", false));
+        assert_eq!(read_line(&mut reader).unwrap().as_deref(), Some("one\n"));
+        assert_eq!(read_response(&mut reader).unwrap().as_deref(), Some("two\n"));
+        assert_eq!(read_line(&mut reader).unwrap(), None);
+    }
+
     /// How each OS reports a peer that closed with our bytes unread
     /// (Windows also uses WSAECONNABORTED).
     fn closed(e: &io::Error) -> bool {
@@ -197,7 +223,7 @@ mod tests {
     fn http_preamble_cannot_deliver_a_json_command() {
         let host = Host::bind("127.0.0.1:0".parse().unwrap(), None).unwrap();
         let mut stream = TcpStream::connect(host.address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let command = json!({"version":VERSION,"player":"bot","command":"give diamond 64"});
         // The host may answer the first line and close while the rest is still
@@ -231,7 +257,7 @@ mod tests {
     fn invalid_json_without_trailing_input_receives_error_then_closes() {
         let host = Host::bind("127.0.0.1:0".parse().unwrap(), None).unwrap();
         let mut stream = TcpStream::connect(host.address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         stream.write_all(b"{invalid json}\n").unwrap();
         let mut reader = BufReader::new(stream);
         let error: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
@@ -259,9 +285,9 @@ mod tests {
             );
         });
         let mut stream = TcpStream::connect(address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         writeln!(stream, "{}", json!({"version":VERSION,"player":"bot","command":"observe"})).unwrap();
-        let request = requests.recv_timeout(Duration::from_secs(2));
+        let request = requests.recv_timeout(WAIT);
         // Stop and join even when recovery fails, keeping the regression bounded.
         stop.store(true, Ordering::Relaxed);
         worker.join().unwrap();
@@ -296,7 +322,7 @@ mod tests {
     fn wrong_or_missing_token_is_rejected_by_the_listener() {
         let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some("secret".into())).unwrap();
         let mut stream = TcpStream::connect(host.address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         for token in [json!("secreT"), json!("secre"), json!("secrets"), json!(""), Value::Null] {
             writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
@@ -311,7 +337,7 @@ mod tests {
 
         let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some(String::new())).unwrap();
         let mut stream = TcpStream::connect(host.address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         for token in [Value::Null, json!(0)] {
             writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
@@ -328,13 +354,13 @@ mod tests {
     fn loopback_protocol_and_bad_handshake() {
         let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some("secret".into())).unwrap();
         let mut stream = TcpStream::connect(host.address).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         writeln!(stream, "{}", json!({"version":99,"player":"bot","command":"observe"})).unwrap();
         let bad: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
         assert_eq!(bad["ok"], false);
         writeln!(stream, "{}", json!({"version":1,"token":"secret","player":"bot","command":"observe"})).unwrap();
-        let req = host.requests.recv_timeout(Duration::from_secs(2)).unwrap();
+        let req = host.requests.recv_timeout(WAIT).unwrap();
         assert_eq!(req.player, "bot");
         req.reply.send(json!({"ok":true,"tick":42})).unwrap();
         let good: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();

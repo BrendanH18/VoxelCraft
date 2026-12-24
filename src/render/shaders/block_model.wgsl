@@ -59,7 +59,21 @@ struct VsOut {
     @location(4) rel: vec3<f32>,
     @location(5) tint: vec3<f32>,
     @location(6) @interpolate(flat) hand: u32,
+    // v1.14 Track 19: 1 for none, 0 for the red of something hurt, else
+    // the share of the block's own colour kept under white.
+    @location(7) @interpolate(flat) overlay: f32,
 };
+
+// v1.14 Track 19: `OverlayTexture` over a block an entity shows, as
+// entity.wgsl mixes it: in sRGB over the face-shaded texel, before the
+// light map. `shade` is the face's, which the light brings again.
+fn overlaid(c: vec3<f32>, shade: f32, overlay: f32) -> vec3<f32> {
+    if overlay > 0.999 { return c; }
+    let white = overlay > 0.001;
+    let over = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(1.0), white);
+    let keep = select(178.0 / 255.0, overlay, white);
+    return from_srgb(mix(over, to_srgb(c * shade), keep)) / max(shade, 1e-3);
+}
 
 fn transform(pos: vec3<f32>, uv: vec2<f32>, layer: u32, light: vec3<f32>, tint: vec4<f32>) -> VsOut {
     var out: VsOut;
@@ -72,6 +86,7 @@ fn transform(pos: vec3<f32>, uv: vec2<f32>, layer: u32, light: vec3<f32>, tint: 
     out.dist = fog_distances(pos);
     out.rel = pos;
     out.hand = 0u;
+    out.overlay = tint.a;
     return out;
 }
 
@@ -155,6 +170,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     }
     let normal = select(face_normal, -face_normal, dot(face_normal, -in.rel) < 0.0);
     let tex = model_texel(in);
+    let base = overlaid(tex.rgb * in.tint, in.light.y, in.overlay);
     // v1.0 R15b: the lightmap at the model's light (block.vsh's
     // `sample_lightmap`), converted once for the sRGB target, times the
     // face shade and the sun-facing tint.
@@ -164,7 +180,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
                        select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
     let lit = from_srgb(sample_lightmap(block_level, sky_level)) * in.light.y * sun_tint(block_level, sky_level, normal)
         * sun;
-    var c = tex.rgb * in.tint * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
+    var c = base * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
     var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
         hue = block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
@@ -172,7 +188,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     }
     let sunny = select(c, vec3<f32>(0.0), in.hand != 0u);
     if g.switches.x > 0.5 && g.shadows.w != PASS_PORTRAIT {
-        c += tex.rgb * in.tint
+        c += base
             * dynamic_light(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
     }
     if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.hand == 0u {
@@ -186,11 +202,11 @@ fn shade_fragment(in: VsOut) -> Shaded {
             family = surface_kind(layer) & 15u;
         }
         // `sun` and `hue` were found at the model itself, as `hand` is 0.
-        c = actor_surface(c, tex.rgb * in.tint, normal, in.rel, in.light.xz, sun.r, family_gloss(family),
+        c = actor_surface(c, base, normal, in.rel, in.light.xz, sun.r, family_gloss(family),
                           FAMILY_BODY[family].y, hue);
     }
     if g.stages.y > 0.5 {
-        c += emission(in.layer & ~GLINT_FLAG, tex.rgb * in.tint, in.light.z);
+        c += emission(in.layer & ~GLINT_FLAG, base, in.light.z);
     }
     if (in.layer & GLINT_FLAG) != 0u {
         c = c + glint(in.uv);

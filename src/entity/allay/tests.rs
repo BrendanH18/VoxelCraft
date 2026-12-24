@@ -223,8 +223,18 @@ fn vibration_delay_radius_wool_and_redstone_playback_share_the_hook() {
     let mut e = collector();
     e.mobs[0].pos = DVec3::new(13.5, 10., 8.5);
     assert!(w.strike_note(p));
+    e.particles.drain().for_each(drop);
     e.hear_allay_notes(&mut w);
     assert!(e.mobs[0].allay.as_ref().unwrap().vibration.is_some());
+    // v1.14 Track 8: the note's vibration flies to its eyes, five blocks off.
+    use crate::particles::{Detail, Kind, Request};
+    match e.particles.drain().collect::<Vec<_>>()[..] {
+        [Request::Burst(b)] => {
+            assert_eq!((b.kind, b.pos), (Kind::Vibration, DVec3::new(8.5, 10.5, 8.5)));
+            assert_eq!(b.detail, Some(Detail::Target { to: DVec3::new(13.5, 10.36, 8.5), ticks: 5 }));
+        }
+        ref other => panic!("{other:?}"),
+    }
     ticks(&mut e, &w, &ctx(), 4);
     assert!(e.mobs[0].allay.as_ref().unwrap().note.is_none());
     ticks(&mut e, &w, &ctx(), 2);

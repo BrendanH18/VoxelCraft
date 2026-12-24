@@ -302,6 +302,9 @@ pub struct BreathCloud {
     /// `victims`: each player (by id) and mob (`1 << 32 | uid`) dosed, and
     /// the tick it may be dosed again (v1.0 second gap round R12b).
     victims: Vec<(u64, u32)>,
+    /// v1.14 Track 8: the block the fireball that left it burst in, until
+    /// that is shown.
+    pub(super) burst: Option<IVec3>,
 }
 
 /// `AreaEffectCloud.waitTime`'s default, which neither of the dragon's
@@ -479,7 +482,7 @@ impl Fight {
     pub fn apply_replica(&mut self, v: &serde_json::Value) {
         let d = &v["dragon"];
         let pos = d["pos"].as_array().is_some();
-        let dragon = self.dragon.get_or_insert_with(|| Dragon::new(replica_v3(&d["pos"]).unwrap_or_default()));
+        let dragon = self.dragon.get_or_insert_with(|| new_dragon_replica(d));
         if !pos || !apply_dragon_replica(dragon, d) {
             self.dragon = None;
         }
@@ -1292,6 +1295,16 @@ fn dragon_replica_json(d: &Dragon) -> serde_json::Value {
 fn replica_v3(a: &serde_json::Value) -> Option<DVec3> {
     let p = DVec3::new(a.get(0)?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
     p.is_finite().then_some(p)
+}
+
+/// v1.14 Track 11: a dragon a client sees for the first time, as if it had
+/// always held its heading (`DragonFlightHistory.record` fills every sample
+/// with the first): its neck and tail lie straight, and its body faces the
+/// way it goes at once.
+fn new_dragon_replica(d: &serde_json::Value) -> Dragon {
+    let mut dragon = Dragon::new(replica_v3(&d["pos"]).unwrap_or_default());
+    dragon.history.fill((d["yaw"].as_f64().unwrap_or(0.0) as f32, dragon.pos.y));
+    dragon
 }
 
 /// Updates a client's dragon from [`dragon_replica_json`]; false when it
@@ -2689,6 +2702,12 @@ impl Dragon {
         part_center(self, Part::Head)
     }
 
+    /// v1.14 Track 8: `getHeadLookVector` pitched `x_rot` degrees, which
+    /// Java points out of its back.
+    pub fn look(&self, x_rot: f32) -> DVec3 {
+        view_vector(x_rot, self.yaw)
+    }
+
     /// Java's part offsets, from the yaw and recent heights.
     fn place_parts(&mut self) {
         let r = self.yaw.to_radians();
@@ -3033,7 +3052,7 @@ impl DragonFireball {
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;
-            let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid());
+            let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight());
             let hit_player = ctx.players.iter().any(|t| t.targetable && t.contains(next));
             let hit_boss = boss.list.iter().any(|&(hit, min, max)| {
                 (self.left_owner || !self.owns(hit)) && next.cmpge(min).all() && next.cmple(max).all()
@@ -3048,7 +3067,8 @@ impl DragonFireball {
                     .filter(|p| p.distance_squared(self.pos) < 16.0)
                     .min_by(|a, b| a.distance_squared(self.pos).total_cmp(&b.distance_squared(self.pos)));
                 let at = near.unwrap_or(self.pos);
-                clouds.push(BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0));
+                let burst = Some(self.pos.floor().as_ivec3());
+                clouds.push(BreathCloud { burst, ..BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0) });
                 return false;
             }
             self.pos = next;
@@ -3058,13 +3078,13 @@ impl DragonFireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, 0.5, 1.0, self.vel) {
             self.vel = slide;
         }
-        self.age < 600 && self.pos.y > -64.0
+        self.age < 600 && !crate::physics::below_world(world, self.pos)
     }
 }
 
 impl BreathCloud {
     pub(super) fn new(pos: DVec3, radius: f32, grow: f32, duration: u32, damage: f32) -> Self {
-        Self { pos, radius, grow, age: 0, duration, damage, victims: Vec::new() }
+        Self { pos, radius, grow, age: 0, duration, damage, victims: Vec::new(), burst: None }
     }
 
     /// Whether this tick doses what stands in it (`tickCount % 5 == 0`

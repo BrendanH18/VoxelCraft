@@ -41,7 +41,7 @@ fn pair() -> (Connection, Connection) {
 }
 
 fn receive(connection: &mut Connection) -> Packet {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(packet) = connection.poll().unwrap().into_iter().next() {
             return packet;

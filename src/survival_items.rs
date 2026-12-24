@@ -16,7 +16,7 @@ pub fn equip_armor(
     mode: crate::rules::GameMode,
     world: &World,
 ) -> bool {
-    if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.item.as_armor().is_none()) {
+    if !mode.can_interact() || inventory.get(slot).is_none_or(|s| s.equip_piece().is_none()) {
         return false;
     }
     // Only a block the player could actually use (Java's block interaction
@@ -26,7 +26,7 @@ pub fn equip_armor(
             world,
             pos,
             inventory.get(slot),
-            player.sneaking,
+            crate::content::interaction::skips_block_use(inventory, slot, player.sneaking),
             (player.eye(), player.forward().as_dvec3()),
         )
     }) {
@@ -80,6 +80,11 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
         && let Some((p, _)) = world.raycast(eye, dir, reach.block)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.raycast(eye, dir, range).is_none()
+        // `FenceBlock.useWithoutItem` is the block's own use; a lead's is the
+        // item's, and a knot already there is an entity.
+        && (entities.has_fence_knot(p)
+            || held.is_some_and(|s| s.item == Item::LEAD)
+            || !crate::content::interaction::skips_block_use(inventory, slot, player.sneaking))
         && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, player.sneaking, p)
     {
         return true;
@@ -164,6 +169,20 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
     if held.is_some_and(|s| s.item == Item::BRUSH) && entities.brush_armadillo(index) {
         if !creative {
             inventory.wear(slot, 16);
+        }
+        return true;
+    }
+    // v1.14 Track 5: `Creeper.mobInteract`.
+    if let Some(lit) = entities.light_creeper(index, held) {
+        use crate::entity::creeper::Lit;
+        match lit {
+            _ if creative => {}
+            Lit::Spent => {
+                inventory.take_one(slot);
+            }
+            Lit::Worn => {
+                inventory.wear(slot, 1);
+            }
         }
         return true;
     }
@@ -329,7 +348,7 @@ pub fn throw_held(item_use: ItemUse<'_>, entities: &mut Entities) -> bool {
         return false;
     }
     let carry = if player.on_ground { player.vel.with_y(0.0) } else { player.vel };
-    entities.throw_projectile(held.item, owner, player.eye(), player.forward().as_dvec3(), carry);
+    entities.throw_stack(&held, owner, player.eye(), player.forward().as_dvec3(), carry);
     if !creative {
         inventory.take_one(slot);
     }

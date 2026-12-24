@@ -101,13 +101,20 @@ impl World {
         // v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)`, which
         // `entity_drops` gates (not `block_drops`).
         self.drop_fallen(p, fell.block);
-        // `onBrokenAfterFall`: the block's landing event (v1.9 Track 2:
-        // `IcicleBlock`'s 1055, `block.icicle.land`).
-        if crate::world::ice_blocks::icicle_of(fell.block).is_some() {
-            self.block_cue_sound(p, crate::event_cues::Cue::IcicleLand);
+        // `onBrokenAfterFall`: the block's `getStalactiteLandingSound` (level
+        // events 1045, 1052 and, v1.9 Track 2, 1055), which comes with the
+        // item.
+        if self.rules.entity_drops {
+            use crate::{event_cues::Cue, world::speleothem::Kind};
+            let cue = match crate::world::speleothem::of(fell.block).map(|s| s.kind) {
+                Some(Kind::Icicle) => Cue::IcicleLand,
+                Some(Kind::SulfurSpike) => Cue::SulfurSpikeLand,
+                _ => Cue::PointedDripstoneLand,
+            };
+            self.block_cue_sound(p, cue);
         }
         if fell.hurt > 0.0 {
-            let damage = fall_damage(fell.from_y - p.y as f64, fell.hurt);
+            let damage = fall_damage(self.fall_distance_on_landing(fell), fell.hurt);
             if damage > 0.0 {
                 self.utilities.stalactite_hits.push((p, damage));
             }

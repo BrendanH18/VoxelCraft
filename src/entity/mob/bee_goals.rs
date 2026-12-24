@@ -378,7 +378,7 @@ impl Mob {
         for _ in 0..10 {
             let Some(d) = Self::direction_within(rng, h, v, flying, dir, max) else { continue };
             let p = (self.pos + d.as_dvec3()).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !self.within_home(p) {
+            if !(w.min_y()..=319).contains(&p.y) || !self.within_home(p) {
                 continue;
             }
             let mut q = p;

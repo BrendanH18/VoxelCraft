@@ -76,6 +76,35 @@ triangular spread. Outposts use the separate legacy one-in-five frequency
 roll and exclude potential village placement chunks within ten chunks.
 The engine still stores and meshes 32-block chunks.
 
+Every placement first asks `Generator::allows` for its structure set, by
+Java's name. In a world made with Generate Structures off, and for the sets a
+flat world leaves out, nothing is built, `/locate` and maps find nothing and
+eyes of ender don't fly
+([v1.14](verification/2026-12-22-v1.14-track-0-world-options.md)). Dolphins
+lead nowhere, cartographers sell no maps to one, and the mobs structures have
+of their own don't spawn. What Java counts as a feature of a biome stays:
+dungeons, fossils, desert wells and geodes
+([record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md)).
+
+In a [Superflat world](overworld-terrain.md#superflat-worlds) the starts are
+Java's too: stronghold rings are drawn from seed 0, and a structure of the
+settings' list comes only where the world's biome is one of its own. All of
+them stand on the layers. Mineshafts and strongholds never go under y = 2
+there, because the generator's lowest height is 0. In land thinner than that,
+as in the Overworld and Desert presets, a stronghold hangs over the grass as
+the parts Java sets in air (doors, stairs, the portal room), and a mineshaft
+leaves nothing at all
+([v1.14](verification/2026-12-22-v1.14-track-14-superflat.md)).
+
+A Single Biome world has no set that has nothing to build in its biome, as in
+Java: a desert has villages, pyramids, outposts and strongholds, and no
+monuments. Its villages and outposts start over the sea as well, on the
+water's surface. A world of a Nether biome has fortresses, bastions and
+ruined portals in its Overworld, a soul sand valley fossils too, and one of
+End highlands or midlands has End cities
+([types](overworld-terrain.md#world-types-v114)). All of this goes for a
+Superflat world of such a biome as well.
+
 | Structure | Spacing / separation (Java chunks) | Salt | Biomes |
 |---|---:|---:|---|
 | Desert pyramid | 32 / 8 | 14357617 | Desert |
@@ -103,8 +132,35 @@ terrain generator, so a seed does not produce Minecraft's complete world.
 `igloo`, `pillager_outpost`, `shipwreck`, `ocean_ruin` and `monument`.
 Aliases include `jungle_temple`, `witch_hut`, `outpost` and `ocean_monument`;
 the `minecraft:` prefix is accepted. Console completion lists the main
-names. Searching is restricted to the Overworld and the specified radius,
-and accounts for nearer candidates across region boundaries.
+names.
+
+### How a search works
+
+Everything that looks for a structure shares one search
+(`world::structure_search`, Java's `ChunkGenerator.findNearestMapStructure`):
+`/locate structure`, eyes of ender, dolphins, treasure and explorer maps in
+chests and the cartographer's. Since v1.14
+([record](verification/2026-12-22-v1.14-track-16-structures-bonus-chest-debug-locate.md))
+it goes outwards from the asker's own placement region, ring by ring, and
+stops at the first ring that has one of what is wanted. It looks at 100 rings
+for commands, eyes and trades, and at 50 for chests and dolphins. On a ring it
+takes the first start in Java's order, the lowest x first and then the lowest
+z. Several structures looked for at once are compared on each ring, and the
+nearer wins. So **the answer is the one Java gives, not always the
+nearest there is**: the next region can hold one that is closer. Strongholds
+are the exception, as in Java: all 128 are compared. The place named is the
+corner of the start's chunk (the chest's cell for buried treasure).
+
+A search asks each region only where its start would be and whether one
+begins there. Of the structures, only ruined portals and Nether fossils have to
+be laid out to know, and villages of the wanted kind in worlds older than
+generation 7. A search that can't succeed (another dimension, a set that is
+off, no biome for it) ends at once.
+
+Kinds of one structure have names of their own: `village_plains` and the other
+four villages, `ocean_ruin_warm` and `ocean_ruin_cold`, `mineshaft_mesa`, and
+`abandoned_camp_<biome>`. `village`, `ocean_ruin`, `abandoned_camp` and
+`ruined_portal` are any of theirs.
 
 Pyramids contain four treasure chests and a pressure-plate TNT trap.
 Jungle temples are a port of Java's `JungleTemplePiece` (bytecode-read from the

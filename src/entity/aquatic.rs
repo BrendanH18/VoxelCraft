@@ -16,13 +16,28 @@ use crate::{
 };
 use glam::{DVec3, IVec3};
 
+pub mod variant;
+
 #[derive(Clone, Debug)]
 pub struct State {
+    /// An axolotl's colour. A fish saved before v1.14 has only this number;
+    /// `salmon` and `tropical` say more since.
     pub variant: u8,
+    /// v1.14 Track 13: `Salmon.Variant` and `TropicalFish.Variant`, `None`
+    /// on fish from before ([`State::salmon_size`],
+    /// [`State::tropical_fish`]).
+    pub salmon: Option<crate::content::fish_variant::SalmonSize>,
+    pub tropical: Option<crate::content::fish_variant::Tropical>,
+    /// v1.14 Track 13: `GlowSquid.DATA_DARK_TICKS_REMAINING`: ticks until a
+    /// hurt glow squid shines again.
+    pub dark: u8,
     pub puff: u8,
     /// A guardian's beam end while `GuardianAttackGoal` shows it
     /// (`setActiveAttackTarget`), and its `attackTime` in seconds.
     pub beam: Option<DVec3>,
+    /// v1.14 Track 19, second review: where it ended a tick ago, while it
+    /// showed then too.
+    pub(super) beam_was: Option<DVec3>,
     pub charge: f32,
     /// v1.2 Track 2b: `GuardianAttackGoal.attackTime`, its
     /// `RandomStrollGoal`'s `forceTrigger` (`trigger()`) and wanted spot.
@@ -91,8 +106,12 @@ impl State {
             sense_timer: 0.0,
             play_dead: 0.0,
             variant: 0,
+            salmon: None,
+            tropical: None,
+            dark: 0,
             puff: 0,
             beam: None,
+            beam_was: None,
             charge: 0.0,
             air: 240.0,
             dry: 0.0,
@@ -116,6 +135,7 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     if let Some(a) = &mut m.aquatic {
         a.variant = rng.next_int(if m.kind == MobKind::Axolotl { 4 } else { 12 }) as u8;
     }
+    variant::on_spawn(m, rng);
 }
 fn wet<W: physics::BlockSource + ?Sized>(w: &W, p: DVec3) -> bool {
     w.block(p.floor().as_ivec3()).is_some_and(Block::holds_water)
@@ -195,6 +215,14 @@ impl Mob {
         let a = self.aquatic.as_ref()?;
         let duration = if self.kind == MobKind::ElderGuardian { 3.0 } else { 4.0 };
         (a.beam.is_some() && a.charge > 0.0).then(|| (a.charge / duration).clamp(0.0, 1.0))
+    }
+
+    /// v1.14 Track 8: a charging guardian's beam, from its eye to its
+    /// target's middle, for the bubbles along it.
+    pub fn guardian_beam(&self) -> Option<(glam::DVec3, glam::DVec3)> {
+        let a = self.aquatic.as_ref()?;
+        let end = a.beam.filter(|_| a.charge > 0.0)?;
+        Some((self.pos + glam::DVec3::Y * self.shape().height * 0.5, end))
     }
 }
 
@@ -384,7 +412,9 @@ pub(super) fn spawn_spot<W: MobWorld + ?Sized>(
             if w.block_light(p) != 0
                 || super::sky_light(w, pos) > 0.0
                 || !(1..=5).any(|dy| {
-                    w.block(p - IVec3::Y * dy).is_some_and(|b| matches!(b, Block::STONE | Block::DEEPSLATE))
+                    w.block(p - IVec3::Y * dy).is_some_and(|b| {
+                        matches!(crate::world::turned_blocks::plain(b), Block::STONE | Block::DEEPSLATE)
+                    })
                 }) =>
         {
             return None;
@@ -444,7 +474,7 @@ impl Entities {
     fn grow_turtles_matching(&mut self, dt: f32, mut active: impl FnMut(&Mob) -> bool) {
         let mut scutes = Vec::new();
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if m.kind == MobKind::Turtle && m.baby && m.alive() && active(m) {
+            if m.kind == MobKind::Turtle && m.baby && !m.age_locked && m.alive() && active(m) {
                 m.grow += dt;
                 m.age = -((TURTLE_GROW_SECS - m.grow).max(0.0) * 20.0) as i32;
                 if m.grow >= TURTLE_GROW_SECS {
@@ -511,13 +541,9 @@ impl Entities {
             return false;
         }
         let mut filled = Stack::new(item, 1);
-        filled.entity_data = 1
-            | ((m.aquatic.as_ref().unwrap().variant as u32) << 1)
-            | (((m.health.clamp(0.0, 255.0) * 100.0).round() as u32) << 9);
-        if let Some(s) = &m.frog {
-            filled.entity_data = s.bucket(m.health);
-            filled.name = m.name;
-        }
+        filled.entity_data = m.frog.as_ref().map_or_else(|| variant::to_bucket(m), |s| s.bucket(m.health));
+        // `Bucketable.saveDefaultDataToBucketTag` copies `CUSTOM_NAME`.
+        filled.name = m.name;
         // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
         let cue = match m.kind {
             MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
@@ -540,17 +566,14 @@ impl Entities {
         self.spawn(kind, pos);
         let m = self.mobs.last_mut().unwrap();
         m.persistent = true;
+        m.name = stack.name;
         if kind == MobKind::Tadpole {
             if let Some(health) = m.frog.as_mut().unwrap().from_bucket(stack.entity_data) {
                 m.health = health;
             }
-            m.name = stack.name;
             return true;
         }
-        if stack.entity_data & 1 != 0 {
-            m.aquatic.as_mut().unwrap().variant = ((stack.entity_data >> 1) & 255) as u8;
-            m.health = ((stack.entity_data >> 9) as f32 / 100.0).clamp(0.01, kind.max_health());
-        }
+        variant::from_bucket(m, stack.entity_data);
         true
     }
     pub(super) fn aquatic_sense<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W) {
@@ -767,6 +790,12 @@ impl Entities {
                     if kind == MobKind::Cat {
                         m.wool_color = crate::color::DyeColor::Black;
                         m.animal.as_mut().unwrap().variant = 0;
+                    }
+                    // v1.14 Track 5: `OceanRuinPieces` finalizes its
+                    // drowned, so a baby may ride a chicken.
+                    if kind == MobKind::Drowned {
+                        let last = self.mobs.len() - 1;
+                        self.finalize_company(Some(w.cave_biome(p)), last);
                     }
                 }
                 if complete {

@@ -537,7 +537,7 @@ impl Game {
     /// v1.5 Track 5: the players commands sent to another dimension
     /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
     /// whole game goes ([`plan_travel`]).
-    fn command_travel(&mut self, travels: Vec<Travel>) {
+    pub(super) fn command_travel(&mut self, travels: Vec<Travel>) {
         // v1.10 Track 1: a LAN guest sent to another level goes there
         // alone (`ServerPlayer.teleport`), as Java moves only the players
         // sent. The host's party's trip waits for the host's level.
@@ -643,7 +643,6 @@ impl Game {
     /// (`None`), and returns how many heard it
     /// ([`voxelcraft::commands::Server::play_named`]). It works in every
     /// level, for the host, split-screen players and LAN guests.
-    #[allow(dead_code)] // The mod host's `effect.sound`.
     pub(super) fn play_named_sound(
         &mut self,
         player: Option<PlayerId>,
@@ -712,6 +711,11 @@ impl Game {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;
                     self.session.player.pitch = (pitch as f32).clamp(-1.55, 1.55);
+                }
+            } else if v[0] == "nowplaying" {
+                // Level event 1010 near this guest, in its own language.
+                if let Some(song) = v[1].as_u64() {
+                    self.view.bar.now_playing(voxelcraft::text::Text::plain(super::now_playing(song as usize)));
                 }
             } else if let Some(change) = title_from_json(v) {
                 self.titles.apply(change);

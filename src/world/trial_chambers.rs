@@ -28,6 +28,7 @@ use super::jigsaw::{self, Base, Marker, Palette, Placed};
 use super::noise::hash3;
 use super::structure::Bounds;
 use super::terrain::{Biome, Dimension, Generation, Generator};
+use super::world_type::StructureSet;
 
 pub const SPACING: i32 = 34;
 pub const SEPARATION: i32 = 12;
@@ -36,6 +37,7 @@ pub const SALT: u64 = 94_251_327;
 pub const MAX_DISTANCE: i32 = 116;
 /// `size`: the jigsaw depth.
 pub const MAX_DEPTH: u8 = 20;
+const START_POOL: &str = "trial_chambers/chamber/end";
 const REACH: i32 = MAX_DISTANCE + 32;
 const CACHE_LIMIT: usize = 256;
 
@@ -100,7 +102,7 @@ enum Container {
 /// Java's biome tag `has_structure/trial_chambers`: every overworld biome
 /// but the deep dark.
 pub fn allowed(b: Biome) -> bool {
-    b != Biome::DeepDark
+    !matches!(b, Biome::DeepDark | Biome::TheVoid)
 }
 
 /// The structure's pool alias choices (`pool_aliases`).
@@ -366,7 +368,7 @@ pub struct Chamber {
     /// Every piece's bounds together, so a point outside the chamber is
     /// rejected without a look at each piece (spawning asks for every
     /// attempt below y = 64; v0.18 Track 10).
-    extent: Option<Bounds>,
+    pub(super) extent: Option<Bounds>,
     /// Its spawners, vaults and loot containers, worked out on first use:
     /// every chunk near the chamber asks, and finding them reads every
     /// cell of every piece.
@@ -442,22 +444,43 @@ impl TrialChambers {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Chamber>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3
+            || g.dimension != Dimension::Overworld
+            || !g.allows(StructureSet::TrialChambers)
+        {
             return None;
         }
         self.cache.get(region, || self.chamber(g, region))
     }
 
+    /// The chunk the chambers of placement region `region` start in, if they
+    /// generate there, without laying them out.
+    pub(super) fn start_in(&self, g: &Generator, region: IVec2) -> Option<IVec2> {
+        if g.generation < Generation::V3
+            || g.dimension != Dimension::Overworld
+            || !g.allows(StructureSet::TrialChambers)
+        {
+            return None;
+        }
+        let start = self.start_chunk(region);
+        let (seed, start_y) = self.layout_seed(start * 16);
+        let lib = if g.generation >= Generation::V4 { catalogue::library() } else { jigsaw::trial_chambers() };
+        let start_box = jigsaw::start_box(lib, START_POOL, start * 16, seed)?;
+        let centre = (start_box.min + start_box.max) / 2;
+        allowed(g.biome_at(centre.with_y(start_y))).then_some(start)
+    }
+
+    /// The seed of the layout started at column `at`, and `start_height`:
+    /// uniform -40..=-20 (absolute).
+    fn layout_seed(&self, at: IVec2) -> (u64, i32) {
+        let seed = hash3(at.x, 0, at.y, self.seed ^ SALT);
+        (seed, -40 + (seed % 21) as i32)
+    }
+
     fn chamber(&self, g: &Generator, region: IVec2) -> Option<Arc<Chamber>> {
         let at = self.start_chunk(region) * 16;
-        let seed = hash3(at.x, 0, at.y, self.seed ^ SALT);
-        // `start_height`: uniform -40..=-20 (absolute).
-        let start_y = -40 + (seed % 21) as i32;
-        let settings = jigsaw::Settings {
-            start_pool: "trial_chambers/chamber/end",
-            max_depth: MAX_DEPTH,
-            max_distance: MAX_DISTANCE,
-        };
+        let (seed, start_y) = self.layout_seed(at);
+        let settings = jigsaw::Settings { start_pool: START_POOL, max_depth: MAX_DEPTH, max_distance: MAX_DISTANCE };
         let a = seed.rotate_left(17);
         let aliases = Aliases { ranged: (a % 3) as u8, melee: (a / 3 % 3) as u8, small_melee: (a / 9 % 4) as u8 };
         let v4 = g.generation >= Generation::V4;

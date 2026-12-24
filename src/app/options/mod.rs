@@ -24,7 +24,7 @@ pub(super) use keybinds::KeyBinds;
 pub(super) use skin::ChooseSkin;
 pub(super) use sound::MusicAndSounds;
 pub(super) use video::VideoSettings;
-pub(super) use world::WorldOptions;
+pub(super) use world::{WorldOptions, next_mode};
 
 use super::gui::{self, Host, Look, OptionList, Rect, Screen, Size, Stack, Step, Widget};
 use super::mods::keys::ModKey;

@@ -7,6 +7,7 @@ use glam::{DVec3, IVec3};
 
 use super::{Entities, EntityEvent, MobSound, MobWorld, PlayerId, Rng};
 use crate::inventory::Stack;
+use crate::particles::{Event, Request};
 use crate::world::World;
 use crate::world::trial::spawner::{self as ts, TrialSpawner};
 use crate::world::trial::vault::{self as tv, Vault};
@@ -373,13 +374,8 @@ impl Entities {
             d.next_mob_spawns_at = d.next_mob_spawns_at.max(now + ts::DETECT_SPAWN_BUFFER);
             if !became_ominous {
                 self.cue(Cue::SpawnerDetect, center);
-                let mut flames = crate::particles::Burst::new(
-                    if *ominous { crate::particles::Kind::SoulFlame } else { crate::particles::Kind::Flame },
-                    center,
-                    (d.detected.len() as u16 * 10).min(60),
-                );
-                flames.spread = DVec3::splat(0.4);
-                self.particles.push(crate::particles::Request::Burst(flames));
+                let event = if *ominous { Event::TrialDetectOminous } else { Event::TrialDetect };
+                self.particles.push(Request::event(p, event, d.detected.len() as u32));
             }
         }
     }
@@ -388,14 +384,14 @@ impl Entities {
     fn apply_ominous(&mut self, p: IVec3, now: i64, ominous: &mut bool, d: &mut TrialSpawner) {
         *ominous = true;
         self.cue(Cue::SpawnerOminous, p.as_dvec3() + DVec3::splat(0.5));
+        self.particles.push(Request::event(p, Event::TrialOminous, 1));
         // The current mobs vanish in a puff of flame, keeping their gear.
         let gone = std::mem::take(&mut d.current_mobs);
         for uid in gone {
             if let Some(i) = self.mobs.iter().position(|m| m.uid == uid) {
-                let pos = self.mobs[i].pos;
-                let mut puff = crate::particles::Burst::new(crate::particles::Kind::Flame, pos + DVec3::Y, 12);
-                puff.spread = DVec3::new(0.4, 0.8, 0.4);
-                self.particles.push(crate::particles::Request::Burst(puff));
+                // `resetAfterBecomingOminous`: level event 3012, `NORMAL`.
+                let cell = self.mobs[i].pos.floor().as_ivec3();
+                self.particles.push(Request::event(cell, Event::TrialSpawn, 0));
                 self.mobs.swap_remove(i);
             }
         }
@@ -447,6 +443,10 @@ impl Entities {
         let m = &mut self.mobs[i];
         m.yaw = self.rng.range(0.0, std::f32::consts::TAU);
         m.persistent = true;
+        if potential.finalize {
+            // v1.14 Track 5: a spider's skeleton, a baby's chicken.
+            self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), i);
+        }
         if let Some(table) = potential.equipment {
             equip(&mut self.mobs[i], table, &mut self.rng);
         }
@@ -458,11 +458,8 @@ impl Entities {
         let cell = pos.floor() + DVec3::splat(0.5);
         self.sculk.post(cell, crate::world::vibration::GameEvent::EntityPlace, source, None);
         self.cue(Cue::SpawnerSpawn, center);
-        let kind = if ominous { crate::particles::Kind::SoulFlame } else { crate::particles::Kind::Flame };
-        for at in [center, pos + DVec3::Y * 0.5] {
-            let mut flames = crate::particles::Burst::new(kind, at, 20);
-            flames.spread = DVec3::splat(0.5);
-            self.particles.push(crate::particles::Request::Burst(flames));
+        for cell in [p, pos.floor().as_ivec3()] {
+            self.particles.push(Request::event(cell, Event::TrialSpawn, u32::from(ominous)));
         }
         Some(uid)
     }
@@ -475,6 +472,7 @@ impl Entities {
             self.eject_up(stack, from);
         }
         self.cue(Cue::SpawnerEject, from);
+        self.particles.push(Request::event(p, Event::TrialEject, 0));
     }
 
     /// `DefaultDispenseItemBehavior.spawnItem(level, stack, 2, UP, pos)`.
@@ -559,6 +557,10 @@ impl Entities {
                 continue;
             }
             s.age += 1;
+            // v1.14 Track 8: `tickClient`'s wisps, every five ticks.
+            if s.age.is_multiple_of(5) {
+                self.particles.push(Request::Event { pos: s.pos, event: Event::OminousItem, data: 0 });
+            }
             // R16c: `tickServer`'s `TRIAL_SPAWNER_ABOUT_TO_SPAWN_ITEM` 36
             // ticks before the item (`NEUTRAL`, 1, 1, at its block).
             if s.lifetime >= 36 && s.age == s.lifetime - 36 {
@@ -574,6 +576,7 @@ impl Entities {
         for i in done.into_iter().rev() {
             let s = self.item_spawners.swap_remove(i);
             self.cue(Cue::ItemSpawnerDrop, s.pos);
+            self.particles.push(Request::event(s.pos.floor().as_ivec3(), Event::TrialSpawn, 1));
             // `OminousItemSpawner.spawnItem`: `entity_place` where it hangs;
             // a projectile also posts its own first-tick `projectile_shoot`.
             let none = crate::world::vibration::EventSource::NONE;
@@ -597,7 +600,7 @@ impl Entities {
                 let mut thrown =
                     super::thrown::Thrown::launch(kind, PlayerId::HOST, s.pos, down, DVec3::ZERO, &mut self.rng);
                 thrown.owner = None;
-                self.thrown.push(thrown);
+                self.thrown.push(thrown.of(&s.item));
             } else if matches!(
                 item,
                 crate::item::Item::ARROW | crate::item::Item::TIPPED_ARROW | crate::item::Item::SPECTRAL_ARROW
@@ -605,6 +608,7 @@ impl Entities {
                 let mut arrow = super::Arrow::dispensed(s.pos, down * 1.1 * 20.0);
                 arrow.potion = s.item.arrow_potion();
                 arrow.tipped = arrow.potion.is_some();
+                arrow.with_own(&s.item);
                 arrow.spectral = item == crate::item::Item::SPECTRAL_ARROW;
                 self.arrows.push(arrow);
             } else if item == crate::item::Item::FIRE_CHARGE {
@@ -612,7 +616,7 @@ impl Entities {
             } else if let Some(potion) = s.item.lingering_contents() {
                 let mut thrown = super::potion::ThrownPotion::new(potion, None, s.pos, down * 10.0);
                 thrown.lingering = true;
-                self.potions.push(thrown);
+                self.potions.push(thrown.of(&s.item));
             } else {
                 for _ in 0..s.item.count {
                     let one = Stack { count: 1, ..s.item };
@@ -658,6 +662,7 @@ impl Entities {
                         self.eject_up(stack, p.as_dvec3() + DVec3::new(0.5, 1.2, 0.5));
                         let _ = progress;
                         self.cue(Cue::VaultEject, center);
+                        self.particles.push(Request::event(p, Event::TrialEject, 0));
                         v.display = v.items_to_eject.last().copied();
                         let last = v.items_to_eject.is_empty();
                         v.resumes_at =
@@ -668,6 +673,15 @@ impl Entities {
             };
         }
         if next != state {
+            // `VaultState.onEnter`: level events 3015 and 3016.
+            let event = match next {
+                VaultState::Active => Some(Event::VaultActivate),
+                VaultState::Inactive => Some(Event::VaultDeactivate),
+                _ => None,
+            };
+            if let Some(event) = event {
+                self.particles.push(Request::event(p, event, u32::from(ominous)));
+            }
             // `VaultState.onTransition` sounds and display resets.
             match next {
                 VaultState::Active if state == VaultState::Inactive => {

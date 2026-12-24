@@ -9,6 +9,7 @@ pub mod bundles;
 pub use archaeology::Stroke;
 mod allay;
 pub mod combat;
+mod components;
 pub mod consumption;
 mod copper_golem;
 mod departure;
@@ -29,6 +30,7 @@ mod recovery;
 mod soul_speed_tests;
 pub mod stats;
 pub mod storage;
+mod treading;
 mod weapons;
 mod wood;
 pub mod workstations;
@@ -61,9 +63,14 @@ pub struct PlayerSession {
     /// chosen for.
     pub work_choice: Option<u16>,
     pub work_input: Option<crate::item::Item>,
+    /// Seconds in bed, at most 5 (`Player.sleepCounter`, counted in whole
+    /// ticks by [`PlayerSession::tick_sleep`]).
     pub sleeping: Option<f32>,
     /// The bed `sleeping` lies in, so waking can stand the player up beside it.
     sleep_spot: Option<SleepSpot>,
+    /// v1.14 Track 4: ticks until the view has cleared after getting up
+    /// (`Player.WAKE_UP_DURATION`). Not saved.
+    pub waking: u8,
     pub spawn_bed: Option<IVec3>,
     pub spawn_point: Option<IVec3>,
     /// v1.0 R2: the yaw and pitch, in Java degrees, stored with the spawn
@@ -88,6 +95,9 @@ pub struct PlayerSession {
     /// last world tick, taken as it landed (as mobs are hit) and applied by
     /// the next vitals tick.
     pub stalactite: f32,
+    /// v1.14 Track 5: where a dedicated server's spawn protection keeps this
+    /// player from trampling (the spawn and the radius); the server sets it.
+    pub protected_spawn: Option<(IVec3, u32)>,
     /// The player's ender chest contents (`PlayerEnderChestContainer`),
     /// shared by every ender chest and saved with the player.
     pub ender: crate::world::chest::Chest,
@@ -106,6 +116,8 @@ pub struct PlayerSession {
     /// v1.0 gap track 6: a bundle being emptied by holding use.
     bundle_use: bundles::State,
     hands: hands::State,
+    /// v1.14 Track 6: what a stack's own effects have left to do.
+    components: components::State,
     mining: mining::State,
     weapons: weapons::State,
     /// v0.15 Track D: the block the player last stood in, for Frost
@@ -282,39 +294,54 @@ impl PlayerSession {
         self.vitals.attributes.value(d, 4.5, &own)
     }
 
+    /// `ServerPlayer.setCamera(null)`: back to its own eyes, which look
+    /// their own way at once.
+    pub fn reset_camera(&mut self) {
+        self.camera = None;
+        let p = &mut self.player;
+        (p.spectated_eye, p.spectated_from, p.spectated_player) = (None, None, None);
+    }
+
     /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
     /// entity is put where it is, looking where it looks; it lets go when
     /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
-    /// leaves Spectator mode. `players` finds another player's feet and
-    /// Java rotation.
+    /// leaves Spectator mode. `players` finds another player.
     pub fn follow_camera(
         &mut self,
+        world: &crate::world::World,
         entities: &crate::entity::Entities,
-        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2])>,
+        players: impl Fn(PlayerId) -> Option<crate::spectating::Watched>,
         sneaking: bool,
     ) {
         use crate::commands::riding::Camera;
         // v1.8 Track 6: the view is the watched entity's eyes.
         self.player.spectated_eye = None;
+        self.player.spectated_from = None;
+        self.player.spectated_player = None;
         let Some(camera) = self.camera else { return };
         if self.mode != GameMode::Spectator || sneaking {
             self.camera = None;
             return;
         }
-        let placed = |k: Option<crate::entity::targets::Key>| {
-            k.filter(|&k| entities.target_alive(k)).and_then(|k| entities.target_placement(k))
-        };
         let at = match camera {
-            Camera::Player(id) => players(id).map(|at| (at, None)),
-            Camera::Entity(id) => placed(entities.vehicle_key(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Holder(id) => placed(entities.find_uuid(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Watch(w) => placed(entities.find_watch(w)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            // v1.14 Track 9: from their eyes, crouching or gliding too.
+            Camera::Player(id) => players(id).map(|w| {
+                self.player.spectated_player = Some(w.view);
+                ((w.feet, w.look), Some(w.eye_height))
+            }),
+            _ => camera.key(world, entities).and_then(|k| {
+                let at = crate::spectating::placement(world, entities, k)?;
+                // v1.14 Track 9: along a mob's head, as Java's camera looks.
+                let look = crate::spectating::view_rotation(world, entities, k, 1.0)?;
+                Some(((at.pos, look), Some(at.eye_height)))
+            }),
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;
             return;
         };
         self.player.spectated_eye = eye;
+        self.player.spectated_from = Some([self.player.yaw, self.player.pitch]);
         self.player.pos = pos;
         self.player.vel = DVec3::ZERO;
         (self.player.yaw, self.player.pitch) = crate::agent::command::from_java_rotation(yaw, pitch);
@@ -380,7 +407,7 @@ impl PlayerSession {
         let inv = &self.inventory;
         let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let a = &self.vitals.attributes;
-        if a.instance("armor").is_none() && a.instance("armor_toughness").is_none() {
+        if !a.touches("armor") && !a.touches("armor_toughness") {
             return (points, toughness);
         }
         let points = self.vitals.attribute("armor", &[(f64::from(points), AddValue)]).floor() as u32;
@@ -399,10 +426,7 @@ impl PlayerSession {
     pub fn dig_attributes(&self, held: Option<crate::inventory::Stack>) -> Option<crate::mining::DigAttributes> {
         use crate::entity::attributes::Operation::{AddMultipliedTotal, AddValue};
         let a = &self.vitals.attributes;
-        if ["mining_efficiency", "block_break_speed", "submerged_mining_speed"]
-            .iter()
-            .all(|id| a.instance(id).is_none())
-        {
+        if ["mining_efficiency", "block_break_speed", "submerged_mining_speed"].iter().all(|id| !a.touches(id)) {
             return None;
         }
         let held = held.map_or(crate::enchant::Enchants::NONE, |s| s.active_enchants());
@@ -467,6 +491,7 @@ impl PlayerSession {
             work_input: None,
             sleeping: None,
             sleep_spot: None,
+            waking: 0,
             spawn_bed: None,
             spawn_point: None,
             spawn_angle: [0.0; 2],
@@ -475,6 +500,7 @@ impl PlayerSession {
             last_death: None,
             death_recorded: false,
             stalactite: 0.0,
+            protected_spawn: None,
             ender: Default::default(),
             respawns: 0,
             death_credit: None,
@@ -484,6 +510,7 @@ impl PlayerSession {
             brushing: Default::default(),
             bundle_use: Default::default(),
             hands: Default::default(),
+            components: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
             frost_last: None,
@@ -525,6 +552,7 @@ impl PlayerSession {
             work_input: None,
             sleeping: None,
             sleep_spot: None,
+            waking: 0,
             spawn_bed: None,
             spawn_point: None,
             spawn_angle: [0.0; 2],
@@ -533,6 +561,7 @@ impl PlayerSession {
             last_death: None,
             death_recorded: false,
             stalactite: 0.0,
+            protected_spawn: None,
             ender: Default::default(),
             respawns: 0,
             death_credit: None,
@@ -542,6 +571,7 @@ impl PlayerSession {
             brushing: Default::default(),
             bundle_use: Default::default(),
             hands: Default::default(),
+            components: Default::default(),
             mining: Default::default(),
             weapons: Default::default(),
             frost_last: None,
@@ -573,6 +603,7 @@ impl PlayerSession {
         self.mode = mode;
         self.player.can_fly = mode.can_fly();
         self.player.noclip = mode == GameMode::Spectator;
+        self.player.fly_speed = crate::spectating::FLY_SPEED;
         self.player.flying = mode == GameMode::Spectator || (self.player.flying && self.player.can_fly);
     }
 
@@ -645,14 +676,16 @@ impl PlayerSession {
         if !std::mem::take(&mut self.player.glider_used) || self.mode.is_creative() {
             return;
         }
-        if let Some(s) = &mut self.inventory.armor[1]
-            && s.item == crate::content::elytra::ELYTRA
+        let Some(worn) = crate::content::elytra::worn_glider(&self.inventory.armor) else { return };
+        if let Some(s) = &mut self.inventory.armor[worn]
+            && let Some(durability) = s.durability()
             && crate::enchant::wears(s.enchants, false, crate::enchant::roll())
         {
             s.damage = s.damage.saturating_add(1);
-            if s.damage >= crate::content::elytra::DURABILITY {
-                self.inventory.armor[1] = None;
-                self.record(events::PlayerEvent::Broke(crate::content::elytra::ELYTRA));
+            if s.damage >= durability {
+                let item = s.item;
+                self.inventory.armor[worn] = None;
+                self.record(events::PlayerEvent::Broke(item));
             }
         }
     }
@@ -697,7 +730,7 @@ impl PlayerSession {
         if wear > 0
             && !self.mode.is_creative()
             && let Some(boots) = &mut self.inventory.armor[3]
-            && let Some(max) = boots.item.durability()
+            && let Some(max) = boots.durability()
         {
             let worn =
                 (0..wear).filter(|_| crate::enchant::wears(boots.enchants, true, crate::enchant::roll())).count();
@@ -744,6 +777,8 @@ impl PlayerSession {
         // A stalactite that hit the body before respawning stays with it.
         self.stalactite = 0.0;
         self.respawns = self.respawns.wrapping_add(1);
+        // A new `ServerPlayer` sees with its own eyes.
+        self.reset_camera();
         self.player = Player::new(at);
         // R18: a respawned player has nothing stuck in it.
         self.player.stuck.seed = i64::from(self.id.0);
@@ -756,6 +791,8 @@ impl PlayerSession {
         let xp = self.vitals.xp;
         self.death_credit = self.vitals.kill_credit();
         self.vitals.respawn();
+        // v1.14 Track 3: the new body's first move counts from where it stands.
+        self.vitals.arrive_at(at.y);
         self.sync_attributes();
         self.death_counted = false;
         self.death_recorded = false;
@@ -785,6 +822,24 @@ impl PlayerSession {
         self.sleeping = Some(0.0);
         self.vitals.time_since_rest = 0;
         self.sleep_spot = bed.map(|(head, facing)| SleepSpot { head, facing, lie: at });
+    }
+
+    /// v1.14 Track 4: `Player.getSleepTimer`: the whole ticks this player
+    /// has been in bed, 0 out of it.
+    pub fn sleep_ticks(&self) -> u32 {
+        self.sleeping.map_or(0, |t| (t * 20.0).round().max(0.0) as u32)
+    }
+
+    /// `Player.tick`'s sleep counter: another tick in bed, up to
+    /// `SLEEP_DURATION`; out of bed the view clears.
+    pub fn tick_sleep(&mut self) {
+        use crate::simulation::sleep::{SLEEP_TICKS, WAKE_UP_TICKS};
+        if self.sleeping.is_some() {
+            self.sleeping = Some((self.sleep_ticks() + 1).min(SLEEP_TICKS) as f32 / 20.0);
+            self.waking = WAKE_UP_TICKS as u8;
+        } else {
+            self.waking = self.waking.saturating_sub(1);
+        }
     }
 
     /// Get out of bed now (`LivingEntity.stopSleeping`).

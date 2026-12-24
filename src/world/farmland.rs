@@ -149,8 +149,9 @@ impl World {
     /// `cell` after falling `fall_distance` blocks: with chance
     /// `fall_distance - 0.5` (Java's `nextFloat() < fallDistance - 0.5`), an
     /// entity bigger than 0.512 cubic blocks tramples it to dirt. `allowed`
-    /// is Java's permission: always for players (single-player has no spawn
-    /// protection), `mob_griefing` for mobs. Returns whether it was trampled.
+    /// is Java's permission: for players, unless a server's spawn protection
+    /// covers the cell; `mob_griefing` for mobs. Returns whether it was
+    /// trampled.
     pub fn trample_farmland(
         &mut self,
         cell: IVec3,
@@ -181,6 +182,7 @@ impl World {
         pos: glam::DVec3,
         shape: crate::physics::Shape,
         landed: f64,
+        allowed: bool,
         source: super::vibration::EventSource,
     ) -> bool {
         if landed <= 0.5 {
@@ -188,7 +190,7 @@ impl World {
         }
         let cell = (pos - glam::DVec3::Y * 0.1).floor().as_ivec3();
         let width = (shape.half_width * 2.0) as f32;
-        self.trample_farmland(cell, landed, width, shape.height as f32, true, source)
+        self.trample_farmland(cell, landed, width, shape.height as f32, allowed, source)
     }
 }
 

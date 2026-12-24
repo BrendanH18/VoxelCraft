@@ -613,15 +613,20 @@ mod tests {
     mod windows_watcher {
         use super::*;
         use std::os::unix::fs::PermissionsExt;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
         struct Setup {
             dir: PathBuf,
             job: WindowsFinish,
         }
 
+        /// A shell writes the file: were it open here, a process that another
+        /// test starts just then would hold it open too, and Linux doesn't
+        /// run a file somebody can still write to (`ETXTBSY`).
         fn script(path: &Path, body: &str) {
-            std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let text = format!("#!/bin/sh\n{body}\n");
+            let write = ["-c", "printf %s \"$1\" > \"$0\""];
+            assert!(Command::new("sh").args(write).arg(path).arg(text).status().unwrap().success());
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
@@ -665,18 +670,20 @@ mod tests {
         /// The file's text once the stand-in has written a whole line (the
         /// shell creates the file before `echo` writes to it).
         fn wait_for(path: &Path) -> String {
-            for _ in 0..100 {
+            let until = Instant::now() + WAIT;
+            loop {
                 if let Ok(text) = std::fs::read_to_string(path)
                     && text.ends_with('\n')
                 {
                     return text;
                 }
+                assert!(Instant::now() < until, "{} never appeared", path.display());
                 std::thread::sleep(Duration::from_millis(50));
             }
-            panic!("{} never appeared", path.display());
         }
 
-        const WAIT: Duration = Duration::from_secs(10);
+        /// Only how long a test hangs when something is broken.
+        const WAIT: Duration = Duration::from_secs(60);
 
         #[test]
         fn a_new_version_that_starts_is_kept() {
@@ -707,7 +714,7 @@ mod tests {
             let log = std::fs::read_to_string(s.job.updates.join("update.log")).unwrap();
             assert!(log.contains("restoring the previous version"), "{log}");
             // The reopened game isn't kept from the lock (it reports the failure).
-            assert!(super::super::super::lock_file(&s.job.updates.join("update.lock")).is_ok());
+            super::super::super::tests::lock_once_free(&s.job.updates.join("update.lock"));
             let _ = std::fs::remove_dir_all(&s.dir);
         }
 
@@ -791,17 +798,9 @@ mod tests {
         assert!(super::super::lock_file(&path).is_err(), "the watcher still holds it");
         watcher.kill().unwrap();
         watcher.wait().unwrap();
-        // Other tests start short-lived children at the same time, and one
-        // started while the descriptor was inheritable holds it until it
-        // exits, so allow a moment for those to finish.
-        let released = (0..50).any(|_| {
-            let free = super::super::lock_file(&path).is_ok();
-            if !free {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            free
-        });
-        assert!(released, "released when the watcher ends");
+        // Released when the watcher ends. Another test's child started while
+        // the descriptor was inheritable holds it until that child exits.
+        super::super::tests::lock_once_free(&path);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
