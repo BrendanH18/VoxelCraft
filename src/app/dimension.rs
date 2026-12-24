@@ -289,7 +289,8 @@ pub(super) fn load_dimension(
     // Custom levels have always used region files. Never treat a stray
     // chunks.bin there as a legacy save to recover, migrate or retire.
     let legacy = dim.builtin_code().is_some();
-    if !storage.exists() && (!legacy || !storage.has_chunks_without_level()) {
+    if !storage.exists() && (!legacy || (!storage.dir().join(storage::CHUNKS_FILE).is_file() && !storage.has_regions()))
+    {
         return Default::default();
     }
     let mut notices = Vec::new();

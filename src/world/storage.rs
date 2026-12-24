@@ -122,17 +122,55 @@ impl Storage {
         self.dir.join(LEVEL_FILE).is_file() || self.dir.join(LEVEL_OLD).is_file()
     }
 
-    /// Saved chunks with no level file beside them to say whose they are.
-    /// Opening such a folder as a new world would replace them, so the game
-    /// refuses it like an unreadable level file.
+    /// The root level holds the seed for every dimension. The first chunk
+    /// to reach disk need not belong to the Overworld. Don't start over
+    /// surviving saves, even from a pack that is no longer installed.
     pub fn has_chunks_without_level(&self) -> bool {
-        !self.exists() && (self.dir.join(CHUNKS_FILE).is_file() || self.has_regions())
+        !self.exists()
+            && self.has_orphaned_data().unwrap_or_else(|e| {
+                log::error!("couldn't check for saved data in {}: {e}", self.dir.display());
+                true
+            })
+    }
+
+    fn has_orphaned_data(&self) -> io::Result<bool> {
+        if check_entry(&self.dir.join(CHUNKS_FILE), fs::Metadata::is_file)? || self.region_files_present()? {
+            return Ok(true);
+        }
+        for name in DIMENSION_DIRS {
+            let dir = self.dir.join(name);
+            if check_entry(&dir, fs::Metadata::is_dir)?
+                && (check_entry(&dir.join(LEVEL_FILE), fs::Metadata::is_file)?
+                    || check_entry(&dir.join(LEVEL_OLD), fs::Metadata::is_file)?
+                    || check_entry(&dir.join(CHUNKS_FILE), fs::Metadata::is_file)?
+                    || Self::new(dir).region_files_present()?)
+            {
+                return Ok(true);
+            }
+        }
+        let mut found = false;
+        let link = inspect_save_folders(&self.dir, |_, dir, entry| {
+            found |= entry != super::region::REGION_DIR || Self::new(dir).region_files_present()?;
+            Ok(())
+        })?;
+        Ok(found || link.is_some())
     }
 
     /// Whether this folder has region files (v1.0 Track 3b).
     pub fn has_regions(&self) -> bool {
-        fs::read_dir(self.dir.join(super::region::REGION_DIR))
-            .is_ok_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().ends_with(".vxr"))))
+        self.region_files_present().unwrap_or(false)
+    }
+
+    fn region_files_present(&self) -> io::Result<bool> {
+        let dir = self.dir.join(super::region::REGION_DIR);
+        if check_entry(&dir, fs::Metadata::is_dir)? {
+            for entry in fs::read_dir(dir)? {
+                if entry?.file_name().to_string_lossy().ends_with(".vxr") {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// v1.0 Track 3b: once every chunk of `chunks.bin` is in the region
@@ -615,6 +653,20 @@ pub fn linked_folder(world: &Path) -> Option<PathBuf> {
 /// region storage to Optimize World. No registry or level file is required.
 /// Don't recurse on the call stack or descend into the region files.
 pub(crate) fn scan_save_folders(world: &Path, mut found: impl FnMut(&str, &Path)) -> io::Result<Option<PathBuf>> {
+    inspect_save_folders(world, |id, dir, entry| {
+        if entry == super::region::REGION_DIR {
+            found(id, dir);
+        }
+        Ok(())
+    })
+}
+
+/// A pack level may have just a level file, just a region folder, or both.
+/// Optimize World is only interested in the latter two cases.
+fn inspect_save_folders(
+    world: &Path,
+    mut found: impl FnMut(&str, &Path, &str) -> io::Result<()>,
+) -> io::Result<Option<PathBuf>> {
     if let Some(link) = std::iter::once(world.join(super::region::REGION_DIR))
         .chain(DIMENSION_DIRS.iter().flat_map(|d| [world.join(d), world.join(d).join(super::region::REGION_DIR)]))
         .find(|p| is_link(p))
@@ -637,14 +689,17 @@ pub(crate) fn scan_save_folders(world: &Path, mut found: impl FnMut(&str, &Path)
             if link_metadata(&meta) {
                 return Ok(Some(entry.path()));
             }
+            let Ok(part) = entry.file_name().into_string() else { continue };
             if !meta.is_dir() {
+                if id.contains(':') && matches!(part.as_str(), LEVEL_FILE | LEVEL_OLD) {
+                    found(&id, &dir, &part)?;
+                }
                 continue;
             }
-            let Ok(part) = entry.file_name().into_string() else { continue };
             let child = if id.is_empty() && portable_part(&part) {
                 part
             } else if part == super::region::REGION_DIR && id.contains(':') {
-                found(&id, &dir);
+                found(&id, &dir, &part)?;
                 continue;
             } else if !id.is_empty() && dimension_part(&part) {
                 let separator = if id.contains(':') { '/' } else { ':' };
