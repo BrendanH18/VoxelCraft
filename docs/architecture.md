@@ -2264,7 +2264,8 @@ The three high test shapes at 32765–32767 and the mod ranges stay separate.
 | — | — | — | 43 | Custom dimension definitions |
 
 Protocol 25 covers the new packets and entity data together. Entity shader
-materials 14–17 are reserved for display entities. Custom dimension IDs
+materials 14–17 are reserved for display entities. The command-only giant
+uses mob index 89, appended after Frostbite in `MobKind::ALL`. Custom dimension IDs
 are namespaced strings in saves. The built-in dimensions keep their names,
 folders and numeric codes.
 
