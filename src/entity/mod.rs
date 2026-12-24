@@ -1157,7 +1157,7 @@ pub trait MobWorld: BlockSource {
     fn generation_columns_revision(&self) -> Option<u64> {
         None
     }
-    /// Synthetic worlds can supply just daylight; real levels also have
+    /// Synthetic worlds can supply just daylight. Real levels also have
     /// the clock tick of the built-in day timeline.
     fn day_ticks(&self) -> Option<u32> {
         None
@@ -1182,6 +1182,7 @@ pub trait MobWorld: BlockSource {
     fn chest_open_count(&self, _p: IVec3) -> u8 {
         0
     }
+    /// Loaded spawner cages and the mob each makes.
     fn spawners(&self) -> Vec<(IVec3, MobKind)> {
         Vec::new()
     }
@@ -1703,6 +1704,16 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// Fox, zombie and sun-avoidance goals historically test the adapter's
+    /// daylight fraction. For custom types they need `Level.isBrightOutside`
+    /// even with no sun, a ceiling, or fixed time.
+    fn bright_for_goals(&self) -> bool {
+        match self.dimension {
+            Dimension::Custom(_) => self.dimension.is_bright_outside(self.spawn_light.sky_darken),
+            _ => self.daylight > 0.5,
+        }
+    }
+
     /// Squared distance from `pos` to the closest player, if there is any.
     pub fn nearest_player_dist2(&self, pos: DVec3) -> Option<f64> {
         self.players.iter().filter(|t| !t.spectator).map(|t| t.pos.distance_squared(pos)).min_by(f64::total_cmp)

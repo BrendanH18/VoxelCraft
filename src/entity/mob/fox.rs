@@ -91,7 +91,7 @@ impl Mob {
         if self.fox_asleep() {
             return Some(MobSound::Fox(Cue::Sleep));
         }
-        if ctx.daylight <= 0.5 && rng.next_f32() < 0.1 {
+        if !ctx.bright_for_goals() && rng.next_f32() < 0.1 {
             let (lo, hi) = self.aabb();
             let (lo, hi) = (lo - DVec3::splat(16.0), hi + DVec3::splat(16.0));
             let near = ctx.players.iter().any(|t| {
@@ -342,7 +342,7 @@ impl Mob {
                         return None;
                     }
                     *interval = 100;
-                    if ctx.daylight <= 0.5 || !world.exposed(here) || s.in_village {
+                    if !ctx.bright_for_goals() || !world.exposed(here) || s.in_village {
                         return None;
                     }
                 }
@@ -453,7 +453,7 @@ impl Mob {
         let top = DVec3::new(self.pos.x, self.pos.y + self.shape().height, self.pos.z).floor().as_ivec3();
         let shelter = !world.exposed(top) && self.walk_value(world, ctx, top) >= 0.0;
         let powder = world.block(self.pos.floor().as_ivec3()) == Some(crate::world::scaffolding::POWDER_SNOW);
-        ctx.daylight > 0.5 && shelter && !alertable && !powder
+        ctx.bright_for_goals() && shelter && !alertable && !powder
     }
 
     fn fox_in_reach(&self, t: Prey) -> bool {

@@ -454,7 +454,7 @@ impl Entities {
     /// down for the spot, 10 more for its POI).
     pub(super) fn zombie_village_sense<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
         use super::mob::chase::zombie::{VillageSense, walks_villages};
-        if ctx.daylight > 0.5 || !self.mobs.iter().any(|m| walks_villages(m.kind) && m.alive()) {
+        if ctx.bright_for_goals() || !self.mobs.iter().any(|m| walks_villages(m.kind) && m.alive()) {
             return;
         }
         self.refresh_villages(world, false);

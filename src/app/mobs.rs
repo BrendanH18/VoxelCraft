@@ -558,7 +558,10 @@ impl Game {
             }
         }
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
-        let phase = self.dimension.visual_moon_phase(self.day_count);
+        let phase = match self.dimension {
+            crate::world::terrain::Dimension::Custom(_) => self.dimension.visual_moon_phase(self.day_count),
+            _ => self.day_count.rem_euclid(8) as u8,
+        };
         self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
         self.mobs.entities.clock_time =
             self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;

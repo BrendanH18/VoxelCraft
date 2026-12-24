@@ -1569,7 +1569,7 @@ impl Mob {
     /// `RestrictSunGoal.canUse`: `isBrightOutside`, nothing on its head, a
     /// ground navigation.
     fn restrict_sun_can_use(&self, ctx: &Ctx) -> bool {
-        ctx.daylight > 0.5
+        ctx.bright_for_goals()
             && self.equipment.get(crate::entity::equipment::Slot::Head).is_none()
             && self.kind.walks_paths()
     }
@@ -1598,10 +1598,9 @@ impl Mob {
     }
 }
 
-/// R12d: `Level.isBrightOutside`: a dimension with a day clock (the
-/// Overworld) and a sky darkening below 4.
+/// R12d: `Level.isBrightOutside` checks fixed time independently of clocks.
 pub(crate) fn bright_outside(ctx: &Ctx) -> bool {
-    !ctx.dimension.has_fixed_time() && ctx.spawn_light.sky_darken < 4
+    ctx.dimension.is_bright_outside(ctx.spawn_light.sky_darken)
 }
 
 /// `SpiderTargetGoal` and `SpiderAttackGoal`: the spider's

@@ -1,4 +1,4 @@
-//! Java 26.3 gameplay sky brightness, separate from visual sky colour.
+//! Java 26.4.1 gameplay sky brightness, separate from visual sky colour.
 //! The day timeline uses linear float interpolation, then weather alpha blends.
 //! Sources: timeline/day.json, KeyframeTrack codec, WeatherAttributes and
 //! Level.updateSkyBrightness in the pinned official server artifact.
@@ -55,7 +55,9 @@ impl SpawnLight {
         if thunder > 0. {
             level = lerp(thunder, level, lerp(0.52734375, level, 4.));
         }
-        let sky_darken = (15. - level).clamp(0., 15.) as u8;
+        // EnvironmentAttributeSystem sanitizes only the final layered
+        // value. A dimension modifier alone can exceed 15 or go below 0.
+        let sky_darken = (15. - level.clamp(0., 15.)) as u8;
         let thundering = f64::from(thunder) > crate::simulation::weather::THUNDERING_ABOVE;
         Self { sky_darken, monster_darken: if thundering { 10 } else { sky_darken } }
     }

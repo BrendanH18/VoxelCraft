@@ -90,6 +90,8 @@ pub struct Gameplay {
     pub can_start_raid: bool,
     pub water_evaporates: bool,
     pub fast_lava: bool,
+    /// Unclamped layer result. A later day multiplier or weather blend can
+    /// bring an out-of-range modifier result back into 0..=15.
     pub sky_light_level: f32,
     pub snow_golem_melts: bool,
     pub piglins_zombify: bool,
@@ -179,7 +181,9 @@ impl Gameplay {
             };
             Ok(())
         };
-        let chance = |value| number(value, op, v, 1.0);
+        // The only later tracks affecting probabilities take the maximum
+        // with another probability, which commutes with clamping to 0..=1.
+        let chance = |value| number(value, op, v, 1.0).map(|x| x.clamp(0.0, 1.0));
         match key {
             "respawn_anchor_works" => flag(&mut self.respawn_anchor_works)?,
             "can_start_raid" => flag(&mut self.can_start_raid)?,
@@ -230,18 +234,22 @@ fn activity(v: &Value) -> Result<Activity, String> {
     }
 }
 
+/// `OverrideModifier` takes the attribute's range-checked value codec.
+/// `FloatModifier` uses a plain float, including `FloatWithAlpha.value`.
+/// Only the alpha and the result after all layers are range constrained.
 fn number(base: f32, op: &str, v: &Value, max: f32) -> Result<f32, String> {
     if op == "alpha_blend" && v.is_object() {
         let alpha = v.get("alpha").map(float).transpose()?.unwrap_or(1.0);
         if !(0.0..=1.0).contains(&alpha) {
             return Err("alpha must be in 0..=1".into());
         }
-        return Ok((base + alpha * (float(&v["value"])? - base)).clamp(0.0, max));
+        return Ok(base + alpha * (float(&v["value"])? - base));
     }
     let x = float(v)?;
     let value = match op {
         "override" if !(0.0..=max).contains(&x) => return Err(format!("expected a value in 0..={max}")),
-        "override" | "alpha_blend" => x,
+        "override" => x,
+        "alpha_blend" => base + (x - base),
         "add" => base + x,
         "subtract" => base - x,
         "multiply" => base * x,
@@ -249,7 +257,7 @@ fn number(base: f32, op: &str, v: &Value, max: f32) -> Result<f32, String> {
         "maximum" => base.max(x),
         _ => return Err(format!("unknown float modifier {op:?}")),
     };
-    Ok(value.clamp(0.0, max))
+    Ok(value)
 }
 
 impl Dimension {
@@ -282,6 +290,16 @@ impl Dimension {
         if straw { &rules.straw_bed_rule } else { &rules.bed_rule }
     }
 
+    /// Java's `Level.isBrightOutside` and `isDarkOutside` both return
+    /// false at fixed time, even when the sky is lit or fully darkened.
+    pub fn is_bright_outside(self, sky_darken: u8) -> bool {
+        !self.has_fixed_time() && sky_darken < 4
+    }
+
+    pub fn is_dark_outside(self, sky_darken: u8) -> bool {
+        !self.has_fixed_time() && sky_darken >= 4
+    }
+
     /// Whether a saved bed might be valid, before the level and block load.
     pub fn bed_works(self) -> bool {
         [false, true].into_iter().any(|straw| self.bed_rule(straw).spawn != When::Never)
@@ -290,7 +308,7 @@ impl Dimension {
     /// `ServerPlayer.findRespawnAndUseSpawnBlock` rechecks the actual bed's
     /// spawn rule at the time of respawn, including `when_dark`.
     pub fn can_respawn_at_bed(self, straw: bool, sky_darken: u8) -> bool {
-        self.bed_rule(straw).can_set_spawn(!self.has_fixed_time() && sky_darken >= 4)
+        self.bed_rule(straw).can_set_spawn(self.is_dark_outside(sky_darken))
     }
 
     pub fn cat_gift_chance(self, ticks: u32) -> f32 {

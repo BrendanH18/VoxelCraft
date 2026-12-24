@@ -655,7 +655,7 @@ impl Entities {
     /// of `LandRandomPos.getPos(15, 7)`'s spots by `-sectionsToVillage`
     /// becomes its `wantedPos` (its goal at priority 9 takes it).
     pub(super) fn fox_village_stroll<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &super::Ctx) {
-        if ctx.daylight > 0.5 || !self.mobs.iter().any(|m| m.fox.is_some()) {
+        if ctx.bright_for_goals() || !self.mobs.iter().any(|m| m.fox.is_some()) {
             for m in &mut self.mobs {
                 if let Some(s) = m.fox.as_mut() {
                     s.village_stroll = None;

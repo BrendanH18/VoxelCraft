@@ -4915,7 +4915,7 @@ impl Mob {
             self.provoked = self.provoked.max(5.0);
         }
         let head = self.eye().floor().as_ivec3();
-        if ctx.daylight > 0.5 && self.since_anger > 30.0 && world.exposed(head) {
+        if ctx.bright_for_goals() && self.since_anger > 30.0 && world.exposed(head) {
             // Java: random * 30 < (brightness - 0.4) * 2, each tick.
             if rng.chance(dt * 20.0 * (ctx.daylight - 0.4) * 2.0 / 30.0) {
                 self.provoked = 0.0;

@@ -56,11 +56,11 @@ impl BedProblem {
 }
 
 /// `BedRule.Rule.WHEN_DARK` in a level: `Level.isDarkOutside`, a sky
-/// darkened by 4 or more. `ticks` is the day clock, `rain` and `thunder`
-/// the faded weather levels. Night alone, or a thunderstorm at any hour,
-/// is dark enough; plain rain only brings the evening forward.
+/// darkened by 4 or more outside fixed time. `ticks` is the day clock,
+/// `rain` and `thunder` the faded weather levels. In the Overworld, night
+/// or a thunderstorm suffices. Plain rain brings the evening forward.
 pub fn is_dark(dimension: Dimension, ticks: u32, rain: f32, thunder: f32) -> bool {
-    !dimension.has_fixed_time() && SpawnLight::for_dimension(dimension, ticks, rain, thunder).sky_darken >= 4
+    dimension.is_dark_outside(SpawnLight::for_dimension(dimension, ticks, rain, thunder).sky_darken)
 }
 
 /// `ServerPlayer.isReachableBedBlock`: from the player's feet to the bottom

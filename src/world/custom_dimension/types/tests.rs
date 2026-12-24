@@ -84,6 +84,9 @@ fn daylight_weather_and_fixed_time_are_independent() {
     assert!(fixed.has_moon_timeline() && fixed.has_fixed_time());
     assert_eq!(SpawnLight::for_dimension(fixed, 18000, 0., 0.), SpawnLight::NIGHT);
     assert!(!sleep::is_dark(fixed, 18000, 0., 0.));
+    assert!(!fixed.is_bright_outside(0) && !fixed.is_dark_outside(15));
+    assert!(plain.is_bright_outside(3) && !plain.is_bright_outside(4));
+    assert!(!plain.is_dark_outside(3) && plain.is_dark_outside(4));
     v["has_skylight"] = false.into();
     assert!(!level(&v).can_have_weather());
 }
@@ -474,4 +477,33 @@ fn guest_snapshot_limit_applies_after_expanding_shared_tags() {
     let pack = LoadedPack::from_files("file/oversize", files);
     let error = Registry::from_packs(&DataPacks::from_packs(vec![pack])).unwrap_err();
     assert!(error.contains("definitions exceed"), "{error}");
+}
+
+#[test]
+fn overrides_check_the_range_and_modifiers_clamp_only_after_day_and_weather() {
+    let mut v = inline();
+    v["timelines"] = json!(["day"]);
+    for bad in [
+        json!(30),
+        json!({"modifier":"override","argument":30}),
+        json!({"modifier":"alpha_blend","argument":{"value":30,"alpha":1.1}}),
+        json!({"modifier":"alpha_blend","argument":{"value":5,"alpha":-0.1}}),
+    ] {
+        v["attributes"] = json!({"gameplay/sky_light_level":bad});
+        let err = DimensionType::parse(&v).unwrap_err();
+        assert!(err.contains("sky_light_level"), "{err}");
+    }
+    for valid in [
+        json!({"modifier":"alpha_blend","argument":30}),
+        json!({"modifier":"alpha_blend","argument":{"value":30}}),
+        json!({"modifier":"alpha_blend","argument":{"value":45,"alpha":0.5}}),
+        json!({"modifier":"multiply","argument":2}),
+    ] {
+        v["attributes"] = json!({"gameplay/sky_light_level":valid});
+        let d = level(&v);
+        assert_eq!(d.gameplay().sky_light_level, 30.0);
+        assert_eq!(SpawnLight::for_dimension(d, 6000, 0., 0.), SpawnLight::DAY);
+        assert_eq!(SpawnLight::for_dimension(d, 6000, 1., 0.), SpawnLight::DAY);
+        assert_eq!(SpawnLight::for_dimension(d, 18000, 0., 0.).sky_darken, 7);
+    }
 }

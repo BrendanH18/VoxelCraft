@@ -851,7 +851,7 @@ impl Mob {
     fn flee_sun_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
         let here = self.pos.floor().as_ivec3();
         if self.ai == Ai::Chase
-            || ctx.daylight <= 0.5
+            || !ctx.bright_for_goals()
             || self.fire_left <= 0.0
             || !world.exposed(here)
             || self.equipment.get(crate::entity::equipment::Slot::Head).is_some()
