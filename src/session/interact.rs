@@ -54,6 +54,12 @@ pub enum Used {
     /// v1.5 Track 4: the same for a command block minecart
     /// (`MinecartCommandBlock.interact`).
     EditCommandCart(u32),
+    /// A debug stick took the click, including a refusal that must not
+    /// fall through to the other hand.
+    DebugStick {
+        cell: IVec3,
+        feedback: super::debug_stick::Feedback,
+    },
     /// A lead, name tag, food or taming item was used on an animal.
     Animal,
     BrushStarted,
@@ -302,6 +308,13 @@ pub enum Used {
 }
 
 impl Used {
+    fn succeeded(self) -> bool {
+        match self {
+            Self::DebugStick { feedback, .. } => matches!(feedback, super::debug_stick::Feedback::Updated(..)),
+            _ => true,
+        }
+    }
+
     /// v1.2 Track 7 (UX-03c): whether `Minecraft.startUseItem` calls
     /// `LocalPlayer.itemUsed` (the used hand dips and rises again,
     /// `FirstPersonHandsAndItems.itemUsed`) for this use: always for an
@@ -726,6 +739,8 @@ impl PlayerSession {
                 world.emit_game_event(at, crate::world::vibration::GameEvent::Shear, self.event_source(), None);
             }
             self.entity_use_event(world, entities, u, target);
+        } else if held == Some(Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities) {
+            return Ok(None);
         }
         // v1.13 Track 5: the held item's turn, unless the block takes the click.
         let click = if used.is_none() && !ctx.spare_block && self.mods.is_on() {
@@ -752,12 +767,12 @@ impl PlayerSession {
         // `isHandsBusy` (above).
         if used.is_none() && !ctx.spare_block && !self.clicks.missed {
             let result = self.use_block(slot, world, entities, ctx, tool_broken);
-            self.tell_item_click(click, matches!(result, Ok(Some(_))));
+            self.tell_item_click(click, matches!(result, Ok(Some(u)) if u.succeeded()));
             used = result?;
         } else {
             self.tell_item_click(click, true);
         }
-        if let Some(u) = used {
+        if let Some(u) = used.filter(|u| u.succeeded()) {
             self.count_use(u, held, block, mob, entities);
             self.report_use(&before, u, world, entities);
         }
@@ -794,6 +809,7 @@ impl PlayerSession {
             | Used::Placed(_)
             | Used::Decor { effect: decor::Effect::Placed(_), .. }
             | Used::CompassLocked { .. }
+            | Used::DebugStick { .. }
             | Used::Stripped { .. }
             | Used::Path { .. }
             | Used::Tilled { .. }
@@ -2040,7 +2056,7 @@ impl PlayerSession {
         // `ItemStack.useOn`: what its own components leave after a success.
         // TNT and pumpkins take the item themselves (`Block.useItemOn`).
         let blocks_own = |u| matches!(u, Used::FlintFizzled | Used::TntPrimed { .. } | Used::Carved { .. });
-        if matches!(used, Ok(Some(u)) if !blocks_own(u)) {
+        if matches!(used, Ok(Some(u)) if u.succeeded() && !blocks_own(u)) {
             self.after_use(slot, &before, entities);
         }
         used
@@ -2057,6 +2073,10 @@ impl PlayerSession {
         tool_broken: &mut Option<Item>,
     ) -> Result<Option<Used>, &'static str> {
         let held = self.inventory.get(slot).map(|s| s.item);
+        if held == Some(Item::DEBUG_STICK) {
+            let feedback = self.debug_stick(slot, world, pos, super::debug_stick::Action::Update, ctx.sneaking);
+            return Ok(Some(Used::DebugStick { cell: pos, feedback }));
+        }
         let survival = self.mode.is_survival();
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use
         // passed (containers, doors, berry bushes and the rest come first).

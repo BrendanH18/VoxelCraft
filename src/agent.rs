@@ -89,6 +89,9 @@ pub struct Agent {
     pub book_use: Option<crate::session::interact::Used>,
     /// The CLI host supplies the authenticated profile name after placement.
     pub placed_structure: Option<IVec3>,
+    /// The action bar line for this CLI command's reply, including a
+    /// timed `mine` command's last selection.
+    pub debug_stick_message: Option<String>,
     input: MoveInput,
     mining: bool,
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
@@ -134,6 +137,7 @@ impl Agent {
             events: Vec::new(),
             book_use: None,
             placed_structure: None,
+            debug_stick_message: None,
             input: MoveInput::default(),
             mining: false,
             eating: false,
@@ -316,6 +320,9 @@ impl Agent {
         entities: &mut Entities,
         others: &[DVec3],
     ) -> Result<(), String> {
+        if self.remaining == 0 {
+            self.debug_stick_message = None;
+        }
         if self.session.vitals.is_dead() && !matches!(command, Command::Respawn | Command::Observe(_) | Command::Help) {
             return Err("player is dead; respawn first".into());
         }
@@ -597,6 +604,7 @@ impl Agent {
                     .into());
                 };
                 match done.used {
+                    Used::DebugStick { feedback, .. } => self.debug_stick_message = feedback.message(),
                     Used::OpenBook { .. } | Used::LecternBook { .. } | Used::Lectern { .. } => {
                         self.book_use = Some(done.used);
                     }
@@ -663,6 +671,23 @@ impl Agent {
                     crate::weapons::mace::wind_burst_blocks(world, center);
                 }
                 match outcome {
+                    // An attack with a debug stick selects once if it
+                    // missed every entity. `mine` holds the same button.
+                    crate::session::combat::Outcome::Missed { .. }
+                        if self.session.mode.is_creative()
+                            && self
+                                .session
+                                .inventory
+                                .get(self.selected)
+                                .is_some_and(|s| s.item == Item::DEBUG_STICK) =>
+                    {
+                        self.session.cancel_mining();
+                        let result = self.session.tick_mining(self.selected, world, entities, &Default::default());
+                        self.session.cancel_mining();
+                        if let crate::session::mining::Outcome::DebugStick { feedback, .. } = result? {
+                            self.debug_stick_message = feedback.message();
+                        }
+                    }
                     crate::session::combat::Outcome::Missed { .. } => {
                         return Err("nothing to attack within reach".into());
                     }
@@ -1411,6 +1436,10 @@ impl Agent {
         // The session owns Java's destroy delay; no adapter repeat cooldown applies.
         if self.remaining > 0 && self.mining {
             match self.session.tick_mining(self.selected, world, entities, rules) {
+                Ok(crate::session::mining::Outcome::DebugStick { feedback, .. }) => {
+                    self.swings += 1;
+                    self.debug_stick_message = feedback.message();
+                }
                 Ok(crate::session::mining::Outcome::Broken { cell, block, .. }) => {
                     self.swings += 1;
                     self.emit(Event::Broke(cell, block));

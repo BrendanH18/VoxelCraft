@@ -394,6 +394,7 @@ fn operator_only_stacks_are_the_operator_tabs_own() {
         "jigsaw",
         "barrier",
         "light",
+        "debug_stick",
     ] {
         assert!(creative::operator_only(&Stack::new(id(name), 1)), "{name}");
     }

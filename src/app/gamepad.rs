@@ -1327,7 +1327,7 @@ impl Game {
         use voxelcraft::session::interact::Used;
         let name = self.pads.seats[i].name.clone();
         match request {
-            Request::Popup(text) | Request::Overlay(text) => self.pad_message(&name, text),
+            Request::Popup(text) | Request::Overlay(text) | Request::ActionBar(text) => self.pad_message(&name, text),
             Request::StopSprint => self.stop_sprint(&name),
             Request::Smash(smash) => {
                 if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -1418,7 +1418,11 @@ impl Game {
     ) -> Option<(R, Vec<super::hands::Request>)> {
         let bot = self.agents.players.get(name)?;
         let session = &bot.agent.session;
-        let sneaking = session.player.sneaking;
+        // The pad or LAN packet can change sneak and click together,
+        // before the next movement tick has set the player's pose.
+        let stick = session.holds_debug_stick(bot.agent.selected);
+        let operator = stick.then(|| self.player_level(name) >= voxelcraft::agent::PermissionLevel::Gamemasters);
+        let sneaking = if stick { bot.agent.movement_input().descend } else { session.player.sneaking };
         let sprinting = session.player.sprinting;
         let id = bot.id;
         // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
@@ -1433,6 +1437,9 @@ impl Game {
         let protected_spawn = self.spawn_protection_for(name);
         let cover = self.interaction_cover(session);
         let bot = self.agents.players.get_mut(name)?;
+        if let Some(operator) = operator {
+            bot.agent.session.operator = operator;
+        }
         let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = super::hands::Actor {
                 session: &mut bot.agent.session,

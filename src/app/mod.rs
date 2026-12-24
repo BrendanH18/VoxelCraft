@@ -3215,6 +3215,9 @@ impl Game {
 
     /// Runs `f` on the acting player's hands and resolves what it requests.
     fn with_hands<R>(&mut self, f: impl FnOnce(&mut hands::Actor) -> R) -> R {
+        if self.lan.client.is_none() && self.session.holds_debug_stick(self.body.actions.selected) {
+            self.session.operator = self.host_level() >= voxelcraft::agent::PermissionLevel::Gamemasters;
+        }
         let sneaking = self.sneak_building();
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
@@ -3248,6 +3251,7 @@ impl Game {
                 hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
+                hands::Request::ActionBar(text) => self.view.bar.show(voxelcraft::text::Text::plain(text)),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);

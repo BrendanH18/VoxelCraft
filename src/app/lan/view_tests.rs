@@ -296,6 +296,54 @@ fn give(text: &str) -> Option<Stack> {
     Some(voxelcraft::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}")))
 }
 
+#[test]
+fn debug_stick_guest_selection_and_feedback_come_from_the_host() {
+    let (dir, mut host, mut guest) = pair("debug-stick");
+    settle(&mut host, &mut guest);
+    host.run_console_command("op Alex");
+    let feet = IVec3::new(40, 200, 8);
+    let cell = feet + IVec3::new(2, 1, 0);
+    let s = session(&mut host);
+    s.set_mode(voxelcraft::rules::GameMode::Creative);
+    s.player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    s.inventory = Default::default();
+    s.inventory.slots[0] = give("debug_stick");
+    load_land(&mut host, feet);
+    host.world.set_block(feet - IVec3::Y, Block::STONE);
+    host.world.set_block(cell, Block::LOG);
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    let click = |host: &mut Game, guest: &mut Game, attack| {
+        for pressed in [true, false] {
+            if attack {
+                guest.attack_button(pressed);
+            } else {
+                guest.use_button(pressed);
+            }
+            settle(host, guest);
+            host.drive_lan(0.05);
+            settle(host, guest);
+        }
+        // LAN uses the existing per-peer title channel for a literal
+        // action bar. Clear it to distinguish silence on the next click.
+        std::mem::take(&mut guest.titles.action_bar).to_string()
+    };
+    assert_eq!(click(&mut host, &mut guest, true), r#"selected "axis" (y)"#);
+    assert_eq!(guest.session.inventory.get(0), give("debug_stick[debug_stick_state={oak_log:axis}]"));
+    assert_eq!(click(&mut host, &mut guest, false), r#""axis" to z"#);
+    let edited = voxelcraft::commands::blocks::with_property(Block::LOG, "axis", "z").unwrap();
+    assert_eq!(host.world.get_block(cell), Some(edited));
+    assert_eq!(guest.world.get_block(cell), Some(edited));
+    assert!(host.titles.action_bar.as_str().is_empty());
+    host.run_console_command("deop Alex");
+    assert_eq!(click(&mut host, &mut guest, false), "");
+    assert_eq!(host.world.get_block(cell), Some(edited));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `ItemStack.getUseAnimation` of what the guest holds, by the stack's own
 /// `consumable` and `blocks_attacks`: no swing as it is raised, and the
 /// host's word for how it is held, however long it takes (`consume_seconds`

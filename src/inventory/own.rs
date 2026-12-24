@@ -38,6 +38,7 @@ pub const KINDS: [&str; 27] = [
     "consumable",
     "damage_resistant",
     "death_protection",
+    "debug_stick_state",
     "enchantable",
     "enchantment_glint_override",
     "equippable",
@@ -487,6 +488,8 @@ pub struct Own {
     pub consumable: Option<Consumable>,
     pub damage_resistant: Option<Set>,
     pub death_protection: Option<Vec<ConsumeEffect>>,
+    /// `DebugStickState`: the selected property for each namespaced block id.
+    pub debug_stick_state: Option<BTreeMap<String, String>>,
     pub enchantable: Option<u32>,
     pub glint: Option<bool>,
     pub equippable: Option<Equippable>,
@@ -508,6 +511,21 @@ pub struct Own {
     pub use_cooldown: Option<UseCooldown>,
     pub use_remainder: Option<Stack>,
     pub weapon: Option<Weapon>,
+}
+
+/// The same block and property codec for stack patches and predicates.
+pub(crate) fn debug_stick_state(v: &Value) -> Result<BTreeMap<String, String>, String> {
+    let mut selected = BTreeMap::new();
+    for (block, value) in object(v, "debug_stick_state")? {
+        let property = value.as_str().ok_or("Expected a property name")?;
+        if crate::commands::blocks::property_values(crate::loot_data::short_id(block), property).is_none() {
+            return Err(format!("No property on {block} with name: {property}"));
+        }
+        if selected.insert(crate::loot_data::full_id(block), property.to_owned()).is_some() {
+            return Err(format!("Duplicate block: {block}"));
+        }
+    }
+    Ok(selected)
 }
 
 impl Own {
@@ -556,6 +574,7 @@ impl Own {
                 let o = object(v, id)?;
                 self.death_protection = Some(consume_effects(o.get("death_effects"))?);
             }
+            "debug_stick_state" => self.debug_stick_state = Some(debug_stick_state(v)?),
             "enchantable" => {
                 self.enchantable =
                     Some(int(v, "value", None)?.filter(|&n| n > 0).ok_or("enchantable: value is over 0")?);
@@ -657,6 +676,7 @@ impl Own {
                 let effects = self.death_protection.as_ref()?;
                 if effects.is_empty() { json!({}) } else { json!({"death_effects": effects_json(effects)}) }
             }
+            "debug_stick_state" => json!(self.debug_stick_state.as_ref()?),
             "enchantable" => json!({"value": self.enchantable?}),
             "enchantment_glint_override" => json!(self.glint?),
             "equippable" => equippable_json(self.equippable.as_ref()?),
@@ -1270,6 +1290,7 @@ pub fn default_json(stack: &Stack, id: &str) -> Option<String> {
     match id {
         "attribute_modifiers" => Some(modifiers_json(&default_modifiers(stack)).to_string()),
         "block_state" if stack.item == Item::from_block(Block::LIGHT) => Some(r#"{"level":"15"}"#.to_owned()),
+        "debug_stick_state" if stack.item == Item::DEBUG_STICK => Some("{}".into()),
         "max_stack_size" => Some(stack.item.max_stack().to_string()),
         "max_damage" => stack.item.durability().map(|n| n.to_string()),
         "potion_contents" => {

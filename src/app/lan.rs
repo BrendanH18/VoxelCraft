@@ -2687,6 +2687,9 @@ impl Game {
                         }
                         // v1.11 Track 2: spawn protection's overlay message.
                         Request::Overlay(text) => peer.overlay = Some(text),
+                        Request::ActionBar(text) => peer.show(super::server_commands::title_to_json(
+                            &voxelcraft::commands::TitleChange::ActionBar(text.into()),
+                        )),
                         Request::StopSprint => self.stop_sprint(&name),
                         Request::Smash(smash) => {
                             if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -6040,7 +6043,7 @@ mod tests {
         let v1_9 = 3 + appended.len() + 4;
         let after = &palette[crystal_at + 1..];
         let map_blocks = voxelcraft::world::technical_blocks::PALETTE.map(crate::item::Item::from_block);
-        assert_eq!(after.len(), eggs + sherds + 1 + v1_9 + map_blocks.len());
+        assert_eq!(after.len(), eggs + sherds + 1 + v1_9 + map_blocks.len() + 1);
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
         let late = &after[eggs + sherds..];
         assert_eq!(
@@ -6055,7 +6058,9 @@ mod tests {
         assert_eq!(&late[4..4 + appended.len()], &appended[..]);
         assert!(appended.iter().any(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
         let (potions, added) = late[4 + appended.len()..].split_at(4);
-        assert_eq!(added, &map_blocks);
+        let (blocks, stick) = added.split_at(map_blocks.len());
+        assert_eq!(blocks, &map_blocks);
+        assert_eq!(stick, [crate::item::Item::DEBUG_STICK]);
         assert!(potions.iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
@@ -6074,7 +6079,7 @@ mod tests {
         ]
         .map(crate::item::Item::from_block)
         .into_iter()
-        .chain([crate::item::Item::COMMAND_BLOCK_MINECART])
+        .chain([crate::item::Item::COMMAND_BLOCK_MINECART, crate::item::Item::DEBUG_STICK])
         {
             let code = encode_slot(SlotRef::Palette(Stack::new(item, 1))).unwrap();
             let slot = decode_slot(code, inventory, GameMode::Creative, 2).unwrap();

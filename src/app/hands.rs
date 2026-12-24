@@ -35,6 +35,8 @@ pub(super) enum Request {
     /// v1.11 Track 2: an overlay (action bar) message, in red: Java's
     /// `sendSpawnProtectionMessage`.
     Overlay(String),
+    /// A literal action bar message for this player alone.
+    ActionBar(String),
     /// A screen, bed, vehicle store or merchant to open for this player.
     Open(Used),
     /// Damage from something consumed (a harming potion), as magic.
@@ -151,7 +153,11 @@ impl Actor<'_> {
             // protection: no hit, no mining.
             self.session.cancel_mining();
         } else {
-            if let Some((p, _)) = self.session.block_target_with(self.world, self.body.actions.selected) {
+            // Creative debug selection goes straight to canDestroyBlock.
+            // In particular, selecting a note block doesn't play it.
+            if !(self.session.mode.is_creative() && self.held() == Some(Item::DEBUG_STICK))
+                && let Some((p, _)) = self.session.block_target_with(self.world, self.body.actions.selected)
+            {
                 // `NoteBlock.attack`: the striking player is the event source.
                 let source =
                     crate::world::vibration::EventSource::player(self.session.id, self.session.player.sneaking);
@@ -387,13 +393,21 @@ impl Actor<'_> {
     pub fn server_destroy(&mut self) {
         use voxelcraft::session::mining::Outcome;
         let slot = self.body.actions.selected;
-        if let Some(Outcome::Broken { cell, block, tool_broken, .. }) =
-            self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules)
-        {
-            self.audio.block_break(block, cell);
-            if let Some(item) = tool_broken {
-                self.tool_broke(item);
+        match self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules) {
+            Some(Outcome::Broken { cell, block, tool_broken, .. }) => {
+                self.audio.block_break(block, cell);
+                if let Some(item) = tool_broken {
+                    self.tool_broke(item);
+                }
             }
+            Some(Outcome::DebugStick { feedback, .. }) => self.debug_feedback(feedback),
+            _ => {}
+        }
+    }
+
+    fn debug_feedback(&mut self, feedback: voxelcraft::session::debug_stick::Feedback) {
+        if let Some(message) = feedback.message() {
+            self.requests.push(Request::ActionBar(message));
         }
     }
 
@@ -407,8 +421,9 @@ impl Actor<'_> {
             return;
         }
         let slot = self.body.actions.selected;
-        match self.session.tick_mining(slot, self.world, self.entities, self.gamerules) {
+        match self.session.tick_mining_with_sneak(slot, self.world, self.entities, self.gamerules, self.sneaking) {
             Ok(Outcome::Hit { cell, block, .. }) => self.audio.block_hit(block, cell, dt),
+            Ok(Outcome::DebugStick { feedback, .. }) => self.debug_feedback(feedback),
             Ok(Outcome::Broken { cell, block, tool_broken, .. }) => {
                 self.audio.block_break(block, cell);
                 if let Some(item) = tool_broken {
@@ -619,6 +634,7 @@ impl Actor<'_> {
         let sat_on_cushion = matches!(done.used, Used::Mounted(id) if cushion(id));
         let audio = &mut *self.audio;
         match done.used {
+            Used::DebugStick { feedback, .. } => self.debug_feedback(feedback),
             Used::LootPending => {
                 let text = voxelcraft::resource_pack::lang::text(
                     "container.spectatorCantOpen",

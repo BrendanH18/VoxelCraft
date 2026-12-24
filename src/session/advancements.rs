@@ -998,6 +998,7 @@ impl PlayerSession {
             Used::Vault { cell, unlocked: true, .. }
             | Used::Harvested { cell }
             | Used::CompassLocked { cell }
+            | Used::DebugStick { cell, .. }
             | Used::SignInked { cell, .. }
             | Used::Jukebox { cell, inserted: true }
             | Used::Utility { cell, effect: Utility::AnchorCharged } => cell,

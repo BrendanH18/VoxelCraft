@@ -12,6 +12,7 @@ pub mod combat;
 mod components;
 pub mod consumption;
 mod copper_golem;
+pub mod debug_stick;
 mod departure;
 pub mod events;
 pub mod hands;

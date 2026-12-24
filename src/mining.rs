@@ -118,6 +118,9 @@ pub fn dig_time(block: Block, digger: Digger) -> f32 {
 /// tool components set `can_destroy_blocks_in_creative` false. Spears have
 /// no tool component, but their attack key always jabs (`Minecraft.startAttack`).
 pub fn can_destroy_in_creative(held: Item) -> bool {
+    if held == Item::DEBUG_STICK {
+        return false;
+    }
     if let Some(can) = crate::weapons::can_destroy_in_creative(held) {
         return can;
     }
@@ -128,7 +131,9 @@ pub fn can_destroy_in_creative(held: Item) -> bool {
 /// spear jabs whatever it says.
 pub fn stack_destroys_in_creative(held: &Stack) -> bool {
     match held.own_tool() {
-        Some(own) if !crate::weapons::is_spear(held.item) => own.is_none_or(|t| t.can_destroy_blocks_in_creative),
+        Some(own) if held.item != Item::DEBUG_STICK && !crate::weapons::is_spear(held.item) => {
+            own.is_none_or(|t| t.can_destroy_blocks_in_creative)
+        }
         _ => can_destroy_in_creative(held.item),
     }
 }

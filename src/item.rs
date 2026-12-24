@@ -859,6 +859,7 @@ impl Item {
     pub const SHEARS: Item = Item(512);
 
     pub const STICK: Item = Item(256);
+    pub const DEBUG_STICK: Item = Item(2296);
     pub const COAL: Item = Item(257);
     pub const CHARCOAL: Item = Item(258);
     pub const IRON_INGOT: Item = Item(259);
@@ -1484,6 +1485,7 @@ impl Item {
                     sprite: Sprite::Minecart([96, 96, 96]),
                 };
             }
+            Self::DEBUG_STICK => return single("debug stick", Sprite::Stick),
             Self::MAGMA_CREAM => return item("magma cream", Sprite::Lump([242, 115, 30])),
             Self::IRON_NUGGET => return item("iron nugget", Sprite::Nugget([202, 206, 212])),
             Self::SLIME_BALL => return item("slimeball", Sprite::Lump([104, 180, 83])),
@@ -1776,7 +1778,11 @@ impl Item {
     pub fn has_glint(self) -> bool {
         matches!(
             self,
-            Item::ENCHANTED_GOLDEN_APPLE | Item::ENCHANTED_BOOK | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK
+            Item::ENCHANTED_GOLDEN_APPLE
+                | Item::ENCHANTED_BOOK
+                | Item::EXPERIENCE_BOTTLE
+                | Item::WRITTEN_BOOK
+                | Item::DEBUG_STICK
         ) || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
             || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
@@ -1799,6 +1805,7 @@ impl Item {
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
             || self.block().is_some_and(|b| crate::world::technical_blocks::owns(b.0))
+            || self == Self::DEBUG_STICK
             || crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Epic)
             // v1.0 round 2 R1: `Items.MACE` and `Blocks.HEAVY_CORE` are
             // `Rarity.EPIC` (the weapons' own rule, which the HUD never read).
@@ -1898,6 +1905,10 @@ impl Item {
         }
         if self == Self::SUSPICIOUS_STEW {
             return Self::MUSHROOM_STEW.icon_layer();
+        }
+        // Java's debug_stick model uses item/stick. The glint belongs to the stack.
+        if self == Self::DEBUG_STICK {
+            return Self::STICK.icon_layer();
         }
         sprite_index(self).map(tex::item_layer)
     }
@@ -2034,15 +2045,15 @@ impl Item {
             .chain((crate::world::archaeology::TRAIL_ITEM_FIRST..crate::world::archaeology::TRAIL_ITEM_END).map(Item))
             // v1.4 Track 4: the last nine sherds, appended after them.
             .chain((crate::world::archaeology::DESERT_ITEM_FIRST..crate::world::archaeology::DESERT_ITEM_END).map(Item))
-            // v1.5 Track 4: appended, so older items keep their places.
-            .chain([Self::COMMAND_BLOCK_MINECART])
-            // v1.9 Track 3: the ice ball, appended; its icon ends the list.
-            .chain([crate::content::ice_ball::ICE_BALL])
-            // v1.9 Track 4: the frostbite's spawn egg, appended; its icon
-            // follows the ice ball's.
-            .chain([crate::content::spawn_egg::FROSTBITE])
-            // v1.9 Track 6: the Flurry disc, appended.
-            .chain([crate::world::jukebox::FLURRY])
+            // Append in release order so older items keep their places.
+            // A single array keeps the iterator type below Rust's recursion limit.
+            .chain([
+                Self::COMMAND_BLOCK_MINECART,         // v1.5 Track 4
+                crate::content::ice_ball::ICE_BALL,   // v1.9 Track 3
+                crate::content::spawn_egg::FROSTBITE, // v1.9 Track 4
+                crate::world::jukebox::FLURRY,        // v1.9 Track 6
+                Self::DEBUG_STICK,                    // v1.15
+            ])
             // v1.13 Track 1: the mods' items, after every one of the game's.
             .chain(crate::mods::content::items().iter().map(|t| t.item))
     }
@@ -2056,7 +2067,7 @@ impl Item {
         // A charged crossbow is only made by loading one.
         Block::legacy_palette()
             .map(Item::from_block)
-            .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
+            .chain(Item::all_items().filter(|&i| !matches!(i, Self::CHARGED_CROSSBOW | Self::DEBUG_STICK)))
             // v1.13 Track 1: the mods' come last of all.
             .filter(move |&i| !late(i) && !crate::mods::content::owns_item(i.0))
             // v1.9 Track 1: appended after every item (LAN palette codes),
@@ -2064,6 +2075,8 @@ impl Item {
             .chain(Block::appended_palette().map(Item::from_block))
             .chain(Self::late_potions())
             .chain(crate::world::technical_blocks::PALETTE.map(Item::from_block))
+            // v1.15: append after the last existing LAN palette code.
+            .chain([Self::DEBUG_STICK])
             // v1.13 Track 1.
             .chain(crate::mods::content::blocks().iter().map(|t| Item::from_block(t.default_state())))
             .chain(crate::mods::content::items().iter().map(|t| t.item))
@@ -2777,7 +2790,7 @@ pub fn sprite_for_layer(index: u16) -> Option<Sprite> {
         // v0.16 Track A's chorus items draw block texture layers.
         .filter(|i| {
             !i.is_map()
-                && *i != Item::SUSPICIOUS_STEW
+                && !matches!(*i, Item::SUSPICIOUS_STEW | Item::DEBUG_STICK)
                 && !crate::content::chorus::is_item(*i)
                 && *i != crate::entity::crystal::END_CRYSTAL
                 // v1.5 Track 4: so does the command block minecart.

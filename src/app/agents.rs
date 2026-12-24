@@ -508,6 +508,16 @@ fn catalog_reply(query: &str) -> Result<serde_json::Value, String> {
 }
 
 impl Game {
+    /// A command's own action bar feedback goes in the existing message
+    /// field once, never in other players' observations.
+    fn agent_action_reply(&self, agent: &mut Agent, radius: i32) -> Value {
+        let mut reply = self.agent_response(agent, radius);
+        if let Some(text) = agent.debug_stick_message.take() {
+            reply["message"] = json!(text);
+        }
+        reply
+    }
+
     fn agent_response(&self, agent: &Agent, radius: i32) -> Value {
         let mut state = agent.observe(&self.world, radius);
         state["spawn_anchor"] = json!(agent.session.spawn_anchor.map(|p| p.to_array()));
@@ -710,7 +720,7 @@ impl Game {
         }
         self.with_player_level(&req.player, |g| {
             if let Some(command) = command {
-                return g.agent_action(req, command);
+                return g.agent_action(req, command, level);
             }
             // Selectors and /execute run on the same server as the host's,
             // with this player's level as the source.
@@ -728,7 +738,12 @@ impl Game {
     }
 
     /// Player actions and observations, with the player's level swapped in.
-    fn agent_action(&mut self, req: &Request, command: Command) -> Result<Option<Value>, String> {
+    fn agent_action(
+        &mut self,
+        req: &Request,
+        command: Command,
+        level: PermissionLevel,
+    ) -> Result<Option<Value>, String> {
         let name = &req.player;
         let observation = matches!(command, Command::Observe(_) | Command::Recipes(..));
         if self.agents.players[name].reply.is_some() && !observation {
@@ -785,6 +800,8 @@ impl Game {
             _ => {}
         }
         let mut bot = self.agents.players.remove(name).unwrap();
+        // The request may arrive before the first operator sync in this level.
+        bot.agent.session.operator = level >= PermissionLevel::Gamemasters;
         let result = (|| {
             let radius = if let Command::Observe(r) = command { r } else { 0 };
             match command {
@@ -839,8 +856,10 @@ impl Game {
             if bot.agent.remaining > 0 && !observation {
                 bot.reply = Some(req.reply.clone());
                 Ok(None)
-            } else {
+            } else if observation {
                 Ok(Some(self.agent_response(&bot.agent, radius)))
+            } else {
+                Ok(Some(self.agent_action_reply(&mut bot.agent, radius)))
             }
         })();
         let sign_click = bot.agent.session.has_sign_click();
@@ -892,6 +911,10 @@ impl Game {
                 }
             }
             bot.agent.session.protected_spawn = self.spawn_protection_for(name);
+            if bot.reply.is_some() && bot.agent.session.holds_debug_stick(bot.agent.selected) {
+                bot.agent.session.operator =
+                    PermissionLevel::guest(self.allow_commands, self.agents.cheats) >= PermissionLevel::Gamemasters;
+            }
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.
@@ -935,7 +958,7 @@ impl Game {
                 && !bot.screen_respawn
                 && let Some(reply) = bot.reply.take()
             {
-                let _ = reply.send(self.agent_response(&bot.agent, 0));
+                let _ = reply.send(self.agent_action_reply(&mut bot.agent, 0));
             }
         }
         self.agents.players = players;
@@ -1087,6 +1110,38 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn debug_stick_cli_click_checks_current_access_and_replies_once() {
+        use crate::app::server::tests::{cli_request, open_test_server};
+        use crate::inventory::Stack;
+        use crate::item::Item;
+        use crate::world::block::Block;
+
+        let (mut game, dir) = open_test_server("debug-stick-cli");
+        game.server = None;
+        game.allow_commands = true;
+        game.agents.cheats = true;
+        game.world.load_test_column(glam::IVec2::ZERO, 63);
+        let cell = IVec3::new(6, 65, 4);
+        assert!(game.world.set_block(cell, Block::LOG));
+        let mut agent = Agent::new(DVec3::new(4.5, 64., 4.5));
+        agent.set_mode(voxelcraft::rules::GameMode::Creative);
+        agent.session.inventory.slots[0] = Some(Stack::new(Item::DEBUG_STICK, 1));
+        game.agents.insert("Agent".into(), agent);
+        let select = cli_request(&mut game, "attack");
+        assert_eq!(select["message"], r#"selected "axis" (y)"#, "{select}");
+        let observe = cli_request(&mut game, "observe");
+        assert_eq!(observe["ok"], true, "{observe}");
+        assert!(observe.get("message").is_none());
+        game.tick_agents();
+        game.agents.cheats = false;
+        let use_denied = cli_request(&mut game, "place");
+        assert!(use_denied.get("message").is_none());
+        assert_eq!(game.world.get_block(cell), Some(Block::LOG));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn saving_returns_work_and_crafting_inputs_without_mutating_live_slots() {
         use crate::inventory::{SLOTS, Stack};

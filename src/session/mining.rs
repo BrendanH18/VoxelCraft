@@ -68,6 +68,10 @@ pub enum Outcome {
         player: PlayerId,
         destination: Option<IVec3>,
     },
+    DebugStick {
+        player: PlayerId,
+        feedback: super::debug_stick::Feedback,
+    },
     /// A destroy-delay tick: the held input neither progresses nor destroys.
     Delayed {
         player: PlayerId,
@@ -120,6 +124,19 @@ impl PlayerSession {
         entities: &mut Entities,
         rules: &GameRules,
     ) -> Result<Outcome, &'static str> {
+        self.tick_mining_with_sneak(slot, world, entities, rules, self.player.sneaking)
+    }
+
+    /// A button press can precede this tick's movement. Use the current
+    /// secondary action key for a debug stick's selection direction.
+    pub fn tick_mining_with_sneak(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        rules: &GameRules,
+        sneaking: bool,
+    ) -> Result<Outcome, &'static str> {
         if !(self.mode.can_build() || self.mode == crate::rules::GameMode::Adventure)
             || self.vitals.is_dead()
             || self.sleeping.is_some()
@@ -158,6 +175,8 @@ impl PlayerSession {
             world
                 .raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
                 .map(|h| (h.cell, h.normal))
+        } else if held.is_some_and(|s| s.item == Item::DEBUG_STICK) && self.debug_stick_occluded(world, entities) {
+            None
         } else {
             self.block_target_with(world, slot)
         }
@@ -176,13 +195,15 @@ impl PlayerSession {
         }
         let creative = self.mode.is_creative();
         // Java `Item.canDestroyBlock`: tools without `can_destroy_blocks_in_creative`.
-        if creative && held.is_some_and(|s| !mining::stack_destroys_in_creative(&s)) {
+        // The debug stick gets the same press/repeat timing as a break,
+        // but intercepts the actual destruction below.
+        if creative && held.is_some_and(|s| s.item != Item::DEBUG_STICK && !mining::stack_destroys_in_creative(&s)) {
             return Err("held item cannot break blocks in Creative");
         }
         if started {
             // `startDestroyBlock`, then `continueDestroyBlock` in the same tick.
             if creative {
-                let out = self.destroy(pos, block, slot, world, entities, rules);
+                let out = self.destroy((pos, block), slot, world, entities, rules, sneaking);
                 self.mining.delay = DESTROY_DELAY_TICKS - 1;
                 return Ok(out);
             }
@@ -202,7 +223,7 @@ impl PlayerSession {
         }
         if creative {
             self.mining.delay = DESTROY_DELAY_TICKS;
-            return Ok(self.destroy(pos, block, slot, world, entities, rules));
+            return Ok(self.destroy((pos, block), slot, world, entities, rules, sneaking));
         }
         let digger = mining::Digger {
             held,
@@ -231,7 +252,7 @@ impl PlayerSession {
             self.mining.target = None;
             return Ok(Outcome::Hit { player: self.id, cell: pos, block, progress: 0. });
         }
-        Ok(self.destroy(pos, block, slot, world, entities, rules))
+        Ok(self.destroy((pos, block), slot, world, entities, rules, sneaking))
     }
 
     /// v1.0 R2: server `ServerPlayerGameMode.tick`, once every tick whatever
@@ -284,7 +305,7 @@ impl PlayerSession {
             return None;
         }
         self.mining.delayed = None;
-        Some(self.destroy(pos, block, slot, world, entities, rules))
+        Some(self.destroy((pos, block), slot, world, entities, rules, self.player.sneaking))
     }
 
     /// Whether a rejected stop-destroy is waiting for the server's progress.
@@ -329,7 +350,7 @@ impl PlayerSession {
         if mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor()) >= 1. {
             self.mining.target = None;
             self.mining.progress = 0.;
-            return Some(self.destroy(pos, block, slot, world, entities, rules));
+            return Some(self.destroy((pos, block), slot, world, entities, rules, self.player.sneaking));
         }
         self.mining.target = Some((pos, held));
         self.mining.progress = 0.;
@@ -342,14 +363,22 @@ impl PlayerSession {
     /// with the correct tool, `playerDestroy` drops, XP and exhaustion.
     fn destroy(
         &mut self,
-        pos: IVec3,
-        block: Block,
+        (pos, block): (IVec3, Block),
         slot: usize,
         world: &mut World,
         entities: &mut Entities,
         rules: &GameRules,
+        sneaking: bool,
     ) -> Outcome {
         let held = self.inventory.get(slot);
+        // `DebugStickItem.canDestroyBlock` always returns false, even in
+        // Survival or after changing tools during a delayed destroy.
+        if held.is_some_and(|s| s.item == Item::DEBUG_STICK) {
+            self.mining.target = None;
+            self.mining.progress = 0.;
+            let feedback = self.debug_stick(slot, world, pos, super::debug_stick::Action::Select, sneaking);
+            return Outcome::DebugStick { player: self.id, feedback };
+        }
         // v1.13 Track 5: a mod can refuse it before anything has changed. The
         // block stays, as when the server disagrees with the digging.
         if self.refuses_break(pos, block, held) {

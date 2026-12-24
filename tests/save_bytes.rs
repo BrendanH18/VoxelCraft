@@ -47,7 +47,11 @@ fn chunk(ids: std::ops::Range<usize>) -> Arc<ChunkData> {
 
 /// The game's own items as they were in v1.12, with every block's.
 fn items() -> Vec<Item> {
-    Item::all_items().chain(states(0..STATE_CAPACITY).map(Item::from_block)).collect()
+    Item::all_items()
+        // The debug stick first appeared in v1.15.
+        .filter(|&item| item != Item::DEBUG_STICK)
+        .chain(states(0..STATE_CAPACITY).map(Item::from_block))
+        .collect()
 }
 
 #[test]

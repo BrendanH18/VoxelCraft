@@ -306,6 +306,11 @@ impl Asked {
         self.definition().properties.iter().map(|p| p.name)
     }
 
+    pub fn values(&self, key: &str) -> Option<&'static [&'static str]> {
+        let definition = self.definition();
+        Some(&definition.properties[definition.find(key)?].values)
+    }
+
     /// Asks for one more property. It is refused if Java's block doesn't have
     /// it or it never has that value.
     pub fn ask(&mut self, key: &str, value: &str) -> Result<(), Refused> {

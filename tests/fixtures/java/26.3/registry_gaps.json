@@ -23,10 +23,6 @@
     }
   },
   "items": {
-    "debug_stick": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
     "knowledge_book": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."

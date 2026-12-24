@@ -415,6 +415,16 @@ pub struct BlockHit {
     pub point: DVec3,
 }
 
+/// The shape work done outside the redstone neighbour updater. A wall
+/// walk owns its own downward notifications. A debug edit keeps the exact
+/// state, even when ordinary placement would reshape it or its neighbours.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShapeUpdates {
+    All,
+    ExceptWalls,
+    None,
+}
+
 /// The game rules which change how blocks tick, as Java 26.3 defaults them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldRules {
@@ -2073,7 +2083,7 @@ impl World {
             Some(old) => waterlog::carried(old, block),
             None => block,
         };
-        let changed = self.edit_exact_inner(p, block, true, true, flags);
+        let changed = self.edit_exact_inner(p, block, true, ShapeUpdates::All, flags);
         if changed
             && block == Block::AIR
             && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
@@ -2106,7 +2116,7 @@ impl World {
     /// drop a cell's water: bucket pickup and sponges drying a waterlogged
     /// block, sponges clearing kelp and seagrass, pistons moving blocks.
     pub(crate) fn edit_exact(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
-        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL)
+        self.edit_exact_inner(p, block, sync, ShapeUpdates::All, redstone_order::flags::UPDATE_ALL)
     }
 
     /// [`World::edit`] with Java's `Level.setBlock` flags, for ported block
@@ -2116,23 +2126,34 @@ impl World {
             Some(old) => waterlog::carried(old, block),
             None => block,
         };
-        self.edit_exact_inner(p, block, false, true, flags)
+        self.edit_exact_inner(p, block, false, ShapeUpdates::All, flags)
     }
 
     /// [`World::edit_flags`] that writes `block` as given (a cell a piston
     /// empties or fills drops its water), for `world::piston`.
     pub(crate) fn edit_exact_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
-        self.edit_exact_inner(p, block, false, true, flags)
+        self.edit_exact_inner(p, block, false, ShapeUpdates::All, flags)
     }
 
-    /// The wall-post walk owns its downward notifications; other edits
-    /// notify surrounding walls after recording the normal edit effects.
-    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, update_walls: bool, flags: u16) -> bool {
+    /// `DebugStickItem`: change one property with flags 18, including
+    /// waterlogged in either direction. Keep the light, mesh and save work.
+    pub(crate) fn set_debug_state(&mut self, p: IVec3, block: Block) -> bool {
+        use redstone_order::flags::{UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE};
+        let changed = self.edit_exact_inner(p, block, true, ShapeUpdates::None, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
+        self.update_block_light();
+        changed
+    }
+
+    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, shapes: ShapeUpdates, flags: u16) -> bool {
         if !self.contains_y(p.y) {
             return false;
         }
-        let block = wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR));
-        let block = colour_blocks::settled_state(block);
+        let update_shapes = shapes != ShapeUpdates::None;
+        let block = if update_shapes {
+            colour_blocks::settled_state(wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR)))
+        } else {
+            block
+        };
         let cpos = chunk_of(p);
         let l = local_of(p);
         let Some(slot) = self.chunks.get_mut(&cpos) else { return false };
@@ -2156,7 +2177,7 @@ impl World {
         if old.fire_age().is_some() && block.fire_age().is_some() {
             // `FireBlock.tick` still updates neighbour shapes (flags 260), so
             // an observer facing the fire sees its age change.
-            if old != block {
+            if old != block && update_shapes {
                 self.notify_observers(p);
             }
             return true;
@@ -2177,15 +2198,19 @@ impl World {
         // the source so neither off-cell drops nor stored XP escape.
         let side_effects = flags & redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
         self.track_jukebox(p, old, block, side_effects);
-        if old != block {
-            self.scaffolding_changed(p);
+        if update_shapes {
+            if old != block {
+                self.scaffolding_changed(p);
+            }
+            self.bubble_changed(p, old, block);
         }
-        self.bubble_changed(p, old, block);
         self.track_automation(p, old, block);
         self.track_furnace(p, old, block, side_effects);
         self.track_chest(p, old, block, side_effects);
         // v1.9 Track 6: a jukebox's `playlist_mode` follows the chest above.
-        self.track_jukebox_playlist(p, old, block);
+        if update_shapes {
+            self.track_jukebox_playlist(p, old, block);
+        }
         self.track_banner(p, old, block);
         self.track_workstations(p, old, block, side_effects);
         self.track_brewing_stand(p, old, block, side_effects);
@@ -2217,28 +2242,32 @@ impl World {
         self.track_conduit(p, old, block);
         // v0.16 Track H: potent sulfur's block entity and `updateShape`.
         self.track_potent_sulfur(p, old, block);
-        if old != block {
+        if old != block && update_shapes {
             self.potent_sulfur_neighbours(p);
             self.speleothem_neighbours(p);
         }
-        self.track_leaves(p, old, block);
-        self.extinguish_unsupported_fire(p);
+        if update_shapes {
+            self.track_leaves(p, old, block);
+            self.extinguish_unsupported_fire(p);
+        }
         self.reheight_and_remesh(p, old, block, sync);
-        self.reshape_stairs_beside(p, old, block, sync);
-        self.detach_stems_beside(p, old, block, sync);
-        self.reshape_chests_beside(p, old, block, sync);
-        if update_walls {
+        if update_shapes {
+            self.reshape_stairs_beside(p, old, block, sync);
+            self.detach_stems_beside(p, old, block, sync);
+            self.reshape_chests_beside(p, old, block, sync);
+        }
+        if shapes == ShapeUpdates::All {
             self.reshape_walls_beside(p, old, block, sync);
         }
         // `updateShape` of a waterlogged state schedules a water tick.
-        if block != old && waterlog::wet(block.0) {
+        if update_shapes && block != old && waterlog::wet(block.0) {
             self.wake_fluids(p);
         }
         // Live coral plants without water die on a scheduled tick.
-        if overworld_flora::live_coral_plant(block) {
+        if update_shapes && overworld_flora::live_coral_plant(block) {
             self.schedule_coral_death(p);
         }
-        if old.holds_water() && !block.holds_water() {
+        if update_shapes && old.holds_water() && !block.holds_water() {
             for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
                 if self.get_block(p + d).is_some_and(overworld_flora::live_coral_plant) {
                     self.schedule_coral_death(p + d);

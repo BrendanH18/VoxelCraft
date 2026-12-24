@@ -119,6 +119,16 @@ pub fn property_names(id: &str) -> Option<Vec<&'static str>> {
     Some(Asked::new(id)?.names().collect())
 }
 
+/// The values the debug stick steps through, in the block definition's
+/// order. An id has the form returned by [`state_java_id`].
+pub(crate) fn property_values(id: &str, key: &str) -> Option<&'static [&'static str]> {
+    if id.contains(':') {
+        let ty = crate::mods::content::find_block(id)?;
+        return ty.properties.iter().find(|(k, _)| *k == key).map(|(_, v)| v.as_slice());
+    }
+    Asked::new(id)?.values(key)
+}
+
 /// v1.8 Track 6: `NbtUtils.readBlockState` for a Java id and its
 /// properties: an unknown block is air, and a property or value the game's
 /// block doesn't have leaves it as it is.
