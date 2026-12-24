@@ -117,19 +117,10 @@ fn registry() -> impl Iterator<Item = &'static str> {
         .flat_map(str::split_whitespace)
 }
 
-fn outside_objects(id: &str) -> bool {
-    // The five display/technical entities and the giant are separate work.
-    matches!(
-        id,
-        "block_display"
-            | "item_display"
-            | "text_display"
-            | "interaction"
-            | "marker"
-            | "giant"
-            | "fishing_bobber"
-            | "player"
-    )
+// EntityTypes.noSummon excludes players and fishing hooks. The giant
+// still has to land on this branch before its entry can be exercised.
+fn summonable() -> impl Iterator<Item = &'static str> {
+    registry().filter(|id| !matches!(*id, "player" | "fishing_bobber" | "giant"))
 }
 
 #[test]
@@ -138,18 +129,20 @@ fn java_registry_covers_both_command_forms_and_real_targets() {
         |line| commands::suggestions_with(line, &[], &Known::default(), PermissionLevel::Owners, false).unwrap().1;
     let summon = offers("/summon ");
     let execute = offers("/execute summon ");
-    for id in registry().filter(|id| !outside_objects(id)) {
+    for id in summonable() {
         assert!(summon.iter().any(|s| s == id), "/summon missing {id}");
         assert!(execute.iter().any(|s| s == id), "/execute summon missing {id}");
     }
-    assert!(summon.iter().all(|s| !matches!(s.as_str(), "player" | "fishing_bobber")));
+    for suggestions in [&summon, &execute] {
+        assert!(suggestions.iter().all(|s| !matches!(s.as_str(), "player" | "fishing_bobber")));
+    }
     assert_eq!(
         commands::complete("/summon minecraft:poplar_ch", &[]).as_deref(),
         Some("/summon minecraft:poplar_chest_boat")
     );
     assert_eq!(commands::complete("/execute summon dragon_f", &[]).as_deref(), Some("/execute summon dragon_fireball"));
     let mut g = Game::new();
-    for id in registry().filter(|id| !outside_objects(id) && MobKind::from_name(id).is_none()) {
+    for id in summonable() {
         let payload = match id {
             "item" => ",Item:{id:'minecraft:diamond'}",
             "ominous_item_spawner" => ",item:{id:'minecraft:bread'}",
@@ -171,7 +164,7 @@ fn java_registry_covers_both_command_forms_and_real_targets() {
     assert_eq!(g.entities.clouds[0].wait_time, 20);
     assert_eq!(g.entities.tnt[0].fuse, 4.);
     g.reload();
-    for id in registry().filter(|id| !outside_objects(id) && MobKind::from_name(id).is_none()) {
+    for id in summonable() {
         let query = format!("execute if entity @e[type={id},tag=one_{id}]");
         if matches!(id, "lightning_bolt" | "leash_knot") {
             g.err(&query);
