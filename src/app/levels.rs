@@ -274,6 +274,7 @@ impl Game {
         if !self.runs_levels() {
             return;
         }
+        self.retarget_spawn_arrivals();
         let agents = &self.agents;
         let pearls = self.owned_pearls.waiting_in(|id| agents.online(id));
         let live: Vec<Dimension> =

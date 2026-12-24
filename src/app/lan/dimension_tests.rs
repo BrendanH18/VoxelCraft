@@ -44,6 +44,45 @@ fn hearts(pos: DVec3) -> (DVec3, Value) {
 }
 
 #[test]
+fn end_credits_suspend_prediction_even_when_the_return_level_is_the_end() {
+    let f = Folder::new("lan-end-home");
+    let mut host = open(&f.0);
+    let mut guest = super::appearance_tests::join(&f.0, &mut host, "Alex");
+    let i = host.open_level(Dimension::End);
+    host.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+    host.run_console_command("execute in the_end run tp Alex 8.5 64 8.5");
+    host.resolve_player_trips();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.dimension, Dimension::End);
+    guest.tick_lan_client();
+    assert!(!guest.lan.predictions.is_empty());
+    host.with_level(i, |g| {
+        let b = g.agents.players.get_mut("Alex").unwrap();
+        b.agent.session.set_spawn_point(Dimension::End, IVec3::new(8, 64, 8), [0.0; 2]);
+        b.credits_pending = true;
+        g.guest_portals();
+    });
+    assert_eq!(host.player_trips[0].to, Dimension::End);
+    assert!(host.player_trips[0].credits.is_some());
+    host.send_lan_state();
+    pump(&mut host, &mut guest, |g| !g.lan.ready);
+    assert!(!host.player_trips[0].needs_welcome);
+    for _ in 0..132 {
+        guest.tick_lan_client();
+        host.poll_lan();
+        guest.poll_lan();
+    }
+    assert!(guest.lan.predictions.is_empty());
+    assert_eq!(guest.lan.lost, None);
+    host.credits_done("Alex");
+    host.resolve_player_trips();
+    assert!(host.player_trips.is_empty());
+    send(&mut host, &mut guest);
+    assert!(guest.lan.ready);
+    assert_eq!(guest.dimension, Dimension::End);
+}
+
+#[test]
 fn a_guest_travels_to_a_packed_level_keeps_maps_and_rejoins_there() {
     if !crate::app::isolated_pack_test() {
         return;

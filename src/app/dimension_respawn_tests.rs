@@ -299,6 +299,32 @@ fn a_dedicated_servers_first_join_and_protection_follow_its_saved_world_spawn() 
 }
 
 #[test]
+fn world_spawn_routes_follow_the_level_and_the_coordinates_together() {
+    let f = Folder::new("spawn-arrivals");
+    let mut game = open(&f);
+    game.portal_arrivals = super::portal_travel::parse_arrivals(
+        r#"[
+        {"to":"overworld","route":"world_spawn","batch":[["items","[]"]]},
+        {"to":"overworld","route":"at","pos":[4,65,8],"batch":[["items","[]"]]}
+    ]"#,
+    );
+    assert_eq!(game.portal_arrivals.len(), 2);
+    game.world_spawn_dimension = Dimension::Nether;
+    game.open_waiting_levels();
+    assert!(game.level_index(Dimension::Nether).is_some());
+    assert_eq!(game.portal_arrivals[0].to, Dimension::Nether);
+    assert_eq!(game.portal_arrivals[1].to, Dimension::Overworld);
+    game.missing_world_spawn_dimension = Some("missing:room".into());
+    game.world_spawn_dimension = Dimension::Overworld;
+    game.portal_arrivals = super::portal_travel::parse_arrivals(
+        r#"[{"to":"missing:room","route":"world_spawn","batch":[["items","[]"]]}]"#,
+    );
+    game.open_waiting_levels();
+    game.resolve_portal_arrivals(false);
+    assert_eq!(game.portal_arrivals[0].to.name(), "missing:room");
+}
+
+#[test]
 fn a_host_without_a_current_level_starts_in_the_shared_level() {
     let f = Folder::new("spawn-new-host");
     let mut game = open(&f);

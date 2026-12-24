@@ -434,11 +434,26 @@ impl Game {
     /// wait for) they arrive as their ground loads. Returns whether one is
     /// still waiting.
     pub(super) fn resolve_portal_arrivals(&mut self, hold: bool) -> bool {
+        self.retarget_spawn_arrivals();
         loop {
             match self.resolve_portal_arrival(hold) {
                 Some(true) => continue,
                 Some(false) => return true,
                 None => return false,
+            }
+        }
+    }
+
+    /// A world-spawn route uses the live spawn coordinates, so its
+    /// level must follow them too. Never redirect a parked traveller
+    /// into the fallback level just because the spawn pack is missing.
+    pub(super) fn retarget_spawn_arrivals(&mut self) {
+        if self.missing_world_spawn_dimension.is_some() {
+            return;
+        }
+        for arrival in &mut self.portal_arrivals {
+            if matches!(arrival.route, Route::WorldSpawn { .. }) {
+                arrival.to = self.world_spawn_dimension;
             }
         }
     }

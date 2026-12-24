@@ -301,6 +301,27 @@ fn cli_observations_commands_clicks_and_timed_replies_use_the_agents_level() {
 }
 
 #[test]
+fn an_explicit_cli_destination_wins_over_personal_and_shared_spawns_elsewhere() {
+    let mut c = Couch::travelling("explicit-overworld");
+    c.cli("observe");
+    c.agents.players.get_mut(CLI).unwrap().agent.session.set_spawn_point(Dimension::Nether, CELL, [0.0; 2]);
+    c.send_to_nether(CLI);
+    c.cli("dimension overworld");
+    assert_eq!(c.player_trips[0].route, TripRoute::SharedSpawn);
+    c.resolve_player_trips();
+    assert_eq!(c.level_of(CLI), Dimension::Overworld);
+    c.world_spawn_dimension = Dimension::End;
+    c.send_to_nether(CLI);
+    c.cli("dimension overworld");
+    let TripRoute::At { pos } = c.player_trips[0].route else { panic!("expected the Overworld's initial spawn") };
+    c.world.load_ground_now(pos.as_ivec3(), 0);
+    c.resolve_player_trips();
+    assert_eq!(c.level_of(CLI), Dimension::Overworld);
+    assert_eq!(c.agents.players[CLI].agent.session.player.pos, pos);
+    assert_eq!(c.agents.players[CLI].agent.session.personal_spawn_dimension(), Some(Dimension::Nether));
+}
+
+#[test]
 fn a_seats_death_screen_uses_its_bed_then_its_charged_anchor_in_another_level() {
     let mut c = Couch::travelling("away-respawn");
     assert!(c.world.place_colored_bed(CELL, IVec3::X, crate::color::DyeColor::Red));

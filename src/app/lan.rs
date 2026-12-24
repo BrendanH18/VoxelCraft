@@ -2813,9 +2813,10 @@ impl Game {
         // a lost connection. Its menu closes first, its items returned.
         for trip in &mut self.player_trips {
             if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
-                && peer.dimension != trip.to
+                && (trip.needs_welcome || peer.dimension != trip.to)
             {
                 welcome_peer(peer, &mut trip.bot, &self.world.generator, trip.to);
+                trip.needs_welcome = false;
             }
         }
         self.send_player_lists();

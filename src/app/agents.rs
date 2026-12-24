@@ -744,10 +744,7 @@ impl Game {
                 if self.agents.players[name].agent.session.vitals.is_dead() {
                     return Err("player is dead; respawn first".into());
                 }
-                let route = super::guest_travel::TripRoute::dimension_command(
-                    to,
-                    self.agents.players[name].agent.session.player.pos,
-                );
+                let route = self.dimension_command_trip(name, to);
                 self.depart_player(name, to, route);
                 return Ok(Some(json!({"ok":true,"version":VERSION,"message":format!("Travelling to {}", to.name())})));
             }

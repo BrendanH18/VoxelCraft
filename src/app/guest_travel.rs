@@ -49,18 +49,22 @@ pub(super) enum TripRoute {
     Pearl { pos: DVec3 },
 }
 
-impl TripRoute {
-    /// The same destinations as the keyboard player's `dimension`: the
-    /// Nether's origin portal, the End platform or the Overworld home.
-    pub(super) fn dimension_command(to: Dimension, pos: DVec3) -> Self {
-        if to == Dimension::Nether {
-            Self::Portal(Route::Nether(crate::world::portal::PortalTrip::without_portal(IVec3::new(0, 64, 0))))
-        } else if to == Dimension::End {
-            Self::Portal(Route::EndSpawn { vel: DVec3::ZERO })
-        } else if to == Dimension::Overworld {
-            Self::Home
-        } else {
-            Self::At { pos }
+impl Game {
+    /// As on the keyboard, an explicit Overworld destination wins over
+    /// a personal or shared spawn set in another dimension.
+    pub(super) fn dimension_command_trip(&self, name: &str, to: Dimension) -> TripRoute {
+        match to {
+            Dimension::Nether => {
+                TripRoute::Portal(Route::Nether(crate::world::portal::PortalTrip::without_portal(IVec3::new(0, 64, 0))))
+            }
+            Dimension::End => TripRoute::Portal(Route::EndSpawn { vel: DVec3::ZERO }),
+            Dimension::Overworld if self.home_level(name) == to => TripRoute::Home,
+            Dimension::Overworld if self.world_spawn_dimension == to => TripRoute::SharedSpawn,
+            Dimension::Overworld => {
+                let cell = self.world.generator.sibling(to).find_spawn();
+                TripRoute::At { pos: cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) }
+            }
+            Dimension::Custom(_) => TripRoute::At { pos: self.agents.players[name].agent.session.player.pos },
         }
     }
 }
@@ -71,6 +75,8 @@ pub(super) struct PlayerTrip {
     pub bot: Bot,
     pub to: Dimension,
     pub route: TripRoute,
+    /// Stop client prediction on every departure, even End to End.
+    pub needs_welcome: bool,
     /// Watching the End credits (`showEndCredits`): the trip waits until the
     /// guest's client or controller view has finished them.
     pub credits: Option<super::credits::GuestCredits>,
@@ -341,7 +347,14 @@ impl Game {
         bot.agent.session.player.pos = waiting_at;
         bot.agent.previous_pos = waiting_at;
         log::info!("{name} travels to the {}", to.name());
-        self.player_trips.push(PlayerTrip { name: name.to_owned(), bot, to, route, credits: None });
+        self.player_trips.push(PlayerTrip {
+            name: name.to_owned(),
+            bot,
+            to,
+            route,
+            needs_welcome: true,
+            credits: None,
+        });
         self.refresh_away_ids();
     }
 
