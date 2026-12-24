@@ -304,10 +304,8 @@ impl Game {
 
     fn tick_followed_views(&mut self, o: Options) {
         let names: Vec<String> = self.followed_here().map(|(name, _)| name.clone()).collect();
-        if self.unattended
-            && let Some(bot) = names.first().and_then(|n| self.agents.players.get(n))
-        {
-            self.tick_end_flash(bot.agent.session.player.eye());
+        if self.unattended {
+            self.tick_end_flash();
         }
         for name in names {
             let screen = self.pad_menu(&name).is_some();

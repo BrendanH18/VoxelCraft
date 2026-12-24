@@ -692,7 +692,8 @@ mod tests {
         game.update_audio(0.0, 1.0, false);
         game.with_level(other, |g| g.audio.play(Sound::Click, Some(pos), 1.0, (1.0, 1.0)));
         assert!(ear.heard().is_empty());
-        assert_eq!(game.levels[other].tap.as_ref().unwrap().len(), 3);
+        let tapped = game.levels[other].tap.as_ref().unwrap();
+        assert_eq!(tapped.iter().map(|s| s.0).collect::<Vec<_>>(), [Sound::Event(C::GenericEat), Sound::Click]);
         game.tick_sound_instances();
         assert_eq!(game.levels[other].players["Player2"].elytra_sound.time, None);
         assert!(game.sound_instances.iter().all(|i| i.id.0 == here));

@@ -298,6 +298,36 @@ fn horns_discs_and_own_voices_have_their_own_buffers() {
 }
 
 #[test]
+fn a_lan_tap_keeps_mob_steps_and_strokes_but_leaves_player_steps_and_drips_local() {
+    use crate::world::terrain::Generator;
+
+    let generator = Generator::new(1).sibling(Dimension::Nether);
+    let mut world = World::new_headless(Arc::new(generator), Default::default(), 2);
+    world.load_test_column(glam::IVec2::ZERO, 63);
+    let mut player = Player::new(DVec3::new(8.5, 64., 8.5));
+    player.on_ground = true;
+    let mut audio = Audio::silent();
+    let ear = super::named_tests::Ear::new(&mut audio, None);
+    audio.tap = Some(Vec::new());
+    audio.update(&player, &world, 0., &[], 6.);
+    let step = block_sounds::play(Block::STONE, BlockCue::Step).unwrap().0;
+    audio.block_step(Block::STONE, player.pos, SoundSource::Hostile);
+    player.pos.x += 1.;
+    audio.update(&player, &world, 0., &[], 0.05);
+    player.pos.x += 1.;
+    player.in_water = true;
+    player.vel = DVec3::X * 4.;
+    audio.update(&player, &world, 0., &[], 0.05);
+    let heard = ear.heard();
+    assert!(heard.iter().any(|s| s.sound == Some(Sound::Drip)));
+    let steps = heard.iter().filter(|s| s.sound == Some(step) && s.source == SoundSource::Players);
+    assert_eq!(steps.count(), 2, "one dry step and one muffled step");
+    let tapped = audio.tap.unwrap();
+    assert_eq!(tapped.iter().map(|s| s.0).collect::<Vec<_>>(), [step, Sound::Swim, Sound::Splash]);
+    assert_eq!(tapped[0].4, SoundSource::Hostile);
+}
+
+#[test]
 fn split_screen_leaving_a_world_stops_voices_and_resets_the_mixer() {
     let mut audio = Audio::silent();
     let ear = super::named_tests::Ear::new(&mut audio, None);

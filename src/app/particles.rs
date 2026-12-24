@@ -40,7 +40,7 @@ impl Game {
             && self.session.mode != voxelcraft::rules::GameMode::Spectator
         {
             let cue = if down { Cue::WhirlpoolInside } else { Cue::BubbleUpwardsInside };
-            self.audio.env(cue, Some(self.session.player.pos));
+            self.audio.env(cue, Some(player.pos));
         }
     }
 
@@ -64,7 +64,9 @@ impl Game {
         self.particles.thundering = self.dimension.can_have_weather() && self.weather.is_thundering();
         self.particles.day_ticks = (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32;
         self.particles.tick(&self.world, setting);
-        if host {
+        // The host already checks for entry in tick_host_vitals. A LAN
+        // client skips that tick and checks its own player here.
+        if host && self.lan.client.is_some() {
             self.bubble_column_entry_sound();
         }
         self.tick_table_books();
@@ -115,24 +117,15 @@ impl Game {
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };
         let lan = self.lan.host.is_some() && self.lan.has_peers();
-        while let Some(request) = self.world.particles.pop() {
+        while let Some(request) = self.world.particles.pop().or_else(|| self.mobs.entities.particles.pop()) {
             if lan && let Some(j) = request.to_json() {
                 self.lan.effects.push((request.pos(), j));
             }
             if visible(&request) {
+                // Honey requests already carry the sound to the receiving client.
                 if let Request::Honey { pos, sound: true, .. } = request {
-                    self.audio.play(crate::audio::Sound::HoneySlide, Some(pos), 1.0, (1.0, 1.0));
-                }
-                self.particles.request(request, setting, &self.world);
-            }
-        }
-        while let Some(request) = self.mobs.entities.particles.pop() {
-            if lan && let Some(j) = request.to_json() {
-                self.lan.effects.push((request.pos(), j));
-            }
-            if visible(&request) {
-                if let Request::Honey { pos, sound: true, .. } = request {
-                    self.audio.play(crate::audio::Sound::HoneySlide, Some(pos), 1.0, (1.0, 1.0));
+                    self.audio
+                        .local_only(|audio| audio.play(crate::audio::Sound::HoneySlide, Some(pos), 1.0, (1.0, 1.0)));
                 }
                 self.particles.request(request, setting, &self.world);
             }
@@ -158,37 +151,39 @@ impl Game {
             // R16b: trial spawners' and vaults' client-tick hums.
             self.particles.trial_ambience(&self.world, centers);
         }
-        // `NetherPortalBlock.animateTick`: `PORTAL_AMBIENT` at volume 0.5,
-        // pitch 0.8 to 1.2.
-        for pos in std::mem::take(&mut self.particles.portal_sounds) {
-            let ambient = crate::audio::sounds::Sound::Portal(crate::audio::sounds::PortalCue::Ambient);
-            self.audio.play(ambient, Some(pos), 0.5, (0.8, 1.2));
-        }
-        // v1.0 gap track 6e: `DripstoneFallAndLandParticle`'s landing sound.
-        for (pos, lava, volume) in std::mem::take(&mut self.particles.drip_sounds) {
-            self.audio.play(crate::audio::Sound::DripstoneDrip(lava), Some(pos), volume, (1.0, 1.0));
-        }
-        // R16: blocks' other `animateTick` sounds, at Java's rolled volume and
-        // pitch; poplar leaves' is R4's sound.
-        for s in std::mem::take(&mut self.particles.block_sounds) {
-            let pos = if s.at_listener { None } else { Some(s.pos) };
-            if s.cue == voxelcraft::event_cues::Cue::PoplarLeavesAmbient {
-                let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::PoplarLeavesAmbient);
-                self.audio.play_in(crate::audio::SoundSource::Ambient, sound, pos, s.volume, (s.pitch, s.pitch));
-            } else {
-                self.audio.play_event_with(s.cue, pos, None, s.volume, s.pitch);
+        // Each client samples these sounds around its own cameras.
+        self.audio.local_only(|audio| {
+            // `NetherPortalBlock.animateTick`: `PORTAL_AMBIENT` at volume 0.5,
+            // pitch 0.8 to 1.2.
+            for pos in std::mem::take(&mut self.particles.portal_sounds) {
+                let ambient = crate::audio::sounds::Sound::Portal(crate::audio::sounds::PortalCue::Ambient);
+                audio.play(ambient, Some(pos), 0.5, (0.8, 1.2));
             }
-        }
-        // v1.0 second gap round R15: bubble columns' upward and whirlpool
-        // ambience.
-        for (pos, down) in std::mem::take(&mut self.particles.bubble_sounds) {
-            use voxelcraft::env_cues::Cue;
-            self.audio.env(if down { Cue::WhirlpoolAmbient } else { Cue::BubbleUpwardsAmbient }, Some(pos));
-        }
-        for pos in std::mem::take(&mut self.particles.gas_sounds) {
-            let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
-            self.audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
-        }
+            // v1.0 gap track 6e: `DripstoneFallAndLandParticle`'s landing sound.
+            for (pos, lava, volume) in std::mem::take(&mut self.particles.drip_sounds) {
+                audio.play(crate::audio::Sound::DripstoneDrip(lava), Some(pos), volume, (1.0, 1.0));
+            }
+            // R16: blocks' other `animateTick` sounds, at Java's rolled volume and
+            // pitch; poplar leaves' is R4's sound.
+            for s in std::mem::take(&mut self.particles.block_sounds) {
+                let pos = if s.at_listener { None } else { Some(s.pos) };
+                if s.cue == voxelcraft::event_cues::Cue::PoplarLeavesAmbient {
+                    let sound = crate::audio::sounds::Sound::Building(crate::audio::building::Cue::PoplarLeavesAmbient);
+                    audio.play_in(crate::audio::SoundSource::Ambient, sound, pos, s.volume, (s.pitch, s.pitch));
+                } else {
+                    audio.play_event_with(s.cue, pos, None, s.volume, s.pitch);
+                }
+            }
+            // v1.0 second gap round R15: bubble columns' upward and whirlpool ambience.
+            for (pos, down) in std::mem::take(&mut self.particles.bubble_sounds) {
+                use voxelcraft::env_cues::Cue;
+                audio.env(if down { Cue::WhirlpoolAmbient } else { Cue::BubbleUpwardsAmbient }, Some(pos));
+            }
+            for pos in std::mem::take(&mut self.particles.gas_sounds) {
+                let cue = voxelcraft::world::potent_sulfur::Cue::NoxiousGas;
+                audio.play(crate::audio::Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
+            }
+        });
         if runs {
             self.particles.block_entities(&self.world, centers, setting);
             self.particles.conduits(&self.world, &self.mobs.entities, centers, setting);

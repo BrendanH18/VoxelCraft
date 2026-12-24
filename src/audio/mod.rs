@@ -96,8 +96,8 @@ pub(crate) struct Synth {
 }
 
 pub struct Audio {
-    /// While a LAN world has players, every played sound is copied here for them:
-    /// (sound, position or `None` for the host's own, gain, pitch range).
+    /// Sounds for LAN guests since the last snapshot. Client effects
+    /// derived from that snapshot play through [`Audio::local_only`].
     pub tap: Option<Vec<Tapped>>,
     tx: Option<Sender<Command>>,
     /// The bank the mixer plays from; lazy sounds fill in as they're used.
@@ -181,7 +181,7 @@ impl Audio {
             } else {
                 voxelcraft::event_cues::Cue::BubbleColumnUpwardsInside
             };
-            self.play_event(cue, None, None);
+            self.local_only(|audio| audio.play_event(cue, None, None));
         }
     }
 
@@ -473,6 +473,14 @@ impl Audio {
     /// with a random pitch in `pitch`.
     pub fn play(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
         self.play_in(sound.source(), sound, pos, gain, pitch);
+    }
+
+    /// Each client produces these sounds itself. Keep the current level's
+    /// queued gameplay sounds intact, including when there is no local ear.
+    pub fn local_only(&mut self, play: impl FnOnce(&mut Self)) {
+        let tap = self.tap.take();
+        play(self);
+        self.tap = tap;
     }
 
     /// v1.7: hands LAN guests a sound without playing it here: a record
@@ -1033,32 +1041,37 @@ impl Audio {
             state.next_step = state.move_dist.floor() + 1.0;
             let ground = if climbing && supporting == Block::AIR { world.get_block(feet) } else { Some(supporting) };
             let Some(ground) = ground else { return };
+            // Every screen derives footsteps from player positions and
+            // the block underfoot. Keep sending strokes: replicas have
+            // neither fluid contact nor the velocity for their volume.
             if player.in_water {
                 stroke(self);
-                self.muffled_step(ground, at);
-            } else {
+                self.local_only(|audio| audio.muffled_step(ground, at));
+                return;
+            }
+            self.local_only(|audio| {
                 // `getPrimaryStepSoundBlockPos`: a block above the one walked
                 // on in `#inside_step_sound_blocks` or
                 // `#combination_step_sound_blocks` steps instead.
                 let above = world.get_block(below + IVec3::Y).unwrap_or(Block::AIR);
                 let step = voxelcraft::entity::mob_steps::player_step(ground, above);
-                self.block_sound(step.primary, BlockCue::Step, at, 1.0, SoundSource::Players);
+                audio.block_sound(step.primary, BlockCue::Step, at, 1.0, SoundSource::Players);
                 if step.muffled_ground {
-                    self.muffled_step(ground, at);
+                    audio.muffled_step(ground, at);
                 }
                 // `shouldPlayAmethystStepSound`: at most once a second on
                 // `#crystal_sound_blocks`, louder the longer it goes on.
-                let now = self.clock.elapsed().as_secs_f64();
+                let now = audio.clock.elapsed().as_secs_f64();
                 if step.crystal && now >= state.crystal_at + 1.0 {
                     let ticks = ((now - state.crystal_at) * 20.0).min(1.0e6);
                     state.crystal = (state.crystal * 0.997f32.powf(ticks as f32) + 0.07).min(1.0);
-                    let pitch = 0.5 + state.crystal * self.uniform() * 1.2;
+                    let pitch = 0.5 + state.crystal * audio.uniform() * 1.2;
                     let volume = 0.1 + state.crystal * 1.2;
                     let cue = voxelcraft::event_cues::Cue::AmethystChime;
-                    self.play_event_with(cue, at, Some(SoundSource::Players), volume, pitch);
+                    audio.play_event_with(cue, at, Some(SoundSource::Players), volume, pitch);
                     state.crystal_at = now;
                 }
-            }
+            });
         } else if player.in_water {
             state.next_step = state.move_dist.floor() + 1.0;
             stroke(self);
@@ -1216,7 +1229,7 @@ impl Audio {
                     self.rng.range(1.0, 5.0) as f64,
                     self.rng.range(-8.0, 8.0) as f64,
                 );
-                self.play(Sound::Drip, Some(eye + off), 0.7, (0.85, 1.15));
+                self.local_only(|audio| audio.play(Sound::Drip, Some(eye + off), 0.7, (0.85, 1.15)));
             }
         }
     }

@@ -269,3 +269,56 @@ fn locator_connections_are_local_even_when_two_players_travel_together() {
         assert!(g.locator.seats[seat].get(player_uuid("Host")).is_some());
     });
 }
+
+#[test]
+fn the_end_flash_follows_the_remaining_view_during_host_credits() {
+    use crate::app::dimension::Arrival;
+    use crate::audio::{Sound, named_tests::Ear};
+    use voxelcraft::event_cues::Cue;
+
+    desktop("split-level-credits-flash", |g, seat| {
+        let pos = g.session.player.pos;
+        g.place_capture_pad(Dimension::End);
+        assert!(g.switch_dimension(Dimension::End, Arrival::Command { pos }));
+        g.agents.players.get_mut(seat).unwrap().agent.session.player.pos = pos + DVec3::Z * 100.;
+        assert!(g.begin_credits());
+        let ear = Ear::new(&mut g.audio, None);
+        let mut flash = voxelcraft::atmosphere::EndFlash::default();
+        g.end_clock = (600..1200)
+            .find(|&t| {
+                flash.tick(t);
+                flash.started()
+            })
+            .unwrap();
+        for _ in 0..29 {
+            g.tick_lightmap_clock();
+            g.tick_views();
+        }
+        assert!(ear.heard().is_empty());
+        let player = &mut g.agents.players.get_mut(seat).unwrap().agent.session.player;
+        player.pos.x += 3.;
+        let at = player.eye() + DVec3::from_array(flash.sound_direction().map(f64::from)) * 10.;
+        g.tick_lightmap_clock();
+        g.tick_views();
+        let plays = ear.heard();
+        assert_eq!(plays.len(), 1);
+        assert_eq!(plays[0].sound, Some(Sound::Event(Cue::WeatherEndFlash)));
+        assert_eq!(plays[0].pos, Some(at.as_vec3().to_array()));
+
+        // The last viewer leaves with a sound pending. An absent host
+        // must neither hear it nor start one for the next flash.
+        g.end_clock = 1200;
+        while g.end_flash.delay == 0 && g.end_clock < 1800 {
+            g.tick_lightmap_clock();
+            g.end_clock += 1;
+        }
+        assert_eq!(g.end_flash.delay, 29);
+        g.agents.players.get_mut(seat).unwrap().active = false;
+        g.sync_listeners();
+        for t in g.end_clock..2400 {
+            g.end_clock = t;
+            g.tick_lightmap_clock();
+        }
+        assert!(ear.heard().is_empty());
+    });
+}

@@ -56,7 +56,7 @@ pub(super) struct LevelFlash {
 }
 
 impl LevelFlash {
-    fn tick(&mut self, level: Dimension, end: i64, day: i64, time: f64, credits: bool) -> Option<[f32; 3]> {
+    fn tick(&mut self, level: Dimension, end: i64, day: i64, time: f64, silent: bool) -> Option<[f32; 3]> {
         use crate::world::custom_dimension::Clock;
         if self.level != Some(level) {
             *self = Self { level: Some(level), ..Self::default() };
@@ -72,9 +72,13 @@ impl LevelFlash {
             None => 0,
         };
         self.state.tick(clock);
-        // ClientLevel.tick queues WEATHER_END_FLASH for a flash starting
-        // outside the credits. A change of level cancels the queue.
-        if self.state.started() && !credits {
+        // ClientLevel.tick queues WEATHER_END_FLASH outside the credits.
+        // Losing the last local view also cancels a pending sound.
+        if silent {
+            self.delay = 0;
+            return None;
+        }
+        if self.state.started() {
             self.delay = 30;
         }
         if self.delay == 0 {
@@ -345,19 +349,24 @@ impl Game {
     pub(super) fn tick_lightmap_clock(&mut self) {
         let darken = !self.mobs.entities.wither_bars(self.session.player.pos).is_empty();
         self.view.tick_lightmap(darken);
-        self.tick_end_flash(self.session.player.eye());
+        self.tick_end_flash();
     }
 
-    pub(super) fn tick_end_flash(&mut self, eye: DVec3) {
-        if let Some(direction) = self.end_flash.tick(
-            self.dimension,
-            self.end_clock,
-            self.day_count,
-            self.day_time,
-            !self.unattended && self.credits.is_some(),
-        ) {
+    /// One flash per level. During the host's credits a local player can
+    /// still be watching this sky. Place the delayed sound at the eye
+    /// watching now, as each LAN client does from the replicated clock.
+    pub(super) fn tick_end_flash(&mut self) {
+        let eye = if self.host_here() && self.credits.is_none() {
+            Some(self.session.player.eye())
+        } else {
+            self.followed_here().next().map(|(_, bot)| bot.agent.session.player.eye())
+        };
+        let direction =
+            self.end_flash.tick(self.dimension, self.end_clock, self.day_count, self.day_time, eye.is_none());
+        if let (Some(eye), Some(direction)) = (eye, direction) {
             let at = eye + DVec3::from_array(direction.map(f64::from)) * 10.0;
-            self.audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at);
+            self.audio
+                .local_only(|audio| audio.play_event_unattenuated(voxelcraft::event_cues::Cue::WeatherEndFlash, at));
         }
     }
 
