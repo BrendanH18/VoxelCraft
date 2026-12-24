@@ -61,8 +61,8 @@ fn first_eviction_keeps_a_filled_chest_and_one_entity_across_recovery_and_save()
     if !crate::app::isolated_pack_test() {
         return;
     }
-    for level in ["overworld", ROOM] {
-        let f = Folder::new(if level == ROOM { "first-pack-record" } else { "first-root-record" });
+    for level in ["overworld", "nether", "end", ROOM] {
+        let f = Folder::new("first-record");
         workshop(&f);
         let start =
             || open(&f, &["--dimension", level, "--pose", "1024.5,64,0.5,0,0"], false, Arc::new(Installed::none()));
@@ -75,6 +75,8 @@ fn first_eviction_keeps_a_filled_chest_and_one_entity_across_recovery_and_save()
         game.world.chest_mut(pos).unwrap().slots[4] = diamonds;
         run(&mut game, "summon marker 1026.5 65 2.5 {data:{stage:3}}");
         assert_eq!(game.mobs.entities.displays.len(), 1);
+        let dimension = game.dimension;
+        assert_eq!(dimension.name(), level);
         let uuid = game.mobs.entities.displays[0].uuid;
         // No normal save. Unloading this distant column must be enough
         // to put its block state and entities into the same record.
@@ -92,8 +94,11 @@ fn first_eviction_keeps_a_filled_chest_and_one_entity_across_recovery_and_save()
         assert_eq!(first.props[crate::world::REGION_KEY], "");
         assert_eq!(first.props[crate::world::GENERATION_KEY], "0");
         assert_eq!(first.props["terrain"], "2");
-        if level == ROOM {
-            assert!(!root.dir().join("dimensions/workshop/rooms/blue_floor/level.txt").exists());
+        if dimension != Dimension::Overworld {
+            let local = storage_for(&root, dimension);
+            assert!(!local.exists() && local.has_regions(), "{level}");
+            let (_, _, notice) = load_dimension(&root, dimension, &first.props);
+            assert_eq!(notice, None, "{level}");
         }
         for pass in 1..=2 {
             let mut game = start();
@@ -216,6 +221,25 @@ fn failed_initialization_keeps_the_world_closed_and_failed_replacement_restores_
     }
     assert_eq!(fs::read(dir.join("level.txt")).unwrap(), b"seed=321\n");
     assert_eq!(fs::read(dir.join(".replacing/region/r.0.0.vxr")).unwrap(), b"old terrain");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_linked_replacement_folder_cannot_be_opened_or_reused() {
+    let f = Folder::new("linked-stage");
+    let dir = f.0.join("world");
+    let unrelated = f.0.join("other-world");
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("record"), b"unchanged").unwrap();
+    std::os::unix::fs::symlink(&unrelated, dir.join(".replacing")).unwrap();
+    for replace in [false, true] {
+        let failure = crate::app::read_level(&Storage::new(&dir), replace).err().unwrap();
+        assert!(matches!(failure, crate::app::startup::OpenFailure::Access(_)));
+        assert!(failure.message().contains("is a link"));
+    }
+    assert_eq!(fs::read(unrelated.join("record")).unwrap(), b"unchanged");
+    assert!(!dir.join("level.txt").exists());
 }
 
 #[test]

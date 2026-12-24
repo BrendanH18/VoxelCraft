@@ -291,8 +291,10 @@ pub(super) fn load_dimension(
     // Custom levels have always used region files. Never treat a stray
     // chunks.bin there as a legacy save to recover, migrate or retire.
     let legacy = dim.builtin_code().is_some();
-    if !storage.exists() && (!legacy || (!storage.dir().join(storage::CHUNKS_FILE).is_file() && !storage.has_regions()))
-    {
+    // A first visit can evict chunks before the first level save. Those
+    // region records are self-contained and attach_regions will read them.
+    // Only chunks.bin depends on a missing level file for its contents.
+    if !storage.exists() && (!legacy || !storage.dir().join(storage::CHUNKS_FILE).is_file()) {
         return Default::default();
     }
     let mut notices = Vec::new();
