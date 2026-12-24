@@ -719,8 +719,15 @@ fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     let f = Folder::new("dimension-argument");
     let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
     assert!(installed.refused().is_empty(), "{:?}", installed.refused());
-    let game = open(&f, &["--dimension", MEADOW, "--pose", "1,110,2,0,0"], false, installed);
+    let pad = "high_meadow:observatory";
+    let game = open(
+        &f,
+        &["--dimension", MEADOW, "--pose", "1,110,2,0,0", "--pad-player", "play", "--pad-dimension", pad],
+        false,
+        installed,
+    );
     assert_eq!(game.dimension.id(), MEADOW);
+    assert_eq!(game.split.capture_dimension.unwrap().id(), pad);
     assert!(!game.world.generator.is_flat());
     assert_eq!(game.session.player.pos, DVec3::new(1.0, 110.0, 2.0));
     drop(game);
@@ -732,6 +739,10 @@ fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     assert!(failure.message().contains(MEADOW));
     assert!(wrong.args.dimension.is_none() && !wrong.args.new_world);
     assert!(old.is_file(), "validation precedes destructive replacement");
+    let mut wrong = app(&f, &["--new", "--pad-dimension", pad, "--pad-player", "play"]);
+    let failure = wrong.prepare_world("world", None, false, false, &Installed::none()).err().unwrap();
+    assert!(failure.message().contains("--pad-dimension") && failure.message().contains(pad));
+    assert!(old.is_file(), "the capture seat must use the selected registry before replacing a world");
     let pack = workshop(&f);
     let mut replace = app(&f, &["--new", "--dimension", ROOM]);
     drop(replace.prepare_world("world", None, false, true, &Installed::none()).unwrap());

@@ -137,8 +137,8 @@ pub struct Args {
     pub lang: Option<String>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
-    /// Copy the host's pose into this level for the virtual controller.
-    pub pad_dimension: Option<world::terrain::Dimension>,
+    /// Resolve against this world's packs before seating a virtual controller.
+    pub pad_dimension: Option<String>,
     pub inventory_search: Option<String>,
     /// Start with the pause menu or options screen open (screenshots).
     pub open_menu: Option<String>,
@@ -395,7 +395,7 @@ voxelcraft [options]
                     play, pause, inventory, crafting, palette (creative),
                     advancements or statistics open
                     (screenshots)
-  --pad-dimension <d>  place --pad-player at your pose in another level
+  --pad-dimension <d>  place --pad-player at your pose in a built-in or pack level
                     (overworld, nether or end, screenshots only)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
@@ -873,13 +873,6 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 }
                 args.pad_player = Some(m);
             }
-            "--pad-dimension" => {
-                let v = value("--pad-dimension")?;
-                args.pad_dimension = Some(
-                    world::terrain::Dimension::from_name(&v)
-                        .ok_or_else(|| format!("--pad-dimension: unknown dimension {v}"))?,
-                );
-            }
             "--open-menu" => {
                 let m = value("--open-menu")?;
                 const MENUS: [&str; 35] = [
@@ -1316,14 +1309,18 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--hardcore" => args.hardcore = true,
             "--gamerule" => args.gamerules.push(voxelcraft::capture::parse_gamerule(&value("--gamerule")?)?),
-            "--dimension" => {
-                let v = value("--dimension")?;
+            "--dimension" | "--pad-dimension" => {
+                let v = value(&a)?;
                 if !world::terrain::Dimension::BUILTINS.iter().any(|d| d.name() == v)
                     && (v.len() > world::custom_dimension::MAX_ID || !world::storage::valid_custom_dimension_id(&v))
                 {
-                    return Err(format!("--dimension: expected overworld, nether, end or namespace:path, got {v}"));
+                    return Err(format!("{a}: expected overworld, nether, end or namespace:path, got {v}"));
                 }
-                args.dimension = Some(v);
+                if a == "--dimension" {
+                    args.dimension = Some(v);
+                } else {
+                    args.pad_dimension = Some(v);
+                }
             }
             "--health" => args.health = Some(value("--health")?.parse().map_err(|_| "bad --health")?),
             "--air" => args.air = Some(value("--air")?.parse().map_err(|_| "bad --air")?),

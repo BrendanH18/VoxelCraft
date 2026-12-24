@@ -97,12 +97,14 @@ impl WorldData {
             Self::open(&storage, existing, new, mods).map_err(|error| OpenFailure::Packs { error, can_recover })?
         };
         if app.args.join.is_none() && app.args.server.is_none() {
-            if let Some(name) = &app.args.dimension
-                && data.data_packs.dimensions.named(name).is_none()
-            {
-                return Err(OpenFailure::Access(format!(
-                    "--dimension: {name} isn't defined by the packs enabled in \"{world_dir}\"."
-                )));
+            for (option, name) in [("--dimension", &app.args.dimension), ("--pad-dimension", &app.args.pad_dimension)] {
+                if let Some(name) = name
+                    && data.data_packs.dimensions.named(name).is_none()
+                {
+                    return Err(OpenFailure::Access(format!(
+                        "{option}: {name} isn't defined by the packs enabled in \"{world_dir}\"."
+                    )));
+                }
             }
             if !scripted {
                 data.initialize(&storage, new, &app.args, mods).map_err(OpenFailure::Access)?;
@@ -520,7 +522,7 @@ impl Game {
             split: split::Split {
                 follow: args.split_screen.clone(),
                 side_by_side: args.split_side,
-                capture_dimension: args.pad_dimension,
+                capture_dimension: args.pad_dimension.as_deref().and_then(|name| data_packs.dimensions.named(name)),
                 ..Default::default()
             },
             // Screenshot runs never read controllers.
@@ -1119,7 +1121,7 @@ mod tests {
     #[test]
     fn a_scripted_split_destination_needs_a_capture_and_a_seat() {
         let mut capture = args(&["--pad-dimension", "end", "--screenshot", "unused.png", "--pad-player", "play"]);
-        assert_eq!(capture.pad_dimension, Some(Dimension::End));
+        assert_eq!(capture.pad_dimension.as_deref(), Some("end"));
         capture.clear_one_shot();
         assert!(capture.pad_dimension.is_none() && capture.pad_player.is_none());
         for flags in [

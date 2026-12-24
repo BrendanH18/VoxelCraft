@@ -21056,6 +21056,48 @@
    ]
   },
   {
+   "name": "split-lava",
+   "group": "split-levels",
+   "description": "Same pose in two levels. Rain and a bamboo shore on the left, lava and cave fog in the Nether on the right. Each player has a hand, a crosshair and a hotbar.",
+   "pose": [-25.5, 71, -26.5, 90, -32],
+   "size": [1280, 720],
+   "weather": "rain",
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": [
+    "--pad-player",
+    "play",
+    "--pad-dimension",
+    "nether",
+    "--split-layout",
+    "side",
+    "--allow-commands",
+    "--command",
+    "/tick freeze"
+   ]
+  },
+  {
+   "name": "split-moonrise",
+   "group": "split-levels",
+   "description": "The host looks across the Overworld coast by day. Player2 stands under the fixed moon in the High Meadow mod's observatory.",
+   "pose": [-25.5, 71, -26.5, 50, -20],
+   "size": [1280, 720],
+   "render_distance": 4,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": [
+    "--mods-dir",
+    "examples/mods",
+    "--pad-player",
+    "play",
+    "--pad-dimension",
+    "high_meadow:observatory",
+    "--split-layout",
+    "side",
+    "--allow-commands",
+    "--command",
+    "/execute as Player2 run function high_meadow:visit"
+   ]
+  },
+  {
    "name": "moonrise-ring",
    "group": "pack-levels",
    "description": "The High Meadow mod's observatory. The fixed moon should be framed by the copper ring even at noon in the Overworld.",
