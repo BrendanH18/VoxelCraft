@@ -647,7 +647,7 @@ fn dimension(r: &mut Reader) -> Parse<Dimension> {
     let id = r.id()?;
     match Dimension::from_id(id) {
         Some(d) => Ok(d),
-        None => r.error_at(at, format!("Unknown dimension '{}'", full_id(id))),
+        None => r.error_at(at, format!("Unknown dimension '{}'", crate::loot_data::full_id(id))),
     }
 }
 
