@@ -68,11 +68,7 @@ pub(super) struct PortalArrival {
 }
 
 fn dim_code(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "overworld",
-        Dimension::Nether => "nether",
-        Dimension::End => "end",
-    }
+    d.name()
 }
 
 fn v3(v: DVec3) -> serde_json::Value {
@@ -137,12 +133,7 @@ pub(super) fn arrivals_text(arrivals: &[PortalArrival]) -> String {
 pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
     let root: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
     let one = |v: &serde_json::Value| {
-        let to = match v["to"].as_str()? {
-            "overworld" => Dimension::Overworld,
-            "nether" => Dimension::Nether,
-            "end" => Dimension::End,
-            _ => return None,
-        };
+        let to = Dimension::from_name(v["to"].as_str()?)?;
         let vel = read_v3(&v["vel"]).unwrap_or(DVec3::ZERO);
         let route = match v["route"].as_str()? {
             "nether" => {

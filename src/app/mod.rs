@@ -591,9 +591,8 @@ struct Game {
     /// v1.12 Track 1: every level's players as one server's
     /// ([`across_levels`]).
     across: across_levels::Across,
-    /// v1.14 Track 4: each dimension's sleepers (`ServerLevel.sleepStatus`),
-    /// in [`levels::order`].
-    sleepers: [voxelcraft::simulation::sleep::SleepStatus; 3],
+    /// Each dimension's sleepers (`ServerLevel.sleepStatus`).
+    sleepers: std::collections::HashMap<Dimension, voxelcraft::simulation::sleep::SleepStatus>,
     /// v1.14 Track 7: "Saving world" while the world saves.
     saving: saving::Indicator,
     /// `--show`'s list, and the frames it has run for.
@@ -1438,6 +1437,7 @@ impl Game {
     fn into_shell(self) -> Shell {
         let shell = self.release_world();
         voxelcraft::datapack::active::reset();
+        crate::world::custom_dimension::Registry::default().install();
         shell
     }
 

@@ -148,10 +148,7 @@ pub fn level_name(d: Dimension) -> &'static str {
 
 /// The level a mod named, with or without `minecraft:`.
 pub fn level_named(name: &str) -> Option<Dimension> {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    [Dimension::Overworld, Dimension::Nether, Dimension::End]
-        .into_iter()
-        .find(|d| level_name(*d).strip_prefix("minecraft:") == Some(name))
+    Dimension::from_id(name)
 }
 
 pub fn pos_json(p: IVec3) -> Value {

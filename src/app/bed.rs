@@ -312,8 +312,7 @@ impl Game {
         let (sessions, world) = self.level_sessions_mut();
         sessions.for_each(|s| s.settle_wake(world));
         let percentage = self.gamerules.int("players_sleeping_percentage");
-        let level = usize::from(super::levels::order(self.dimension));
-        let mut status = self.sleepers[level];
+        let mut status = self.sleepers.get(&self.dimension).copied().unwrap_or_default();
         let mut deep = 0;
         let host = (self.host_here() && self.credits.is_none()).then_some(&self.session);
         // Java counts every player of the level but its spectators; a dead
@@ -338,7 +337,7 @@ impl Game {
             status.remove_all_sleepers();
             self.pass_the_night();
         }
-        self.sleepers[level] = status;
+        self.sleepers.insert(self.dimension, status);
         // `Player.tick`: another tick in bed, and up again once it's light
         // out, the bed is gone, or the player can't lie there any more.
         let dark = self.dark_enough_to_sleep();

@@ -129,15 +129,6 @@ fn count_away(map: &mut FxHashMap<Away, u32>, m: &Mob, add: bool) {
     }
 }
 
-/// R13b: the stored index's number for a dimension.
-fn dimension_code(d: Dimension) -> u8 {
-    match d {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
-    }
-}
-
 /// R13b: one more ticket on `p` in `map`.
 fn add_count(map: &mut FxHashMap<IVec3, u32>, p: Option<IVec3>) {
     if let Some(p) = p {
@@ -632,7 +623,8 @@ impl Entities {
         // R13b: "A" entries are tickets in other dimensions: the dimension,
         // the kind, the POI (older games skip them).
         for ((d, c), n) in &self.storage.disk.away {
-            claims.push(format!("A{},{},{}x{n}", dimension_code(*d), c.kind, pos(&c.pos)));
+            let code = d.builtin_code().map_or_else(|| d.name().to_owned(), |i| i.to_string());
+            claims.push(format!("A{code},{},{}x{n}", c.kind, pos(&c.pos)));
         }
         let mut uids: Vec<u32> = self.storage.disk_creakings.iter().copied().collect();
         uids.sort_unstable();
@@ -651,20 +643,28 @@ impl Entities {
                 }
                 continue;
             }
-            let Some((at, n)) = rest.split_once('x') else { continue };
-            let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+            // A resource key such as example:box may itself contain x.
+            let Some((at, n)) = rest.rsplit_once('x') else { continue };
             if kind == "A" {
-                let (&[d, k, x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
-                let d = match d {
-                    0 => Dimension::Overworld,
-                    1 => Dimension::Nether,
-                    2 => Dimension::End,
-                    _ => continue,
+                let Some((id, fields)) = at.split_once(',') else { continue };
+                let d = match id {
+                    "0" => Dimension::Overworld,
+                    "1" => Dimension::Nether,
+                    "2" => Dimension::End,
+                    _ => {
+                        let Some(d) = crate::world::custom_dimension::saved_reference(id) else { continue };
+                        d
+                    }
                 };
+                let Ok(fields) = fields.split(',').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>() else {
+                    continue;
+                };
+                let (&[k, x, y, z], Ok(n)) = (&fields[..], n.parse::<u32>()) else { continue };
                 let claim = super::villager_poi::AwayClaim { kind: k.clamp(0, 2) as u8, pos: IVec3::new(x, y, z) };
                 *self.storage.disk.away.entry((d, claim)).or_default() += n.min(64);
                 continue;
             }
+            let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
             let (&[x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
             let p = Some(IVec3::new(x, y, z));
             for _ in 0..n.min(64) {

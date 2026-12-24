@@ -159,10 +159,10 @@ impl Target {
         let dimension = match self {
             Self::Fortress | Self::Bastion | Self::NetherFossil => Dimension::Nether,
             Self::EndCity => Dimension::End,
-            Self::RuinedPortal if g.dimension == Dimension::Nether => Dimension::Nether,
+            Self::RuinedPortal if g.shape == Dimension::Nether => Dimension::Nether,
             _ => Dimension::Overworld,
         };
-        g.dimension == dimension
+        g.shape == dimension
     }
 
     /// Whether `biome`, one of any dimension's, is in its

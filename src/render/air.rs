@@ -44,8 +44,10 @@ pub(super) fn detail(p: &FrameParams) -> f32 {
 /// lightning flash. The Nether's starts with the eye's height over the lava
 /// sea. The End keeps its flash.
 pub(super) fn inputs(p: &FrameParams) -> [f32; 4] {
-    match p.dimension {
-        Dimension::Overworld => [(p.camera.y - sea_level(p)) as f32, mist(p), 0.0, f32::from(lightning_flash(p))],
+    match p.dimension.environment() {
+        Dimension::Overworld | Dimension::Custom(_) => {
+            [(p.camera.y - sea_level(p)) as f32, mist(p), 0.0, f32::from(lightning_flash(p))]
+        }
         Dimension::Nether => [(p.camera.y - f64::from(LAVA_SEA + 1)) as f32, 0.0, 0.0, 0.0],
         Dimension::End => p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
     }

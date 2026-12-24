@@ -298,8 +298,8 @@ impl Game {
         let base = atm::dimension(dimension);
         let generator = &self.world.generator;
         let world = &self.world;
-        let visuals = |p: glam::IVec3| match dimension {
-            Dimension::Overworld => atm::overworld_biome(world.biome_at(p)),
+        let visuals = |p: glam::IVec3| match dimension.shape() {
+            Dimension::Overworld | Dimension::Custom(_) => atm::overworld_biome(world.biome_at(p)),
             Dimension::Nether => atm::nether_biome(
                 generator.nether_biome(p.x, p.z).unwrap_or(crate::world::nether_biome::NetherBiome::NetherWastes),
             ),

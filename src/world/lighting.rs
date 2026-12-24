@@ -374,10 +374,8 @@ impl World {
     /// exact: cells whose column or a
     /// horizontal neighbour column is not fully loaded and lit.
     pub fn sky_light(&self, p: IVec3) -> Option<u8> {
-        use super::terrain::Dimension;
-        match self.generator.dimension {
-            Dimension::Nether => return Some(0),
-            Dimension::Overworld | Dimension::End => {}
+        if !self.generator.dimension.has_skylight() {
+            return Some(0);
         }
         let key = IVec2::new(p.x >> 5, p.z >> 5);
         let lit = (-1..=1)

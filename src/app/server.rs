@@ -2100,7 +2100,7 @@ pub(super) mod tests {
         assert!(!game.world.is_block_ticking(spawn));
         assert!(game.command_players().is_empty());
         assert!(game.named_players().is_empty());
-        assert_eq!(game.sleepers[0].counts(), (0, 0));
+        assert_eq!(game.sleepers[&game.dimension].counts(), (0, 0));
         let host_name = game.lan.profile.clone();
         assert_eq!(game.admit_guest(&host_name, None), Ok(()));
         // The console's commands: world ones run, the host's are refused.

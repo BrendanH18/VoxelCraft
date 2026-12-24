@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::lan::{MAX_MAP_DECORATIONS, MapPacket};
 use crate::world::maps::{Decoration, MapData};
+#[cfg(test)]
 use crate::world::terrain::Dimension;
 
 /// Maps a client has, as last sent.
@@ -73,11 +74,7 @@ fn packet(id: u32, map: &MapData, patch: Option<(u8, u8, u8, u8, Vec<u8>)>) -> M
     MapPacket {
         id,
         scale: map.scale,
-        dimension: match map.dimension {
-            Dimension::Overworld => 0,
-            Dimension::Nether => 1,
-            Dimension::End => 2,
-        },
+        dimension: map.dimension.name().to_owned(),
         center: (map.center.x, map.center.y),
         tracking: map.tracking,
         unlimited: map.unlimited,
@@ -97,11 +94,7 @@ fn packet(id: u32, map: &MapData, patch: Option<(u8, u8, u8, u8, Vec<u8>)>) -> M
 /// A client's copy of map `p.id` after the packet: a new map takes the
 /// header; the patch lands on the image; the markers are replaced.
 pub fn apply(maps: &mut BTreeMap<u32, MapData>, p: &MapPacket) {
-    let dimension = match p.dimension {
-        1 => Dimension::Nether,
-        2 => Dimension::End,
-        _ => Dimension::Overworld,
-    };
+    let Some(dimension) = crate::world::custom_dimension::saved_reference(&p.dimension) else { return };
     let map = maps
         .entry(p.id)
         .or_insert_with(|| MapData::fresh(p.center.0, p.center.1, p.scale, dimension, p.tracking, p.unlimited));

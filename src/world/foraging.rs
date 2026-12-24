@@ -15,7 +15,7 @@ use super::{
 use glam::IVec3;
 
 pub(super) fn decorate(generator: &Generator, cpos: IVec3, data: &mut ChunkData) {
-    if generator.dimension == Dimension::End || data.uniform().is_some() {
+    if generator.shape == Dimension::End || data.uniform().is_some() {
         return;
     }
     // Of the biomes of other dimensions, these two list mushrooms at every

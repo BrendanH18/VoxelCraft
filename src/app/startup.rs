@@ -138,6 +138,11 @@ impl WorldData {
                 .unwrap_or_default();
             load(&saved)?
         };
+        for d in data_packs.dimensions.custom() {
+            if crate::world::storage::custom_dimension_dir(storage.dir(), d.name()).is_none() {
+                return Err(format!("Can't safely open the save folder for dimension {}.", d.name()));
+            }
+        }
         Ok(Self { existing, data_packs, loot, dialogs, safe_mode: false })
     }
 }
@@ -170,6 +175,12 @@ impl Game {
                     log::error!("failed to remove the old dimension save {}: {e}", nether.dir().display());
                 }
             }
+            let dimensions = storage.dir().join(crate::world::storage::CUSTOM_DIMENSIONS_DIR);
+            if dimensions.is_dir()
+                && let Err(e) = std::fs::remove_dir_all(&dimensions)
+            {
+                log::error!("failed to remove the old dimension saves {}: {e}", dimensions.display());
+            }
             // v1.0 Track 3b: the old world's overworld records too.
             let regions = storage.dir().join(crate::world::region::REGION_DIR);
             if regions.is_dir()
@@ -195,6 +206,7 @@ impl Game {
                 },
             );
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
+        data_packs.dimensions.install();
         data_packs.install();
         // v1.11 Track 0: a dedicated server's main level is always the
         // Overworld; the host's saved level doesn't apply (it has no host).

@@ -239,12 +239,8 @@ fn distance(v: &Value) -> Read<Distance> {
 }
 
 fn dimension(v: &Value) -> Read<Dimension> {
-    match text(v)? {
-        "overworld" => Ok(Dimension::Overworld),
-        "the_nether" => Ok(Dimension::Nether),
-        "the_end" => Ok(Dimension::End),
-        id => Err(format!("unknown dimension {id}")),
-    }
+    let id = text(v)?;
+    Dimension::from_id(id).ok_or_else(|| format!("unknown dimension {id}"))
 }
 
 fn items(packs: Option<&Active>, v: &Value) -> Read<Items> {
@@ -746,9 +742,9 @@ struct View<'a> {
 
 /// The Java id of the biome at `p`.
 fn biome_at(world: &World, p: IVec3) -> &'static str {
-    match world.generator.dimension {
+    match world.generator.shape {
         Dimension::Nether => world.generator.nether_biome_at(p).map_or("", |b| b.name()),
-        Dimension::Overworld => world.biome_at(p).name(),
+        Dimension::Overworld | Dimension::Custom(_) => world.biome_at(p).name(),
         // No criterion names an End biome.
         Dimension::End => "",
     }

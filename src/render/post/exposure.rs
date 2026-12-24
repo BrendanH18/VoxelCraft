@@ -84,12 +84,12 @@ pub(super) fn track_inputs(p: &FrameParams, globals: &mut Globals) {
 /// as much again. Outdoors at night and in storms the dark is Java's own and
 /// stays nearly so, and Darkness and Blindness keep all of theirs.
 fn cap(p: &FrameParams, inputs: &Inputs) -> f32 {
-    let mut cap = match p.dimension {
-        Dimension::Overworld => 1.5,
+    let mut cap = match p.dimension.environment() {
+        Dimension::Overworld | Dimension::Custom(_) => 1.5,
         Dimension::Nether => 1.3,
         Dimension::End => 1.25,
     };
-    if p.dimension == Dimension::Overworld {
+    if p.dimension.environment() == Dimension::Overworld {
         let gloom = ((1.0 - p.daylight) / 0.75).clamp(0.0, 1.0);
         cap = lerp(cap, 1.12, gloom * inputs.sky_light.clamp(0.0, 1.0));
     }
@@ -107,7 +107,7 @@ fn place(camera: glam::DVec3) -> f32 {
 /// Darkness, and is gone under water, lava or powder snow and in the
 /// Nether and the End.
 fn flare(p: &FrameParams, inputs: &Inputs) -> f32 {
-    if p.dimension != Dimension::Overworld || p.medium != Medium::Air {
+    if p.dimension.environment() != Dimension::Overworld || p.medium != Medium::Air {
         return 0.0;
     }
     let clear = (1.0 - p.rain.max(inputs.thunder)).clamp(0.0, 1.0);
@@ -137,8 +137,8 @@ impl Grade {
         let mut tint = glam::Vec3::ZERO;
         let mut contrast = 0.11;
         let mut saturation = 0.08;
-        match p.dimension {
-            Dimension::Overworld => {
+        match p.dimension.environment() {
+            Dimension::Overworld | Dimension::Custom(_) => {
                 let sun = p.sun_dir.normalize_or_zero().y;
                 let day = smoothstep(-0.05, 0.25, sun);
                 // Low sun on either side of the horizon, and the night.

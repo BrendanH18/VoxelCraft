@@ -142,6 +142,7 @@ fn missing(dimension: Dimension, blocks: &[Block], features: &[Feature]) -> Vec<
     let has = |f: &dyn Fn(&Feature) -> bool| features.iter().any(f);
     let block = |p: &dyn Fn(Block) -> bool| blocks.iter().any(|&b| p(b));
     let checks: Vec<(&str, bool)> = match dimension {
+        Dimension::Custom(_) => unreachable!("only the built-in dimensions have golden fixtures"),
         Dimension::Overworld => vec![
             (
                 "village",
@@ -209,6 +210,7 @@ pub(crate) fn hashes(generation: Generation) -> (Vec<Pin>, Vec<String>) {
                 _ => around(IVec3::ZERO, 2, rows.clone()).collect(),
             };
             let places = match dimension {
+                Dimension::Custom(_) => unreachable!("only the built-in dimensions have golden fixtures"),
                 Dimension::Overworld => overworld(&g),
                 Dimension::Nether => nether(&g),
                 Dimension::End => end(&g),

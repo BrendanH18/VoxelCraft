@@ -91,7 +91,7 @@ fn digging_drops_once_persists_and_remembers_dimension() {
     assert_eq!(e.items.len(), 1);
     let s = e.mobs[0].sniffer.as_ref().unwrap();
     // `onDiggingComplete`: the block under its feet (`getOnPos`).
-    assert_eq!(s.explored, vec![(0, P - IVec3::Y)]);
+    assert_eq!(s.explored, vec![(Dimension::Overworld, P - IVec3::Y)]);
     assert!(s.cooldown > 9500);
     assert!(s.happy && s.pose == HAPPY, "FeelingHappy follows the rise: {}", s.pose);
     // Java saves `SNIFF_COOLDOWN` and the explored positions only: a loaded
@@ -102,8 +102,8 @@ fn digging_drops_once_persists_and_remembers_dimension() {
     assert_eq!((l.pose, l.digging, l.happy, l.target), (IDLE, false, false, None));
     assert_eq!(l.explored, s.explored);
     assert_eq!(l.cooldown, s.cooldown);
-    assert!(!valid(&w, l, P - IVec3::Y, 0));
-    assert!(valid(&w, l, P - IVec3::Y, 1));
+    assert!(!valid(&w, l, P - IVec3::Y, Dimension::Overworld));
+    assert!(valid(&w, l, P - IVec3::Y, Dimension::Nether));
 }
 #[test]
 fn a_dig_stops_where_its_head_cant_dig() {

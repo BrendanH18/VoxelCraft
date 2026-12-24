@@ -108,11 +108,12 @@ impl PackManager {
     ) -> Result<(Self, Arc<Registries>, Registry), Vec<String>> {
         let mut manager = Self::open_with(Some(dir), saved, mods);
         let mut problems = manager.repository.discovery_problems(&saved.enabled);
-        manager.packs.check_static_registries(&mut problems);
+        let dimensions = manager.packs.check_static_registries(&mut problems);
         let (loot, dialogs) = manager.packs.validate_reload(&mut problems);
         if !problems.is_empty() {
             return Err(problems);
         }
+        manager.dimensions = dimensions.register().map_err(|e| vec![e])?;
         let loot = Arc::new(loot);
         manager.checked_loot = Some(loot.clone());
         Ok((manager, loot, dialogs))

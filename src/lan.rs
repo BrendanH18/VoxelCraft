@@ -89,7 +89,9 @@ use glam::IVec3;
 /// player is using, sees through and waits on (Tracks 6, 7 and 9), more of
 /// how a mob looks (Tracks 10 to 12) and an evoker's fangs, so a v1.13 peer
 /// is refused.
-pub const PROTOCOL: u16 = 24;
+/// 25: v1.15: dimension definitions, map-making blocks, the operator
+/// editors and new entity state.
+pub const PROTOCOL: u16 = 25;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -419,8 +421,9 @@ pub const MAX_SKIN_BYTES: usize = 2 + crate::entity::player_skin::BYTES;
 pub struct MapPacket {
     pub id: u32,
     pub scale: u8,
-    /// 0 the Overworld, 1 the Nether, 2 the End.
-    pub dimension: u8,
+    /// Dimension save key. Codes 0–2 retain their original encoding,
+    /// while 3 is followed by a namespaced string.
+    pub dimension: String,
     pub center: (i32, i32),
     pub tracking: bool,
     pub unlimited: bool,
@@ -755,12 +758,22 @@ impl Packet {
                 }
             }
             Self::Map(m) => {
-                if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
+                if m.scale > 4 || m.decorations.len() > MAX_MAP_DECORATIONS {
                     return Err(bad("invalid map"));
                 }
                 out.push(12);
                 out.extend_from_slice(&m.id.to_le_bytes());
-                out.extend_from_slice(&[m.scale, m.dimension]);
+                out.push(m.scale);
+                if let Some(i) = Dimension::BUILTINS.iter().position(|d| d.name() == m.dimension) {
+                    out.push(i as u8);
+                } else if m.dimension.len() <= crate::world::custom_dimension::MAX_ID
+                    && crate::world::storage::valid_custom_dimension_id(&m.dimension)
+                {
+                    out.push(3);
+                    string(&mut out, &m.dimension);
+                } else {
+                    return Err(bad("invalid map dimension"));
+                }
                 out.extend_from_slice(&m.center.0.to_le_bytes());
                 out.extend_from_slice(&m.center.1.to_le_bytes());
                 out.push(u8::from(m.tracking) | u8::from(m.unlimited) << 1 | u8::from(m.locked) << 2);
@@ -810,7 +823,7 @@ impl Packet {
             1 => Self::Welcome {
                 seed: r.u64()?,
                 generation: r.u8()?,
-                dimension: r.text(16)?,
+                dimension: r.text(crate::world::custom_dimension::MAX_ID)?,
                 id: r.u32()?,
                 options: Arc::new(
                     WorldOptions::from_text(&r.text(world_type::MAX_TEXT)?)
@@ -935,11 +948,22 @@ impl Packet {
             }
             12 => {
                 let id = r.u32()?;
-                let (scale, dimension) = (r.u8()?, r.u8()?);
+                let scale = r.u8()?;
+                let dimension = match r.u8()? {
+                    i @ 0..=2 => Dimension::BUILTINS[usize::from(i)].name().to_owned(),
+                    3 => {
+                        let id = r.text(crate::world::custom_dimension::MAX_ID)?;
+                        if !crate::world::storage::valid_custom_dimension_id(&id) {
+                            return Err(bad("invalid map dimension"));
+                        }
+                        id
+                    }
+                    _ => return Err(bad("invalid map dimension")),
+                };
                 let center = (r.i32()?, r.i32()?);
                 let flags = r.u8()?;
                 let count = r.u16()? as usize;
-                if scale > 4 || dimension > 2 || flags > 7 || count > MAX_MAP_DECORATIONS {
+                if scale > 4 || flags > 7 || count > MAX_MAP_DECORATIONS {
                     return Err(bad("invalid map"));
                 }
                 let mut decorations = Vec::with_capacity(count);

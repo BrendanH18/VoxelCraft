@@ -276,9 +276,9 @@ pub const fn void_darkness_range(flat: bool) -> f32 {
     if flat { 1.0 } else { 32.0 }
 }
 
-pub const fn dimension(d: Dimension) -> DimensionVisuals {
-    match d {
-        Dimension::Overworld => DimensionVisuals {
+pub fn dimension(d: Dimension) -> DimensionVisuals {
+    match d.environment() {
+        Dimension::Overworld | Dimension::Custom(_) => DimensionVisuals {
             sky_color: 0x78A7FF,
             fog_color: 0xC0D8FF,
             cloud_color: 0xCCFFFFFF,
@@ -695,8 +695,8 @@ pub fn sky_color(eye: &Eye) -> Rgb {
 
 /// `visual/sky_light_factor` and `visual/sky_light_color` for the lightmap.
 pub fn sky_light(eye: &Eye) -> (f32, Rgb) {
-    match eye.dimension {
-        Dimension::Overworld => {
+    match eye.dimension.environment() {
+        Dimension::Overworld | Dimension::Custom(_) => {
             let sample_f = |keys: &[(u32, f32)]| sample(keys, eye.day_ticks, lerp);
             let factor = eye.weather.sky_light_factor(sample_f(&DAY_SKY_LIGHT_FACTOR));
             let color = eye.weather.sky_light_color(day_rgb(&DAY_SKY_LIGHT_COLOR, eye.day_ticks));

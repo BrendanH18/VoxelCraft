@@ -774,13 +774,7 @@ impl Cx<'_> {
                 Holder::Player => text(self.view.entity.unwrap_or("player")),
                 _ => self.view.entity.and_then(text),
             },
-            Sel::ContextDimension => self.dial().and_then(|d| {
-                text(match d.dimension {
-                    Dimension::Overworld => "overworld",
-                    Dimension::Nether => "the_nether",
-                    Dimension::End => "the_end",
-                })
-            }),
+            Sel::ContextDimension => self.dial().and_then(|d| text(crate::datapack::bare(d.dimension.id()))),
             Sel::Component(id) => {
                 self.components().get(&format!("minecraft:{id}")).cloned().or_else(|| default_value(stack, id))
             }

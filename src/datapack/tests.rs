@@ -238,8 +238,9 @@ fn files_layer_by_pack_and_tags_merge() {
             ("minecraft/dimension/x.json", "{}"),
         ],
     );
-    assert_eq!(high.ignored, 2);
+    assert_eq!(high.ignored, 1);
     let packs = DataPacks::from_packs(vec![low.clone(), vanilla.clone(), high]);
+    assert_eq!(packs.ids("dimension"), ["minecraft:x"]);
     // The top pack wins per id; the vanilla pack's place decides whether a
     // file replaces built-in data.
     assert_eq!(

@@ -333,7 +333,7 @@ impl Generator {
     /// masks are seed-only; existing trees and generated neighbours are irrelevant.
     #[cfg_attr(test, inline(never))]
     pub(super) fn tree_terrain_clear(&self, ground: IVec3, blocks: &[(IVec3, Block)]) -> bool {
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
+        if self.generation < Generation::V3 || self.shape != Dimension::Overworld {
             return true;
         }
         let mut columns = FxHashMap::default();
@@ -352,7 +352,7 @@ impl Generator {
     /// Point support for cross-chunk feature origins. Density heights precede
     /// carvers: a cave/ravine entrance must not acquire a floating tree or plant.
     pub(super) fn terrain_surface_supported(&self, x: i32, z: i32) -> bool {
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
+        if self.generation < Generation::V3 || self.shape != Dimension::Overworld {
             return true;
         }
         let c = self.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
@@ -369,7 +369,7 @@ impl Generator {
 
     /// Actual pre-decoration terrain; placement deliberately keeps `column()`.
     pub(in crate::world) fn terrain_column(&self, x: i32, z: i32) -> Column {
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld {
+        if self.generation < Generation::V3 || self.shape != Dimension::Overworld {
             return self.column(x, z);
         }
         let c = self.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
@@ -377,7 +377,7 @@ impl Generator {
     }
     pub(super) fn terrain_columns(&self, pos: IVec2) -> Arc<ChunkColumns> {
         // Nothing raises or digs a flat world's land for its structures.
-        if self.generation < Generation::V3 || self.dimension != Dimension::Overworld || self.flat.is_some() {
+        if self.generation < Generation::V3 || self.shape != Dimension::Overworld || self.flat.is_some() {
             return self.chunk_columns(pos);
         }
         self.adapted_columns.get(pos, || self.build_adapted_columns(pos))

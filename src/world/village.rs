@@ -883,7 +883,7 @@ impl Villages {
         (region * SPACING + IVec2::new(r.next_bounded(SPACING - SEPARATION), r.next_bounded(SPACING - SEPARATION))) * 16
     }
     fn start(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
-        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
+        if g.shape != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return None;
         }
         let at = self.candidate(region);
@@ -949,7 +949,7 @@ impl Villages {
     }
     fn visit_margin(&self, g: &Generator, base: IVec3, margin: i32, mut f: impl FnMut(&Village)) {
         let extent = EXTENT + margin;
-        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
+        if g.shape != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return;
         }
         for z in (base.z - extent).div_euclid(REGION)..=(base.z + CHUNK_SIZE_I - 1 + extent).div_euclid(REGION) {
@@ -1051,7 +1051,7 @@ impl Villages {
         super::structure_search::find(g, &[Target::Village(Some(style))], from, max_rings, &|_| false)
     }
     pub fn nearest(&self, g: &Generator, from: IVec3) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld {
+        if g.shape != Dimension::Overworld {
             return None;
         }
         let region = IVec2::new(from.x.div_euclid(REGION), from.z.div_euclid(REGION));

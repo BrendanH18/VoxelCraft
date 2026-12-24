@@ -57,6 +57,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
         Dimension::Overworld => -13408734i32 as u32,
         Dimension::Nether => -10075085i32 as u32,
         Dimension::End => -8943531i32 as u32,
+        Dimension::Custom(_) => 0xff00_0000,
     }
 }
 
@@ -307,6 +308,9 @@ pub fn dimension_dir(world: &Path, d: Dimension) -> PathBuf {
         Dimension::Overworld => world.to_path_buf(),
         Dimension::Nether => world.join("nether"),
         Dimension::End => world.join("end"),
+        Dimension::Custom(_) => {
+            crate::world::storage::custom_dimension_path(world, d.name()).expect("validated dimension id")
+        }
     }
 }
 

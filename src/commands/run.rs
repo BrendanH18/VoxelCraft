@@ -625,8 +625,7 @@ impl Server<'_> {
             Step::Anchored(eyes) => one(Source { eyes: *eyes, ..*s }),
             Step::In(dimension) => {
                 // `DimensionType.getTeleportationScale`.
-                let scale = |d: Dimension| if d == Dimension::Nether { 8.0 } else { 1.0 };
-                let k = if s.dimension == *dimension { 1.0 } else { scale(s.dimension) / scale(*dimension) };
+                let k = s.dimension.coordinate_scale() / dimension.coordinate_scale();
                 one(Source { pos: s.pos * DVec3::new(k, 1.0, k), dimension: *dimension, ..*s })
             }
             Step::If(want, condition) => {

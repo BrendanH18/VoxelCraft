@@ -266,6 +266,7 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
     structures: &[std::sync::Arc<crate::world::temples::Built>],
     biome: Option<crate::world::terrain::Biome>,
 ) -> &'static [monster_spawns::MonsterSpawn] {
+    let dimension = dimension.shape();
     if let Some(list) = structure_list(world, category, dimension, cell, structures) {
         return list;
     }
@@ -275,7 +276,7 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
             category,
         ),
         Dimension::End => spawn_lists::end_list(category),
-        Dimension::Overworld => {
+        Dimension::Overworld | Dimension::Custom(_) => {
             let biome = biome.unwrap_or_else(|| world.cave_biome(cell));
             if category == category::MobCategory::Monster {
                 monster_spawns::monster_list(biome)

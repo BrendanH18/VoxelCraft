@@ -256,11 +256,7 @@ pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) ->
 
 /// Where a dimension's save lives inside the world folder.
 pub(super) fn storage_for(root: &Storage, dim: Dimension) -> Storage {
-    match dim {
-        Dimension::Overworld => Storage::new(root.dir()),
-        Dimension::Nether => Storage::new(root.dir().join("nether")),
-        Dimension::End => Storage::new(root.dir().join("end")),
-    }
+    Storage::new(voxelcraft::optimize::dimension_dir(root.dir(), dim))
 }
 
 /// A dimension's saved chunks and properties. The overworld's properties
@@ -305,7 +301,7 @@ pub(super) fn load_dimension(
     };
     let props = match dim {
         Dimension::Overworld => overworld_props.clone(),
-        Dimension::Nether | Dimension::End => match storage.load_level() {
+        Dimension::Nether | Dimension::End | Dimension::Custom(_) => match storage.load_level() {
             Ok(level) => level.props,
             Err(e) => {
                 log::error!("failed to load the {} level file: {e}", dim.name());

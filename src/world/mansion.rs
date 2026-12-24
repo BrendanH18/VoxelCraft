@@ -161,8 +161,7 @@ pub struct Start {
 /// `WoodlandMansionStructure.findGenerationPoint` followed by
 /// `Structure.isValidBiome`, at a start chunk the placement chose.
 pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
-    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions)
-    {
+    if g.generation < Generation::V4 || g.shape != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions) {
         return None;
     }
     let (x, z) = (chunk.x * 16 + START_OFFSET, chunk.y * 16 + START_OFFSET);

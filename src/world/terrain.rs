@@ -225,19 +225,86 @@ pub enum Dimension {
     Overworld,
     Nether,
     End,
+    Custom(super::custom_dimension::Custom),
 }
 
 impl Dimension {
+    pub const BUILTINS: [Self; 3] = [Self::Overworld, Self::Nether, Self::End];
+
+    /// Older numeric save fields reserve codes 0, 1 and 2 for these
+    /// levels. Extra levels use their full resource key instead.
+    pub fn builtin_code(self) -> Option<u8> {
+        match self {
+            Self::Overworld => Some(0),
+            Self::Nether => Some(1),
+            Self::End => Some(2),
+            Self::Custom(_) => None,
+        }
+    }
+
+    /// Save names of the three original worlds are stable. Extra levels
+    /// are always written with their namespace.
     pub fn name(self) -> &'static str {
         match self {
             Dimension::Overworld => "overworld",
             Dimension::Nether => "nether",
             Dimension::End => "end",
+            Dimension::Custom(d) => &d.definition().id,
         }
     }
 
     pub fn from_name(name: &str) -> Option<Dimension> {
-        [Dimension::Overworld, Dimension::Nether, Dimension::End].into_iter().find(|d| d.name() == name)
+        match name {
+            "overworld" => Some(Self::Overworld),
+            "nether" => Some(Self::Nether),
+            "end" => Some(Self::End),
+            _ => super::custom_dimension::lookup(name),
+        }
+    }
+
+    /// Resource identifiers for commands, packs and mods.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Overworld => "minecraft:overworld",
+            Self::Nether => "minecraft:the_nether",
+            Self::End => "minecraft:the_end",
+            Self::Custom(_) => self.name(),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match crate::datapack::bare(id) {
+            "overworld" => Some(Self::Overworld),
+            "the_nether" => Some(Self::Nether),
+            "the_end" => Some(Self::End),
+            _ if id.contains(':') => super::custom_dimension::lookup(id),
+            _ => super::custom_dimension::lookup(&format!("minecraft:{id}")),
+        }
+    }
+
+    /// A level's generator family. This says nothing about which level
+    /// a player is in or where a portal should take them.
+    pub fn shape(self) -> Self {
+        match self {
+            Self::Custom(d) => d.definition().terrain.shape,
+            _ => self,
+        }
+    }
+
+    /// The built-in environment used by the dimension type.
+    pub fn environment(self) -> Self {
+        match self {
+            Self::Custom(d) => d.definition().rules.environment,
+            _ => self,
+        }
+    }
+
+    pub fn coordinate_scale(self) -> f64 {
+        match self {
+            Self::Nether => 8.0,
+            Self::Custom(d) => d.definition().rules.scale,
+            _ => 1.0,
+        }
     }
 
     /// The other side of a Nether portal (`NetherPortalBlock.getPortalDestination`:
@@ -245,48 +312,60 @@ impl Dimension {
     /// included; v1.0 second gap round R9).
     pub fn other(self) -> Dimension {
         match self {
-            Dimension::Overworld | Dimension::End => Dimension::Nether,
             Dimension::Nether => Dimension::Overworld,
+            _ => Dimension::Nether,
         }
     }
 
     /// Whether the dimension has a sky (and with it skylight, weather and
     /// a day/night cycle).
     pub fn has_sky(self) -> bool {
-        self == Dimension::Overworld
+        self.has_skylight() && !self.has_ceiling() && self != Self::End
+    }
+
+    pub fn has_ceiling(self) -> bool {
+        match self {
+            Self::Custom(d) => d.definition().rules.has_ceiling,
+            _ => self == Self::Nether,
+        }
     }
 
     /// Java's dimension `has_skylight` flag is separate from weather/daylight.
     /// The End has a skylight layer even though its visual sky has no sun.
-    pub const fn has_skylight(self) -> bool {
-        !matches!(self, Dimension::Nether)
+    pub fn has_skylight(self) -> bool {
+        match self {
+            Self::Custom(d) => d.definition().rules.has_skylight,
+            _ => self != Self::Nether,
+        }
     }
 
     /// The dimension type's `visual/sky_light_factor` attribute (default 1.0):
     /// how much skylight contributes to what is rendered. It scales the
     /// shader's sky term only; gameplay skylight (`has_skylight`) is unchanged,
     /// so the End propagates skylight but renders none of it.
-    pub const fn visual_sky_light_factor(self) -> f32 {
+    pub fn visual_sky_light_factor(self) -> f32 {
         match self {
             Dimension::Overworld => 1.0,
             Dimension::Nether | Dimension::End => 0.0,
+            Dimension::Custom(d) => d.definition().rules.sky_light_factor,
         }
     }
 
     /// Legacy dimension type ambient factor, retained as reference metadata.
     /// Java 26.3's client uses the environment `visual/ambient_light_color`
     /// directly instead of lifting each light level with this scalar.
-    pub const fn ambient_light(self) -> f32 {
+    pub fn ambient_light(self) -> f32 {
         match self {
             Dimension::Overworld => 0.0,
             Dimension::Nether => 0.1,
             Dimension::End => 0.25,
+            Dimension::Custom(d) => d.definition().rules.ambient_light,
         }
     }
 
     /// The dimension type's `visual/ambient_light_color` (`#0a0a0a`,
     /// `#302821`, `#3f473f`) as RGB fractions: added to the sky and block light in Java 26.3.
-    pub const fn ambient_light_color(self) -> [f32; 3] {
+    pub fn ambient_light_color(self) -> [f32; 3] {
         const fn rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
             [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
         }
@@ -294,49 +373,53 @@ impl Dimension {
             Dimension::Overworld => rgb(0x0a, 0x0a, 0x0a),
             Dimension::Nether => rgb(0x30, 0x28, 0x21),
             Dimension::End => rgb(0x3f, 0x47, 0x3f),
+            Dimension::Custom(d) => d.definition().rules.ambient_light_color,
         }
     }
 
     /// Lowest block y. Java's Overworld runs from -64; the Nether and the
     /// End start at 0.
-    pub const fn min_y(self) -> i32 {
+    pub fn min_y(self) -> i32 {
         match self {
             Dimension::Overworld => super::chunk::WORLD_MIN_Y,
             Dimension::Nether | Dimension::End => 0,
+            Dimension::Custom(d) => d.definition().rules.min_y,
         }
     }
 
     /// One past the highest block y: 320 in the Overworld, 256 elsewhere.
-    pub const fn max_y(self) -> i32 {
+    pub fn max_y(self) -> i32 {
         match self {
             Dimension::Overworld => super::chunk::WORLD_MAX_Y,
             Dimension::Nether | Dimension::End => 256,
+            Dimension::Custom(d) => d.definition().rules.max_y,
         }
     }
 
     /// v1.2 Track 4 (MOB-03e): Java's `logical_height` (`dimension_type`):
     /// 384 in the Overworld, 128 in the Nether (whose roof is at 128), 256
     /// in the End. Chorus fruit teleports stay below `min_y` plus this.
-    pub const fn logical_height(self) -> i32 {
+    pub fn logical_height(self) -> i32 {
         match self {
             Dimension::Overworld => 384,
             Dimension::Nether => 128,
             Dimension::End => 256,
+            Dimension::Custom(d) => d.definition().rules.logical_height,
         }
     }
 
     /// Chunk rows of a column, bottom to top.
-    pub const fn chunk_rows(self) -> std::ops::Range<i32> {
+    pub fn chunk_rows(self) -> std::ops::Range<i32> {
         (self.min_y() >> super::chunk::CHUNK_BITS)..(self.max_y() >> super::chunk::CHUNK_BITS)
     }
 
     /// How many chunks a column holds.
-    pub const fn column_chunks(self) -> i32 {
+    pub fn column_chunks(self) -> i32 {
         (self.max_y() - self.min_y()) >> super::chunk::CHUNK_BITS
     }
 
     /// Whether block height `y` is inside the world.
-    pub const fn contains_y(self, y: i32) -> bool {
+    pub fn contains_y(self, y: i32) -> bool {
         y >= self.min_y() && y < self.max_y()
     }
 }
@@ -448,10 +531,14 @@ const POWDER_SNOW_SALT: u64 = 0x90_5D3E_0008;
 pub struct Generator {
     pub seed: u64,
     pub dimension: Dimension,
+    /// Generator family, shared by every level using the same kind of land.
+    pub shape: Dimension,
     /// The generator version this world was made with.
     pub generation: Generation,
-    /// The world's type and structures (see [`options`]), and what this
-    /// dimension takes from them.
+    /// The original creation options, used to open sibling dimensions.
+    root_options: Arc<WorldOptions>,
+    /// What this dimension generates. A pack selects its own kind of land
+    /// but respects the global Generate Structures switch.
     options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
@@ -551,7 +638,7 @@ impl super::mineshaft::ShaftTerrain for Generator {
     }
 
     fn allowed(&self) -> bool {
-        self.dimension == Dimension::Overworld && self.allows(StructureSet::Mineshafts)
+        self.shape == Dimension::Overworld && self.allows(StructureSet::Mineshafts)
     }
 
     fn sea_level(&self) -> i32 {
@@ -593,22 +680,32 @@ impl Generator {
 
     /// The generator of one dimension of a world.
     pub fn with_options(seed: u64, dimension: Dimension, generation: Generation, options: Arc<WorldOptions>) -> Self {
-        let structures = options::structure_sets(&options, dimension);
-        let flat = flat::Flat::of(&options, dimension);
-        let fixed_biome = options::fixed_biome(&options, dimension);
+        let root_options = options;
+        let shape = dimension.shape();
+        let options = match dimension {
+            Dimension::Custom(d) => Arc::new(WorldOptions {
+                kind: d.definition().terrain.kind.clone(),
+                structures: root_options.structures,
+            }),
+            _ => root_options.clone(),
+        };
+        let structures = options::structure_sets(&options, shape);
+        let flat = flat::Flat::of(&options, shape);
+        let fixed_biome = options::fixed_biome(&options, shape);
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
         Self {
             seed,
             dimension,
+            shape,
+            root_options,
             generation,
             structures,
-            sea_level: options::sea_level(&options, dimension),
+            sea_level: options::sea_level(&options, shape),
             fixed_biome,
             sea_floor: fixed_biome.map(|_| sea_floor::SeaFloor::new(seed)),
-            nether: (dimension == Dimension::Nether)
+            nether: (shape == Dimension::Nether)
                 .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
-            end: (dimension == Dimension::End)
-                .then(|| super::end::EndGen::with_structures(seed, generation, structures)),
+            end: (shape == Dimension::End).then(|| super::end::EndGen::with_structures(seed, generation, structures)),
             strongholds: super::stronghold::Strongholds::with_ring_seed(
                 seed,
                 if flat.is_some() { 0 } else { seed },
@@ -747,7 +844,7 @@ impl Generator {
     /// Workers compute these alongside foliage; they live with the loaded
     /// column, so generation-cache eviction and player edits cannot change them.
     pub(crate) fn biome_heights(&self, pos: IVec2) -> Option<Box<[i16; CHUNK_SIZE * CHUNK_SIZE]>> {
-        if self.dimension != Dimension::Overworld {
+        if self.shape != Dimension::Overworld {
             return None;
         }
         let columns = self.chunk_columns(pos);
@@ -758,7 +855,7 @@ impl Generator {
     /// steps (Java `/locate biome` uses a similar spiral; capped for speed).
     /// Cave biomes are found 40 blocks under the surface.
     pub fn nearest_biome(&self, origin: IVec2, target: Biome, max_blocks: i32) -> Option<IVec3> {
-        if self.dimension != Dimension::Overworld {
+        if self.shape != Dimension::Overworld {
             return None;
         }
         // `FixedBiomeSource.findClosestBiome3d`: here or nowhere.
@@ -1125,7 +1222,7 @@ impl Generator {
         if self.is_debug() {
             return Vec::new();
         }
-        let mut features = match (&self.nether, self.dimension) {
+        let mut features = match (&self.nether, self.shape) {
             (Some(n), _) => n.fortresses.features(cpos),
             (None, Dimension::Overworld) => {
                 let mut features = self.strongholds.features(self, cpos);
@@ -2939,6 +3036,7 @@ mod tests {
                         ("bastion", g.nether.as_ref().and_then(|n| n.fortresses.bastions.nearest(IVec2::ZERO)), 2),
                     ],
                     Dimension::End => vec![],
+                    Dimension::Custom(_) => unreachable!("only the built-in dimensions have golden fixtures"),
                 };
                 for (name, at, r) in structures {
                     let Some(at) = at else {

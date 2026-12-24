@@ -575,7 +575,7 @@ impl Temples {
 
     /// The structure of `kind` in `region`, built on first use.
     fn get(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<Arc<Built>> {
-        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) {
+        if g.shape != Dimension::Overworld || !g.allows(kind.set()) {
             return None;
         }
         if let Some(found) = self.cache.lock().unwrap().get(&(kind, region)) {
@@ -661,7 +661,7 @@ impl Temples {
     /// The chunk `kind`'s structure of placement region `region` starts in,
     /// if one generates there, building it only where its pieces decide that.
     pub(super) fn start_in(&self, g: &Generator, kind: Kind, region: IVec2) -> Option<IVec2> {
-        if g.dimension != Dimension::Overworld {
+        if g.shape != Dimension::Overworld {
             return None;
         }
         let start = self.start(kind, region);
@@ -739,7 +739,7 @@ impl Temples {
         base: IVec3,
         mut f: impl FnMut(&[super::jigsaw::Placed]),
     ) {
-        if g.generation < super::terrain::Generation::V5 || g.dimension != Dimension::Overworld {
+        if g.generation < super::terrain::Generation::V5 || g.shape != Dimension::Overworld {
             return;
         }
         let span = camp_templates::SPACING * 16;
@@ -966,7 +966,7 @@ impl Temples {
         max_blocks: i32,
         ocean_warm: Option<bool>,
     ) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld || !g.allows(kind.set()) || max_blocks < 0 {
+        if g.shape != Dimension::Overworld || !g.allows(kind.set()) || max_blocks < 0 {
             return None;
         }
         let (spacing, _, _) = kind.placement();

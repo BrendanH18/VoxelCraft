@@ -85,12 +85,13 @@ impl Level {
 }
 
 /// `MinecraftServer.getAllLevels`' order: the Overworld, then the Nether,
-/// then the End.
-pub(super) fn order(d: Dimension) -> u8 {
+/// then the End, followed by the packs' resource keys.
+pub(super) fn order(d: Dimension) -> (u8, &'static str) {
     match d {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
+        Dimension::Overworld => (0, ""),
+        Dimension::Nether => (1, ""),
+        Dimension::End => (2, ""),
+        Dimension::Custom(_) => (3, d.name()),
     }
 }
 
@@ -259,7 +260,7 @@ impl Game {
         if !self.runs_levels() {
             return;
         }
-        for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+        for d in crate::world::custom_dimension::all() {
             if d == self.dimension {
                 continue;
             }

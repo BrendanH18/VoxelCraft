@@ -273,10 +273,11 @@ pub struct Lodestone {
 }
 
 impl Lodestone {
-    /// `x_y_z_dimension`, or `-` with no target.
+    /// `x_y_z_dimension`, or `-` with no target. The stack uses colons
+    /// between fields. A resource key cannot itself contain an at sign.
     fn to_field(self) -> String {
         match self.target {
-            Some((p, d)) => format!("{}_{}_{}_{}", p.x, p.y, p.z, d.name()),
+            Some((p, d)) => format!("{}_{}_{}_{}", p.x, p.y, p.z, d.name().replace(':', "@")),
             None => "-".into(),
         }
     }
@@ -285,11 +286,15 @@ impl Lodestone {
         if text == "-" {
             return Some(Self { target: None });
         }
-        let mut f = text.split('_');
+        let mut f = text.splitn(4, '_');
         let mut n = || f.next()?.parse::<i32>().ok();
         let pos = glam::IVec3::new(n()?, n()?, n()?);
-        let dimension = crate::world::terrain::Dimension::from_name(f.next()?)?;
-        f.next().is_none().then_some(Self { target: Some((pos, dimension)) })
+        let name = f.next()?;
+        let dimension = crate::world::custom_dimension::saved_reference(&name.replace('@', ":"));
+        if dimension.is_none() && !name.contains('@') {
+            return None;
+        }
+        Some(Self { target: dimension.map(|d| (pos, d)) })
     }
 }
 

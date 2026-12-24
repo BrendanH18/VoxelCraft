@@ -628,25 +628,18 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
 
 fn dimension(r: &mut Reader) -> Parse<Dimension> {
     let at = r.at;
-    r.suggest(at, ["overworld", "the_nether", "the_end"]);
-    Ok(match r.id()? {
-        "overworld" => Dimension::Overworld,
-        "the_nether" => Dimension::Nether,
-        "the_end" => Dimension::End,
-        other => {
-            let name = if other.contains(':') { other.to_string() } else { format!("minecraft:{other}") };
-            return r.error_at(at, format!("Unknown dimension '{name}'"));
-        }
-    })
+    let levels = crate::world::custom_dimension::all();
+    r.suggest(at, levels.iter().map(|d| crate::datapack::bare(d.id())));
+    let id = r.id()?;
+    match Dimension::from_id(id) {
+        Some(d) => Ok(d),
+        None => r.error_at(at, format!("Unknown dimension '{}'", full_id(id))),
+    }
 }
 
 /// `minecraft:overworld`.
 pub fn dimension_id(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "minecraft:overworld",
-        Dimension::Nether => "minecraft:the_nether",
-        Dimension::End => "minecraft:the_end",
-    }
+    d.id()
 }
 
 /// Java's items, then the mods' by their whole ids (v1.13 Track 8).

@@ -237,7 +237,7 @@ impl Game {
                 let player = self.host_place();
                 self.storage.save(&LevelInfo { seed, player, props }, &chunks)
             }
-            Dimension::Nether | Dimension::End => {
+            Dimension::Nether | Dimension::End | Dimension::Custom(_) => {
                 let nether = LevelInfo { seed, player: None, props: self.dimension_props() };
                 dimension::storage_for(&self.storage, self.dimension).save(&nether, &chunks).and_then(|()| {
                     props.extend(self.overworld_props.clone());
@@ -344,7 +344,7 @@ impl Game {
                 props.extend(self.dimension_props());
                 (LevelInfo { seed, player, props }, None)
             }
-            Dimension::Nether | Dimension::End => {
+            Dimension::Nether | Dimension::End | Dimension::Custom(_) => {
                 let own = LevelInfo { seed, player: None, props: self.dimension_props() };
                 props.extend(self.overworld_props.clone());
                 (own, Some(LevelInfo { seed, player, props }))

@@ -1,0 +1,268 @@
+//! Extra levels supplied by a world's data packs and mods.
+//!
+//! A resource key names a level. Its type sets the rules and its generator
+//! chooses the land. Two worlds can use the same key for different levels.
+//! Only name lookup changes at world start. Workers, saves and queued events
+//! keep their original immutable definitions for as long as they need them.
+
+mod terrain;
+mod types;
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock, RwLock};
+
+use serde_json::{Map, Value};
+
+use super::terrain::Dimension;
+use crate::datapack::DataPacks;
+
+pub use terrain::Terrain;
+pub use types::DimensionType;
+
+/// Limits on one world (also checked for a LAN host). A world may keep
+/// every level it visits open and each level owns a pool of workers.
+pub const MAX_CUSTOM: usize = 16;
+pub const MAX_TEXT: usize = 60_000;
+pub const MAX_ID: usize = 192;
+
+/// A process can visit many worlds. Bound both the number and total encoded
+/// size of the definitions it retains, independently of the per-world limit.
+const CAPACITY: usize = 4096;
+const MAX_RETAINED: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub struct Definition {
+    pub id: String,
+    pub rules: DimensionType,
+    pub terrain: Terrain,
+}
+
+/// A compact, process-local handle. Never written to disk or the wire.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Custom(u16);
+
+impl std::fmt::Debug for Custom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.definition().id)
+    }
+}
+
+impl Custom {
+    /// Reads on the terrain and game threads never take the registry lock.
+    pub fn definition(self) -> &'static Definition {
+        DEFINITIONS[usize::from(self.0)].get().expect("published dimension")
+    }
+}
+
+static DEFINITIONS: [OnceLock<Box<Definition>>; CAPACITY] = [const { OnceLock::new() }; CAPACITY];
+
+#[derive(Default)]
+struct Pool {
+    used: usize,
+    bytes: usize,
+}
+
+static POOL: Mutex<Pool> = Mutex::new(Pool { used: 0, bytes: 0 });
+
+/// Checked before publication, including when the title screen validates
+/// a proposed selection. Those checks consume no permanent handles.
+#[derive(Default, Debug)]
+pub(crate) struct Catalog {
+    entries: Vec<(Definition, usize)>,
+    text: String,
+}
+
+fn json(packs: &DataPacks, folder: &str, id: &str) -> Result<Value, String> {
+    let bytes = packs.file(folder, id).ok_or_else(|| format!("missing {folder} {id}"))?;
+    if bytes.len() > MAX_TEXT {
+        return Err(format!("{folder} {id} exceeds {MAX_TEXT} bytes"));
+    }
+    serde_json::from_slice(bytes).map_err(|e| format!("{folder} {id}: {e}"))
+}
+
+fn built_in(id: &str) -> bool {
+    Dimension::BUILTINS.iter().any(|d| d.id() == id)
+}
+
+impl Catalog {
+    pub(crate) fn read(packs: &DataPacks) -> Result<Self, String> {
+        let ids = packs.ids("dimension");
+        if ids.len() > MAX_CUSTOM {
+            return Err(format!("at most {MAX_CUSTOM} custom dimensions may be enabled"));
+        }
+        let mut types = BTreeMap::new();
+        for id in packs.ids("dimension_type") {
+            if built_in(&id) || id == "minecraft:overworld_caves" {
+                return Err(format!("dimension_type {id}: replacing a built-in type isn't supported"));
+            }
+            let value = json(packs, "dimension_type", &id)?;
+            DimensionType::parse(&value).map_err(|e| format!("dimension_type {id}: {e}"))?;
+            types.insert(id, value);
+        }
+        if !ids.is_empty()
+            && let Some(file) = packs.unsupported_terrain()
+        {
+            return Err(format!(
+                "Custom dimensions require built-in terrain. Unsupported world generation file: {file}"
+            ));
+        }
+        let mut entries = Map::new();
+        for id in ids {
+            let mut stem = json(packs, "dimension", &id)?;
+            // Send resolved type data. A guest has no access to the
+            // server's pack files, nor should it need them.
+            if let Some(name) = stem["type"].as_str().and_then(crate::datapack::files::full_id)
+                && let Some(rules) = types.get(&name)
+            {
+                stem["type"] = rules.clone();
+            }
+            entries.insert(id, stem);
+        }
+        Self::parse(entries)
+    }
+
+    fn parse(entries: Map<String, Value>) -> Result<Self, String> {
+        if entries.is_empty() {
+            return Ok(Self::default());
+        }
+        if entries.len() > MAX_CUSTOM {
+            return Err(format!("at most {MAX_CUSTOM} custom dimensions may be enabled"));
+        }
+        let mut out = Vec::with_capacity(entries.len());
+        for (id, stem) in &entries {
+            if id.len() > MAX_ID || !super::storage::valid_custom_dimension_id(id) {
+                return Err(format!("Invalid dimension id {id:?}"));
+            }
+            if built_in(id) {
+                return Err(format!("dimension {id}: replacing a built-in level isn't supported"));
+            }
+            if id.match_indices('/').any(|(i, _)| entries.contains_key(&id[..i])) {
+                return Err(format!("dimension {id}: its path is inside another dimension"));
+            }
+            let err = |e: String| format!("dimension {id}: {e}");
+            let rules = DimensionType::parse(&stem["type"]).map_err(err)?;
+            let terrain = Terrain::parse(&stem["generator"]).map_err(err)?;
+            if (rules.min_y, rules.max_y) != (terrain.shape.min_y(), terrain.shape.max_y()) {
+                return Err(err(format!(
+                    "generator requires min_y {} and height {}",
+                    terrain.shape.min_y(),
+                    terrain.shape.max_y() - terrain.shape.min_y()
+                )));
+            }
+            let bytes = id.len() + stem.to_string().len();
+            out.push((Definition { id: id.clone(), rules, terrain }, bytes));
+        }
+        let text = Value::Object(entries).to_string();
+        if text.len() > MAX_TEXT {
+            return Err(format!("Custom dimension definitions exceed {MAX_TEXT} bytes"));
+        }
+        Ok(Self { entries: out, text })
+    }
+
+    pub(crate) fn register(self) -> Result<Registry, String> {
+        if self.entries.is_empty() {
+            return Ok(Registry::default());
+        }
+        // Register a batch only if it all fits. Definitions in a batch
+        // have unique keys and therefore cannot duplicate one another.
+        let mut pool = POOL.lock().unwrap();
+        let mut fresh = Vec::new();
+        let mut levels = Vec::with_capacity(self.entries.len());
+        let mut bytes = pool.bytes;
+        for (def, size) in self.entries {
+            let i = DEFINITIONS[..pool.used].iter().position(|slot| slot.get().is_some_and(|old| **old == def));
+            let index = i.unwrap_or_else(|| {
+                let i = pool.used + fresh.len();
+                fresh.push(def);
+                bytes += size;
+                i
+            });
+            levels.push(Dimension::Custom(Custom(index as u16)));
+        }
+        if pool.used + fresh.len() > CAPACITY || bytes > MAX_RETAINED {
+            return Err(
+                "Too many different dimension definitions this session. Restart the game to load this world.".into()
+            );
+        }
+        for def in fresh {
+            DEFINITIONS[pool.used].set(Box::new(def)).expect("new dimension slot");
+            pool.used += 1;
+        }
+        pool.bytes = bytes;
+        Ok(Registry { levels, text: self.text })
+    }
+}
+
+/// The extra levels of one world in stable resource-key order. The JSON
+/// snapshot is captured before play, independent of later pack reloads.
+#[derive(Clone, Debug, Default)]
+pub struct Registry {
+    levels: Vec<Dimension>,
+    text: String,
+}
+
+impl Registry {
+    pub fn from_packs(packs: &DataPacks) -> Result<Self, String> {
+        Catalog::read(packs)?.register()
+    }
+
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        if text.is_empty() {
+            return Ok(Self::default());
+        }
+        if text.len() > MAX_TEXT {
+            return Err("Custom dimension definitions too long".into());
+        }
+        let entries = serde_json::from_str(text).map_err(|e| format!("Invalid dimension definitions: {e}"))?;
+        Catalog::parse(entries)?.register()
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn custom(&self) -> &[Dimension] {
+        &self.levels
+    }
+
+    pub fn install(&self) {
+        *ACTIVE.write().unwrap() = self.clone();
+    }
+}
+
+// Just as for datapack::active there is one running world. Lookups are
+// confined to decoding names and enumerating levels. Generation and
+// gameplay hold their Dimension directly.
+static ACTIVE: RwLock<Registry> = RwLock::new(Registry { levels: Vec::new(), text: String::new() });
+
+pub fn active_text() -> String {
+    ACTIVE.read().unwrap().text.clone()
+}
+
+pub fn all() -> Vec<Dimension> {
+    Dimension::BUILTINS.into_iter().chain(ACTIVE.read().unwrap().custom().iter().copied()).collect()
+}
+
+pub(super) fn lookup(id: &str) -> Option<Dimension> {
+    let registry = ACTIVE.read().unwrap();
+    registry.levels.binary_search_by_key(&id, |d| d.name()).ok().map(|i| registry.levels[i])
+}
+
+/// A saved reference (for example a map) may point into a pack that was
+/// temporarily removed. Keep its key across saves without adding a level
+/// to the live registry. Never resolve travel or a generator this way.
+pub fn saved_reference(name: &str) -> Option<Dimension> {
+    if let Some(level) = Dimension::from_name(name) {
+        return Some(level);
+    }
+    if name.len() > MAX_ID || !super::storage::valid_custom_dimension_id(name) || built_in(name) {
+        return None;
+    }
+    let placeholder = Definition {
+        id: name.to_owned(),
+        rules: DimensionType::parse(&Value::from("overworld")).ok()?,
+        terrain: Terrain { shape: Dimension::Overworld, kind: Default::default() },
+    };
+    let catalog = Catalog { entries: vec![(placeholder, name.len())], text: String::new() };
+    catalog.register().ok()?.levels.first().copied()
+}

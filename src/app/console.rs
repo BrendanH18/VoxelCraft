@@ -774,6 +774,9 @@ impl Game {
                             crate::world::portal::PortalTrip::without_portal(glam::IVec3::new(0, 64, 0)),
                         ),
                         crate::world::terrain::Dimension::Overworld => super::dimension::Arrival::Respawn,
+                        crate::world::terrain::Dimension::Custom(_) => {
+                            super::dimension::Arrival::Command { pos: self.session.player.pos }
+                        }
                     };
                     if !self.switch_dimension(to, arrival) {
                         return Err("the world couldn't be saved, so it stayed".into());

@@ -508,10 +508,7 @@ impl AncientCities {
     /// the biome without laying the city out. Every assembly places its
     /// start, so this is exactly where [`AncientCities::get`] finds one.
     pub fn stub(&self, g: &Generator, region: IVec2) -> Option<IVec3> {
-        if g.generation < Generation::V3
-            || g.dimension != Dimension::Overworld
-            || !g.allows(StructureSet::AncientCities)
-        {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || !g.allows(StructureSet::AncientCities) {
             return None;
         }
         let at = self.start_chunk(region) * 16;
@@ -521,7 +518,7 @@ impl AncientCities {
 
     /// The city of a placement region, if one generates there.
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<City>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return None;
         }
         self.cache.get(region, || self.city(g, region))
@@ -578,7 +575,7 @@ impl AncientCities {
         base: IVec3,
         mut f: impl FnMut(&jigsaw::Library, &[Placed]),
     ) {
-        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V7 || g.shape != Dimension::Overworld {
             return;
         }
         let min = IVec2::new(base.x, base.z) - IVec2::splat(13);
@@ -591,7 +588,7 @@ impl AncientCities {
     }
 
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return;
         }
         if base.y + CHUNK_SIZE_I - 1 < MIN_Y || base.y > MAX_Y {
@@ -629,7 +626,7 @@ impl AncientCities {
     /// Whether `p` lies in a city's full bounding box, where no mob spawns
     /// naturally (the empty `spawn_overrides`).
     pub fn contains(&self, g: &Generator, p: IVec3) -> bool {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || p.y < MIN_Y || p.y > MAX_Y {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || p.y < MIN_Y || p.y > MAX_Y {
             return false;
         }
         let at = IVec2::new(p.x, p.z);
@@ -638,7 +635,7 @@ impl AncientCities {
 
     /// The nearest city's stub within `max_blocks` (`/locate`).
     pub fn nearest(&self, g: &Generator, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return None;
         }
         super::structure::nearest_in_regions(SPACING, origin, max_blocks, |r| self.stub(g, r))

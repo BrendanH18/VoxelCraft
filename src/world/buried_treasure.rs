@@ -34,7 +34,7 @@ impl BuriedTreasure {
     /// Whether a treasure starts in `chunk`.
     pub(super) fn valid(&self, g: &Generator, chunk: IVec2) -> bool {
         if g.generation < Generation::V3
-            || g.dimension != Dimension::Overworld
+            || g.shape != Dimension::Overworld
             || !g.allows(StructureSet::BuriedTreasures)
             || !self.candidate(chunk)
         {

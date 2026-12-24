@@ -59,6 +59,7 @@ pub mod copper_golem_statue;
 pub mod crafter;
 pub mod creaking;
 pub mod crops;
+pub mod custom_dimension;
 pub mod debug_world;
 pub mod deep_dark;
 pub mod diagnostics;
@@ -331,22 +332,20 @@ impl GeneratedChunk {
     pub fn new(generator: &Generator, pos: IVec3, mut data: ChunkData) -> Self {
         // v1.14 Track 14: what grows on a flat world's land, and the fluids
         // that flow in it, come with its own features.
-        let flat = generator.is_flat() && generator.dimension == terrain::Dimension::Overworld;
+        let flat = generator.is_flat() && generator.shape == terrain::Dimension::Overworld;
         if !flat {
             foraging::decorate(generator, pos, &mut data);
         }
         let features = generator.structure_features(pos);
         let mut fluid_ticks = if flat {
             generator.flat_ticks(pos)
-        } else if generator.dimension == terrain::Dimension::Overworld {
+        } else if generator.shape == terrain::Dimension::Overworld {
             generator.geodes.fluid_ticks(generator, pos * CHUNK_SIZE_I)
         } else {
             Vec::new()
         };
         // GEN-02: generation 2's springs start flowing.
-        if !flat
-            && generator.dimension == terrain::Dimension::Overworld
-            && generator.generation >= terrain::Generation::V2
+        if !flat && generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V2
         {
             fluid_ticks.extend(underground::spring_ticks(generator, pos, &data));
         }
@@ -360,7 +359,7 @@ impl GeneratedChunk {
                 nether_decoration::v6::spring_ticks(nether, pos, &data)
             });
         }
-        let bubble_seeds = if generator.dimension == terrain::Dimension::End {
+        let bubble_seeds = if generator.shape == terrain::Dimension::End {
             Vec::new()
         } else {
             bubble::seeds(&data, pos * CHUNK_SIZE_I)
@@ -374,13 +373,12 @@ impl GeneratedChunk {
                 (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
             })
             .collect();
-        let block_ticks = if generator.dimension == terrain::Dimension::Overworld
-            && generator.generation >= terrain::Generation::V7
-        {
-            eyeblossom::generated(&data, pos)
-        } else {
-            Vec::new()
-        };
+        let block_ticks =
+            if generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V7 {
+                eyeblossom::generated(&data, pos)
+            } else {
+                Vec::new()
+            };
         // Java has nothing above tall dry grass.
         data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }

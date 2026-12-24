@@ -314,7 +314,7 @@ impl Game {
             match g.dimension {
                 Dimension::Nether => s.spawn_anchor,
                 Dimension::Overworld => s.spawn_bed,
-                Dimension::End => None,
+                Dimension::End | Dimension::Custom(_) => None,
             }
             .unwrap_or(g.world_spawn)
         };

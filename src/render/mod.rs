@@ -2160,11 +2160,7 @@ impl Renderer {
             fog_color: [p.fog_color[0], p.fog_color[1], p.fog_color[2], 1.0],
             zenith_color: [p.zenith_color[0], p.zenith_color[1], p.zenith_color[2], 1.0],
             environment: [
-                match p.dimension {
-                    crate::world::terrain::Dimension::Overworld => 0.0,
-                    crate::world::terrain::Dimension::Nether => 1.0,
-                    crate::world::terrain::Dimension::End => 2.0,
-                },
+                f32::from(p.dimension.environment().builtin_code().unwrap_or_default()),
                 f32::from(p.enhanced_graphics),
                 p.camera.x.rem_euclid(128.0) as f32,
                 p.camera.z.rem_euclid(128.0) as f32,

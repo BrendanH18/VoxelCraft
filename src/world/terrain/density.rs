@@ -381,7 +381,7 @@ impl Generator {
     /// which a flat one's isn't.
     #[inline]
     pub(super) fn density_terrain(&self) -> bool {
-        self.generation >= Generation::V2 && self.dimension == Dimension::Overworld && self.flat.is_none()
+        self.generation >= Generation::V2 && self.shape == Dimension::Overworld && self.flat.is_none()
     }
 
     /// Relief of a column from its climate, base height and biome.

@@ -178,11 +178,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 fn storage_for(root: &Path, dim: Dimension) -> Storage {
-    match dim {
-        Dimension::Overworld => Storage::new(root),
-        Dimension::Nether => Storage::new(root.join("nether")),
-        Dimension::End => Storage::new(root.join("end")),
-    }
+    Storage::new(crate::optimize::dimension_dir(root, dim))
 }
 
 /// The saved properties of one dimension (`Game::dimension_props`).
@@ -982,7 +978,7 @@ pub fn run(options: &Options, mut on_sample: impl FnMut(&Sample)) -> Result<Summ
                 let at = match dim {
                     Dimension::Nether => DVec3::new(0.5, 70.0, 0.5),
                     Dimension::End => DVec3::new(100.5, 50.0, 0.5),
-                    Dimension::Overworld => s.base.map_or(DVec3::ZERO, |b| b.as_dvec3()),
+                    Dimension::Overworld | Dimension::Custom(_) => s.base.map_or(DVec3::ZERO, |b| b.as_dvec3()),
                 };
                 s.reopen(dim, at)?;
             }

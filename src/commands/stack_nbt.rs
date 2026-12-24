@@ -55,20 +55,11 @@ fn bare(id: &str) -> &str {
 }
 
 fn dimension_id(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "minecraft:overworld",
-        Dimension::Nether => "minecraft:the_nether",
-        Dimension::End => "minecraft:the_end",
-    }
+    d.id()
 }
 
 fn dimension_from_id(id: &str) -> Option<Dimension> {
-    match bare(id) {
-        "overworld" => Some(Dimension::Overworld),
-        "the_nether" => Some(Dimension::Nether),
-        "the_end" => Some(Dimension::End),
-        _ => None,
-    }
+    Dimension::from_id(id)
 }
 
 /// A codec's JSON as NBT: numbers as ints (or doubles), booleans as bytes.

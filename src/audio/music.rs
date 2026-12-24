@@ -259,7 +259,7 @@ impl Context {
         if self.title {
             return Situation::Menu;
         }
-        match self.dimension {
+        match self.dimension.environment() {
             Dimension::End => {
                 if self.dragon {
                     Situation::Dragon
@@ -268,7 +268,7 @@ impl Context {
                 }
             }
             Dimension::Nether => self.nether,
-            Dimension::Overworld => {
+            Dimension::Overworld | Dimension::Custom(_) => {
                 if current == Some(Situation::Underwater) || (self.underwater && self.biome.is_ocean()) {
                     return Situation::Underwater;
                 }

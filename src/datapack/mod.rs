@@ -41,6 +41,9 @@ pub fn bare(id: &str) -> &str {
 #[derive(Debug)]
 pub struct PackManager {
     pub repository: Repository,
+    /// World-start registry. Changing data packs in play takes effect for
+    /// these files only on the next open.
+    pub dimensions: crate::world::custom_dimension::Registry,
     config: DataPackConfig,
     packs: Arc<DataPacks>,
     /// A checked selection shares its parsed loot with the game and
@@ -65,6 +68,7 @@ impl PackManager {
         repository.reload();
         Self {
             repository,
+            dimensions: Default::default(),
             config: DataPackConfig::default(),
             packs: Arc::new(DataPacks::vanilla()),
             checked_loot: None,
@@ -89,7 +93,7 @@ impl PackManager {
             log::warn!("{w}");
         }
         let packs = Arc::new(load(&repository));
-        Self { repository, config, packs, checked_loot: None, pending: None }
+        Self { repository, config, packs, dimensions: Default::default(), checked_loot: None, pending: None }
     }
 
     /// Makes these packs the running game's data.
