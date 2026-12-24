@@ -4564,9 +4564,11 @@ generation, and everything in the proposal below.
 
 <a id="v115-proposal"></a>
 
-**v1.15 proposal: worlds made by players (2026-12-22, for the owner to
-approve).** Scouted together with v1.14 and not started
-([findings](verification/2026-12-22-v1.15-scouting.md)):
+**v1.15 plan: worlds made by players.** The owner asked for the next part
+of the roadmap on 2026-12-24. This is the next build after the 1.14 draft.
+The [scouting notes](verification/2026-12-22-v1.15-scouting.md) predate
+v1.14's integration. Use the [current reservations](architecture.md#v115-id-reservations)
+for this work. Work is in progress on all three parts.
 
 - **Custom dimensions** from data packs and mods, on the game's own terrain
   (FE-01): about 10,000 lines, starting with a foundation every other part

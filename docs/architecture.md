@@ -2204,6 +2204,27 @@ Used (2026-12-23, the [track records](roadmap.md#v114-plan-2026-12-22)):
 - No item ID. The Nether's and the End's biomes and The Void joined the end of
   `Biome`, which saves store by name.
 
+## v1.15 ID reservations
+
+The [player-made worlds work](roadmap.md#v115-proposal) starts from
+`41ace746`. The following ranges follow the IDs actually used by v1.14.
+The three high test shapes at 32765–32767 and the mod ranges stay separate.
+
+| Block states | Items | Texture layers | LAN tags | Use |
+| --- | --- | --- | --- | --- |
+| 32704–32705 | — | 5705–5736 shared by these five blocks | — | Barrier, dry and wet |
+| 32706–32737 | — | — | — | Light, 16 levels dry then wet |
+| 32738 | — | — | — | Structure void |
+| 32739–32742 | — | — | 40 | Structure block, Save, Load, Corner and Data |
+| 32743–32754 | — | — | 41 | Jigsaw, twelve orientations |
+| — | 2296 | 5737 | — | Debug stick |
+| — | — | — | 43 | Custom dimension definitions |
+
+Protocol 25 covers the new packets and entity data together. Entity shader
+materials 14–17 are reserved for display entities. Custom dimension IDs
+are namespaced strings in saves. The built-in dimensions keep their names,
+folders and numeric codes.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
