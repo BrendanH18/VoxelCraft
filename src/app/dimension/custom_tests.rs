@@ -170,6 +170,89 @@ fn nested_levels_save_and_reopen_independently() {
 }
 
 #[test]
+fn a_controller_and_cli_player_edit_the_same_cell_in_different_pack_levels() {
+    use crate::app::server::tests::cli_request;
+    use voxelcraft::rules::GameMode;
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("separate-workshops");
+    let pack = workshop(&f);
+    fs::copy(pack.join(STEM), pack.join("data/workshop/dimension/rooms.json")).unwrap();
+    let seat = "Player2";
+    let other = "workshop:rooms";
+    let feet = DVec3::new(4.5, 64.0, 6.5);
+    let target = IVec3::new(4, 64, 4);
+    let edited = target + IVec3::Z;
+    let start = || {
+        let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+        game.allow_commands = true;
+        game.agents.cheats = true;
+        game.virtual_pad("none");
+        game
+    };
+    let mut game = start();
+    let host = game.session.player.pos;
+    let cli = |game: &mut Game, line: &str| {
+        let response = cli_request(game, line);
+        assert_eq!(response["ok"], true, "{line}: {response}");
+        response
+    };
+    cli(&mut game, "observe");
+    let pad_id = game.agents.players[seat].id;
+    let cli_id = game.agents.players["Agent"].id;
+    run(&mut game, &format!("execute in {ROOM} run tp {seat} 4.5 64 6.5"));
+    cli(&mut game, &format!("execute in {other} run tp @s 4.5 64 6.5"));
+    let load = |game: &mut Game| {
+        for id in [ROOM, other] {
+            let i = game.level_index(Dimension::from_id(id).unwrap()).unwrap();
+            game.with_level(i, |g| super::reload_tests::load(g, feet));
+        }
+        game.resolve_player_trips();
+        assert!(game.player_trips.is_empty());
+    };
+    load(&mut game);
+    game.with_player_level(seat, |g| {
+        assert_eq!(g.dimension.id(), ROOM);
+        assert!(g.world.set_block(target, Block::STONE));
+        let a = &mut g.agents.players.get_mut(seat).unwrap().agent;
+        a.set_mode(GameMode::Survival);
+        a.session.inventory.slots[0] = Some(Stack::new(Block::DIRT, 3));
+        let p = &mut a.session.player;
+        assert_eq!(p.pos, feet);
+        let aim = (target.as_dvec3() + DVec3::splat(0.5) - p.eye()).normalize();
+        (p.yaw, p.pitch) = (aim.z.atan2(aim.x) as f32, aim.y.asin() as f32);
+    })
+    .unwrap();
+    game.press_pad(false, true);
+    game.press_pad(false, false);
+    game.drive_pads(0.05);
+    game.with_player_level(seat, |g| g.drive_pads(0.05)).unwrap();
+    assert_eq!(cli(&mut game, "observe")["state"]["dimension"], other);
+    cli(&mut game, "setblock 4 64 5 cobblestone");
+    let check = |game: &Game| {
+        assert_eq!(game.dimension, Dimension::Overworld);
+        for (id, name, expected, block) in
+            [(ROOM, seat, pad_id, Block::DIRT), (other, "Agent", cli_id, Block::COBBLESTONE)]
+        {
+            let i = game.level_index(Dimension::from_id(id).unwrap()).unwrap();
+            let l = &game.levels[i];
+            assert_eq!(l.players[name].id, expected);
+            assert_eq!(l.world.get_block(edited), Some(block), "{name} in {id}");
+        }
+    };
+    check(&game);
+    assert_eq!(game.session.player.pos, host);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let mut game = start();
+    assert_eq!(cli(&mut game, "observe")["state"]["dimension"], other);
+    load(&mut game);
+    check(&game);
+}
+
+#[test]
 fn the_launch_argument_uses_only_the_selected_world_and_mods() {
     if !crate::app::isolated_pack_test() {
         return;
