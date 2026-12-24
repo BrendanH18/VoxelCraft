@@ -69,7 +69,9 @@ impl World {
                         self.edit_exact(q, Block::AIR, true);
                     }
                     Drain::Pickup => {
-                        self.drain_waterlogged(q);
+                        if !self.drain_waterlogged(q) {
+                            continue;
+                        }
                     }
                 }
                 removed.push(q);

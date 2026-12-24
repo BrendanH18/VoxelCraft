@@ -60,11 +60,28 @@ impl BiomeWindow {
 
 impl System {
     pub fn animate_blocks(&mut self, world: &World, center: DVec3, setting: Setting) {
+        self.animate_blocks_for(world, center, setting, None, true);
+    }
+
+    /// `ClientLevel.doAnimateTick` also samples the matching block for a
+    /// Creative player holding barrier or light. A nearby split-screen view
+    /// needs its own markers even when it shares the other ambient effects.
+    pub fn animate_blocks_for(
+        &mut self,
+        world: &World,
+        center: DVec3,
+        setting: Setting,
+        marker: Option<(crate::entity::PlayerId, Block)>,
+        ambient: bool,
+    ) {
+        if !ambient && marker.is_none() {
+            return;
+        }
         // R16: Java runs `animateTick` whatever the particle setting (its
         // sounds play on Minimal too); `animate_block` skips the particles.
         let center = center.floor().as_ivec3();
         // The Nether's biomes have their air in the Overworld too.
-        let nether = world.generator.nether_biome_anywhere(center.x, center.z).is_some();
+        let nether = ambient && world.generator.nether_biome_anywhere(center.x, center.z).is_some();
         if nether {
             self.biomes.update(world, center);
         }
@@ -73,7 +90,17 @@ impl System {
                 let mut offset =
                     || (self.rng.next_f32() * range as f32) as i32 - (self.rng.next_f32() * range as f32) as i32;
                 let cell = center + IVec3::new(offset(), offset(), offset());
-                self.animate_block(world, cell, setting);
+                if ambient {
+                    self.animate_block(world, cell, setting);
+                }
+                if let Some((viewer, held)) = marker
+                    && let Some(block) = world.get_block(cell)
+                    && (block.is_light() || block.is_barrier())
+                    && block.base() == held
+                {
+                    let pos = cell.as_dvec3() + DVec3::splat(0.5);
+                    self.pool.spawn(super::Particle::block_marker(pos, super::Texture::Marker { block, viewer }));
+                }
                 if nether {
                     self.biome_ambient(world, cell, setting);
                 }

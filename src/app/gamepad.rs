@@ -1709,10 +1709,10 @@ impl Game {
         let Some(bot) = self.agents.players.get(name) else { return false };
         let s = &bot.agent.session;
         body.attack_held
-            || s.mob_target(&self.world, &self.mobs.entities).is_some()
+            || s.mob_target_with(&self.world, &self.mobs.entities, bot.agent.selected).is_some()
             || {
                 let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-                let block = s.block_target(&self.world).and_then(|(b, _)| {
+                let block = s.block_target_with(&self.world, bot.agent.selected).and_then(|(b, _)| {
                     crate::physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + glam::DVec3::ONE)
                 });
                 let reach = block.map_or(s.entity_reach(), |d| d.min(s.entity_reach()));

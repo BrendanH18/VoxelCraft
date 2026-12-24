@@ -193,6 +193,7 @@ pub mod structure;
 pub mod structure_search;
 pub mod sugar_cane;
 pub mod sulfur_springs;
+pub mod technical_blocks;
 pub mod temples;
 pub mod terrain;
 pub mod tickets;
@@ -3126,12 +3127,17 @@ impl World {
     /// Like [`World::raycast`], with the exact point where the ray meets the
     /// block's outline (Java's `BlockHitResult.getLocation`).
     pub fn raycast_hit(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, false)
+        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, None)
     }
 
     /// `ScaffoldingBlock.getShape` is a full cube while holding scaffolding.
     pub fn raycast_scaffolding(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, true)
+        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, Some(scaffolding::SCAFFOLDING))
+    }
+
+    /// `LightBlock.getShape` has an outline only for a player holding light.
+    pub fn raycast_light(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
+        self.raycast_by(origin, dir, max_dist, |b| b.is_light() || b.is_targetable(), false, Some(Block::LIGHT))
     }
 
     /// The selection outline of the block at `p`: min and max corners
@@ -3206,7 +3212,7 @@ impl World {
                 b.is_targetable() || b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b)
             },
             true,
-            false,
+            None,
         )
         .map(|h| (h.cell, h.normal))
     }
@@ -3215,7 +3221,7 @@ impl World {
     /// (`ClipContext.Fluid.ANY`).
     pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
         let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
-        self.raycast_by(origin, dir, max_dist, hits, true, false)
+        self.raycast_by(origin, dir, max_dist, hits, true, None)
     }
 
     /// DDA traversal stopping at the first cell `hits` accepts whose shape
@@ -3229,7 +3235,7 @@ impl World {
         max_dist: f64,
         hits: impl Fn(Block) -> bool,
         sources: bool,
-        holding_scaffolding: bool,
+        full_outline: Option<Block>,
     ) -> Option<BlockHit> {
         if !origin.is_finite() || !dir.is_finite() || !max_dist.is_finite() || max_dist < 0.0 || dir == DVec3::ZERO {
             return None;
@@ -3264,7 +3270,7 @@ impl World {
                 && hits(b)
                 && cell.y >= self.min_y()
             {
-                let mut intersection = if holding_scaffolding && scaffolding::is_scaffolding(b) {
+                let mut intersection = if full_outline.is_some_and(|held| b.base() == held) {
                     crate::physics::ray_aabb_face(origin, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
                 } else {
                     crate::physics::ray_shape(self, cell, origin, dir)

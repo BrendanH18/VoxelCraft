@@ -30,8 +30,9 @@ mod tool;
 pub use tool::Tool;
 
 /// The components kept here, by Java id without `minecraft:`.
-pub const KINDS: [&str; 26] = [
+pub const KINDS: [&str; 27] = [
     "attribute_modifiers",
+    "block_state",
     "blocks_attacks",
     "charged_projectiles",
     "consumable",
@@ -476,6 +477,9 @@ pub struct OwnName {
 pub struct Own {
     pub removed: Vec<&'static str>,
     pub attribute_modifiers: Option<Vec<Modifier>>,
+    /// `BlockItemStateProperties` keeps unknown names and values. Only
+    /// placement asks whether the receiving block can use them.
+    pub block_state: Option<BTreeMap<String, String>>,
     pub blocks_attacks: Option<BlocksAttacks>,
     /// `charged_projectiles`, when they aren't what loading makes of one
     /// bolt ([`Stack::charged_projectiles`]).
@@ -528,6 +532,12 @@ impl Own {
     fn set(&mut self, id: &str, v: &Value) -> Result<(), String> {
         match id {
             "attribute_modifiers" => self.attribute_modifiers = Some(modifiers(v)?),
+            "block_state" => {
+                let fields = object(v, id)?
+                    .iter()
+                    .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or("block_state values must be strings")?.to_owned())));
+                self.block_state = Some(fields.collect::<Result<_, String>>()?);
+            }
             "blocks_attacks" => self.blocks_attacks = Some(blocks_attacks(v)?),
             "charged_projectiles" => {
                 let all = v.as_array().ok_or("Not a list")?;
@@ -638,6 +648,7 @@ impl Own {
     fn json(&self, id: &str) -> Option<Value> {
         Some(match id {
             "attribute_modifiers" => modifiers_json(self.attribute_modifiers.as_ref()?),
+            "block_state" => json!(self.block_state.as_ref()?),
             "blocks_attacks" => blocks_attacks_json(self.blocks_attacks.as_ref()?),
             "charged_projectiles" => self.charged.as_ref()?.iter().map(template_json).collect(),
             "consumable" => consumable_json(self.consumable.as_ref()?),
@@ -1258,6 +1269,7 @@ pub fn default_json(stack: &Stack, id: &str) -> Option<String> {
     let item = crate::content::advanced_tooltip::java_id(stack);
     match id {
         "attribute_modifiers" => Some(modifiers_json(&default_modifiers(stack)).to_string()),
+        "block_state" if stack.item == Item::from_block(Block::LIGHT) => Some(r#"{"level":"15"}"#.to_owned()),
         "max_stack_size" => Some(stack.item.max_stack().to_string()),
         "max_damage" => stack.item.durability().map(|n| n.to_string()),
         "potion_contents" => {
@@ -1360,6 +1372,19 @@ fn drawn(bolt: Stack, crossbow: &Stack) -> Vec<Stack> {
 }
 
 impl Stack {
+    /// `BlockItemStateProperties.apply`: after the ordinary placement
+    /// rules, change each property the resulting block accepts.
+    pub fn apply_block_state(&self, mut block: Block) -> Block {
+        if let Some(props) = self.own().and_then(|o| o.block_state.as_ref()) {
+            for (key, value) in props {
+                if let Some(changed) = crate::commands::blocks::with_property(block, key, value) {
+                    block = changed;
+                }
+            }
+        }
+        block
+    }
+
     /// The components it sets itself, if any.
     pub fn own(&self) -> Option<&'static Own> {
         self.extra.and_then(super::extra::StackExtra::own)

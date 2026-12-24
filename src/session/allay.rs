@@ -9,7 +9,7 @@ use crate::{
 };
 impl PlayerSession {
     pub(super) fn use_allay(&mut self, slot: usize, world: &World, entities: &mut Entities) -> Option<Used> {
-        let i = self.mob_target(world, entities)?;
+        let i = self.mob_target_with(world, entities, slot)?;
         if !entities.mobs[i].alive() || entities.mobs[i].allay.is_none() {
             return None;
         }

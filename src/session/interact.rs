@@ -372,10 +372,11 @@ impl PlayerSession {
         if self.skips_blocks(slot, sneaking) {
             return false;
         }
-        let Some((pos, _)) = self.block_target(world) else { return false };
+        let Some((pos, _)) = self.block_target_with(world, slot) else { return false };
         // v1.0 R15b (ENV-01b): riders too (`useItemOn` has no vehicle check).
         if world.get_block(pos).is_some_and(|block| {
-            crate::world::copper_golem_statue::decode(block).is_some()
+            block.is_light()
+                || crate::world::copper_golem_statue::decode(block).is_some()
                 || crate::world::wood::signs::sign(block).is_some()
         }) {
             return true;
@@ -396,10 +397,16 @@ impl PlayerSession {
 
     /// The mob under the crosshair within entity reach and in front of the targeted block.
     pub fn mob_target(&self, world: &World, entities: &Entities) -> Option<usize> {
+        self.mob_before(entities, self.block_target(world))
+    }
+
+    pub fn mob_target_with(&self, world: &World, entities: &Entities, slot: usize) -> Option<usize> {
+        self.mob_before(entities, self.block_target_with(world, slot))
+    }
+
+    fn mob_before(&self, entities: &Entities, target: Option<(IVec3, IVec3)>) -> Option<usize> {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
-        let block = self
-            .block_target(world)
-            .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
+        let block = target.and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
         entities.raycast(eye, dir, reach).map(|(i, _)| i)
     }
@@ -437,10 +444,10 @@ impl PlayerSession {
         // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
         // an entity or block under the crosshair outside the world border
         // takes no use, and nothing else is used in its place.
-        let mob = self.mob_target(world, entities);
+        let mob = self.mob_target_with(world, entities, slot);
         let outside = match mob {
             Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
-            None => self.block_target(world).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+            None => self.block_target_with(world, slot).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
         };
         if outside {
             return Err("that is outside the world border");
@@ -514,7 +521,7 @@ impl PlayerSession {
         if used.is_none()
             && !main_holds_use
             && self.inventory.offhand.is_none()
-            && let Some(index) = self.mob_target(world, entities)
+            && let Some(index) = self.mob_target_with(world, entities, slot)
             && entities.return_copper_golem_cargo(index, self.player.pos)
         {
             used = Some(Used::Mob);
@@ -569,7 +576,8 @@ impl PlayerSession {
         tool_broken: &mut Option<Item>,
     ) -> Result<Option<Used>, &'static str> {
         // The mob a use reaches, for `entity_interact` and `shear` at its position.
-        let target_mob = self.mob_target(world, entities);
+        let hit = self.block_target_with(world, slot);
+        let target_mob = self.mob_before(entities, hit);
         let target = target_mob.map(|i| entities.mobs[i].pos);
         // v1.0 Track 9: shears a mob's `mobInteract` took (`MushroomCow`,
         // `SnowGolem`, `CopperGolem`, `SulfurCube`, and `Mob.shearItem` for
@@ -583,12 +591,12 @@ impl PlayerSession {
             });
         // v1.4: what the use's statistics name, as it was before the use.
         let held = self.inventory.get(slot).map(|s| s.item);
-        let block = self.block_target(world).and_then(|(pos, _)| world.get_block(pos));
+        let block = hit.and_then(|(pos, _)| world.get_block(pos));
         let mob = target_mob.map(|i| (entities.mobs[i].kind, entities.mobs[i].baby));
         let before = super::advancements::BeforeUse {
             stack: self.inventory.get(slot),
             mob: target_mob.map(|i| (i, entities.mobs[i].subject())),
-            block: self.block_target(world).and_then(|(p, _)| Some((p, world.get_block(p)?))),
+            block: hit.zip(block).map(|((p, _), b)| (p, b)),
         };
         let mut used = self.use_entity(slot, world, entities, ctx, tool_broken)?;
         if let Some(u) = used {
@@ -978,7 +986,7 @@ impl PlayerSession {
         // name tags, before every other mob use): a spawn egg on a mob of its
         // own type makes a baby (`spawnOffspringFromSpawnEgg`).
         if let Some(stack) = self.inventory.get(slot).filter(|s| crate::content::spawn_egg::is_spawn_egg(s.item))
-            && let Some(index) = self.mob_target(world, entities)
+            && let Some(index) = self.mob_target_with(world, entities, slot)
             && entities
                 .spawn_baby_from_egg_in(
                     index,
@@ -1058,7 +1066,7 @@ impl PlayerSession {
                 .get(slot)
                 .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
                 .filter(|k| k.cushion().is_none())
-            && let Some((pos, normal)) = self.block_target(world)
+            && let Some((pos, normal)) = self.block_target_with(world, slot)
         {
             let on_target = world
                 .get_block(pos)
@@ -1095,7 +1103,7 @@ impl PlayerSession {
         if !ctx.sneaking && entities.pester_child(world, eye, dir, self.entity_reach()) {
             return Ok(Some(Used::MerchantRefused));
         }
-        if let Some(index) = self.mob_target(world, entities)
+        if let Some(index) = self.mob_target_with(world, entities, slot)
             && let Some(held) = self.inventory.get(slot)
             && let item = held.item
             && let Some(sheared) = entities.with_sequences(world, |entities| {
@@ -1180,7 +1188,7 @@ impl PlayerSession {
         entities: &mut Entities,
         ctx: &UseContext,
     ) -> Result<Option<Used>, &'static str> {
-        let target = self.block_target(world);
+        let target = self.block_target_with(world, slot);
         if self.block_takes_use(slot, world, ctx.sneaking) {
             return Ok(None);
         }
@@ -1241,7 +1249,7 @@ impl PlayerSession {
             let from = if self.player.fall_flying {
                 entities.boost_firework(&stack, self.id, self.player.pos);
                 self.player.pos
-            } else if let Some(hit) = self.block_hit(world)
+            } else if let Some(hit) = self.block_hit_with(world, slot)
                 // `ItemStack.useOn`: an Adventure player launches only from
                 // a block the rocket's `can_place_on` names.
                 && self.may_use_item_on_at(Some(stack), world, hit.cell)
@@ -1390,7 +1398,7 @@ impl PlayerSession {
             return Ok(None);
         }
         // With a mob under the crosshair, Java's client skips `useOn`.
-        if self.mob_target(world, entities).is_none() && self.block_target(world).is_some() {
+        if self.mob_target_with(world, entities, slot).is_none() && self.block_target_with(world, slot).is_some() {
             return Ok(None);
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
@@ -1632,12 +1640,21 @@ impl PlayerSession {
         ctx: &UseContext,
         tool_broken: &mut Option<Item>,
     ) -> Result<Option<Used>, &'static str> {
-        let Some((pos, normal)) = self.block_target(world) else { return Ok(None) };
+        let Some((pos, normal)) = self.block_target_with(world, slot) else { return Ok(None) };
         let held = self.inventory.get(slot).map(|s| s.item);
         let survival = self.mode.is_survival();
         let creative = self.mode.is_creative();
         let can_build = self.mode.can_build();
         let skipped = self.skips_blocks(slot, ctx.sneaking);
+        // `LightBlock.useWithoutItem` consumes the click even without
+        // permission. The held stack stays at its original level.
+        if !skipped && let Some(next) = world.get_block(pos).and_then(Block::next_light) {
+            if self.can_use_game_master_blocks() {
+                world.edit_exact_flags(pos, next, crate::world::redstone_order::flags::UPDATE_CLIENTS);
+                world.update_block_light();
+            }
+            return Ok(Some(Used::Utility { cell: pos, effect: crate::world::utilities::interact::Effect::Consumed }));
+        }
         if let Some(used) = self.use_copper_statue(slot, world, entities, pos, ctx, tool_broken) {
             return Ok(Some(used));
         }
@@ -1923,7 +1940,7 @@ impl PlayerSession {
         // passed (containers, doors, berry bushes and the rest come first).
         // A mob under the crosshair that wouldn't breed leaves it unused.
         if let Some(kind) = held.and_then(crate::content::spawn_egg::spawns) {
-            if self.mob_target(world, entities).is_some() {
+            if self.mob_target_with(world, entities, slot).is_some() {
                 return Ok(None);
             }
             return self.spawn_egg_on_block(slot, kind, world, entities, (pos, normal));
@@ -2070,7 +2087,7 @@ impl PlayerSession {
         if matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE)) {
             return None;
         }
-        let click_y = self.block_hit(world).map_or(0.0, |hit| hit.point.y - pos.y as f64);
+        let click_y = self.block_hit_with(world, slot).map_or(0.0, |hit| hit.point.y - pos.y as f64);
         if held.is_none() && candle::candle_hit(click_y) && candle::is_lit(block) && world.extinguish_candle(pos) {
             return Some(Used::CandleExtinguished { cell: pos });
         }
@@ -2115,7 +2132,7 @@ impl PlayerSession {
     /// keeps a held water potion from being drunk.
     pub fn water_potion_makes_mud(&self, slot: usize, world: &World) -> bool {
         self.holds_water_potion(slot)
-            && self.block_target(world).is_some_and(|(pos, face)| {
+            && self.block_target_with(world, slot).is_some_and(|(pos, face)| {
                 face != IVec3::NEG_Y
                     && world.get_block(pos).is_some_and(|b| {
                         World::converts_to_mud(b) && self.may_use_item_on_at(self.inventory.get(slot), world, pos)
@@ -2136,7 +2153,7 @@ impl PlayerSession {
         if !self.water_potion_makes_mud(slot, world) {
             return None;
         }
-        let (pos, face) = self.block_target(world)?;
+        let (pos, face) = self.block_target_with(world, slot)?;
         // A `use_remainder` of the stack's own is left by `after_use`.
         let stack = self.inventory.get(slot)?;
         let bottle = stack.remainder().filter(|_| stack.own().is_none_or(|o| o.use_remainder.is_none()));
@@ -2171,7 +2188,7 @@ impl PlayerSession {
         let survival = self.mode.is_survival();
         // `CushionItem.useOn`: a cushion sits on the top face clicked.
         if let Some(colour) = item.cushion_color() {
-            let hit = self.block_hit(world)?;
+            let hit = self.block_hit_with(world, slot)?;
             let at = crate::world::colour_blocks::cushion::placement(world, hit.cell, hit.normal, hit.point)?;
             let quarter = std::f32::consts::FRAC_PI_2;
             let yaw = (self.player.yaw / quarter).round() * quarter;
@@ -2420,17 +2437,22 @@ impl PlayerSession {
     /// Middle click on the targeted block: find its item in the inventory,
     /// or conjure a stack in Creative.
     pub fn pick_block(&mut self, selected: usize, world: &World) -> Option<Pick> {
-        let (pos, _) = self.block_target(world)?;
-        let b = world.get_block(pos)?;
-        if b.is_fire() || selected >= HOTBAR_SLOTS {
+        use crate::inventory::Stack;
+        if selected >= HOTBAR_SLOTS {
             return None;
         }
+        let (pos, _) = self.block_target_with(world, selected)?;
+        let b = world.get_block(pos).filter(|b| !b.is_fire())?;
         let item = picked_item(b);
-        // v1.0 second gap round R5: a decorated pot picks with its sides
-        // (`DecoratedPotBlock.getCloneItemStack`), matched component for
-        // component like a statue.
-        let statue = world.copper_golem_statue_item(pos).or_else(|| world.pot_item_at(pos));
-        let found = if let Some(stack) = statue {
+        // `getCloneItemStack`: match components as well as the item for
+        // statues, decorated pots and lights. A light copies only its level.
+        let special = if let Some(level) = b.light_level() {
+            let state = serde_json::json!({"level": level.to_string()});
+            Some(Stack::new(item, 1).with_own("block_state", Some(&state)).ok()?)
+        } else {
+            world.copper_golem_statue_item(pos).or_else(|| world.pot_item_at(pos))
+        };
+        let found = if let Some(stack) = special {
             self.inventory.slots.iter().position(|s| s.is_some_and(|s| s.stacks_with(&stack)))
         } else {
             self.inventory.find(item)
@@ -2444,8 +2466,7 @@ impl PlayerSession {
             }
             None if self.mode == crate::rules::GameMode::Creative => {
                 self.cancel_consumption();
-                self.inventory.slots[selected] =
-                    Some(statue.unwrap_or_else(|| crate::inventory::Stack::new(item, item.max_stack())));
+                self.inventory.slots[selected] = Some(special.unwrap_or_else(|| Stack::new(item, item.max_stack())));
                 Some(Pick::Replaced)
             }
             None => None,

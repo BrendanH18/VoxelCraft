@@ -127,14 +127,15 @@ impl Game {
             selected,
             held: s.inventory.get(selected),
             offhand: s.inventory.offhand,
-            place: (!reduced).then(|| self.player_place(s)),
+            place: (!reduced).then(|| self.player_place(s, selected)),
         }
     }
 
-    fn player_place(&self, s: &PlayerSession) -> Place {
+    fn player_place(&self, s: &PlayerSession, selected: usize) -> Place {
         let pos = s.player.pos;
         let feet: IVec3 = pos.floor().as_ivec3();
-        let target_block = s.block_target(&self.world).and_then(|(p, _)| Some((p, self.world.get_block(p)?)));
+        let target_block =
+            s.block_target_with(&self.world, selected).and_then(|(p, _)| Some((p, self.world.get_block(p)?)));
         Place {
             pos,
             rotation: s.player.java_rotation(),

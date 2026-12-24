@@ -65,9 +65,13 @@ impl Game {
         self.bubble_column_entry_sound();
         self.tick_table_books();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
+        let mut markers = [None; super::split::MAX_VIEWS];
+        markers[0] = self.session.marker_block(self.body.actions.selected).map(|block| (self.session.id, block));
         let mut count = 1;
         for (_, bot) in self.followed() {
             centers[count] = bot.agent.session.player.pos;
+            markers[count] =
+                bot.agent.session.marker_block(bot.agent.selected).map(|block| (bot.agent.session.id, block));
             count += 1;
         }
         let centers = &centers[..count];
@@ -130,8 +134,9 @@ impl Game {
         for (i, &center) in centers.iter().enumerate() {
             // Nearby views share animation sampling; separated views each
             // get a local sample without allocating a second particle pool.
-            if !centers[..i].iter().any(|p| p.distance_squared(center) < 16.0 * 16.0) {
-                self.particles.animate_blocks(&self.world, center, setting);
+            let ambient = !centers[..i].iter().any(|p| p.distance_squared(center) < 16.0 * 16.0);
+            self.particles.animate_blocks_for(&self.world, center, setting, markers[i], ambient);
+            if ambient {
                 self.particles.rain(
                     &self.world,
                     center,

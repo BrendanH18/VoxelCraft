@@ -1798,6 +1798,7 @@ impl Item {
     /// Track C's dragon head.
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
+            || self.block().is_some_and(|b| crate::world::technical_blocks::owns(b.0))
             || crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Epic)
             // v1.0 round 2 R1: `Items.MACE` and `Blocks.HEAVY_CORE` are
             // `Rarity.EPIC` (the weapons' own rule, which the HUD never read).
@@ -2062,6 +2063,7 @@ impl Item {
             // with Track 2's ice blocks.
             .chain(Block::appended_palette().map(Item::from_block))
             .chain(Self::late_potions())
+            .chain(crate::world::technical_blocks::PALETTE.map(Item::from_block))
             // v1.13 Track 1.
             .chain(crate::mods::content::blocks().iter().map(|t| Item::from_block(t.default_state())))
             .chain(crate::mods::content::items().iter().map(|t| t.item))
@@ -2706,6 +2708,19 @@ pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
     // v1.7 Track 3: a resource pack's `item/generated` model's sprite.
     if let Some((layer, _)) = crate::resource_pack::models::item_flat(stack) {
         return Some(layer);
+    }
+    if stack.item == Item::from_block(Block::LIGHT) {
+        // Read the model selector directly. Resolving a placement builds a
+        // property list, which the hotbar and hand don't need each frame.
+        let level = stack.own().and_then(|o| o.block_state.as_ref()).and_then(|state| state.get("level"));
+        // The model matches the property string exactly. "07" and "+7"
+        // fall back to the default sprite, just like an unknown value.
+        let level = level
+            .filter(|s| s.len() == 1 || (s.len() == 2 && s.starts_with('1')))
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|&v| v < 16)
+            .unwrap_or(15);
+        return Some(crate::world::technical_blocks::t::LIGHT + level);
     }
     if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {
         return Some(tex::item_layer(crossbow_firework_icon()));

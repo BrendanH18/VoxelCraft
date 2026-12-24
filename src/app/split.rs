@@ -799,7 +799,7 @@ impl Game {
             };
             atmosphere.apply(&mut params);
             params.look = self.look(&params, &a.session);
-            self.renderer.set_particles(&self.particles.pool, &self.world, camera, scene.alpha);
+            self.renderer.set_particles(&self.particles.pool, &self.world, camera, scene.alpha, a.session.id);
             self.renderer.draw_view(frame, &params, vp, Some(&self.world));
         }
     }

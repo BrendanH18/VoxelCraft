@@ -32,7 +32,9 @@ fn the_grid_is_as_large_as_javas() {
     let shown: std::collections::BTreeSet<u16> = grid().states.iter().map(|b| b.0).collect();
     assert!(shown.len() > 8_000, "{} states", shown.len());
     let missing: Vec<_> = blocks().filter(|id| crate::commands::blocks::java_states(id).all(|b| b.is_none())).collect();
-    assert!(missing.contains(&"barrier"), "with barriers, the floor at y 60 and `debug_arrival` can be Java's");
+    for b in crate::world::technical_blocks::FIRST..=crate::world::technical_blocks::LAST {
+        assert!(shown.contains(&b), "the grid is missing state {b}");
+    }
     // Blocks have a place each whether the game has them or not.
     eprintln!(
         "{} cells of {} hold a block; {} blocks missing: {missing:?}",
@@ -89,12 +91,16 @@ fn states_stand_where_java_has_them() {
     // Only odd cells, and only this one layer.
     let stone = cell(1);
     assert_eq!(stone, IVec3::new(1, 70, 3));
-    assert_eq!(FOOTHOLD.floor().as_ivec3(), stone + IVec3::Y);
     for beside in [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y] {
         assert_eq!(at(&g, stone + beside), Block::AIR);
     }
-    // Java's barriers would be here.
-    assert_eq!(at(&g, IVec3::new(1, 60, 3)), Block::AIR);
+    for x in [-1000, -1, 0, 1, 31, 32, 390, 6000] {
+        for z in [-100, 0, 3, 32, 499] {
+            assert_eq!(at(&g, IVec3::new(x, 60, z)), Block::BARRIER);
+            assert_eq!(at(&g, IVec3::new(x, 59, z)), Block::AIR);
+            assert_eq!(at(&g, IVec3::new(x, 61, z)), Block::AIR);
+        }
+    }
     // Past the last state, and past the grid.
     for n in [37_840, 195 * 195 - 1, 195 * 195 + 3] {
         assert_eq!(at(&g, cell(n)), Block::AIR);
@@ -111,7 +117,9 @@ fn nothing_else_is_generated() {
                 let c = IVec3::new(x, y, z);
                 let chunk = g.generate(c);
                 assert!(g.structure_features(c).is_empty());
-                if y != 2 || x < 0 || z < 0 {
+                if y == 1 {
+                    assert_eq!(chunk.get(0, 28, 0), Block::BARRIER);
+                } else if y != 2 || x < 0 || z < 0 {
                     assert_eq!(chunk.uniform(), Some(Block::AIR), "{c}");
                 } else if chunk.uniform().is_none() {
                     blocks += 1;

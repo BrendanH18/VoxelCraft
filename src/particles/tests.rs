@@ -19,6 +19,52 @@ fn world() -> World {
     w
 }
 
+#[test]
+fn invisible_blocks_have_no_mining_or_landing_dust() {
+    let mut w = world();
+    let cell = HERE.floor().as_ivec3();
+    let mut system = System::new(31);
+    for block in [Block::BARRIER, Block::LIGHT, Block::STRUCTURE_VOID] {
+        w.set_block(cell, block);
+        system.request(Request::Hit { cell, block, face: IVec3::Y }, Setting::All, &w);
+        system.request(Request::Break { cell, block }, Setting::All, &w);
+        assert_eq!(system.pool.iter().count(), 0);
+        assert!(bodies::landing_dust(Some(block), HERE, 5.0).is_none());
+    }
+    system.request(Request::Break { cell, block: Block::STONE }, Setting::All, &w);
+    assert!(system.pool.iter().next().is_some());
+}
+
+#[test]
+fn held_markers_keep_the_viewer_and_actual_state_for_eighty_ticks() {
+    use crate::entity::PlayerId;
+    let mut w = World::new_remote(Arc::new(crate::world::terrain::Generator::new(1)), 2);
+    let viewer = PlayerId(8);
+    let center = DVec3::new(16.5, 144.5, 16.5);
+    for b in [Block::BARRIER.with_water(true), Block(32712).with_water(true)] {
+        w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(b)));
+        let mut system = System::new(183);
+        let other = if b.is_light() { Block::BARRIER } else { Block::LIGHT };
+        system.animate_blocks_for(&w, center, Setting::Minimal, Some((viewer, other)), false);
+        assert_eq!(system.pool.iter().count(), 0);
+        system.animate_blocks_for(&w, center, Setting::Minimal, Some((viewer, b.base())), false);
+        // The radius-16 samples all land inside this chunk. Some of
+        // the radius-32 samples must land inside and some outside.
+        assert!((668..1334).contains(&system.pool.iter().count()));
+        for p in system.pool.iter() {
+            assert_eq!(p.texture, Texture::Marker { block: b, viewer });
+            assert_eq!(p.pos, p.origin + DVec3::splat(0.5));
+            assert_eq!((p.size, p.lifetime, p.velocity, p.gravity, p.physics), (0.5, 80, DVec3::ZERO, 0.0, false));
+        }
+        for _ in 0..80 {
+            system.pool.tick(&w);
+        }
+        assert!(system.pool.iter().next().is_some_and(|p| p.age == 80 && p.pos == p.previous));
+        system.pool.tick(&w);
+        assert_eq!(system.pool.iter().count(), 0);
+    }
+}
+
 /// `n` ticks of what `entities` give off for a view at `HERE`.
 fn motes(w: &World, entities: &Entities, n: usize) -> Vec<Particle> {
     let mut system = System::new(6);

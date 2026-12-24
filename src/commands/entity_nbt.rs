@@ -673,6 +673,20 @@ mod tests {
     }
 
     #[test]
+    fn block_state_stack_values_round_trip_as_strings() {
+        for text in [
+            r#"light[block_state={level:"3"}]"#,
+            r#"light[!block_state]"#,
+            r#"jigsaw[block_state={orientation:"down_east",other:"unrecognised"}]"#,
+            r#"barrier[block_state={waterlogged:"true"}]"#,
+        ] {
+            let stack = crate::agent::item_argument::parse(text).unwrap();
+            let tag = stack_tag(&stack);
+            assert_eq!(stack_from_tag(&tag), Some(stack), "{text}: {tag:?}");
+        }
+    }
+
+    #[test]
     fn stacks_read_back() {
         let mut stack = Stack::new(Item::tool(ToolKind::Sword, Tier::Diamond), 1);
         stack.damage = 12;

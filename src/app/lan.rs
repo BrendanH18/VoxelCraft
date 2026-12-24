@@ -5845,7 +5845,8 @@ mod tests {
             voxelcraft::world::block::Block::appended_palette().map(crate::item::Item::from_block).collect();
         let v1_9 = 3 + appended.len() + 4;
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds + 1 + v1_9, "nothing else follows the End crystal");
+        let map_blocks = voxelcraft::world::technical_blocks::PALETTE.map(crate::item::Item::from_block);
+        assert_eq!(after.len(), eggs + sherds + 1 + v1_9 + map_blocks.len());
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
         let late = &after[eggs + sherds..];
         assert_eq!(
@@ -5859,8 +5860,8 @@ mod tests {
         );
         assert_eq!(&late[4..4 + appended.len()], &appended[..]);
         assert!(appended.iter().any(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
-        let potions = &late[4 + appended.len()..];
-        assert_eq!(potions.len(), 4);
+        let (potions, added) = late[4 + appended.len()..].split_at(4);
+        assert_eq!(added, &map_blocks);
         assert!(potions.iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.

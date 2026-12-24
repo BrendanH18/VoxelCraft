@@ -135,7 +135,7 @@ pub fn use_bucket(
             if !may_interact(world, at) || !may_use(world, at) {
                 return None;
             }
-            let (result, fluid) = pick_up(world, at)?;
+            let (result, fluid) = pick_up_by(world, at, creative)?;
             super::exchange(inventory, slot, result, creative, entities, player);
             Some(Effect::Filled { at, fluid })
         }
@@ -159,7 +159,7 @@ pub fn use_bucket(
         }
         Item::WATER_BUCKET | Item::LAVA_BUCKET => {
             let fluid = if held == Item::WATER_BUCKET { Block::WATER } else { Block::LAVA };
-            let effect = pour(world, eye, dir, reach, fluid, player.sneaking, &may_use)?;
+            let effect = pour(world, player, reach, fluid, creative, &may_use)?;
             // Creative keeps its filled bucket and does not receive an empty one.
             if !creative {
                 super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
@@ -184,7 +184,7 @@ pub fn use_bucket(
             Some(Effect::Released { at, bucket: held })
         }
         _ if creature => {
-            let effect = pour(world, eye, dir, reach, Block::WATER, player.sneaking, &may_use)?;
+            let effect = pour(world, player, reach, Block::WATER, creative, &may_use)?;
             let (at, evaporated) = match effect {
                 Effect::Poured { at, .. } => (at, false),
                 Effect::Evaporated { at } => (at, true),
@@ -216,6 +216,10 @@ pub fn may_interact(world: &World, at: IVec3) -> bool {
 /// (`SimpleWaterloggedBlock`). Returns the filled bucket and the fluid taken.
 /// Kelp, seagrass and flowing fluid can't be picked up.
 pub fn pick_up(world: &mut World, at: IVec3) -> Option<(Item, Block)> {
+    pick_up_by(world, at, false)
+}
+
+fn pick_up_by(world: &mut World, at: IVec3, creative: bool) -> Option<(Item, Block)> {
     match world.get_block(at)? {
         crate::world::scaffolding::POWDER_SNOW => {
             world.set_block(at, Block::AIR);
@@ -230,10 +234,7 @@ pub fn pick_up(world: &mut World, at: IVec3) -> Option<(Item, Block)> {
             world.set_block(at, Block::AIR);
             Some((Item::LAVA_BUCKET, Block::LAVA))
         }
-        b if waterlog::wet(b.0) => {
-            world.drain_waterlogged(at);
-            Some((Item::WATER_BUCKET, Block::WATER))
-        }
+        b if waterlog::wet(b.0) && world.drain_waterlogged_by(at, creative) => Some((Item::WATER_BUCKET, Block::WATER)),
         _ => None,
     }
 }
@@ -241,18 +242,17 @@ pub fn pick_up(world: &mut World, at: IVec3) -> Option<(Item, Block)> {
 /// `BucketItem.use` with a raycast that ignores fluids (`ClipContext.Fluid.NONE`).
 fn pour(
     world: &mut World,
-    eye: DVec3,
-    dir: DVec3,
+    player: &Player,
     reach: f64,
     fluid: Block,
-    sneaking: bool,
+    creative: bool,
     may_use: &dyn Fn(&World, IVec3) -> bool,
 ) -> Option<Effect> {
-    let (hit, normal) = world.raycast(eye, dir, reach)?;
+    let (hit, normal) = world.raycast(player.eye(), player.forward().as_dvec3(), reach)?;
     if !may_interact(world, hit) || !may_use(world, hit) {
         return None;
     }
-    empty_contents(world, hit, normal, fluid, sneaking)
+    empty_contents_by(world, hit, normal, fluid, player.sneaking, creative)
 }
 
 /// Java `BucketItem.use` target choice and `emptyContents` for a block hit
@@ -262,9 +262,20 @@ fn pour(
 /// can't take the fluid (or a sneaking click on one that could) retries the
 /// hit face.
 pub fn empty_contents(world: &mut World, hit: IVec3, normal: IVec3, fluid: Block, sneaking: bool) -> Option<Effect> {
+    empty_contents_by(world, hit, normal, fluid, sneaking, false)
+}
+
+fn empty_contents_by(
+    world: &mut World,
+    hit: IVec3,
+    normal: IVec3,
+    fluid: Block,
+    sneaking: bool,
+    creative: bool,
+) -> Option<Effect> {
     let first =
         if fluid == Block::WATER && waterlog::liquid_container(world.get_block(hit)?) { hit } else { hit + normal };
-    empty_at(world, first, fluid, Some((hit + normal, sneaking)))
+    empty_at_by(world, first, fluid, Some((hit + normal, sneaking)), creative)
 }
 
 /// Java `BucketItem.emptyContents` at `at`. `retry` is the hit-face cell
@@ -278,17 +289,29 @@ pub fn empty_contents(world: &mut World, hit: IVec3, normal: IVec3, fluid: Block
 /// the bucket without change), and otherwise replaces the block, which
 /// drops its loot first.
 pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3, bool)>) -> Option<Effect> {
+    empty_at_by(world, at, fluid, retry, false)
+}
+
+fn empty_at_by(
+    world: &mut World,
+    at: IVec3,
+    fluid: Block,
+    retry: Option<(IVec3, bool)>,
+    creative: bool,
+) -> Option<Effect> {
     let water = fluid == Block::WATER;
     let old = world.get_block(at)?;
     let may_replace = old.fluid_replaceable();
     // `canPlaceLiquid`: a waterloggable block takes water, wet or dry (a wet
     // one's `placeLiquid` then changes nothing, and the bucket still empties,
     // as in Java); kelp and seagrass take nothing.
-    let place_liquid = may_replace || (water && old.waterloggable());
+    // `BarrierBlock.canPlaceLiquid` requires a Creative player. A
+    // dispenser has no player, and a failed click retries on the face.
+    let place_liquid = may_replace || (water && old.waterloggable() && (!old.is_barrier() || creative));
     let sneaking = retry.is_some_and(|(_, sneaking)| sneaking);
     if !(old == Block::AIR || (place_liquid && !sneaking)) {
         return match retry {
-            Some((face, _)) => empty_at(world, face, fluid, None),
+            Some((face, _)) => empty_at_by(world, face, fluid, None, creative),
             None => None,
         };
     }
@@ -297,7 +320,7 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
         return Some(Effect::Evaporated { at });
     }
     if water && waterlog::liquid_container(old) {
-        world.fill_waterlogged(at);
+        world.fill_waterlogged_by(at, creative);
         return Some(Effect::Poured { at, fluid });
     }
     let destroyed = may_replace && old != Block::AIR && !old.is_fluid();

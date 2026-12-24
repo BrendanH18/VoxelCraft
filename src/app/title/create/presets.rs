@@ -167,7 +167,6 @@ impl<H: TitleHost> Screen<H> for Presets {
         let Id::Preset(i) = id else { return };
         let Some(preset) = presets().get(i) else { return };
         style::row(ui, rect, self.chosen == Some(i), look.hovered, look.focused);
-        // The Void's barrier is no item of the game yet: its slot stays empty.
         let icon = voxelcraft::java_registry::item(preset.icon, "");
         draw_item(ui, rect, icon, &name(preset), ROW_W);
     }

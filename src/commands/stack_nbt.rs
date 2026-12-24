@@ -432,9 +432,11 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
     let mut ours = Compound::new();
     if let Some(hive) = stack.hive {
         ours.put("hive", Tag::String(hive.to_hex()));
-        let mut state = Compound::new();
-        state.put("honey_level", Tag::String(hive.honey.to_string()));
-        out.put("minecraft:block_state", Tag::Compound(state));
+        if !stack.removes("block_state") && out.get("minecraft:block_state").is_none() {
+            let mut state = Compound::new();
+            state.put("honey_level", Tag::String(hive.honey.to_string()));
+            out.put("minecraft:block_state", Tag::Compound(state));
+        }
     }
     if stack.entity_data != 0 && !packed {
         ours.put("entity_data", Tag::Long(i64::from(stack.entity_data)));
@@ -560,6 +562,14 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
     }
     if let Some(ours) = get("custom_data").and_then(Tag::as_compound).and_then(|d| d.compound("voxelcraft")) {
         if let Some(hive) = ours.string("hive").and_then(crate::world::bees::HiveItem::from_hex) {
+            // A hive already stores its honey. Don't give it a second
+            // component on the round trip through `put` above.
+            if let Some(props) = stack.own().and_then(|o| o.block_state.as_ref())
+                && props.len() == 1
+                && props.get("honey_level") == Some(&hive.honey.to_string())
+            {
+                *stack = stack.without_own("block_state");
+            }
             stack.hive = Some(hive.intern());
         }
         if let Some(n) = ours.get("entity_data").and_then(Tag::as_i64) {

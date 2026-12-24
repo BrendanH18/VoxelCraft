@@ -42,7 +42,9 @@ pub fn sprint_dust(
     movement: DVec3,
     dice: [f64; 2],
 ) -> Option<Request> {
-    let block = world.get_block(cell).filter(|&b| b != Block::AIR && !b.is_fluid())?;
+    let block = world
+        .get_block(cell)
+        .filter(|&b| b != Block::AIR && !b.is_fluid() && b.kind() != crate::world::block::RenderKind::Undrawn)?;
     // From the block's own top where the feet are past its side.
     let along = |at: f64, die: f64, side: i32| {
         let at = (at.floor() as i32, at + (die - 0.5) * width);
@@ -61,7 +63,8 @@ pub fn landing_dust(block: Option<Block>, feet: DVec3, power: f64) -> Option<Req
     if power <= 0.0 {
         return None;
     }
-    let block = block.filter(|&b| b != Block::AIR && !b.is_fluid())?;
+    let block =
+        block.filter(|&b| b != Block::AIR && !b.is_fluid() && b.kind() != crate::world::block::RenderKind::Undrawn)?;
     let scale = (f64::from(0.2f32) + power / 15.0).min(2.5);
     Some(Request::Blocks { pos: feet, block, count: (150.0 * scale) as u16, spread: DVec3::ZERO, speed: 0.15 })
 }

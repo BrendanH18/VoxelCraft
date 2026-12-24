@@ -543,7 +543,7 @@ impl PlayerSession {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         // Entities behind the targeted block are out of reach.
         let block = self
-            .block_target(world)
+            .block_target_with(world, slot)
             .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
         let target = if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {

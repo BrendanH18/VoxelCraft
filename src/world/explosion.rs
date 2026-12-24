@@ -674,7 +674,9 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             super::crafter::BLAST_RESISTANCE
         } else if super::dried_ghast::owns(b.0) {
             0.0
-        } else if super::command_block::owns(b.0) {
+        } else if b.is_barrier() || b.is_light() {
+            3_600_000.8
+        } else if b.is_game_master_block() {
             // v1.5 integration: `strength(-1.0F, 3600000.0F)`.
             3_600_000.0
         } else if let Some(r) = super::end_blocks::resistance(b) {
@@ -781,8 +783,8 @@ impl World {
 
     /// [`World::exploded_cells`] with a wind charge's calculator
     /// (`SimpleExplosionDamageCalculator` with `immuneBlocks`
-    /// `#blocks_wind_charge_explosions`): only those blocks (bedrock; the
-    /// barrier isn't registered) stop its rays, every other block costs nothing.
+    /// `#blocks_wind_charge_explosions`): only bedrock and barriers stop
+    /// its rays, every other block costs nothing.
     pub fn wind_exploded_cells(&mut self, center: DVec3, radius: f32) -> Vec<IVec3> {
         self.exploded_cells_with(
             center,
@@ -791,7 +793,7 @@ impl World {
                 crate::datapack::game_tags::block_or(
                     crate::datapack::game_tags::BlockTag::BlocksWindChargeExplosions,
                     b,
-                    || b == Block::BEDROCK,
+                    || b == Block::BEDROCK || b.is_barrier(),
                 )
                 .then_some(3_600_000.0)
             },

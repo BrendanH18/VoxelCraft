@@ -2,7 +2,7 @@
 use super::*;
 impl Game {
     pub(super) fn target(&self) -> Option<(glam::IVec3, glam::IVec3)> {
-        self.session.block_target(&self.world)
+        self.session.block_target_with(&self.world, self.body.actions.selected)
     }
 
     /// Torch light at a point, 0..1, for lighting things drawn outside the

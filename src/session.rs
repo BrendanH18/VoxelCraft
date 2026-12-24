@@ -42,7 +42,7 @@ use crate::{
     player::Player,
     rules::GameMode,
     simulation::survival::Vitals,
-    world::block::Facing,
+    world::block::{Block, Facing},
 };
 
 pub struct PlayerSession {
@@ -470,6 +470,38 @@ impl PlayerSession {
     /// The targeted block with the exact point the crosshair meets it.
     pub fn block_hit(&self, world: &crate::world::World) -> Option<crate::world::BlockHit> {
         world.raycast_hit(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+    }
+
+    /// During an off-hand use the two stacks are temporarily swapped.
+    /// `EntityCollisionContext.isHoldingItem` still tests the main hand.
+    fn main_hand_item(&self, slot: usize) -> Option<crate::item::Item> {
+        let hand = if self.clicks.off { self.inventory.offhand } else { *self.inventory.slots.get(slot)? };
+        hand.map(|s| s.item)
+    }
+
+    pub fn holds_light(&self, slot: usize) -> bool {
+        self.main_hand_item(slot) == Some(crate::item::Item::from_block(Block::LIGHT))
+    }
+
+    /// `ClientLevel.getMarkerParticleTarget` checks Creative and the held
+    /// item, independent of the operator tab or the player's permissions.
+    pub fn marker_block(&self, slot: usize) -> Option<Block> {
+        if !self.mode.is_creative() {
+            return None;
+        }
+        self.main_hand_item(slot)?.block().filter(|b| matches!(*b, Block::BARRIER | Block::LIGHT))
+    }
+
+    pub fn block_hit_with(&self, world: &crate::world::World, slot: usize) -> Option<crate::world::BlockHit> {
+        if self.holds_light(slot) {
+            world.raycast_light(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+        } else {
+            self.block_hit(world)
+        }
+    }
+
+    pub fn block_target_with(&self, world: &crate::world::World, slot: usize) -> Option<(IVec3, IVec3)> {
+        self.block_hit_with(world, slot).map(|h| (h.cell, h.normal))
     }
 
     pub fn new(id: PlayerId, pos: DVec3) -> Self {

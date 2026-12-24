@@ -90,7 +90,9 @@ impl Actor<'_> {
     /// (`build.spawn_protection`).
     fn spawn_protected(&mut self, tell: bool) -> bool {
         let Some((spawn, radius)) = self.protected_spawn else { return false };
-        let Some((cell, _)) = self.session.block_target(self.world) else { return false };
+        let Some((cell, _)) = self.session.block_target_with(self.world, self.body.actions.selected) else {
+            return false;
+        };
         if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
             return false;
         }
@@ -149,7 +151,7 @@ impl Actor<'_> {
             // protection: no hit, no mining.
             self.session.cancel_mining();
         } else {
-            if let Some((p, _)) = self.session.block_target(self.world) {
+            if let Some((p, _)) = self.session.block_target_with(self.world, self.body.actions.selected) {
                 // `NoteBlock.attack`: the striking player is the event source.
                 let source =
                     crate::world::vibration::EventSource::player(self.session.id, self.session.player.sneaking);
@@ -448,7 +450,10 @@ impl Actor<'_> {
             !self.body.main_used || self.session.consuming() || self.session.consumption_duration(slot).is_ok();
         // v1.14 Track 6: as the stack's own `consumable` has it, or the item.
         let meal = if off_allowed { self.session.meal_in_hands(slot) } else { None };
-        let targeted = self.session.block_target(self.world).and_then(|(pos, _)| self.world.get_block(pos));
+        let targeted = self
+            .session
+            .block_target_with(self.world, self.body.actions.selected)
+            .and_then(|(pos, _)| self.world.get_block(pos));
         // Right-clicking a composter fills it instead, as in Java. A statue
         // consumes block use before food or drink, except when sneaking.
         // Looking at a statue during an existing bite does not interrupt it.
@@ -556,7 +561,7 @@ impl Actor<'_> {
     /// item when it doesn't take the click.
     fn guarded_use(&mut self, tell: bool) -> bool {
         let mob = if self.session.mode.can_interact() {
-            self.session.mob_target(self.world, self.entities).is_some()
+            self.session.mob_target_with(self.world, self.entities, self.body.actions.selected).is_some()
         } else {
             let nobody = std::iter::empty::<((), &PlayerSession)>();
             voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()

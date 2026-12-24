@@ -954,9 +954,11 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
         let _ = layers;
         // v1.8 Track 2: a pack's `#cannot_support_snow_layer` and
         // `#support_override_snow_layer`.
-        if crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::CannotSupportSnowLayer, below)
-            == Some(true)
-        {
+        if crate::datapack::game_tags::block_or(
+            crate::datapack::game_tags::BlockTag::CannotSupportSnowLayer,
+            below,
+            || below.is_barrier(),
+        ) {
             return Some(false);
         }
         if crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SupportOverrideSnowLayer, below)

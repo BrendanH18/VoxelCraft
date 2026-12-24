@@ -3639,7 +3639,7 @@ impl Game {
         }
         self.renderer.set_entities(verts, caster_light);
         benchmark::mark(&mut self.benchmark, 3);
-        self.renderer.set_particles(&self.particles.pool, &self.world, camera, alpha);
+        self.renderer.set_particles(&self.particles.pool, &self.world, camera, alpha, self.session.id);
         weather::sheets(
             &self.world,
             camera,

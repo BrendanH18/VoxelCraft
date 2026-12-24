@@ -651,6 +651,28 @@ mod tests {
         assert_eq!(fire.clone().rotated(Rotation::Clockwise90), fire);
     }
 
+    #[test]
+    fn jigsaw_rotates_and_mirrors_front_and_top() {
+        use super::super::blocks::{java_id, properties, with_property};
+        for (before, cw, lr, fb) in [
+            ("north_up", "east_up", "south_up", "north_up"),
+            ("east_up", "south_up", "east_up", "west_up"),
+            ("down_east", "down_south", "down_east", "down_west"),
+            ("up_south", "up_west", "up_north", "up_south"),
+        ] {
+            let jig = with_property(Block::JIGSAW, "orientation", before).unwrap();
+            let input = state(java_id(jig), &properties(jig));
+            for (output, expected) in [
+                (input.clone().rotated(Rotation::Clockwise90), cw),
+                (input.clone().mirrored(Mirror::LeftRight), lr),
+                (input.mirrored(Mirror::FrontBack), fb),
+            ] {
+                assert_eq!(output.get("orientation"), Some(expected));
+                assert!(with_property(jig, "orientation", expected).unwrap().is_jigsaw());
+            }
+        }
+    }
+
     /// v1.14 Track 1: what hangs, lies and faces goes round with the
     /// structure it is in, and keeps its amount and whether it is open.
     #[test]

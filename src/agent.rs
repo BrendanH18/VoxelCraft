@@ -145,7 +145,7 @@ impl Agent {
     }
 
     pub fn target(&self, world: &World) -> Option<(IVec3, IVec3)> {
-        self.session.block_target(world)
+        self.session.block_target_with(world, self.selected)
     }
 
     /// The shared bucket/bottle step, after entity interactions. `None` means

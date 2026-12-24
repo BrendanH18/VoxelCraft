@@ -155,7 +155,7 @@ impl PlayerSession {
                 .raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
                 .map(|h| (h.cell, h.normal))
         } else {
-            self.block_target(world)
+            self.block_target_with(world, slot)
         }
         .ok_or("no block in reach")?;
         // v1.7 Track 5 (DEF-03): `mayInteract`: nothing outside the world

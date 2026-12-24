@@ -245,11 +245,10 @@ const WAYS: [&str; 10] = [
 const NOT_KEPT: [&str; 0] = [];
 
 /// Blocks with such a property that no item puts down on a stone.
-const NOT_PLACED: [(&str, &str); 9] = [
+const NOT_PLACED: [(&str, &str); 8] = [
     ("attached_melon_stem", "grows"),
     ("attached_pumpkin_stem", "grows"),
     ("big_dripleaf_stem", "grows"),
-    ("jigsaw", "the game hasn't got it"),
     ("mangrove_propagule", "its item stands on soil; it hangs where it grows"),
     ("moving_piston", "moves"),
     ("nether_portal", "is lit"),

@@ -1156,7 +1156,7 @@ fn sweep_classes() -> &'static [u8] {
                 let b = Block(id as u16);
                 let plain = !b.is_waterlogged() && b.fluid().is_none();
                 let mut class = 0;
-                if plain && b.kind() == RenderKind::Invisible {
+                if plain && matches!(b.kind(), RenderKind::Invisible | RenderKind::Undrawn) {
                     class |= SWEEP_SKIP;
                 }
                 if plain && b.kind() == RenderKind::Opaque && !java_uv::cube_model(b) {
@@ -1788,6 +1788,8 @@ fn mesh_region(
                     // or root cube, or a bottom slab, as one box).
                     if face == 0 && raw.is_waterlogged() && !raw.is_opaque() && !taken {
                         match raw.kind() {
+                            // Barriers and lights draw just their water.
+                            RenderKind::Undrawn => {}
                             // v1.0 second gap round R6b: wet sea pickles and
                             // small dripleaves are Java's baked models.
                             RenderKind::Cross if java_uv::cross_family(raw.canonical()) => {
@@ -3754,6 +3756,21 @@ mod tests {
                 }
                 assert_eq!(side_cross(bud), (turn != 0).then_some(turn));
             }
+        }
+    }
+
+    #[test]
+    fn invisible_map_blocks_draw_only_their_water_and_leave_neighbour_faces() {
+        for block in [Block::BARRIER, Block::LIGHT, Block::STRUCTURE_VOID] {
+            let dry = mesh_blocks(&[([5, 5, 5], block), ([6, 5, 5], Block::STONE)]);
+            assert_eq!(dry.quads.len(), 6, "{block:?}");
+            assert_eq!(dry.pass_quads(OPAQUE), 6);
+        }
+        let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
+        for block in [Block::BARRIER, Block::LIGHT] {
+            let wet = mesh_blocks(&[([5, 5, 5], block.with_water(true))]);
+            assert_eq!(wet.quads.len(), water.quads.len());
+            assert_eq!(wet.pass_quads(TRANSLUCENT) as usize, water.quads.len());
         }
     }
 

@@ -99,10 +99,10 @@ impl PlayerSession {
     /// v1.1 Track 5: `!Player.blockActionRestricted`: Survival and Creative
     /// players break anything, an Adventure player what the main hand's
     /// `can_break` names, a spectator nothing.
-    /// v1.5 Track 4: a command block only for an operator in Creative
+    /// Game master blocks only for an operator in Creative
     /// (`ServerPlayerGameMode.destroyBlock`'s `GameMasterBlock` check).
     pub fn may_break_block(&self, block: Block, main_hand: Option<Stack>) -> bool {
-        if crate::world::command_block::owns(block.0) && !self.can_use_game_master_blocks() {
+        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
             return false;
         }
         self.mode.can_build()
@@ -114,7 +114,7 @@ impl PlayerSession {
     /// `pos`, whose block entity a predicate's `nbt` reads.
     pub fn may_break_block_at(&self, world: &crate::world::World, pos: IVec3, main_hand: Option<Stack>) -> bool {
         let Some(block) = world.get_block(pos) else { return false };
-        if crate::world::command_block::owns(block.0) && !self.can_use_game_master_blocks() {
+        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
             return false;
         }
         self.mode.can_build()
@@ -181,9 +181,7 @@ impl PlayerSession {
             return Err("invalid held stack");
         }
         // v1.5 Track 4: `GameMasterBlockItem.getPlacementState`.
-        if held.item.places().is_some_and(|b| crate::world::command_block::owns(b.0))
-            && !self.can_use_game_master_blocks()
-        {
+        if held.item.places().is_some_and(Block::is_game_master_block) && !self.can_use_game_master_blocks() {
             return Err("only an operator in Creative can place this");
         }
         // v1.10 Track 6 (ENV-01b): lily pads and frogspawn are Java's
@@ -204,7 +202,7 @@ impl PlayerSession {
         } else if held.item == Item::SCAFFOLDING {
             world.raycast_scaffolding(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
         } else {
-            self.block_hit(world)
+            self.block_hit_with(world, slot)
         }
         .ok_or("no block within reach")?;
         let (hit, normal) = (target.cell, target.normal);
@@ -227,7 +225,9 @@ impl PlayerSession {
             // segment goes into the same cell; a full bed, or a player
             // holding sneak, starts one beside it.
             if petals::stacks(petals, clicked, self.player.sneaking) { hit } else { hit + normal }
-        } else if clicked.is_replaceable() {
+        } else if clicked.is_replaceable()
+            && !(matches!(clicked.kind(), RenderKind::Undrawn) && held.item.places() == Some(clicked.base()))
+        {
             hit
         } else {
             hit + normal
@@ -428,6 +428,8 @@ impl PlayerSession {
                     {
                         // v0.17 Track C1: `CrafterBlock.getStateForPlacement`.
                         crafter
+                    } else if raw.is_jigsaw() {
+                        crate::world::technical_blocks::placed_jigsaw(ctx.face, ctx.facing)
                     } else if let Some(block) = crate::world::command_block::placed(raw, ctx.look) {
                         // v1.5 Track 4: `CommandBlock.getStateForPlacement`.
                         block
@@ -567,7 +569,9 @@ impl PlayerSession {
         }
         let watered =
             |world: &World, at: IVec3, b: Block| b.with_water(world.get_block(at).is_some_and(waterlog::holds_source));
-        block = watered(world, cell, block);
+        if !block.is_light() {
+            block = watered(world, cell, block);
+        }
         // v1.14 Track 2: `LeavesBlock.getStateForPlacement` (`persistent`) and
         // `PathBlock.getStateForPlacement` (dirt under a solid block).
         block = crate::world::leaves::placed(block);
@@ -601,6 +605,19 @@ impl PlayerSession {
         // R15c: `setPlacedBy` (a diode's first tick).
         world.redstone_placed_by(cell);
         world.restore_hive_item(cell, held.hive);
+        // `BlockItem.updateBlockStateFromTag` uses UPDATE_CLIENTS. In
+        // particular an explicit waterlogged=false overrides a source.
+        if held.own().is_some_and(|o| o.block_state.is_some())
+            && let Some(placed) = world.get_block(cell)
+            && placed.base() == block.base()
+        {
+            let changed = held.apply_block_state(placed);
+            if changed != placed {
+                world.edit_exact_flags(cell, changed, crate::world::redstone_order::flags::UPDATE_CLIENTS);
+                world.update_block_light();
+            }
+            block = changed;
+        }
         world.restore_shulker_box_item(cell, &held);
         world.restore_pot_item(cell, &held);
         world.name_copper_golem_statue(cell, held.name);

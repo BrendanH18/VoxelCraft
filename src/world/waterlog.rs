@@ -15,6 +15,9 @@ use super::block::{Block, Facing, STATE_CAPACITY};
 
 /// The other state of `id`'s waterlogged pair, and whether `id` is the wet one.
 pub const fn pair(id: u16) -> Option<(u16, bool)> {
+    if super::technical_blocks::owns(id) {
+        return super::technical_blocks::water_pair(id);
+    }
     if let Some(p) = super::slab_stair_states::water_pair(id) {
         return Some(p);
     }
@@ -225,6 +228,9 @@ pub const fn family_pair(id: u16) -> Option<(u16, bool)> {
 /// map to the wet originals, every other partner to its dry original.
 #[inline]
 pub const fn canonical(id: u16) -> u16 {
+    if let Some((dry, true)) = super::technical_blocks::water_pair(id) {
+        return dry;
+    }
     if id >= super::wall_states::FIRST && id < super::wall_states::END {
         return id - (id - super::wall_states::FIRST) % 2;
     }
@@ -323,7 +329,8 @@ pub fn carried(old: Block, new: Block) -> Block {
         return if old.is_waterlogged() { Block::WATER } else { new };
     }
     match partner(new.0) {
-        Some((wet, false)) if holds_source(old) => Block(wet),
+        // LightBlock inherits Block's dry placement, even in a source.
+        Some((wet, false)) if holds_source(old) && !new.is_light() => Block(wet),
         _ => new,
     }
 }
@@ -389,8 +396,14 @@ impl super::World {
     /// its water starts to flow. Returns whether it changed; a block that
     /// already holds water, kelp and seagrass stay as they are.
     pub fn fill_waterlogged(&mut self, p: IVec3) -> bool {
+        self.fill_waterlogged_by(p, false)
+    }
+
+    pub(crate) fn fill_waterlogged_by(&mut self, p: IVec3, creative: bool) -> bool {
         match self.get_block(p) {
-            Some(b) if b.waterloggable() && !b.is_waterlogged() => self.set_block(p, b.with_water(true)),
+            Some(b) if b.waterloggable() && !b.is_waterlogged() && (!b.is_barrier() || creative) => {
+                self.set_block(p, b.with_water(true))
+            }
             _ => false,
         }
     }
@@ -400,7 +413,11 @@ impl super::World {
     /// drops if it can't stay without it (`canSurvive`). Returns whether
     /// there was water to take.
     pub fn drain_waterlogged(&mut self, p: IVec3) -> bool {
-        let Some(b) = self.get_block(p).filter(|b| wet(b.0)) else { return false };
+        self.drain_waterlogged_by(p, false)
+    }
+
+    pub(crate) fn drain_waterlogged_by(&mut self, p: IVec3, creative: bool) -> bool {
+        let Some(b) = self.get_block(p).filter(|b| wet(b.0) && (!b.is_barrier() || creative)) else { return false };
         let dry = b.with_water(false);
         self.edit_exact(p, dry, true);
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);

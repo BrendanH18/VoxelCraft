@@ -480,6 +480,14 @@ fn kept(b: Block) -> Vec<Pair> {
     if b.waterloggable() {
         out.push(("waterlogged", flag(b.is_waterlogged())));
     }
+    if let Some(level) = b.light_level() {
+        out.push(("level", number(level)));
+        return out;
+    }
+    if let Some(pair) = world::technical_blocks::property(b) {
+        out.push(pair);
+        return out;
+    }
     // A wet state is its dry one with water in it.
     let d = b.canonical();
     let more = redstone(b)

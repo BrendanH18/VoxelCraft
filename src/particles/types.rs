@@ -1381,20 +1381,7 @@ impl System {
         }
         let origin = pos.floor();
         let p = match kind {
-            // `BlockMarker`: the block's particle sprite, whole, half a block
-            // across, still for 80 ticks with no gravity or collision.
-            BlockOption::Marker => {
-                let mut p = Particle::new(pos, Texture::Block(block));
-                p.origin = origin;
-                p.motion = Motion::Stationary;
-                p.physics = false;
-                p.gravity = 0.0;
-                p.velocity = DVec3::ZERO;
-                p.size = 0.5;
-                p.lifetime = 80;
-                p.color = [1.0; 4];
-                p
-            }
+            BlockOption::Marker => Particle::block_marker(pos, Texture::Block(block)),
             // `DustPillarProvider`: `setParticleSpeed(gauss / 30, yAux +
             // gauss / 2, gauss / 30)`, 20 to 39 ticks.
             BlockOption::Pillar => {
@@ -1465,7 +1452,11 @@ impl System {
     }
 
     fn break_block(&mut self, cell: IVec3, block: Block, world: &World) {
-        if block == Block::AIR || block.is_fluid() || block.is_nether_portal() {
+        if block == Block::AIR
+            || block.is_fluid()
+            || block.is_nether_portal()
+            || block.kind() == crate::world::block::RenderKind::Undrawn
+        {
             return;
         }
         // Selection boxes preserve stairs/slabs/doors and 64 crumbs for a cube.
@@ -1509,6 +1500,9 @@ impl System {
     }
 
     fn hit_block(&mut self, cell: IVec3, block: Block, face: IVec3, world: &World) {
+        if block.kind() == crate::world::block::RenderKind::Undrawn {
+            return;
+        }
         let (min, max) = world.outline(cell);
         let min = DVec3::from_array(min.map(|v| v as f64));
         let max = DVec3::from_array(max.map(|v| v as f64));

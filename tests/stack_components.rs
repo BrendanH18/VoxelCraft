@@ -98,6 +98,9 @@ fn samples() -> Vec<Stack> {
         }
         .with_name("Night")
         .unwrap(),
+        Stack::new(Block::LIGHT, 1)
+            .with_own("block_state", Some(&serde_json::json!({"level":"4", "waterlogged":"true"})))
+            .unwrap(),
     ]
 }
 
@@ -635,6 +638,7 @@ fn component_persistence_worker() {
         let book = inv.slots[5].unwrap().written_book().unwrap();
         assert_eq!((book.title.as_str(), book.generation), ("Tale: of, a; book|#~", 2));
         assert_eq!(inv.slots[6].unwrap().bundle_contents()[1].bundle_contents(), [Stack::new(Item::DIAMOND, 2)]);
+        assert_eq!(inv.slots[8].unwrap().apply_block_state(Block::LIGHT), Block(32726));
     }
     println!("components {phase} ok");
 }

@@ -240,7 +240,7 @@ impl PlayerSession {
         entities: &mut Entities,
     ) -> Result<(), String> {
         use HeldWork::*;
-        let pos = self.block_target(world).map(|(p, _)| p);
+        let pos = self.block_target_with(world, selected).map(|(p, _)| p);
         let station = match action {
             Combine(_) | Rename(_) => Workstation::Anvil(pos.ok_or("no anvil within reach")?),
             Grind(_) => Workstation::Grindstone(pos.ok_or("no grindstone within reach")?),

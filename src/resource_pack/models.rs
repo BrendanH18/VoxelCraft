@@ -1454,7 +1454,9 @@ fn to_unit(v: f32) -> i16 {
 /// Whether the mesher can take state `b` over: the game draws it in the
 /// chunk mesh (not air, a plain fluid, or a block drawn only as an entity).
 fn meshable(b: Block) -> bool {
-    b != Block::AIR && b.kind() != RenderKind::Invisible && !(b.fluid().is_some() && !b.is_waterlogged())
+    b != Block::AIR
+        && !matches!(b.kind(), RenderKind::Invisible | RenderKind::Undrawn)
+        && !(b.fluid().is_some() && !b.is_waterlogged())
 }
 
 /// A baked model's key: model id, rotation, the block's tint sources and

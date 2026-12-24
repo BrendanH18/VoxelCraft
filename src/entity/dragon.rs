@@ -2888,12 +2888,10 @@ fn transparent(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonTransparent, b) {
         return v || b == Block::AIR;
     }
-    b == Block::AIR || b.base() == Block::FIRE || b == crate::world::nether_biome_blocks::SOUL_FIRE
+    b == Block::AIR || b.base() == Block::FIRE || b == crate::world::nether_biome_blocks::SOUL_FIRE || b.is_light()
 }
 
-/// Java 26.3's `#dragon_immune` (of its blocks the game has; barriers,
-/// structure, jigsaw and test blocks aren't registered; command blocks are
-/// since v1.5).
+/// The registered blocks in Java's `#dragon_immune`.
 fn immune(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonImmune, b) {
         return v;
@@ -2910,7 +2908,8 @@ fn immune(b: Block) -> bool {
         || b == Block::IRON_BARS
         || crate::world::utilities::anchor_charges(b).is_some()
         || b == crate::world::jukebox::REINFORCED_DEEPSLATE
-        || crate::world::command_block::owns(b.0)
+        || b.is_game_master_block()
+        || b.is_barrier()
 }
 
 impl DragonFireball {

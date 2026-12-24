@@ -547,6 +547,7 @@ impl Game {
         let fluid = entry.contains("fluid");
         let hit = match fluid {
             true => self.world.raycast_fluids(eye, dir, RANGE),
+            false if self.session.holds_light(self.body.actions.selected) => self.world.raycast_light(eye, dir, RANGE),
             false => self.world.raycast_hit(eye, dir, RANGE),
         };
         let Some((at, block)) = hit.and_then(|h| Some((h.cell, self.world.get_block(h.cell)?))) else { return };

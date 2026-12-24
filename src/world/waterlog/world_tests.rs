@@ -120,6 +120,22 @@ fn two_sources_waterlog_a_block_and_flowing_water_never_does() {
 }
 
 #[test]
+fn lights_allow_source_conversion_and_barriers_seal_all_six_faces() {
+    for b in [Block::BARRIER, Block(32710)] {
+        let mut w = world();
+        w.set_block(P, b);
+        for dir in [IVec3::X, IVec3::Y, IVec3::Z, -IVec3::X, -IVec3::Y, -IVec3::Z] {
+            let get = |at| Some(if at == P { b } else { Block::AIR });
+            assert_eq!(flow_passes(get, P, dir), b.is_light());
+        }
+        w.set_block(P + IVec3::X, Block::WATER);
+        w.set_block(P - IVec3::X, Block::WATER);
+        water_ticks(&mut w, 6);
+        assert_eq!(w.get_block(P), Some(b.with_water(b.is_light())));
+    }
+}
+
+#[test]
 fn explosions_spare_blocks_that_hold_water() {
     let mut w = world();
     w.set_block(P, Block::OAK_FENCE.with_water(true));

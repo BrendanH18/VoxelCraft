@@ -201,6 +201,9 @@ pub fn resolve(entry: &Value) -> Option<Stack> {
     let id = entry["item"].as_str()?;
     let item = java_item(id)?;
     let c = &entry["components"];
+    if let Some(props) = c.get("block_state") {
+        return Stack::new(item, 1).with_own("block_state", Some(props)).ok();
+    }
     if let Some(id_of_potion) = c["potion_contents"]["potion"].as_str() {
         // A potion the game lacks is a registry gap, not a water bottle.
         let p = crate::potion::Potion::from_id(id_of_potion)?;
@@ -296,7 +299,7 @@ fn build(json: &str, operator: bool) -> Catalogue {
         } else {
             (Vec::new(), Vec::new())
         };
-        // A tab whose icon the game lacks (the operator tab's command block) shows a stick.
+        // A tab whose icon the game lacks shows a stick.
         let icon = t["icon"].as_str().and_then(java_item).unwrap_or(Item::STICK);
         tabs.push(Tab {
             title: t["title"].as_str().unwrap_or_default().to_string(),

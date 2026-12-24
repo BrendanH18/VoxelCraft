@@ -67,7 +67,9 @@ pub fn brightness(level: u8, ambient: f32) -> f32 {
 impl Ground for crate::world::World {
     fn receiver(&self, p: IVec3) -> Option<f32> {
         let below = self.block(p - IVec3::Y)?;
-        if below.kind() == RenderKind::Invisible || below == crate::world::redstone_blocks::MOVING {
+        if matches!(below.kind(), RenderKind::Invisible | RenderKind::Undrawn)
+            || below == crate::world::redstone_blocks::MOVING
+        {
             return None;
         }
         // Inside an opaque block the light is 0 (or the piece is hidden in

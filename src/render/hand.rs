@@ -875,20 +875,16 @@ fn build(
         None => {
             // Flat items: Java's first-person display transform (v1.3 Track 3:
             // distinct `firstperson_lefthand` when `mirror` is set).
-            let layer = match item.block() {
-                // The pack's sprite, not the game's compass or pulling frame.
-                _ if packed.is_some() => hand.stack.and_then(|s| crate::item::stack_flat_layer(&s)),
-                Some(_) => item.flat_layer(),
-                // v1.0 second gap round R3: a rocket-loaded crossbow's own icon.
-                None => hand.icon.or_else(|| {
-                    hand.stack
-                        .filter(|s| s.item == item)
-                        .map_or_else(|| item.icon_layer(), |s| crate::item::stack_flat_layer(&s))
-                }),
-            }
-            .unwrap_or(tex::ITEM_BASE);
             let stack =
                 hand.stack.filter(|s| s.item == item).unwrap_or_else(|| voxelcraft::inventory::Stack::new(item, 1));
+            // Flat blocks can also select by stack (the light's level).
+            // Pack sprites take precedence over the compass or pulling frame.
+            let layer = if packed.is_some() || item.block().is_some() {
+                crate::item::stack_flat_layer(&stack)
+            } else {
+                hand.icon.or_else(|| crate::item::stack_flat_layer(&stack))
+            }
+            .unwrap_or(tex::ITEM_BASE);
             let disp = displayed(hand, &stack);
             let first = voxelcraft::content::item_display::Context::FirstPersonRightHand;
             let t =
@@ -914,6 +910,16 @@ fn build(
 mod tests {
     use super::*;
     use crate::world::block::Block;
+
+    #[test]
+    fn held_light_draws_the_stacks_level() {
+        let stack = voxelcraft::agent::item_argument::parse(r#"light[block_state={level:"7"}]"#).unwrap();
+        let hand = Hand { item: Some(stack.item), stack: Some(stack), ..Default::default() };
+        let draw = vertices(&hand, Vec3::NEG_Z, HAND_FOV, WIDE_ASPECT, Mat4::IDENTITY, &mut SpriteMasks::default());
+        let layer = crate::world::technical_blocks::t::LIGHT + 7;
+        assert!(!draw.is_empty());
+        assert!(draw.iter().all(|v| v.layer == u32::from(layer)));
+    }
 
     #[test]
     fn held_glass_keeps_its_own_alpha_on_either_side() {

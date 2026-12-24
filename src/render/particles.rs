@@ -220,7 +220,14 @@ impl ParticlePass {
 }
 
 impl Renderer {
-    pub fn set_particles(&mut self, pool: &Pool, world: &World, camera: DVec3, alpha: f64) {
+    pub fn set_particles(
+        &mut self,
+        pool: &Pool,
+        world: &World,
+        camera: DVec3,
+        alpha: f64,
+        player: crate::entity::PlayerId,
+    ) {
         let pass = &mut self.particles;
         // v1.8 Track 4: a resource pack's art on a layer, as it shows now.
         let packs = &self.pack_art;
@@ -228,7 +235,7 @@ impl Renderer {
         let had_soft = !pass.soft.is_empty();
         pass.soft.clear();
         for p in pool.iter() {
-            if p.hidden() {
+            if p.hidden() || matches!(p.texture, Texture::Marker { viewer, .. } if viewer != player) {
                 continue;
             }
             let pos = p.previous.lerp(p.pos, alpha);
@@ -277,13 +284,19 @@ impl Renderer {
                     }
                     (f32::from(layer), 0.0)
                 }
-                Texture::Block(b) => {
+                Texture::Block(b) | Texture::Marker { block: b, .. } => {
                     // Java's `colorAsTerrainParticle`: a grass block's
                     // particles are its dirt, untinted; other tinted blocks
                     // take their biome colour. The texture's average colour
                     // goes to its tinted colour (`biome_tint::tinted`), as
                     // a factor on the sampled (linear) texels.
-                    let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
+                    let b = if b == Block::GRASS {
+                        Block::DIRT
+                    } else if b.is_light() {
+                        b
+                    } else {
+                        b.base()
+                    };
                     let layer = b.info().tex[0];
                     if let Some((kind, c)) = biome_colour(world, b, p.origin) {
                         let avg = match packs.average(layer) {
@@ -307,17 +320,22 @@ impl Renderer {
                     None => (f32::from(layer), 1.0),
                 },
             };
-            let scale =
-                if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. } | Texture::Frame(_))
-                {
-                    1.0
-                } else {
-                    p.style.life_scale(t)
-                };
+            let scale = if matches!(
+                p.texture,
+                Texture::Block(_)
+                    | Texture::Marker { .. }
+                    | Texture::Item(_)
+                    | Texture::Leaf { .. }
+                    | Texture::Frame(_)
+            ) {
+                1.0
+            } else {
+                p.style.life_scale(t)
+            };
             // `FireflyParticle.getLightCoords` leaves the sky's out.
             let sky = if p.style == Kind::Firefly { 0.0 } else { crate::entity::sky_light(world, pos).min(1.0) };
             let soft = match p.texture {
-                Texture::Block(b) => {
+                Texture::Block(b) | Texture::Marker { block: b, .. } => {
                     use crate::mesh::material::Coverage;
                     self.block_models.blends(layer as u16, Coverage::block(b) == Coverage::Blend)
                 }
