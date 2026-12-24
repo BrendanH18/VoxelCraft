@@ -644,7 +644,7 @@ impl Renderer {
         let view = (camera.eye, camera.matrix);
         let revisions = || {
             self.visible.iter().filter_map(|v| {
-                let mesh = &self.meshes[v.mesh];
+                let mesh = &self.terrain.meshes[v.mesh];
                 (!mesh.centres.is_empty()).then_some((mesh.revision, v.faces))
             })
         };
@@ -677,7 +677,7 @@ impl Renderer {
                 let checkpoint = (pages.regions.len(), pages.mixed, pages.records);
                 let fits = parts.iter().enumerate().all(|(i, v)| {
                     let view = (order.coarse_from + i) as u32;
-                    order.add_chunk(&self.meshes[v.mesh], view, v.faces, v.origin.into(), forward)
+                    order.add_chunk(&self.terrain.meshes[v.mesh], view, v.faces, v.origin.into(), forward)
                 });
                 if !fits {
                     order.coarse_section = Some(parts[0].key.chunk);
@@ -690,9 +690,9 @@ impl Renderer {
                 }
                 order.coarse_from += parts.len();
             }
-            order.pages.place(&self.device, &self.arena);
+            order.pages.place(&self.device, &self.terrain.arena);
             order.sort_terrain(&self.instance_scratch);
-            stats.blend_copy_bytes += order.pages.gather(encoder, &self.arena);
+            stats.blend_copy_bytes += order.pages.gather(encoder, &self.terrain.arena);
             order.terrain.upload(&self.device, &self.queue, wgpu::BufferUsages::VERTEX);
             stats.blend_bytes += std::mem::size_of_val(&order.terrain.data[..]) as u64;
         }
@@ -765,7 +765,7 @@ impl Renderer {
             match run.source {
                 Source::Terrain => {
                     pass.set_pipeline(&self.world.ordered);
-                    pass.page(order.pages.binding(&self.arena));
+                    pass.page(order.pages.binding(&self.terrain.arena));
                     pass.set_vertex_buffer(0, order.terrain.buffer.as_ref().unwrap().slice(..));
                     pass.draw(0..6, run.range.clone());
                 }

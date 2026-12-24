@@ -4720,7 +4720,7 @@ impl Game {
             Roper::new(b.id, &s.player, b.agent.previous_pos.lerp(s.player.pos, alpha), b.look.1, own)
                 .burning(s.vitals.burning())
         });
-        std::iter::once(own).chain(others).collect()
+        self.host_here().then_some(own).into_iter().chain(others).collect()
     }
 
     pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {

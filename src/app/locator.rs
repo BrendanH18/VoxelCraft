@@ -1,6 +1,6 @@
 //! v1.8 Track 7: the locator bar's game side. The host runs Java's
-//! `ServerWaypointManager` ([`ServerWaypoints`]) once a tick over every
-//! player and every mob of its level, and sends each player what changed:
+//! `ServerWaypointManager` ([`ServerWaypoints`]) once a tick for each
+//! occupied level and sends each player what changed:
 //! the host's own screen and a split-screen player's apply it here, and a
 //! LAN guest gets it as a waypoint packet (LAN tag 29) and applies it to
 //! its own screen's [`ClientWaypoints`], as Java's client does with
@@ -21,12 +21,14 @@ use voxelcraft::waypoints::{
 
 use super::Game;
 use crate::render::ui::Ui;
+use crate::world::terrain::Dimension;
 
-/// The waypoints of the players on this computer, and the host's manager.
+/// The waypoints of the players on this computer and the level managers.
 #[derive(Default)]
 pub(super) struct Locator {
-    /// The host's `ServerWaypointManager` (unused on a guest).
-    server: ServerWaypoints,
+    /// Connections belong to one level. Two levels can have players at
+    /// identical coordinates, or receive the same traveller in turn.
+    servers: Vec<(Dimension, ServerWaypoints)>,
     /// This screen's waypoints: the host's own, or a guest's from its host.
     pub here: ClientWaypoints,
     /// Split-screen players' own, by name.
@@ -35,11 +37,6 @@ pub(super) struct Locator {
     /// and of each split-screen player.
     pub xp: ExperienceDisplay,
     pub seat_xp: BTreeMap<String, ExperienceDisplay>,
-    /// The guests tracked for last tick; a new one is tracked afresh.
-    guests: Vec<PlayerId>,
-    /// The level the manager last ran in: a new level breaks every
-    /// connection first (`ServerLevel.removePlayer`'s `removePlayer`).
-    level: Option<crate::world::terrain::Dimension>,
     /// Gives mobs without a UUID one (Java's entities always have one).
     seed: u64,
 }
@@ -69,13 +66,38 @@ impl Game {
         self.scoreboard.team_of(holder).and_then(|t| t.color)
     }
 
-    /// One server tick of the waypoint manager (the host only): every
-    /// player is a receiver, and every player or mob whose transmit range
-    /// is above zero a waypoint.
+    /// One server tick for the local screens and connected guests. Every
+    /// player or mob whose transmit range is above zero is a waypoint.
     pub(super) fn tick_waypoints(&mut self) {
         if self.lan.client.is_some() {
             return;
         }
+        let mut previous = std::mem::take(&mut self.locator.servers);
+        let mut packets = Vec::new();
+        self.for_occupied_levels(|game| {
+            let mut server = previous
+                .iter()
+                .position(|(d, _)| *d == game.dimension)
+                .map(|i| previous.swap_remove(i).1)
+                .unwrap_or_default();
+            packets.extend(game.level_waypoints(&mut server));
+            game.locator.servers.push((game.dimension, server));
+        });
+        for (_, mut server) in previous {
+            packets.extend(server.update(false, &[], &[]));
+        }
+        // A player and a waypoint can travel together. Break the old
+        // link before opening the new one, regardless of level order.
+        for removing in [true, false] {
+            for (id, packet) in &packets {
+                if (packet.op == waypoints::Op::Untrack) == removing {
+                    self.deliver_waypoint(*id, packet);
+                }
+            }
+        }
+    }
+
+    fn level_waypoints(&mut self, server: &mut ServerWaypoints) -> Vec<(PlayerId, waypoints::Packet)> {
         let enabled = self.gamerules.bool("locator_bar");
         let host_view = self.world.render_distance();
         let mut receivers = Vec::new();
@@ -83,7 +105,7 @@ impl Game {
         let mut players: Vec<(PlayerId, &str, &voxelcraft::session::PlayerSession)> = Vec::new();
         // v1.11 Track 0: a dedicated server's absent host neither sees nor
         // shows a waypoint.
-        if self.has_host() {
+        if self.host_here() {
             players.push((voxelcraft::entity::PlayerId::HOST, self.lan.profile.as_str(), &self.session));
         }
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
@@ -91,18 +113,25 @@ impl Game {
         }
         for &(id, name, s) in &players {
             let spectator = s.mode == voxelcraft::rules::GameMode::Spectator;
-            let view = if id == PlayerId::HOST {
-                host_view
-            } else {
-                self.lan.peers.iter().find(|p| p.profile_name() == Some(name)).map_or(host_view, |p| p.view())
-            };
-            receivers.push(Receiver {
-                id,
-                pos: s.player.pos,
-                spectator,
-                range: waypoints::player_receive_range(s),
-                view_distance: java_view(view.min(host_view)),
-            });
+            let guest = self.lan.peers.iter().find(|p| p.profile_name() == Some(name));
+            let followed = self.split.follow.iter().any(|n| n == name);
+            if followed && !self.locator.seats.contains_key(name) {
+                // A guest can already be tracking stationary waypoints
+                // when their first local view opens. Give the new screen
+                // the initial tracks, even if nothing has moved.
+                server.forget(id);
+                self.locator.seats.entry(name.to_owned()).or_default();
+            }
+            if id == PlayerId::HOST || guest.is_some() || followed {
+                let distance = guest.map_or(host_view, |p| p.view().min(self.settings.render_distance));
+                receivers.push(Receiver {
+                    id,
+                    pos: s.player.pos,
+                    spectator,
+                    range: waypoints::player_receive_range(s),
+                    view_distance: java_view(distance),
+                });
+            }
             let range = waypoints::player_transmit_range(s);
             if range > 0.0 {
                 transmitters.push(Transmitter {
@@ -152,53 +181,21 @@ impl Game {
             let (high, low) = (self.locator.seed ^ self.command_seed, self.locator.seed.rotate_left(29) ^ 0x9E37);
             self.mobs.entities.mobs[i].uuid = Uuid::random(high, low);
         }
-        // A new level: every connection breaks before the new ones form.
-        let mut packets = Vec::new();
-        if self.locator.level != Some(self.dimension) {
-            if self.locator.level.is_some() {
-                packets.extend(self.locator.server.update(false, &receivers, &[]));
-            }
-            self.locator.level = Some(self.dimension);
-        }
-        // A guest new since last tick gets everything afresh.
-        let guests: Vec<PlayerId> = receivers
-            .iter()
-            .map(|r| r.id)
-            .filter(|&id| matches!(self.waypoint_screen(id), WaypointScreen::Guest(_)))
-            .collect();
-        for &id in guests.iter().filter(|id| !self.locator.guests.contains(id)) {
-            self.locator.server.forget(id);
-        }
-        self.locator.guests = guests;
-        packets.extend(self.locator.server.update(enabled, &receivers, &transmitters));
-        for (id, packet) in packets {
-            self.deliver_waypoint(id, &packet);
-        }
-    }
-
-    /// Where a player's waypoint packets go.
-    fn waypoint_screen(&self, id: PlayerId) -> WaypointScreen {
-        if id == PlayerId::HOST {
-            return WaypointScreen::Host;
-        }
-        let Some((name, _)) = self.agents.players.iter().find(|(_, b)| b.id == id) else {
-            return WaypointScreen::None;
-        };
-        if self.pad_view(name).is_some() {
-            return WaypointScreen::Seat(name.clone());
-        }
-        match self.lan.peers.iter().position(|p| p.profile_name() == Some(name)) {
-            Some(i) => WaypointScreen::Guest(i),
-            None => WaypointScreen::None,
-        }
+        server.update(enabled, &receivers, &transmitters)
     }
 
     fn deliver_waypoint(&mut self, id: PlayerId, packet: &waypoints::Packet) {
-        match self.waypoint_screen(id) {
-            WaypointScreen::Host => self.locator.here.apply(packet),
-            WaypointScreen::Seat(name) => self.locator.seats.entry(name).or_default().apply(packet),
-            WaypointScreen::Guest(i) => self.lan.peers[i].send_waypoint(packet),
-            WaypointScreen::None => {}
+        if id == PlayerId::HOST {
+            self.locator.here.apply(packet);
+            return;
+        }
+        let Some((_, name)) = self.spot_of(id) else { return };
+        let guest = self.lan.peers.iter().position(|p| p.profile_name() == Some(name));
+        if self.split.follow.iter().any(|n| n == name) {
+            self.locator.seats.entry(name.to_owned()).or_default().apply(packet);
+        }
+        if let Some(i) = guest {
+            self.lan.peers[i].send_waypoint(packet);
         }
     }
 
@@ -207,13 +204,8 @@ impl Game {
     pub(super) fn locator_client_tick(&mut self) {
         let tick = self.client_ticks as i64;
         self.locator.xp.observe(self.session.vitals.xp.progress(), tick);
-        let seated: Vec<(String, f32)> = self
-            .agents
-            .players
-            .iter()
-            .filter(|(name, b)| b.active && self.pad_view(name).is_some())
-            .map(|(name, b)| (name.clone(), b.agent.session.vitals.xp.progress()))
-            .collect();
+        let seated: Vec<(String, f32)> =
+            self.followed().map(|(name, b)| (name.clone(), b.agent.session.vitals.xp.progress())).collect();
         self.locator.seat_xp.retain(|name, _| seated.iter().any(|(n, _)| n == name));
         self.locator.seats.retain(|name, _| seated.iter().any(|(n, _)| n == name));
         for (name, progress) in seated {
@@ -308,7 +300,7 @@ impl Game {
     /// The entities this computer has, for a `Position` waypoint's point:
     /// a player's or mob's block and eye.
     fn waypoint_entity(&self, id: Uuid) -> Option<(IVec3, DVec3)> {
-        let host = self.has_host().then_some((self.lan.profile.as_str(), &self.session.player));
+        let host = self.host_here().then_some((self.lan.profile.as_str(), &self.session.player));
         let mut players = host.into_iter().chain(
             self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (n.as_str(), &b.agent.session.player)),
         );
@@ -377,11 +369,4 @@ fn sprite(ui: &mut Ui, layer: u16, [x, y, w, h]: [f32; 4], [u0, v0, u1, v1]: [f3
         f32::from(layer),
         [c(16), c(8), c(0), 1.0],
     );
-}
-
-enum WaypointScreen {
-    Host,
-    Seat(String),
-    Guest(usize),
-    None,
 }

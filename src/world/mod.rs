@@ -581,6 +581,9 @@ pub struct World {
     /// Chunks of other players shown in split-screen: loaded and meshed at
     /// the full render distance, like the host's.
     view_centers: Vec<IVec3>,
+    /// Extra spectator views which may see existing chunks but must not
+    /// add loading tickets under `spectators_generate_chunks false`.
+    passive_views: Vec<IVec3>,
     /// v1.10 Track 6 (PLY-03d): the host is a spectator under
     /// `spectators_generate_chunks` false (Java's `ChunkMap.skipPlayer`):
     /// its view loads and generates nothing, and shows what is loaded.
@@ -607,11 +610,17 @@ pub struct World {
     /// v1.7 Track 4 (DEF-05): the resource packs' colour maps the meshes
     /// were made with ([`biome_tint::pack_generation`]).
     pack_tints: u32,
-    /// v1.0 final F11: a level nobody is in (see [`tickets`]): no host
-    /// view to stream, mesh or keep; only what its tickets reach loads.
+    /// No local view to stream or mesh. Players and tickets still load
+    /// their surroundings. A level viewed without the host is foreground
+    /// for streaming only, not for simulation.
     background: bool,
+    /// Viewed levels share the frame's worker queue and light budgets.
+    stream_shares: u32,
     /// Whether meshing was on before [`World::set_background`] turned it off.
     meshes_when_viewed: bool,
+    /// Mesh updates were discarded since the last upload. A level may
+    /// close and reopen between two frames, while its old store exists.
+    reset_meshes: bool,
     /// v1.0 final F11: the level's loading tickets (Java chunk, level).
     ticket_loads: Vec<(IVec2, i32)>,
     remote: bool,
@@ -858,6 +867,13 @@ fn column_of(chunk: IVec3) -> IVec2 {
     IVec2::new(chunk.x, chunk.z)
 }
 
+/// Two cameras or tickets sharing a level can be millions of blocks
+/// apart. A wrapped square would put a distant column inside the view.
+fn column_distance_squared(a: IVec3, b: IVec3) -> i32 {
+    let (dx, dz) = (i64::from(a.x - b.x), i64::from(a.z - b.z));
+    (dx * dx + dz * dz).min(i64::from(i32::MAX)) as i32
+}
+
 /// Where the padded mesh region's cells come from along one axis: the
 /// neighbouring chunk (0 below, 1 this chunk, 2 above), its first local
 /// coordinate and how many cells it supplies.
@@ -1087,10 +1103,7 @@ impl World {
         let mut chunks: Vec<_> = self
             .chunks
             .iter()
-            .filter(|(p, _)| {
-                let d = (**p - center).with_y(0);
-                d.length_squared() <= radius * radius
-            })
+            .filter(|(p, _)| column_distance_squared(**p, center) <= radius * radius)
             .map(|(&p, s)| (p, s.data.clone()))
             .collect();
         chunks.sort_unstable_by_key(|(p, _)| {
@@ -1290,6 +1303,7 @@ impl World {
             hold_unloads: false,
             agent_radius: 4,
             view_centers: Vec::new(),
+            passive_views: Vec::new(),
             spectator_view: false,
             render_distance,
             activity: Default::default(),
@@ -1307,7 +1321,9 @@ impl World {
             biome_edits: Default::default(),
             pack_tints: biome_tint::pack_generation(),
             background: false,
+            stream_shares: 1,
             meshes_when_viewed: meshes_enabled,
+            reset_meshes: false,
             ticket_loads: Vec::new(),
             remote: false,
             light_updates: Default::default(),
@@ -1550,6 +1566,11 @@ impl World {
         !self.mesh_uploads.is_empty() || !self.mesh_removals.is_empty()
     }
 
+    /// Call before draining the first batch after reopening a local view.
+    pub fn take_mesh_reset(&mut self) -> bool {
+        std::mem::take(&mut self.reset_meshes)
+    }
+
     /// Only World may add or reorder uploads. Chunk slots cache their
     /// positions in the queue. Unload (None) precedes any reload at the
     /// same address, even in one frame. An empty mesh is still an upload.
@@ -1574,8 +1595,10 @@ impl World {
         self.dirty.len()
     }
 
+    /// Thread budget used to bound this level's in-flight jobs. All
+    /// levels of a world already submit to the same worker pool.
     pub fn worker_threads(&self) -> usize {
-        self.workers.pool.threads
+        self.workers.pool.threads.div_ceil(self.stream_shares as usize)
     }
 
     /// Horizontal chunk distance² to the nearest view (the host's or a
@@ -1584,10 +1607,8 @@ impl World {
         let c = self.center.unwrap_or(IVec3::ZERO);
         std::iter::once(c)
             .chain(self.view_centers.iter().copied())
-            .map(|c| {
-                let (dx, dz) = (pos.x - c.x, pos.z - c.z);
-                dx * dx + dz * dz
-            })
+            .chain(self.passive_views.iter().copied())
+            .map(|c| column_distance_squared(pos, c))
             .min()
             .unwrap_or(0)
     }
@@ -1602,7 +1623,7 @@ impl World {
         }
         let c = self.center.unwrap_or(IVec3::ZERO);
         let dy = (pos.y - c.y) * 3 / 2;
-        self.horizontal_dist2(pos) * 2 + dy * dy
+        self.horizontal_dist2(pos).saturating_mul(2).saturating_add(dy.saturating_mul(dy))
     }
 
     /// Chunks within this radius are meshed and drawn.
@@ -1612,27 +1633,12 @@ impl World {
             && self.horizontal_dist2(pos) <= self.render_distance * self.render_distance
     }
 
-    /// Loaded radius is one ring larger than the mesh radius so every meshed
-    /// chunk has all of its neighbours.
-    fn in_load_range(&self, pos: IVec3) -> bool {
-        let r = self.render_distance as f32 + 1.5;
-        (!self.background && (self.horizontal_dist2(pos) as f32) <= r * r)
-            || self.agent_centers.iter().any(|c| {
-                let d = (pos - *c).with_y(0);
-                d.length_squared() <= self.agent_radius * self.agent_radius
-            })
-            || self.ticket_loaded(pos)
-    }
-
     /// Extra hysteresis before unloading so walking back and forth across a
     /// chunk border doesn't thrash.
     fn in_keep_range(&self, pos: IVec3) -> bool {
         let r = self.render_distance + 3;
         (!self.background && self.horizontal_dist2(pos) <= r * r)
-            || self.agent_centers.iter().any(|c| {
-                let d = (pos - *c).with_y(0);
-                d.length_squared() <= (self.agent_radius + 1) * (self.agent_radius + 1)
-            })
+            || self.agent_centers.iter().any(|&c| column_distance_squared(pos, c) <= (self.agent_radius + 1).pow(2))
             || self.ticket_loaded(pos)
     }
 
@@ -1661,17 +1667,26 @@ impl World {
         })
     }
 
-    /// v1.0 final F11: makes this a level nobody is in (`true`): the host's
-    /// view no longer loads, keeps or meshes anything, so only what its
-    /// tickets ([`World::set_tickets`]) reach stays loaded, and nothing is
-    /// meshed. `false` makes it the viewed level again: every loaded chunk
-    /// is meshed afresh for the renderer, which kept none of it.
+    pub fn is_background(&self) -> bool {
+        self.background
+    }
+
+    /// After its last local view closes (`true`), only what the level's
+    /// players and tickets reach stays loaded and nothing is meshed.
+    /// Reopening a view (`false`) meshes the loaded chunks afresh. Changing
+    /// which player is the host while a view stays open preserves them.
     pub fn set_background(&mut self, background: bool) {
         if background == self.background {
             return;
         }
         self.background = background;
         if background {
+            self.reset_meshes = true;
+            self.view_centers.clear();
+            self.passive_views.clear();
+            self.spectator_view = false;
+            self.set_stream_shares(1);
+            self.stream_light_budget = None;
             self.meshes_when_viewed = self.meshes_enabled;
             self.meshes_enabled = false;
             self.dirty.clear();
@@ -1698,7 +1713,11 @@ impl World {
             // Streaming is planned again only when a ticket reaches (or
             // reached) past what the host's view keeps loaded anyway: a
             // pearl flying near the host changes nothing there.
-            let replan = self.background || self.beyond_view(&loads) || self.beyond_view(&self.ticket_loads);
+            let replan = self.background
+                || self.spectator_view
+                || !self.passive_views.is_empty()
+                || self.beyond_view(&loads)
+                || self.beyond_view(&self.ticket_loads);
             self.ticket_loads = loads;
             if replan {
                 self.center = None;
@@ -2596,10 +2615,16 @@ impl World {
             let own = (!self.spectator_view).then_some(center);
             own.into_iter().chain(self.view_centers.iter().copied()).collect()
         };
+        // One ring of neighbours for the outermost meshes. Use only the
+        // loading eye's disc: the nearest eye may be a passive spectator
+        // and must not fill in the corners of this bounding square.
+        let load_radius = self.render_distance as f32 + 1.5;
         for c in views {
             for dz in -r..=r {
-                let row = (-r..=r).map(|dx| column_of(c) + IVec2::new(dx, dz));
-                columns.extend(row.filter(|&c| self.in_load_range(at(c))));
+                let row = (-r..=r).map(|dx| IVec2::new(dx, dz));
+                columns.extend(
+                    row.filter(|d| d.length_squared() as f32 <= load_radius * load_radius).map(|d| column_of(c) + d),
+                );
             }
         }
         let r = self.agent_radius;
@@ -2912,18 +2937,32 @@ impl World {
         self.update_players(player, &[]);
     }
 
-    /// Stream the host view and the union of agents' smaller simulation ranges.
-    /// Agent-only chunks remain unmeshed outside the host's view distance.
     /// Other players seen in split-screen views: their surroundings load and
     /// mesh at the render distance too (applied on the next update).
     pub fn set_viewers(&mut self, viewers: &[DVec3]) {
-        let mut centers: Vec<_> = viewers.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
-        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        centers.dedup();
-        if centers != self.view_centers {
-            self.view_centers = centers;
+        self.set_split_viewers(viewers, &[]);
+    }
+
+    /// `passive` spectators add no loading tickets, as for the main view.
+    pub fn set_split_viewers(&mut self, viewers: &[DVec3], passive: &[DVec3]) {
+        let centers = |points: &[DVec3]| {
+            let mut centers: Vec<_> = points.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
+            centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+            centers.dedup();
+            centers
+        };
+        let (views, passive) = (centers(viewers), centers(passive));
+        if views != self.view_centers || passive != self.passive_views {
+            self.view_centers = views;
+            self.passive_views = passive;
             self.center = None;
         }
+    }
+
+    /// Share the in-flight budget among visible levels. Jobs already
+    /// queued keep the result channel of the level that issued them.
+    pub fn set_stream_shares(&mut self, levels: u32) {
+        self.stream_shares = levels.max(1);
     }
 
     /// v1.10 Track 6 (PLY-03d): whether the host's view is a spectator's
@@ -2939,13 +2978,13 @@ impl World {
 
     pub fn update_players(&mut self, player: DVec3, agents: &[DVec3]) {
         self.set_simulation_players(std::iter::once(player).chain(agents.iter().copied()));
-        let mut centers: Vec<_> = agents.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
-        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        centers.dedup();
-        if centers != self.agent_centers {
-            self.agent_centers = centers;
-            self.center = None;
-        }
+        self.update_viewed(player, agents);
+    }
+
+    /// Stream around the first eye and any split views without making
+    /// that eye a host for simulation. The level tick registers players.
+    pub fn update_viewed(&mut self, player: DVec3, agents: &[DVec3]) {
+        self.set_player_centers(agents);
         let center = chunk_of(player.floor().as_ivec3());
         if self.center != Some(center) {
             self.recenter(center);
@@ -2975,7 +3014,7 @@ impl World {
                 }
             }
         }
-        let threads = self.workers.pool.threads;
+        let threads = self.worker_threads();
         let rows = self.column_chunks() as usize;
         let queued = self.column_queue.after_frame(self.gen_in_flight.len() / rows, threads, COLUMN_QUEUE) * rows;
         let cap = self.mesh_queue.after_frame(self.mesh_in_flight, threads, MESH_QUEUE);
@@ -3011,7 +3050,7 @@ impl World {
         let frame = self.streamed.replace(now).map_or(std::time::Duration::ZERO, |last| now - last);
         let settled = match self.stream_light_budget {
             Some(budget) => {
-                let share = (frame / LIGHT_FRAME_SHARE).min(budget * LIGHT_BUDGET_STRETCH);
+                let share = (frame / LIGHT_FRAME_SHARE / self.stream_shares).min(budget * LIGHT_BUDGET_STRETCH);
                 self.update_block_light_within(budget.max(share))
             }
             None => {
@@ -3328,6 +3367,87 @@ mod tests {
     use super::*;
     use crate::player::{MoveInput, Player};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_passive_split_eye_draws_loaded_chunks_without_extending_the_load_list() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        let corner = IVec3::new(4, 2, 4);
+        let at = |c: IVec3| c.as_dvec3() * f64::from(CHUNK_SIZE_I);
+        w.recenter(home);
+        let before = w.load_list.clone();
+        w.set_split_viewers(&[], &[at(corner)]);
+        w.recenter(home);
+        assert!(w.in_mesh_range(corner) && w.in_keep_range(corner));
+        assert!(!w.load_list.contains(&corner));
+        assert_eq!(w.load_list.len(), before.len());
+        assert!(w.load_list.iter().all(|p| before.contains(p)));
+        w.set_spectator_view(true);
+        w.recenter(home);
+        assert!(w.load_list.is_empty());
+        w.set_split_viewers(&[at(corner)], &[]);
+        w.recenter(home);
+        assert!(w.load_list.contains(&corner) && !w.load_list.contains(&home));
+    }
+
+    #[test]
+    fn a_viewed_level_keeps_only_the_landing_areas_after_a_long_trip() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        // Squaring a difference of 65,536 chunks used to wrap to zero.
+        let far = home + IVec3::X * 65_536;
+        let at = far.as_dvec3() * f64::from(CHUNK_SIZE_I);
+        w.set_player_centers(&[at]);
+        w.recenter(home);
+        assert!(w.in_keep_range(far));
+        assert!(!w.in_mesh_range(far));
+        assert!(w.priority(far) > w.priority(home));
+        w.set_viewers(&[at]);
+        w.recenter(home);
+        assert!(w.in_mesh_range(home) && w.in_mesh_range(far));
+        w.set_viewers(&[]);
+        w.recenter(far);
+        assert!(!w.in_keep_range(home));
+    }
+
+    #[test]
+    fn a_viewed_level_streams_without_registering_a_host_and_remeshes_on_reopen() {
+        let generator = Arc::new(Generator::with_generation(7, terrain::Dimension::Overworld, terrain::Generation::V1));
+        let mut w = World::new(generator, Default::default(), 2);
+        let all = w.worker_threads();
+        let pos = DVec3::new(512.5, 80., 512.5);
+        let center = chunk_of(pos.floor().as_ivec3());
+        w.set_simulation_players_with_host(None, [pos], [false, false]);
+        w.set_background(true);
+        for _ in 0..2 {
+            w.set_background(false);
+            assert!(w.take_mesh_reset());
+            assert!(!w.take_mesh_reset());
+            w.set_stream_shares(2);
+            assert_eq!(w.worker_threads(), all.div_ceil(2));
+            let deadline = Instant::now() + Duration::from_secs(40);
+            let mut uploaded = false;
+            loop {
+                w.update_viewed(pos, &[pos]);
+                for (p, mesh) in w.drain_mesh_updates() {
+                    uploaded |= p == center && mesh.is_some();
+                }
+                if w.pending_jobs() == 0 && w.dirty.is_empty() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "viewed level never settled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(uploaded && w.simulation_host_away && w.simulation_host.is_none());
+            assert!(!w.is_loaded(IVec3::new(0, 80, 0)));
+            w.set_background(false);
+            assert!(!w.take_mesh_reset(), "a continuous view retains its terrain");
+            w.set_background(true);
+            w.update_background();
+            assert_eq!(w.worker_threads(), all);
+            assert!(!w.has_mesh_updates());
+        }
+    }
 
     /// Streams the world around `at` until all jobs are done. Generation 1
     /// terrain: generation 2's springs pour while these scenes run.

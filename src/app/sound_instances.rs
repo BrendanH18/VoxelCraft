@@ -119,20 +119,7 @@ impl Game {
             })
             .collect();
         self.audio.update(&self.session.player, &self.world, rain, &others, dt);
-        self.agent_sounds();
-        for i in 0..self.levels.len() {
-            let viewed = self.audio.listens_to(self.levels[i].dimension);
-            if viewed || self.levels[i].players.values().any(|b| !b.agent.events.is_empty()) {
-                self.with_level(i, |g| {
-                    g.agent_sounds();
-                    // Footsteps and swimming strokes use the interpolated
-                    // movement that also drives each view's hand animation.
-                    if viewed {
-                        g.animate_hands(dt as f32, alpha, paused);
-                    }
-                });
-            }
-        }
+        self.animate_players(dt as f32, alpha, paused);
     }
 
     /// R18: this tick's sound instances (`SoundEngine.tickInGameSound`):

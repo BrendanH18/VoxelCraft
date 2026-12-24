@@ -640,13 +640,13 @@ fn multiple_bindings(r: &mut Renderer) {
     };
     r.upload_mesh(IVec3::ZERO, mesh());
     let reference = capture(r, &p);
-    assert_eq!(r.meshes.len(), 1);
+    assert_eq!(r.terrain.meshes.len(), 1);
     assert_eq!(r.stats.blend_copy_bytes, 0);
     r.clear_world();
-    assert_eq!(r.arena.capacity_bytes(), 0);
-    r.arena.limit_for_test(17);
+    assert_eq!(r.terrain.arena.capacity_bytes(), 0);
+    r.terrain.arena.limit_for_test(17);
     r.upload_mesh(IVec3::ZERO, mesh());
-    assert_eq!(r.meshes.len(), 3);
+    assert_eq!(r.terrain.meshes.len(), 3);
     assert_eq!(capture(r, &p), reference);
     assert_eq!((r.stats.meshes, r.stats.visible, r.stats.sorted_faces), (1, 1, 31));
     assert_eq!(r.stats.gpu_used_bytes, (32 + 6) * arena::QUAD_BYTES);
@@ -675,12 +675,12 @@ fn multiple_bindings(r: &mut Renderer) {
     r.upload_mesh(IVec3::ZERO, glass());
     let plain = capture(r, &p);
     assert_ne!(pixel(&plain, 192, 96, 54), pixel(&reference, 192, 96, 54));
-    assert_eq!(r.meshes.len(), 1);
+    assert_eq!(r.terrain.meshes.len(), 1);
     assert_eq!(r.stats.gpu_used_bytes, 2 * arena::QUAD_BYTES);
     r.upload_mesh(IVec3::ZERO, mesh());
     r.upload_mesh(IVec3::ZERO, MeshData::default());
-    assert!(r.meshes.is_empty());
-    assert_eq!(r.arena.used_bytes(), 0);
+    assert!(r.terrain.meshes.is_empty());
+    assert_eq!(r.terrain.arena.used_bytes(), 0);
 }
 
 /// A full-screen wall just ahead of the near plane must not obscure
@@ -982,6 +982,120 @@ fn independent_views(r: &mut Renderer) {
     r.clear_world();
 }
 
+/// Identical cameras and section keys, different geometry and skies. The
+/// second eye must not clear the first one's shadows or water history.
+fn independent_levels(r: &mut Renderer) {
+    use Dimension::{Nether, Overworld};
+    r.clear_world();
+    let views = Viewport::split(r.size(), 2, false);
+    let draw = |r: &mut Renderer, eyes: &[(Dimension, usize)]| {
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for &(dimension, i) in eyes {
+            let mut p = scene();
+            p.dimension = dimension;
+            p.camera.z = 16.9;
+            r.draw_view(&mut frame, &p, views[i], None);
+        }
+        r.end_frame(frame);
+        r.take_readback().unwrap().2
+    };
+    let rect = |i: usize| {
+        let v = views[i];
+        let stride = 4 * v.width as usize;
+        stride * v.y as usize..stride * (v.y + v.height) as usize
+    };
+    // Start with each reference in isolation. A stone face takes the
+    // glass's place in the second world.
+    r.upload_mesh(IVec3::ZERO, glass());
+    let top = draw(r, &[(Overworld, 0)]);
+    let first_revision = r.terrain.meshes[0].revision;
+    let used = r.terrain.arena.used_bytes();
+    let stone = || {
+        let mut m = glass();
+        m.quads[1][1] = u32::from(tex::STONE) | 0xff00;
+        m.face_quads[TRANSLUCENT][group(TRANSLUCENT, 4)] = 0;
+        m.face_quads[OPAQUE][group(OPAQUE, 4)] = 2;
+        m
+    };
+    r.select_terrain(Nether);
+    r.upload_mesh(IVec3::ZERO, stone());
+    assert_ne!(r.terrain.meshes[0].revision, first_revision);
+    assert_eq!(r.gpu_memory().chunk_arena.0, used + r.terrain.arena.used_bytes());
+    for y in Nether.chunk_rows().filter(|&y| y != 0) {
+        r.upload_mesh(IVec3::Y * y, MeshData::default());
+    }
+    let bottom = draw(r, &[(Nether, 1)]);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Nether).complete, 1);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Overworld).complete, 0);
+    let both = [(Overworld, 0), (Nether, 1)];
+    for _ in 0..2 {
+        let split = draw(r, &both);
+        assert!(split[rect(0)] == top[rect(0)]);
+        assert!(split[rect(1)] == bottom[rect(1)]);
+        assert_eq!(r.stats.sorted_faces, 1);
+        assert!(r.water.remembers_view(0));
+    }
+    assert_eq!(r.stats.shadow_hits, usize::from(r.sun_supported));
+    assert_eq!(r.stats.shadow_refreshes, 0);
+    assert_eq!(r.stats.blend_cache_hits, 2);
+    // Interleaved seats can be submitted one level at a time. Every
+    // rectangle, covering column count and shadow cache keeps its slot.
+    let three = Viewport::split(r.size(), 3, false);
+    let grouped = |r: &mut Renderer, order: [usize; 3]| {
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for slot in order {
+            let mut p = scene();
+            p.dimension = if slot == 1 { Nether } else { Overworld };
+            p.camera.z = 16.9;
+            p.effects.ambient_occlusion = Quality::Medium;
+            p.effects.bloom = Quality::Medium;
+            p.coverage = r.terrain_coverage(2, p.camera, p.dimension);
+            r.draw_view_at(&mut frame, slot, &p, three[slot], None);
+        }
+        r.end_frame(frame);
+        r.take_readback().unwrap().2
+    };
+    // Start with empty images, as when a second local eye joins the
+    // host's level while the intervening slot is elsewhere or in transit.
+    if let Some(post) = &mut r.post {
+        post.release();
+    }
+    let by_level = grouped(r, [0, 2, 1]);
+    assert!(by_level == grouped(r, [0, 1, 2]));
+    assert_eq!(r.stats.coverage.map(|c| c.complete), [0, 1, 0, 0]);
+    assert_eq!(r.stats.shadow_hits, 2 * usize::from(r.sun_supported));
+    assert_eq!(r.stats.meshes, 2);
+    // Change one world, then take its last view away. No stale face
+    // and no redundant uploads for the one that stays.
+    r.select_terrain(Nether);
+    r.remove_mesh(IVec3::ZERO);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Nether).complete, 0);
+    let changed = draw(r, &both);
+    assert!(changed[rect(0)] == top[rect(0)]);
+    assert!(changed[rect(1)] != bottom[rect(1)]);
+    assert_eq!(r.stats.shadow_hits, usize::from(r.sun_supported));
+    r.retain_terrain(Overworld, &[]);
+    assert!(r.other_terrain.is_empty());
+    assert_eq!(r.gpu_memory().chunk_arena.0, used);
+    r.request_readback();
+    let mut frame = r.begin_frame().unwrap();
+    let mut p = scene();
+    p.camera.z = 16.9;
+    r.draw_view(&mut frame, &p, views[0], None);
+    let (w, h) = (views[1].width as f32, views[1].height as f32);
+    let mut panel = ui::Ui::with_scale(w, h, 1.);
+    panel.rect(0., 0., w, h, ui::WHITE);
+    r.draw_panel(&mut frame, 1, views[1], &panel.verts);
+    r.end_frame(frame);
+    let panel = r.take_readback().unwrap().2;
+    assert!(panel[rect(0)] == top[rect(0)]);
+    assert!(panel[rect(1)].iter().all(|&b| b == 255));
+    assert_eq!(r.stats.views, 2);
+    r.clear_world();
+}
+
 fn restore_and_split(r: &mut Renderer) {
     let mut p = scene();
     let mut ui = ui::Ui::with_scale(192., 108., 1.);
@@ -997,7 +1111,7 @@ fn restore_and_split(r: &mut Renderer) {
     assert!(!r.render(&p));
     assert!(r.skipped_frames > 0);
     assert_eq!(r.queue.take_bytes(), (0, 0));
-    assert_eq!(r.arena.take_traffic(), (0, 0));
+    assert_eq!(r.terrain.arena.take_traffic(), (0, 0));
     assert_eq!(capture(r, &p).len(), 192 * 108 * 4);
     // X11 acknowledges the request before a window manager has necessarily
     // applied it. Query the server until we can lay out the new view.
@@ -1243,6 +1357,7 @@ fn window_and_reduced_device() {
         spectator_views(&mut r);
         player_shots(&mut r);
         independent_views(&mut r);
+        independent_levels(&mut r);
         shrink_during_recovery(&mut r);
     }
 }

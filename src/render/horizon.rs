@@ -100,7 +100,11 @@ impl Columns {
 
 impl Renderer {
     pub fn terrain_coverage(&self, rd: i32, eye: DVec3, dimension: Dimension) -> Coverage {
-        self.columns.measure(rd, eye, dimension)
+        // Atmosphere is computed before draw_view selects the level.
+        std::iter::once(&self.terrain)
+            .chain(&self.other_terrain)
+            .find(|t| t.dimension == dimension)
+            .map_or_else(|| Columns::default().measure(rd, eye, dimension), |t| t.columns.measure(rd, eye, dimension))
     }
 }
 

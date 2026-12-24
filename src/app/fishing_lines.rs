@@ -48,6 +48,9 @@ impl Game {
         let own = self.own_id();
         let tip = |owner: PlayerId| {
             let angler = if owner == own {
+                if !self.host_here() {
+                    return None;
+                }
                 let (session, selected) = (&self.session, self.body.actions.selected);
                 let main = session.inventory.get(selected);
                 let look = self.hand.appearance(&session.vitals, alpha, [None; 4], main, None);
@@ -108,6 +111,7 @@ mod tests {
     #[test]
     fn each_view_ties_the_lines_to_the_right_rods() {
         let (mut game, dir) = open_test_server("fishing-lines");
+        game.server = None;
         let at = DVec3::new(0.5, 90.0, 0.5);
         let rod = Some(Stack::new(Item::FISHING_ROD, 1));
         game.agents.insert("Alex".into(), Agent::new(at + DVec3::X * 6.0));

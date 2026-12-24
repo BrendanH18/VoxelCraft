@@ -781,7 +781,7 @@ impl Game {
             self.swap_level(&mut level);
             // The other players stay in the level left.
             self.part_players(&mut level.players, from, to, keep);
-            level.world.set_background(true);
+            level.set_viewed(self.split.views_level(&level.players));
             self.world.set_background(false);
             self.world.set_render_distance(self.settings.render_distance);
             self.world.set_simulation_distance(self.settings.simulation_distance);
@@ -795,7 +795,7 @@ impl Game {
             let loot_sequences = std::mem::take(&mut self.world.loot_sequences);
             let maps = std::mem::take(&mut self.world.maps);
             let other = self.world.level_source().open(to, chunks, self.settings.render_distance);
-            let mut left = std::mem::replace(&mut self.world, other);
+            let left = std::mem::replace(&mut self.world, other);
             self.world.maps = maps;
             self.world.loot_sequences = loot_sequences;
             self.world.set_simulation_distance(self.settings.simulation_distance);
@@ -806,7 +806,6 @@ impl Game {
             let mut staying = std::mem::take(&mut self.agents.players);
             self.part_players(&mut staying, from, to, keep);
             if keep {
-                left.set_background(true);
                 let mut level = super::levels::Level::new(
                     from,
                     left,
@@ -815,6 +814,8 @@ impl Game {
                     std::mem::take(&mut self.empty_time),
                 );
                 level.players = staying;
+                self.swap_presentation(&mut level);
+                level.set_viewed(self.split.views_level(&level.players));
                 std::mem::swap(&mut level.tap, &mut self.audio.tap);
                 std::mem::swap(&mut level.effects, &mut self.lan.effects);
                 std::mem::swap(&mut level.horns, &mut self.lan.horns);
@@ -832,10 +833,23 @@ impl Game {
             }
         }
         self.sync_listeners();
-        if let Some(renderer) = self.renderer.get_mut() {
-            renderer.clear_world();
+        if keep {
+            // Other eyes can still be using both levels' resident terrain.
+            if let Some(renderer) = self.renderer.get_mut() {
+                renderer.leave_dimension();
+            }
+        } else {
+            if let Some(renderer) = self.renderer.get_mut() {
+                renderer.clear_world();
+            }
+            self.particles.clear();
+            self.mobs.sign_text = Default::default();
+            self.mobs.table_books = Default::default();
+            self.weathering = Default::default();
+            self.sky_memory = Default::default();
+            self.end_flash = Default::default();
         }
-        self.particles.clear();
+        self.view.lightmap = Default::default();
         // v1.10 Track 1: the guests left behind are in a background level
         // now; their IDs stay reserved.
         self.refresh_away_ids();

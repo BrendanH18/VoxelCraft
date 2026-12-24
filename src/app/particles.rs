@@ -1,5 +1,5 @@
 //! Client visual tick: consume shared gameplay requests and sample animation
-//! ticks around the cameras. One pool is shared by every split-screen view.
+//! ticks around the cameras. Views of one level share its particle pool.
 
 use super::Game;
 use crate::particles::Request;
@@ -53,23 +53,28 @@ impl Game {
             return;
         }
         let agents = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
-        let seen = std::iter::once(&self.session).chain(agents);
+        let seen = self.host_here().then_some(&self.session).into_iter().chain(agents);
         let seen = seen.filter(|s| s.mode != voxelcraft::rules::GameMode::Spectator).map(|s| s.player.pos);
         self.mobs.table_books.tick(&self.world, &seen.collect::<Vec<_>>());
     }
 
     pub(super) fn tick_particles(&mut self) {
         let setting = self.settings.particles;
+        let host = self.host_here();
         self.particles.thundering = self.dimension.can_have_weather() && self.weather.is_thundering();
         self.particles.day_ticks = (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32;
         self.particles.tick(&self.world, setting);
-        self.bubble_column_entry_sound();
+        if host {
+            self.bubble_column_entry_sound();
+        }
         self.tick_table_books();
         let mut centers = [self.session.player.pos; super::split::MAX_VIEWS];
         let mut markers = [None; super::split::MAX_VIEWS];
-        markers[0] = self.session.marker_block(self.body.actions.selected).map(|block| (self.session.id, block));
-        let mut count = 1;
-        for (_, bot) in self.followed() {
+        if host {
+            markers[0] = self.session.marker_block(self.body.actions.selected).map(|block| (self.session.id, block));
+        }
+        let mut count = usize::from(host);
+        for (_, bot) in self.followed_here() {
             centers[count] = bot.agent.session.player.pos;
             markers[count] =
                 bot.agent.session.marker_block(bot.agent.selected).map(|block| (bot.agent.session.id, block));
@@ -141,7 +146,7 @@ impl Game {
                 self.particles.rain(
                     &self.world,
                     center,
-                    self.weather.strength,
+                    if self.dimension.has_sky() { self.weather.strength } else { 0.0 },
                     setting,
                     self.settings.enhanced_graphics,
                 );
@@ -192,7 +197,7 @@ impl Game {
         // v1.14 Track 8: everyone's sprint dust; a guest's copy of another
         // player has no motion of its own, so theirs is how far they came.
         let spectator = voxelcraft::rules::GameMode::Spectator;
-        if self.session.mode != spectator && !self.session.vitals.is_dead() {
+        if host && self.session.mode != spectator && !self.session.vitals.is_dead() {
             let player = &self.session.player;
             self.particles.player_motes(&self.world, player, player.vel / 20.0, setting);
             self.particles.stepping(&self.world, player, setting);
@@ -209,7 +214,9 @@ impl Game {
                 }
             }
         }
-        self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);
+        if host {
+            self.particles.effects(self.session.player.pos, &self.session.vitals.effects, setting);
+        }
         for bot in self.agents.players.values().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
             if centers.iter().any(|p| p.distance_squared(bot.agent.session.player.pos) <= 32.0 * 32.0) {
                 self.particles.effects(bot.agent.session.player.pos, &bot.agent.session.vitals.effects, setting);

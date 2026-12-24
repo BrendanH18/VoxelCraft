@@ -369,9 +369,27 @@ fn color_pass<'e>(
     )
 }
 
+/// A level's cameras can be submitted out of slot order. A skipped slot
+/// may be a loading panel with no world images to allocate.
+fn view_images<T>(
+    views: &mut Vec<Option<T>>,
+    slot: usize,
+    fits: impl FnOnce(&T) -> bool,
+    make: impl FnOnce() -> T,
+) -> &mut T {
+    if views.len() <= slot {
+        views.resize_with(slot + 1, || None);
+    }
+    let view = &mut views[slot];
+    if view.as_ref().is_some_and(|v| !fits(v)) {
+        *view = None;
+    }
+    view.get_or_insert_with(make)
+}
+
 pub(super) struct Post {
     kit: Kit,
-    views: Vec<Images>,
+    views: Vec<Option<Images>>,
     occlusion: occlusion::Occlusion,
     contact: contact::Contact,
     tint: tint::Tint,
@@ -452,12 +470,7 @@ impl Post {
             opaque: (kit.image("opaque colour", size, FORMAT), kit.image("opaque depth", size, DEPTH_FORMAT)),
             size,
         };
-        if slot >= self.views.len() {
-            self.views.push(make(&self.kit));
-        } else if self.views[slot].size != size {
-            self.views[slot] = make(&self.kit);
-        }
-        self.views[slot].clone()
+        view_images(&mut self.views, slot, |i| i.size == size, || make(&self.kit)).clone()
     }
 }
 
@@ -629,6 +642,18 @@ fn world_pass<'e>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_loading_panel_between_eyes_needs_no_images() {
+        let mut views = Vec::new();
+        super::view_images(&mut views, 0, |_| true, || 100);
+        super::view_images(&mut views, 2, |_| true, || 200);
+        assert_eq!(views, [Some(100), None, Some(200)]);
+        super::view_images(&mut views, 1, |_| true, || 300);
+        super::view_images(&mut views, 2, |&size| size == 200, || panic!("valid images should be reused"));
+        super::view_images(&mut views, 0, |&size| size == 90, || 90);
+        assert_eq!(views, [Some(90), Some(300), Some(200)]);
+    }
+
     /// Every stage's shader against the globals and images it is given.
     #[test]
     fn stage_shaders_parse_and_validate() {

@@ -620,7 +620,7 @@ impl Worker {
 /// just been made is neutral.
 #[derive(Default)]
 pub(super) struct Hue {
-    views: Vec<View>,
+    views: Vec<Option<View>>,
     worker: Option<Worker>,
     failed: bool,
     leases: u64,
@@ -631,14 +631,23 @@ impl Hue {
         self.views.truncate(count);
     }
 
+    pub fn reset(&mut self, slot: usize) {
+        if let Some(view) = self.views.get_mut(slot) {
+            *view = None;
+        }
+    }
+
     /// View `slot`'s light levels, one texel a cell in the hue volume's
     /// place: 0 to 1 for levels 0 to 15. Volumetric fog's halos read them.
     pub(super) fn levels(&self, slot: usize) -> Option<&wgpu::TextureView> {
-        self.views.get(slot).map(|v| &v.levels_view)
+        self.views.get(slot)?.as_ref().map(|v| &v.levels_view)
     }
 
     fn receive(&mut self, queue: &Uploads, solved: Solved) {
-        let Some(view) = self.views.get_mut(solved.view).filter(|v| v.lease == solved.lease) else { return };
+        let Some(view) = self.views.get_mut(solved.view).and_then(Option::as_mut).filter(|v| v.lease == solved.lease)
+        else {
+            return;
+        };
         for (brick, texels) in view.field.accept(solved.bricks) {
             view.write(queue, brick, texels.as_deref().unwrap_or(&BLANK));
         }
@@ -659,20 +668,23 @@ impl Hue {
             self.failed = self.worker.is_none();
         }
         let (jobs, solved) = self.worker.as_ref().map(|w| (w.jobs.clone(), w.solved.clone()))?;
-        while self.views.len() <= slot {
+        if self.views.len() <= slot {
+            self.views.resize_with(slot + 1, || None);
+        }
+        if self.views[slot].is_none() {
             self.leases += 1;
-            self.views.push(View::new(device, self.leases));
+            self.views[slot] = Some(View::new(device, self.leases));
         }
         for done in solved.try_iter() {
             self.receive(queue, done);
         }
-        let view = &mut self.views[slot];
+        let view = self.views[slot].as_mut()?;
         for brick in view.field.follow(eye, world) {
             // The brick that takes this place hasn't been solved yet.
             view.write(queue, brick, &BLANK);
         }
         loop {
-            let view = &mut self.views[slot];
+            let view = self.views[slot].as_mut()?;
             while let Some(job) = view.field.job(eye) {
                 jobs.send(Job { view: slot, lease: view.lease, ..job }).ok()?;
             }
@@ -682,7 +694,7 @@ impl Hue {
             let done = solved.recv().ok()?;
             self.receive(queue, done);
         }
-        Some(self.views[slot].view.clone())
+        Some(self.views[slot].as_ref()?.view.clone())
     }
 }
 
@@ -706,7 +718,7 @@ impl Renderer {
             .filter(|_| on)
             .and_then(|world| self.hue.update(&self.device, &self.queue, slot, p.camera, world, finish));
         if volume.is_none() {
-            self.hue.retain_views(slot);
+            self.hue.reset(slot);
         }
         self.views.set_hue(&self.device, volume.as_ref());
     }

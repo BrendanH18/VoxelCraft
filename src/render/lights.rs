@@ -339,6 +339,14 @@ pub(super) struct Lights {
     views: Vec<View>,
 }
 
+impl Lights {
+    pub(super) fn reset(&mut self, slot: usize) {
+        if let Some(view) = self.views.get_mut(slot) {
+            *view = View::default();
+        }
+    }
+}
+
 impl Renderer {
     /// Fills `Globals::lights` for view `slot` from its sources, fading the
     /// lights that come and go, and settles volumetric fog's inputs at the

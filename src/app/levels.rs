@@ -36,8 +36,8 @@ pub(super) struct Level {
     pub entities: crate::entity::Entities,
     pub tickets: Tickets,
     pub empty: EmptyTime,
-    /// The players in this level, as Java's
-    /// `ServerLevel.players()`: swapped into `self.agents.players` with it.
+    /// This level's local and remote players, as in Java's
+    /// `ServerLevel.players()`. Swapped into `self.agents.players` with it.
     pub players: std::collections::BTreeMap<String, super::agents::Bot>,
     /// v1.10 Track 1: what this level's guests hear and see since their
     /// last snapshot (the host's level keeps its own in `self.audio.tap`,
@@ -45,6 +45,12 @@ pub(super) struct Level {
     pub tap: Option<Vec<crate::audio::Tapped>>,
     pub effects: Vec<(DVec3, serde_json::Value)>,
     pub horns: Vec<(crate::entity::PlayerId, DVec3)>,
+    particles: crate::particles::System,
+    sign_text: crate::render::signs::TextCache,
+    table_books: crate::entity::model::TableBooks,
+    weathering: crate::render::look::Weathering,
+    sky_memory: std::cell::Cell<super::look::SkyMemory>,
+    end_flash: super::split::LevelFlash,
 }
 
 impl Level {
@@ -57,6 +63,12 @@ impl Level {
     ) -> Self {
         Self {
             dimension,
+            particles: crate::particles::System::new(world.generator.seed),
+            sign_text: Default::default(),
+            table_books: Default::default(),
+            weathering: Default::default(),
+            sky_memory: Default::default(),
+            end_flash: Default::default(),
             world,
             entities,
             tickets,
@@ -71,6 +83,20 @@ impl Level {
     /// v1.10 Track 1: whether a player is playing in this level.
     pub(super) fn attended(&self) -> bool {
         self.players.values().any(|b| b.active)
+    }
+
+    /// Closing a level's last local view releases the renderer's copy of
+    /// its terrain and stops client animations until someone looks again.
+    pub(super) fn set_viewed(&mut self, viewed: bool) {
+        if !viewed && !self.world.is_background() {
+            self.particles.clear();
+            self.sign_text = Default::default();
+            self.table_books = Default::default();
+            self.weathering = Default::default();
+            self.sky_memory = Default::default();
+            self.end_flash = Default::default();
+        }
+        self.world.set_background(!viewed);
     }
 }
 
@@ -152,6 +178,15 @@ pub(super) fn chunk_at(p: IVec3) -> glam::IVec2 {
 }
 
 impl Game {
+    pub(super) fn swap_presentation(&mut self, level: &mut Level) {
+        std::mem::swap(&mut self.particles, &mut level.particles);
+        std::mem::swap(&mut self.mobs.sign_text, &mut level.sign_text);
+        std::mem::swap(&mut self.mobs.table_books, &mut level.table_books);
+        std::mem::swap(&mut self.weathering, &mut level.weathering);
+        std::mem::swap(&mut self.sky_memory, &mut level.sky_memory);
+        std::mem::swap(&mut self.end_flash, &mut level.end_flash);
+    }
+
     /// Swaps `level` with the host's: world, entities, dimension, tickets
     /// and empty time. The game-wide maps and loot sequences stay with
     /// `self.world`. Its own inverse.
@@ -169,6 +204,7 @@ impl Game {
         self.audio.set_level(self.dimension);
         std::mem::swap(&mut self.lan.effects, &mut level.effects);
         std::mem::swap(&mut self.lan.horns, &mut level.horns);
+        self.swap_presentation(level);
         // R13: each level's entities know their dimension (portal tags).
         self.mobs.entities.dimension = self.dimension;
         level.entities.dimension = level.dimension;
@@ -456,20 +492,34 @@ impl Game {
             .map(|b| (b.agent.session.player.pos, b.agent.session.mode == voxelcraft::rules::GameMode::Spectator))
             .collect();
         let attended = !guests.is_empty();
-        self.world.set_simulation_players_with_host(None, guests.iter().map(|g| g.0), guests.iter().map(|g| g.1));
+        self.world.set_simulation_players_with_host(
+            None,
+            guests.iter().map(|g| g.0),
+            std::iter::once(false).chain(guests.iter().map(|g| g.1)),
+        );
         // v1.10 Track 6 (PLY-03d): spectators under
         // `spectators_generate_chunks` false load no chunks.
-        let centers = self.agents.chunk_loading_positions(&self.gamerules);
-        self.world.set_player_centers(&centers);
-        self.world.update_background();
+        let viewed = !self.world.is_background();
+        if !viewed {
+            let centers = self.agents.chunk_loading_positions(&self.gamerules);
+            self.world.set_player_centers(&centers);
+            self.world.update_background();
+        }
         if attended {
             // What the guests' mobs spawn by and their clients are sent.
-            self.world.update_block_light();
+            if viewed && self.lan.host.is_none() {
+                self.world.settle_light_for_ticks();
+            } else {
+                self.world.update_block_light();
+            }
         }
         // v1.14 Track 4: its players pass their own night (`ServerLevel`'s
         // `SleepStatus`), in a frozen game too.
         if attended || self.straw_bed_waits() {
             self.update_sleep();
+        }
+        if viewed {
+            self.update_weathering(!frozen);
         }
         if frozen {
             if attended {
@@ -478,6 +528,9 @@ impl Game {
             // As the host's level: `entityManager.tick` runs all the same.
             self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
+            if viewed {
+                self.tick_particles();
+            }
             return;
         }
         // `hasActiveTickets`, then `emptyTime`.
@@ -584,7 +637,11 @@ impl Game {
             self.play_crafter_events();
             self.play_composter_events();
             self.play_brews_done();
-            self.forward_guest_particles();
+            if viewed {
+                self.tick_particles();
+            } else {
+                self.forward_guest_particles();
+            }
         }
         self.discard_presentation();
     }
@@ -608,7 +665,8 @@ impl Game {
         }
     }
 
-    /// What a level nobody is in would have shown or played: dropped.
+    /// Discard events already forwarded to guests. A level with local
+    /// views still owes its meshes to the next frame.
     fn discard_presentation(&mut self) {
         let w = &mut self.world;
         w.notes.clear();
@@ -632,7 +690,9 @@ impl Game {
         drop(w.take_pitched_cue_sounds());
         drop(w.take_break_sounds());
         drop(w.take_bone_meal_sounds());
-        w.clear_mesh_updates();
+        if w.is_background() {
+            w.clear_mesh_updates();
+        }
         self.mobs.entities.clear_pending_sounds();
     }
 

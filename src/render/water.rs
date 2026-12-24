@@ -334,6 +334,9 @@ impl Target {
 
 pub(super) struct Water {
     target: Option<Target>,
+    /// The reflection texture is scratch space shared by all views.
+    /// Keep it if any view this frame could draw a reflection.
+    wanted: bool,
     pipelines: [wgpu::RenderPipeline; 3],
     batch: Batch,
     history: Vec<History>,
@@ -341,6 +344,11 @@ pub(super) struct Water {
 }
 
 impl Water {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn remembers_view(&self, slot: usize) -> bool {
+        slot < self.history.len()
+    }
+
     pub fn new(
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
@@ -384,6 +392,7 @@ impl Water {
         let back = Some(wgpu::Face::Back);
         Self {
             target: None,
+            wanted: false,
             pipelines: [make("fs_mirror_solid", back), make("fs_mirror_cutout", back), make("fs_mirror_cutout", None)],
             batch: Batch::default(),
             history: Vec::new(),
@@ -393,11 +402,26 @@ impl Water {
 }
 
 impl Renderer {
-    pub(super) fn clear_water(&mut self) {
-        self.water.history.clear();
-        if self.water.target.take().is_some() {
+    pub(super) fn reset_water(&mut self, slot: usize) {
+        if let Some(history) = self.water.history.get_mut(slot) {
+            *history = History::default();
+        }
+        if let Some(open) = self.water.open.get_mut(slot) {
+            *open = Openness::default();
+        }
+    }
+
+    pub(super) fn finish_water(&mut self, count: usize) {
+        self.water.history.truncate(count);
+        self.water.open.truncate(count);
+        if !std::mem::take(&mut self.water.wanted) && self.water.target.take().is_some() {
             self.views.set_water(&self.device, None);
         }
+    }
+
+    pub(super) fn clear_water(&mut self) {
+        self.water.wanted = false;
+        self.finish_water(0);
     }
 
     pub(super) fn prepare_water(
@@ -414,9 +438,12 @@ impl Renderer {
             globals.water[3] = 1.0 + self.openness(slot, camera.eye, p.time);
         }
         if !p.enhanced_graphics || p.reflections == Quality::Off || !p.dimension.has_sun() {
-            self.clear_water();
+            if let Some(history) = self.water.history.get_mut(slot) {
+                *history = History::default();
+            }
             return false;
         }
+        self.water.wanted = true;
         if self.water.history.len() <= slot {
             self.water.history.resize_with(slot + 1, Default::default);
         }
@@ -437,7 +464,7 @@ impl Renderer {
             if v.dist2 > (REACH + 28.0).powi(2) {
                 break;
             }
-            for &patch in &self.meshes[v.mesh].water.patches {
+            for &patch in &self.terrain.meshes[v.mesh].water.patches {
                 planes.add(patch, v.origin.into(), &camera.frustum, |min, max| {
                     let blocked = terrain
                         .is_some_and(|w| hidden(camera.eye, shift, min, max, &mut checks, |c| w.meshed_opaque(c)));
@@ -454,18 +481,18 @@ impl Renderer {
         }
         let matrix = reflected_matrix(camera.matrix, y);
         let frustum = Frustum::new(matrix);
-        self.water.batch.select(&self.meshes, camera.eye, |center, mesh| {
+        self.water.batch.select(&self.terrain.meshes, camera.eye, |center, mesh| {
             let radius = super::CHUNK_SIZE as f32 * 0.5;
             let half = Vec3::splat(radius + 1.0);
             center.length_squared() < (REACH + 30.0).powi(2)
-                && center.y - radius + f32::from(self.meshes[mesh].water.bank_top) >= y - 0.006
+                && center.y - radius + f32::from(self.terrain.meshes[mesh].water.bank_top) >= y - 0.006
                 && frustum.intersects(center - half, center + half)
         });
         if self.water.batch.chunks.is_empty() {
             return false;
         }
         let (instances, draws) = (&mut self.instance_scratch, &mut self.draws);
-        self.water.batch.append(&self.meshes, camera.eye, instances, draws, Eye::Mirror, Faces::Mirror(y));
+        self.water.batch.append(&self.terrain.meshes, camera.eye, instances, draws, Eye::Mirror, Faces::Mirror(y));
         // Reuse a larger allocation across unequal split-screen views. Each
         // eye clears the entire texture and maps normalized coordinates.
         if let Some(old) = &self.water.target
@@ -492,7 +519,7 @@ impl Renderer {
         if self.water.open.len() <= slot {
             self.water.open.resize_with(slot + 1, Default::default);
         }
-        let meshes = &self.meshes;
+        let meshes = &self.terrain.meshes;
         let near = meshes.keys().iter().enumerate().filter_map(|(place, key)| {
             let origin = (key.origin().as_dvec3() - eye).as_vec3();
             let gap = origin.max(-origin - Vec3::splat(super::CHUNK_SIZE as f32)).max(Vec3::ZERO);

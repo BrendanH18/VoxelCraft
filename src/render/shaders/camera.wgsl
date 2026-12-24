@@ -35,7 +35,8 @@ fn clock() -> vec3<f32> {
 
 // Seconds from a stored clock to now: negative for a new image.
 fn seconds_since(then: vec3<f32>) -> f32 {
-    if then.x + then.y + then.z == 0.0 { return -1.0; }
+    // The slot changed level, or this is a new image.
+    if g.look.w > 0.5 || then.x + then.y + then.z == 0.0 { return -1.0; }
     let now = clock();
     var whole = now.x - then.x;
     if whole < 0.0 { whole += 900.0; }

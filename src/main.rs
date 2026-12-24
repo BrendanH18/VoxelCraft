@@ -137,6 +137,8 @@ pub struct Args {
     pub lang: Option<String>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
+    /// Copy the host's pose into this level for the virtual controller.
+    pub pad_dimension: Option<world::terrain::Dimension>,
     pub inventory_search: Option<String>,
     /// Start with the pause menu or options screen open (screenshots).
     pub open_menu: Option<String>,
@@ -393,6 +395,8 @@ voxelcraft [options]
                     play, pause, inventory, crafting, palette (creative),
                     advancements or statistics open
                     (screenshots)
+  --pad-dimension <d>  place --pad-player at your pose in another level
+                    (overworld, nether or end, screenshots only)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, mods, mod (the first one's page), world or lan in a world; title,
@@ -606,6 +610,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         resource_packs: Vec::new(),
         lang: None,
         pad_player: None,
+        pad_dimension: None,
         inventory_search: None,
         open_menu: None,
         advancements: Vec::new(),
@@ -867,6 +872,13 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     return Err(format!("--pad-player: expected one of {}, got {m}", SCREENS.join(", ")));
                 }
                 args.pad_player = Some(m);
+            }
+            "--pad-dimension" => {
+                let v = value("--pad-dimension")?;
+                args.pad_dimension = Some(
+                    world::terrain::Dimension::from_name(&v)
+                        .ok_or_else(|| format!("--pad-dimension: unknown dimension {v}"))?,
+                );
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
@@ -1399,6 +1411,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
     if let Some(world) = &args.world {
         data::validate_world_name(world)?;
     }
+    if args.pad_dimension.is_some() && (args.pad_player.is_none() || args.screenshot.is_none()) {
+        return Err("--pad-dimension needs --pad-player and --screenshot".into());
+    }
     // A creative tab is a creative inventory screen; the recipe book opens
     // in the inventory unless a block's screen (a crafting table) is asked for.
     if args.creative_tab.is_some() {
@@ -1441,6 +1456,7 @@ impl Args {
         self.open_trading = false;
         self.open_book = false;
         self.pad_player = None;
+        self.pad_dimension = None;
         self.inventory_search = None;
         self.open_console = false;
         self.open_menu = None;

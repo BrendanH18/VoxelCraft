@@ -83,7 +83,7 @@ struct Globals {
     // w: lens flare (0 or 1).
     camera: vec4<f32>,
     // x: colour grading (level), y: heat haze (0 or 1), z: Render Scale, 1
-    // for the whole view, w: unused.
+    // for the whole view, w: reset the camera when this slot changes level.
     look: vec4<f32>,
     // The last frame's view_proj in this frame's camera-relative space, for
     // where a pixel was, without temporal smoothing's jitter. view_proj and

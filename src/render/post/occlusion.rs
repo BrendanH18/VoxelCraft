@@ -25,7 +25,7 @@ pub(super) struct Occlusion {
     search: wgpu::RenderPipeline,
     soften: wgpu::RenderPipeline,
     apply: wgpu::RenderPipeline,
-    views: Vec<Images>,
+    views: Vec<Option<Images>>,
 }
 
 impl Occlusion {
@@ -59,12 +59,7 @@ impl Occlusion {
             soft: stage.kit.image("occlusion average", size, FORMAT),
             size,
         };
-        if stage.slot >= self.views.len() {
-            self.views.push(make());
-        } else if self.views[stage.slot].size != size {
-            self.views[stage.slot] = make();
-        }
-        let images = &self.views[stage.slot];
+        let images = super::view_images(&mut self.views, stage.slot, |i| i.size == size, make);
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
         for (pipeline, input, target, load) in [
             (&self.search, stage.color, &images.found, clear),

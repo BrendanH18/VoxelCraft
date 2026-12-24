@@ -92,7 +92,7 @@ pub(super) fn draw(
     let mut total = 0;
     for (pipeline, kind) in pipelines.iter().zip(KINDS) {
         pass.set_pipeline(pipeline);
-        total += renderer.draws.draw(eye, kind, pass, &renderer.arena);
+        total += renderer.draws.draw(eye, kind, pass, &renderer.terrain.arena);
     }
     total
 }

@@ -1,0 +1,242 @@
+//! A windowless desktop game with a real controller seat and a followed
+//! agent. Their positions can coincide without sharing a level.
+
+use super::*;
+use crate::app::{guest_travel::TripRoute, server::tests::open_test_server};
+use crate::particles::{Particle, Request, Texture};
+use glam::IVec2;
+use voxelcraft::agent::Agent;
+use voxelcraft::waypoints::player_uuid;
+
+fn desktop(name: &str, run: impl FnOnce(&mut Game, &str)) {
+    let (mut game, dir) = open_test_server(name);
+    game.server = None;
+    game.lan.profile = "Host".into();
+    game.world.set_background(false);
+    game.session.player.pos = DVec3::new(8.5, 65., 8.5);
+    // Startup can have loaded the spawn column already. Installing it a
+    // second time would invalidate the full-column check for return trips.
+    let landing = game.session.player.pos.floor().as_ivec3();
+    game.world.load_ground_now(landing, 0);
+    assert!(game.ground_loaded(landing, 0));
+    game.virtual_pad("play");
+    let seat = game.split.follow[0].clone();
+    run(&mut game, &seat);
+    drop(game);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn add_agent(game: &mut Game, d: Dimension) {
+    game.agents.insert("Scout".into(), Agent::new(game.session.player.pos + DVec3::X * 3.0));
+    let bot = game.agents.players.get_mut("Scout").unwrap();
+    bot.active = true;
+    bot.dimension = Some(d);
+    assert_eq!(game.place_returning_guest("Scout"), d);
+    game.split_command("Scout").unwrap();
+}
+
+#[test]
+fn a_trip_keeps_the_rectangle_and_only_one_stream_runs_per_viewed_level() {
+    desktop("split-level-layout", |g, seat| {
+        add_agent(g, Dimension::Nether);
+        let index = g.level_index(Dimension::Nether).unwrap();
+        let other = g.open_level(Dimension::End);
+        let layout = g.viewports();
+        let size = g.view_ui_size(seat).unwrap();
+        assert_eq!(layout.len(), 3);
+        assert!(g.split_command(seat).is_err(), "a controller needs its view");
+        let pos = g.session.player.pos;
+        g.depart_player(seat, Dimension::Nether, TripRoute::At { pos });
+        assert!(matches!(g.place_of(seat), Some(Place::Trip(_))));
+        assert_eq!(g.viewports(), layout);
+        assert_eq!(g.view_ui_size(seat), Some(size));
+        assert!(!g.views_settled(), "a loading panel isn't a finished screenshot");
+        g.levels[index].world.load_test_column(IVec2::ZERO, 64);
+        g.resolve_player_trips();
+        assert!(matches!(g.place_of(seat), Some(Place::Level(i)) if i == index));
+        let mut visited = Vec::new();
+        g.for_viewed_levels(|g| {
+            visited.push(g.dimension);
+            assert_eq!(g.viewports(), layout);
+            assert_eq!(g.followed().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), [seat, "Scout"]);
+            assert_eq!(g.followed_here().count(), if g.host_here() { 0 } else { 2 });
+        });
+        assert_eq!(visited, [Dimension::Overworld, Dimension::Nether]);
+        let distance = g.world.render_distance();
+        g.settings.render_distance = 6;
+        g.stream_viewed_levels();
+        assert_eq!(g.world.render_distance(), distance);
+        assert!(g.levels[other].world.is_background());
+        assert!(!g.levels[index].world.is_background());
+        assert_eq!(g.levels[index].world.render_distance(), 3);
+        assert_eq!(g.levels[index].world.simulation_distance(), g.settings.simulation_distance);
+        assert!(g.levels[index].world.pending_jobs() > 0);
+        g.split_command("Scout").unwrap();
+        g.settings.render_distance = 2;
+        g.stream_viewed_levels();
+        assert_eq!(g.levels[index].world.render_distance(), 2);
+        assert_eq!(g.viewports().len(), 2);
+        g.with_level(index, |g| g.depart_player(seat, Dimension::Overworld, TripRoute::At { pos }));
+        g.stream_viewed_levels();
+        assert!(g.levels[index].world.is_background(), "the agent still plays but has no local eye");
+        assert_eq!(g.viewports().len(), 2);
+    });
+}
+
+#[test]
+fn an_unfollowed_agent_animates_and_emits_events_only_in_its_own_level() {
+    desktop("split-level-unseen", |g, _| {
+        add_agent(g, Dimension::Nether);
+        g.split_command("Scout").unwrap();
+        let i = g.level_index(Dimension::Nether).unwrap();
+        let bot = g.levels[i].players.get_mut("Scout").unwrap();
+        let from = bot.agent.session.player.pos - DVec3::X;
+        bot.agent.events.push(voxelcraft::agent::Event::ChorusTeleport(from));
+        bot.agent.swings += 1;
+        g.animate_players(0.05, 1., false);
+        let bot = &g.levels[i].players["Scout"];
+        assert!(bot.agent.events.is_empty());
+        assert_eq!(bot.seen_swings, bot.agent.swings);
+        assert!(g.world.particles.is_empty());
+        assert!(g.levels[i].world.is_background());
+        let effects = &mut g.levels[i].world.particles;
+        assert!(effects.pop().is_some() && effects.pop().is_some() && effects.is_empty());
+        g.split_command("Scout").unwrap();
+        g.animate_players(0.05, 1., false);
+        assert!(g.levels[i].world.particles.is_empty(), "no replay when the view opens");
+    });
+}
+
+#[test]
+fn a_seat_sees_its_own_weather_particles_and_hud() {
+    desktop("split-level-presentation", |g, seat| {
+        let now = Instant::now();
+        let host = g.session.player.pos;
+        g.weather.strength = 0.75;
+        g.place_capture_pad(Dimension::Nether);
+        let index = g.level_index(Dimension::Nether).unwrap();
+        assert_eq!(g.levels[index].players[seat].agent.session.player.pos, host);
+        let far = host + DVec3::X * 1024.;
+        let bot = g.levels[index].players.get_mut(seat).unwrap();
+        bot.agent.session.player.pos = far;
+        bot.agent.previous_pos = far;
+        let particle = |p| Request::Particle(Particle::new(p, Texture::Sprite(0)));
+        g.levels[index].world.particles.extend([particle(host), particle(far)]);
+        g.stream_viewed_levels();
+        g.tick_levels(false);
+        g.tick_views();
+        g.with_level(index, |game| {
+            let scene = game.view_scene(now, 0.5, 1.);
+            assert_eq!(scene.rain, 0.);
+            assert_eq!(scene.sky.daylight, Dimension::Nether.visual_sky_light_factor());
+            assert!(game.particles.pool.iter().any(|p| p.pos == far));
+            assert!(!game.particles.pool.iter().any(|p| p.pos == host));
+            assert!(game.world.particles.is_empty());
+            let bot = &game.agents.players[seat];
+            assert!(!game.follower_ui(seat, bot, (640, 360), now).is_empty());
+        });
+        assert_eq!(g.view_scene(now, 0.5, 1.).rain, 0.75);
+        assert!(!g.particles.pool.iter().any(|p| p.pos == far));
+        g.with_level(index, |game| assert!(game.particles.pool.iter().any(|p| p.pos == far)));
+        g.levels[index].players.get_mut(seat).unwrap().active = false;
+        g.stream_viewed_levels();
+        g.with_level(index, |game| assert!(game.particles.pool.iter().next().is_none()));
+    });
+}
+
+#[test]
+fn rain_wets_the_overworld_when_only_the_controller_can_see_it() {
+    use crate::app::dimension::Arrival;
+    desktop("split-level-weather", |g, _| {
+        let pos = g.session.player.pos;
+        assert!(g.switch_dimension(Dimension::Nether, Arrival::Command { pos }));
+        g.place_capture_pad(Dimension::Overworld);
+        g.weather.strength = 0.75;
+        g.update_weathering(true);
+        g.stream_viewed_levels();
+        g.tick_levels(true);
+        assert_eq!(g.weathering.wet, 0.0);
+        let i = g.level_index(Dimension::Overworld).unwrap();
+        g.with_level(i, |game| {
+            assert_eq!(game.weathering.wet, 0.75);
+            assert_eq!(game.view_scene(Instant::now(), 1., 1.).rain, 0.75);
+        });
+        assert_eq!(g.weathering.wet, 0.0);
+    });
+}
+
+#[test]
+fn the_host_joins_an_already_viewed_level_without_restarting_its_presentation() {
+    use crate::app::dimension::Arrival;
+    desktop("split-level-promote", |g, seat| {
+        g.place_capture_pad(Dimension::End);
+        add_agent(g, Dimension::End);
+        let i = g.level_index(Dimension::End).unwrap();
+        g.levels[i].world.load_test_column(IVec2::ZERO, 64);
+        g.stream_viewed_levels();
+        assert!(g.levels[i].world.take_mesh_reset(), "first upload to a new store");
+        let pos = g.session.player.pos;
+        let marker = |n| Particle::new(pos, Texture::Sprite(n));
+        g.particles.pool.spawn(marker(1));
+        g.with_level(i, |g| g.particles.pool.spawn(marker(2)));
+        let mut flash = voxelcraft::atmosphere::EndFlash::default();
+        g.end_clock = (600..1200)
+            .find(|&clock| {
+                flash.tick(clock);
+                flash.intensity(1.) > 0.5
+            })
+            .unwrap();
+        g.tick_views();
+        assert_eq!(g.end_flash.intensity(g.dimension, 1.), 0., "the host is still in the Overworld");
+        g.with_level(i, |g| {
+            let view = &g.agents.players[seat].view;
+            assert!(g.lightmap_inputs(view, 1.).end_flash.is_some());
+            assert_eq!(g.end_flash.delay, 29, "one tick of the level even with two eyes");
+        });
+        assert!(g.switch_dimension(Dimension::End, Arrival::Command { pos }));
+        assert_eq!(g.followed_here().count(), 2);
+        assert_eq!(g.world.render_distance(), g.settings.render_distance);
+        assert!(!g.world.take_mesh_reset(), "keeps meshes in the new host's level");
+        assert!(g.levels[g.level_index(Dimension::Overworld).unwrap()].world.is_background());
+        assert_eq!(g.particles.pool.iter().map(|p| p.texture).collect::<Vec<_>>(), [Texture::Sprite(2)]);
+        assert_eq!(g.end_flash.intensity(g.dimension, 1.), flash.intensity(1.));
+        assert_eq!(g.end_flash.delay, 29);
+    });
+}
+
+#[test]
+fn locator_connections_are_local_even_when_two_players_travel_together() {
+    desktop("split-level-waypoints", |g, seat| {
+        add_agent(g, Dimension::Overworld);
+        g.tick_waypoints();
+        assert!(g.locator.here.get(player_uuid(seat)).is_some());
+        assert!(g.locator.seats[seat].get(player_uuid("Host")).is_some());
+        // A new local screen can join an existing receiver. Neither the
+        // receiver nor the transmitters have moved in the meantime.
+        g.locator.seats.remove(seat);
+        g.tick_waypoints();
+        assert!(g.locator.seats[seat].get(player_uuid("Host")).is_some());
+        g.place_capture_pad(Dimension::Nether);
+        g.tick_waypoints();
+        assert!(g.locator.here.get(player_uuid(seat)).is_none());
+        assert!(!g.locator.seats[seat].has_waypoints());
+        g.agents.players.get_mut("Scout").unwrap().dimension = Some(Dimension::Nether);
+        g.place_returning_guest("Scout");
+        g.tick_waypoints();
+        assert!(!g.locator.here.has_waypoints());
+        assert!(g.locator.seats[seat].get(player_uuid("Scout")).is_some());
+        let index = g.level_index(Dimension::Nether).unwrap();
+        g.with_level(index, |game| {
+            for name in [seat, "Scout"] {
+                let pos = game.agents.players[name].agent.session.player.pos;
+                game.depart_player(name, Dimension::Overworld, TripRoute::At { pos });
+            }
+        });
+        g.resolve_player_trips();
+        assert!(g.player_trips.is_empty(), "both travellers must have arrived before the locator tick");
+        assert_eq!(g.followed_here().count(), 2);
+        g.tick_waypoints();
+        assert!(g.locator.seats[seat].get(player_uuid("Scout")).is_some());
+        assert!(g.locator.seats[seat].get(player_uuid("Host")).is_some());
+    });
+}

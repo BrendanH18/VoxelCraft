@@ -20,6 +20,14 @@ const PORTAL_COOLDOWN: u8 = 10;
 
 #[derive(Default)]
 pub(super) struct View {
+    /// The biome blend, rain fog and water vision follow the player when
+    /// a different seat joining or leaving changes their slot.
+    pub atmosphere: std::cell::RefCell<super::split::ViewAtmosphere>,
+    /// Block-light flicker and the easing of this player's Wither bars.
+    pub lightmap: voxelcraft::atmosphere::LightmapClock,
+    flicker: Option<voxelcraft::enchant::JavaRandom>,
+    /// The health changes and blink of a followed player travel with them.
+    pub hearts: super::hearts::Hearts,
     pub fov: FovModifier,
     /// The field of view drawn last, for the locator bar over it.
     pub drawn_fov: std::cell::Cell<Option<f32>>,
@@ -44,6 +52,16 @@ pub(super) struct Options {
 }
 
 impl View {
+    /// As for Java's block-light flicker, give each eye its own source.
+    /// Opening a view must not consume gameplay's enchantment rolls.
+    pub fn tick_lightmap(&mut self, darken: bool) {
+        let random = self.flicker.get_or_insert_with(|| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            voxelcraft::enchant::JavaRandom::new(now.map_or(0, |d| d.as_nanos() as i64))
+        });
+        self.lightmap.tick(|| random.next_float(), darken);
+    }
+
     /// One client tick of the player `session` looking through this view
     /// (`Camera.tickFov`, `Hud.tick`, `ScreenEffectRenderer.tick`).
     /// `screen` is whether a screen covers the hotbar.
@@ -89,13 +107,15 @@ impl View {
 
     /// The player arrives in another level.
     pub fn arrive(&mut self) {
+        self.atmosphere = Default::default();
+        self.lightmap = Default::default();
+        self.eye.set(None);
         self.distortion.reset();
         self.portal_cooldown = PORTAL_COOLDOWN;
     }
 
     /// `Entity.setAsInsidePortal` for a player whose trips are counted
-    /// elsewhere (a LAN guest's by its host, a split-screen player's with
-    /// the host's): whether the view shows the Nether portal it touches.
+    /// elsewhere: whether the view shows the Nether portal it touches.
     pub fn touch_portal(&mut self, touching: bool) -> bool {
         if self.portal_cooldown > 0 {
             self.portal_cooldown = if touching { PORTAL_COOLDOWN } else { self.portal_cooldown - 1 };
@@ -279,11 +299,23 @@ impl Game {
         let o = Options { fov_effects: self.settings.fov_effects, notification_time: self.settings.notification_time };
         let screen = self.inventory_open || self.menu.is_open();
         self.view.tick(&self.session, self.body.actions.selected, self.camera.first_person(), screen, o);
-        let names: Vec<String> = self.followed().map(|(name, _)| name.clone()).collect();
+        self.for_viewed_levels(|game| game.tick_followed_views(o));
+    }
+
+    fn tick_followed_views(&mut self, o: Options) {
+        let names: Vec<String> = self.followed_here().map(|(name, _)| name.clone()).collect();
+        if self.unattended
+            && let Some(bot) = names.first().and_then(|n| self.agents.players.get(n))
+        {
+            self.tick_end_flash(bot.agent.session.player.eye());
+        }
         for name in names {
             let screen = self.pad_menu(&name).is_some();
             let Some(bot) = self.agents.players.get_mut(&name) else { continue };
             let a = &bot.agent;
+            let darken = !self.mobs.entities.wither_bars(a.session.player.pos).is_empty();
+            bot.view.tick_lightmap(darken);
+            bot.view.hearts.tick(a.vitals.health, !a.vitals.is_dead(), std::time::Instant::now());
             bot.view.tick(&a.session, a.selected, bot.camera.first_person(), screen, o);
             // The host's own is part of its travel (`Game::portal_effect`).
             let touching = touches_nether_portal(&self.world, &a.session);

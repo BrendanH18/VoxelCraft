@@ -24,7 +24,7 @@ impl Renderer {
         ] {
             pass.phase = phase;
             pass.set_pipeline(pipeline);
-            stats.quads += self.draws.draw(Eye::View, kind, pass, &self.arena);
+            stats.quads += self.draws.draw(Eye::View, kind, pass, &self.terrain.arena);
         }
         pass.phase = Phase::Actors;
         self.entities.draw(pass);
@@ -67,11 +67,11 @@ impl Renderer {
         let mut page = None;
         for i in (order.coarse_from..self.visible.len()).rev() {
             let v = &self.visible[i];
-            let mesh = &self.meshes[v.mesh];
+            let mesh = &self.terrain.meshes[v.mesh];
             let offsets = &mesh.offsets[TRANSLUCENT * 6..TRANSLUCENT * 6 + 7];
             face_runs(offsets, mesh.mask(v.faces, TRANSLUCENT), |first_quad, quads| {
                 if page != Some(mesh.alloc.page) {
-                    pass.page(self.arena.bind_group(mesh.alloc.page));
+                    pass.page(self.terrain.arena.bind_group(mesh.alloc.page));
                     page = Some(mesh.alloc.page);
                 }
                 let base = (mesh.alloc.offset + first_quad) * 4;

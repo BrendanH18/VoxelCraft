@@ -277,9 +277,6 @@ struct Game {
     /// v1.14 Track 7: what the host's view keeps between ticks, the nausea
     /// and portal warp (Distortion Effects) and the messages among it.
     view: view::View,
-    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
-    /// bar's world darkening.
-    lightmap_clock: voxelcraft::atmosphere::LightmapClock,
     /// The current level's End sky flashes and their delayed sound.
     end_flash: split::LevelFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
@@ -293,8 +290,6 @@ struct Game {
     hardcore: bool,
     /// v1.0 R2: the host's health hearts (`Hud`'s blink and tick count).
     hearts: hearts::Hearts,
-    /// v1.0 R2: each agent's hearts, for the split-screen views.
-    seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
     /// v1.0 R17d: Java's `allowCommands` (`level.dat`): whether the
@@ -345,9 +340,6 @@ struct Game {
     clock: crate::simulation::FixedClock,
     previous_eye: DVec3,
     rendered_eye: DVec3,
-    /// Each split-screen view's atmosphere state (v0.18 Track 8): the
-    /// biome blend Java's fog reads, its rain fog and water vision.
-    atmosphere_views: std::cell::RefCell<Vec<split::ViewAtmosphere>>,
     /// Fraction of the day: 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight.
     day_time: f64,
     /// Completed daylight cycles for `/time query day`.
@@ -2854,6 +2846,9 @@ impl Game {
         // Seated once the ground it stands on is in place.
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
+            if let Some(d) = self.split.capture_dimension.take() {
+                self.place_capture_pad(d);
+            }
         }
         if !self.scripted_commands.is_empty() {
             for line in std::mem::take(&mut self.scripted_commands) {
@@ -2923,7 +2918,7 @@ impl Game {
                 (g.age, g.cooldown) = (age, 0);
             }
         }
-        let settled = self.world.loaded_chunks() > 0 && self.world.pending_jobs() == 0;
+        let settled = self.views_settled();
         if self.open_trading
             && self.placed
             && self.mobs.waited()
@@ -3272,7 +3267,9 @@ impl Game {
         if self.settings_path.is_none() || !pauses_simulation(self.menu.pauses(), shared) {
             return pacing::Scene::Live;
         }
-        pacing::Scene::Paused { busy: self.pads.connected() || self.menu_moves || self.world.pending_jobs() > 0 }
+        let loading = self.world.pending_jobs() > 0
+            || self.levels.iter().any(|l| !l.world.is_background() && l.world.pending_jobs() > 0);
+        pacing::Scene::Paused { busy: self.pads.connected() || self.menu_moves || loading }
     }
 
     /// Poll streaming, run due fixed gameplay ticks and render interpolated positions.
@@ -3355,30 +3352,7 @@ impl Game {
                 self.previous_eye = self.session.player.eye();
             }
         }
-        let viewers: Vec<DVec3> = self.followed().map(|(_, b)| b.agent.session.player.pos).collect();
-        self.world.set_viewers(&viewers);
-        // Streaming spends at most this much of a frame on light; the rest
-        // is resolved before the frame's first tick, below.
-        self.world.set_stream_light_budget(Some(STREAM_LIGHT_BUDGET));
-        // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
-        // a new world or dimension).
-        self.world.set_biome_blend(self.settings.biome_blend);
-        // Round 2 of Enhanced graphics: fluids' flow for Water Detail, and
-        // Classic's quads without it.
-        self.world.set_fluid_detail(
-            self.settings.enhanced_graphics
-                && self.renderer.effects_supported
-                && self.settings.effects.water != crate::render::Quality::Off,
-        );
-        // v1.7 Track 4: and when the packs' colour maps changed.
-        self.world.sync_pack_tints();
-        // v1.10 Track 6 (PLY-03d): spectators under
-        // `spectators_generate_chunks` false load no chunks (a LAN guest's
-        // replica has its own rules, so only the host's world reads it).
-        let host_loads = self.lan.client.is_some() || self.gamerules.generates_chunks(self.session.mode);
-        self.world.set_spectator_view(!host_loads);
-        let agents = self.agents.chunk_loading_positions(&self.gamerules);
-        self.world.update_players(self.session.player.pos, &agents);
+        self.stream_viewed_levels();
         if self.lan.client.is_none()
             && !self.placed
             && self.screenshot.is_none()
@@ -3429,8 +3403,10 @@ impl Game {
         }
         if paused {
             self.previous_eye = self.session.player.eye();
-            self.mobs.entities.snapshot_positions();
-            self.world.snapshot_falling_positions();
+            self.for_viewed_levels(|game| {
+                game.mobs.entities.snapshot_positions();
+                game.world.snapshot_falling_positions();
+            });
         }
         let dragon_music =
             self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
@@ -3475,14 +3451,8 @@ impl Game {
         );
         // v1.8 Track 3: what a pack's item model properties read this frame.
         self.feed_item_scene();
-        self.animate_hands(dt as f32, alpha, paused);
         self.saving.advance(dt as f32);
-        for (pos, mesh) in self.world.drain_mesh_updates() {
-            match mesh {
-                Some(mesh) => self.renderer.upload_mesh(pos, mesh),
-                None => self.renderer.remove_mesh(pos),
-            }
-        }
+        self.sync_viewed_meshes();
         // Scripted runs (screenshots, benchmarks) have no options path and never autosave.
         if self.settings_path.is_some() && now - self.last_save > AUTOSAVE_EVERY {
             // A death the save's settling caused respawns at the next
@@ -3492,33 +3462,8 @@ impl Game {
         self.poll_region_storage();
 
         // --- Render ---------------------------------------------------------
-        // Weather, the two sky timelines and the skybox are independent.
-        let mut sky = sky_state(self.day_time);
-        let celestials = self.dimension.visuals().inline.then(|| {
-            voxelcraft::atmosphere::celestials(
-                self.dimension,
-                (self.day_time.rem_euclid(1.0) * voxelcraft::atmosphere::DAY_TICKS) as u32,
-                self.day_count,
-                voxelcraft::atmosphere::Weather {
-                    rain: self.weather.rain_level(),
-                    thunder: self.weather.thunder_level(),
-                },
-            )
-        });
-        if let Some(c) = celestials {
-            sky.sun_dir = glam::Vec3::from_array(c.sun);
-        }
-        let scene = split::Scene {
-            sky,
-            celestials,
-            rain: if self.dimension.can_have_weather() { self.weather.strength } else { 0.0 },
-            time: self.animation_time.unwrap_or_else(|| (now - self.started).as_secs_f32()),
-            alpha,
-            now,
-            ticks: (dt * 20.0) as f32,
-        };
-        let atmosphere =
-            self.atmosphere(&scene, 0, camera, forward, &self.session.vitals, self.session.mode == GameMode::Spectator);
+        let scene = self.view_scene(now, alpha, (dt * 20.0) as f32);
+        let atmosphere = self.atmosphere(&scene, &self.view, camera, forward, &self.session);
         let fog_end = atmosphere.end();
         // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
         self.update_skins();
@@ -3733,7 +3678,7 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: atmosphere.sky_light.0 + self.end_flash_light(alpha as f32),
+            daylight: atmosphere.sky_light.0 + self.end_flash_light(self.session.player.pos, alpha as f32),
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
@@ -3821,7 +3766,7 @@ impl Game {
                 alpha as f32,
                 self.settings.darkness_effect_scale,
             ),
-            lightmap: self.lightmap_inputs(alpha as f32),
+            lightmap: self.lightmap_inputs(&self.view, alpha as f32),
             ui,
             portrait,
             // v0.18 Track 2: a menu over the world blurs what is under it.

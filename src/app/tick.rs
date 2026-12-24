@@ -101,11 +101,6 @@ impl Game {
 
     /// Other players use the same input order on every level.
     pub(super) fn tick_other_players(&mut self, dt: f64) {
-        let now = std::time::Instant::now();
-        for (name, bot) in &self.agents.players {
-            let v = &bot.agent.session.vitals;
-            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
-        }
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
@@ -182,11 +177,6 @@ impl Game {
             let v = &self.session.vitals;
             self.hearts.tick(v.health, !v.is_dead(), now);
         }
-        self.seat_hearts.retain(|name, _| {
-            self.agents.players.contains_key(name)
-                || self.levels.iter().any(|l| l.players.contains_key(name))
-                || self.player_trips.iter().any(|t| t.name == *name)
-        });
         self.tick_other_players(dt);
         // v1.10 Track 1: the guests' own portals.
         self.guest_portals();

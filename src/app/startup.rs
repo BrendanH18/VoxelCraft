@@ -520,6 +520,7 @@ impl Game {
             split: split::Split {
                 follow: args.split_screen.clone(),
                 side_by_side: args.split_side,
+                capture_dimension: args.pad_dimension,
                 ..Default::default()
             },
             // Screenshot runs never read controllers.
@@ -550,7 +551,6 @@ impl Game {
             frame_limit: Default::default(),
             menu_moves: false,
             view: Default::default(),
-            lightmap_clock: Default::default(),
             end_flash: Default::default(),
             modifiers: Default::default(),
             mouse_grabbed: false,
@@ -558,7 +558,6 @@ impl Game {
             difficulty,
             hardcore,
             hearts: Default::default(),
-            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
             allow_commands,
             default_mode,
@@ -590,7 +589,6 @@ impl Game {
             clock: Default::default(),
             previous_eye,
             rendered_eye: previous_eye,
-            atmosphere_views: Default::default(),
             day_time: args
                 .time
                 .or_else(|| existing.as_ref().and_then(|l| l.props.get("time")).and_then(|t| t.parse().ok()))
@@ -1116,6 +1114,21 @@ mod tests {
         // At 1280x720 a requested 4 is capped at what fits, as in the options.
         assert_eq!(crate::render::ui::Ui::gui_scale(1280.0, 720.0, 4), 3.0);
         assert!(crate::parse_args_from(["--gui-scale".to_string(), "huge".to_string()]).is_err());
+    }
+
+    #[test]
+    fn a_scripted_split_destination_needs_a_capture_and_a_seat() {
+        let mut capture = args(&["--pad-dimension", "end", "--screenshot", "unused.png", "--pad-player", "play"]);
+        assert_eq!(capture.pad_dimension, Some(Dimension::End));
+        capture.clear_one_shot();
+        assert!(capture.pad_dimension.is_none() && capture.pad_player.is_none());
+        for flags in [
+            &["--pad-dimension", "end", "--screenshot", "x.png"][..],
+            &["--pad-dimension", "nether", "--pad-player", "play"],
+            &["--pad-dimension", "bogus", "--pad-player", "play", "--screenshot", "x.png"],
+        ] {
+            assert!(crate::parse_args_from(flags.iter().map(|s| s.to_string())).is_err());
+        }
     }
 
     #[test]

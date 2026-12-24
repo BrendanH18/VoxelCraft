@@ -149,10 +149,19 @@ impl QuadArena {
             }],
         });
         let max_bytes = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size).min(MAX_PAGE_BYTES);
+        Self::empty(layout, (max_bytes / QUAD_BYTES) as u32)
+    }
+
+    /// A separate allocation pool using the same pipeline layout.
+    pub(super) fn sibling(&self) -> Self {
+        Self::empty(self.layout.clone(), self.max_page_quads)
+    }
+
+    fn empty(layout: wgpu::BindGroupLayout, max_page_quads: u32) -> Self {
         Self {
             layout,
             pages: Vec::new(),
-            max_page_quads: (max_bytes / QUAD_BYTES) as u32,
+            max_page_quads,
             used_quads: 0,
             peak_used: 0,
             growth_bytes: 0,
