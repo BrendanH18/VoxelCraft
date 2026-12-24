@@ -1354,7 +1354,7 @@ impl MobWorld for World {
         self.generator.surface_biome(x, z)
     }
     fn snow_golem_melts(&self, p: IVec3) -> bool {
-        self.generator.dimension.gameplay().snow_golem_melts || self.biome_at(p).snow_golem_melts()
+        self.snow_golem_melts_at(p)
     }
     fn nether_biome(&self, x: i32, z: i32) -> Option<crate::world::nether_biome::NetherBiome> {
         self.generator.nether_biome(x, z)

@@ -504,7 +504,7 @@ impl Game {
         }
         let spawn_light = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
-            (self.day_time.rem_euclid(1.) * 24000.).floor() as u32,
+            self.environment_day_tick(),
             self.weather.rain_level(),
             self.weather.thunder_level(),
         );
@@ -636,7 +636,8 @@ impl Game {
             self.mobs.entities.hatch_turtles(cell, count);
         }
         let ctx = self.entity_ctx();
-        self.world.set_bee_clock(self.dimension, (self.day_time.rem_euclid(1.) * 24000.).floor() as u32);
+        let ticks = self.environment_day_tick();
+        self.world.set_bee_clock(self.dimension, ticks);
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();

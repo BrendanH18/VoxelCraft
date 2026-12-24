@@ -351,8 +351,7 @@ impl World {
         // attribute of eight Overworld biomes (R4: it was the swamp and jungle
         // foliage groups, which took in dark forests, sparse jungles and lush
         // caves and left out the three snowy peaks and slopes).
-        let humid =
-            self.generator.dimension.gameplay().increased_fire_burnout || self.biome_at(p).increased_fire_burnout();
+        let humid = self.increased_fire_burnout_at(p);
         // Direct neighbours are consumed, faster vertically. TNT primes
         // instead of dropping as an item; burned blocks never drop loot.
         for d in SIDES {

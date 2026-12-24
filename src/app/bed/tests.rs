@@ -915,5 +915,9 @@ fn custom_clock_commands_and_wake_up_select_the_level_clock() {
     assert!(run(&mut n, "/time set noon").is_err());
     run(&mut n, "/time add -5d").unwrap();
     assert_eq!((n.clock(), n.end_clock), (0, 30004));
+    for tick in 0..24_000u32 {
+        n.day_time = f64::from(tick) / 24_000.0;
+        assert_eq!(n.environment_day_tick(), tick);
+    }
     n.dimension = Dimension::Overworld;
 }

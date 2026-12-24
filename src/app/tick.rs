@@ -200,7 +200,7 @@ impl Game {
         }
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
-        let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
+        let ticks = self.environment_day_tick();
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
             ticks,

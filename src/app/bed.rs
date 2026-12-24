@@ -298,6 +298,18 @@ impl Game {
         (self.day_time.rem_euclid(1.0) * 24_000.0).round() as u32 % 24_000
     }
 
+    /// The game stores a clock as a day fraction. Reconstruct the same
+    /// whole tick for a custom level's beds, mobs and daylight detectors,
+    /// including fractions that round a little below a timeline keyframe.
+    /// Keep the old floor for existing levels' light and mob updates.
+    pub(super) fn environment_day_tick(&self) -> u32 {
+        if self.dimension.builtin_code().is_some() {
+            (self.day_time.rem_euclid(1.0) * 24_000.0).floor() as u32
+        } else {
+            self.day_tick()
+        }
+    }
+
     /// The `when_dark` condition for either rule (`Level.isDarkOutside`).
     fn dark_enough_to_sleep(&self) -> bool {
         sleep::is_dark(self.dimension, self.day_tick(), self.weather.rain_level(), self.weather.thunder_level())

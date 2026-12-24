@@ -131,6 +131,14 @@ fn end_weather_uses_the_level_key_beds_and_timelines_use_the_type() {
     assert!(!sleep::is_dark(d, 18000, 1., 1.));
     assert!(!d.bed_works() && !d.respawn_anchor_works());
     assert!(d.bed_rule(false).destroy_on_use && d.bed_rule(true).destroy_on_use);
+
+    let mut world = flat(d);
+    let p = glam::IVec3::new(4, 64, 4);
+    assert!(!world.increased_fire_burnout_at(p) && !world.snow_golem_melts_at(p));
+    world.biome_edits.set_block(p, "desert");
+    assert!(!world.increased_fire_burnout_at(p) && world.snow_golem_melts_at(p));
+    world.biome_edits.set_block(p, "swamp");
+    assert!(world.increased_fire_burnout_at(p) && !world.snow_golem_melts_at(p));
 }
 
 #[test]

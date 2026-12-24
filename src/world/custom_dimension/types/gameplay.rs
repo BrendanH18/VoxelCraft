@@ -4,10 +4,12 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use glam::IVec3;
 use serde_json::Value;
 
 use super::{Dimension, bare, boolean, float};
 use crate::entity::villager::Activity;
+use crate::world::terrain::Biome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum When {
@@ -337,5 +339,27 @@ impl Dimension {
         } else {
             self.gameplay().villager_activity
         }
+    }
+}
+
+impl crate::world::World {
+    /// Only Overworld-family biomes contribute these two attributes.
+    /// Ignore the Overworld climate sampler on other terrain, but honor
+    /// explicit biome edits in any level.
+    fn overworld_attribute_biome(&self, p: IVec3) -> Option<Biome> {
+        if let Some(id) = self.biome_edits.get(p) {
+            return Biome::from_name(id);
+        }
+        (self.generator.shape == Dimension::Overworld).then(|| self.generated_biome(p))
+    }
+
+    pub(crate) fn increased_fire_burnout_at(&self, p: IVec3) -> bool {
+        self.generator.dimension.gameplay().increased_fire_burnout
+            || self.overworld_attribute_biome(p).is_some_and(Biome::increased_fire_burnout)
+    }
+
+    pub(crate) fn snow_golem_melts_at(&self, p: IVec3) -> bool {
+        self.generator.dimension.gameplay().snow_golem_melts
+            || self.overworld_attribute_biome(p).is_some_and(Biome::snow_golem_melts)
     }
 }
