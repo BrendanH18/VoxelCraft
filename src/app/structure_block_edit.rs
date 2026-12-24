@@ -264,6 +264,9 @@ impl Screen<Game> for StructureEdit {
     fn activate(&mut self, game: &mut Game, id: Id) -> Step<Game> {
         match id {
             Id::Cancel => return self.back(game),
+            // A second player cannot use the host's Alt key. Always
+            // include Data on a controller and ignore the host's Shift.
+            Id::Mode if matches!(self.editor, Editor::Seat(_)) => self.cycle_mode(true, false),
             Id::Mode => self.cycle_mode(game.modifiers.alt_key(), game.modifiers.shift_key()),
             Id::Show if self.draft.mode == Mode::Save => self.draft.show_air ^= true,
             Id::Show => self.draft.show_box ^= true,
@@ -523,6 +526,12 @@ mod tests {
         assert!(matches!(game.pad_menu(name), Some(Menu::Screens)));
         assert!(!game.menu.is_open());
         let mut draft = game.structure_screen(p, Editor::Seat(name.into())).unwrap();
+        game.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        for mode in [Mode::Corner, Mode::Data, Mode::Save, Mode::Load] {
+            draft.activate(&mut game, Id::Mode);
+            assert_eq!(draft.draft.mode, mode);
+        }
+        game.modifiers = Default::default();
         draft.activate(&mut game, Id::Name);
         assert!(matches!(game.pad_menu(name), Some(Menu::Keys { .. })));
         draft.field(Id::Name).unwrap().set("demo:seat");

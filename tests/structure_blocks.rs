@@ -303,6 +303,58 @@ fn entities_use_relative_positions_and_a_new_identity_and_respect_both_switches(
 }
 
 #[test]
+fn capture_restores_entities_from_chunks_it_has_just_loaded() {
+    let mut g = Game::new("stored-entity");
+    let (store, _) = RegionStore::open(g.root.join("region"), true).unwrap();
+    g.world.attach_regions(store, Some(Default::default()), 0, true);
+    g.world.load_test_column(IVec2::X, 64);
+    let offset = IVec3::X * 28;
+    let at = (P + offset).as_dvec3() + 0.5;
+    g.entities.spawn_cart(CartKind::Rideable, at);
+    g.entities.sync_chunk_entities(&mut g.world);
+    g.world.unload_test_column(IVec2::X);
+    g.entities.sync_chunk_entities(&mut g.world);
+    assert!(g.entities.minecarts.is_empty());
+    let edit = Entity { offset, ignore_entities: false, ..save() };
+    assert!(g.edit(Action::Save, edit).unwrap().starts_with("Structure saved"));
+    let root = binary::read(&fs::read(g.file()).unwrap()).unwrap();
+    assert_eq!(root.list("entities").unwrap().len(), 1);
+    assert_eq!(g.entities.minecarts.len(), 1);
+    let edit = Entity { mode: Mode::Load, ignore_entities: false, ..save() };
+    assert!(g.edit(Action::Load, edit).unwrap().starts_with("Structure loaded"));
+    g.entities.sync_chunk_entities(&mut g.world);
+    assert_eq!(g.entities.minecarts.len(), 2);
+    assert_eq!(g.entities.minecarts[1].pos, (P + IVec3::X).as_dvec3() + 0.5);
+}
+
+#[test]
+fn boxes_crossing_a_build_limit_save_air_and_place_the_in_range_part() {
+    let mut g = Game::new("height");
+    for edge in [g.world.min_y(), g.world.max_y() - 1] {
+        let first = edge == g.world.min_y();
+        let p = P.with_y(edge);
+        g.session.player.pos = p.as_dvec3() + DVec3::new(0.5, -1., 3.5);
+        g.world.set_block(p, Block::STRUCTURE_BLOCK);
+        g.world.set_block(p + IVec3::X, Block::DIRT);
+        let offset = if first { IVec3::X - IVec3::Y } else { IVec3::X };
+        let edit = Entity { offset, size: IVec3::new(1, 2, 1), ..save() };
+        let msg = g.server().edit_structure(0, OP, D, p, Action::Save, edit.clone()).unwrap();
+        assert!(msg.starts_with("Structure saved"), "{msg}");
+        g.world.set_block(p + IVec3::X, Block::STONE);
+        let mut load = Entity { mode: Mode::Load, ..edit };
+        let msg = g.server().edit_structure(0, OP, D, p, Action::Load, load.clone()).unwrap();
+        assert!(msg.starts_with("Structure loaded"), "{msg}");
+        assert_eq!(g.world.get_block(p + IVec3::X), Some(Block::DIRT));
+        load.offset.y = if first { 3 } else { -4 };
+        let base = p + load.offset;
+        let air = if first { base } else { base + IVec3::Y };
+        g.world.set_block(air, Block::STONE);
+        g.server().edit_structure(0, OP, D, p, Action::Load, load);
+        assert_eq!(g.world.get_block(air), Some(Block::AIR));
+    }
+}
+
+#[test]
 fn detect_uses_one_corner_or_the_full_box_of_matching_corners_even_after_eviction() {
     let mut g = Game::new("corners");
     let (store, _) = RegionStore::open(g.root.join("region"), true).unwrap();
@@ -548,6 +600,24 @@ fn rejects_invalid_names_and_untrusted_templates_without_overwriting_the_target(
     invalid(&mut g);
     fs::File::create(g.file()).unwrap().set_len((16 << 20) + 1).unwrap();
     invalid(&mut g);
+}
+
+#[test]
+fn an_interrupted_write_does_not_block_later_saves_or_clobber_other_files() {
+    let mut g = Game::new("interrupted");
+    let file = g.file();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let pid = std::process::id();
+    let stale = [format!(".structure-{pid}.tmp"), format!(".structure-{pid}-0.tmp")];
+    for name in &stale {
+        fs::write(file.with_file_name(name), b"incomplete").unwrap();
+    }
+    assert!(g.edit(Action::Save, save()).unwrap().starts_with("Structure saved"));
+    assert!(binary::read(&fs::read(&file).unwrap()).is_ok());
+    for name in stale {
+        assert_eq!(fs::read(file.with_file_name(name)).unwrap(), b"incomplete");
+    }
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 3);
 }
 
 #[test]

@@ -30,17 +30,27 @@ pub fn read_uncompressed(bytes: &[u8]) -> Result<Compound, String> {
 /// as well as bytes (a list can hold millions of tiny tags, and very wide
 /// compounds are expensive to build). Leave the general reader unchanged.
 pub(crate) fn read_structure(bytes: &[u8]) -> Result<Compound, String> {
-    if bytes.len() > STRUCTURE_BYTES {
-        return Err("Structure file too large".into());
+    read_template(bytes, STRUCTURE_BYTES, 1_500_000)
+}
+
+/// Packs can supply larger templates for `/place template` than can
+/// be captured by a structure block. Bound tags as well as input bytes.
+pub(crate) fn read_pack_template(bytes: &[u8]) -> Result<Compound, String> {
+    read_template(bytes, 64 * 1024 * 1024, 3_000_000)
+}
+
+fn read_template(bytes: &[u8], limit: usize, tags: usize) -> Result<Compound, String> {
+    if bytes.len() > limit {
+        return Err(format!("Template exceeds {limit} bytes"));
     }
     let raw;
     let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-        raw = inflate_gzip(bytes, STRUCTURE_BYTES)?;
+        raw = inflate_gzip(bytes, limit)?;
         &raw[..]
     } else {
         bytes
     };
-    read_root(bytes, 1_500_000, 64, 1024)
+    read_root(bytes, tags, 64, 1024)
 }
 
 fn read_root(bytes: &[u8], tags: usize, depth: usize, fields: usize) -> Result<Compound, String> {

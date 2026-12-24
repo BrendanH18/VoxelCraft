@@ -128,8 +128,18 @@ pub(super) fn write(manager: &PackManager, id: &str, bytes: &[u8]) -> io::Result
         return Err(io::Error::other("Structure file too large"));
     }
     let file = path(manager, id, true)?;
-    let temp = file.with_file_name(format!(".structure-{}.tmp", std::process::id()));
-    let mut output = fs::File::create_new(&temp)?;
+    // A previous process may have died mid-write, including one with
+    // the same PID. Never overwrite, follow or unlink a leftover file.
+    let pid = std::process::id();
+    let mut attempt = 0;
+    let (temp, mut output) = loop {
+        let temp = file.with_file_name(format!(".structure-{pid}-{attempt}.tmp"));
+        match fs::File::create_new(&temp) {
+            Ok(output) => break (temp, output),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 63 => attempt += 1,
+            Err(e) => return Err(e),
+        }
+    };
     let written = output.write_all(bytes).and_then(|()| output.sync_all());
     drop(output);
     let result = written.and_then(|()| fs::rename(&temp, file));

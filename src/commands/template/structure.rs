@@ -26,6 +26,55 @@ const MAX_BLOCKS: usize = 48 * 48 * 48;
 // the *expanded* palettes, including each copy of a block's data.
 const MAX_WEIGHT: u64 = 2_000_000;
 
+#[derive(Clone, Copy)]
+enum Source {
+    Generated,
+    Pack,
+}
+
+impl Source {
+    fn limits(self) -> (usize, u64) {
+        match self {
+            Self::Generated => (MAX_BLOCKS, MAX_WEIGHT),
+            Self::Pack => (64 * 64 * 64, 2 * MAX_WEIGHT),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_can_exceed_the_editor_limit_without_enlarging_generated_files() {
+        // A full 64³ pack template crosses both the 48³ block count
+        // and the generated-file reader's 1.5 million tags.
+        let mut tag = Compound::new();
+        tag.put("size", vec_tag(IVec3::splat(64)));
+        let mut state = Compound::new();
+        state.put("Name", Tag::string("minecraft:stone"));
+        tag.put("palette", Tag::List(vec![Tag::Compound(state)]));
+        // Build the binary list directly to avoid retaining another
+        // complete copy of this large template while decoding it.
+        let mut bytes = binary::write_uncompressed(&tag);
+        assert_eq!(bytes.pop(), Some(0));
+        bytes.extend_from_slice(b"\x09\x00\x06blocks\x0a");
+        bytes.extend_from_slice(&(64i32 * 64 * 64).to_be_bytes());
+        for i in 0..64i32.pow(3) {
+            bytes.extend_from_slice(b"\x03\x00\x05state\x00\x00\x00\x00\x09\x00\x03pos\x03\x00\x00\x00\x03");
+            for n in [i / 64 % 64, i / 4096, i % 64] {
+                bytes.extend_from_slice(&n.to_be_bytes());
+            }
+            bytes.push(0);
+        }
+        bytes.push(0);
+        let saved = decode("test:cube", &bytes, Source::Pack).unwrap();
+        assert_eq!(saved.template.palettes[0].len(), 64 * 64 * 64);
+        assert!(!saved.template.fits_block());
+        assert_eq!(saved.template.palettes[0].last().unwrap().pos, IVec3::splat(63));
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Stored {
     pub(super) template: Template,
@@ -73,11 +122,12 @@ impl Templates {
 /// Check the shape before the permissive data-pack loader can substitute
 /// a zero position or an air state for a corrupt record. Charge each
 /// block's NBT and palette state once per expanded palette, before cloning.
-fn checked_weight(tag: &Compound) -> Option<u64> {
+fn checked_weight(tag: &Compound, source: Source) -> Option<u64> {
+    let (max_blocks, max_weight) = source.limits();
     let triple = |c: &Compound, k: &str| matches!(c.list(k), Some([Tag::Int(_), Tag::Int(_), Tag::Int(_)]));
     let blocks = tag.list("blocks")?;
     let entities = if tag.contains("entities") { tag.list("entities")? } else { &[] };
-    if !triple(tag, "size") || blocks.len() > MAX_BLOCKS || entities.len() > MAX_ENTITIES {
+    if !triple(tag, "size") || blocks.len() > max_blocks || entities.len() > MAX_ENTITIES {
         return None;
     }
     for entity in entities {
@@ -90,7 +140,7 @@ fn checked_weight(tag: &Compound) -> Option<u64> {
         }
     }
     let mut weight = tag.weight();
-    if weight > MAX_WEIGHT {
+    if weight > max_weight {
         return None;
     }
     let mut indices = Vec::with_capacity(blocks.len());
@@ -107,7 +157,7 @@ fn checked_weight(tag: &Compound) -> Option<u64> {
     weight -= block_weight;
     let mut charge = |palette: &[Tag]| {
         weight += block_weight;
-        if weight > MAX_WEIGHT || palette.len() > MAX_BLOCKS {
+        if weight > max_weight || palette.len() > max_blocks {
             return None;
         }
         let mut states = Vec::with_capacity(palette.len());
@@ -123,7 +173,7 @@ fn checked_weight(tag: &Compound) -> Option<u64> {
         }
         for &i in &indices {
             weight += *states.get(i)?;
-            if weight > MAX_WEIGHT {
+            if weight > max_weight {
                 return None;
             }
         }
@@ -144,9 +194,16 @@ fn checked_weight(tag: &Compound) -> Option<u64> {
     Some(weight)
 }
 
-fn decode(bytes: &[u8]) -> Option<Arc<Stored>> {
-    let tag = binary::read_structure(bytes).ok()?;
-    let weight = checked_weight(&tag)?;
+fn decode(id: &str, bytes: &[u8], source: Source) -> Option<Arc<Stored>> {
+    let read = match source {
+        Source::Generated => binary::read_structure,
+        Source::Pack => binary::read_pack_template,
+    };
+    let tag = read(bytes).inspect_err(|err| log::warn!("Could not read template {id}: {err}")).ok()?;
+    let Some(weight) = checked_weight(&tag, source) else {
+        log::warn!("Invalid template {id} or template exceeds its block, palette, entity or expanded data limit");
+        return None;
+    };
     let template = Template::load(&tag);
     // The template format omits author. Like Java, an author is known
     // while a captured template is cached, and '?' on reading a file.
@@ -223,11 +280,15 @@ impl Template {
 /// Load only the touched chunks. A newly generated chunk is installed by
 /// the normal level path, including its stored block entities, if any.
 fn load_box(world: &mut World, lo: IVec3, hi: IVec3) -> bool {
-    if !world.contains_y(lo.y)
-        || !world.contains_y(hi.y)
-        || [lo, hi].iter().any(|p| p.x.unsigned_abs().max(p.z.unsigned_abs()) >= 30_000_000)
-    {
+    if [lo, hi].iter().any(|p| p.x.unsigned_abs().max(p.z.unsigned_abs()) >= 30_000_000) {
         return false;
+    }
+    // Java's BlockScanUtils treats the parts above and below the
+    // world as air. Keep the full size and load only existing sections.
+    let lo = lo.with_y(lo.y.max(world.min_y()));
+    let hi = hi.with_y(hi.y.min(world.max_y() - 1));
+    if lo.y > hi.y {
+        return true;
     }
     let (a, b) = (chunk_of(lo), chunk_of(hi));
     for z in a.z..=b.z {
@@ -245,16 +306,16 @@ fn load_box(world: &mut World, lo: IVec3, hi: IVec3) -> bool {
 impl Server<'_> {
     pub(super) fn lookup_structure(&mut self, id: &str) -> Option<Arc<Stored>> {
         let Some(manager) = self.packs.as_deref_mut() else {
-            return decode(crate::datapack::active::active()?.packs.file("structure", id)?);
+            return decode(id, crate::datapack::active::active()?.packs.file("structure", id)?, Source::Pack);
         };
         if let Some(hit) = manager.templates.entries.get(id) {
             return hit.clone();
         }
         let entry = files::read(manager, id)
             .as_deref()
-            .and_then(decode)
+            .and_then(|bytes| decode(id, bytes, Source::Generated))
             .filter(|s| s.template.fits_block())
-            .or_else(|| manager.packs().file("structure", id).and_then(decode));
+            .or_else(|| manager.packs().file("structure", id).and_then(|bytes| decode(id, bytes, Source::Pack)));
         manager.templates.remember(id, entry.clone());
         entry
     }
@@ -276,7 +337,7 @@ impl Server<'_> {
                 for z in 0..size.z {
                     let pos = IVec3::new(x, y, z);
                     let p = origin + pos;
-                    let block = world.get_block(p)?;
+                    let block = world.block_or_void(p)?;
                     if block == Block::STRUCTURE_VOID {
                         continue;
                     }
@@ -311,6 +372,10 @@ impl Server<'_> {
         full.extend(with_data);
         let mut entities = Vec::new();
         if !e.ignore_entities {
+            // Loading blocks above can have queued entity records that
+            // wouldn't otherwise become visible until the next tick.
+            let level = &mut self.levels[l];
+            level.entities.sync_chunk_entities(level.world);
             let all = &*self.levels[l].entities;
             let (min, max) = (origin.as_dvec3(), (origin + size).as_dvec3());
             for key in all.targets() {
@@ -335,15 +400,18 @@ impl Server<'_> {
         let Some(manager) = self.packs.as_deref_mut() else { return false };
         if disk {
             let root = saved.template.encode();
-            if checked_weight(&root).is_none() {
+            if checked_weight(&root, Source::Generated).is_none() {
                 return false;
             }
             let bytes = binary::write_compressed(&root);
             // A written save must be usable after a reload under the same
             // reader limits, including Java's modified UTF-8 length limit.
-            if binary::read_structure(&bytes).ok().as_ref() != Some(&root)
-                || files::write(manager, &e.name, &bytes).is_err()
-            {
+            if binary::read_structure(&bytes).ok().as_ref() != Some(&root) {
+                log::warn!("Structure {} cannot be read back within the template limits", e.name);
+                return false;
+            }
+            if let Err(err) = files::write(manager, &e.name, &bytes) {
+                log::warn!("Could not save structure {}: {err}", e.name);
                 return false;
             }
             manager.templates.generated.take();

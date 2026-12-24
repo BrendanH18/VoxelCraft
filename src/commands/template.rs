@@ -198,13 +198,16 @@ impl Template {
             })
             .collect();
         let air = State { name: "minecraft:air".into(), props: Vec::new() };
+        // Classify each palette entry once, even on a large pack template.
+        let is_full: Vec<bool> = states.iter().map(full_block).collect();
         let (mut full, mut other, mut entities) = (Vec::new(), Vec::new(), Vec::new());
         for b in blocks.iter().filter_map(Tag::as_compound) {
-            let state = b.int("state").and_then(|i| states.get(usize::try_from(i).ok()?)).unwrap_or(&air).clone();
+            let index = b.int("state").and_then(|i| usize::try_from(i).ok()).unwrap_or(usize::MAX);
+            let state = states.get(index).unwrap_or(&air).clone();
             let info = BlockInfo { pos: ints(b, "pos"), nbt: b.compound("nbt").cloned(), state };
             if info.nbt.is_some() {
                 entities.push(info);
-            } else if full_block(&info.state) {
+            } else if is_full.get(index) == Some(&true) {
                 full.push(info);
             } else {
                 other.push(info);
