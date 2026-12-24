@@ -587,7 +587,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     let existing = match super::read_level(&storage, false) {
         Ok(level) => level,
         Err(e) => {
-            log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
+            log::error!("Can't open the world \"{level}\": {}. Nothing was changed.", e.message());
             return None;
         }
     };

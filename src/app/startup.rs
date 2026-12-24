@@ -78,7 +78,7 @@ impl WorldData {
             }
         };
         let replacing = app.args.new_world || app.args.join.is_some();
-        let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        let existing = read_level(&storage, replacing)?;
         if new.is_some() && existing.is_some() {
             return Err(OpenFailure::Access(format!("A world named \"{world_dir}\" already exists.")));
         }

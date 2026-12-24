@@ -153,6 +153,9 @@ fn the_seed_precedes_all_region_writes_even_when_a_custom_level_opens_first() {
         fs::write(path.join("r.0.0.vxr"), b"old terrain").unwrap();
     }
     fs::write(storage.dir().join("chunks.bin"), b"old chunks").unwrap();
+    // The last replacement finished, but its cleanup was interrupted.
+    fs::create_dir(storage.dir().join(".replacing")).unwrap();
+    fs::write(storage.dir().join(".replacing/old"), b"kept").unwrap();
     let game = open(&f, &["--new", "--dimension", ROOM], false, vanilla());
     assert_eq!(game.world.generator.seed, 42);
     assert_eq!(storage.load_level().unwrap().seed, 42);
@@ -161,6 +164,12 @@ fn the_seed_precedes_all_region_writes_even_when_a_custom_level_opens_first() {
         assert!(!storage.dir().join(record).exists(), "{record}");
     }
     assert!(pack.join(STEM).is_file());
+    let kept = fs::read_dir(storage.dir())
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with(".replaced-"))
+        .unwrap();
+    assert_eq!(fs::read(kept.path().join("old")).unwrap(), b"kept");
     drop(game);
     let world = open(&f, &[], false, vanilla());
     assert_eq!(world.world.generator.seed, 42);
@@ -203,6 +212,7 @@ fn failed_initialization_keeps_the_world_closed_and_failed_replacement_restores_
         let mut owner = app(&f, options);
         let failure = owner.prepare_world("world", None, false, false, &Installed::none()).err().unwrap();
         assert!(failure.message().contains(".replacing"));
+        assert!(matches!(failure, crate::app::startup::OpenFailure::Access(_)));
     }
     assert_eq!(fs::read(dir.join("level.txt")).unwrap(), b"seed=321\n");
     assert_eq!(fs::read(dir.join(".replacing/region/r.0.0.vxr")).unwrap(), b"old terrain");

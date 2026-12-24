@@ -84,6 +84,19 @@ pub(super) fn initial_rules(new: Option<&title::NewWorld>, args: &Args) -> GameR
 /// onto the new seed. Never move the lock or the world's data packs.
 fn replace(dir: &Path, level: &LevelInfo) -> io::Result<()> {
     let stage = dir.join(STAGING);
+    // A crash after the final rename can leave just the replaced files.
+    // read_level already ruled out links and an unfinished transaction.
+    // Keep unrecognized leftovers intact rather than deleting a directory
+    // we didn't create in this session.
+    if stage.try_exists()? && fs::remove_dir(&stage).is_err() {
+        let stamp = crate::world::storage::unix_secs();
+        let old = dir.join(format!(".replaced-{stamp}"));
+        if old.try_exists()? || !stage.is_dir() {
+            return Err(io::Error::other(format!("couldn't move {} aside", stage.display())));
+        }
+        fs::rename(&stage, &old)?;
+        log::warn!("kept the previous replacement files in {}", old.display());
+    }
     fs::create_dir(&stage)?;
     let mut moved = Vec::new();
     let result = (|| {

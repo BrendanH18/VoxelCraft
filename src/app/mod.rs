@@ -787,24 +787,28 @@ fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
 
 /// Use the exact level we checked. A second read could fail after the
 /// check and turn a damaged save into a new world.
-fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, String> {
+fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, startup::OpenFailure> {
+    use startup::OpenFailure::{Access, Level};
     let stage = storage.dir().join(startup::STAGING);
-    if stage.join(crate::world::storage::LEVEL_FILE).try_exists().map_err(|e| e.to_string())? {
-        return Err(format!(
-            "a previous replacement stopped before finishing. Back up this folder and recover the files in {} before opening the world",
+    if crate::world::storage::is_link(&stage) {
+        return Err(Access(format!("The replacement folder {} is a link.", stage.display())));
+    }
+    if stage.join(crate::world::storage::LEVEL_FILE).try_exists().map_err(|e| Access(e.to_string()))? {
+        return Err(Access(format!(
+            "A previous replacement stopped before finishing. Back up this folder and recover the files in {} before opening the world.",
             stage.display()
-        ));
+        )));
     }
     if replacing {
         return Ok(None);
     }
     if storage.has_chunks_without_level() {
-        return Err("its level file is missing".into());
+        return Err(Level("its level file is missing".into()));
     }
     if !storage.exists() {
         return Ok(None);
     }
-    storage.load_level().map(Some).map_err(|e| format!("its level file is unreadable ({e})"))
+    storage.load_level().map(Some).map_err(|e| Level(format!("its level file is unreadable ({e})")))
 }
 
 /// v1.11 Track 0: the window's renderer, which a dedicated server
@@ -4261,7 +4265,8 @@ mod pause_tests {
 
     #[test]
     fn unreadable_levels_are_not_opened() {
-        let unreadable_level = |storage: &Storage, replacing| read_level(storage, replacing).err();
+        let unreadable_level =
+            |storage: &Storage, replacing| read_level(storage, replacing).err().map(|e| e.message().to_owned());
         let dir = std::env::temp_dir().join(format!("voxelcraft-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
