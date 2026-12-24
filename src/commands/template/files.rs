@@ -59,6 +59,58 @@ fn path(manager: &PackManager, id: &str, create: bool) -> io::Result<PathBuf> {
     }
 }
 
+/// The world's generated source for SUGGEST_TEMPLATES. Only record
+/// names. Reading template contents here would make typing in chat
+/// decompress an entire world's saved builds. Cap directory work as
+/// well as output, including inaccessible and irrelevant entries.
+pub(super) fn list(manager: &PackManager) -> Vec<String> {
+    let Some(world) = manager.dir().and_then(|p| p.parent().map(PathBuf::from)) else { return Vec::new() };
+    let generated = world.join("generated");
+    if !directory_ok(&world).unwrap_or(false) || !directory_ok(&generated).unwrap_or(false) {
+        return Vec::new();
+    }
+    let mut pending = vec![(generated, String::new())];
+    let mut budget = 8192usize;
+    let mut ids = Vec::new();
+    while let Some((dir, prefix)) = pending.pop() {
+        if budget == 0 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.take(budget) {
+            budget -= 1;
+            let Ok(entry) = entry else { continue };
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if !ordinary(&meta) {
+                continue;
+            }
+            if prefix.is_empty() {
+                let subdir = entry.path().join("structure");
+                if meta.is_dir()
+                    && !name.is_empty()
+                    && template_id(&format!("{name}:a")).is_some()
+                    && directory_ok(&subdir).unwrap_or(false)
+                {
+                    pending.push((subdir, format!("{name}:")));
+                }
+            } else if meta.is_dir() {
+                let next = format!("{prefix}{name}/");
+                if template_id(&format!("{next}a")).is_some() {
+                    pending.push((entry.path(), next));
+                }
+            } else if meta.is_file()
+                && let Some(stem) = name.strip_suffix(".nbt")
+                && let Some(id) = template_id(&format!("{prefix}{stem}"))
+            {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids
+}
+
 pub(super) fn read(manager: &PackManager, id: &str) -> Option<Vec<u8>> {
     let path = path(manager, id, false).ok()?;
     let file = fs::File::open(path).ok()?;

@@ -234,6 +234,9 @@ pub struct Known {
     pub stopwatches: Vec<String>,
     /// v1.8 Track 7: the dialog registry's ids, for `/dialog show`.
     pub dialogs: Vec<String>,
+    /// The world's generated templates. Pack templates come from the
+    /// active data resources as before.
+    pub generated_templates: std::sync::Arc<[String]>,
 }
 
 /// v1.8 Tracks 5 and 7: whether the game reads `input` whole as a command,

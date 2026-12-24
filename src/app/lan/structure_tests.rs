@@ -33,9 +33,18 @@ fn structure_block_guest_save_survives_a_server_restart_and_powers_a_load() {
         show_air: true,
         ..Entity::default()
     };
+    let suggestions = |host: &Game| {
+        let Packet::CommandSuggestions { words, .. } = host.answer_completion("Alex", 1, "/place template demo:res")
+        else {
+            unreachable!()
+        };
+        words
+    };
+    assert!(suggestions(&host).is_empty());
     guest.lan_send(Packet::StructureBlock(packet(1, Action::Save, &settings)));
     settle(&mut host, &mut guest);
     assert_eq!(host.world.structure_block(cell), Some(&settings));
+    assert_eq!(suggestions(&host), ["demo:restart"]);
     let packs = host.data_packs.dir().unwrap();
     assert!(packs.parent().unwrap().join("generated/demo/structure/restart.nbt").is_file());
     assert!(host.stop_server());

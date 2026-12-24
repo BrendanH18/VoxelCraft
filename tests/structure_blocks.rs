@@ -178,6 +178,20 @@ fn structure_nbt_state_clone_and_dimension_save_keep_seed_flags_and_data() {
 }
 
 #[test]
+fn template_names_are_local_to_the_save_and_refresh_on_a_disk_write() {
+    let mut g = Game::new("names");
+    assert!(g.packs.generated_templates().is_empty());
+    assert!(g.edit(Action::Save, save()).unwrap().starts_with("Structure saved"));
+    assert_eq!(&*g.packs.generated_templates(), &[NAME]);
+    assert!(Game::new("other-names").packs.generated_templates().is_empty());
+    let parent = g.file().parent().unwrap().to_owned();
+    fs::write(parent.join("UPPER.nbt"), b"unusable name").unwrap();
+    fs::write(parent.join("note.txt"), b"unrelated").unwrap();
+    g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
+    assert_eq!(&*g.packs.generated_templates(), &[NAME]);
+}
+
+#[test]
 fn saved_gzip_omits_void_keeps_air_and_places_container_data_after_preparing() {
     let mut g = Game::new("disk");
     let src = P + IVec3::X;
@@ -592,6 +606,7 @@ fn symbolic_links_cannot_redirect_generated_reads_or_writes() {
     let before = fs::read(&file).unwrap();
     symlink(&file, g.file()).unwrap();
     g.packs = PackManager::open(Some(&g.root), &DataPackConfig::default());
+    assert!(g.packs.generated_templates().is_empty());
     assert!(g.edit(Action::Load, Entity { mode: Mode::Load, ..save() }).unwrap().contains("not available"));
     assert!(g.edit(Action::Save, save()).unwrap().starts_with("Unable"));
     assert_eq!(fs::read(&file).unwrap(), before);

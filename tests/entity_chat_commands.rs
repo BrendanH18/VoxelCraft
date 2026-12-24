@@ -422,8 +422,14 @@ fn completion_offers_loaded_functions_and_stopwatches() {
         function_tags: vec!["minecraft:load".into()],
         stopwatches: vec!["minecraft:race".into()],
         dialogs: Vec::new(),
+        generated_templates: ["demo:rooms/arch".into()].into(),
     };
     let complete = |line: &str| voxelcraft::commands::complete_with(line, &players, &known);
+    assert_eq!(complete("/place template demo:r").as_deref(), Some("/place template demo:rooms/arch"));
+    assert_eq!(
+        complete("/execute as @s run place template demo:r").as_deref(),
+        Some("/execute as @s run place template demo:rooms/arch")
+    );
     assert_eq!(complete("/function pa").as_deref(), Some("/function pack:start"));
     assert_eq!(complete("/function #lo").as_deref(), Some("/function #load"));
     assert_eq!(complete("/stopwatch query r").as_deref(), Some("/stopwatch query race"));

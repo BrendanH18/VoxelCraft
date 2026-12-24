@@ -12,7 +12,6 @@ use super::levels::Level;
 use super::split::{MAX_VIEWS, Split};
 use crate::audio::instances::{Instance, Kind};
 use crate::audio::sounds::{Call, Sound, Voice};
-use crate::player::Player;
 use crate::world::{World, terrain::Dimension};
 use voxelcraft::entity::{MobKind, PlayerId};
 use voxelcraft::event_cues::Cue as C;

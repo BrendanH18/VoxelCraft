@@ -35,8 +35,17 @@ pub(super) struct Stored {
 
 #[derive(Debug, Default)]
 pub(crate) struct Templates {
+    generated: std::sync::OnceLock<Arc<[String]>>,
     entries: BTreeMap<String, Option<Arc<Stored>>>,
     weight: u64,
+}
+
+impl crate::datapack::PackManager {
+    /// File names are local to this world's template source. A disk save
+    /// invalidates the list. A successful reload rebuilds the source.
+    pub fn generated_templates(&self) -> Arc<[String]> {
+        self.templates.generated.get_or_init(|| files::list(self).into()).clone()
+    }
 }
 
 impl Templates {
@@ -337,6 +346,7 @@ impl Server<'_> {
             {
                 return false;
             }
+            manager.templates.generated.take();
             manager.templates.forget(&e.name);
         }
         manager.templates.remember(&e.name, Some(Arc::new(saved))) || disk
