@@ -507,9 +507,26 @@ states:
 If opening stops at a data-pack error, the world data itself may still
 be intact. Use **Back**, repair or move the named pack and open the
 world again. Before using **Safe Mode**, [back up the entire save](#backups).
-Safe Mode starts with the built-in data. Saving then can lose progress
-that depends on a missing pack. See [playing with packs](gameplay.md#resource-and-data-packs)
+Safe Mode starts with the built-in data. Saving and quitting keeps the
+world's previous pack order and disabled list. A successful `/reload`
+looks for repaired packs in that order. A successful pack selection
+command changes the selection. Saving in Safe Mode can still lose
+progress that depends on a missing pack. See [playing with packs](gameplay.md#resource-and-data-packs)
 or [dedicated server recovery](lan.md#dedicated-server).
+
+On a new world the desktop game and dedicated server write the seed,
+generation settings and pack selection before any dimension can put
+terrain on disk. This first `level.txt` has `initial_level=1`. If the game
+stops before its first regular save, reopening uses the same seed and
+finishes setting up the starting area. The next regular save removes
+the marker. A scripted capture doesn't create this record.
+
+The explicit `--new` option replaces old terrain, including pack levels
+and the old recovery copy. Back up the world first. The game stages the
+replacement in `.replacing/` and restores old files if a move fails. If
+it stops mid-replacement and leaves `.replacing/level.txt`, it refuses
+to open a mix of both worlds. Keep a copy of the whole folder, including
+`.replacing/`, and restore the last complete backup.
 
 A save writes the region records as [above](#region-files) (before 1.0,
 `chunks.bin` to `chunks.bin.tmp`, renamed into place), then writes
@@ -527,7 +544,7 @@ as a fresh world.
 | It stopped after `chunks.bin` was replaced but before the level file | The chunks are the newer save's, the player and containers the previous one's |
 | It stopped between the two level-file renames, or `level.txt` was lost | `level.txt` is missing and `level.txt_old` holds the previous save: the recovery screen below |
 | `level.txt` is cut off, empty or can't be parsed | Select World marks the world "Failed to load world summary" and its button becomes **Attempt to Recover**; `--world` opens the same screen |
-| Both level files are gone but `chunks.bin` is there | Listed as unreadable and refused, never opened as a new world over the chunks; restore from the backups folder |
+| Both root level files are gone but saved terrain or another dimension's level file remains | Select World lists the world as unreadable, even if the only surviving chunks belong to a disabled pack. Restore from the backups folder. |
 | `chunks.bin` is cut off, or a chunk record is malformed | Every intact chunk loads; the rest regenerate, as Java's `ChunkMap` regenerates a chunk it fails to read. The damaged file is first copied to `chunks.bin.damaged-<secs>`, and chat says how many chunks were kept, with a pointer on the action bar |
 | A region file is cut off (its table, or records past its end) | Opening the dimension finds it: every chunk whose record is whole loads, the rest regenerate, the file is first copied to `r.<x>.<z>.vxr.damaged-<secs>`, and chat says how many of the file's chunks were kept. The next write to the file repairs its table |
 | A region record is damaged (its checksum, length or contents don't read) | Found when the chunk loads: that chunk regenerates, the file is copied aside once, and chat says so |

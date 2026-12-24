@@ -165,8 +165,9 @@ while time passes in other levels.
 - If the pack is broken, close the world and repair it or restore a backup.
   [Safe Mode](gameplay.md#resource-and-data-packs) can open the world
   without the pack. Players can emerge at the same coordinates in another
-  level, so check the ground before moving. Keep the backup until you have
-  restored the pack and checked your work.
+  level, so check the ground before moving. Saving and quitting keeps
+  the normal pack order and disabled list. Keep the backup until you
+  have restored the pack and checked your work.
 - `--new` replaces the save, including the levels of disabled packs.
   **Optimize World** inspects custom regions even when their packs are
   absent. It leaves their records unchanged.

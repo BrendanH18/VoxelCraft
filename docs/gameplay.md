@@ -970,12 +970,12 @@ then. They hold and wear nothing, have their kind's first coat, and only
 `/kill` ends one, a second later in a game that runs. Nothing else is generated,
 but the Nether and the End are as in any world.
 
-A block this game doesn't have yet leaves its place empty, so the others are
-where Java has them. The floor of barriers that Java has at y 60 is one of
-those, so a player who isn't in Spectator arrives on the grid's first block, a
-stone at 1, 70, 3, and can fall into the void beside it. Item and block
-displays, projectiles, item frames, paintings and the Ender Dragon are missing
-from the entities.
+An invisible barrier floor at y 60 catches players below the grid. With
+the respawn radius set to zero, a player outside Spectator starts on that
+floor at the origin. In Creative, hold a barrier to see the nearby cells.
+The entity grid includes [displays, interactions and markers](map-making.md).
+An empty display has nothing to draw until you give it content. Missing
+states leave gaps, so the other blocks stay in their usual places.
 
 ## The Nether
 

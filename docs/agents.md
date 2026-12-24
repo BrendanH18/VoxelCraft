@@ -101,14 +101,13 @@ target/release/voxelcraft-agent --player builder give stone 64
 target/release/voxelcraft-agent --player builder fly on
 ```
 
-Cheats additionally allow `tp x y z`, `rotate @s yaw pitch`, `setblock x y z block`, `time noon`,
-`dimension nether`, `dimension end`, `dimension overworld`, `weather clear` and
-`defaultgamemode mode`. Cheats are disabled for agents unless explicitly enabled.
-Agents are other players on the host's world, so, as Java's permission
-levels have it (v1.0 R17d), `--agent-cheats` gives them Java's
-gamemaster commands only while the world's **Allow Cheats** is on: a world
-the command line creates turns it on for `--agent-cheats`, and
-`--allow-commands` turns it on for any world. Without permission a
+With cheats on, agents can use `tp x y z`, `rotate @s yaw pitch`,
+`setblock x y z block`, `time noon`, `weather clear`, `defaultgamemode mode`
+and [`dimension <level>`](#travelling-independently).
+Agents start without cheats. The host can grant gamemaster commands
+with `--agent-cheats` while the world has **Allow Cheats** on. A world
+created with `--agent-cheats` has that option enabled. For an existing
+world, `--allow-commands` turns it on. Without permission a
 command answers as Java's does, `Unknown or incomplete command. See below
 for error` followed by the command and `<--[HERE]`. A new agent starts in
 the world's default game mode.
