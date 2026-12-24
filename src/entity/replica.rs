@@ -76,7 +76,7 @@ impl Entities {
             "orbs": self.orbs.iter().filter(|o| near(o.pos)).take(MAX)
                 .map(|o| json!({"at": pair(o.pos, o.previous_pos), "value": o.value, "count": o.count, "phase": o.phase, "age": o.age})).collect::<Vec<_>>(),
             "tnt": self.tnt.iter().filter(|t| near(t.pos)).take(MAX)
-                .map(|t| json!({"at": pair(t.pos, t.previous_pos), "fuse": t.fuse})).collect::<Vec<_>>(),
+                .map(|t| json!({"at": pair(t.pos, t.previous_pos), "fuse": t.fuse, "block": crate::mods::content::saved::block_text(t.block)})).collect::<Vec<_>>(),
             "lightning": self.lightning.iter().filter(|b| near(b.pos)).take(MAX).map(|b| json!([b.pos.to_array(),b.seed,b.life])).collect::<Vec<_>>(),
             "fight": self.fight.as_ref().map(|f| f.replica_json()),
             // v0.16 Track B: firework rockets in flight.
@@ -108,6 +108,7 @@ impl Entities {
             "potions": own_stacks(self.potions.iter().filter(|p| near(p.pos)).take(MAX).map(|p| p.own)),
             "thrown": own_stacks(self.thrown.iter().filter(|t| near(t.pos)).take(MAX).map(|t| t.own)),
             "eyes": own_stacks(self.eyes.iter().filter(|e| near(e.pos)).take(MAX).map(|e| e.own)),
+            "fireballs": own_stacks(self.fireballs.iter().filter(|f| near(f.pos)).take(MAX).map(|f| f.own)),
             "fireworks": own_stacks(
                 self.fireworks.iter().filter(|r| r.attached.is_none() && near(r.pos)).take(256).map(|r| r.own),
             ),
@@ -121,6 +122,10 @@ impl Entities {
         if !rocking.is_empty() {
             extras["stand_hits"] = rocking.into();
         }
+        if !self.knots.is_empty() {
+            let knots = self.knots.iter().filter(|k| !k.tied && near(k.cell.as_dvec3())).take(MAX);
+            extras["knots"] = json!(knots.map(|k| k.cell.to_array()).collect::<Vec<_>>());
+        }
         self.display_snapshot(&mut extras, center, radius);
         extras
     }
@@ -129,6 +134,13 @@ impl Entities {
     pub fn apply_replica_extras(&mut self, v: &Value) {
         self.apply_display_snapshot(v);
         let list = |key: &str| v[key].as_array().map(|a| a.iter().take(128).collect::<Vec<_>>()).unwrap_or_default();
+        self.knots = list("knots")
+            .into_iter()
+            .filter_map(|v| {
+                let cell: [i32; 3] = serde_json::from_value(v.clone()).ok()?;
+                Some(super::objects::Knot::new(cell.into()))
+            })
+            .collect();
         self.lightning = list("lightning")
             .into_iter()
             .filter_map(|v| {
@@ -291,10 +303,17 @@ impl Entities {
             .into_iter()
             .filter_map(|e| {
                 let (p, q) = unpair(&e["at"])?;
-                Some(PrimedTnt::replica(p, q, e["fuse"].as_f64()? as f32))
+                let mut t = PrimedTnt::replica(p, q, e["fuse"].as_f64()? as f32);
+                if let Some(block) = e["block"].as_str().and_then(crate::mods::content::saved::block_from_text) {
+                    t.block = block;
+                }
+                Some(t)
             })
             .collect();
         let stacks = &v["stacks"];
+        for (i, own) in sent_stacks(&stacks["fireballs"]) {
+            self.fireballs.get_mut(i).into_iter().for_each(|f| f.own = Some(own));
+        }
         for (i, own) in sent_stacks(&stacks["pearls"]) {
             self.pearls.get_mut(i).into_iter().for_each(|p| p.own = Some(own));
         }
@@ -332,6 +351,8 @@ mod tests {
         host.thrown.push(thrown::Thrown::replica(thrown::Kind::LlamaSpit, DVec3::X, DVec3::ZERO));
         host.pearls.push(Pearl::replica(DVec3::Y, DVec3::ZERO));
         host.fireballs.push(Fireball::replica(DVec3::Z, DVec3::ZERO, true));
+        host.fireballs[0].own = Some(Stack::new(crate::item::Item::DIAMOND, 1));
+        host.tnt[0].block = crate::world::block::Block::GLOWSTONE;
         host.eyes.push(EnderEye::replica(DVec3::ONE, DVec3::ZERO));
         host.spawn_xp(DVec3::new(2.0, 0.0, 0.0), 7);
         host.spawn(MobKind::Cow, DVec3::ZERO);
@@ -340,6 +361,8 @@ mod tests {
         client.apply_replica_extras(&snapshot);
         assert_eq!(client.tnt.len(), 1);
         assert_eq!(client.tnt[0].fuse, 2.5);
+        assert_eq!(client.tnt[0].block, host.tnt[0].block);
+        assert_eq!(client.fireballs[0].shown(), host.fireballs[0].shown());
         assert_eq!(client.thrown[0].kind, thrown::Kind::LlamaSpit);
         assert_eq!((client.pearls.len(), client.fireballs.len(), client.eyes.len()), (1, 1, 1));
         assert!(client.fireballs[0].is_large());

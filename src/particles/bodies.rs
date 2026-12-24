@@ -209,7 +209,7 @@ impl System {
     /// contents.
     fn potion_clouds(&mut self, entities: &Entities, near: &impl Fn(DVec3) -> bool, setting: Setting) {
         for cloud in entities.clouds.iter().filter(|c| near(c.pos)) {
-            let waiting = cloud.age < 10;
+            let waiting = cloud.age < cloud.wait_time;
             if waiting && self.rng.chance(0.5) {
                 continue;
             }

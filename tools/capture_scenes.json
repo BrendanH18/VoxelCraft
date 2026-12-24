@@ -21140,6 +21140,29 @@
    ]
   },
   {
+   "name": "summon-objects",
+   "group": "standing",
+   "description": "v1.15 command-created entities on grass. The spawner cart, two posed armor stands, an equipped mannequin and a red cushion use /summon and the ordinary entity renderer.",
+   "pose": [0.5, 151.6, 12.15, 90, -16],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 10, 10, 150, 25, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command", "/summon spawner_minecart 4.5 151 16.5 {Delay:800s,SpawnData:{entity:{id:'minecraft:pig'}}}",
+    "--command", "/summon armor_stand 2.5 151 16.5 {ShowArms:1b,Rotation:[180f,0f],Pose:{RightArm:[-70f,0f,20f],Head:[5f,15f,0f]},equipment:{head:{id:'minecraft:iron_helmet'},mainhand:{id:'minecraft:diamond_sword'}}}",
+    "--command", "/summon mannequin 0.5 151 16.5 {Rotation:[145f,0f],description:'Scout',equipment:{chest:{id:'minecraft:diamond_chestplate'},mainhand:{id:'minecraft:iron_pickaxe'},offhand:{id:'minecraft:torch'}}}",
+    "--command", "/summon armor_stand -1.5 151 16.5 {Small:1b,NoBasePlate:1b,ShowArms:1b,Rotation:[175f,0f],Pose:{LeftArm:[-100f,5f,5f]},equipment:{head:{id:'minecraft:golden_helmet'},offhand:{id:'minecraft:apple'}}}",
+    "--command", "/summon cushion -3.5 151 16.5 {color:'red'}"
+   ]
+  },
+  {
    "name": "standing-carts",
    "group": "standing",
    "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",

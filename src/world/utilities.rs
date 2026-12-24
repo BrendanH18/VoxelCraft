@@ -69,6 +69,8 @@ pub struct State {
     /// v1.0 second gap round R15: cells where a falling anvil landed this
     /// tick, with its damage (`FallingBlockEntity.causeFallDamage`).
     anvil_hits: Vec<(IVec3, f32)>,
+    /// Other blocks configured to hurt on landing by `HurtEntities`.
+    block_hits: Vec<(IVec3, f32)>,
     /// v1.0 second gap round R15: sounds the world played this tick
     /// (anvils landing and breaking), for the client.
     env_cues: Vec<(IVec3, crate::env_cues::Cue)>,
@@ -106,6 +108,25 @@ impl crate::world::World {
     /// with their damage, for the entities in those cells.
     pub fn anvil_hits(&self) -> &[(IVec3, f32)] {
         &self.utilities.anvil_hits
+    }
+
+    /// Anvils and ordinary blocks share a collision check but have distinct
+    /// damage sources. Pointed dripstone follows the stalactite path.
+    pub fn landing_impacts(&self) -> impl Iterator<Item = (crate::simulation::damage::Cause, &[(IVec3, f32)])> {
+        use crate::simulation::damage::Cause;
+        [(Cause::FALLING_ANVIL, self.anvil_hits()), (Cause::FALLING_BLOCK, self.utilities.block_hits.as_slice())]
+            .into_iter()
+            .filter(|(_, hits)| !hits.is_empty())
+    }
+
+    pub(in crate::world) fn landing_hit(&mut self, block: Block, p: IVec3, damage: f32) {
+        if block.is_anvil() {
+            self.anvil_hit(p, damage);
+        } else if super::speleothem::of(block).is_some() {
+            self.utilities.stalactite_hits.push((p, damage));
+        } else {
+            self.utilities.block_hits.push((p, damage));
+        }
     }
 
     pub(in crate::world) fn anvil_hit(&mut self, p: IVec3, damage: f32) {

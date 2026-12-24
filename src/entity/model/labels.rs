@@ -75,12 +75,16 @@ pub(super) fn quad(out: &mut EntityMesh, four: &hold::Quad, camera: DVec3, light
 pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, lights: [(f32, f32); 2]) {
     ribbons(out, a, b, true, lights);
     if knot {
-        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
-        let light = ([byte(lights[1].0), 0, 0, 0], byte(lights[1].1));
-        // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
-        let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        KNOT.push(out, feet, light);
+        fence_knot(out, b, lights[1]);
     }
+}
+
+pub(in crate::entity) fn fence_knot(out: &mut EntityMesh, b: Vec3, lights: (f32, f32)) {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    let light = ([byte(lights.0), 0, 0, 0], byte(lights.1));
+    // `LeashFenceKnotEntity.getRopeHoldPosition`: 0.2 over its feet.
+    let feet = glam::Mat4::from_translation(b - Vec3::Y * 0.2) * glam::Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
+    KNOT.push(out, feet, light);
 }
 
 fn ribbons(out: &mut EntityMesh, a: Vec3, b: Vec3, slack: bool, lights: [(f32, f32); 2]) {

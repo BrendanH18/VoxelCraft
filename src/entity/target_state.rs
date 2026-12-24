@@ -21,7 +21,9 @@ impl Entities {
             Key::Trident(i) => self.tridents.get(i)?.vel,
             Key::Tnt(i) => self.tnt.get(i)?.vel / 20.0,
             Key::Display(i) => self.displays.get(i)?.motion,
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => return None,
+            Key::Passing(which) => return self.object_motion(which),
+            Key::Decor(i) => self.decor.get(i).filter(|e| !e.is_hanging())?.vel,
+            Key::Crystal(_) | Key::Dragon => return None,
         })
     }
 
@@ -37,7 +39,9 @@ impl Entities {
             Key::Trident(i) => self.tridents.get_mut(i).map(|e| (&mut e.vel, 1.0)),
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| (&mut e.vel, 20.0)),
             Key::Display(i) => self.displays.get_mut(i).map(|e| (&mut e.motion, 1.0)),
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => None,
+            Key::Passing(which) => return self.set_object_motion(which, vel).is_some(),
+            Key::Decor(i) => self.decor.get_mut(i).filter(|e| !e.is_hanging()).map(|e| (&mut e.vel, 1.0)),
+            Key::Crystal(_) | Key::Dragon => None,
         };
         let Some((slot, scale)) = slot else { return false };
         *slot = vel * scale;
@@ -64,6 +68,12 @@ impl Entities {
     pub fn target_health(&self, key: Key) -> Option<(f32, f32)> {
         match key {
             Key::Mob(i) => self.mobs.get(i).map(|m| (m.health, m.max_health())),
+            Key::Decor(i) => {
+                self.decor.get(i).filter(|d| !d.is_hanging()).map(|d| (d.health, super::decor::STAND_HEALTH))
+            }
+            Key::Passing(super::passing::Passing::Dragon(i)) => {
+                Some((self.wild_dragons.dragons.get(i)?.dragon.health, dragon::MAX_HEALTH))
+            }
             Key::Dragon => {
                 let d = self.fight.as_ref()?.dragon.as_ref()?;
                 Some((d.health, dragon::MAX_HEALTH))

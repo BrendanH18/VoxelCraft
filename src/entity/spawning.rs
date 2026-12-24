@@ -377,46 +377,103 @@ impl Entities {
                 continue;
             }
             *delay = 0.0;
-            let reach = SPAWNER_REACH + 0.5;
-            let crowd = self
-                .mobs
-                .iter()
-                .filter(|m| m.kind == kind && m.alive() && (m.pos - centre).abs().cmple(DVec3::splat(reach)).all())
-                .count();
-            let mut spawned = crowd >= SPAWNER_CROWD;
-            for _ in 0..SPAWNER_TRIES.min(SPAWNER_CROWD.saturating_sub(crowd)) {
-                let mut r = || (self.rng.next_f32() - self.rng.next_f32()) as f64 * SPAWNER_REACH;
-                let (dx, dz) = (r(), r());
-                let dy = (self.rng.next_f32() * 3.0).floor() as f64 - 1.0;
-                let pos = DVec3::new(centre.x + dx, cell.y as f64 + dy, centre.z + dz);
-                let shape = kind.shape();
-                if !world.loaded(pos.floor().as_ivec3())
-                    || physics::overlaps_solid(world, pos, shape)
-                    || physics::is_fluid_at(world, pos)
-                {
-                    continue;
-                }
-                self.spawn(kind, pos);
-                spawned = true;
-                let new = self.mobs.len() - 1;
-                // v1.14 Track 8: level event 2004, and `Mob.spawnAnim`.
-                self.particles.push(crate::particles::Request::event(cell, crate::particles::Event::MobSpawn, 0));
-                self.spawn_anim(pos, kind);
-                // v1.0 Track 9: `BaseSpawner.serverTick` posts `entity_place`
-                // at the spawner, from the new mob.
-                if let Some(m) = self.mobs.last() {
-                    let source = super::warden::mob_source(m);
-                    self.sculk.post(centre, crate::world::vibration::GameEvent::EntityPlace, source, None);
-                }
-                // v1.14 Track 5: `finalizeSpawn(SPAWNER)`'s riders.
-                self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), new);
-            }
-            if spawned {
+            if self.spawn_cage(world, cell, kind, SPAWNER_TRIES, SPAWNER_CROWD, SPAWNER_REACH) {
                 let next = self.rng.range(SPAWNER_DELAY.0, SPAWNER_DELAY.1);
                 self.spawner_delays.insert(cell, next);
                 self.spawner_waits.push(cell);
             }
         }
+    }
+
+    /// Each cart carries a separate clock, even when two share a cell.
+    pub(super) fn tick_cart_spawners<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx) {
+        for i in 0..self.minecarts.len() {
+            let cart = &mut self.minecarts[i];
+            let Some(cage) = cart.cage.as_deref_mut() else { continue };
+            let cell = cart.pos.floor().as_ivec3();
+            let centre = cell.as_dvec3() + DVec3::splat(0.5);
+            let range = f64::from(cage.player_range);
+            if !world.entity_ticking(cell)
+                || !ctx
+                    .players
+                    .iter()
+                    .any(|p| p.alive && !p.spectator && (range <= 0. || p.pos.distance_squared(centre) < range * range))
+            {
+                continue;
+            }
+            if cage.delay == -1 {
+                cage.reset(&mut self.rng);
+            }
+            if cage.delay > 0 {
+                cage.delay -= 1;
+                continue;
+            }
+            let Some(kind) = cage.mob else {
+                cage.reset(&mut self.rng);
+                continue;
+            };
+            if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful && kind.despawns_in_peaceful() {
+                continue;
+            }
+            // A command cannot force unbounded work in one simulation tick.
+            let tries = cage.spawn_count.clamp(0, 64) as usize;
+            let nearby = cage.max_nearby.max(0) as usize;
+            let reach = f64::from(cage.spawn_range.max(0));
+            if self.spawn_cage(world, cell, kind, tries, nearby, reach)
+                && let Some(cage) = self.minecarts[i].cage.as_deref_mut()
+            {
+                cage.reset(&mut self.rng);
+            }
+        }
+    }
+
+    /// Shared placement, population checks and spawn events for stationary
+    /// and moving cages. True when BaseSpawner should roll a fresh delay.
+    fn spawn_cage<W: MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        cell: IVec3,
+        kind: MobKind,
+        tries: usize,
+        nearby: usize,
+        spawn_range: f64,
+    ) -> bool {
+        let centre = cell.as_dvec3() + DVec3::splat(0.5);
+        let reach = spawn_range + 0.5;
+        let crowd = self
+            .mobs
+            .iter()
+            .filter(|m| m.kind == kind && m.alive() && (m.pos - centre).abs().cmple(DVec3::splat(reach)).all())
+            .count();
+        let mut spawned = crowd >= nearby;
+        for _ in 0..tries.min(nearby.saturating_sub(crowd)) {
+            let mut r = || (self.rng.next_f32() - self.rng.next_f32()) as f64 * spawn_range;
+            let (dx, dz) = (r(), r());
+            let dy = (self.rng.next_f32() * 3.0).floor() as f64 - 1.0;
+            let pos = DVec3::new(centre.x + dx, cell.y as f64 + dy, centre.z + dz);
+            let shape = kind.shape();
+            if !world.loaded(pos.floor().as_ivec3())
+                || physics::overlaps_solid(world, pos, shape)
+                || physics::is_fluid_at(world, pos)
+            {
+                continue;
+            }
+            self.spawn(kind, pos);
+            spawned = true;
+            let new = self.mobs.len() - 1;
+            // v1.14 Track 8: level event 2004, and `Mob.spawnAnim`.
+            self.particles.push(crate::particles::Request::event(cell, crate::particles::Event::MobSpawn, 0));
+            self.spawn_anim(pos, kind);
+            // v1.0 Track 9: `BaseSpawner.serverTick` posts `entity_place`
+            // at the spawner, from the new mob.
+            if let Some(m) = self.mobs.last() {
+                let source = super::warden::mob_source(m);
+                self.sculk.post(centre, crate::world::vibration::GameEvent::EntityPlace, source, None);
+            }
+            // v1.14 Track 5: `finalizeSpawn(SPAWNER)`'s riders.
+            self.finalize_company(Some(world.cave_biome(pos.floor().as_ivec3())), new);
+        }
+        spawned
     }
 }
 

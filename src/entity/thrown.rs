@@ -247,12 +247,13 @@ pub struct Thrown {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
     /// v1.14 Track 19: the stack thrown, where it is more than its kind's
     /// item ([`super::brew::kept`]). Saved as `item`, only then.
-    pub(super) own: Option<crate::inventory::Stack>,
+    pub(crate) own: Option<crate::inventory::Stack>,
     /// v1.14 Track 19: a llama's spit's `(yRot, xRot)` a tick ago and now:
     /// it turns after its fall a fifth of the way a tick
     /// (`Projectile.updateRotation`). Not saved; sent to guests.
@@ -321,6 +322,9 @@ impl Thrown {
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
         });
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
         super::brew::save(self.own, &mut v);
         v
     }
@@ -336,6 +340,7 @@ impl Thrown {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             watch: super::targets::next_watch(),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
@@ -355,14 +360,19 @@ impl Thrown {
 
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(kind: Kind, pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, ..Self::stationary(kind, pos) }
+    }
+
+    pub(super) fn stationary(kind: Kind, pos: DVec3) -> Self {
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
             age: 0.0,
             origin: pos,
@@ -381,6 +391,7 @@ impl Thrown {
         let mut wobble = || rng.range(-0.0172, 0.0172) as f64 * 10.0 * 0.5;
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind: Kind::LlamaSpit,
@@ -410,6 +421,7 @@ impl Thrown {
         let d = dir.normalize_or(DVec3::X);
         let aim = d + DVec3::new(gauss(), gauss(), gauss()) * 0.0075 * inaccuracy;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind: Kind::BreezeWindCharge,
@@ -436,6 +448,7 @@ impl Thrown {
             let vel = shot_movement(heading, BOTTLE_POWER, BOTTLE_UNCERTAINTY, rng) * 20.0 + carry;
             let pos = eye - DVec3::Y * 0.1;
             return Self {
+                identity: Default::default(),
                 portal_cooldown: 0,
                 watch: super::targets::next_watch(),
                 kind,
@@ -456,6 +469,7 @@ impl Thrown {
         let aim = dir.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble());
         let pos = eye - DVec3::Y * 0.1;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,
@@ -478,6 +492,7 @@ impl Thrown {
     pub fn dispensed(kind: Kind, pos: DVec3, step: DVec3, power: f64, uncertainty: f64, rng: &mut Rng) -> Self {
         let vel = shot_movement(step, power, uncertainty, rng) * 20.0;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,

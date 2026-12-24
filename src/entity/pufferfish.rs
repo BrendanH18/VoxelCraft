@@ -97,7 +97,7 @@ impl Entities {
         mobs.extend(
             self.decor
                 .iter()
-                .filter(|d| d.kind == super::decor::Kind::Stand)
+                .filter(|d| !d.is_hanging() && !d.settings().marker)
                 .map(|d| (u32::MAX, super::decor::STAND_SHAPE.aabb(d.pos))),
         );
         for i in 0..self.mobs.len() {

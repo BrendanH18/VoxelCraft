@@ -59,6 +59,7 @@ impl Stack {
 }
 #[derive(Clone, Debug)]
 pub struct Cloud {
+    pub identity: super::objects::Identity,
     pub pos: DVec3,
     pub potion: Potion,
     /// v1.14 Track 6: the stack that left it, where it held more than
@@ -67,6 +68,15 @@ pub struct Cloud {
     pub owner: Option<PlayerId>,
     pub radius: f32,
     pub age: u32,
+    /// The cloud's own lifetime and changes per tick and per victim.
+    /// Thrown lingering potions override the entity type's defaults.
+    pub wait_time: u32,
+    pub duration: i32,
+    pub reapplication_delay: u32,
+    pub duration_on_use: i32,
+    pub radius_on_use: f32,
+    pub radius_per_tick: f32,
+    pub duration_scale: Option<f32>,
     clock: f64,
     victims: Vec<(u64, u32)>,
     /// v1.0 second gap round R8b: ticks until it can use a portal again
@@ -110,7 +120,36 @@ fn section_order(stamps: &[(u64, glam::IVec3, u64)], key: u64, pos: DVec3) -> (i
 }
 impl Cloud {
     pub fn new(pos: DVec3, potion: Potion, owner: Option<PlayerId>) -> Self {
-        Self { pos, potion, own: None, owner, radius: 3., age: 0, clock: 0., victims: Vec::new(), portal_cooldown: 0 }
+        Self {
+            pos,
+            potion,
+            own: None,
+            owner,
+            radius: 3.,
+            age: 0,
+            clock: 0.,
+            victims: Vec::new(),
+            portal_cooldown: 0,
+            identity: Default::default(),
+            wait_time: 10,
+            duration: 600,
+            reapplication_delay: 20,
+            duration_on_use: 0,
+            radius_on_use: -0.5,
+            radius_per_tick: -3. / 600.,
+            duration_scale: None,
+        }
+    }
+
+    pub(super) fn summoned(pos: DVec3) -> Self {
+        Self {
+            wait_time: 20,
+            duration: -1,
+            radius_on_use: 0.,
+            radius_per_tick: 0.,
+            duration_scale: Some(1.),
+            ..Self::new(pos, Potion::WATER, None)
+        }
     }
     /// v1.0 second gap round R8b: its box (`AreaEffectCloud.getDimensions`:
     /// `scalable(radius * 2, 0.5)`), for the portal step.
@@ -126,7 +165,7 @@ impl Cloud {
     /// `forEachEffect` with the lingering potion's `potion_duration_scale`,
     /// a quarter unless the stack had its own.
     fn effects(&self) -> impl Iterator<Item = Active> + use<> {
-        let scale = super::brew::scale(self.own, 0.25);
+        let scale = self.duration_scale.unwrap_or_else(|| super::brew::scale(self.own, 0.25));
         super::brew::effects(self.own, Some(self.potion)).map(move |a| a.scaled(scale))
     }
     /// The colour of its motes.
@@ -137,8 +176,11 @@ impl Cloud {
         if self.victims.iter().any(|&(id, until)| id == key && until > self.age) {
             return false;
         }
-        self.victims.push((key, self.age + 20));
-        self.radius -= 0.5;
+        self.victims.push((key, self.age.saturating_add(self.reapplication_delay)));
+        self.radius = (self.radius + self.radius_on_use).min(32.);
+        if self.duration != -1 {
+            self.duration = self.duration.saturating_add(self.duration_on_use).max(0);
+        }
         true
     }
     #[allow(clippy::too_many_arguments)]
@@ -155,15 +197,15 @@ impl Cloud {
         self.clock += dt;
         while self.clock >= 0.05 - 1e-9 {
             self.clock -= 0.05;
-            self.age += 1;
-            if self.age >= 610 || self.radius < 0.5 {
+            self.age = self.age.saturating_add(1);
+            if self.duration != -1 && i64::from(self.age) - i64::from(self.wait_time) >= i64::from(self.duration) {
                 return false;
             }
-            if self.age < 10 {
+            if self.age < self.wait_time {
                 continue;
             }
-            self.radius -= 3. / 600.;
-            if self.radius < 0.5 {
+            self.radius = (self.radius + self.radius_per_tick).min(32.);
+            if self.radius_per_tick != 0. && self.radius < 0.5 {
                 return false;
             }
             if !self.age.is_multiple_of(5) {
@@ -195,7 +237,7 @@ impl Cloud {
                     Victim::Mob(i) => self.dose_mob(&mut mobs[i], rng, events),
                     Victim::Dragon(i) => self.dose_dragon(boss.dragons[i], events),
                 }
-                if self.radius < 0.5 {
+                if self.duration == 0 || self.radius_on_use != 0. && self.radius < 0.5 {
                     return false;
                 }
             }
@@ -307,12 +349,21 @@ impl Cloud {
             v.remove("colour");
         }
         super::brew::save(self.own, &mut v);
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
+        v["duration"] = self.duration.into();
+        v["reapplication_delay"] = self.reapplication_delay.into();
+        v["duration_on_use"] = self.duration_on_use.into();
+        v["radius_on_use"] = self.radius_on_use.into();
+        v["radius_per_tick"] = self.radius_per_tick.into();
+        v["duration_scale"] = self.duration_scale.into();
         v
     }
     /// What a guest draws it from: as saved, with its colour for the stack
     /// that gives it one.
     pub(super) fn for_guests(&self) -> Value {
-        json!({"colour":super::brew::for_guests(self.own),"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown})
+        json!({"colour":super::brew::for_guests(self.own),"pos":self.pos.to_array(),"potion":self.potion.0,"owner":self.owner.map(|p|p.0),"radius":self.radius,"age":self.age,"clock":self.clock,"victims":self.victims,"portal_cooldown":self.portal_cooldown,"wait_time":self.wait_time})
     }
     pub fn load(v: &Value) -> Option<Self> {
         let pos = v["pos"].as_array().filter(|a| a.len() == 3)?;
@@ -324,15 +375,29 @@ impl Cloud {
         let mut s =
             Self::new(pos, Potion(p as u8), v["owner"].as_u64().and_then(|i| u32::try_from(i).ok()).map(PlayerId));
         s.own = super::brew::load(v).or_else(|| super::brew::from_host(&v["colour"]));
-        s.radius = v["radius"].as_f64().filter(|x| x.is_finite() && (0.5..=3.).contains(x))? as f32;
-        s.age = v["age"].as_u64()?.min(610) as u32;
+        s.identity = super::objects::Identity::load(&v["identity"]);
+        s.radius = v["radius"].as_f64().filter(|x| (0.0..=32.).contains(x))? as f32;
+        s.age = v["age"].as_u64()?.min(i32::MAX as u64) as u32;
+        let int = |k: &str, default| v[k].as_i64().and_then(|i| i32::try_from(i).ok()).unwrap_or(default);
+        s.wait_time = int("wait_time", 10).max(0) as u32;
+        s.duration = int("duration", 600);
+        s.reapplication_delay = int("reapplication_delay", 20).max(0) as u32;
+        s.duration_on_use = int("duration_on_use", 0);
+        s.radius_on_use = super::saved_projectiles::read_f32(v, "radius_on_use", -0.5);
+        s.radius_per_tick = super::saved_projectiles::read_f32(v, "radius_per_tick", -3. / 600.);
+        s.duration_scale = v["duration_scale"].as_f64().map(|f| f as f32).filter(|f| f.is_finite());
         s.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         s.clock = v["clock"].as_f64().filter(|x| x.is_finite() && (0.0..0.05).contains(x)).unwrap_or(0.);
         if let Some(a) = v["victims"].as_array() {
             s.victims = a
                 .iter()
                 .take(4096)
-                .filter_map(|p| Some((p[0].as_u64()?, p[1].as_u64()?.min(u64::from(s.age + 20)) as u32)))
+                .filter_map(|p| {
+                    Some((
+                        p[0].as_u64()?,
+                        p[1].as_u64()?.min(u64::from(s.age.saturating_add(s.reapplication_delay))) as u32,
+                    ))
+                })
                 .collect();
         }
         Some(s)

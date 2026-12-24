@@ -15,6 +15,8 @@
 //! here; a level file Track 8e wrote with `ender_pearls` still loads them.
 //! Eyes of ender are saved here (`ender_eyes`), as Java saves them:
 //! position and motion, without their target, life or survival.
+//! Command-created pearls with no owner and evoker fangs with an arbitrary
+//! warmup also belong to the level.
 
 use std::collections::BTreeMap;
 
@@ -25,8 +27,17 @@ use super::trident::Owner;
 use super::{Entities, PlayerId};
 
 /// The level file keys, in the order they are written.
-pub const KEYS: [&str; 7] =
-    ["arrows", "thrown", "thrown_potions", "fireworks", "fireballs", "primed_tnt", "ender_eyes"];
+pub const KEYS: [&str; 9] = [
+    "arrows",
+    "thrown",
+    "thrown_potions",
+    "fireworks",
+    "fireballs",
+    "primed_tnt",
+    "ender_eyes",
+    "unowned_pearls",
+    "evoker_fangs",
+];
 
 /// v1.0 gap Track 8e's level file key for ender pearls, read but no longer
 /// written (v1.0 gap Track 8f saves them with their owners).
@@ -86,7 +97,7 @@ impl Entities {
     /// Writes the [`KEYS`] that have entities, stored ones included.
     pub(super) fn save_projectiles(&self, props: &mut BTreeMap<String, String>) {
         let stored = self.storage.chunks();
-        let lists: [Vec<Value>; 7] = [
+        let lists: [Vec<Value>; KEYS.len()] = [
             self.arrows.iter().chain(stored.iter().flat_map(|c| &c.arrows)).map(|a| a.save()).collect(),
             self.thrown.iter().chain(stored.iter().flat_map(|c| &c.thrown)).map(|t| t.save()).collect(),
             self.potions.iter().chain(stored.iter().flat_map(|c| &c.potions)).map(|p| p.save()).collect(),
@@ -94,6 +105,13 @@ impl Entities {
             self.fireballs.iter().chain(stored.iter().flat_map(|c| &c.fireballs)).map(|f| f.save()).collect(),
             self.tnt.iter().chain(stored.iter().flat_map(|c| &c.tnt)).map(|t| t.save()).collect(),
             self.eyes.iter().chain(stored.iter().flat_map(|c| &c.eyes)).map(|e| e.save()).collect(),
+            self.pearls
+                .iter()
+                .filter(|p| p.owner.is_none())
+                .chain(stored.iter().flat_map(|c| &c.pearls))
+                .map(|p| p.save())
+                .collect(),
+            self.fangs.iter().chain(stored.iter().flat_map(|c| &c.fangs)).map(super::illager::Fang::save).collect(),
         ];
         for (key, list) in KEYS.iter().zip(lists) {
             if !list.is_empty() {
@@ -117,7 +135,10 @@ impl Entities {
         self.fireballs.extend(list("fireballs").iter().filter_map(super::fireball::Fireball::load));
         self.tnt.extend(list("primed_tnt").iter().filter_map(super::tnt::PrimedTnt::load));
         self.pearls.extend(list(PEARLS_KEY).iter().filter_map(super::pearl::Pearl::load));
+        self.pearls
+            .extend(list("unowned_pearls").iter().filter_map(super::pearl::Pearl::load).filter(|p| p.owner.is_none()));
         self.eyes.extend(list("ender_eyes").iter().filter_map(super::eye::EnderEye::load));
+        self.fangs.extend(list("evoker_fangs").iter().filter_map(super::illager::Fang::load));
     }
 }
 
@@ -155,6 +176,8 @@ mod tests {
         let mut pearl = crate::entity::pearl::Pearl::thrown(PlayerId(3), eye, dir, DVec3::ZERO, &mut e.rng);
         pearl.set_burning(true);
         e.pearls.push(pearl);
+        e.pearls.push(crate::entity::pearl::Pearl::unowned(eye));
+        e.fangs.push(crate::entity::illager::Fang::new(eye, 1.25, 250, 5));
         e.eyes.push(crate::entity::eye::EnderEye::signalled(eye, DVec3::new(900.0, 30.0, 0.0), true));
         let mut primed = tnt::PrimedTnt::new(eye, DVec3::Y, 2.5);
         primed.owner = Some(Owner::Player(PlayerId::HOST));
@@ -166,14 +189,18 @@ mod tests {
         let mut loaded = Entities::new(2);
         loaded.load_props(&props);
         assert!(loaded.thrown[0].burning() && loaded.potions[0].burning() && loaded.arrows[0].burning());
-        // v1.0 gap Track 8f: pearls go with their owners, not the level.
-        assert!(!props.contains_key(PEARLS_KEY) && loaded.pearls.is_empty());
+        // Only the ownerless pearl goes with the level. The old shared
+        // property still loads player-owned pearls from older saves.
+        assert!(!props.contains_key(PEARLS_KEY));
+        assert_eq!(loaded.pearls.len(), 1);
+        assert_eq!(loaded.pearls[0].owner, None);
+        assert_eq!((loaded.fangs[0].warmup, loaded.fangs[0].owner), (250, 5));
         let pearls = vec![e.pearls[0].save()];
         let mut old = BTreeMap::new();
         old.insert(PEARLS_KEY.to_string(), Value::Array(pearls).to_string());
         let mut from_8e = Entities::new(3);
         from_8e.load_props(&old);
-        assert!(from_8e.pearls[0].burning() && from_8e.pearls[0].owner == PlayerId(3), "8e's key still loads");
+        assert!(from_8e.pearls[0].burning() && from_8e.pearls[0].owner == Some(PlayerId(3)), "8e's key still loads");
         assert_eq!(loaded.fireworks[0].fire, 37);
         assert_eq!(loaded.fireballs[0].owner, Some(Owner::Mob(5)));
         assert_eq!(loaded.tnt[0].owner, Some(Owner::Player(PlayerId::HOST)));
@@ -209,7 +236,7 @@ impl OwnedPearls {
     ) {
         let mut i = 0;
         while i < entities.pearls.len() {
-            if present(entities.pearls[i].owner) {
+            if entities.pearls[i].owner.is_none_or(&present) {
                 i += 1;
             } else {
                 self.away.push((dimension, entities.pearls.remove(i)));
@@ -217,7 +244,7 @@ impl OwnedPearls {
         }
         let mut i = 0;
         while i < self.away.len() {
-            if self.away[i].0 == dimension && present(self.away[i].1.owner) {
+            if self.away[i].0 == dimension && self.away[i].1.owner.is_some_and(&present) {
                 entities.pearls.push(self.away.remove(i).1);
             } else {
                 i += 1;
@@ -228,7 +255,7 @@ impl OwnedPearls {
     /// Every pearl in `entities` leaves with the level (`dimension`) for a
     /// trip to another dimension, to wait there with its owner.
     pub fn leave_level(&mut self, entities: &mut Entities, dimension: crate::world::terrain::Dimension) {
-        self.away.extend(entities.pearls.drain(..).map(|p| (dimension, p)));
+        self.away.extend(entities.pearls.extract_if(.., |p| p.owner.is_some()).map(|p| (dimension, p)));
     }
 
     /// `owner`'s pearls as their player data saves them (each with its
@@ -254,7 +281,7 @@ impl OwnedPearls {
             .into_iter()
             .flat_map(|(d, e)| e.pearls.iter().map(move |p| (d, p)))
             .chain(self.away.iter().map(|(d, p)| (*d, p)))
-            .filter(|(_, p)| p.owner == owner)
+            .filter(|(_, p)| p.owner == Some(owner))
             .map(|(d, p)| {
                 let mut v = p.save();
                 v["dimension"] = json!(d.name());
@@ -274,7 +301,7 @@ impl OwnedPearls {
                 continue;
             };
             if let Some(mut p) = super::pearl::Pearl::load(v) {
-                p.owner = owner;
+                p.owner = Some(owner);
                 self.away.push((d, p));
             }
         }
@@ -289,7 +316,7 @@ impl OwnedPearls {
     /// (`online`) wait for their level to load (Java's
     /// `loadAndSpawnEnderPearls` spawns them and places their tickets).
     pub fn waiting_in(&self, online: impl Fn(PlayerId) -> bool) -> Vec<crate::world::terrain::Dimension> {
-        let mut out: Vec<_> = self.away.iter().filter(|(_, p)| online(p.owner)).map(|(d, _)| *d).collect();
+        let mut out: Vec<_> = self.away.iter().filter(|(_, p)| p.owner.is_some_and(&online)).map(|(d, _)| *d).collect();
         out.dedup();
         out
     }

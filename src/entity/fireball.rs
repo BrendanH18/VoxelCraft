@@ -35,6 +35,10 @@ pub struct Fireball {
     age: f32,
     /// Ghast fireball: explodes and can be deflected.
     pub large: bool,
+    /// `LargeFireball.ExplosionPower`, in blocks.
+    pub power: u8,
+    /// A command can set a different acceleration from a mob's launch.
+    pub acceleration: Option<f64>,
     /// A player punched this fireball, so the blast counts as their kill.
     deflected: bool,
     /// v1.0 gap Track 8e: its owner (`Projectile.owner`): the blaze or ghast
@@ -46,26 +50,38 @@ pub struct Fireball {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
+    /// Optional display stack (`Fireball.Item`). It never changes the blast.
+    pub(crate) own: Option<crate::inventory::Stack>,
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
 }
 
 impl Fireball {
+    pub(crate) fn shown(&self) -> crate::inventory::Stack {
+        self.own.unwrap_or_else(|| crate::inventory::Stack::new(crate::item::Item::FIRE_CHARGE, 1))
+    }
+
     /// v1.0 gap Track 8e: the level file's copy. A fireball is always on
     /// fire (`shouldBurn`), so its `Fire` is not kept.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
-        serde_json::json!({
+        let mut data = serde_json::json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "dir": v3(self.dir),
             "age": self.age,
             "large": self.large,
+            "power": self.power,
+            "acceleration": self.acceleration,
             "deflected": self.deflected,
             "owner": owner_json(self.owner),
+            "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        super::brew::save(self.own, &mut data);
+        data
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -75,12 +91,16 @@ impl Fireball {
             pos,
             previous_pos: pos,
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
-            dir: s::read_v3(&v["dir"]).unwrap_or(DVec3::X).normalize_or(DVec3::X),
+            dir: s::read_v3(&v["dir"]).unwrap_or(DVec3::X).normalize_or_zero(),
             age: s::read_f32(v, "age", 0.0).clamp(0.0, LIFETIME),
             large: v["large"].as_bool().unwrap_or(false),
+            power: v["power"].as_u64().unwrap_or(1).min(127) as u8,
+            acceleration: v["acceleration"].as_f64().filter(|a| a.is_finite()).map(|a| a.clamp(-10., 10.)),
             deflected: v["deflected"].as_bool().unwrap_or(false),
             owner: s::read_owner(&v["owner"]),
             struck: None,
+            identity: super::objects::Identity::load(&v["identity"]),
+            own: super::brew::saved(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             watch: super::targets::next_watch(),
         })
@@ -101,9 +121,13 @@ impl Fireball {
             dir,
             age: 0.0,
             large: false,
+            power: 1,
+            acceleration: None,
             deflected: false,
             owner: None,
             struck: None,
+            identity: Default::default(),
+            own: None,
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
         }
@@ -112,6 +136,19 @@ impl Fireball {
     /// A ghast's explosive fireball.
     pub fn large(from: DVec3, dir: DVec3) -> Self {
         Self { large: true, ..Self::new(from, dir) }
+    }
+
+    pub(super) fn stationary(feet: DVec3, large: bool) -> Self {
+        let mut f =
+            Self { large, vel: DVec3::ZERO, dir: DVec3::ZERO, acceleration: Some(0.1), ..Self::new(feet, DVec3::X) };
+        f.pos.y += f.size() * 0.5;
+        f.previous_pos = f.pos;
+        f
+    }
+
+    pub(super) fn set_motion(&mut self, motion: DVec3) {
+        self.vel = motion * 20.;
+        self.dir = motion.normalize_or_zero();
     }
 
     pub fn is_large(&self) -> bool {
@@ -158,7 +195,7 @@ impl Fireball {
         }
         self.age += dt as f32;
         let keep = 0.95f64.powf(dt * 20.0);
-        let top = if self.large { LARGE_TOP_SPEED } else { TOP_SPEED };
+        let top = self.acceleration.map_or(if self.large { LARGE_TOP_SPEED } else { TOP_SPEED }, |a| a * 380.);
         self.vel = self.vel * keep + self.dir * top * (1.0 - keep);
         let delta = self.vel * dt;
         let start = self.pos;
@@ -266,7 +303,7 @@ impl Fireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, size / 2.0, size, self.vel / 20.0) {
             self.vel = slide * 20.0;
         }
-        self.age < LIFETIME && !crate::physics::below_world(world, self.pos)
+        (self.acceleration.is_some() || self.age < LIFETIME) && !crate::physics::below_world(world, self.pos)
     }
 
     /// Blaze fireballs burn whoever they touch. Ghast fireballs explode.
@@ -299,7 +336,7 @@ impl Fireball {
             }
             events.push(EntityEvent::Explosion {
                 center: self.pos,
-                power: GHAST_POWER,
+                power: f32::from(self.power),
                 cause: crate::simulation::damage::Cause::GHAST_FIREBALL.by(self.owner),
                 credit_player: self.deflected,
             });

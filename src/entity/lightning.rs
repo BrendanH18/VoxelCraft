@@ -85,6 +85,7 @@ impl Mob {
 /// by a random 0–9 tick pause (`LightningBolt.tick`). Not saved by Java.
 #[derive(Clone, Debug)]
 pub struct Bolt {
+    pub identity: super::objects::Identity,
     pub pos: DVec3,
     pub seed: u64,
     pub id: u64,
@@ -108,6 +109,7 @@ impl Bolt {
     }
     pub(crate) fn replica(pos: DVec3, seed: u64, life: i32) -> Self {
         Self {
+            identity: Default::default(),
             pos,
             seed,
             id: seed,
@@ -130,6 +132,7 @@ impl super::Entities {
         }
         let seed = u64::from(self.rng.next_int(u32::MAX));
         self.lightning.push(Bolt {
+            identity: Default::default(),
             pos,
             seed,
             id: seed,
@@ -444,7 +447,7 @@ impl super::Entities {
             for t in &mut self.tnt {
                 up(&mut t.pos, super::tnt::SHAPE, cell, bottom, top);
             }
-            for d in self.decor.iter_mut().filter(|d| d.kind == super::decor::Kind::Stand) {
+            for d in self.decor.iter_mut().filter(|d| !d.is_hanging() && !d.settings().marker) {
                 up(&mut d.pos, super::decor::STAND_SHAPE, cell, bottom, top);
             }
             // R15c (ENV-03): item frames and paintings are teleported too

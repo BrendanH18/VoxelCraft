@@ -44,6 +44,8 @@ pub(super) struct ChunkEntities {
     pub(super) potions: Vec<potion::ThrownPotion>,
     pub(super) thrown: Vec<thrown::Thrown>,
     pub(super) eyes: Vec<eye::EnderEye>,
+    pub(super) pearls: Vec<super::pearl::Pearl>,
+    pub(super) fangs: Vec<super::illager::Fang>,
     pub(super) fireballs: Vec<fireball::Fireball>,
     pub(super) tnt: Vec<tnt::PrimedTnt>,
     pub(super) decor: Vec<decor::Decor>,
@@ -62,6 +64,8 @@ impl ChunkEntities {
             + self.potions.len()
             + self.thrown.len()
             + self.eyes.len()
+            + self.pearls.len()
+            + self.fangs.len()
             + self.fireballs.len()
             + self.tnt.len()
             + self.decor.len()
@@ -330,7 +334,7 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 27] = [
+pub const RECORD_KEYS: [&str; 29] = [
     "potion_clouds",
     "items",
     "orbs",
@@ -362,6 +366,8 @@ pub const RECORD_KEYS: [&str; 27] = [
     "orb_uuids",
     "decor_uuids",
     "minecart_uuids",
+    "unowned_pearls",
+    "evoker_fangs",
 ];
 
 /// The claims `village_upkeep` counts for a villager.
@@ -545,6 +551,8 @@ impl Entities {
             scratch.potions = ce.potions;
             scratch.thrown = ce.thrown;
             scratch.eyes = ce.eyes;
+            scratch.pearls = ce.pearls;
+            scratch.fangs = ce.fangs;
             scratch.fireballs = ce.fireballs;
             scratch.tnt = ce.tnt;
             let mut props = std::collections::BTreeMap::new();
@@ -565,6 +573,8 @@ impl Entities {
             scratch.potions.clear();
             scratch.thrown.clear();
             scratch.eyes.clear();
+            scratch.pearls.clear();
+            scratch.fangs.clear();
             scratch.fireballs.clear();
             scratch.tnt.clear();
             if !batch.is_empty() {
@@ -607,6 +617,8 @@ impl Entities {
             self.potions.append(&mut scratch.potions);
             self.thrown.append(&mut scratch.thrown);
             self.eyes.append(&mut scratch.eyes);
+            self.pearls.append(&mut scratch.pearls);
+            self.fangs.append(&mut scratch.fangs);
             self.fireballs.append(&mut scratch.fireballs);
             self.tnt.append(&mut scratch.tnt);
             self.fireworks.append(&mut scratch.fireworks);
@@ -730,6 +742,8 @@ impl Entities {
         self.clouds.extend(c.clouds);
         self.thrown.extend(c.thrown);
         self.eyes.extend(c.eyes);
+        self.pearls.extend(c.pearls);
+        self.fangs.extend(c.fangs);
         self.fireballs.extend(c.fireballs);
         self.tnt.extend(c.tnt);
         self.decor.extend(c.decor);
@@ -812,6 +826,13 @@ impl Entities {
         unload(&mut self.potions, |e| away(e.pos), |chunk, e| storage.entry(chunk).potions.push(e));
         unload(&mut self.thrown, |e| away(e.pos), |chunk, e| storage.entry(chunk).thrown.push(e));
         unload(&mut self.eyes, |e| away(e.pos), |chunk, e| storage.entry(chunk).eyes.push(e));
+        // A player's pearls keep their own tickets and travel with player data.
+        unload(
+            &mut self.pearls,
+            |e| if e.owner.is_none() { away(e.pos) } else { None },
+            |chunk, e| storage.entry(chunk).pearls.push(e),
+        );
+        unload(&mut self.fangs, |e| away(e.pos), |chunk, e| storage.entry(chunk).fangs.push(e));
         unload(&mut self.fireballs, |e| away(e.pos), |chunk, e| storage.entry(chunk).fireballs.push(e));
         unload(&mut self.tnt, |e| away(e.pos), |chunk, e| storage.entry(chunk).tnt.push(e));
         unload(&mut self.tridents, |e| away(e.pos), |chunk, e| storage.entry(chunk).tridents.push(e));
@@ -1067,6 +1088,50 @@ mod tests {
         e.save_props(&mut saved);
         assert_eq!(saved["displays"], before["displays"]);
         drop(w);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_command_pearl_and_fangs_follow_the_chunk_while_player_pearls_stay_live() {
+        use crate::entity::{holder::Uuid, illager::Fang, pearl::Pearl};
+        let dir = std::env::temp_dir().join(format!("voxelcraft-summon-chunk-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let pos = at(70.5, 18.5);
+        for disk in [false, true] {
+            let mut w = if disk { region_world(&dir, [column]) } else { world([column]) };
+            let mut e = Entities::new(5);
+            let mut player = Pearl::unowned(pos);
+            player.owner = Some(PlayerId::HOST);
+            e.pearls.push(player);
+            e.pearls.push(Pearl::unowned(pos));
+            e.pearls[1].identity.uuid = Uuid(11);
+            e.fangs.push(Fang::new(pos, 0., 250, 0));
+            e.fangs[0].identity.uuid = Uuid(12);
+            e.sync_chunk_entities(&mut w);
+            w.unload_test_column(column);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.pearls.len(), 1);
+            assert_eq!(e.pearls[0].owner, Some(PlayerId::HOST));
+            assert!(e.fangs.is_empty());
+            let mut saved = BTreeMap::new();
+            e.save_props(&mut saved);
+            for key in ["unowned_pearls", "evoker_fangs"] {
+                assert_eq!(saved.contains_key(key), !disk, "{key}");
+            }
+            if disk {
+                w.flush_regions().unwrap();
+            } else {
+                let mut holders = FxHashSet::default();
+                e.holder_uuids(&mut holders);
+                assert!(holders.contains(&Uuid(11)) && holders.contains(&Uuid(12)));
+            }
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.pearls.len(), 2);
+            assert_eq!(e.pearls[1].identity.uuid, Uuid(11));
+            assert_eq!(e.fangs.len(), 1);
+            assert_eq!((e.fangs[0].identity.uuid, e.fangs[0].warmup), (Uuid(12), 250));
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

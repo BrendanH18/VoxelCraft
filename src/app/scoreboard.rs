@@ -171,8 +171,10 @@ impl Game {
         }
         let mut kept = rustc_hash::FxHashSet::default();
         self.mobs.entities.holder_uuids(&mut kept);
+        kept.extend(self.world.falling_uuids());
         for level in &self.levels {
             level.entities.holder_uuids(&mut kept);
+            kept.extend(level.world.falling_uuids());
         }
         self.scoreboard.forget_removed(|u| kept.contains(&u));
     }

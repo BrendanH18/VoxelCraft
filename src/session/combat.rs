@@ -227,7 +227,7 @@ impl Outcome {
 /// which `skipAttackInteraction` keeps out of `Player.attack`.
 fn stand_hit(effect: crate::entity::decor::Effect) -> bool {
     use crate::entity::decor::{Effect, Kind};
-    matches!(effect, Effect::Wobbled | Effect::Broken(Kind::Stand))
+    matches!(effect, Effect::Wobbled | Effect::HurtMannequin | Effect::Broken(Kind::Stand | Kind::Mannequin))
 }
 
 impl PlayerSession {
@@ -714,8 +714,8 @@ impl PlayerSession {
             Target::Decor(_) => {
                 let decor = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].pos);
                 target_box = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].aabb());
-                let hit = entities.hurt_decor(eye, dir, reach, self.mode.is_creative());
-                landed = hit.is_some();
+                let hit = entities.hurt_decor_by(eye, dir, reach, self.mode.is_creative(), base + other);
+                landed = hit.is_some_and(|(_, e)| e != crate::entity::decor::Effect::Refused);
                 // v1.0 Track 9: a framed item knocked out posts `block_change`
                 // (`ItemFrame.hurtServer`), an armor stand's first hit
                 // `entity_damage`, and a break `entity_die` (`kill`), from the player.
@@ -724,7 +724,7 @@ impl PlayerSession {
                     use crate::world::vibration::GameEvent as E;
                     let event = match effect {
                         Effect::ItemRemoved { .. } => Some(E::BlockChange),
-                        Effect::Wobbled => Some(E::EntityDamage),
+                        Effect::Wobbled | Effect::HurtMannequin => Some(E::EntityDamage),
                         Effect::Broken(_) => Some(E::EntityDie),
                         _ => None,
                     };

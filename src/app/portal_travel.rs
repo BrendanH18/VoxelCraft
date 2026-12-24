@@ -293,7 +293,8 @@ impl Game {
             let feet = f.pos + DVec3::new(0.5, 0.0, 0.5);
             if kind == PortalKind::Nether && !nether_allowed {
                 refused.push(crate::entity::portal_travel::Refused { entry, pos: feet });
-                self.world.arrive_falling(f, feet, f.motion(), crate::entity::portal_travel::ENTITY_PORTAL_COOLDOWN);
+                let motion = f.motion();
+                self.world.arrive_falling(f, feet, motion, crate::entity::portal_travel::ENTITY_PORTAL_COOLDOWN);
                 continue;
             }
             // R8c: crossing to or from the End, the old block finishes its

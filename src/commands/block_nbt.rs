@@ -101,6 +101,21 @@ pub fn set_block_data(world: &mut World, p: IVec3, data: &Compound) -> bool {
     true
 }
 
+/// FallingBlockEntity loads TileEntityData over the block entity it just
+/// placed. Each supplied field replaces the whole value, including lists.
+pub(crate) fn load_fallen(world: &mut World, p: IVec3, data: &Compound) {
+    let Some((kind, _)) = provider(world, p) else { return };
+    let mut merged = kind.save(world, p);
+    for (name, value) in data.iter() {
+        merged.put(name, value.clone());
+    }
+    let before = world.lectern_at(p).copied();
+    kind.load(world, p, &merged);
+    if world.chest(p).is_some() || before != world.lectern_at(p).copied() {
+        world.container_changed(p);
+    }
+}
+
 impl super::Server<'_> {
     /// Command and template writes have the whole server available as
     /// the block entity loads. A following command must see frozen pages.

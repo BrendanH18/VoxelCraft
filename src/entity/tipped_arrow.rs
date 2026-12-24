@@ -195,6 +195,19 @@ impl Arrow {
             |p| Stack::tipped_arrow(p, 1),
         )
     }
+
+    /// Commands can replace an arrow's pickup stack without changing
+    /// whether the entity is a spectral arrow.
+    pub(crate) fn replace_pickup(&mut self, stack: Option<Stack>) {
+        let spectral = self.spectral;
+        let base = if spectral { Item::SPECTRAL_ARROW } else { Item::ARROW };
+        let stack = stack.map_or_else(|| Stack::new(base, 1), |s| Stack { count: 1, ..s });
+        self.fill(&stack);
+        if spectral != self.spectral {
+            self.own = Some(stack);
+            self.spectral = spectral;
+        }
+    }
     fn effects(&self) -> impl Iterator<Item = Active> + '_ {
         // `potion_duration_scale`, an eighth for a tipped arrow.
         let scale = super::brew::scale(self.own, 0.125);
@@ -203,10 +216,7 @@ impl Arrow {
             .map(move |a| a.scaled(scale))
             .chain(self.custom_effect.map(other))
             // v0.15 Track D: `SpectralArrow.doPostHurtEffects`.
-            .chain(
-                self.spectral
-                    .then(|| Active::new(Effect::Glowing, 0, crate::simulation::effects::SPECTRAL_GLOWING_TICKS)),
-            )
+            .chain(self.spectral.then(|| Active::new(Effect::Glowing, 0, self.spectral_duration)))
     }
     pub(super) fn effects_on_player(&self, player: PlayerId, events: &mut Vec<EntityEvent>) {
         for active in self.effects() {
@@ -256,14 +266,23 @@ impl Arrow {
 impl Entities {
     /// Shared host, controller and CLI pickup retaining potion components.
     pub fn collect_arrow_stacks(&mut self, feet: DVec3) -> Vec<Stack> {
-        self.collect_arrows_by(feet, |_, _| true)
+        self.collect_arrows_by(feet, false, |_, _| true)
     }
 
     /// [`Entities::collect_arrow_stacks`], leaving those `take` refuses.
-    pub(super) fn collect_arrows_by(&mut self, feet: DVec3, mut take: impl FnMut(&Arrow, Stack) -> bool) -> Vec<Stack> {
+    pub(super) fn collect_arrows_by(
+        &mut self,
+        feet: DVec3,
+        creative: bool,
+        mut take: impl FnMut(&Arrow, Stack) -> bool,
+    ) -> Vec<Stack> {
         let mut stacks: Vec<Stack> = Vec::new();
         self.arrows.retain(|a| {
             let near = (a.pos - (feet + DVec3::Y * 0.9)).abs().cmple(DVec3::new(1.3, 1.5, 1.3)).all();
+            if a.creative_only && near && a.is_stuck() && a.shake <= 0. {
+                // CREATIVE_ONLY removes it on contact without granting a stack.
+                return !creative;
+            }
             if !a.takeable() || !near {
                 return true;
             }

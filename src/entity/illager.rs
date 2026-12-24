@@ -314,6 +314,7 @@ pub fn fang_ground<W: MobWorld + ?Sized>(world: &W, x: f64, z: f64, min_y: f64, 
 /// One evoker fang (`EvokerFangs`). Not saved: it lives at most 38 ticks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fang {
+    pub identity: super::objects::Identity,
     pub pos: DVec3,
     /// Yaw in radians (`atan2(dz, dx)`).
     pub yaw: f32,
@@ -329,7 +330,29 @@ pub struct Fang {
 
 impl Fang {
     pub fn new(pos: DVec3, yaw: f32, warmup: i32, owner: u32) -> Self {
-        Fang { pos, yaw, warmup, life: FANG_LIFE, owner, light: (1.0, 0.0) }
+        Fang { pos, yaw, warmup, life: FANG_LIFE, owner, light: (1.0, 0.0), identity: Default::default() }
+    }
+
+    /// A command can give fangs an arbitrarily long warmup. Keep that
+    /// countdown and the bite already in progress across a level reload.
+    pub(super) fn save(&self) -> Value {
+        json!({
+            "pos": self.pos.to_array(), "yaw": self.yaw, "warmup": self.warmup,
+            "owner": self.owner, "life": self.life, "identity": self.identity.save(),
+        })
+    }
+
+    pub(super) fn load(data: &Value) -> Option<Self> {
+        use super::saved_projectiles::{read_f32, read_v3};
+        let pos = read_v3(&data["pos"])?;
+        let warmup = data["warmup"].as_i64().and_then(|n| n.try_into().ok()).unwrap_or(0);
+        let owner = data["owner"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0);
+        let mut fang = Self::new(pos, read_f32(data, "yaw", 0.), warmup, owner);
+        if let Some(life) = data["life"].as_i64() {
+            fang.life = life.clamp(0, i64::from(FANG_LIFE)) as i32;
+        }
+        fang.identity = super::objects::Identity::load(&data["identity"]);
+        Some(fang)
     }
 
     /// v1.14 Track 10: what a LAN guest is sent of a fang that has begun to
@@ -1302,7 +1325,7 @@ impl Entities {
             let mut k = 0;
             while k < self.fangs.len() {
                 let f = &mut self.fangs[k];
-                f.warmup -= 1;
+                f.warmup = f.warmup.saturating_sub(1);
                 if f.warmup < 0 {
                     if f.warmup == FANG_BITE_AT {
                         let fang = f.clone();

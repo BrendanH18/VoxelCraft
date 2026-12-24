@@ -100,7 +100,9 @@ impl World {
         }
         // v1.0 R2: `FallingBlockEntity`'s `spawnAtLocation(block)`, which
         // `entity_drops` gates (not `block_drops`).
-        self.drop_fallen(p, fell.block);
+        if fell.settings().drop_item {
+            self.drop_fallen(p, fell.block);
+        }
         // `onBrokenAfterFall`: the block's `getStalactiteLandingSound` (level
         // events 1045, 1052 and, v1.9 Track 2, 1055), which comes with the
         // item.
@@ -113,7 +115,7 @@ impl World {
             };
             self.block_cue_sound(p, cue);
         }
-        if fell.hurt > 0.0 {
+        if fell.hurt > 0.0 && fell.settings.is_none() {
             let damage = fall_damage(self.fall_distance_on_landing(fell), fell.hurt);
             if damage > 0.0 {
                 self.utilities.stalactite_hits.push((p, damage));
@@ -125,6 +127,7 @@ impl World {
     pub(in crate::world) fn clear_stalactite_hits(&mut self) {
         self.utilities.stalactite_hits.clear();
         self.utilities.anvil_hits.clear();
+        self.utilities.block_hits.clear();
     }
 
     /// The damage of a stalactite that landed this tick in a cell the box

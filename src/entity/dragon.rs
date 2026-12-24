@@ -269,6 +269,8 @@ fn boxes_meet(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
 /// A dragon fireball (Java's `DragonFireball`): speeds up like a blaze's and
 /// bursts into a lingering cloud of breath.
 pub struct DragonFireball {
+    pub identity: super::objects::Identity,
+    pub acceleration: f64,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -1309,6 +1311,8 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                 .filter_map(|f| {
                     let pos = replica_v3(&f[0])?;
                     Some(DragonFireball {
+                        identity: Default::default(),
+                        acceleration: 0.1,
                         pos,
                         previous_pos: replica_v3(&f[1]).unwrap_or(pos),
                         vel: DVec3::ZERO,
@@ -1977,7 +1981,7 @@ impl Dragon {
         self.vel += dir * ((1.0 - d) * exposure * f64::from(knockback));
     }
 
-    fn set_phase(&mut self, phase: Phase) {
+    pub(crate) fn set_phase(&mut self, phase: Phase) {
         if self.phase == Phase::Dying || self.phase == phase {
             return;
         }
@@ -2680,7 +2684,7 @@ impl Dragon {
     }
 
     /// Java's part offsets, from the yaw and recent heights.
-    fn place_parts(&mut self) {
+    pub(super) fn place_parts(&mut self) {
         let r = self.yaw.to_radians();
         let (s, c) = (r.sin() as f64, r.cos() as f64);
         let tilt = ((self.latency(5).1 - self.latency(10).1) * 10.0).to_radians();
@@ -2886,6 +2890,8 @@ fn immune(b: Block) -> bool {
 impl DragonFireball {
     pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
         Self {
+            identity: Default::default(),
+            acceleration: 0.1,
             pos: from,
             previous_pos: from,
             vel: dir * 0.1,
@@ -2930,6 +2936,11 @@ impl DragonFireball {
         self.vel
     }
 
+    pub(super) fn set_motion(&mut self, motion: DVec3) {
+        self.vel = motion;
+        self.dir = motion.normalize_or_zero();
+    }
+
     /// v1.0 second gap round R8c: moved to `pos` with motion `vel` (blocks
     /// a tick), on `cooldown`, as it arrives through a portal; it keeps its
     /// acceleration's heading turned as its motion is.
@@ -2968,7 +2979,9 @@ impl DragonFireball {
             self.age,
             self.portal_cooldown,
             self.left_owner,
-            owner
+            owner,
+            self.identity.save(),
+            self.acceleration
         ])
     }
 
@@ -2982,6 +2995,8 @@ impl DragonFireball {
         f.age = n(9)?.clamp(0.0, 600.0) as u32;
         f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
         f.left_owner = a.get(11).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        f.identity = super::objects::Identity::load(&v[13]);
+        f.acceleration = n(14).unwrap_or(0.1).clamp(-10., 10.);
         f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
             Some(0) => Some(Hit::Dragon(Part::Body)),
             Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
@@ -3018,7 +3033,7 @@ impl DragonFireball {
         if !self.left_owner {
             self.left_owner = self.outside_owner(boss);
         }
-        self.vel = (self.vel + self.dir * 0.1) * 0.95;
+        self.vel = (self.vel + self.dir * self.acceleration) * 0.95;
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;

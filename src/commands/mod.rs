@@ -37,6 +37,7 @@ mod loot_env;
 // v1.13 Track 6.
 pub(crate) mod mod_api;
 pub mod nbt_path;
+mod objects;
 pub mod parse;
 mod place;
 // v1.13 Track 13.
@@ -75,6 +76,7 @@ pub mod modded;
 use glam::{DVec3, IVec3};
 
 use crate::agent::{Command, PermissionLevel};
+use crate::entity::passing::Passing;
 use crate::entity::tags::Tags;
 use crate::entity::targets::{Key, Placement};
 use crate::entity::{Entities, PlayerId, Rng};
@@ -208,6 +210,9 @@ pub fn handles(input: &str, players: &[String]) -> bool {
     if Command::parse(input).is_ok() {
         return false;
     }
+    if word == "summon" {
+        return true;
+    }
     let target = rest.split_whitespace().find(|w| players.iter().any(|p| p.eq_ignore_ascii_case(w)));
     target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
 }
@@ -330,6 +335,32 @@ pub struct LevelRef<'a> {
 /// The game keeps ownership and installs it alongside the other levels
 /// once the batch releases its player and world borrows.
 pub type OpenLevel<'a> = dyn FnMut(Dimension) -> Option<LevelRef<'a>> + 'a;
+
+impl LevelRef<'_> {
+    pub(super) fn target_uuid(&self, key: Key) -> Option<crate::entity::holder::Uuid> {
+        match key {
+            Key::Passing(Passing::Falling(i)) => Some(self.world.falling_blocks().get(i)?.identity.uuid),
+            _ => self.entities.target_uuid(key),
+        }
+    }
+
+    pub(super) fn target_uuid_mut(&mut self, key: Key) -> Option<&mut crate::entity::holder::Uuid> {
+        match key {
+            Key::Passing(Passing::Falling(i)) => Some(&mut self.world.falling_mut(i)?.identity.uuid),
+            _ => self.entities.target_uuid_mut(key),
+        }
+    }
+
+    pub(super) fn find_uuid(&self, uuid: crate::entity::holder::Uuid) -> Option<Key> {
+        if !uuid.is_some() {
+            return None;
+        }
+        self.entities.find_uuid(uuid).or_else(|| {
+            let i = self.world.falling_blocks().iter().position(|f| f.identity.uuid == uuid)?;
+            Some(Key::Passing(Passing::Falling(i)))
+        })
+    }
+}
 
 /// An entity a command acts on: a player, or an entity of a level.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -882,6 +913,17 @@ impl<'a> Server<'a> {
         for (i, level) in self.levels.iter_mut().enumerate() {
             let keys: Vec<Key> = removed.iter().filter(|(l, _)| *l == i).map(|(_, k)| *k).collect();
             if !keys.is_empty() {
+                let mut falling: Vec<_> = keys
+                    .iter()
+                    .filter_map(|k| match k {
+                        Key::Passing(Passing::Falling(n)) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
+                falling.sort_unstable();
+                for n in falling.into_iter().rev() {
+                    level.world.remove_falling(n);
+                }
                 level.entities.remove_targets(keys);
             }
         }
@@ -1013,7 +1055,13 @@ impl<'a> Server<'a> {
                 let aabb = p.collision_shape().aabb(p.pos);
                 Placement { pos: p.pos, rotation: [yaw, pitch], aabb, eye_height: p.eye().y - p.pos.y }
             }
-            Target::Entity(l, k) => self.levels[l].entities.target_placement(k).unwrap_or(Placement {
+            Target::Entity(l, k) => match k {
+                Key::Passing(p) => {
+                    self.levels[l].entities.sight(self.levels[l].world.falling_blocks(), p).map(|s| s.at)
+                }
+                _ => self.levels[l].entities.target_placement(k),
+            }
+            .unwrap_or(Placement {
                 pos: DVec3::ZERO,
                 rotation: [0.0; 2],
                 aabb: (DVec3::ZERO, DVec3::ZERO),
@@ -1040,6 +1088,9 @@ impl<'a> Server<'a> {
     pub fn tags(&self, t: Target) -> Tags {
         match t {
             Target::Player(i) => self.players[i].session.tags,
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                self.levels[l].world.falling_blocks()[i].identity.tags
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_tags(k).unwrap_or_default(),
         }
     }

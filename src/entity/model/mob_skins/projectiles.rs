@@ -20,7 +20,7 @@ use crate::content::item_display::{self, Context};
 use crate::entity::dragon::DragonFireball;
 use crate::entity::fireball::Fireball;
 use crate::entity::thrown::{Kind, Thrown};
-use crate::inventory::Stack;
+#[cfg(test)]
 use crate::item::Item;
 use crate::resource_pack::models::{DisplayContext, Holder, View, enter};
 use skins::blended::{Blend, Mode};
@@ -68,8 +68,8 @@ pub fn build_fireballs(fireballs: &[Fireball], camera: DVec3, forward: Vec3, alp
         return;
     }
     let turn = Mat4::from_mat3(facing(forward));
-    let stack = Stack::new(Item::FIRE_CHARGE, 1);
     for f in fireballs {
+        let stack = f.shown();
         let rel = (f.previous_pos.lerp(f.pos, alpha) - camera).as_vec3();
         let (id, scale) = if f.is_large() { ("fireball", 3.0) } else { ("small_fireball", 0.75) };
         let view = View::new(DisplayContext::Ground, Holder::Thing).of(id);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::entity::Target;
+use crate::entity::{Target, decor};
 use crate::physics::test_util::Grid;
 use crate::simulation::lighting::SpawnLight;
 use crate::world::terrain::Dimension;

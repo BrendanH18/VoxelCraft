@@ -15,6 +15,7 @@ use crate::crafting::book::RecipeId;
 use crate::enchant::{self, Enchantment};
 use crate::entity::custom::Summoned;
 use crate::entity::equipment::Slot;
+use crate::entity::passing::Passing;
 use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
 use crate::entity::{Entities, PlayerId};
@@ -342,6 +343,7 @@ impl Server<'_> {
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
             Cmd::SummonCart(kind, pos, nbt) => self.summon_cart(source, *kind, *pos, nbt.as_ref()),
             Cmd::SummonDisplay(kind, pos, nbt) => self.summon_display(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonObject(kind, pos, nbt) => self.summon_object(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::DataPack(cmd) => self.datapack(source, cmd),
@@ -671,11 +673,6 @@ impl Server<'_> {
                 self.entity_room()?;
                 one(self.summon_source(s, *kind)?)
             }
-            Step::SummonDisplay(kind) => {
-                self.entity_room()?;
-                let target = self.new_display(s, *kind, s.pos, None)?;
-                one(Source { entity: Some(target), ..*s })
-            }
             // `chain_from` queues it.
             Step::IfFunction(..) => one(*s),
         }
@@ -861,6 +858,11 @@ impl Server<'_> {
             Target::Entity(..) if from != to => {
                 return Err("Entities can't be moved to another dimension by command yet".into());
             }
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                if let Some(f) = self.levels[l].world.falling_mut(i) {
+                    f.set_position(pos);
+                }
+            }
             Target::Entity(l, k) => self.levels[l].entities.move_target(k, pos, rotation),
             // v1.5 Track 5: any player, the host or another, to another
             // level: the game sends it there (`Game::command_travel`).
@@ -918,7 +920,22 @@ impl Server<'_> {
     /// `hurtServer`: whether the target took the hit.
     pub(super) fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
         let i = match t {
-            Target::Entity(l, k) => return self.exists(t) && self.levels[l].entities.hurt_target(k, amount, cause),
+            Target::Entity(l, k) => {
+                use crate::entity::objects::Damage;
+                if !self.exists(t) {
+                    return false;
+                }
+                if matches!(k, Key::Mob(_)) {
+                    return self.levels[l].entities.hurt_target(k, amount, cause);
+                }
+                let creative = matches!(cause.by, Some(Owner::Player(id))
+                    if self.players.iter().any(|p| p.session.id == id && p.session.mode.is_creative()));
+                let result = self.levels[l].entities.damage_object(k, amount, cause, creative);
+                if result == Damage::Remove {
+                    self.removed.insert((l, k));
+                }
+                return result != Damage::Ignored;
+            }
             Target::Player(i) => i,
         };
         if self.rules.damage_immunity().blocks(cause) {
@@ -1120,6 +1137,9 @@ impl Server<'_> {
     pub(super) fn tags_mut(&mut self, t: Target) -> Option<&mut crate::entity::tags::Tags> {
         match t {
             Target::Player(i) => Some(&mut self.players[i].session.tags),
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                Some(&mut self.levels[l].world.falling_mut(i)?.identity.tags)
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
         }
     }
@@ -1200,6 +1220,12 @@ impl Server<'_> {
                 let name = nbt.and_then(|n| n.text("CustomName"));
                 if let Some(bolt) = l.entities.lightning.last_mut() {
                     bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
+                    if let Some(tags) = nbt.and_then(|n| n.list("Tags")) {
+                        bolt.identity.tags = crate::entity::tags::Tags::of(tags.iter().filter_map(|tag| match tag {
+                            crate::nbt::Tag::String(s) => Some(s.as_str()),
+                            _ => None,
+                        }));
+                    }
                 }
                 (name.unwrap_or_else(|| "Lightning Bolt".into()), None)
             }

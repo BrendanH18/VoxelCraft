@@ -25,7 +25,9 @@ const MAX_FLIGHT: f32 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pearl {
-    pub owner: PlayerId,
+    /// A pearl made by a command can have no owner. It grants no tickets
+    /// and teleports nobody when it lands.
+    pub owner: Option<PlayerId>,
     pub pos: DVec3,
     /// Position at the start of the last simulation step, for rendering.
     pub previous_pos: DVec3,
@@ -41,9 +43,10 @@ pub struct Pearl {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// v1.14 Track 19: the stack thrown, where it is more than a pearl
     /// ([`super::brew::kept`]). Saved as `item`, only then.
-    pub(super) own: Option<Stack>,
+    pub(crate) own: Option<Stack>,
 }
 
 impl Pearl {
@@ -54,7 +57,7 @@ impl Pearl {
     }
 
     /// v1.14 Track 19: the stack it is drawn as (`getItem`).
-    pub(super) fn shown(&self) -> Stack {
+    pub(crate) fn shown(&self) -> Stack {
         self.own.unwrap_or_else(|| Stack::new(Item::ENDER_PEARL, 1))
     }
 
@@ -74,6 +77,7 @@ impl Pearl {
     /// its level's `emptyTime`) when its timer runs out (every 39 ticks
     /// after the first) or it has moved into another chunk.
     pub fn ticket(&mut self) -> Option<glam::IVec2> {
+        self.owner?;
         let chunk = crate::world::tickets::chunk_of(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
         let before = self.ticket_chunk.replace(chunk);
         self.ticket_timer -= 1;
@@ -90,13 +94,16 @@ impl Pearl {
     pub fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::v3;
         let mut v = serde_json::json!({
-            "owner": self.owner.0,
+            "owner": self.owner.map(|id| id.0),
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "age": self.age,
             "fire": self.fire,
             "portal_cooldown": self.portal_cooldown,
         });
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
         super::brew::save(self.own, &mut v);
         v
     }
@@ -105,7 +112,10 @@ impl Pearl {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
-            owner: PlayerId(u32::try_from(v["owner"].as_u64()?).ok()?),
+            owner: match v.get("owner")? {
+                serde_json::Value::Null => None,
+                id => Some(PlayerId(u32::try_from(id.as_u64()?).ok()?)),
+            },
             pos,
             previous_pos: pos,
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
@@ -113,6 +123,7 @@ impl Pearl {
             fire: s::read_fire(v),
             ticket_timer: 0,
             ticket_chunk: None,
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             own: super::brew::saved(v),
         })
@@ -130,15 +141,20 @@ impl Pearl {
 
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, ..Self::unowned(pos) }
+    }
+
+    pub(super) fn unowned(pos: DVec3) -> Self {
         Self {
-            owner: PlayerId::HOST,
+            owner: None,
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
             age: 0.0,
             fire: 0,
             ticket_timer: 0,
             ticket_chunk: None,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }
@@ -151,7 +167,7 @@ impl Pearl {
         let aim = dir.normalize_or(DVec3::X) + DVec3::new(spread(), spread(), spread());
         let pos = eye - DVec3::Y * 0.1;
         Self {
-            owner,
+            owner: Some(owner),
             pos,
             previous_pos: pos,
             vel: aim.normalize() * SPEED + carry,
@@ -159,6 +175,7 @@ impl Pearl {
             fire: 0,
             ticket_timer: 0,
             ticket_chunk: None,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }
@@ -198,11 +215,12 @@ impl Pearl {
             let cell = next.floor().as_ivec3();
             // The game takes the thrower through directly. A gateway
             // cooling down or without a destination lets the pearl fly on.
-            if world.block(cell) == Some(crate::world::block::Block::END_GATEWAY)
+            if let Some(owner) = self.owner
+                && world.block(cell) == Some(crate::world::block::Block::END_GATEWAY)
                 && gateways.try_trigger(cell)
                 && gateways.leads(world, cell)
             {
-                events.push(EntityEvent::PearlGateway { owner: self.owner, cell, pos: self.pos });
+                events.push(EntityEvent::PearlGateway { owner, cell, pos: self.pos });
                 return false;
             }
             if world.block(cell).is_some_and(|b| b.stops_flight()) {
@@ -211,11 +229,13 @@ impl Pearl {
                     self.pos,
                     self.burning(),
                     false,
-                    Some(super::trident::Owner::Player(self.owner)),
+                    self.owner.map(super::trident::Owner::Player),
                     crate::datapack::game_tags::impact_projectile("ender_pearl", false),
                 ));
                 // Land just outside the block it hit.
-                events.push(EntityEvent::PearlLanded { owner: self.owner, pos: self.pos });
+                if let Some(owner) = self.owner {
+                    events.push(EntityEvent::PearlLanded { owner, pos: self.pos });
+                }
                 return false;
             }
             // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
@@ -232,9 +252,11 @@ impl Pearl {
                 events.push(at(mob.aabb()).on_mob(mob));
                 // Java's pearl hit deals no damage but still knocks back.
                 let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
-                mob.expect_hit("thrown", Some(super::trident::Owner::Player(self.owner)));
+                mob.expect_hit("thrown", self.owner.map(super::trident::Owner::Player));
                 mob.damage(0.0, Some(push), rng);
-                events.push(EntityEvent::PearlLanded { owner: self.owner, pos: mob.pos });
+                if let Some(owner) = self.owner {
+                    events.push(EntityEvent::PearlLanded { owner, pos: mob.pos });
+                }
                 return false;
             }
             // v1.0 gap Track 4c: an End crystal (`hurt(thrown, 0)` breaks
@@ -244,10 +266,12 @@ impl Pearl {
             if let Some(struck) = boss.hit_at(next, true) {
                 events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
                 if !struck.is_dragon() {
-                    let blow = super::dragon::Blow::thrown(true);
-                    events.push(EntityEvent::DragonStruck { hit: struck, blow, by: Some(self.owner) });
+                    let blow = super::dragon::Blow::thrown(self.owner.is_some());
+                    events.push(EntityEvent::DragonStruck { hit: struck, blow, by: self.owner });
                 }
-                events.push(EntityEvent::PearlLanded { owner: self.owner, pos: start });
+                if let Some(owner) = self.owner {
+                    events.push(EntityEvent::PearlLanded { owner, pos: start });
+                }
                 return false;
             }
         }

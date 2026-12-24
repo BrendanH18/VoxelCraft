@@ -36,7 +36,7 @@ impl Pickup {
     fn id(self) -> u8 {
         self as u8
     }
-    fn from_id(id: u64) -> Self {
+    pub(crate) fn from_id(id: u64) -> Self {
         match id {
             1 => Self::Allowed,
             2 => Self::CreativeOnly,
@@ -63,12 +63,12 @@ pub struct Trident {
     pub pickup: Pickup,
     pub in_ground: bool,
     in_ground_time: u32,
-    life: u32,
+    pub(crate) life: u32,
     /// v1.0 gap Track 8c: a scripted scene's trident ([`Trident::stuck`]),
     /// which never despawns. Not saved.
     pinned: bool,
     pub shake: u8,
-    dealt_damage: bool,
+    pub(crate) dealt_damage: bool,
     /// Returning with Loyalty: flies through blocks toward its owner.
     pub no_physics: bool,
     /// `clientSideReturnTridentTickCount` (the return sound plays once).
@@ -109,7 +109,7 @@ pub struct Trident {
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
     /// `LeftOwner`), written only once set.
-    pub(super) left_owner: bool,
+    pub(crate) left_owner: bool,
 }
 
 /// Something a trident's tick asks the entity update to do afterwards.
@@ -749,6 +749,7 @@ impl Trident {
             "returning": self.returning,
             "in_block": self.last_block.map(|b| b.0),
             "dir": self.dir.to_array(),
+            "rot": self.rot,
             "fire": self.fire,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
@@ -794,11 +795,17 @@ impl Trident {
         self.rot.map_or_else(|| super::projectile::rotation_of(self.vel).0, |r| r.0)
     }
 
+    pub(super) fn set_rotation(&mut self, [yaw, pitch]: [f64; 2]) {
+        let rot = (yaw as f32, pitch as f32);
+        self.rot = Some(rot);
+        self.dir = super::projectile::pointing(rot);
+        self.previous_dir = Vec3::ZERO;
+    }
+
     pub fn load(v: &Value) -> Option<Self> {
+        // The projectile type is independent of a command-supplied pickup
+        // stack (`AbstractArrow.item` and slot 0).
         let stack = crate::inventory::stack_from_str(v["item"].as_str()?).flatten()?;
-        if stack.item != crate::weapons::TRIDENT {
-            return None;
-        }
         let vec = |key: &str| -> Option<DVec3> {
             let a = v[key].as_array()?;
             let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
@@ -829,6 +836,7 @@ impl Trident {
         if let Some(d) = vec("dir") {
             t.dir = d.normalize_or(DVec3::X).as_vec3();
         }
+        t.rot = super::projectile::saved_rotation(&v["rot"]);
         t.fire = small("fire", u64::from(u16::MAX)) as u16;
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);

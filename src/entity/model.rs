@@ -19,6 +19,7 @@ mod flame;
 pub(crate) use flame::flame;
 pub(super) mod displays;
 mod labels;
+pub(super) use labels::fence_knot;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]

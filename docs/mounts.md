@@ -1,8 +1,8 @@
 # Boats and riding
 
 Craft a boat with five matching planks in a U (no shovel). Oak, spruce,
-birch, jungle, acacia, dark oak, mangrove, cherry and pale oak boats are
-available; bamboo makes a raft. Craft a chest variant with a boat and chest.
+birch, jungle, acacia, dark oak, mangrove, cherry, pale oak and poplar boats
+are available. Bamboo makes a raft. Craft a chest variant with a boat and chest.
 
 Use the item against water or an empty space over a surface. Use the boat
 to sit; movement keys paddle and sneak dismounts. Ordinary boats have two
@@ -47,6 +47,32 @@ boat and raft forms.
 Reference rules: [boats](https://minecraft.wiki/w/Boat),
 [chest boats](https://minecraft.wiki/w/Boat_with_Chest),
 [horses](https://minecraft.wiki/w/Horse), [striders](https://minecraft.wiki/w/Strider).
+
+## Summoning vehicles
+
+With commands enabled, summon a chest boat or raft with cargo in any of
+its 27 slots. Slots start at zero. This raft has three loaves in the last
+slot.
+
+```text
+/summon bamboo_chest_raft ~ ~ ~ {Items:[{Slot:26b,id:'minecraft:bread',count:3}]}
+```
+
+To use a poplar chest boat, change `bamboo_chest_raft` to
+`poplar_chest_boat`. You can also edit the cargo with `/item replace`.
+
+All seven minecarts support `/summon`. A spawner minecart looks for places
+to spawn its mob around the cart's current position. Put this one on a
+rail near a player with room for pigs to appear.
+
+```text
+/summon spawner_minecart ~ ~ ~ {SpawnData:{entity:{id:'minecraft:pig'}},Delay:20s,SpawnCount:1s}
+```
+
+The delay counts game ticks. The `s` marks a short integer in NBT.
+The cart needs a mob in `SpawnData` before it can spawn anything.
+See the [v1.15 summon record](verification/2026-12-24-v1.15-summon-objects.md)
+for supported fields and limitations.
 
 ## Animal mounts
 

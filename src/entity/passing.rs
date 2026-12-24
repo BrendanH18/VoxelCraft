@@ -1,8 +1,6 @@
-//! v1.14 leftovers: the entities a spectator can see through that no command
-//! lists, since they are gone in moments or keep no UUID: a ghast's
-//! fireball, a shulker's bullet, wind charges, falling blocks and the
-//! dragons no fight owns. Java 26.4.1's crosshair stops at each of them
-//! (`Entity.isPickable`), as it does at a [`super::targets::Key`]'s.
+//! Short-lived entities and those kept outside the usual target lists.
+//! Commands see them all. A spectator's crosshair sees only the pickable
+//! subset, including projectiles in the redirectable tag.
 
 use glam::DVec3;
 
@@ -24,6 +22,17 @@ pub enum Passing {
     Falling(usize),
     /// A dragon of `Entities::wild_dragons`.
     Dragon(usize),
+    Pearl(usize),
+    Eye(usize),
+    Potion(usize),
+    Rocket(usize),
+    Skull(usize),
+    DragonBall(usize),
+    Fangs(usize),
+    Cloud(usize),
+    Spawner(usize),
+    Bolt(usize),
+    Knot(usize),
 }
 
 /// One of them as it is now.
@@ -52,7 +61,38 @@ fn cube(pos: DVec3, size: f64, rotation: [f64; 2]) -> Placement {
 }
 
 impl Entities {
-    /// All of them; `falling` is the world's list.
+    /// Commands also list non-pickable objects. Keep these separate from
+    /// `passing` so a crosshair still goes through a snowball or a cloud.
+    pub(crate) fn command_targets(&self, falling: usize) -> impl Iterator<Item = super::targets::Key> + '_ {
+        self.targets().chain(self.object_targets(falling))
+    }
+
+    pub(super) fn object_targets(&self, falling: usize) -> impl Iterator<Item = super::targets::Key> + '_ {
+        use Passing::*;
+        type List = (usize, fn(usize) -> Passing);
+        let lists: [List; 16] = [
+            (self.fireballs.len(), Fireball),
+            (self.shulker_bullets.len(), Bullet),
+            (self.thrown.len(), Thrown),
+            (falling, Falling),
+            (self.wild_dragons.dragons.len(), Dragon),
+            (self.pearls.len(), Pearl),
+            (self.eyes.len(), Eye),
+            (self.potions.len(), Potion),
+            (self.fireworks.len(), Rocket),
+            (self.wither_skulls.len(), Skull),
+            (self.wild_dragons.fireballs.len(), DragonBall),
+            (self.fangs.len(), Fangs),
+            (self.clouds.len(), Cloud),
+            (self.item_spawners.len(), Spawner),
+            (self.lightning.len(), Bolt),
+            (self.knots.len(), Knot),
+        ];
+        let rest = lists.into_iter().flat_map(|(n, which)| (0..n).map(which));
+        rest.map(super::targets::Key::Passing)
+    }
+
+    /// The crosshair's subset. `falling` is the world's list.
     pub fn passing<'a>(&'a self, falling: &'a [FallingBlock]) -> impl Iterator<Item = Passing> + 'a {
         // `Projectile.isPickable`: `#redirectable_projectile`, whatever a
         // data pack put in it.
@@ -65,11 +105,20 @@ impl Entities {
             .chain((0..self.shulker_bullets.len()).map(Passing::Bullet))
             .chain(thrown.map(|(i, _)| Passing::Thrown(i)))
             .chain((0..falling.len()).map(Passing::Falling))
+            .chain((0..self.knots.len()).map(Passing::Knot))
             .chain((0..self.wild_dragons.dragons.len()).map(Passing::Dragon))
     }
 
     /// Where one is and how it looks; `None` once it is gone.
     pub fn sight(&self, falling: &[FallingBlock], which: Passing) -> Option<Sight> {
+        let flying =
+            |pos, before, vel, size, kind| Sight { at: cube(pos, size, flight_rotation(vel)), before, number: 0, kind };
+        let still = |pos, width, height, eye_height, yaw, kind| Sight {
+            at: Placement { pos, rotation: [yaw, 0.0], aabb: boxed(pos, width, height), eye_height },
+            before: pos,
+            number: 0,
+            kind,
+        };
         Some(match which {
             Passing::Fireball(i) => {
                 let f = self.fireballs.get(i)?;
@@ -113,6 +162,48 @@ impl Entities {
                 let w = self.wild_dragons.dragons.get(i).filter(|w| w.dragon.health > 0.0)?;
                 let at = super::targets::dragon_placement(&w.dragon);
                 Sight { at, before: w.dragon.previous_pos, number: w.id, kind: "ender_dragon" }
+            }
+            Passing::Pearl(i) => {
+                let e = self.pearls.get(i)?;
+                flying(e.pos, e.previous_pos, e.vel, 0.25, "ender_pearl")
+            }
+            Passing::Eye(i) => {
+                let e = self.eyes.get(i)?;
+                flying(e.pos, e.previous_pos, e.vel, 0.25, "eye_of_ender")
+            }
+            Passing::Potion(i) => {
+                let e = self.potions.get(i)?;
+                let id = if e.lingering { "lingering_potion" } else { "splash_potion" };
+                flying(e.pos, e.previous_pos, e.vel, 0.25, id)
+            }
+            Passing::Rocket(i) => {
+                let e = self.fireworks.get(i)?;
+                flying(e.pos, e.previous_pos, e.vel, 0.25, "firework_rocket")
+            }
+            Passing::Skull(i) => {
+                let e = self.wither_skulls.get(i)?;
+                flying(e.pos, e.previous_pos, e.motion, 0.3125, "wither_skull")
+            }
+            Passing::DragonBall(i) => {
+                let e = self.wild_dragons.fireballs.get(i)?;
+                flying(e.pos, e.previous_pos, e.vel, 1., "dragon_fireball")
+            }
+            Passing::Fangs(i) => {
+                let e = self.fangs.get(i)?;
+                still(e.pos, 0.5, 0.8, 0.68, f64::from(e.yaw.to_degrees()), "evoker_fangs")
+            }
+            Passing::Cloud(i) => {
+                let e = self.clouds.get(i)?;
+                still(e.pos, 2. * f64::from(e.radius), 0.5, 0.425, 0., "area_effect_cloud")
+            }
+            Passing::Spawner(i) => {
+                still(self.item_spawners.get(i)?.pos, 0.25, 0.25, 0.2125, 0., "ominous_item_spawner")
+            }
+            Passing::Bolt(i) => still(self.lightning.get(i)?.pos, 0., 0., 0., 0., "lightning_bolt"),
+            Passing::Knot(i) => {
+                let knot = self.knots.get(i)?;
+                let holder = super::leash::Holder::knot(knot.cell);
+                Sight { number: knot.watch, ..still(holder.pos, 0.375, 0.5, 0.0625, 0., "leash_knot") }
             }
         })
     }

@@ -583,7 +583,7 @@ impl Entities {
                 }
                 Root::Stand(i) => {
                     let e = &self.decor[i];
-                    (e.pos, DVec3::new(0.0, e.vel_y, 0.0), yaw_of_java(e.yaw), e.aabb(), None)
+                    (e.pos, e.vel, yaw_of_java(e.yaw), e.aabb(), None)
                 }
             };
             // `teleportCrossDimension`: the passengers go with their vehicle.
@@ -647,7 +647,9 @@ impl Entities {
             scratch.save_props(&mut props);
             // R8b: a pearl is saved with its owner, not the level; in the
             // batch it goes under the key a level file's pearls once took.
-            if !scratch.pearls.is_empty() {
+            if scratch.pearls.iter().any(|p| p.owner.is_some()) {
+                // The legacy batch below already carries every pearl.
+                props.remove("unowned_pearls");
                 let list = scratch.pearls.iter().map(super::pearl::Pearl::save).collect();
                 props.insert(
                     super::saved_projectiles::PEARLS_KEY.to_string(),
@@ -960,7 +962,7 @@ impl Entities {
             e.pos += delta;
             e.previous_pos = e.pos;
             e.cell = e.pos.floor().as_ivec3();
-            e.vel_y = vel.map_or(e.vel_y, |v| v.y);
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
             e.yaw += turn.to_degrees();
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
@@ -1161,7 +1163,7 @@ mod tests {
             to.arrive(&d.batch, there, None, 0.0, false);
         }
         assert_eq!(to.pearls.len(), 1);
-        assert_eq!(to.pearls[0].owner, PlayerId::HOST, "a pearl keeps its owner");
+        assert_eq!(to.pearls[0].owner, Some(PlayerId::HOST), "a pearl keeps its owner");
         assert!(to.tnt[0].used_portal, "`PrimedTnt.teleport` sets `usedPortal`");
         let cooldowns = [
             to.pearls[0].portal_cooldown,

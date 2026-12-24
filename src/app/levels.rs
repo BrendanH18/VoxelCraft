@@ -531,8 +531,9 @@ impl Game {
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
-        // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
-        self.mobs.entities.stalactite_hits(self.world.anvil_hits());
+        for (cause, hits) in self.world.landing_impacts() {
+            self.mobs.entities.falling_block_hits(hits, cause);
+        }
         if running {
             self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
             self.tick_trial();

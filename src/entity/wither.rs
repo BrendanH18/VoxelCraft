@@ -1067,6 +1067,8 @@ pub enum Hit {
 /// A flying wither skull (`WitherSkull`): black, or blue and `dangerous`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Skull {
+    pub identity: super::objects::Identity,
+    pub acceleration: f64,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// `deltaMovement`, blocks a tick.
@@ -1097,6 +1099,8 @@ impl Skull {
     pub fn new(from: DVec3, dir: DVec3, dangerous: bool, owner: Option<u32>) -> Self {
         Skull {
             pos: from,
+            identity: Default::default(),
+            acceleration: ACCELERATION_POWER,
             previous_pos: from,
             motion: dir.normalize_or(DVec3::Y) * ACCELERATION_POWER,
             dangerous,
@@ -1108,7 +1112,7 @@ impl Skull {
 
     /// A LAN client's copy, drawn only.
     pub fn replica(pos: DVec3, previous_pos: DVec3, dangerous: bool) -> Self {
-        Skull { pos, previous_pos, motion: DVec3::ZERO, dangerous, owner: None, age: 0, portal_cooldown: 0 }
+        Skull { previous_pos, motion: DVec3::ZERO, ..Self::new(pos, DVec3::ZERO, dangerous, None) }
     }
 
     /// `getInertia`: 0.73 for a dangerous skull, else 0.95; 0.8 in water.
@@ -1137,7 +1141,7 @@ impl Skull {
         let in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
         let m = self.motion;
         if m.length_squared() > 0.0 {
-            self.motion = (m + m.normalize() * ACCELERATION_POWER) * self.inertia(in_water);
+            self.motion = (m + m.normalize() * self.acceleration) * self.inertia(in_water);
         }
         let delta = self.motion;
         let steps = (delta.length() / 0.2).ceil().max(1.0) as u32;
@@ -1196,6 +1200,8 @@ impl Skull {
             "pos": self.pos.to_array(),
             "motion": self.motion.to_array(),
             "dangerous": self.dangerous,
+            "identity": self.identity.save(),
+            "acceleration": self.acceleration,
             "owner": self.owner,
             "portal_cooldown": self.portal_cooldown,
         })
@@ -1209,6 +1215,8 @@ impl Skull {
         };
         let pos = vec("pos")?;
         Some(Skull {
+            identity: super::objects::Identity::load(&v["identity"]),
+            acceleration: v["acceleration"].as_f64().unwrap_or(ACCELERATION_POWER).clamp(-10., 10.),
             pos,
             previous_pos: pos,
             motion: vec("motion").unwrap_or(DVec3::ZERO),

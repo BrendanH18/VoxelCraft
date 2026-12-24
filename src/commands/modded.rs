@@ -27,7 +27,6 @@ use super::scoreboard::{Holders, ScoreCmd};
 use super::selector::{ENTITIES, ENTITY, PLAYER, PLAYERS, Selector};
 use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
-use crate::entity::Entities;
 use crate::inventory::Stack;
 use crate::mods::{Access, limits, values};
 use crate::nbt::Compound;
@@ -724,12 +723,20 @@ impl Server<'_> {
             | Cmd::Loot(_)
             | Cmd::Summon(_, _, Some(_))
             | Cmd::SummonDisplay(_, _, Some(_))
+            | Cmd::SummonObject(_, _, Some(_))
             | Cmd::SummonCart(_, _, Some(_)) => limits::COMMAND_EACH_WORK,
             _ => 0,
         };
         let fuel = fuel + more * limits::COMMAND_WORK_FUEL;
-        if matches!(cmd, Cmd::Summon(..) | Cmd::SummonCart(..) | Cmd::SummonDisplay(..) | Cmd::Give(..) | Cmd::Loot(_))
-        {
+        if matches!(
+            cmd,
+            Cmd::Summon(..)
+                | Cmd::SummonObject(..)
+                | Cmd::SummonDisplay(..)
+                | Cmd::SummonCart(..)
+                | Cmd::Give(..)
+                | Cmd::Loot(_)
+        ) {
             self.entity_room()?;
         }
         let left = self.allowance.unwrap_or(u64::MAX);
@@ -739,9 +746,13 @@ impl Server<'_> {
 
     /// Whether a mod's command may add an entity to the game.
     pub(super) fn entity_room(&self) -> Result<(), String> {
-        let count = |e: &Entities| e.mobs.len() + e.items.len() + e.minecarts.len() + e.decor.len() + e.displays.len();
         if self.allowance.is_some()
-            && self.levels.iter().map(|l| count(l.entities)).sum::<usize>() >= limits::COMMAND_WORLD_ENTITIES
+            && self
+                .levels
+                .iter()
+                .map(|l| l.entities.command_targets(l.world.falling_blocks().len()).count())
+                .sum::<usize>()
+                >= limits::COMMAND_WORLD_ENTITIES
         {
             return Err("There are too many entities for a mod to add one".into());
         }

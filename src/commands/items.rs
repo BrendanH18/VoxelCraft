@@ -10,6 +10,7 @@ use super::reader::{Parse, Position, Reader};
 use super::selector::{ENTITIES, Selector};
 use super::{Server, Source, Target};
 use crate::entity::equipment::Slot;
+use crate::entity::passing::Passing;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
 use crate::loot_data::slot::{
@@ -220,6 +221,29 @@ impl<'a> Server<'a> {
                 Some(Some(item.stack).filter(|s| s.count > 0))
             }
             Target::Entity(l, Key::Display(n)) if i == 0 => self.levels[l].entities.displays.get(n)?.slot(),
+            Target::Entity(l, Key::Arrow(n)) if i == 0 => {
+                Some(Some(self.levels[l].entities.arrows.get(n)?.pickup_stack()))
+            }
+            Target::Entity(l, Key::Trident(n)) if i == 0 => Some(Some(self.levels[l].entities.tridents.get(n)?.stack)),
+            Target::Entity(l, Key::Passing(Passing::Fireball(n))) if i == 0 => {
+                Some(Some(self.levels[l].entities.fireballs.get(n)?.shown()))
+            }
+            Target::Entity(l, Key::Cart(n)) => {
+                let cart = self.levels[l].entities.minecarts.get(n)?;
+                cart.slots[..cart.slot_count()].get(i as usize).copied()
+            }
+            Target::Entity(l, Key::Decor(n)) => {
+                use crate::entity::decor::Kind;
+                let d = self.levels[l].entities.decor.get(n)?;
+                match d.kind {
+                    Kind::Frame { .. } if i == 0 => Some(d.item),
+                    Kind::Stand | Kind::Mannequin => match i {
+                        98 | 99 => Some(d.settings().hands[(i - 98) as usize]),
+                        _ => Some(d.armor[armor_index(equipment_slot(i)?)?]),
+                    },
+                    _ => None,
+                }
+            }
             Target::Entity(..) => None,
         }
     }
@@ -296,6 +320,49 @@ impl<'a> Server<'a> {
             }
             Owner::Entity(Target::Entity(l, Key::Display(n))) if i == 0 => {
                 self.levels[l].entities.displays.get_mut(n).is_some_and(|e| e.set_slot(stack))
+            }
+            Owner::Entity(Target::Entity(l, Key::Arrow(n))) if i == 0 => {
+                let Some(a) = self.levels[l].entities.arrows.get_mut(n) else { return false };
+                a.replace_pickup(stack);
+                true
+            }
+            Owner::Entity(Target::Entity(l, Key::Trident(n))) if i == 0 => {
+                let Some(t) = self.levels[l].entities.tridents.get_mut(n) else { return false };
+                t.stack = stack.map_or_else(|| Stack::new(crate::weapons::TRIDENT, 1), |s| Stack { count: 1, ..s });
+                true
+            }
+            Owner::Entity(Target::Entity(l, Key::Passing(Passing::Fireball(n)))) if i == 0 => {
+                let Some(f) = self.levels[l].entities.fireballs.get_mut(n) else { return false };
+                f.own = stack.map(|s| Stack { count: 1, ..s });
+                true
+            }
+            Owner::Entity(Target::Entity(l, Key::Cart(n))) => {
+                let Some(c) = self.levels[l].entities.minecarts.get_mut(n) else { return false };
+                if (i as usize) >= c.slot_count() {
+                    return false;
+                }
+                c.slots[i as usize] = stack;
+                true
+            }
+            Owner::Entity(Target::Entity(l, Key::Decor(n))) => {
+                use crate::entity::decor::Kind;
+                let Some(d) = self.levels[l].entities.decor.get_mut(n) else { return false };
+                match d.kind {
+                    Kind::Frame { .. } if i == 0 => d.item = stack.map(|s| Stack { count: 1, ..s }),
+                    Kind::Stand | Kind::Mannequin => match i {
+                        98 | 99 => d.settings_mut().hands[(i - 98) as usize] = stack,
+                        _ => {
+                            let Some(slot) = equipment_slot(i) else { return false };
+                            let Some(index) = armor_index(slot) else { return false };
+                            if !fits(slot, stack.as_ref()) {
+                                return false;
+                            }
+                            d.armor[index] = stack;
+                        }
+                    },
+                    _ => return false,
+                }
+                true
             }
             Owner::Entity(_) => false,
         }

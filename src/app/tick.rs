@@ -328,11 +328,11 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             landed(&self.world, &mut bot.agent.session);
         }
-        // v1.0 second gap round R15: a falling anvil hurts the mobs and the
-        // players (not creative or spectating) in its cell as it lands.
-        if !self.world.anvil_hits().is_empty() {
-            let hits = self.world.anvil_hits().to_vec();
-            self.mobs.entities.falling_block_hits(&hits, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+        // Falling blocks hurt mobs and non-creative, non-spectating
+        // players in their cell as they land.
+        let impacts = self.world.landing_impacts().map(|(cause, hits)| (cause, hits.to_vec())).collect::<Vec<_>>();
+        for (cause, hits) in impacts {
+            self.mobs.entities.falling_block_hits(&hits, cause);
             let under = |s: &voxelcraft::session::PlayerSession| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);
@@ -344,17 +344,12 @@ impl Game {
             };
             let damage = if host { under(&self.session) } else { 0.0 };
             if damage > 0.0 {
-                self.damage_player_armored(damage, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+                self.damage_player_armored(damage, cause);
             }
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 let damage = under(&bot.agent.session);
                 if damage > 0.0 {
-                    bot.agent.hurt(
-                        damage,
-                        voxelcraft::simulation::damage::Cause::FALLING_ANVIL,
-                        DVec3::ZERO,
-                        &mut self.mobs.entities,
-                    );
+                    bot.agent.hurt(damage, cause, DVec3::ZERO, &mut self.mobs.entities);
                 }
             }
         }

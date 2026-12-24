@@ -1458,7 +1458,7 @@ impl Agent {
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
         entities.take_tridents(id, feet, shape, creative, inventory);
-        for stack in entities.take_arrow_stacks(id, feet, inventory) {
+        for stack in entities.take_arrow_stacks(id, feet, creative, inventory) {
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {
                 let mut stack = stack;

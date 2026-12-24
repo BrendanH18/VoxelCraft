@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{MobWorld, Rng};
+use super::{MobWorld, Rng, trident::Owner};
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::physics::{self, Shape};
 
@@ -80,6 +80,9 @@ const OWNER_KEY: &str = "own=";
 /// Health of a fresh dropped item (`ItemEntity.health`).
 pub const HEALTH: i32 = 5;
 
+/// `ItemEntity.INFINITE_LIFETIME`, in the seconds used by the simulation.
+const FOREVER: f32 = i16::MIN as f32 / 20.;
+
 impl ItemEntity {
     /// Create a fresh dropped stack with pickup delay in seconds and coincident interpolation positions.
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
@@ -143,7 +146,9 @@ impl ItemEntity {
     /// ghasts), as `Entity.collide`'s entity colliders.
     pub fn update_among<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, solids: &[physics::EntityBox]) -> bool {
         let dtf = dt as f32;
-        self.age += dtf;
+        if self.age != FOREVER {
+            self.age += dtf;
+        }
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
         // v1.14 Track 3: `Entity.checkBelowWorld` discards it.
         if self.age >= LIFETIME
@@ -238,17 +243,29 @@ impl ItemEntity {
     /// (older builds read the first five fields). R9: then `,health,yaw`
     /// (Java's `Rotation`, degrees), then `,pc=<ticks>` while its portal
     /// cooldown runs. v1.8 Track 1: `,own=<player>` before that for an
-    /// item only one player may pick up ([`ItemEntity::owner`]).
+    /// item only one player may pick up ([`ItemEntity::owner`]). The optional
+    /// pickup delay in ticks and the thrower precede the owner and cooldown.
     pub fn serialize(&self) -> String {
         let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let delay = if self.pickup_delay > 0. {
+            format!(",delay={}", (self.pickup_delay * 20.).round() as i16)
+        } else {
+            String::new()
+        };
+        let by = match self.thrower {
+            Some(Owner::Player(id)) => format!(",by=p{}", id.0),
+            Some(Owner::Mob(id)) => format!(",by=m{id}"),
+            None => String::new(),
+        };
         let owner = self.owner.map_or(String::new(), |o| format!(",{OWNER_KEY}{}", o.0));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         format!(
-            "{:.3},{:.3},{:.3},{:.1},{}{tail}{owner}{cooldown}",
+            "{:.3},{:.3},{:.3},{:.*},{}{tail}{delay}{by}{owner}{cooldown}",
             p.x,
             p.y,
             p.z,
+            super::saved_motion::age_precision(self.age),
             self.age,
             stack_to_string(Some(self.stack))
         )
@@ -265,17 +282,36 @@ impl ItemEntity {
             }
             None => None,
         };
+        let thrower = if let Some(by) = fields.last().and_then(|f| f.strip_prefix("by=")) {
+            let owner = match by.as_bytes().first()? {
+                b'p' => Owner::Player(super::PlayerId(by[1..].parse().ok()?)),
+                b'm' => Owner::Mob(by[1..].parse().ok()?),
+                _ => return None,
+            };
+            fields.pop();
+            Some(owner)
+        } else {
+            None
+        };
+        let delay = if let Some(ticks) = fields.last().and_then(|f| f.strip_prefix("delay=")) {
+            let ticks: i16 = ticks.parse().ok()?;
+            fields.pop();
+            if ticks == i16::MAX { f32::INFINITY } else { f32::from(ticks) / 20. }
+        } else {
+            0.
+        };
         let mut f = fields.into_iter();
         let mut num = || f.next()?.parse::<f64>().ok();
         let pos = DVec3::new(num()?, num()?, num()?);
         let age = num()? as f32;
         let stack = stack_from_str(f.next()?)??;
-        let mut item = Self::new(stack, pos, DVec3::ZERO, 0.0, rng);
+        let mut item = Self::new(stack, pos, DVec3::ZERO, delay, rng);
         item.age = age;
         item.portal_cooldown = cooldown;
         item.owner = owner;
+        item.thrower = thrower;
         if let Some(health) = f.next() {
-            item.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
+            item.health = i32::from(health.parse::<i16>().ok()?);
         }
         // Older records have no yaw: the fresh random one stands.
         if let Some(yaw) = f.next() {
@@ -314,6 +350,10 @@ pub(super) fn merge_active(items: &mut Vec<ItemEntity>, active: impl Fn(DVec3) -
             }
             // `ItemEntity.tryToMerge`: only with the same `target`.
             let fits = a.owner == b.owner
+                && a.age != FOREVER
+                && b.age != FOREVER
+                && a.pickup_delay.is_finite()
+                && b.pickup_delay.is_finite()
                 && a.stack.stacks_with(&b.stack)
                 && a.stack.count as u16 + b.stack.count as u16 <= a.stack.max() as u16;
             if fits && a.pos.distance_squared(b.pos) < MERGE_DIST * MERGE_DIST {

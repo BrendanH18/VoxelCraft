@@ -30,10 +30,11 @@ pub struct EnderEye {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// v1.14 Track 19: the stack released, where it is more than an eye
     /// ([`super::brew::kept`]): what it is drawn as and drops. Saved as
     /// `item`, only then.
-    pub(super) own: Option<Stack>,
+    pub(crate) own: Option<Stack>,
 }
 
 impl EnderEye {
@@ -44,7 +45,7 @@ impl EnderEye {
     }
 
     /// v1.14 Track 19: the stack it is drawn as (`getItem`).
-    pub(super) fn shown(&self) -> Stack {
+    pub(crate) fn shown(&self) -> Stack {
         self.own.unwrap_or_else(|| Stack::new(Item::EYE_OF_ENDER, 1))
     }
 
@@ -60,14 +61,19 @@ impl EnderEye {
 
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, target: Some(pos), survives: true, ..Self::unsteered(pos) }
+    }
+
+    pub(super) fn unsteered(pos: DVec3) -> Self {
         Self {
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
-            target: Some(pos),
+            target: None,
             life: 0,
-            survives: true,
+            survives: false,
             pending: 0.0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }
@@ -82,6 +88,9 @@ impl EnderEye {
         use super::saved_projectiles::v3;
         let mut v =
             serde_json::json!({"pos": v3(self.pos), "motion": v3(self.vel), "portal_cooldown": self.portal_cooldown});
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
         super::brew::save(self.own, &mut v);
         v
     }
@@ -99,6 +108,7 @@ impl EnderEye {
             life: 0,
             survives: false,
             pending: 0.0,
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown,
             own: super::brew::saved(v),
         })
@@ -119,6 +129,7 @@ impl EnderEye {
             life: 0,
             survives,
             pending: 0.0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }

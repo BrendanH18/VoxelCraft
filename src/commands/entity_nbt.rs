@@ -1,4 +1,4 @@
-//! v1.5 Track 3: entities, players and item stacks as Java 26.3's NBT, for
+//! Entities, players and item stacks as Java NBT for
 //! `/data`, `/execute store`, `/execute if data`, `/summon` and the `nbt=`
 //! selector option.
 //!
@@ -6,8 +6,8 @@
 //! `Entity.saveWithoutId` writes, and `SelectedItem` for a player, for the
 //! state the game keeps. The keys, by entity:
 //!
-//! - every entity: `Pos`, `Motion`, `Rotation` and, where it can hold them,
-//!   `Tags`;
+//! - every entity: `Pos`, `Motion`, `Rotation`, `Tags` and the `UUID` when
+//!   assigned;
 //! - mobs, dropped items and orbs, besides: `OnGround`, `Invulnerable`,
 //!   `PortalCooldown`;
 //! - mobs (`LivingEntity`, `Mob`): `Health`, `HurtTime`, `DeathTime`,
@@ -20,10 +20,11 @@
 //!   `Variant` for tropical fish and axolotls; `PuffState`,
 //!   `DarkTicksRemaining` and `has_egg` for pufferfish, glow squids and
 //!   turtles;
-//! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
+//! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`, `Owner` and `Thrower`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
-//! - minecarts: `OnGround`, `PortalCooldown`, and `DisplayState` and
-//!   `DisplayOffset` where a command set them ([`super::carts`]);
+//! - minecarts: display and moving block state ([`super::carts`]);
+//! - other vehicles, projectiles, effects, falling blocks, decorations
+//!   and the dragon have their own fields in [`super::objects`];
 //! - map-making entities: [`crate::entity::display`];
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
 //!   `SelectedItem`, `EnderItems`, `XpLevel`, `XpP`, `XpTotal`, `XpSeed`,
@@ -32,10 +33,9 @@
 //!
 //! [`Server::set_entity_data`] is `Entity.load` for the keys that map onto
 //! the game's state: everything above but players (Java refuses them) and
-//! the read-only `HurtTime`, `DeathTime`, `FallFlying`, `LeftHanded`,
-//! `Invulnerable` and `PortalCooldown`. Only keys whose value changed are
-//! applied, and a key that went missing takes Java's default where Java's
-//! `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
+//! read-only fields such as `UUID`, `HurtTime`, `DeathTime`, `FallFlying`,
+//! `LeftHanded` and `PortalCooldown`. A removed key takes Java's default
+//! where `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
 //! equipment, full health).
 
 use glam::DVec3;
@@ -170,7 +170,7 @@ pub fn stack_from_tag_over(_old: Option<&Stack>, tag: &Compound) -> Option<Stack
 
 /// Slots as `Inventory` and `EnderItems` list them: each stack with its
 /// `Slot`.
-fn slots_tag(slots: impl Iterator<Item = (usize, Option<Stack>)>) -> Tag {
+pub(super) fn slots_tag(slots: impl Iterator<Item = (usize, Option<Stack>)>) -> Tag {
     Tag::List(
         slots
             .filter_map(|(i, s)| {
@@ -319,7 +319,7 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
 }
 
 /// Whether `key` changed between the two (missing on both counts as the same).
-fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
+pub(super) fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
     old.get(key) != new.get(key)
 }
 
@@ -428,8 +428,7 @@ impl Server<'_> {
             crate::spectating::Seen::Player(id) => {
                 Target::Player(self.players.iter().position(|p| p.session.id == id)?)
             }
-            // Nothing is kept of what is gone in moments.
-            crate::spectating::Seen::TooFar | crate::spectating::Seen::Entity(Key::Passing(_)) => return None,
+            crate::spectating::Seen::TooFar => return None,
             crate::spectating::Seen::Entity(key) => {
                 Target::Entity(self.levels.iter().position(|l| l.dimension == dimension)?, key)
             }
@@ -482,17 +481,20 @@ impl Server<'_> {
                         let e = &entities.minecarts[i];
                         common(&mut out, e.vel * 20.0, e.on_ground, e.portal_cooldown);
                         super::carts::cart_tag(e, &mut out);
+                        super::objects::vehicle_tag(e, &mut out);
                     }
                     _ => {
-                        out.put("Motion", Tag::doubles([0.0; 3]));
-                        out.put("Rotation", yaw_pitch(at.rotation));
+                        let vel = entities.target_velocity(key).unwrap_or_default();
+                        common(&mut out, vel * 20., false, 0);
+                        super::objects::object_tag(&self.levels[l], key, &mut out);
                     }
                 }
-                if let Some(tags) = entities.target_tags(key).and_then(tags_tag) {
+                if let Some(tags) = tags_tag(self.tags(t)) {
                     out.put("Tags", tags);
                 }
             }
         }
+        self.write_references(t, &mut out);
         out
     }
 
@@ -567,16 +569,27 @@ impl Server<'_> {
             self.apply_display(l, i, new, false);
             return Ok(());
         }
-        let entities = &mut *self.levels[l].entities;
+        if let Key::Cart(i) = key {
+            super::carts::apply_cage(&mut self.levels[l].entities.minecarts[i], new)?;
+        }
+        let falling_state = if matches!(key, Key::Passing(crate::entity::passing::Passing::Falling(_)))
+            && (changed(old, new, "BlockState") || changed(old, new, "TileEntityData"))
+        {
+            Some(super::objects::falling_state(new)?)
+        } else {
+            None
+        };
+        self.apply_references(l, key, old, new);
         if changed(old, new, "Tags") {
             let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {
                 Tag::String(s) => Some(s.as_str()),
                 _ => None,
             });
-            if let Some(tags) = entities.target_tags_mut(key) {
+            if let Some(tags) = self.tags_mut(t) {
                 *tags = crate::entity::tags::Tags::of(words);
             }
         }
+        let entities = &mut *self.levels[l].entities;
         if changed(old, new, "Rotation") {
             let [yaw, pitch] = new.vec2("Rotation").unwrap_or_default();
             let yaw = if yaw.is_finite() { yaw } else { 0.0 };
@@ -608,10 +621,10 @@ impl Server<'_> {
                     e.vel = v;
                 }
                 if changed(old, new, "Health") {
-                    e.health = new.int("Health").unwrap_or(5);
+                    e.health = i32::from(new.get("Health").and_then(Tag::as_i16).unwrap_or(5));
                 }
                 if changed(old, new, "Age") {
-                    e.age = new.int("Age").unwrap_or(0) as i16 as f32 / 20.0;
+                    e.age = f32::from(new.get("Age").and_then(Tag::as_i16).unwrap_or(0)) / 20.0;
                 }
                 if changed(old, new, "PickupDelay") {
                     let ticks = new.int("PickupDelay").unwrap_or(0) as i16;
@@ -632,33 +645,47 @@ impl Server<'_> {
                     e.vel = v;
                 }
                 if changed(old, new, "Health") {
-                    e.health = new.int("Health").unwrap_or(5);
+                    e.health = i32::from(new.get("Health").and_then(Tag::as_i16).unwrap_or(5));
                 }
                 if changed(old, new, "Age") {
-                    e.age = new.int("Age").unwrap_or(0) as i16 as f32 / 20.0;
+                    e.age = f32::from(new.get("Age").and_then(Tag::as_i16).unwrap_or(0)) / 20.0;
                 }
                 if changed(old, new, "Value") {
-                    e.value = new.int("Value").unwrap_or(0).max(0) as u32;
+                    e.value = new.get("Value").and_then(Tag::as_i16).unwrap_or(0).max(0) as u32;
                 }
                 if changed(old, new, "Count") {
                     e.count = new.int("Count").unwrap_or(1).max(1) as u32;
                 }
             }
             Key::Cart(i) => {
+                super::carts::apply_cart(&mut entities.minecarts[i], old, new);
+                super::objects::apply_vehicle(&mut entities.minecarts[i], old, new);
+                if let Some(p) = pos {
+                    entities.move_target(key, p, None);
+                }
                 if let Some(v) = motion {
                     entities.minecarts[i].vel = v / 20.0;
                 }
-                if changed(old, new, "DisplayState") || changed(old, new, "DisplayOffset") {
-                    super::carts::apply_cart(&mut entities.minecarts[i], new);
-                }
-                if let Some(p) = pos {
-                    entities.move_target(key, p, None);
+            }
+            Key::Passing(crate::entity::passing::Passing::Falling(i)) => {
+                if let Some(f) = self.levels[l].world.falling_mut(i) {
+                    if let Some(p) = pos {
+                        f.set_position(p);
+                    }
+                    if let Some(v) = motion {
+                        f.set_motion(v);
+                    }
+                    super::objects::apply_falling(f, old, new, falling_state);
                 }
             }
             _ => {
                 if let Some(p) = pos {
                     entities.move_target(key, p, None);
                 }
+                if let Some(v) = motion {
+                    entities.set_target_velocity(key, v / 20.);
+                }
+                super::objects::apply_object(entities, key, old, new);
             }
         }
         Ok(())

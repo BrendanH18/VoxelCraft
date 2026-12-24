@@ -7,7 +7,8 @@
 //! entities out: commands collect the entities they remove and
 //! [`Entities::remove_targets`] takes them all out at the end. Only loaded
 //! entities are listed, as Java's `ServerLevel.getAllEntities` lists them.
-//! Short-lived projectiles other than arrows and tridents aren't targets.
+//! [`Entities::command_targets`] also lists the short-lived and world-owned
+//! objects, separately from the spectator crosshair.
 
 use glam::{DVec3, IVec3};
 
@@ -30,8 +31,7 @@ pub enum Key {
     Crystal(usize),
     /// The End fight's dragon.
     Dragon,
-    /// v1.14 leftovers: what only a spectator's crosshair finds, which
-    /// [`Entities::targets`] doesn't list; [`crate::spectating`] places it.
+    /// Short-lived effects, other projectiles, falling blocks and wild dragons.
     Passing(Passing),
     /// A block, item or text display, marker or interaction.
     Display(usize),
@@ -78,6 +78,9 @@ pub fn title_case(id: &str) -> String {
 /// v1.14 Track 19: a cart's or a boat's name (`entity.minecraft.*`), which
 /// ends in what it carries: "Minecart with Chest", "Oak Boat with Chest".
 fn vehicle_name(id: &str) -> String {
+    if id == "spawner_minecart" {
+        return "Minecart with Monster Spawner".into();
+    }
     if id == "tnt_minecart" {
         return "Minecart with TNT".into();
     }
@@ -127,7 +130,13 @@ impl Entities {
             Key::Dragon => Watch::Dragon,
             Key::Passing(p) => match p {
                 Passing::Dragon(_) => Watch::WildDragon(self.sight(falling, p)?.number),
-                _ => Watch::Passing(self.sight(falling, p)?.number),
+                _ => {
+                    let number = self.sight(falling, p)?.number;
+                    if number == 0 {
+                        return None;
+                    }
+                    Watch::Passing(number)
+                }
             },
             Key::Mob(_) | Key::Item(_) | Key::Orb(_) | Key::Cart(_) | Key::Decor(_) | Key::Display(_) => return None,
         })
@@ -152,7 +161,7 @@ impl Entities {
         }
     }
 
-    /// Every entity a command can target, mobs first.
+    /// The long-lived entity lists, mobs first.
     pub fn targets(&self) -> impl Iterator<Item = Key> + '_ {
         let list = |n: usize, key: fn(usize) -> Key| (0..n).map(key);
         let dragon = self.fight.as_ref().is_some_and(|f| f.dragon.is_some());
@@ -186,6 +195,11 @@ impl Entities {
     /// Where the entity is; `None` once it is gone.
     pub fn target_placement(&self, key: Key) -> Option<Placement> {
         let level = |yaw: f32| [f64::from(crate::knockback::java_yaw_degrees(yaw)), 0.0];
+        let arrow = |pos, dir: glam::Vec3| {
+            let (yaw, pitch) = super::projectile::rotation_of(dir.as_dvec3());
+            let rotation = [f64::from(yaw), f64::from(pitch)];
+            Placement { pos, rotation, aabb: boxed(pos, 0.5, 0.5), eye_height: 0.13 }
+        };
         Some(match key {
             Key::Mob(i) => {
                 let m = self.mobs.get(i)?;
@@ -211,22 +225,19 @@ impl Entities {
             Key::Decor(i) => {
                 let e = self.decor.get(i)?;
                 let aabb = e.aabb();
-                let stand = e.kind == decor::Kind::Stand;
+                let stand = !e.is_hanging();
                 let pos = if stand { e.pos } else { (aabb.0 + aabb.1) * 0.5 };
                 let yaw = if stand { e.yaw } else { (-e.facing.x as f32).atan2(e.facing.z as f32).to_degrees() };
-                let eye_height = if stand { 1.7775 } else { 0.0 };
-                Placement { pos, rotation: [f64::from(yaw), 0.0], aabb, eye_height }
+                let eye_height = e.eye_height();
+                Placement { pos, rotation: [f64::from(yaw), f64::from(e.settings().pitch)], aabb, eye_height }
             }
             Key::Arrow(i) => {
                 let e = self.arrows.get(i)?;
-                // `ProjectileUtil`: arrows look along their flight.
-                let d = e.dir.as_dvec3();
-                let rotation = [d.x.atan2(d.z).to_degrees(), d.y.atan2(d.x.hypot(d.z)).to_degrees()];
-                Placement { pos: e.pos, rotation, aabb: boxed(e.pos, 0.5, 0.5), eye_height: 0.13 }
+                arrow(e.pos, e.dir)
             }
             Key::Trident(i) => {
                 let e = self.tridents.get(i)?;
-                Placement { pos: e.pos, rotation: [0.0; 2], aabb: boxed(e.pos, 0.5, 0.5), eye_height: 0.13 }
+                arrow(e.pos, e.dir)
             }
             Key::Tnt(i) => {
                 let e = self.tnt.get(i)?;
@@ -238,8 +249,8 @@ impl Entities {
             }
             Key::Dragon => dragon_placement(self.fight.as_ref()?.dragon.as_ref()?),
             Key::Display(i) => self.displays.get(i)?.placement(),
-            // [`crate::spectating::placement`]: one may be the world's.
-            Key::Passing(_) => return None,
+            // The caller handles the world's falling blocks.
+            Key::Passing(p) => self.sight(&[], p)?.at,
         })
     }
 
@@ -255,6 +266,7 @@ impl Entities {
             Key::Orb(_) => "experience_orb".into(),
             Key::Cart(i) => match self.minecarts.get(i).map(|c| c.kind) {
                 Some(k) if k.cushion().is_some() => "cushion".into(),
+                Some(super::minecart::CartKind::Spawner) => "spawner_minecart".into(),
                 Some(k) => item(k.item()),
                 None => String::new(),
             },
@@ -262,6 +274,7 @@ impl Entities {
                 Some(decor::Kind::Frame { glow: true }) => "glow_item_frame",
                 Some(decor::Kind::Frame { .. }) => "item_frame",
                 Some(decor::Kind::Painting(_)) => "painting",
+                Some(decor::Kind::Mannequin) => "mannequin",
                 _ => "armor_stand",
             }
             .into(),
@@ -273,7 +286,8 @@ impl Entities {
             Key::Crystal(_) => "end_crystal".into(),
             Key::Dragon => "ender_dragon".into(),
             Key::Display(i) => self.displays.get(i).map(|e| e.kind().id().to_owned()).unwrap_or_default(),
-            Key::Passing(_) => String::new(),
+            Key::Passing(Passing::Falling(_)) => "falling_block".into(),
+            Key::Passing(p) => self.sight(&[], p).map_or_else(String::new, |s| s.kind.into()),
         }
     }
 
@@ -286,6 +300,15 @@ impl Entities {
             }
             Key::Item(i) => self.items.get(i).map(|e| title_case(e.stack.display_name())).unwrap_or_default(),
             Key::Tnt(_) => "Primed TNT".into(),
+            Key::Orb(_) => "Experience Orb".into(),
+            Key::Passing(Passing::Eye(_)) => "Eye of Ender".into(),
+            Key::Passing(Passing::Pearl(_)) => "Thrown Ender Pearl".into(),
+            Key::Passing(Passing::Thrown(i)) => match self.thrown.get(i).map(|t| t.kind) {
+                Some(k) if k.egg_variant().is_some() => "Thrown Egg".into(),
+                Some(super::thrown::Kind::ExperienceBottle) => "Thrown Bottle o' Enchanting".into(),
+                Some(super::thrown::Kind::BreezeWindCharge) => "Wind Charge".into(),
+                _ => title_case(&self.target_type(key)),
+            },
             Key::Cart(_) => vehicle_name(&self.target_type(key)),
             Key::Display(i) => self
                 .displays
@@ -300,12 +323,12 @@ impl Entities {
     pub fn target_alive(&self, key: Key) -> bool {
         match key {
             Key::Mob(i) => self.mobs.get(i).is_some_and(Mob::alive),
+            Key::Passing(Passing::Dragon(i)) => self.wild_dragons.dragons.get(i).is_some_and(|w| w.dragon.health > 0.0),
             _ => true,
         }
     }
 
-    /// The entity's command tags; `None` for a type whose record can't keep
-    /// them (arrows, tridents, primed TNT, End crystals and the dragon).
+    /// The entity's command tags. The world owns falling blocks' tags.
     pub fn target_tags(&self, key: Key) -> Option<Tags> {
         match key {
             Key::Mob(i) => self.mobs.get(i).map(|e| e.tags),
@@ -320,7 +343,8 @@ impl Entities {
             Key::Tnt(i) => self.tnt.get(i).map(|e| e.tags),
             Key::Crystal(i) => self.crystals.list.get(i).map(|e| e.tags),
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref().map(|d| d.tags),
-            Key::Passing(_) => None,
+            Key::Passing(Passing::Dragon(i)) => Some(self.wild_dragons.dragons.get(i)?.dragon.tags),
+            Key::Passing(p) => Some(self.object_identity(p)?.tags),
         }
     }
 
@@ -337,7 +361,8 @@ impl Entities {
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| &mut e.tags),
             Key::Crystal(i) => self.crystals.list.get_mut(i).map(|e| &mut e.tags),
             Key::Dragon => self.fight.as_mut()?.dragon.as_mut().map(|d| &mut d.tags),
-            Key::Passing(_) => None,
+            Key::Passing(Passing::Dragon(i)) => Some(&mut self.wild_dragons.dragons.get_mut(i)?.dragon.tags),
+            Key::Passing(p) => Some(&mut self.object_identity_mut(p)?.tags),
         }
     }
 
@@ -377,21 +402,27 @@ impl Entities {
             Key::Decor(i) => {
                 if let Some(e) = self.decor.get_mut(i) {
                     let cell: IVec3 = pos.floor().as_ivec3();
-                    e.pos += pos - if e.kind == decor::Kind::Stand { e.pos } else { pos };
+                    e.pos = if e.is_hanging() { cell.as_dvec3() + DVec3::new(0.5, 0., 0.5) } else { pos };
                     (e.previous_pos, e.cell) = (e.pos, cell);
-                    if let Some([yaw, _]) = rotation.filter(|_| e.kind == decor::Kind::Stand) {
-                        e.yaw = yaw as f32;
+                    if let Some(rotation) = rotation {
+                        self.rotate_target(key, rotation);
                     }
                 }
             }
             Key::Arrow(i) => {
                 if let Some(e) = self.arrows.get_mut(i) {
                     (e.pos, e.previous_pos) = (pos, pos);
+                    if let Some(rot) = rotation {
+                        e.set_rotation(rot);
+                    }
                 }
             }
             Key::Trident(i) => {
                 if let Some(e) = self.tridents.get_mut(i) {
                     (e.pos, e.previous_pos) = (pos, pos);
+                    if let Some(rot) = rotation {
+                        e.set_rotation(rot);
+                    }
                 }
             }
             Key::Tnt(i) => {
@@ -414,7 +445,9 @@ impl Entities {
                     e.move_to(pos, rotation);
                 }
             }
-            Key::Passing(_) => {}
+            Key::Passing(p) => {
+                self.move_object(p, pos, rotation);
+            }
         }
     }
 
@@ -436,9 +469,27 @@ impl Entities {
                     e.move_to(e.pos, Some(rotation));
                 }
             }
+            Key::Arrow(i) => self.arrows.get_mut(i).into_iter().for_each(|e| e.set_rotation(rotation)),
+            Key::Trident(i) => self.tridents.get_mut(i).into_iter().for_each(|e| e.set_rotation(rotation)),
             Key::Decor(i) => {
-                let stands = self.decor.get_mut(i).into_iter().filter(|e| e.kind == decor::Kind::Stand);
-                stands.for_each(|e| e.yaw = rotation[0] as f32);
+                if let Some(e) = self.decor.get_mut(i).filter(|e| !e.is_hanging()) {
+                    e.yaw = rotation[0] as f32;
+                    if e.kind == decor::Kind::Mannequin {
+                        e.settings_mut().pitch = rotation[1] as f32;
+                    }
+                }
+            }
+            Key::Passing(Passing::Fangs(i)) => {
+                if let Some(e) = self.fangs.get_mut(i) {
+                    e.yaw = (rotation[0] as f32).to_radians();
+                }
+            }
+            Key::Passing(Passing::Dragon(i)) => {
+                if let Some(w) = self.wild_dragons.dragons.get_mut(i) {
+                    let d = &mut w.dragon;
+                    (d.yaw, d.previous_yaw) = (rotation[0] as f32, rotation[0] as f32);
+                    d.place_parts();
+                }
             }
             _ => {}
         }
@@ -470,6 +521,12 @@ impl Entities {
             Key::Dragon => {
                 if let Some(d) = self.fight.as_mut().and_then(|f| f.dragon.as_mut()) {
                     d.kill();
+                }
+                true
+            }
+            Key::Passing(Passing::Dragon(i)) => {
+                if let Some(w) = self.wild_dragons.dragons.get_mut(i) {
+                    w.dragon.kill();
                 }
                 true
             }
@@ -540,6 +597,7 @@ impl Entities {
                         self.crystals.discard(id);
                     }
                 }
+                Key::Passing(p) => self.remove_object(p),
                 _ => {}
             }
         }

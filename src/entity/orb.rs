@@ -219,10 +219,11 @@ impl XpOrb {
         let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
-        format!("{:.3},{:.3},{:.3},{:.1},{},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, self.value, self.count)
+        let digits = super::saved_motion::age_precision(self.age);
+        format!("{:.3},{:.3},{:.3},{:.digits$},{},{}{tail}{cooldown}", p.x, p.y, p.z, self.age, self.value, self.count)
     }
 
-    /// Restores a stationary orb, rejecting nonfinite positions and empty values or counts.
+    /// Restores a stationary orb, rejecting nonfinite positions and empty counts.
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
         let mut f: Vec<&str> = text.split(',').collect();
         let cooldown = super::portal_travel::take_cooldown_field(&mut f).unwrap_or(0);
@@ -231,12 +232,13 @@ impl XpOrb {
             return None;
         }
         let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite());
-        let mut orb = Self::new(value.parse().ok().filter(|&v| v > 0)?, DVec3::new(num(x)?, num(y)?, num(z)?), rng);
+        // A command can create a zero-value orb (`ExperienceOrb`'s default).
+        let mut orb = Self::new(value.parse().ok()?, DVec3::new(num(x)?, num(y)?, num(z)?), rng);
         orb.vel = DVec3::ZERO;
-        orb.age = num(age)?.clamp(0.0, LIFETIME as f64) as f32;
+        orb.age = num(age)?.clamp(f64::from(i16::MIN) / 20., f64::from(i16::MAX) / 20.) as f32;
         orb.count = count.parse().ok().filter(|&c| c > 0)?;
         if let Some(health) = health {
-            orb.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
+            orb.health = i32::from(health.parse::<i16>().ok()?);
         }
         orb.portal_cooldown = cooldown;
         // Older records have no yaw: the fresh random one stands.
@@ -483,7 +485,11 @@ mod tests {
         let back = XpOrb::deserialize(&orb.serialize(), &mut rng).unwrap();
         assert_eq!((back.value, back.count, back.age), (17, 4, orb.age));
         assert!(back.pos.distance(orb.pos) < 1e-3);
-        for bad in ["1,2,3", "1,2,3,0,0,1", "1,2,3,0,5,0", "nan,2,3,0,5,1"] {
+        // ExperienceOrb starts with value zero until a command supplies one.
+        let zero = XpOrb::deserialize("1,2,3,0,0,1", &mut rng).unwrap();
+        let zero = XpOrb::deserialize(&zero.serialize(), &mut rng).unwrap();
+        assert_eq!((zero.value, zero.count), (0, 1));
+        for bad in ["1,2,3", "1,2,3,0,-1,1", "1,2,3,0,5,0", "nan,2,3,0,5,1"] {
             assert!(XpOrb::deserialize(bad, &mut rng).is_none(), "{bad}");
         }
     }

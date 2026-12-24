@@ -4017,7 +4017,7 @@ impl Game {
                         min: t.previous_pos.lerp(t.pos, alpha)
                             - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
                         size: s,
-                        block: Block::TNT,
+                        block: t.block,
                         sky_light: crate::entity::sky_light(&self.world, t.pos + glam::DVec3::Y * 0.5),
                         block_light: self.torch_light(t.pos + glam::DVec3::Y * 0.5),
                         yaw: 0.0,

@@ -508,7 +508,7 @@ impl Selector {
                                 && crate::entity::holder::Uuid::parse(&super::offline_uuid(&server.players[i].name))
                                     == Some(u)
                         });
-                        player.map(Target::Player).or_else(|| level.entities.find_uuid(u).map(|k| Target::Entity(l, k)))
+                        player.map(Target::Player).or_else(|| level.find_uuid(u).map(|k| Target::Entity(l, k)))
                     })
                 });
                 return found.into_iter().collect();
@@ -556,8 +556,9 @@ impl Selector {
                 found.extend(players.filter(|&t| self.matches(server, source, t, origin)).take(left));
                 let entities = &*current.entities;
                 let left = enough - found.len();
-                *spent += entities.targets().count() as u64;
-                let fits = entities.targets().map(|k| Target::Entity(level, k));
+                let falling = server.levels[level].world.falling_blocks().len();
+                *spent += entities.command_targets(falling).count() as u64;
+                let fits = entities.command_targets(falling).map(|k| Target::Entity(level, k));
                 found.extend(fits.filter(|&t| server.exists(t) && self.matches(server, source, t, origin)).take(left));
             }
         }

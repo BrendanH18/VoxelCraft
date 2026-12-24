@@ -112,7 +112,7 @@ impl Entities {
         // stands hold the four armour pieces only.
         if let Some(index) = armor_index(e.slot).filter(|_| e.allowed.admits_type("armor_stand")) {
             for d in &mut self.decor {
-                if d.kind == super::decor::Kind::Stand && overlaps(d.aabb(), cell) && d.armor[index].is_none() {
+                if !d.is_hanging() && !d.settings().marker && overlaps(d.aabb(), cell) && d.armor[index].is_none() {
                     d.armor[index] = Some(one);
                     return true;
                 }
@@ -241,23 +241,56 @@ impl Entities {
     pub fn dispense_projectile(&mut self, stack: Stack, block: IVec3, step: IVec3) -> bool {
         let Some(config) = dispensing::projectile(stack.item) else { return false };
         let pos = block.as_dvec3() + DVec3::splat(0.5) + dispensing::projectile_offset(stack.item, step);
-        if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
-            let step = step.as_dvec3();
-            let thrown =
-                super::thrown::Thrown::dispensed(kind, pos, step, config.power, config.uncertainty, &mut self.rng);
-            self.thrown.push(thrown.of(&stack));
-            self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
-            return true;
+        self.dispense_shot(stack, pos, step, config.power, config.uncertainty)
+    }
+
+    /// `OminousItemSpawner.spawnProjectile` uses the first shoot behavior's
+    /// power and uncertainty, from the spawner itself, facing down. It is
+    /// gone after that tick, so the projectile has no persistent owner.
+    pub(super) fn launch_ominous(&mut self, stack: Stack, pos: DVec3) -> bool {
+        use crate::world::dispense_behavior::{self, Step};
+        let Some(default) = dispensing::projectile(stack.item) else { return false };
+        let (power, uncertainty) = dispense_behavior::changed(stack.item)
+            .and_then(|steps| {
+                steps.iter().find_map(|s| match s {
+                    Step::ShootProjectile(shot) => Some((f64::from(shot.power), f64::from(shot.uncertainty))),
+                    _ => None,
+                })
+            })
+            .unwrap_or((default.power, default.uncertainty));
+        let one = Stack { count: 1, ..stack };
+        let down = DVec3::NEG_Y;
+        match one.item {
+            Item::ARROW | Item::SPECTRAL_ARROW | Item::TIPPED_ARROW => {
+                let motion = super::thrown::shot_movement(down, power, uncertainty, &mut self.rng);
+                let mut arrow = super::Arrow::dispensed(pos, motion * 20.);
+                arrow.dir = motion.normalize_or(down).as_vec3();
+                arrow.java_base = Some(2.);
+                arrow.spectral = one.item == Item::SPECTRAL_ARROW;
+                arrow.tipped = one.item == Item::TIPPED_ARROW;
+                arrow.potion = one.arrow_potion();
+                arrow.with_own(&one);
+                self.arrows.push(arrow);
+            }
+            Item::FIRE_CHARGE => {
+                let heading = self.dispense_heading(IVec3::NEG_Y, uncertainty);
+                let mut ball = super::fireball::Fireball::new(pos, heading);
+                ball.own = Some(one);
+                self.fireballs.push(ball);
+            }
+            crate::content::fireworks::FIREWORK_ROCKET => {
+                self.fireworks.push(super::firework::Rocket::shot(
+                    pos,
+                    &one,
+                    None,
+                    down,
+                    power,
+                    uncertainty,
+                    &mut self.rng,
+                ));
+            }
+            _ => return self.dispense_shot(one, pos, IVec3::NEG_Y, power, uncertainty),
         }
-        let lingering = stack.item == Item::LINGERING_POTION;
-        if !lingering && stack.item.as_splash_potion().is_none() {
-            return false;
-        }
-        let potion = stack.base_potion().unwrap_or(crate::potion::Potion::WATER);
-        let vel = super::thrown::shot_movement(step.as_dvec3(), config.power, config.uncertainty, &mut self.rng) * 20.0;
-        let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
-        thrown.lingering = lingering;
-        self.potions.push(thrown.of(&stack));
         self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
         true
     }

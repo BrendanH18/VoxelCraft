@@ -607,9 +607,10 @@ impl Entities {
         self.use_fence_knot_by(player, p.as_dvec3() + DVec3::splat(0.5), false, p)
     }
 
-    /// Whether a mob is tied to a knot on fence `p`.
+    /// An explicit knot can exist even before a lead is attached.
     pub fn has_fence_knot(&self, p: IVec3) -> bool {
-        self.mobs.iter().any(|m| m.alive() && m.leash == Some(Leash::Fence(p)))
+        self.knots.iter().any(|k| k.cell == p)
+            || self.mobs.iter().any(|m| m.alive() && m.leash == Some(Leash::Fence(p)))
             || self.minecarts.iter().any(|c| c.leash == Some(Leash::Fence(p)))
     }
 
@@ -635,6 +636,8 @@ impl Entities {
     }
 
     fn drop_knot_leads(&mut self, p: IVec3) -> bool {
+        let before = self.knots.len();
+        self.knots.retain(|k| k.cell != p);
         let tied: Vec<usize> = (0..self.mobs.len()).filter(|&i| self.mobs[i].leash == Some(Leash::Fence(p))).collect();
         for &i in &tied {
             self.drop_leash(i, true);
@@ -645,7 +648,7 @@ impl Entities {
             self.drop_boat_leash(i, true);
         }
         self.knot_checks.remove(&p);
-        !tied.is_empty() || !boats.is_empty()
+        self.knots.len() != before || !tied.is_empty() || !boats.is_empty()
     }
 
     /// R11: `BlockAttachedEntity.tick` for each knot (a fence some lead is
@@ -665,6 +668,18 @@ impl Entities {
                 _ => None,
             }))
             .collect();
+        // A knot that loses its last lead is discarded. The leads draw
+        // their own shared knot while at least one is tied.
+        if !self.knots.is_empty() {
+            knots.sort_by_key(|p| (p.x, p.y, p.z));
+            self.knots.retain_mut(|k| {
+                let tied = knots.binary_search_by_key(&(k.cell.x, k.cell.y, k.cell.z), |p| (p.x, p.y, p.z)).is_ok();
+                let keep = tied || !k.tied;
+                k.tied = tied;
+                keep
+            });
+            knots.extend(self.knots.iter().map(|k| k.cell));
+        }
         knots.sort_by_key(|p| (p.x, p.y, p.z));
         knots.dedup();
         self.knot_checks.retain(|p, _| knots.contains(p));

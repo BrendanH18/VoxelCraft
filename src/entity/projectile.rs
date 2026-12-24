@@ -32,14 +32,16 @@ pub struct Arrow {
     /// v0.15 Track D: a spectral arrow (`SpectralArrow`), which gives what
     /// it hits Glowing for 200 ticks and picks up as a spectral arrow.
     pub spectral: bool,
+    pub(crate) spectral_duration: u32,
+    pub(crate) creative_only: bool,
     pub pos: DVec3,
     /// Position at the start of the last simulation step, for rendering.
     pub previous_pos: DVec3,
     pub(crate) vel: DVec3,
     /// Direction it points (kept once stuck).
     pub dir: Vec3,
-    age: f32,
-    stuck: bool,
+    pub(crate) age: f32,
+    pub(crate) stuck: bool,
     /// Shot by the player: hits mobs instead of the player.
     pub from_player: bool,
     /// The actual player who fired this arrow, independent of pickup rights.
@@ -62,7 +64,7 @@ pub struct Arrow {
     /// from a perched dragon's scales (`AbstractDragonSittingPhase.onHurt`)
     /// and (Track 8b) fire and lava it passes; water and rain put it out.
     /// Saved with the arrow (v1.0 gap Track 8e), as Java's `Fire`.
-    fire: u16,
+    pub(crate) fire: u16,
     /// v1.0 gap Track 8b: water or rain put out its fire, Flame's too
     /// (Java's Flame is `igniteForSeconds(100)` at the shot, which
     /// `clearFire` ends like any other).
@@ -174,6 +176,8 @@ impl Arrow {
             own: None,
             custom_effect: None,
             spectral: false,
+            spectral_duration: crate::simulation::effects::SPECTRAL_GLOWING_TICKS,
+            creative_only: false,
             pos: from,
             previous_pos: from,
             vel,
@@ -217,6 +221,8 @@ impl Arrow {
             "potion": self.potion.map(|p| p.info().id),
             "effect": self.custom_effect.map(|(e, amp, ticks)| serde_json::json!([e.id(), amp, ticks])),
             "spectral": self.spectral,
+            "spectral_duration": self.spectral_duration,
+            "creative_only": self.creative_only,
             "from_player": self.from_player,
             "owner": self.owner.map(|p| p.0),
             "shooter": self.shooter,
@@ -279,10 +285,7 @@ impl Arrow {
         let dir = s::read_v3(&v["dir"]).map_or(vel.normalize_or(DVec3::X), |d| d.normalize_or(DVec3::X));
         let num = |key: &str| v[key].as_u64().and_then(|n| u32::try_from(n).ok());
         let custom_effect = Self::replica_effect(&v["effect"]);
-        let rot = v["rot"].as_array().and_then(|r| {
-            let (y, x) = (r.first()?.as_f64()? as f32, r.get(1)?.as_f64()? as f32);
-            (y.is_finite() && x.is_finite()).then_some((y, x))
-        });
+        let rot = saved_rotation(&v["rot"]);
         Some(Self {
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
@@ -295,6 +298,11 @@ impl Arrow {
             own: super::brew::saved(v),
             custom_effect,
             spectral: v["spectral"].as_bool().unwrap_or(false),
+            spectral_duration: v["spectral_duration"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(crate::simulation::effects::SPECTRAL_GLOWING_TICKS),
+            creative_only: v["creative_only"].as_bool().unwrap_or(false),
             pos,
             previous_pos: pos,
             vel,
@@ -339,6 +347,8 @@ impl Arrow {
             own: None,
             custom_effect: None,
             spectral: false,
+            spectral_duration: crate::simulation::effects::SPECTRAL_GLOWING_TICKS,
+            creative_only: false,
             pos: eye + dir * 0.3,
             previous_pos: eye + dir * 0.3,
             vel,
@@ -399,9 +409,25 @@ impl Arrow {
     /// `ceil(speed per tick * base damage)` for [`Arrow::mob_shot`] arrows.
     fn mob_damage(&self, speed: f64) -> f32 {
         match self.java_base {
-            Some(base) => (speed / crate::knockback::TICK_RATE * base * self.power_factor()).ceil() as f32,
+            Some(base) => (speed / crate::knockback::TICK_RATE * base * self.power_factor())
+                .clamp(0., f64::from(i32::MAX))
+                .ceil() as f32,
             None => (speed / SPEED * 3.0 * self.power_factor()).ceil() as f32,
         }
+    }
+
+    /// `AbstractArrow.onHitEntity`: a command's base damage is per block
+    /// per tick. Use it against living targets and vehicles alike.
+    fn hit_damage(&self, speed: f64, rng: &mut Rng) -> f32 {
+        let mut damage = if self.java_base.is_some() || self.shooter.is_some() {
+            self.mob_damage(speed)
+        } else {
+            (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32
+        };
+        if self.critical {
+            damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
+        }
+        damage.min(i32::MAX as f32)
     }
 
     /// Power's or Punch's level, which count only on a projectile in
@@ -452,7 +478,10 @@ impl Arrow {
                 self.custom_effect = None;
                 self.tipped = false;
             }
-            return self.age < if self.from_player || self.pickup { PLAYER_STUCK_TIME } else { STUCK_TIME };
+            // An ownerless command arrow has Java's full 1200-tick life
+            // even if it can't be picked up.
+            let long_lived = self.from_player || self.pickup || (self.java_base.is_some() && self.shooter.is_none());
+            return self.age < if long_lived { PLAYER_STUCK_TIME } else { STUCK_TIME };
         }
         // `AbstractArrow.tick`: the look eases toward the motion before it moves.
         self.turn_toward_motion();
@@ -473,7 +502,7 @@ impl Arrow {
             // and hides anything behind it.
             let block = first_solid(world, from, step);
             let reach = block.unwrap_or(1.0);
-            if self.from_player || self.pickup || self.shooter.is_some() {
+            if self.from_player || self.pickup || self.shooter.is_some() || self.java_base.is_some() {
                 // Whatever the step enters first: a mob, or a crystal or
                 // dragon part (fractions of the step).
                 let mob = mobs
@@ -530,19 +559,10 @@ impl Arrow {
                             }
                             self.pierced_other.push(o.key);
                         }
-                        let damage = if self.shooter.is_some() {
-                            if self.java_base.is_some() {
-                                self.mob_damage(self.vel.length())
-                            } else {
-                                (self.vel.length() / SPEED * 3.0).ceil() as f32
-                            }
+                        let damage = if self.shooter.is_some() && self.java_base.is_none() {
+                            (self.vel.length() / SPEED * 3.0).ceil() as f32
                         } else {
-                            let mut damage =
-                                (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
-                            if self.critical {
-                                damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
-                            }
-                            damage
+                            self.hit_damage(self.vel.length(), rng)
                         };
                         events.push(EntityEvent::EntityShot {
                             struck: o.struck,
@@ -564,11 +584,7 @@ impl Arrow {
                         && let Some(boss) = boss.as_deref_mut()
                     {
                         events.push(landed(from + step * t).on_boss(hit));
-                        let mut damage =
-                            (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
-                        if self.critical {
-                            damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
-                        }
+                        let damage = self.hit_damage(self.vel.length(), rng);
                         // `AbstractArrow.onHitEntity`: the damage source's
                         // entity is the owner (a dispenser's arrow has
                         // none), and only a player's arrow takes health; a
@@ -640,10 +656,7 @@ impl Arrow {
                                 self.pierced.push(mob.uid);
                             }
                             let speed = self.vel.length();
-                            let mut damage = (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
-                            if self.critical {
-                                damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
-                            }
+                            let damage = self.hit_damage(speed, rng);
                             // Punch adds 0.6 blocks/tick of shove per level.
                             let punch = 1.0 + 3.0 * self.arrows_level(Enchantment::Punch) as f64;
                             let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 4.0 * punch
@@ -659,7 +672,7 @@ impl Arrow {
                             match (self.shooter, self.owner) {
                                 (Some(uid), _) => {
                                     let by = crate::entity::trident::Owner::Mob(uid);
-                                    mob.expect_hit_of(self.mob_damage(speed), "arrow", Some(by));
+                                    mob.expect_hit_of(damage, "arrow", Some(by));
                                 }
                                 (None, by) => mob.expect_hit("arrow", by.map(crate::entity::trident::Owner::Player)),
                             }
@@ -696,7 +709,7 @@ impl Arrow {
                                 events.push(EntityEvent::MobHit {
                                     target: mob.uid,
                                     attacker,
-                                    damage: self.mob_damage(speed),
+                                    damage,
                                     knockback: push,
                                     melee: false,
                                 });
@@ -810,13 +823,10 @@ impl Arrow {
             }) {
                 let (min, max) = hit.aabb();
                 events.push(landed(hit_location(from, self.pos, min, max)).on_player(hit.id));
-                let (damage, push) = if self.from_player {
+                let (damage, push) = if self.from_player || self.java_base.is_some() {
                     // Another player's bow: the same damage, criticals, Punch and Flame as on mobs.
                     use crate::enchant::Enchantment;
-                    let mut damage = (self.vel.length() / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32;
-                    if self.critical {
-                        damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
-                    }
+                    let damage = self.hit_damage(self.vel.length(), rng);
                     let punch = 1.0 + 3.0 * self.arrows_level(Enchantment::Punch) as f64;
                     (damage, DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 * punch + DVec3::Y * 3.0)
                 } else {
@@ -911,6 +921,12 @@ impl Arrow {
         self.rot = Some((yaw + reverse_turn(rng), pitch));
         self.point_along_rotation();
         // `ProjectileDeflection` turns `yRotO` as well.
+        self.previous_dir = Vec3::ZERO;
+    }
+
+    pub(super) fn set_rotation(&mut self, [yaw, pitch]: [f64; 2]) {
+        self.rot = Some((yaw as f32, pitch as f32));
+        self.point_along_rotation();
         self.previous_dir = Vec3::ZERO;
     }
 
@@ -1091,6 +1107,12 @@ pub(super) fn lerp_rotation(mut from: f32, to: f32) -> f32 {
 /// yaw `atan2(x, z)`, pitch up from level.
 pub(super) fn rotation_of(v: DVec3) -> (f32, f32) {
     (v.x.atan2(v.z).to_degrees() as f32, v.y.atan2(v.x.hypot(v.z)).to_degrees() as f32)
+}
+
+pub(super) fn saved_rotation(v: &serde_json::Value) -> Option<(f32, f32)> {
+    let r = v.as_array()?;
+    let (y, x) = (r.first()?.as_f64()? as f32, r.get(1)?.as_f64()? as f32);
+    (y.is_finite() && x.is_finite()).then_some((y, x))
 }
 
 /// The way an `AbstractArrow` with `(yRot, xRot)` points.

@@ -13,7 +13,7 @@ use crate::agent::command::EffectChange;
 use crate::agent::item_argument;
 use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
-use crate::entity::custom::{Summoned, full_id};
+use crate::entity::custom::Summoned;
 use crate::inventory::Stack;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
@@ -119,11 +119,20 @@ pub enum Step {
     Store(super::data::Store),
     /// v1.6 Track 2: `on <relation>`.
     On(crate::entity::relations::Relation),
-    /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
-    Summon(Option<Summoned>),
-    SummonDisplay(crate::entity::display::Kind),
+    /// `summon <entity>` uses the same registry as the root command.
+    Summon(SummonType),
     /// v1.6 Track 2: `if|unless function <name>`.
     IfFunction(bool, super::function::FunctionRef),
+}
+
+/// The spawn path selected by an entity type. Lightning has its own
+/// constructor in `summon_at`, shared with the mod API.
+#[derive(Clone, Copy, Debug)]
+pub enum SummonType {
+    Mob(Option<Summoned>),
+    Cart(crate::entity::minecart::CartKind),
+    Object(crate::entity::objects::Object),
+    Display(crate::entity::display::Kind),
 }
 
 /// A particle type and its options.
@@ -261,6 +270,7 @@ pub enum Cmd {
     /// v1.14 Track 19: `/summon` of a minecart.
     SummonCart(crate::entity::minecart::CartKind, Position, Option<crate::nbt::Compound>),
     SummonDisplay(crate::entity::display::Kind, Position, Option<crate::nbt::Compound>),
+    SummonObject(crate::entity::objects::Object, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -585,24 +595,14 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         }
         "summon" => {
             r.space()?;
-            let at = r.at;
-            let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
-            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts).chain(super::displays::ids()));
-            let id = r.id()?;
-            let kind = Summoned::from_id(id);
-            let cart = super::carts::from_id(id).filter(|_| kind.is_none());
-            let display = crate::entity::display::Kind::from_id(id);
-            if kind.is_none() && cart.is_none() && display.is_none() && id != "lightning_bolt" {
-                return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
-            }
+            let kind = super::function::summonable(r)?;
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
-            if let Some(display) = display {
-                return Ok(Cmd::SummonDisplay(display, pos, nbt));
-            }
-            Ok(match cart {
-                Some(cart) => Cmd::SummonCart(cart, pos, nbt),
-                None => Cmd::Summon(kind, pos, nbt),
+            Ok(match kind {
+                SummonType::Mob(mob) => Cmd::Summon(mob, pos, nbt),
+                SummonType::Cart(cart) => Cmd::SummonCart(cart, pos, nbt),
+                SummonType::Object(object) => Cmd::SummonObject(object, pos, nbt),
+                SummonType::Display(kind) => Cmd::SummonDisplay(kind, pos, nbt),
             })
         }
         "tag" => {
@@ -935,7 +935,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             "in" => Step::In(dimension(r)?),
             // v1.6 Track 2.
             "on" => Step::On(super::function::relation(r)?),
-            "summon" => super::function::summonable(r)?,
+            "summon" => Step::Summon(super::function::summonable(r)?),
             "facing" => match facing_target(r)? {
                 Some((target, eyes)) => Step::FacingEntity(target, eyes),
                 None => Step::Facing(Position::parse(r, true, false)?),

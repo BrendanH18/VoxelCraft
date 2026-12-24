@@ -205,19 +205,20 @@ pub struct Bullet {
     pub previous_pos: DVec3,
     pub(super) vel: DVec3,
     /// The shooting shulker's id (never hit by its own bullet).
-    owner: u32,
+    pub(super) owner: u32,
     target: Option<PlayerId>,
     /// v1.2 Track 2b: a mob target (a shulker's hurt-by goal can pick
     /// one), by uid; saved as `target_mob`.
     target_mob: Option<u32>,
-    dir: Option<Dir>,
-    steps: i32,
-    delta: DVec3,
+    pub(crate) dir: Option<Dir>,
+    pub(crate) steps: i32,
+    pub(crate) delta: DVec3,
     carry: f64,
     age: u32,
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
@@ -236,6 +237,15 @@ pub(super) const BULLET_SIZE: f64 = 0.3125;
 const BULLET_MAX_AGE: u32 = 20 * 60;
 
 impl Bullet {
+    pub(crate) fn target_entity(&self) -> Option<super::trident::Owner> {
+        super::projectile::owner_of(self.target, self.target_mob)
+    }
+
+    pub(crate) fn retarget(&mut self, target: Option<super::trident::Owner>) {
+        self.target = super::saved_projectiles::player_of(target);
+        self.target_mob = super::saved_projectiles::mob_of(target);
+    }
+
     /// Its player and mob targets (tests).
     #[cfg(test)]
     pub(crate) fn targets(&self) -> (Option<PlayerId>, Option<u32>) {
@@ -244,9 +254,13 @@ impl Bullet {
 
     /// A LAN client's copy: drawn only.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, ..Self::untargeted(pos) }
+    }
+
+    pub(super) fn untargeted(pos: DVec3) -> Self {
         Self {
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
             owner: 0,
             target: None,
@@ -256,6 +270,7 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             portal_bound: None,
@@ -355,6 +370,7 @@ impl Bullet {
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             portal_bound: None,
@@ -382,6 +398,7 @@ impl Bullet {
             "steps": self.steps,
             "delta": v3(self.delta),
             "age": self.age,
+            "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
         })
     }
@@ -402,6 +419,7 @@ impl Bullet {
             delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             watch: super::targets::next_watch(),
             portal_bound: None,

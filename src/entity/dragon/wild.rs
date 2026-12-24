@@ -211,6 +211,8 @@ impl Wild {
                     "pos": [d.pos.x, d.pos.y, d.pos.z],
                     "yaw": d.yaw,
                     "health": d.health,
+                    "tags": crate::entity::tags::save(d.tags),
+                    "uuid": crate::entity::holder::save(d.uuid),
                     "phase": super::phase_code(d.phase),
                     "death": d.death_ticks,
                     "sitting_damage": d.sitting_damage,
@@ -239,6 +241,8 @@ impl Wild {
             }
             let id = wild.spawn(pos, v["yaw"].as_f64().unwrap_or(0.0) as f32);
             let d = &mut wild.dragons.iter_mut().find(|w| w.id == id).unwrap().dragon;
+            d.tags = crate::entity::tags::saved(v);
+            d.uuid = crate::entity::holder::saved(v);
             d.health = v["health"].as_f64().unwrap_or(f64::from(super::MAX_HEALTH)).clamp(0.0, 200.0) as f32;
             d.sitting_damage = v["sitting_damage"].as_f64().unwrap_or(0.0).max(0.0) as f32;
             d.phase = match super::phase_from_code(v["phase"].as_u64().unwrap_or(10)) {

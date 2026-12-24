@@ -68,6 +68,7 @@ pub(super) fn decor_feedback(audio: &mut Audio, at: DVec3, effect: decor::Effect
     let frame = |glow: bool, cue: C| C::frame(glow, cue);
     let cue = match effect {
         E::Refused => return,
+        E::HurtMannequin | E::Placed(Kind::Mannequin) | E::Broken(Kind::Mannequin) => return,
         E::Placed(Kind::Frame { glow }) => frame(glow, C::ItemFramePlace),
         E::Placed(Kind::Painting(_)) => C::PaintingPlace,
         E::Placed(Kind::Stand) => C::ArmorStandPlace,

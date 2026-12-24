@@ -41,6 +41,8 @@ fn in_flight(game: &mut Game, at: DVec3) -> BTreeMap<String, String> {
         json!([{"pos": p(2.5), "dir": [1.0, 0.0, 0.0], "large": true}]),
         json!([{"pos": p(3.0), "fuse": 3.0}]),
         json!([{"pos": p(3.5), "motion": [0.0, 0.1, 0.0]}]),
+        json!([{"pos": p(3.75), "owner": null, "identity": {"tags": "unowned"}}]),
+        json!([{"pos": p(3.875), "warmup": 240, "yaw": 1.25}]),
         json!([{"pos": p(4.0), "steps": 9}]),
         json!([[at.x, at.y + 4.0, at.z, 0.1, 0.0, 0.0, 1.0, 0.0, 0.0, 3]]),
     ];

@@ -115,7 +115,7 @@ fn entity_hitboxes(
                 shape.living = true;
                 shape.seat = m.riding.map(|_| m.pos - DVec3::Y * riding_offset(m.kind));
             }
-            Key::Decor(i) => shape.living = e.decor[i].kind == voxelcraft::entity::decor::Kind::Stand,
+            Key::Decor(i) => shape.living = !e.decor[i].is_hanging(),
             Key::Dragon => shape.living = true,
             _ => {}
         }

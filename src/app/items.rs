@@ -83,7 +83,7 @@ impl Game {
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
         picked |= self.mobs.entities.take_tridents(id, player, shape, creative, inventory);
-        for stack in self.mobs.entities.take_arrow_stacks(id, player, inventory) {
+        for stack in self.mobs.entities.take_arrow_stacks(id, player, creative, inventory) {
             picked = true;
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {

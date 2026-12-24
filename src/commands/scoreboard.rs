@@ -4,9 +4,8 @@
 //! [`Scoreboard`].
 //!
 //! Score holders are `ScoreHolderArgument`'s: a selector, `*`, or a name
-//! (an online player's, or any text). Only players have a scoreboard name:
-//! VoxelCraft's other entities have no UUID, so a selector's mobs hold no
-//! scores and are left out.
+//! (an online player's, or any text). Players use their names and other
+//! entities use their UUIDs.
 
 use super::reader::{Parse, Range, Reader};
 use super::selector::{ENTITIES, ENTITY, Selector};
@@ -505,9 +504,7 @@ impl Server<'_> {
     pub fn holder_name(&self, t: Target) -> Option<String> {
         match t {
             Target::Player(i) => Some(self.players[i].name.clone()),
-            Target::Entity(l, k) => {
-                self.levels[l].entities.target_uuid(k).filter(|u| u.is_some()).map(|u| u.to_string())
-            }
+            Target::Entity(l, k) => self.levels[l].target_uuid(k).filter(|u| u.is_some()).map(|u| u.to_string()),
         }
     }
 
@@ -516,9 +513,8 @@ impl Server<'_> {
     pub fn holder_name_given(&mut self, t: Target) -> Option<String> {
         if let Target::Entity(l, k) = t {
             let (high, low) = (self.rng.next_u64(), self.rng.next_u64());
-            if let Some(uuid) = self.levels[l].entities.target_uuid_mut(k)
-                && !uuid.is_some()
-            {
+            let uuid = self.levels[l].target_uuid_mut(k)?;
+            if !uuid.is_some() {
                 *uuid = crate::entity::holder::Uuid::random(high, low);
             }
         }
@@ -533,7 +529,7 @@ impl Server<'_> {
         }
         if let Some(uuid) = crate::entity::holder::Uuid::parse(holder) {
             for (l, level) in self.levels.iter().enumerate() {
-                if let Some(k) = level.entities.find_uuid(uuid) {
+                if let Some(k) = level.find_uuid(uuid) {
                     let name = self.name(Target::Entity(l, k));
                     return self.board().team_of(holder).map_or_else(|| name.clone(), |t| t.format_name(&name));
                 }

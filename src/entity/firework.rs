@@ -86,14 +86,15 @@ pub struct Rocket {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// v1.14 Track 19: the stack launched, where it is more than a rocket
     /// with these `fireworks` ([`super::brew::kept`]).
-    pub(super) own: Option<Stack>,
+    pub(crate) own: Option<Stack>,
 }
 
 impl Rocket {
     /// v1.14 Track 19: the stack it is drawn as (`getItem`).
-    pub(super) fn shown(&self) -> Stack {
+    pub(crate) fn shown(&self) -> Stack {
         self.own.unwrap_or_else(|| Self::plain(self.fireworks))
     }
 
@@ -116,6 +117,7 @@ impl Rocket {
             "owner": owner_json(super::projectile::owner_of(self.owner, self.shooter)),
             "shot_at_angle": self.shot_at_angle,
             "fire": self.fire,
+            "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
         }))
     }
@@ -140,6 +142,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: s::mob_of(owner),
             fire: s::read_fire(v),
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             own: super::brew::kept(&stack, Self::plain(fireworks)),
         })
@@ -169,6 +172,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: super::brew::kept(stack, Self::plain(fireworks)),
         }
@@ -214,6 +218,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }

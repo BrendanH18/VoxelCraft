@@ -7,6 +7,7 @@ use super::EntityEvent;
 use super::trident::Owner;
 use crate::physics::{self, BlockSource, Shape};
 use crate::simulation::damage::{Cause, DamageType};
+use crate::world::block::Block;
 
 /// Seconds from lighting TNT to the blast (Minecraft's 80 ticks).
 pub const FUSE: f32 = 4.0;
@@ -23,7 +24,9 @@ pub struct PrimedTnt {
     pub(crate) vel: DVec3,
     /// Seconds left before it blows.
     pub fuse: f32,
-    power: f32,
+    pub(crate) power: f32,
+    /// `PrimedTnt.block_state`, independent of the explosion's strength.
+    pub block: Block,
     /// v1.0 gap Track 8e: who lit it (`PrimedTnt.owner`): the player with
     /// flint and steel or a fire charge, a burning projectile's owner, or
     /// whoever was behind the blast that set it off; nobody for fire,
@@ -61,6 +64,7 @@ impl PrimedTnt {
             vel: DVec3::ZERO,
             fuse,
             power: POWER,
+            block: Block::TNT,
             owner: None,
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
@@ -80,6 +84,7 @@ impl PrimedTnt {
             vel,
             fuse,
             power: POWER,
+            block: Block::TNT,
             owner: None,
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
@@ -100,6 +105,7 @@ impl PrimedTnt {
             "motion": v3(self.vel),
             "fuse": self.fuse,
             "power": self.power,
+            "block": crate::mods::content::saved::block_text(self.block),
             "owner": owner_json(self.owner),
             "fall_distance": self.fall_distance,
             "portal_cooldown": self.portal_cooldown,
@@ -120,6 +126,7 @@ impl PrimedTnt {
             fuse: s::read_f32(v, "fuse", FUSE).clamp(0.0, 3276.7),
             // `Mth.clamp(explosion_power, 0, 128)`.
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
+            block: v["block"].as_str().and_then(crate::mods::content::saved::block_from_text).unwrap_or(Block::TNT),
             owner: s::read_owner(&v["owner"]),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             watch: super::targets::next_watch(),

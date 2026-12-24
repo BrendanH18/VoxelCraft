@@ -72,7 +72,10 @@ pub enum Seen<P> {
 pub fn pickable(entities: &Entities, key: Key) -> bool {
     match key {
         Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Tnt(_) | Key::Crystal(_) => true,
-        Key::Passing(p) => !matches!(p, Passing::Dragon(_)),
+        Key::Passing(p) => matches!(
+            p,
+            Passing::Bullet(_) | Passing::Fireball(_) | Passing::Thrown(_) | Passing::Falling(_) | Passing::Knot(_)
+        ),
         Key::Display(i) => entities.displays.get(i).is_some_and(|e| e.interaction().is_some()),
         _ => false,
     }
@@ -303,9 +306,7 @@ pub fn place_before(world: &World, entities: &Entities, key: Key) -> Option<DVec
         Key::Item(i) => entities.items.get(i)?.previous_pos,
         Key::Orb(i) => entities.orbs.get(i)?.previous_pos,
         Key::Cart(i) => entities.minecarts.get(i)?.previous_pos,
-        Key::Decor(i) if entities.decor.get(i)?.kind == crate::entity::decor::Kind::Stand => {
-            entities.decor[i].previous_pos
-        }
+        Key::Decor(i) if !entities.decor.get(i)?.is_hanging() => entities.decor[i].previous_pos,
         Key::Arrow(i) => entities.arrows.get(i)?.previous_pos,
         Key::Trident(i) => entities.tridents.get(i)?.previous_pos,
         Key::Tnt(i) => entities.tnt.get(i)?.previous_pos,

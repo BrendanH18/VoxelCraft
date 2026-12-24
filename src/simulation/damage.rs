@@ -620,6 +620,7 @@ impl Cause {
     /// v1.0 second gap round R15: a falling anvil (`DamageSources.anvil`):
     /// `death.attack.anvil`.
     pub const FALLING_ANVIL: Cause = Cause::new(DamageType::FallingAnvil, "was squashed by a falling anvil");
+    pub const FALLING_BLOCK: Cause = Cause::new(DamageType::FallingBlock, "was squashed by a falling block");
     /// Landing on an upward pointed dripstone tip (`PointedDripstoneBlock.fallOn`,
     /// `stalagmite()`): `death.attack.stalagmite`.
     pub const STALAGMITE: Cause = Cause::new(DamageType::Stalagmite, "was impaled on a stalagmite");
@@ -759,6 +760,7 @@ impl Cause {
         Cause::STARVE,
         Cause::FALLING_STALACTITE,
         Cause::FALLING_ANVIL,
+        Cause::FALLING_BLOCK,
         Cause::STALAGMITE,
         Cause::FREEZE,
         Cause::MAGIC,

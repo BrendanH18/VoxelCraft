@@ -80,17 +80,14 @@ fn summon_makes_each_minecart() {
         ("command_block_minecart", CartKind::CommandBlock, "Minecart with Command Block"),
         ("furnace_minecart", CartKind::Furnace, "Minecart with Furnace"),
         ("hopper_minecart", CartKind::Hopper, "Minecart with Hopper"),
+        ("spawner_minecart", CartKind::Spawner, "Minecart with Monster Spawner"),
         ("tnt_minecart", CartKind::Tnt, "Minecart with TNT"),
     ] {
         assert_eq!(g.ok(&format!("summon {id} 4.5 151 4.5")), format!("Summoned new {name}"));
         assert_eq!((g.cart().kind, g.cart().pos), (kind, DVec3::new(4.5, 151.0, 4.5)));
         assert_eq!(g.cart().shown_block().0.is_some(), kind != CartKind::Rideable, "{id}");
     }
-    assert_eq!(g.entities.minecarts.len(), 6);
-    assert_eq!(
-        g.err("summon spawner_minecart"),
-        "Can't find element 'minecraft:spawner_minecart' of type 'minecraft:entity_type'"
-    );
+    assert_eq!(g.entities.minecarts.len(), 7);
     assert_eq!(g.err("summon minecart 40000000 100 0"), "Invalid position for summon");
 }
 

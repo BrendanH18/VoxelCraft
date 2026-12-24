@@ -224,6 +224,9 @@ impl Entities {
             }
             self.spawn_ticks = self.spawn_ticks.wrapping_add(1);
         }
+        if self.spawner_blocks {
+            self.tick_cart_spawners(world, ctx);
+        }
         if difficulty != crate::simulation::difficulty::Difficulty::Peaceful {
             if self.spawner_blocks {
                 self.run_spawners(dt as f32, world, ctx);
@@ -918,7 +921,7 @@ impl Entities {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
                 }
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
-                let source = sculk_events::Sculk::projectile_source(Some(p.owner), None);
+                let source = sculk_events::Sculk::projectile_source(p.owner, None);
                 if sculk.land_on_entities(tick.events, from, source) == 0 && !keep {
                     sculk.land(world, p.pos, p.vel, source);
                 }

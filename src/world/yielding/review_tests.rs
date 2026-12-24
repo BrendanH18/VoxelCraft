@@ -493,7 +493,7 @@ fn a_block_going_up_goes_on_up() {
     let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
     let mut again = world();
     again.load_falling_with_motion(&blocks, &motion);
-    let (a, b) = (w.falling[0], again.falling.first().expect("it is still there"));
+    let (a, b) = (&w.falling[0], again.falling.first().expect("it is still there"));
     assert_eq!((a.pos, a.motion()), (b.pos, b.motion()));
 }
 

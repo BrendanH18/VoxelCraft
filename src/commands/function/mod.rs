@@ -27,7 +27,7 @@ pub use schedule::{Callback as ScheduledCallback, Event as ScheduledEvent, Sched
 
 use super::data::{self, DataTarget};
 use super::nbt_path::{self, NbtPath};
-use super::parse::Cmd;
+use super::parse::{Cmd, SummonType};
 use super::reader::{Parse, Reader};
 use super::{Server, Source, Target};
 use crate::agent::PermissionLevel;
@@ -239,20 +239,37 @@ pub(super) fn relation(r: &mut Reader) -> Parse<Relation> {
     Ok(Relation::from_name(word).expect("a relation"))
 }
 
-/// `/execute summon <entity>`: give the next step the new entity as its source.
-pub(super) fn summonable(r: &mut Reader) -> Parse<super::parse::Step> {
-    use super::parse::Step;
+/// `ResourceArgument.getSummonableEntityType` for both summon forms.
+pub(super) fn summonable(r: &mut Reader) -> Parse<SummonType> {
+    use crate::entity::objects::Object;
     let at = r.at;
-    r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(super::displays::ids()));
+    let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
+    r.suggest(
+        at,
+        Summoned::ids()
+            .chain(["lightning_bolt".into()])
+            .chain(carts)
+            .chain(super::displays::ids())
+            .chain(Object::ids()),
+    );
     let id = r.id()?;
+    if let Some(mob) = Summoned::from_id(id) {
+        return Ok(SummonType::Mob(Some(mob)));
+    }
+    if let Some(cart) = super::carts::from_id(id) {
+        return Ok(SummonType::Cart(cart));
+    }
     if let Some(kind) = crate::entity::display::Kind::from_id(id) {
-        return Ok(Step::SummonDisplay(kind));
+        return Ok(SummonType::Display(kind));
     }
-    let kind = Summoned::from_id(id);
-    if kind.is_none() && id != "lightning_bolt" {
-        return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
+    if let Some(object) = Object::from_id(id) {
+        return Ok(SummonType::Object(object));
     }
-    Ok(Step::Summon(kind))
+    match id {
+        "lightning_bolt" => Ok(SummonType::Mob(None)),
+        "player" | "fishing_bobber" => r.error_at(at, format!("Can't summon entity of type {}", full_id(id))),
+        _ => r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id))),
+    }
 }
 
 /// `Component.translationArg` for a list of ids (`ComponentUtils.formatList`).
@@ -448,30 +465,26 @@ impl Server<'_> {
 
     /// `/execute summon`: a new entity where the source is, which becomes
     /// the source (`SummonCommand.createEntity` with no NBT).
-    pub(super) fn summon_source(&mut self, s: &Source, mob: Option<Summoned>) -> Result<Source, String> {
-        let Some(Summoned { kind, custom }) = mob else {
-            return Err("Lightning bolts can't run commands here".into());
-        };
+    pub(super) fn summon_source(&mut self, s: &Source, kind: SummonType) -> Result<Source, String> {
         let level = self.source_level(s)?;
-        let pos = s.pos;
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
-            return Err("Invalid position for summon".into());
-        }
-        if self.peaceful && kind.despawns_in_peaceful() {
-            return Err("Monsters cannot be summoned in Peaceful difficulty".into());
-        }
-        // As `/summon` here: an unloaded chunk can't take the mob.
-        if !super::blocks::chunk_loaded(self.levels[level].world, pos.floor().as_ivec3()) {
-            return Err("Unable to summon entity".into());
-        }
-        let l = &mut self.levels[level];
-        l.entities.spawn(kind, pos);
-        if let Some(def) = custom {
-            l.entities.dress_last(def);
-        }
-        let i = l.entities.mobs.len() - 1;
-        l.entities.finalize_biome_variant(&*l.world, i, pos.floor().as_ivec3());
-        Ok(Source { entity: Some(Target::Entity(level, Key::Mob(i))), ..*s })
+        let target = match kind {
+            SummonType::Mob(mob) => {
+                let (_, who) = self.summon_at(level, s.pos, mob, None)?;
+                who.unwrap_or_else(|| {
+                    let i = self.levels[level].entities.lightning.len() - 1;
+                    Target::Entity(level, Key::Passing(crate::entity::passing::Passing::Bolt(i)))
+                })
+            }
+            SummonType::Cart(cart) => {
+                self.summonable_at(level, s.pos)?;
+                let entities = &mut *self.levels[level].entities;
+                entities.spawn_cart(cart, s.pos);
+                Target::Entity(level, Key::Cart(entities.minecarts.len() - 1))
+            }
+            SummonType::Display(kind) => self.new_display(s, kind, s.pos, None)?,
+            SummonType::Object(object) => self.summon_object_at(level, object, s.pos, None)?,
+        };
+        Ok(Source { entity: Some(target), ..*s })
     }
 
     /// `ServerFunctionManager.tick`: `#minecraft:load` once after a load or

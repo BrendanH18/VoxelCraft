@@ -98,6 +98,7 @@ pub mod nether;
 pub mod neutral;
 #[cfg(test)]
 mod noise_world_tests;
+pub mod objects;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
@@ -1839,7 +1840,7 @@ pub struct Entities {
     /// v1.4: what mobs and projectiles saw players do, for the players'
     /// advancements.
     pub reports: crate::session::events::Reports,
-    /// v0.15 Track A: evoker fangs (not saved; each lives under two seconds).
+    /// Evoker fangs, including command-created ones waiting to bite.
     pub fangs: Vec<illager::Fang>,
     fang_carry: f64,
     pub phantom_spawning: bool,
@@ -1993,6 +1994,8 @@ pub struct Entities {
     pending_sounds: Vec<EntityEvent>,
     /// R11: each fence knot's `checkInterval` (`leash::tick_knots`), not saved.
     knot_checks: rustc_hash::FxHashMap<IVec3, u8>,
+    /// Independently summoned knots, including ones with no leads yet.
+    pub knots: Vec<objects::Knot>,
     /// Doors villagers opened, with seconds since a villager was last close by.
     door_watch: Vec<(IVec3, f32)>,
     trader_spawner: wandering_trader::Spawner,
@@ -2303,6 +2306,7 @@ impl Entities {
             claimed_meetings: Default::default(),
             pending_sounds: Vec::new(),
             knot_checks: rustc_hash::FxHashMap::default(),
+            knots: Vec::new(),
             door_watch: Vec::new(),
             trader_spawner: Default::default(),
             trader_leaders: Default::default(),
@@ -3835,6 +3839,12 @@ impl Entities {
             model::flying::build_tridents(&self.tridents[run], &scene, &mut self.mesh);
         }
         model::build_fangs(&self.fangs, camera, alpha, &mut self.mesh);
+        for k in self.knots.iter().filter(|k| !k.tied) {
+            let rope = leash::Holder::knot(k.cell).rope - camera;
+            if rope.length_squared() < 32. * 32. {
+                model::fence_knot(&mut self.mesh, rope.as_vec3(), (1., 0.));
+            }
+        }
         model::flying::build_pearls(&self.pearls, &scene, &mut self.mesh);
         model::flying::build_fireworks(&self.fireworks, &scene, &mut self.mesh);
         model::flying::build_potions(&self.potions, &scene, &mut self.mesh);
@@ -3881,14 +3891,15 @@ impl Entities {
         }
         let decor = watched.and_then(|k| if let targets::Key::Decor(i) = k { Some(i) } else { None });
         for run in all_but(decor, self.decor.len()) {
-            decor::build(&self.decor[run], maps, camera, &view, alpha, &mut self.mesh);
+            decor::build(&self.decor[run], maps, camera, forward, &view, alpha, &mut self.mesh);
         }
         model::displays::build(&self.displays, watched, &scene, &mut self.mesh);
         // v1.0 R15b: a burning armor stand's flame (`displayFireAnimation`)
         // over its 0.5 by 1.975 box.
         for d in self.decor.iter().enumerate().filter(|&(i, d)| d.burning() && decor != Some(i)).map(|(_, d)| d) {
             let rel = (d.previous_pos.lerp(d.pos, alpha) - camera).as_vec3();
-            let size = (decor::STAND_SHAPE.half_width as f32 * 2.0, decor::STAND_SHAPE.height as f32);
+            let shape = d.living_shape();
+            let size = (shape.half_width as f32 * 2.0, shape.height as f32);
             let sky = (d.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             model::flame(&mut self.mesh, rel, size, forward, sky, time);
         }
@@ -4139,7 +4150,7 @@ impl Entities {
     /// `ThrownEnderpearl.tick` under `ender_pearls_vanish_on_death`: pearls
     /// whose owner is dead are discarded.
     pub fn discard_pearls_of_dead(&mut self, is_dead: impl Fn(PlayerId) -> bool) {
-        self.pearls.retain(|p| !is_dead(p.owner));
+        self.pearls.retain(|p| !p.owner.is_some_and(&is_dead));
     }
 
     /// Player `owner` throws an ender pearl from `eye` along `dir`, carrying
@@ -7532,7 +7543,7 @@ mod tests {
             e.pearls.push(pearl::Pearl::thrown(owner, DVec3::new(0.0, 10.0, 0.0), DVec3::X, DVec3::ZERO, &mut rng));
         }
         e.discard_pearls_of_dead(|owner| owner == PlayerId(4));
-        assert_eq!(e.pearls.iter().map(|p| p.owner).collect::<Vec<_>>(), [PlayerId::HOST]);
+        assert_eq!(e.pearls.iter().map(|p| p.owner).collect::<Vec<_>>(), [Some(PlayerId::HOST)]);
         e.discard_pearls_of_dead(|_| false);
         assert_eq!(e.pearls.len(), 1);
     }
