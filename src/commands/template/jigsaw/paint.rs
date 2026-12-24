@@ -2,23 +2,20 @@
 //! update pass. Block entity data is applied after the state has turned.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 
-use super::super::{EntityInfo, HERE, State, TemplateCmd, game_block, transform_vec};
+use super::super::{EntityInfo, HERE, State, TemplateCmd, game_block, preflight::Missing, transform_vec};
 use super::*;
 use crate::commands::{blocks, reader::Reader};
 use crate::nbt::{Compound, Tag};
 use crate::world::{World, block::Block, chunk::chunk_of, redstone_order::flags, waterlog};
 
-const MAX_NEW_CHUNKS: usize = 64;
-
 /// Load touched chunks before writing. A terrain-matching layer needs a
 /// complete column to read the live surface, including buildings and water.
-fn needed(world: &World, pieces: &[Piece]) -> Result<BTreeSet<[i32; 3]>, String> {
-    let mut chunks = BTreeSet::new();
+fn needed(world: &World, pieces: &[Piece]) -> Result<Missing, String> {
+    let mut chunks = Missing::default();
     for piece in pieces {
         let mut bounds = piece.bounds;
         if !piece.model.terrain && (!world.contains_y(bounds.min.y) || !world.contains_y(bounds.max.y)) {
@@ -41,7 +38,13 @@ fn needed(world: &World, pieces: &[Piece]) -> Result<BTreeSet<[i32; 3]>, String>
                     bounds.min = bounds.min.min(piece.origin - IVec3::splat(16));
                     bounds.max = bounds.max.max(piece.origin + IVec3::new(16, 32, 16));
                 }
-                _ => {}
+                Layer::Template(layer) => {
+                    let t = &layer.template.template;
+                    for info in palette(&t.palettes, piece.origin) {
+                        info.check_input()?;
+                    }
+                }
+                Layer::Empty => {}
             }
         }
         if piece.model.terrain {
@@ -61,13 +64,7 @@ fn needed(world: &World, pieces: &[Piece]) -> Result<BTreeSet<[i32; 3]>, String>
         for z in a.z..=b.z {
             for y in a.y..=b.y {
                 for x in a.x..=b.x {
-                    let c = IVec3::new(x, y, z);
-                    if !world.chunk_loaded(c) {
-                        chunks.insert(c.to_array());
-                        if chunks.len() > MAX_NEW_CHUNKS {
-                            return Err(run::TOO_MUCH.into());
-                        }
-                    }
+                    chunks.require(world, IVec3::new(x, y, z))?;
                 }
             }
         }
@@ -164,13 +161,7 @@ impl Server<'_> {
         reference: IVec3,
         keep: bool,
     ) -> Result<(), String> {
-        let missing = needed(self.levels[level].world, pieces)?;
-        self.mod_pays(|| missing.len() as u64 * 32768)?;
-        for pos in missing {
-            if !self.levels[level].world.load_chunk_now(IVec3::from_array(pos)) {
-                return Err("That position is not loaded".into());
-            }
-        }
+        needed(self.levels[level].world, pieces)?.load(self, level)?;
         for piece in pieces {
             for layer in &piece.model.layers {
                 match layer {

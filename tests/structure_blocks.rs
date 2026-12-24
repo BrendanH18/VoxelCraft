@@ -353,6 +353,54 @@ fn entities_use_relative_positions_and_a_new_identity_and_respect_both_switches(
 }
 
 #[test]
+fn a_rotated_command_loads_the_actual_destination_of_blocks_and_entities() {
+    let mut g = Game::new("turned-edge");
+    let size = IVec3::new(5, 1, 5);
+    let last = P + IVec3::new(5, 0, 4);
+    g.world.set_block(last, Block::GOLD_BLOCK);
+    g.entities.spawn(MobKind::Pig, last.as_dvec3() + DVec3::splat(0.5));
+    let capture = Entity { ignore_entities: false, size, ..save() };
+    assert!(g.edit(Action::Save, capture).unwrap().starts_with("Structure saved"));
+    let at = IVec3::new(-2, 80, -2);
+    assert_eq!(g.world.get_block(at), None);
+    let result = g.server().run(0, OP, &format!("place template {NAME} 2 80 2 180"));
+    assert!(result.errors.is_empty(), "{result:?}");
+    assert_eq!(g.world.get_block(at), Some(Block::GOLD_BLOCK));
+    assert_eq!(g.entities.mobs.len(), 2);
+    assert_eq!(g.entities.mobs[1].pos, at.as_dvec3() + DVec3::splat(0.5));
+}
+
+#[test]
+fn an_unreadable_container_lock_refuses_the_entire_template_before_any_writes() {
+    let mut g = Game::new("bad-lock");
+    let folder = g.file().parent().unwrap().to_owned();
+    fs::create_dir_all(folder).unwrap();
+    let source = r#"{
+        size:[2,1,1],palette:[{Name:"minecraft:stone"},{Name:"minecraft:chest",Properties:{facing:"east"}}],
+        blocks:[
+            {state:0,pos:[0,0,0]},
+            {state:1,pos:[1,0,0],nbt:{Items:[{Slot:1b,id:"minecraft:diamond"}],
+                lock:{components:{"minecraft:damage":1}}}}]
+    }"#;
+    let (root, _) = voxelcraft::nbt::parse_compound_prefix(source).unwrap();
+    fs::write(g.file(), binary::write_compressed(&root)).unwrap();
+    let dst = P + IVec3::Z;
+    let chest = dst + IVec3::X;
+    g.world.set_block(dst, Block::DIRT);
+    g.world.set_block(chest, Block::CHEST);
+    g.world.chest_mut(chest).unwrap().slots[3] = Some(Stack::new(Item::APPLE, 4));
+    let before = block_data(&g.world, chest).unwrap();
+    let reply = g.server().run(0, OP, &format!("place template {NAME} 8 80 9"));
+    assert!(reply.errors.iter().any(|e| e.contains("Invalid container lock")), "{reply:?}");
+    let load = Entity { mode: Mode::Load, size: IVec3::new(2, 1, 1), offset: IVec3::Z, ..save() };
+    let message = g.edit(Action::Load, load).unwrap();
+    assert!(message.contains("Invalid container lock"), "{message}");
+    assert_eq!(g.world.get_block(dst), Some(Block::DIRT));
+    assert_eq!(block_data(&g.world, chest), Some(before));
+    assert!(g.world.drops.is_empty());
+}
+
+#[test]
 fn templates_share_summon_fields_and_rotate_hanging_objects_once() {
     use voxelcraft::entity::flags::Flag;
     let mut g = Game::new("summon-copies");

@@ -256,6 +256,26 @@ fn jigsaw_list_keeps_legacy_air_and_skips_bad_final_states() {
 }
 
 #[test]
+fn a_bad_lock_on_the_next_piece_cancels_the_assembly_before_the_first_write() {
+    let locked = r#"{
+        size:[1,2,1],palette:[{Name:"minecraft:jigsaw",Properties:{orientation:"down_east"}},
+            {Name:"minecraft:chest"}],
+        blocks:[{pos:[0,0,0],state:0,nbt:{name:"demo:in",final_state:"minecraft:dirt"}},
+            {pos:[0,1,0],state:1,nbt:{lock:{invalid:1}}}]
+    }"#;
+    with_pack(
+        "locked",
+        &[("root", pool(single("root"), "minecraft:empty")), ("shaft", pool(single("locked"), "minecraft:empty"))],
+        &[("root", ROOT), ("locked", locked)],
+        |s| {
+            let result = run(s, "place jigsaw demo:root demo:start 2");
+            assert!(result.errors.iter().any(|e| e.contains("Invalid container lock")), "{result:?}");
+            assert_eq!(s.levels[0].world.get_block(POS - IVec3::Y), Some(Block::AIR));
+        },
+    );
+}
+
+#[test]
 fn jigsaw_bad_or_excessive_pools_fail_before_any_world_edit() {
     let bad = json!({"element_type":"feature_pool_element","feature":"demo:unknown"});
     let huge = json!({"fallback":"empty","elements": vec![json!({"weight":150,"element":single("root")});28]});

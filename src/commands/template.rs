@@ -33,6 +33,7 @@ use crate::world::block::Block;
 
 mod entities;
 mod files;
+mod preflight;
 mod structure;
 pub(crate) use structure::Templates;
 pub(super) mod jigsaw;
@@ -513,9 +514,7 @@ impl Server<'_> {
                 + 100 * template.entities.len() as u64
                 + 3 * data.map(Compound::weight).sum::<u64>()
         })?;
-        if !self.put_template(level, pos, template, cmd) {
-            return Err("Failed to place template".into());
-        }
+        self.put_with(level, pos, template, cmd, i64::from(cmd.seed), false)?;
         self.say(format!("Loaded template \"{}\" at {}, {}, {}", cmd.id, pos.x, pos.y, pos.z));
         Ok(1)
     }
@@ -546,11 +545,6 @@ impl Server<'_> {
         self.load_block_data(level, p, nbt);
     }
 
-    /// `StructureTemplate.placeInWorld` with `PlaceCommand`'s settings.
-    fn put_template(&mut self, level: usize, origin: IVec3, t: &Template, cmd: &TemplateCmd) -> bool {
-        self.put_with(level, origin, t, cmd, i64::from(cmd.seed), false)
-    }
-
     fn put_with(
         &mut self,
         level: usize,
@@ -559,9 +553,9 @@ impl Server<'_> {
         cmd: &TemplateCmd,
         seed: i64,
         ignore_entities: bool,
-    ) -> bool {
+    ) -> Result<(), String> {
         if t.palettes.is_empty() {
-            return false;
+            return Err("Failed to place template".into());
         }
         // `getRandomPalette` draws from the processor's source when there is
         // one, else from one seeded by the position.
@@ -573,8 +567,10 @@ impl Server<'_> {
         };
         let blocks = &t.palettes[palette as usize];
         if (blocks.is_empty() && t.entities.is_empty()) || t.size.min_element() < 1 {
-            return false;
+            return Err("Failed to place template".into());
         }
+        let entities = if ignore_entities { &[][..] } else { &t.entities };
+        self.prepare_template(level, origin, t.size, cmd, blocks, entities)?;
         // PlaceCommand and StructureBlockEntity use a separate source for
         // the loot seeds. Palette and integrity draws must not advance it.
         let mut loot = create_random(seed);
@@ -614,10 +610,7 @@ impl Server<'_> {
                 self.levels[level].world.updated_by_command(p, old);
             }
         }
-        if ignore_entities {
-            return true;
-        }
-        for e in &t.entities {
+        for e in entities {
             let at = transform_vec(e.pos, cmd.mirror, cmd.rotation) + origin.as_dvec3();
             if e.nbt.contains("block_pos") {
                 let p = origin.wrapping_add(transform(e.block_pos, cmd.mirror, cmd.rotation));
@@ -628,7 +621,7 @@ impl Server<'_> {
                 self.put_template_entity(level, at, &e.nbt, cmd);
             }
         }
-        true
+        Ok(())
     }
 }
 

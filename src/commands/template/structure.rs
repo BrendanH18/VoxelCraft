@@ -420,16 +420,17 @@ impl Server<'_> {
         manager.templates.remember(&e.name, Some(Arc::new(saved))) || disk
     }
 
-    fn load_structure(&mut self, l: usize, p: IVec3, mut e: Entity, manual: bool) -> Option<bool> {
-        let saved = self.lookup_structure(&e.name)?;
+    fn load_structure(&mut self, l: usize, p: IVec3, mut e: Entity, manual: bool) -> Result<bool, String> {
+        let unavailable = || format!("Structure '{}' is not available", full_id(&e.name));
+        let saved = self.lookup_structure(&e.name).ok_or_else(unavailable)?;
         let t = &saved.template;
         if !t.fits_block() {
-            return None;
+            return Err(unavailable());
         }
         let world = &mut *self.levels[l].world;
         // A short pulse may have ended already. Respect its falling edge
         // and don't overwrite a subsequent edit with the old settings.
-        let current = world.structure_block(p)?;
+        let current = world.structure_block(p).ok_or_else(unavailable)?;
         e.powered = current.powered;
         let update = current == &e;
         let prepare = manual && e.size != t.size;
@@ -439,11 +440,11 @@ impl Server<'_> {
             world.set_structure_block(p, e.clone());
         }
         if prepare {
-            return Some(false);
+            return Ok(false);
         }
-        let (lo, hi) = e.bounds(p)?;
+        let (lo, hi) = e.bounds(p).ok_or_else(unavailable)?;
         if !load_box(world, lo, hi) {
-            return None;
+            return Err(unavailable());
         }
         let cmd = TemplateCmd {
             id: e.name,
@@ -454,8 +455,8 @@ impl Server<'_> {
             seed: 0,
             strict: e.strict,
         };
-        self.put_with(l, p + e.offset, t, &cmd, e.seed, e.ignore_entities);
-        Some(true)
+        self.put_with(l, p + e.offset, t, &cmd, e.seed, e.ignore_entities)?;
+        Ok(true)
     }
 
     /// Recheck the editor on the host. Only the server decides the
@@ -509,9 +510,9 @@ impl Server<'_> {
                 }
             }
             Action::Load => match self.load_structure(l, p, e, true) {
-                Some(true) => format!("Structure loaded from '{id}'"),
-                Some(false) => format!("Structure '{id}' position prepared"),
-                None => format!("Structure '{id}' is not available"),
+                Ok(true) => format!("Structure loaded from '{id}'"),
+                Ok(false) => format!("Structure '{id}' position prepared"),
+                Err(error) => error,
             },
             Action::Scan => {
                 if world.detect_structure(p) {
@@ -534,7 +535,9 @@ impl Server<'_> {
                     self.save_structure(l, p, &e, false);
                 }
                 Mode::Load => {
-                    self.load_structure(l, p, e, false);
+                    if let Err(error) = self.load_structure(l, p, e, false) {
+                        log::debug!("Could not load structure at {p}: {error}");
+                    }
                 }
                 Mode::Corner => {
                     if let Some(packs) = self.packs.as_deref_mut() {
