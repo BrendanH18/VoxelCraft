@@ -336,15 +336,21 @@ impl Game {
         }
     }
 
-    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
-    /// more), for game master blocks and command block output.
-    pub(super) fn sync_operators(&mut self) {
+    /// The host's inventory and outlines can change while the world is frozen.
+    pub(super) fn sync_host_operator(&mut self) {
         // v1.6 Track 6: a LAN guest is an operator as its host says.
         self.session.operator = if self.lan.client.is_some() {
             self.lan.operator
         } else {
             self.host_level() >= PermissionLevel::Gamemasters
         };
+        self.sync_operator_tab();
+    }
+
+    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
+    /// more), for game master blocks and command block output.
+    pub(super) fn sync_operators(&mut self) {
+        self.sync_host_operator();
         // v1.10 Track 1: in every level.
         let operators: Vec<(String, bool)> = self
             .all_profiles()
@@ -356,7 +362,6 @@ impl Game {
                 bot.agent.session.operator = *operator;
             }
         }
-        self.sync_operator_tab();
     }
 
     /// v1.5 Track 4: the command blocks whose scheduled tick fired and the

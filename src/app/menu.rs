@@ -516,6 +516,7 @@ impl Game {
 
     /// Pushes the settings to the world, renderer and audio.
     pub(super) fn apply_settings(&mut self) {
+        self.sync_host_operator();
         if self.lan.client.is_some() {
             // Keep the negotiated LAN distance within the range the host serves;
             // the player's own setting is restored on leaving (`offline_render_distance`).

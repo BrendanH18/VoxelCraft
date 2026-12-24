@@ -240,6 +240,9 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            if self.has_host() {
+                self.sync_host_operator();
+            }
             // `entityManager.tick` runs in a frozen game as well: entities
             // leave with their chunks and come back with them. Those made
             // meanwhile get their numbers, by which guests know them.

@@ -66,6 +66,44 @@ fn the_harness_releases_a_seat_before_reusing_an_id_and_before_travel() {
 }
 
 #[test]
+fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
+    use voxelcraft::{inventory::Stack, item::Item, lan::Input};
+    let mut host = fixture();
+    let mut builder = Connection::connect(host.address(), "Builder").unwrap();
+    until(&mut host, &mut builder, |p| matches!(p, Packet::Welcome { .. }));
+    let mut other = Connection::connect(host.address(), "Other").unwrap();
+    until(&mut host, &mut other, |p| matches!(p, Packet::Welcome { .. }));
+    let log = IVec3::new(3, 152, 0);
+    assert!(host.world.set_block(log, Block::LOG));
+    let tool = Stack::new(Item::DEBUG_STICK, 1);
+    let a = host.players.get_mut("Builder").unwrap();
+    a.session.operator = true;
+    a.player.pos = DVec3::new(0.5, 151., 0.5);
+    a.inventory.slots[1] = Some(tool);
+    host.players.get_mut("Other").unwrap().player.pos = DVec3::new(2., 151., 0.5);
+    let mut input = |host: &mut HeadlessHost, sequence, selected, yaw, buttons| {
+        builder.send(Packet::Input(Input { sequence, selected, yaw, buttons, ..Default::default() })).unwrap();
+        until(host, &mut builder, |p| matches!(p, Packet::State(s) if s["sequence"] == sequence));
+    };
+    input(&mut host, 1, 0, std::f32::consts::FRAC_PI_2, 0);
+    input(&mut host, 2, 1, 0., 8);
+    let a = &host.players["Builder"];
+    assert_eq!(a.selected, 1);
+    assert_eq!(a.inventory.get(1), Some(tool));
+    assert_eq!(a.debug_stick_message, None);
+
+    // Turn through the other player on release. The first attack back
+    // toward a clear log should also use the new aim immediately.
+    input(&mut host, 3, 1, 0., 0);
+    assert!(host.world.set_block(IVec3::new(0, 152, 3), Block::LOG));
+    input(&mut host, 4, 1, std::f32::consts::FRAC_PI_2, 8);
+    let a = &host.players["Builder"];
+    assert_ne!(a.inventory.get(1), Some(tool));
+    assert_eq!(a.debug_stick_message.as_deref(), Some(r#"selected "axis" (y)"#));
+    assert_eq!(host.world.get_block(log), Some(Block::LOG));
+}
+
+#[test]
 fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     let mut host = fixture();
     let start = Instant::now();

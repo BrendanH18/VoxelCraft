@@ -150,6 +150,7 @@ impl Game {
         }
         self.allow_commands = allow;
         self.enforce_default_mode();
+        self.sync_host_operator();
     }
 
     /// Sets the world's default game mode. World Options

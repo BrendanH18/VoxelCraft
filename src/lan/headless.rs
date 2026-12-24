@@ -458,8 +458,11 @@ impl HeadlessHost {
                         if e.displays.is_empty() && !agent.session.holds_debug_stick(agent.selected) {
                             return None;
                         }
-                        let others =
-                            self.players.iter().filter(|(n, _)| self.dimension_of(n) == d).map(|(_, a)| &a.session);
+                        let others = self
+                            .players
+                            .iter()
+                            .filter(|(n, _)| self.dimension_of(n) == d && !self.arriving.contains_key(*n))
+                            .map(|(_, a)| &a.session);
                         e.interaction_cover(&agent.session, others)
                     });
                     // Maps belong to the save. A map made or scaled here
@@ -535,17 +538,6 @@ impl HeadlessHost {
                     None => continue,
                 },
             };
-            let viewer = &self.players[name];
-            let cover = if viewer.session.holds_debug_stick(viewer.selected) {
-                let others = self
-                    .players
-                    .iter()
-                    .filter(|(n, _)| self.dimensions.get(*n).copied().unwrap_or_default() == d)
-                    .map(|(_, a)| &a.session);
-                entities.interaction_cover(&viewer.session, others)
-            } else {
-                None
-            };
             let agent = self.players.get_mut(name).unwrap();
             // v1.10 Track 1: a player now in another level is welcomed to
             // it, and gets that level's chunks afresh.
@@ -564,6 +556,22 @@ impl HeadlessHost {
                 agent.hold(s.input.movement(), s.input.buttons & 8 != 0, s.input.buttons & 16 != 0);
             }
             if !travelling {
+                // The same packet can change the held item, turn and
+                // attack. Use the ray and slot that tick_mining will use.
+                let cover = if !entities.displays.is_empty() || agent.session.holds_debug_stick(agent.selected) {
+                    let viewer = &self.players[name].session;
+                    let others = self
+                        .players
+                        .iter()
+                        .filter(|(n, _)| {
+                            self.dimensions.get(*n).copied().unwrap_or_default() == d && !self.arriving.contains_key(*n)
+                        })
+                        .map(|(_, a)| &a.session);
+                    entities.interaction_cover(viewer, others)
+                } else {
+                    None
+                };
+                let agent = self.players.get_mut(name).unwrap();
                 std::mem::swap(&mut world.maps, &mut maps);
                 entities.with_interaction_cover(cover, |entities| {
                     agent.tick_rules(world, entities, Difficulty::Normal, &GameRules::default());
@@ -571,6 +579,7 @@ impl HeadlessHost {
                 std::mem::swap(&mut world.maps, &mut maps);
             }
             let world = &*world;
+            let agent = &self.players[name];
             let center = chunk_of(agent.player.pos.floor().as_ivec3());
             s.sent.retain(|p, _| (IVec3::new(p.0, p.1, p.2) - center).with_y(0).length_squared() <= 16);
             let chunks = world.network_chunks(center, VIEW);
