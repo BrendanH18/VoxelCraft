@@ -1571,17 +1571,13 @@ impl Game {
         true
     }
 
-    /// Beds explode in both the Nether and the End.
-    pub(super) fn bed_explodes(&mut self, pos: IVec3) -> bool {
-        if self.dimension.has_sky() {
-            return false;
-        }
-        // `straw_bed_rule` here is `destroy_on_use`: it falls apart instead.
+    /// `destroy_on_use` explodes a regular bed but only breaks a straw bed.
+    pub(super) fn destroy_bed_on_use(&mut self, pos: IVec3) {
         if super::bed::is_straw(self.world.get_block(pos)) {
             if let Some((_, head, _)) = self.straw_bed_halves(pos) {
                 self.destroy_straw_bed(head);
             }
-            return true;
+            return;
         }
         let half = self.world.get_block(pos).unwrap_or(Block::AIR);
         self.world.set_block(pos, Block::AIR);
@@ -1592,7 +1588,6 @@ impl Game {
             voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT,
             false,
         );
-        true
     }
 }
 

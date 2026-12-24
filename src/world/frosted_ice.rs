@@ -159,8 +159,7 @@ impl World {
     pub(super) fn melt_ice(&mut self, p: IVec3) {
         let Some(old) = self.get_block(p) else { return };
         self.post_destroyed(p, old);
-        let into =
-            if self.generator.dimension == super::terrain::Dimension::Nether { Block::AIR } else { Block::WATER };
+        let into = if self.generator.dimension.water_evaporates() { Block::AIR } else { Block::WATER };
         self.set_block(p, into);
     }
 

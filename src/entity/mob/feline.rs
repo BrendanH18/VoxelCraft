@@ -99,9 +99,6 @@ const FOLLOW_RANGE: f64 = 16.0;
 /// `LeapAtTargetGoal(this, 0.3F)`'s vertical speed (blocks a tick).
 const LEAP_Y: f64 = 0.3;
 
-/// `CAT_WAKING_UP_GIFT_CHANCE` in the overworld.
-const GIFT_CHANCE: f32 = 0.7;
-
 /// `MoveToBlockGoal`'s state.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MoveToBlock {
@@ -152,10 +149,9 @@ pub(crate) struct Goals {
     /// Where the other cats near this one lie or relax (`isLying` or
     /// `isRelaxStateOne`), for `spaceIsOccupied`.
     busy_near: Vec<DVec3>,
-    /// The owner's `getSleepTimer()`: ticks asleep, or the 100 to 109 a
-    /// player keeps for ten ticks after waking in the morning
-    /// (`stopSleepInBed(false, true)`); `None` awake otherwise.
-    owner_sleep: Option<u32>,
+    /// The dimension's gift chance while the owner's sleep timer is at
+    /// least 100, including the ten ticks after a full night's sleep.
+    owner_gift_chance: Option<f32>,
     /// `giveMorningGift` is due (the relax goal stopped).
     pub(crate) gift: bool,
     /// `Cat.isLying` and `isRelaxStateOne` (synced entity data).
@@ -471,10 +467,9 @@ impl Mob {
     /// `CatRelaxOnOwnerGoal.stop`: the morning gift when the owner woke
     /// from a full sleep, and the pose back.
     fn relax_stop(&mut self, rng: &mut Rng) {
-        let woke = self.feline().and_then(|f| f.owner_sleep).is_some_and(|t| t >= 100);
         let f = self.feline_mut();
         f.lying = false;
-        if woke && rng.next_f32() < GIFT_CHANCE {
+        if f.owner_gift_chance.is_some_and(|chance| rng.next_f32() < chance) {
             f.gift = true;
         }
         f.on_bed = 0;
@@ -880,10 +875,10 @@ impl Entities {
         self.mob_index.rebuild(&self.mobs);
         // The morning wake the bed code reported (`getSleepTimer()` 100 for
         // ten ticks).
-        for left in self.cat_wake.values_mut() {
+        for (left, _) in self.cat_wake.values_mut() {
             *left = left.saturating_sub(1);
         }
-        self.cat_wake.retain(|_, left| *left > 0);
+        self.cat_wake.retain(|_, (left, _)| *left > 0);
         let busy: Vec<(u32, DVec3)> = self
             .mobs
             .iter()
@@ -929,9 +924,13 @@ impl Entities {
                 }
             }
             let owner_t = owner.and_then(|o| ctx.players.iter().find(|t| t.id == o));
-            let owner_sleep = owner.and_then(|o| {
-                let asleep = owner_t.filter(|t| t.sleeping).map(|t| t.sleep_ticks);
-                asleep.or_else(|| self.cat_wake.get(&o).map(|left| 100 + (10 - u32::from(*left))))
+            let owner_gift_chance = owner.and_then(|o| {
+                if let Some(t) = owner_t.filter(|t| t.sleeping) {
+                    (t.sleep_ticks >= 100)
+                        .then(|| ctx.dimension.cat_gift_chance((self.village_time * 24000.).round() as u32))
+                } else {
+                    self.cat_wake.get(&o).map(|&(_, chance)| chance)
+                }
             });
             // R11f: `handleLieDown`'s sleeping players in the cat's block
             // grown by 2.
@@ -957,7 +956,7 @@ impl Entities {
                     .filter(|(u, p)| *u != uid && p.distance_squared(pos) < 400.0)
                     .map(|(_, p)| *p)
                     .collect();
-                f.owner_sleep = owner_sleep;
+                f.owner_gift_chance = owner_gift_chance;
                 f.owner_attacked = owner_attacked;
                 f.on_sleeper = on_sleeper;
                 // Refresh the target's view, or lose a target that's gone.

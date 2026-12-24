@@ -13,6 +13,8 @@ use crate::audio::sounds::Sound;
 use crate::render::ui::Ui;
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
+use crate::world::custom_dimension::Clock;
+#[cfg(test)]
 use crate::world::terrain::Dimension;
 use voxelcraft::commands::Output;
 use voxelcraft::rules::GameMode;
@@ -50,7 +52,9 @@ enum BedUse {
     /// Half a bed, or a player who can't lie down: no answer at all.
     Nothing,
     /// `BedRule.destroyOnUse`: it blew up, or fell apart if it was straw.
-    Destroyed,
+    Destroyed(Option<&'static str>),
+    /// A rule can refuse sleep silently or supply its own overlay.
+    Denied(Option<&'static str>),
     /// `kickVillagerOutOfBed`: the villager in it got up.
     TurnedOut,
     Refused(BedProblem),
@@ -63,8 +67,8 @@ impl BedUse {
     fn overlay(self) -> Option<&'static str> {
         match self {
             Self::Refused(problem) => Some(problem.message()),
-            Self::LayDown(note) => note,
-            Self::Nothing | Self::Destroyed | Self::TurnedOut => None,
+            Self::LayDown(note) | Self::Denied(note) | Self::Destroyed(note) => note,
+            Self::Nothing | Self::TurnedOut => None,
         }
     }
 }
@@ -95,17 +99,17 @@ impl Game {
     }
 
     /// `AbstractBedBlock.useWithoutItem`: `who` uses the bed at `pos`. It is
-    /// destroyed outside the Overworld; a villager in it gets up and that is
-    /// all; otherwise `ServerPlayer.startSleepInBed` refuses a bed too far
-    /// away or obstructed, makes it the respawn point (not a straw one), and
-    /// only then asks for the dark and for no monsters.
+    /// destroyed if its rule says so, before testing occupancy. A reachable
+    /// and unobstructed bed can set spawn even if sleep is refused.
     fn use_bed_as(&mut self, who: &PlayerRef, pos: IVec3) -> BedUse {
         let Some(bed) = self.bed_at(pos) else { return BedUse::Nothing };
         if self.player(who).is_none_or(|s| s.mode == GameMode::Spectator) {
             return BedUse::Nothing;
         }
-        if self.bed_explodes(bed.head) {
-            return BedUse::Destroyed;
+        let rule = self.dimension.bed_rule(bed.straw);
+        if rule.destroy_on_use {
+            self.destroy_bed_on_use(bed.head);
+            return BedUse::Destroyed(rule.error_message.as_deref());
         }
         if self.mobs.entities.turn_out_of_bed(&self.world, bed.head) {
             return BedUse::TurnedOut;
@@ -123,12 +127,12 @@ impl Game {
             return BedUse::Refused(BedProblem::Obstructed);
         }
         let (id, creative) = (s.id, s.mode.is_creative());
-        // The straw bed's `BedRule.canSetSpawn` is never.
-        if !bed.straw {
+        let dark = self.dark_enough_to_sleep();
+        if rule.can_set_spawn(dark) {
             self.set_bed_spawn(who, bed.foot);
         }
-        if !self.dark_enough_to_sleep() {
-            return BedUse::Refused(BedProblem::NotDark);
+        if !rule.can_sleep(dark) {
+            return BedUse::Denied(rule.error_message.as_deref());
         }
         if !creative && self.mobs.entities.monsters_prevent_rest(id, sleep::monster_box(bed.head)) {
             return BedUse::Refused(BedProblem::NotSafe);
@@ -149,7 +153,9 @@ impl Game {
         }
         session.begin_sleep(Some((bed.head, bed.facing)), at);
         session.stats.award(sleep_stat(bed.straw));
-        if bed.straw {
+        // `BedBlock.destroyOnLeave` is empty. Only `StrawBedBlock`
+        // removes its halves, and only when its own rule asks for it.
+        if bed.straw && rule.destroy_on_leave {
             self.world.straw_sleepers_mut().push((bed.head, at));
         }
         let impossible = self.gamerules.int("players_sleeping_percentage") > 100;
@@ -214,7 +220,8 @@ impl Game {
         match self.use_bed_as(&PlayerRef::Agent(name.to_owned()), pos) {
             BedUse::LayDown(_) => Ok(()),
             BedUse::Refused(problem) => Err(problem.message().into()),
-            BedUse::Destroyed => Err("beds explode outside the Overworld".into()),
+            BedUse::Destroyed(note) => Err(note.unwrap_or("the bed was destroyed").into()),
+            BedUse::Denied(note) => Err(note.unwrap_or("you can't sleep in this bed").into()),
             BedUse::TurnedOut => Err("a villager was asleep in this bed and has got up".into()),
             BedUse::Nothing => Err("you can't lie down in this bed".into()),
         }
@@ -291,7 +298,7 @@ impl Game {
         (self.day_time.rem_euclid(1.0) * 24_000.0).round() as u32 % 24_000
     }
 
-    /// The Overworld's `BedRule.canSleep` (`Level.isDarkOutside`).
+    /// The `when_dark` condition for either rule (`Level.isDarkOutside`).
     fn dark_enough_to_sleep(&self) -> bool {
         sleep::is_dark(self.dimension, self.day_tick(), self.weather.rain_level(), self.weather.thunder_level())
     }
@@ -341,12 +348,14 @@ impl Game {
         // `Player.tick`: another tick in bed, and up again once it's light
         // out, the bed is gone, or the player can't lie there any more.
         let dark = self.dark_enough_to_sleep();
+        let dimension = self.dimension;
         let (sessions, world) = self.level_sessions_mut();
         for s in sessions {
             s.tick_sleep();
             let bed = s.sleeping_bed().and_then(|head| world.get_block(head));
             let gone = bed.is_some_and(|b| !crate::world::dismount::is_sleep_head(b));
-            if s.sleeping.is_some() && (!dark || gone || s.mode == GameMode::Spectator || s.vitals.is_dead()) {
+            let denied = !dimension.bed_rule(is_straw(bed)).can_sleep(dark);
+            if s.sleeping.is_some() && (denied || gone || s.mode == GameMode::Spectator || s.vitals.is_dead()) {
                 s.wake(world);
             }
         }
@@ -359,21 +368,21 @@ impl Game {
     /// `advance_time`, everyone in bed gets up (`wakeUpAllPlayers`), and
     /// under `advance_weather` the rain stops.
     fn pass_the_night(&mut self) {
-        let moves = self.gamerules.bool("advance_time") && self.dimension == Dimension::Overworld;
+        let moves = self.gamerules.bool("advance_time") && self.dimension.default_clock() == Some(Clock::Overworld);
         if moves && self.day_tick() != 0 {
             self.day_time = 0.0;
             self.day_count = self.day_count.saturating_add(1);
         }
-        if sleep::cats_bring_gifts(self.day_tick()) {
-            let woken: Vec<_> =
-                self.level_sessions().filter(|s| s.sleeping.is_some()).map(|s| (s.id, s.player.pos)).collect();
-            for (id, pos) in woken {
-                self.mobs.entities.cat_morning_gifts(id, pos);
+        let gift_chance = self.dimension.cat_gift_chance(self.day_tick());
+        if gift_chance > 0.0 {
+            let woken: Vec<_> = self.level_sessions().filter(|s| s.sleeping.is_some()).map(|s| s.id).collect();
+            for id in woken {
+                self.mobs.entities.cat_wake_with_chance(id, gift_chance);
             }
         }
         let (sessions, world) = self.level_sessions_mut();
         sessions.filter(|s| s.sleeping.is_some()).for_each(|s| s.wake(world));
-        if self.gamerules.bool("advance_weather") && self.weather.is_raining() {
+        if self.gamerules.bool("advance_weather") && self.dimension.can_have_weather() && self.weather.is_raining() {
             self.weather.reset_cycle();
         }
     }

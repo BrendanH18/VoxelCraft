@@ -127,16 +127,16 @@ pub(crate) struct State {
 }
 /// The pinned overworld day timeline's discrete bees_stay_in_hive track.
 pub fn rest_time(dimension: super::terrain::Dimension, ticks: u32) -> bool {
-    dimension == super::terrain::Dimension::Overworld && (12542..23460).contains(&(ticks % 24000))
+    dimension.gameplay().bees_stay_in_hive
+        || (dimension.has_day_timeline() && (12542..23460).contains(&(ticks % 24000)))
 }
 impl World {
     /// Adapters with an authoritative clock supply it before entity updates.
     pub fn set_bee_clock(&mut self, dimension: super::terrain::Dimension, ticks: u32) {
         self.beehives.night = Some(rest_time(dimension, ticks));
-        self.creaking_night =
-            Some(dimension == super::terrain::Dimension::Overworld && (12600..23401).contains(&(ticks % 24000)));
-        self.eyeblossom_open =
-            (dimension == super::terrain::Dimension::Overworld).then(|| super::eyeblossom::open_at(ticks));
+        let night = dimension.has_day_timeline().then(|| super::eyeblossom::open_at(ticks));
+        self.creaking_night = Some(dimension.gameplay().creaking_active || night == Some(true));
+        self.eyeblossom_open = night.or(dimension.gameplay().eyeblossom_open);
     }
     pub fn beehives_to_string(&self) -> String {
         let values: Vec<_> = self.beehives.hives.iter().map(|(p, h)| json!([p, h.save()])).collect();

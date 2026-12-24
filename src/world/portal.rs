@@ -278,11 +278,11 @@ pub const PIGLIN_ONE_IN: u64 = 2000;
 const PIGLIN_DRAWS: u64 = 3;
 
 impl World {
-    /// v1.14 Track 5: a portal block's random tick in the Overworld
+    /// v1.14 Track 5: a portal block's random tick in an enabled level
     /// (`NETHER_PORTAL_SPAWNS_PIGLINS`) draws for a zombified piglin; the
     /// mob pass checks the rest ([`crate::entity`]'s `portal_piglins`).
     pub(super) fn tick_portal(&mut self, p: IVec3) {
-        if self.generator.dimension != Dimension::Overworld || self.portal_piglins.len() >= 64 {
+        if !self.generator.dimension.gameplay().nether_portal_spawns_piglin || self.portal_piglins.len() >= 64 {
             return;
         }
         let draw = self.roll() % PIGLIN_ONE_IN;
@@ -522,10 +522,7 @@ impl World {
     /// The highest y a portal's frame may reach (`getMaxY`, or the
     /// Nether's logical height of 128).
     fn portal_max_y(&self) -> i32 {
-        match self.generator.dimension {
-            super::terrain::Dimension::Nether => (self.max_y() - 1).min(127),
-            _ => self.max_y() - 1,
-        }
+        self.min_y() + self.generator.dimension.logical_height() - 1
     }
 
     /// v0.16 Track G: `PortalForcer.createPortal` at `origin`, along X or

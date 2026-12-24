@@ -144,9 +144,9 @@ impl Game {
         // `ServerLevel.tick`.
         self.update_sleep();
         // Java's isRaining compares the faded rain level, not the target state.
-        self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         self.update_weathering(runs);
         if host {
             self.tick_host_vitals(dt, arriving, moved);
@@ -190,11 +190,7 @@ impl Game {
             self.weather.thunder_level(),
         )
         .sky_darken;
-        let sun_angle = if self.dimension == crate::world::terrain::Dimension::Overworld {
-            crate::simulation::lighting::sun_angle(ticks)
-        } else {
-            0.0
-        };
+        let sun_angle = self.dimension.visual_sun_angle(ticks);
         self.world.set_redstone_daylight(self.day_time, darken, sun_angle);
         // Plates name whoever pressed them as their game event's source.
         let source = |s: &voxelcraft::session::PlayerSession| crate::world::vibration::EventSource {
@@ -726,7 +722,7 @@ impl Game {
     /// level, and stand still with the weather. A LAN guest's tick calls it
     /// too, with the host's level from the last snapshot.
     pub(super) fn update_weathering(&mut self, runs: bool) {
-        let level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        let level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         let dt = if runs { crate::simulation::TICK_SECONDS as f32 } else { 0.0 };
         self.weathering.update(dt, level);
     }

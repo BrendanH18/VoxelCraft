@@ -510,21 +510,24 @@ impl Game {
             // v1.5 Track 2: teams decide friendly fire for projectiles.
             p.team = self.player_name(p.id).and_then(|name| self.scoreboard.team_key(&name));
         }
+        let spawn_light = crate::simulation::lighting::SpawnLight::for_dimension(
+            self.dimension,
+            (self.day_time.rem_euclid(1.) * 24000.).floor() as u32,
+            self.weather.rain_level(),
+            self.weather.thunder_level(),
+        );
+        let daylight = match self.dimension {
+            crate::world::terrain::Dimension::Overworld => self.weather.dim(super::sky_state(self.day_time).daylight),
+            crate::world::terrain::Dimension::Custom(_) if self.dimension.has_skylight() => {
+                f32::from(15 - spawn_light.sky_darken) / 15.0
+            }
+            _ => 0.0,
+        };
         entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::for_dimension(
-                self.dimension,
-                (self.day_time.rem_euclid(1.) * 24000.).floor() as u32,
-                self.weather.rain_level(),
-                self.weather.thunder_level(),
-            ),
+            spawn_light,
             players,
-            // The Nether has no sun to burn the undead.
-            daylight: if self.dimension.has_sky() {
-                self.weather.dim(super::sky_state(self.day_time).daylight)
-            } else {
-                0.0
-            },
-            raining: self.weather.is_raining() && self.dimension.has_sky(),
+            daylight,
+            raining: self.weather.is_raining() && self.dimension.can_have_weather(),
             spawning: self.gamerules.bool("spawn_mobs") && (self.host_here() || self.agents.targets().next().is_some()),
             dimension: self.dimension,
         }
@@ -555,8 +558,8 @@ impl Game {
             }
         }
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
-        self.mobs.entities.moon_brightness =
-            [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][self.day_count.rem_euclid(8) as usize];
+        let phase = self.dimension.visual_moon_phase(self.day_count);
+        self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
         self.mobs.entities.clock_time =
             self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
         // The world spawn (Java's respawn data) is an Overworld position.
@@ -574,7 +577,7 @@ impl Game {
         self.mobs.entities.max_entity_cramming = self.gamerules.int("max_entity_cramming");
         self.mobs.entities.mob_loot = self.gamerules.bool("mob_drops");
         self.mobs.entities.neutral_forgive_dead_players = self.gamerules.bool("forgive_dead_players");
-        self.mobs.entities.thundering = self.dimension.has_sky() && self.weather.thunder_level() > 0.9;
+        self.mobs.entities.thundering = self.dimension.can_have_weather() && self.weather.thunder_level() > 0.9;
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;

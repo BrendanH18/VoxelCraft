@@ -1157,7 +1157,11 @@ pub trait MobWorld: BlockSource {
     fn generation_columns_revision(&self) -> Option<u64> {
         None
     }
-    /// Loaded spawner cages and the mob each makes.
+    /// Synthetic worlds can supply just daylight; real levels also have
+    /// the clock tick of the built-in day timeline.
+    fn day_ticks(&self) -> Option<u32> {
+        None
+    }
     fn bee_night(&self, daylight: f32) -> bool {
         daylight < 0.35
     }
@@ -1283,6 +1287,9 @@ impl MobWorld for World {
     fn chest_open_count(&self, p: IVec3) -> u8 {
         self.chest_viewers(self.chest_halves(p).0)
     }
+    fn day_ticks(&self) -> Option<u32> {
+        Some(self.gameplay_day_tick())
+    }
     fn bee_night(&self, daylight: f32) -> bool {
         self.beehives.night.unwrap_or(daylight < 0.35)
     }
@@ -1346,7 +1353,7 @@ impl MobWorld for World {
         self.generator.surface_biome(x, z)
     }
     fn snow_golem_melts(&self, p: IVec3) -> bool {
-        self.generator.dimension == Dimension::Nether || self.biome_at(p).snow_golem_melts()
+        self.generator.dimension.gameplay().snow_golem_melts || self.biome_at(p).snow_golem_melts()
     }
     fn nether_biome(&self, x: i32, z: i32) -> Option<crate::world::nether_biome::NetherBiome> {
         self.generator.nether_biome(x, z)
@@ -1992,7 +1999,7 @@ pub struct Entities {
     /// R11c: owners the bed code woke in the morning, with the ticks left of
     /// the ten their `getSleepTimer()` stays at 100 or more (cats' morning
     /// gifts, [`mob::feline`]).
-    pub(crate) cat_wake: rustc_hash::FxHashMap<PlayerId, u8>,
+    pub(crate) cat_wake: rustc_hash::FxHashMap<PlayerId, (u8, f32)>,
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
     pub max_entity_cramming: i32,

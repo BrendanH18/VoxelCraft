@@ -361,7 +361,7 @@ impl PlayerSession {
         let melts = survival
             && (block == Block::ICE || crate::world::frosted_ice::owns(block.0))
             && !tool.has(Enchantment::SilkTouch)
-            && world.generator.dimension != crate::world::terrain::Dimension::Nether
+            && !world.generator.dimension.water_evaporates()
             && world.get_block(pos - IVec3::Y).is_some_and(crate::content::mining::ice_support);
         // `playerWillDestroy`: doors without the correct tool (or in Creative)
         // and Creative double plants remove their lower half without a drop.

@@ -75,7 +75,7 @@ impl World {
     /// 16x16 column has a 1 in 16 chance per tick that its surface block
     /// is offered the weather falling on it.
     pub(super) fn cauldron_precipitation(&mut self) {
-        if !self.raining || !self.generator.dimension.has_sky() {
+        if !self.raining || !self.generator.dimension.can_have_weather() {
             return;
         }
         let columns: Vec<glam::IVec2> = match self.activity.block_columns() {
@@ -151,10 +151,10 @@ impl World {
         // isn't pointed dripstone), and mud there counts as water.
         let above = p + IVec3::Y * 2;
         let Some(source) = self.get_block(above) else { return };
-        let nether = self.generator.dimension == crate::world::terrain::Dimension::Nether;
+        let evaporates = self.generator.dimension.water_evaporates();
         let lava = if source == Block::LAVA {
             true
-        } else if crate::world::waterlog::holds_source(source) || (source == ob::MUD && !nether) {
+        } else if crate::world::waterlog::holds_source(source) || (source == ob::MUD && !evaporates) {
             false
         } else {
             return;

@@ -199,7 +199,7 @@ impl Entities {
         }
         // `VillagerMakeLove` runs only in the idle activity (`getIdlePackage`).
         let tick = (self.village_time.rem_euclid(1.0) * 24000.0) as u32;
-        let idle = super::villager::schedule_activity(tick, false) == super::villager::Activity::Idle;
+        let idle = self.dimension.villager_activity(tick, false) == super::villager::Activity::Idle;
         let ready = |m: &super::Mob| {
             idle && m.alive()
                 && m.kind == MobKind::Villager

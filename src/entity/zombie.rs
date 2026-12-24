@@ -10,7 +10,9 @@
 //! `max_health`, `follow_range`, `knockback_resistance`) are computed from
 //! them with Java's operation order and ranges.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, monster_spawns};
-use crate::{physics, simulation::difficulty::Difficulty, world::terrain::Dimension};
+#[cfg(test)]
+use crate::world::terrain::Dimension;
+use crate::{physics, simulation::difficulty::Difficulty};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 
@@ -437,14 +439,7 @@ fn spot_ok<W: MobWorld + ?Sized>(
 /// `Monster.isDarkEnoughToSpawn` with each dimension's spawn light, as the
 /// natural spawner applies it.
 fn dark_enough<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: monster_spawns::SpawnRules, rng: &mut Rng) -> bool {
-    match rules.dimension {
-        Dimension::Overworld => monster_spawns::dark_enough(world, cell, rules.light.monster_darken, rng),
-        Dimension::Nether => world.block_light(cell) <= 7,
-        _ => {
-            world.block_light(cell) == 0
-                && world.sky_light_level(cell).is_some_and(|sky| u32::from(sky) <= rng.next_int(32))
-        }
-    }
+    monster_spawns::dark_enough(world, cell, rules.dimension, rules.light.monster_darken, rng)
 }
 
 #[cfg(test)]

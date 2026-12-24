@@ -219,6 +219,13 @@ impl Dimension {
         }
     }
 
+    /// `logical_height` can be zero. In that case there is no y value
+    /// inside the level at which a chorus teleport could land.
+    pub(crate) fn chorus_bounds(self) -> Option<(f64, f64)> {
+        let height = self.logical_height();
+        (height > 0).then(|| (f64::from(self.min_y()), f64::from(self.min_y() + height - 1)))
+    }
+
     pub fn has_fixed_time(self) -> bool {
         match self {
             Self::Custom(d) => d.definition().rules.has_fixed_time,
@@ -243,6 +250,10 @@ impl Dimension {
 
     pub fn has_day_timeline(self) -> bool {
         self.timelines().day
+    }
+
+    pub fn has_early_game_timeline(self) -> bool {
+        self.timelines().early_game
     }
 
     pub fn has_moon_timeline(self) -> bool {

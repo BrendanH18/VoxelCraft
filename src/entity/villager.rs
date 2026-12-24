@@ -1644,7 +1644,7 @@ impl Entities {
                     None => {}
                 }
             }
-            let activity = schedule_activity(tick, m.age < 0);
+            let activity = self.dimension.villager_activity(tick, m.age < 0);
             v.activity = activity;
             // R13: `SetWalkTargetFromBlockMemory` forgets a memory of another
             // dimension when its activity's walk needs it (rest: home; work:

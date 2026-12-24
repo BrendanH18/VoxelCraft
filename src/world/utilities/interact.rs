@@ -13,7 +13,7 @@ use crate::inventory::{Inventory, Stack};
 use crate::item::{Item, ToolKind};
 use crate::player::Player;
 use crate::rules::GameMode;
-use crate::world::{World, block::Block, terrain::Dimension};
+use crate::world::{World, block::Block};
 
 /// What a use did, for adapters' sounds and the host's follow-up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,8 +239,8 @@ pub fn use_block(
         if charges == 0 {
             return None;
         }
-        // `useWithoutItem`: outside the Nether it blows up.
-        if world.generator.dimension != Dimension::Nether {
+        // `useWithoutItem`: only a charged anchor tests the level rule.
+        if !world.generator.dimension.respawn_anchor_works() {
             world.set_block(pos, Block::AIR);
             world.utilities.anchor_blasts.push(pos);
             return Some(Effect::AnchorExploded);

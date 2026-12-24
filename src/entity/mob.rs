@@ -3213,7 +3213,7 @@ impl Mob {
         self.settle_size(world);
         let tick_start = self.pos;
         let ground_start = self.on_ground;
-        self.fast_lava = ctx.dimension == crate::world::terrain::Dimension::Nether;
+        self.fast_lava = ctx.dimension.fast_lava();
         self.advance_swing();
         self.sync_gear();
         let before = self.kind;
@@ -5332,15 +5332,7 @@ impl Mob {
         let in_fire = physics::touches_block(world, self.pos, self.shape(), Block::is_fire);
         let body_protected = matches!(self.kind, MobKind::ZombieHorse | MobKind::ZombieNautilus)
             && self.mount.as_ref().is_some_and(|s| s.slots[1].is_some());
-        let sunburn = self.burns_in_sun()
-            && !body_protected
-            && ctx.daylight > BURN_DAYLIGHT
-            && !ctx.raining
-            && !self.in_water
-            && world.exposed(head);
-        // v1.0 Track 5: `Mob.burnUndead`: anything on the head keeps the
-        // sun off, and a helmet wears instead.
-        let sunburn = sunburn && !(self.alive() && self.sun_blocked(ctx.daylight, rng));
+        let sunburn = self.burns_in_sun() && !body_protected && self.burns_outside(world, ctx, head, rng);
         // v1.9 Track 3: fire and lava's `CLEAR_FREEZE`.
         if in_lava || in_fire {
             self.clear_freeze();

@@ -1,6 +1,6 @@
 //! Java 26.3 sponge traversal (`SpongeBlock.removeWaterBreadthFirstSearch`):
 //! six connected steps, at most 64 accepted water cells.
-use super::{World, block::Block, overworld_blocks as ob, terrain::Dimension};
+use super::{World, block::Block, overworld_blocks as ob};
 use glam::IVec3;
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
@@ -30,7 +30,7 @@ impl World {
     pub(super) fn update_sponges(&mut self, changed: IVec3) {
         // `WetSpongeBlock.onPlace`: a wet sponge dries only when it is placed
         // where water evaporates, not when a neighbour changes.
-        if self.get_block(changed) == Some(ob::WET_SPONGE) && self.generator.dimension == Dimension::Nether {
+        if self.get_block(changed) == Some(ob::WET_SPONGE) && self.generator.dimension.water_evaporates() {
             self.edit(changed, ob::SPONGE, true);
             // R16c: `WET_SPONGE_DRIES` (1, `(1 + r × 0.2) × 0.7`).
             self.block_cue_sound(changed, crate::event_cues::Cue::WetSpongeDries);

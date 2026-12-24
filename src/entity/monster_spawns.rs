@@ -520,21 +520,33 @@ pub(crate) fn legacy_solid(b: Block) -> bool {
     (size(0) + size(1) + size(2)) / 3.0 >= 0.7291666666666666 || size(1) >= 1.0
 }
 
-/// Java's `Monster.isDarkEnoughToSpawn` in the Overworld (`monster_spawn_block_light_limit`
-/// 0, `monster_spawn_light_level` uniform 0..=7): skylight must not beat a
-/// roll out of 32, any block light forbids the spawn, and the darkened
-/// brightness must not beat a roll of 0..=7. Unknown skylight never spawns.
-pub(super) fn dark_enough<W: MobWorld + ?Sized>(world: &W, cell: IVec3, sky_darken: u8, rng: &mut Rng) -> bool {
+/// `Monster.isDarkEnoughToSpawn` checks unattenuated skylight, then
+/// the block light limit and finally the brighter of block and darkened
+/// sky light against the dimension's integer provider.
+pub(super) fn dark_enough<W: MobWorld + ?Sized>(
+    world: &W,
+    cell: IVec3,
+    dimension: Dimension,
+    sky_darken: u8,
+    rng: &mut Rng,
+) -> bool {
+    // Preserve the built-in worlds' random streams. The Nether has no
+    // skylight to test, the End's final threshold is always fifteen.
+    match dimension {
+        Dimension::Nether => return world.block_light(cell) <= 7,
+        Dimension::End => {
+            return world.block_light(cell) == 0
+                && world.sky_light_level(cell).is_some_and(|sky| u32::from(sky) <= rng.next_int(32));
+        }
+        _ => {}
+    }
     let Some(sky) = world.sky_light_level(cell) else { return false };
     if u32::from(sky) > rng.next_int(32) {
         return false;
     }
     let block = world.block_light(cell);
-    if block > 0 {
-        return false;
-    }
-    let raw = sky.saturating_sub(sky_darken).max(block);
-    u32::from(raw) <= rng.next_int(8)
+    block <= dimension.monster_spawn_block_light_limit()
+        && sky.saturating_sub(sky_darken).max(block) <= dimension.monster_spawn_light_level(rng)
 }
 
 /// The light and weather inputs of the spawn rules.
@@ -551,7 +563,9 @@ pub(super) struct SpawnRules {
 /// floor checks: swamps between y 50 and 70 in dim light (chance from the
 /// moon phase), or a slime chunk below y 40 on one attempt in ten.
 fn slime_rules<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules, rng: &mut Rng) -> bool {
-    if world.cave_biome(cell).is_swamp() && cell.y > 50 && cell.y < 70 && rng.next_f32() < 0.5 * rules.moon {
+    let base = rules.dimension.gameplay().surface_slime_spawn_chance;
+    let chance = if rules.dimension.has_moon_timeline() { base.max(0.5 * rules.moon) } else { base };
+    if world.cave_biome(cell).is_swamp() && cell.y > 50 && cell.y < 70 && rng.next_f32() < chance {
         let Some(sky) = world.sky_light_level(cell) else { return false };
         let light = sky.saturating_sub(rules.light.sky_darken).max(world.block_light(cell));
         if u32::from(light) <= rng.next_int(8) {
@@ -574,7 +588,7 @@ fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRul
     if !at.holds_water() || is_redstone_conductor(above) || !below.holds_water() {
         return false;
     }
-    let can_spawn = dark_enough(world, cell, rules.light.monster_darken, rng);
+    let can_spawn = dark_enough(world, cell, rules.dimension, rules.light.monster_darken, rng);
     if world.cave_biome(cell).is_river() {
         rng.next_int(15) == 0 && can_spawn
     } else {
@@ -611,7 +625,7 @@ pub(super) fn monster_spot_ok<W: MobWorld + ?Sized>(
         }
     } else if kind == MobKind::SulfurCube {
         // `checkSulfurCubeSpawnRules` is always true: no light check.
-    } else if !dark_enough(world, cell, rules.light.monster_darken, rng) {
+    } else if !dark_enough(world, cell, rules.dimension, rules.light.monster_darken, rng) {
         return false;
     }
     // v1.9 Track 4: 26.4's `Monster.checkColdVariantSpawnRules` (the
@@ -1241,6 +1255,39 @@ mod tests {
             }
         }
         world
+    }
+
+    #[test]
+    fn custom_light_needs_both_the_block_limit_and_the_sampled_raw_threshold() {
+        use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+        use serde_json::json;
+
+        let dimension = |block, raw| {
+            let stem = json!({"test:light":{
+                "generator":WorldKind::Default.to_json(),
+                "type":{
+                    "has_skylight":true, "has_ceiling":false, "has_ender_dragon_fight":false,
+                    "min_y":-64, "height":384, "logical_height":384, "coordinate_scale":1,
+                    "infiniburn":[], "ambient_light":0,
+                    "monster_spawn_block_light_limit":block, "monster_spawn_light_level":raw
+                }
+            }});
+            Registry::from_text(&stem.to_string()).unwrap().custom()[0]
+        };
+        let mut world = cave_world(true);
+        world.update_block_light();
+        let cell = IVec3::new(41, 40, 0);
+        assert_eq!((world.sky_light(cell), world.block_light(cell)), (Some(0), 13));
+        let mut rng = Rng::new(15);
+        assert!(!dark_enough(&world, cell, dimension(12, 15), 0, &mut rng));
+        assert!(!dark_enough(&world, cell, dimension(15, 12), 0, &mut rng));
+        assert!(dark_enough(&world, cell, dimension(13, 13), 0, &mut rng));
+        let surface = IVec3::new(2, 64, 2);
+        let d = dimension(0, 5);
+        assert_eq!((world.sky_light(surface), world.block_light(surface)), (Some(15), 0));
+        assert!(!(0..64).any(|_| dark_enough(&world, surface, d, 9, &mut rng)));
+        let accepted = (0..64).filter(|_| dark_enough(&world, surface, d, 10, &mut rng)).count();
+        assert!((1..64).contains(&accepted), "still rolls against unattenuated sky: {accepted}");
     }
 
     fn in_room(p: IVec3) -> bool {

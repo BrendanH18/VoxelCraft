@@ -2016,7 +2016,8 @@ impl Entities {
         }
         // `CAN_PILLAGER_PATROL_SPAWN`: the `early_game` timeline and the
         // mushroom fields.
-        if self.clock_time < PATROL_START_TICKS
+        if !ctx.dimension.gameplay().can_pillager_patrol_spawn
+            || (ctx.dimension.has_early_game_timeline() && self.clock_time < PATROL_START_TICKS)
             || world.biome(spawn.x, spawn.z) == crate::world::terrain::Biome::MushroomFields
         {
             return;

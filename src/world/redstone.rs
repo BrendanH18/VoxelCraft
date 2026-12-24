@@ -1229,8 +1229,18 @@ impl World {
         self.redstone.last_updates = self.redstone.order.executed;
     }
 
-    pub(super) fn turtle_hatching_time(&self) -> bool {
-        (0.9..=0.94).contains(&self.redstone.day_time)
+    pub(crate) fn gameplay_day_tick(&self) -> u32 {
+        (self.redstone.day_time * 24_000.0).round() as u32 % 24_000
+    }
+
+    pub(super) fn turtle_egg_progresses(&mut self) -> bool {
+        let dimension = self.generator.dimension;
+        if dimension.builtin_code().is_some() {
+            // Preserve the window and random stream of existing worlds.
+            return (0.9..=0.94).contains(&self.redstone.day_time) || self.one_in(500);
+        }
+        let chance = dimension.turtle_hatch_chance(self.gameplay_day_tick());
+        (self.roll() >> 40) as f32 / 16_777_216.0 < chance
     }
     /// Clock inputs for detectors and hatching: the day fraction, Java's
     /// shared `skyDarken` and the `visual/sun_angle` in degrees.
@@ -2060,6 +2070,12 @@ impl World {
     /// block-entity phase after the entities, where Java's ticker runs
     /// (`DaylightDetectorBlock.tickEntity` → `updateSignalStrength`).
     pub fn tick_daylight_detectors(&mut self) {
+        if !self.generator.dimension.has_skylight() {
+            // `DaylightDetectorBlock.getTicker` is absent. Players can
+            // still flip a detector and update its strength immediately.
+            self.redstone.daylight_due.clear();
+            return;
+        }
         for p in std::mem::take(&mut self.redstone.daylight_due) {
             let Some(Component::Daylight { power, inverted }) = self.get_block(p).and_then(r::component) else {
                 continue;

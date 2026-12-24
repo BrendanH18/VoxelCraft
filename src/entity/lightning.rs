@@ -150,7 +150,7 @@ impl super::Entities {
         self.lightning_remainder += dt.max(0.) * 20.;
         let weather_ticks = (self.lightning_remainder + 1e-9) as u32;
         self.lightning_remainder = (self.lightning_remainder - f64::from(weather_ticks)).max(0.);
-        if world.raining && thundering && ctx.dimension.has_sky() {
+        if world.raining && thundering && ctx.dimension.can_have_weather() {
             for _ in 0..weather_ticks {
                 for c in world.weather_chunks() {
                     if self.rng.next_int(100_000) != 0 {

@@ -477,9 +477,9 @@ impl Game {
         self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
         self.world.rules =
             crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
-        self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
@@ -488,8 +488,7 @@ impl Game {
             self.weather.thunder_level(),
         )
         .sky_darken;
-        let sun_angle =
-            if self.dimension == Dimension::Overworld { crate::simulation::lighting::sun_angle(ticks) } else { 0.0 };
+        let sun_angle = self.dimension.visual_sun_angle(ticks);
         self.world.set_redstone_daylight(self.day_time, darken, sun_angle);
         // v1.10 Track 1: the guests here press plates and hold containers.
         let source = |s: &voxelcraft::session::PlayerSession| crate::world::vibration::EventSource {

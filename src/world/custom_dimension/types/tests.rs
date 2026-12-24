@@ -207,3 +207,169 @@ fn light_providers_have_checked_bounds_and_include_the_endpoints() {
         assert!(LightTest::parse(&bad).is_err(), "{bad}");
     }
 }
+
+fn flat(dimension: Dimension) -> crate::world::World {
+    use crate::world::terrain::Generator;
+    use std::sync::Arc;
+
+    let mut world =
+        crate::world::World::new_headless(Arc::new(Generator::for_dimension(10, dimension)), Default::default(), 2);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            world.load_test_column(glam::IVec2::new(x, z), 63);
+        }
+    }
+    world.update_block_light();
+    world
+}
+
+#[test]
+fn propagated_sky_water_buckets_sponges_and_lava_obey_independent_rules() {
+    use crate::entity::MobWorld;
+    use crate::survival_items::bucket;
+    use crate::world::{block::Fluid, overworld_blocks as ob};
+    use glam::IVec3;
+
+    let mut rules = inline();
+    rules["has_ceiling"] = true.into();
+    rules["attributes"] = json!({
+        "gameplay/water_evaporates":true, "gameplay/fast_lava":true, "gameplay/snow_golem_melts":true
+    });
+    let mut world = flat(level(&rules));
+    let at = IVec3::new(4, 64, 4);
+    assert_eq!(world.sky_light(at), Some(15), "a ceiling can still admit skylight");
+    assert_eq!(world.sky_light(at - IVec3::Y), Some(0));
+    assert!(world.snow_golem_melts(at));
+    assert_eq!(bucket::empty_at(&mut world, at, Block::WATER, None), Some(bucket::Effect::Evaporated { at }));
+    assert_eq!(world.get_block(at), Some(Block::AIR));
+    world.set_block(at, ob::WET_SPONGE);
+    assert_eq!(world.get_block(at), Some(ob::SPONGE));
+    let flow = world.flow_of(Fluid::Lava);
+    assert_eq!((flow.every, flow.slope, flow.drop_off), (2, 4, 1));
+
+    rules["has_skylight"] = false.into();
+    rules["attributes"] = json!({});
+    let mut world = flat(level(&rules));
+    assert_eq!(world.sky_light(at), Some(0));
+    assert_eq!(
+        bucket::empty_at(&mut world, at, Block::WATER, None),
+        Some(bucket::Effect::Poured { at, fluid: Block::WATER })
+    );
+    assert_eq!(world.get_block(at), Some(Block::WATER));
+    let flow = world.flow_of(Fluid::Lava);
+    assert_eq!((flow.every, flow.slope, flow.drop_off), (6, 2, 2));
+}
+
+#[test]
+fn anchors_charge_anywhere_then_set_spawn_or_explode_according_to_type() {
+    use crate::entity::Entities;
+    use crate::inventory::{Inventory, Stack};
+    use crate::player::Player;
+    use crate::rules::GameMode;
+    use crate::world::utilities::{
+        interact::{Effect, use_block},
+        respawn_anchor,
+    };
+    use glam::IVec3;
+
+    let at = IVec3::new(4, 64, 4);
+    let player = Player::new((at + IVec3::Z).as_dvec3());
+    for works in [true, false] {
+        let mut rules = inline();
+        rules["attributes"] = json!({"gameplay/respawn_anchor_works":works});
+        let mut world = flat(level(&rules));
+        let mut entities = Entities::new(4);
+        let mut inventory = Inventory::default();
+        let mut interact = |world: &mut crate::world::World, inventory: &mut Inventory| {
+            use_block(world, &mut entities, &player, inventory, 0, GameMode::Survival, at, IVec3::Y)
+        };
+        world.set_block(at, respawn_anchor(0));
+        assert_eq!(interact(&mut world, &mut inventory), None);
+        inventory.slots[0] = Some(Stack::new(Block::GLOWSTONE, 1));
+        assert_eq!(interact(&mut world, &mut inventory), Some(Effect::AnchorCharged));
+        assert!(inventory.slots[0].is_none());
+        assert_eq!(world.get_block(at), Some(respawn_anchor(1)));
+        assert_eq!(world.anchor_respawn(at).is_some(), works);
+        if works {
+            assert_eq!(interact(&mut world, &mut inventory), Some(Effect::AnchorSpawn));
+            assert_eq!(world.get_block(at), Some(respawn_anchor(1)));
+            assert!(world.use_anchor_respawn(at).is_some());
+            assert_eq!(world.get_block(at), Some(respawn_anchor(0)));
+        } else {
+            assert_eq!(interact(&mut world, &mut inventory), Some(Effect::AnchorExploded));
+            assert_eq!(world.get_block(at), Some(Block::AIR));
+        }
+    }
+}
+
+#[test]
+fn day_tracks_apply_modifiers_on_top_of_static_attributes() {
+    use crate::entity::villager::Activity;
+    use crate::world::bees::rest_time;
+
+    let mut rules = inline();
+    rules["attributes"] = json!({
+        "gameplay/turtle_egg_hatch_chance":0.125,"gameplay/cat_waking_up_gift_chance":0.25,
+        "gameplay/baby_villager_activity":"minecraft:play","gameplay/villager_activity":"work"
+    });
+    let plain = level(&rules);
+    assert_eq!(plain.villager_activity(18000, true), Activity::Play);
+    assert_eq!(plain.villager_activity(18000, false), Activity::Work);
+    assert_eq!(plain.turtle_hatch_chance(21500), 0.125);
+    assert_eq!(plain.cat_gift_chance(0), 0.25);
+    assert!(!rest_time(plain, 18000) && !plain.monsters_burn(6000));
+    rules["timelines"] = json!(["minecraft:day", "minecraft:villager_schedule"]);
+    let day = level(&rules);
+    assert!(day.monsters_burn(12541) && !day.monsters_burn(12542));
+    assert!(rest_time(day, 23459) && !rest_time(day, 23460));
+    assert_eq!(day.villager_activity(18000, false), Activity::Rest);
+    assert_eq!(day.villager_activity(18000, true), Activity::Rest);
+    assert_eq!(day.turtle_hatch_chance(21061), 0.125);
+    assert_eq!(day.turtle_hatch_chance(21062), 1.0);
+    assert_eq!(day.turtle_hatch_chance(21905), 0.125);
+    assert_eq!(day.cat_gift_chance(361), 0.7);
+    assert_eq!(day.cat_gift_chance(362), 0.25);
+    assert_eq!(day.cat_gift_chance(23667), 0.7);
+    rules["attributes"]["gameplay/monsters_burn"] = true.into();
+    rules["attributes"]["gameplay/bees_stay_in_hive"] = true.into();
+    let force = level(&rules);
+    assert!(force.monsters_burn(18000) && rest_time(force, 6000));
+}
+
+#[test]
+fn zero_logical_height_has_no_portal_or_chorus_landing() {
+    use crate::{content::chorus, physics::Shape};
+    use glam::IVec3;
+
+    let mut v = inline();
+    assert_eq!(level(&v).chorus_bounds(), Some((-64.0, 63.0)));
+    v["logical_height"] = 0.into();
+    let d = level(&v);
+    assert_eq!(d.chorus_bounds(), None);
+    let mut world = flat(d);
+    let at = IVec3::new(4, 64, 4);
+    assert!(world.create_portal(at, true).is_none());
+    let landing = chorus::teleport_target(&world, at.as_dvec3(), Shape::new(0.3, 1.8), &mut || 0.5, &|_, _| false);
+    assert!(landing.is_none());
+}
+
+#[test]
+fn an_explicit_infiniburn_floor_and_the_portal_piglin_switch_work_in_the_world() {
+    use glam::IVec3;
+
+    let mut v = inline();
+    v["infiniburn"] = json!(["minecraft:stone"]);
+    for enabled in [false, true] {
+        v["attributes"] = json!({"gameplay/nether_portal_spawns_piglin":enabled});
+        let mut world = flat(level(&v));
+        let at = IVec3::new(4, 64, 4);
+        world.set_block(at - IVec3::Y, Block::STONE);
+        world.set_block(at, Block::fire(15));
+        world.tick_fire_block(at, 15);
+        assert!(world.get_block(at).is_some_and(Block::is_fire));
+        for _ in 0..16000 {
+            world.tick_portal(at);
+        }
+        assert_eq!(!world.portal_piglins.is_empty(), enabled);
+    }
+}

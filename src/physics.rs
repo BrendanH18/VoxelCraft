@@ -74,7 +74,7 @@ impl BlockSource for World {
     }
 
     fn fast_lava(&self) -> bool {
-        self.generator.dimension == crate::world::terrain::Dimension::Nether
+        self.generator.dimension.fast_lava()
     }
 
     fn block_biome(&self, p: IVec3) -> Option<crate::world::terrain::Biome> {

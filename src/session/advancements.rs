@@ -1157,7 +1157,9 @@ impl PlayerSession {
         // `ServerPlayer.startSleepInBed`, in a bed that sets the spawn.
         let bed = self.sleeping_bed();
         if bed != std::mem::replace(&mut self.watch.bed, bed)
-            && bed.and_then(|p| world.get_block(p)).is_some_and(Block::is_bed)
+            && let Some(block) = bed.and_then(|p| world.get_block(p))
+            && crate::world::dismount::is_sleep_head(block)
+            && dimension.can_respawn_at_bed(!block.is_bed(), world.sky_darken())
         {
             self.record(Trigger::SleptInBed.fact());
         }

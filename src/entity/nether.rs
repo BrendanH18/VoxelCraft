@@ -3491,6 +3491,44 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_type_can_keep_piglins_brutes_and_hoglins_safe_on_overworld_land() {
+        use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+        let level = |zombify: bool| {
+            let stem = serde_json::json!({"test:plain":{
+                "generator":WorldKind::Default.to_json(),
+                "type":{
+                    "has_skylight":true, "has_ceiling":false, "has_ender_dragon_fight":false,
+                    "min_y":-64, "height":384, "logical_height":384, "coordinate_scale":1,
+                    "infiniburn":[], "ambient_light":0, "monster_spawn_block_light_limit":0,
+                    "monster_spawn_light_level":7, "attributes":{"gameplay/piglins_zombify":zombify}
+                }
+            }});
+            Registry::from_text(&stem.to_string()).unwrap().custom()[0]
+        };
+        let world = Grid::flat(10);
+        let mut ctx = nether(vec![player(DVec3::new(60.0, 10.0, 0.5))]);
+        for (kind, after) in [
+            (MobKind::Piglin, MobKind::ZombifiedPiglin),
+            (MobKind::PiglinBrute, MobKind::ZombifiedPiglin),
+            (MobKind::Hoglin, MobKind::Zoglin),
+        ] {
+            let mut entities = Entities::new(2);
+            entities.spawn(kind, DVec3::new(0.5, 10.0, 0.5));
+            let n = entities.mobs[0].nether.as_mut().unwrap();
+            n.immune = false;
+            n.zombify = ZOMBIFY_TIME - 0.01;
+            ctx.dimension = level(false);
+            run(&mut entities, &world, &ctx, 0.5);
+            assert_eq!(entities.mobs[0].kind, kind);
+            assert_eq!(entities.mobs[0].nether.as_ref().unwrap().zombify, 0.0);
+            ctx.dimension = level(true);
+            entities.mobs[0].nether.as_mut().unwrap().zombify = ZOMBIFY_TIME - 0.01;
+            run(&mut entities, &world, &ctx, 0.5);
+            assert_eq!(entities.mobs[0].kind, after);
+        }
+    }
+
+    #[test]
     fn zombified_piglins_keep_the_converted_main_hand_and_its_damage() {
         let world = Grid::flat(10);
         let overworld = Ctx {

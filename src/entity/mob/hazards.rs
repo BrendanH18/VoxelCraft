@@ -413,16 +413,63 @@ impl Mob {
         }
     }
 
+    /// The dimension attribute enables the attempt. Java tests the local
+    /// light at eye height, then actual sky exposure and the wet/cold states.
+    pub(super) fn burns_outside<W: super::MobWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        ctx: &super::Ctx,
+        head: glam::IVec3,
+        rng: &mut super::Rng,
+    ) -> bool {
+        if ctx.dimension.builtin_code().is_some() {
+            // Preserve the existing sunlight check and helmet RNG on built-in levels.
+            return ctx.daylight > super::BURN_DAYLIGHT
+                && !ctx.raining
+                && !self.in_water
+                && world.exposed(head)
+                && !(self.alive() && self.sun_blocked(ctx.daylight, rng));
+        }
+        let active = world.day_ticks().map_or_else(
+            || {
+                ctx.dimension.gameplay().monsters_burn
+                    || (ctx.dimension.has_day_timeline() && ctx.daylight > super::BURN_DAYLIGHT)
+            },
+            |ticks| ctx.dimension.monsters_burn(ticks),
+        );
+        if !active || !self.alive() || !ctx.dimension.has_skylight() {
+            return false;
+        }
+        let eye = self.look_eye().floor().as_ivec3();
+        let brightness = self.light_magic_value(world, ctx);
+        brightness > 0.5
+            && rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
+            && !self.in_water
+            && !world.rains_on(eye)
+            && !self.was_in_powder_snow
+            && world.sky_light_level(eye) == Some(15)
+            && !self.wear_sun_blocker(rng)
+    }
+
     /// `Mob.burnUndead`'s sun blocker: on a sun-burn tick (`isSunBurnTick`'s
     /// chance at `brightness`, drawn here), the head item takes
     /// `nextInt(2)` points (through Unbreaking) and breaks at full damage.
     /// Returns whether something on the head kept the sun off.
     pub(super) fn sun_blocked(&mut self, brightness: f32, rng: &mut super::Rng) -> bool {
         use super::super::equipment::Slot;
+        if self.equipment.get(Slot::Head).is_none() {
+            return false;
+        }
+        if rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0 {
+            self.wear_sun_blocker(rng);
+        }
+        true
+    }
+
+    fn wear_sun_blocker(&mut self, rng: &mut super::Rng) -> bool {
+        use super::super::equipment::Slot;
         let Some(head) = self.equipment.get(Slot::Head).copied() else { return false };
-        if rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
-            && let Some(max) = head.durability()
-        {
+        if let Some(max) = head.durability() {
             let points = rng.next_int(2) as u16;
             let worn = (0..points).filter(|_| crate::enchant::wears(head.enchants, true, rng.next_f32())).count();
             let mut head = head;

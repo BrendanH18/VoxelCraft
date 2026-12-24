@@ -1933,7 +1933,7 @@ impl World {
         // Match the weather renderer: dry biomes stay clear, and cold
         // biomes and high ground get snow.
         self.raining
-            && self.generator.dimension.has_sky()
+            && self.generator.dimension.can_have_weather()
             && self.sky_exposed(p)
             && self.snow_line_at(p.x, p.z).is_some_and(|line| {
                 // Like the weather sheets: snow or rain by the column's ground.

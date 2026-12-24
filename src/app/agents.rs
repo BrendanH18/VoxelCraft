@@ -692,15 +692,13 @@ impl Game {
                             return Err("player is dead; respawn first".into());
                         }
                         Command::Sleep => {}
-                        // R15c (ENV-05): the End's own clock there.
-                        Command::Time(t) if self.dimension == crate::world::terrain::Dimension::End => {
-                            self.end_clock = (t * 24_000.0).round().max(0.0) as i64;
+                        Command::Time(_) | Command::TimeAdd(_) => {
+                            self.host_command(command)?;
                         }
-                        Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
-                            self.end_clock = self.end_clock.saturating_add(ticks).max(0);
+                        Command::TimeQuery(_) => {
+                            let message = self.host_command(command)?;
+                            return Ok(Some(json!({"ok":true,"version":VERSION,"message":message})));
                         }
-                        Command::Time(t) => self.day_time = t.rem_euclid(1.0),
-                        Command::TimeAdd(ticks) => self.add_time_ticks(ticks),
                         Command::Weather(kind, duration) => self.apply_weather(kind, duration),
                         // v1.1 Track 1 (PLY-03c): once the bed's ground is in.
                         Command::Respawn => {

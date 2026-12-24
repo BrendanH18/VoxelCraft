@@ -11,7 +11,7 @@ use crate::{
     player::Player,
     potion::Potion,
     rules::GameMode,
-    world::{World, block::Block, terrain::Dimension, waterlog},
+    world::{World, block::Block, waterlog},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,7 +292,7 @@ pub fn empty_at(world: &mut World, at: IVec3, fluid: Block, retry: Option<(IVec3
             None => None,
         };
     }
-    if water && world.generator.dimension == Dimension::Nether {
+    if water && world.generator.dimension.water_evaporates() {
         world.particles.push(crate::particles::evaporation(at));
         return Some(Effect::Evaporated { at });
     }

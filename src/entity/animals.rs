@@ -1470,7 +1470,12 @@ impl Entities {
     /// Java's gift comes from each cat whose `CatRelaxOnOwnerGoal` stops
     /// then (`mob::feline`); `_pos` is no longer needed.
     pub fn cat_morning_gifts(&mut self, owner: PlayerId, _pos: DVec3) {
-        self.cat_wake.insert(owner, 10);
+        self.cat_wake_with_chance(owner, 0.7);
+    }
+
+    /// Remember the chance at the wake-up tick for cats whose goal stops later.
+    pub fn cat_wake_with_chance(&mut self, owner: PlayerId, chance: f32) {
+        self.cat_wake.insert(owner, (10, chance));
     }
     pub(super) fn tick_companions<W: MobWorld + ?Sized>(
         &mut self,

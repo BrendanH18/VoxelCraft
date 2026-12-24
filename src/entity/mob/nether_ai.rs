@@ -8,6 +8,7 @@ use super::brain_walk::{Walk, WalkTo};
 use super::{ATTACK_RANGE, Ai, Ctx, EntityEvent, Mob, MobKind, MobSound, MobWorld, Rng, line_of_sight};
 use crate::entity::nether::{Flee, Foe, Goal, LavaGoal, Weapon, ZOMBIFY_TIME};
 use crate::world::block::Block;
+#[cfg(test)]
 use crate::world::terrain::Dimension;
 
 /// Crossbow piglins shoot from Java's 8 blocks and back away inside 5.
@@ -75,7 +76,7 @@ impl Mob {
             n.foe = None;
         }
         // Java's `isConverting`: outside a piglin-safe dimension.
-        if ctx.dimension != Dimension::Nether && !n.immune {
+        if ctx.dimension.gameplay().piglins_zombify && !n.immune {
             n.zombify += dt;
             if n.zombify >= ZOMBIFY_TIME {
                 n.convert = true;

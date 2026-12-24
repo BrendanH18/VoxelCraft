@@ -720,13 +720,14 @@ impl Entities {
         // level's dimension's (the Nether's 0 to 127, the End's 0 to 255).
         // A Nether-biome world outside a dimension (a test) is the Nether.
         let here = self.mobs[i].pos;
-        let dimension = if w.nether_biome_at(here.floor().as_ivec3()).is_some() {
-            crate::world::terrain::Dimension::Nether
-        } else {
-            self.dimension
-        };
+        let dimension =
+            if self.dimension.builtin_code().is_some() && w.nether_biome_at(here.floor().as_ivec3()).is_some() {
+                crate::world::terrain::Dimension::Nether
+            } else {
+                self.dimension
+            };
         let floor = dimension.min_y();
-        let (lo, hi) = (f64::from(floor), f64::from(floor + dimension.logical_height() - 1));
+        let Some((lo, hi)) = dimension.chorus_bounds() else { return false };
         // v1.2 Track 4: `level.noCollision(aabb)` also asks the entities a
         // box collides with (`canBeCollidedWith(null)`: boats, living
         // shulkers, still happy ghasts), as they stand now.

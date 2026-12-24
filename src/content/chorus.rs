@@ -200,8 +200,7 @@ pub fn teleport_target_within(
 ) -> Option<DVec3> {
     // v1.2 Track 4: `getMinY() + getLogicalHeight() - 1` (the Nether's 127,
     // not its 255 build top).
-    let floor = world.min_y();
-    let (lo, hi) = (f64::from(floor), f64::from(floor + world.generator.dimension.logical_height() - 1));
+    let (lo, hi) = world.generator.dimension.chorus_bounds()?;
     for _ in 0..TRIES {
         let x = from.x + (next() - 0.5) * diameter;
         let y = (from.y + (next() - 0.5) * diameter).clamp(lo, hi);

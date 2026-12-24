@@ -121,17 +121,12 @@ pub(in crate::entity) fn spot_ok<W: MobWorld + ?Sized>(
     }
     let light = |rng: &mut Rng| match (kind.category(), rules.dimension) {
         // `Monster.isDarkEnoughToSpawn` by the dimension's numbers.
-        (MobCategory::Monster, Dimension::Overworld) => {
-            monster_spawns::dark_enough(world, cell, rules.light.monster_darken, rng)
-        }
-        (MobCategory::Monster, Dimension::Nether) => world.block_light(cell) <= 7,
-        (MobCategory::Monster, Dimension::End) => {
-            world.block_light(cell) == 0
-                && world.sky_light_level(cell).is_some_and(|sky| u32::from(sky) <= rng.next_int(32))
+        (MobCategory::Monster, dimension) => {
+            monster_spawns::dark_enough(world, cell, dimension, rules.light.monster_darken, rng)
         }
         // `Animal.isBrightEnoughToSpawn`. The Nether and the End have no
         // daylight, and Java spawns no animal there that asks for it.
-        (_, Dimension::Overworld) => {
+        (_, Dimension::Overworld | Dimension::Custom(_)) => {
             world.sky_light_level(cell).is_some_and(|sky| sky.max(world.block_light(cell)) > 8)
         }
         _ => true,

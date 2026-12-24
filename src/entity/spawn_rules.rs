@@ -99,16 +99,9 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
         if let Some(ok) = own {
             return ok && ground_ok(world, kind, cell);
         }
-        if rules.dimension != Dimension::Overworld {
-            let light_ok = match kind {
-                _ if rules.dimension == Dimension::Nether => world.block_light(cell) <= 7,
-                // End's monster_spawn_light_level is a constant 15.
-                _ => {
-                    world.block_light(cell) == 0
-                        && world.sky_light_level(cell).is_some_and(|sky| u32::from(sky) <= rng.next_int(32))
-                }
-            };
-            return light_ok && ground_ok(world, kind, cell);
+        if matches!(rules.dimension, Dimension::Nether | Dimension::End) {
+            return monster_spawns::dark_enough(world, cell, rules.dimension, rules.light.monster_darken, rng)
+                && ground_ok(world, kind, cell);
         }
         if kind == MobKind::Pillager {
             return world.block_light(cell) <= 8 && ground_ok(world, kind, cell);

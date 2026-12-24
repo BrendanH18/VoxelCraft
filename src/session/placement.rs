@@ -9,9 +9,7 @@ use crate::{
         World,
         block::{Block, Facing, RenderKind},
         colour_blocks::{self as cb, candle, straw_bed},
-        overworld_blocks as ob, petals, slab_stair_states as ss,
-        terrain::Dimension,
-        waterlog,
+        overworld_blocks as ob, petals, slab_stair_states as ss, waterlog,
     },
 };
 use glam::{DVec3, IVec3};
@@ -551,7 +549,7 @@ impl PlayerSession {
                     {
                         return Err("placement intersects a player or occupied partner cell");
                     }
-                    if block.is_water() && world.generator.dimension == Dimension::Nether {
+                    if block.is_water() && world.generator.dimension.water_evaporates() {
                         world.particles.push(crate::particles::evaporation(at));
                         return Ok(Outcome::WaterEvaporated { player: self.id, cell: at });
                     }

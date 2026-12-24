@@ -1601,7 +1601,7 @@ impl Mob {
 /// R12d: `Level.isBrightOutside`: a dimension with a day clock (the
 /// Overworld) and a sky darkening below 4.
 pub(crate) fn bright_outside(ctx: &Ctx) -> bool {
-    ctx.dimension == crate::world::terrain::Dimension::Overworld && ctx.spawn_light.sky_darken < 4
+    !ctx.dimension.has_fixed_time() && ctx.spawn_light.sky_darken < 4
 }
 
 /// `SpiderTargetGoal` and `SpiderAttackGoal`: the spider's

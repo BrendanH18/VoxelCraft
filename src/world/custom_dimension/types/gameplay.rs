@@ -145,12 +145,14 @@ impl Gameplay {
         for (name, value) in attrs.as_object().ok_or("attributes: expected an object")? {
             let id = bare(name);
             if !seen.insert(id) {
-                return Err(format!("duplicate environment attribute {name:?}"));
+                return Err(format!("attributes: duplicate environment attribute {name:?}"));
             }
             if id.starts_with("visual/") || id.starts_with("audio/") {
                 continue;
             }
-            let key = id.strip_prefix("gameplay/").ok_or_else(|| format!("unknown environment attribute {name:?}"))?;
+            let key = id
+                .strip_prefix("gameplay/")
+                .ok_or_else(|| format!("attributes: unknown environment attribute {name:?}"))?;
             out.apply(key, value).map_err(|e| format!("attributes.{name}: {e}"))?;
         }
         Ok(out)
@@ -289,6 +291,24 @@ impl Dimension {
     /// spawn rule at the time of respawn, including `when_dark`.
     pub fn can_respawn_at_bed(self, straw: bool, sky_darken: u8) -> bool {
         self.bed_rule(straw).can_set_spawn(!self.has_fixed_time() && sky_darken >= 4)
+    }
+
+    pub fn cat_gift_chance(self, ticks: u32) -> f32 {
+        let base = self.gameplay().cat_waking_up_gift_chance;
+        if self.has_day_timeline() && crate::simulation::sleep::cats_bring_gifts(ticks) { base.max(0.7) } else { base }
+    }
+
+    pub fn monsters_burn(self, ticks: u32) -> bool {
+        self.gameplay().monsters_burn || (self.has_day_timeline() && !(12542..23460).contains(&(ticks % 24000)))
+    }
+
+    pub fn turtle_hatch_chance(self, ticks: u32) -> f32 {
+        let base = self.gameplay().turtle_egg_hatch_chance;
+        if self.has_day_timeline() {
+            base.max(if (21062..21905).contains(&(ticks % 24000)) { 1.0 } else { 0.002 })
+        } else {
+            base
+        }
     }
 
     pub fn villager_activity(self, tick: u32, baby: bool) -> Activity {

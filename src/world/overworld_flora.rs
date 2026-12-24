@@ -329,11 +329,10 @@ impl World {
             // Mycelium is a `SpreadingSnowyBlock` like grass (snowy too,
             // v1.2 Track 8).
             1903 | 31472 => self.tick_spreader(p, ob::MYCELIUM),
-            // Java: three random-tick stages, always progressing in the
-            // narrow pre-dawn window (21600..22560), otherwise 1/500.
+            // Three random-tick stages. The day timeline raises the hatch chance before dawn.
             1976..=1979 | 2150..=2157 => {
                 let sand = self.get_block(p - IVec3::Y).is_some_and(|b| b == Block::SAND || b == Block::RED_SAND);
-                if sand && (self.turtle_hatching_time() || self.one_in(500)) {
+                if sand && self.turtle_egg_progresses() {
                     let count = ob::egg_count(b).unwrap();
                     let stage = ob::egg_stage(b).unwrap();
                     // v1.0 Track 9: `TurtleEggBlock.randomTick` posts
