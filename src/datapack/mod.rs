@@ -47,6 +47,9 @@ pub struct PackManager {
     /// Shared across this world's levels, dropped with the pack selection.
     pub(crate) templates: crate::commands::template::Templates,
     config: DataPackConfig,
+    /// A temporary vanilla-only recovery session must not silently replace
+    /// the choice that determines which terrain will generate next time.
+    recovery: Option<DataPackConfig>,
     packs: Arc<DataPacks>,
     /// A checked selection shares its parsed loot with the game and
     /// command contexts. Inspection-only loads have no checked copy.
@@ -73,6 +76,7 @@ impl PackManager {
             dimensions: Default::default(),
             templates: Default::default(),
             config: DataPackConfig::default(),
+            recovery: None,
             packs: Arc::new(DataPacks::vanilla()),
             checked_loot: None,
             pending: None,
@@ -99,6 +103,7 @@ impl PackManager {
         Self {
             repository,
             config,
+            recovery: None,
             packs,
             templates: Default::default(),
             dimensions: Default::default(),
@@ -112,9 +117,14 @@ impl PackManager {
         active::install_checked(self.packs.clone(), self.checked_loot.clone());
     }
 
-    /// The `DataPacks` the world saves.
+    /// The effective selection of this session.
     pub fn config(&self) -> &DataPackConfig {
         &self.config
+    }
+
+    /// The selection for the next normal open, including its priority order.
+    pub fn config_for_save(&self) -> &DataPackConfig {
+        self.recovery.as_ref().unwrap_or(&self.config)
     }
 
     pub fn packs(&self) -> &Arc<DataPacks> {

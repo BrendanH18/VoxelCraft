@@ -57,6 +57,62 @@ fn run(game: &mut Game, text: &str) {
 }
 
 #[test]
+fn safe_mode_keeps_the_generator_selected_by_pack_order_and_exclusions() {
+    use voxelcraft::datapack::DataPackConfig;
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("recovered-room");
+    let vanilla = || Arc::new(Installed::none());
+    let pack = workshop(&f);
+    let room = fs::read_to_string(pack.join(STEM)).unwrap();
+    // Two higher alphabetical names both replace the floor. One is below
+    // workshop in the actual stack, and the other is explicitly disabled.
+    for (name, floor) in [("yellow", "gold_block"), ("zebra", "obsidian")] {
+        let other = pack.parent().unwrap().join(name);
+        fs::create_dir_all(other.join(STEM).parent().unwrap()).unwrap();
+        fs::copy(pack.join("pack.mcmeta"), other.join("pack.mcmeta")).unwrap();
+        fs::write(other.join(STEM), room.replace("light_blue_concrete", floor)).unwrap();
+    }
+    let selection = DataPackConfig {
+        enabled: vec!["vanilla".into(), "file/yellow".into(), "file/workshop".into()],
+        disabled: vec!["file/zebra".into()],
+    };
+    let storage = Storage::new(f.0.join("world"));
+    let mut game = open(&f, &[], false, vanilla());
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    storage.set_props(&[("datapacks", &selection.serialize())]).unwrap();
+    let meta = pack.join("pack.mcmeta");
+    let original = fs::read(&meta).unwrap();
+    fs::write(&meta, "{").unwrap();
+    let mut safe = open(&f, &[], true, vanilla());
+    assert_eq!(safe.data_packs.config(), &DataPackConfig::default());
+    assert_eq!(Dimension::from_id(ROOM), None);
+    let failed = safe.run_server_command(None, PermissionLevel::Owners, "reload");
+    assert!(!failed.errors.is_empty());
+    safe.save();
+    assert_eq!(safe.save_error, None);
+    drop(safe);
+    assert_eq!(DataPackConfig::deserialize(&storage.load_level().unwrap().props["datapacks"]), selection);
+    fs::write(&meta, original).unwrap();
+    let mut game = open(&f, &[], false, vanilla());
+    assert_eq!(game.data_packs.config(), &selection);
+    run(&mut game, "function workshop:visit");
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    assert_eq!(game.world.get_block(IVec3::new(0, 63, 0)), Block::from_name("light_blue_concrete"));
+    drop(game);
+    // A successful explicit reload also follows the saved order.
+    let mut repaired = open(&f, &[], true, vanilla());
+    run(&mut repaired, "reload");
+    repaired.apply_data_pack_reload();
+    assert_eq!(repaired.data_packs.config(), &selection);
+    assert_eq!(repaired.data_packs.config_for_save(), &selection);
+}
+
+#[test]
 fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     if !crate::app::isolated_pack_test() {
         return;

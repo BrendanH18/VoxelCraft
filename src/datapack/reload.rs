@@ -86,15 +86,20 @@ impl Candidate {
 }
 
 impl PackManager {
-    /// Explicit recovery. Keep the pack folder available to commands,
-    /// but load only vanilla and leave the disabled list empty so a
-    /// repaired pack can be discovered on the next ordinary open. No
-    /// mod's data counts either (v1.13 Track 8), after a `/reload` too.
+    /// Vanilla-only recovery for a world with no saved selection.
     pub fn safe_mode(dir: &std::path::Path) -> Self {
+        Self::recover(dir, DataPackConfig::default())
+    }
+
+    /// Load only vanilla. Keep the saved order and exclusions for the next
+    /// ordinary open or explicit reload. No mod data is available in this
+    /// session, even after a successful reload.
+    pub fn recover(dir: &std::path::Path, saved: DataPackConfig) -> Self {
         let mut manager = Self::none();
         manager.repository = Repository::new(Some(dir.join(super::DATAPACK_DIR)));
         manager.repository.reload();
         manager.repository.set_selected(&manager.config.enabled);
+        manager.recovery = Some(saved);
         manager
     }
 
@@ -132,12 +137,23 @@ impl PackManager {
     /// the enabled list, even if a file disappeared during discovery.
     pub(crate) fn request_reload(&mut self, selected: Option<&[String]>) -> Result<(), String> {
         let (current, config) =
-            self.pending.as_ref().map_or((&self.repository, &self.config), |p| (&p.repository, &p.config));
+            self.pending.as_ref().map_or((&self.repository, self.config_for_save()), |p| (&p.repository, &p.config));
         let mut next = current.clone();
         let ids = match selected {
             Some(ids) => {
                 next.reload();
                 ids.to_vec()
+            }
+            None if self.recovery.is_some() && self.pending.is_none() => {
+                // Re-discover repaired packs in saved priority order. A
+                // failed recovery must not commit a partial selection.
+                next.configure(config, |line| log::info!("{line}"));
+                let problems = next.discovery_problems(&config.enabled);
+                if !problems.is_empty() {
+                    log::warn!("Failed to reload data packs:\n{}", problems.join("\n"));
+                    return Err("Reload failed; keeping old data".into());
+                }
+                next.selected_ids().to_vec()
             }
             None => next.discover_new(&config.disabled),
         };
@@ -147,7 +163,9 @@ impl PackManager {
             // Reading fresh metadata for enable/disable must not implicitly
             // disable other packs just copied into the folder. They are
             // still new when the next /reload discovers them.
-            next_config.disabled.retain(|id| config.disabled.contains(id) || current.is_selected(id));
+            next_config
+                .disabled
+                .retain(|id| config.disabled.contains(id) || config.enabled.contains(id) || current.is_selected(id));
         }
         let candidate = Self::check_selection(current, next, next_config, &ids).map_err(|problems| {
             log::warn!("Failed to reload data packs:\n{}", problems.join("\n"));
@@ -194,6 +212,7 @@ impl PackManager {
         let candidate = *self.pending.take()?;
         self.repository = candidate.repository;
         self.config = candidate.config;
+        self.recovery = None;
         self.packs = candidate.packs;
         self.templates = Default::default();
         let loot = Arc::new(candidate.loot);

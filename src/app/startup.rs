@@ -129,9 +129,17 @@ impl WorldData {
 
     pub(super) fn safe_mode(storage: &Storage, existing: Option<LevelInfo>) -> Self {
         log::warn!("Safe Mode: loading only the vanilla data pack");
-        let data_packs = voxelcraft::datapack::PackManager::safe_mode(storage.dir());
+        let data_packs =
+            voxelcraft::datapack::PackManager::recover(storage.dir(), Self::saved_packs(existing.as_ref()));
         let loot = Arc::new(voxelcraft::loot_data::Registries::from_packs(data_packs.packs()));
         Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin(), safe_mode: true }
+    }
+
+    fn saved_packs(existing: Option<&LevelInfo>) -> voxelcraft::datapack::DataPackConfig {
+        existing
+            .and_then(|level| level.props.get("datapacks"))
+            .map(|text| voxelcraft::datapack::DataPackConfig::deserialize(text))
+            .unwrap_or_default()
     }
 
     pub(super) fn open(
@@ -154,12 +162,7 @@ impl WorldData {
         let (data_packs, loot, dialogs) = if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {
             copy_new_packs(&choice.dir, &storage.dir().join(DATAPACK_DIR), || load(&choice.config))?
         } else {
-            let saved = existing
-                .as_ref()
-                .and_then(|level| level.props.get("datapacks"))
-                .map(|text| DataPackConfig::deserialize(text))
-                .unwrap_or_default();
-            load(&saved)?
+            load(&Self::saved_packs(existing.as_ref()))?
         };
         for d in data_packs.dimensions.custom() {
             if crate::world::storage::custom_dimension_dir(storage.dir(), d.name()).is_none() {

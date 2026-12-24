@@ -77,7 +77,7 @@ impl Game {
             props.insert(MOD_MENUS_KEY.into(), kept);
         }
         // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
-        props.insert("datapacks".into(), self.data_packs.config().serialize());
+        props.insert("datapacks".into(), self.data_packs.config_for_save().serialize());
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());
