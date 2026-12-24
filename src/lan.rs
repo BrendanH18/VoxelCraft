@@ -209,6 +209,8 @@ pub enum Packet {
         player: String,
         bytes: Vec<u8>,
     },
+    /// Save a jigsaw's settings and, optionally, generate from them (tag 41).
+    Jigsaw(String),
     /// v1.5: a guest's command block edit (`ServerboundSetCommandBlockPacket`
     /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
     /// 32,500-character command is far over a `Command`'s 1024 bytes.
@@ -415,6 +417,9 @@ pub const MAX_CUSTOM_PAYLOAD: usize = 65_536;
 /// data of one kind.
 pub const PACK_PART_BYTES: usize = MAX_FRAME / 2;
 pub const MAX_PACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Three resource locations, the escaped replacement state and envelope.
+const MAX_JIGSAW_EDIT: usize = 4096;
 
 /// v1.5: the largest command block edit: 32,500 characters of up to four
 /// UTF-8 bytes each, with room for the JSON around them.
@@ -698,6 +703,13 @@ impl Packet {
                 out.push(13);
                 string(&mut out, player);
                 out.extend_from_slice(bytes);
+            }
+            Self::Jigsaw(json) => {
+                if json.is_empty() || json.len() > MAX_JIGSAW_EDIT {
+                    return Err(bad("invalid jigsaw edit"));
+                }
+                out.push(41);
+                out.extend_from_slice(json.as_bytes());
             }
             Self::CommandBlock(json) => {
                 if json.len() > MAX_COMMAND_BLOCK_EDIT {
@@ -1036,6 +1048,13 @@ impl Packet {
                     return Err(bad("invalid skin"));
                 }
                 Self::Skin { player, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            41 => {
+                if r.0.is_empty() || r.0.len() > MAX_JIGSAW_EDIT {
+                    return Err(bad("invalid jigsaw edit"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
+                Self::Jigsaw(json)
             }
             14 => {
                 if r.0.len() > MAX_COMMAND_BLOCK_EDIT {
@@ -1772,6 +1791,19 @@ mod tests {
         long.truncate(3 + MAX_SKIN_BYTES);
         let Packet::Skin { bytes, .. } = Packet::decode(&long).unwrap() else { panic!("wrong packet") };
         assert!(PlayerSkin::decode(&bytes).is_err(), "not a skin: the default is drawn");
+    }
+    #[test]
+    fn jigsaw_packet_round_trips_only_bounded_utf8() {
+        let json = r#"{"serial":123,"generate":[3,true]}"#;
+        let encoded = Packet::Jigsaw(json.to_owned()).encode().unwrap();
+        assert_eq!(encoded[4], 41);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::Jigsaw(j)) if j == json));
+        assert!(Packet::Jigsaw("a".repeat(MAX_JIGSAW_EDIT + 1)).encode().is_err());
+        assert!(Packet::decode(&[41]).is_err());
+        assert!(Packet::decode(&[41, 255]).is_err());
+        let mut over = vec![41];
+        over.resize(MAX_JIGSAW_EDIT + 2, b'x');
+        assert!(Packet::decode(&over).is_err());
     }
     #[test]
     fn fragmented_frames_and_invalid_length() {

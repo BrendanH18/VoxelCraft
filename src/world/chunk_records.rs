@@ -245,7 +245,7 @@ macro_rules! system {
 /// restored (the order `Game::restore_dimension` loads the level file in).
 /// Redstone and hopper scheduling (`redstone`, `automation`) stay in the
 /// level file: they are scheduled ticks with a world-wide clock.
-fn systems() -> [System; 23] {
+fn systems() -> [System; 24] {
     [
         System { key: "falling", take: take_falling, load: load_falling },
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
@@ -285,6 +285,7 @@ fn systems() -> [System; 23] {
         system!("beacons", beacons_to_string, load_beacons, [a b: beacons.beacons]),
         system!("conduits", conduits_to_string, load_conduits, [a b: conduits.conduits]),
         system!("crafters", crafters_to_string, load_crafters, [a b: crafters.map, c d: crafters.active]),
+        system!("jigsaws", jigsaws_to_string, load_jigsaws, [a b: jigsaws]),
         // v1.5 Track 4.
         system!(
             "command_blocks",
@@ -411,6 +412,7 @@ impl World {
                 if owned.contains(&pos) {
                     for (key, text) in record.state {
                         match key.as_str() {
+                            "jigsaws" => self.load_jigsaws_after(&text, Some(generation)),
                             "command_blocks" => placed_later.push(text),
                             "structure_blocks" => self.load_structures_after(&text, generation),
                             "wood" => signs_later.push(text),

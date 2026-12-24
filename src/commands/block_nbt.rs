@@ -49,6 +49,7 @@ pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[
     &Signs,
     &CommandBlocks,
     &world::structure_block::Nbt,
+    &world::jigsaw_block::Nbt,
     &super::books::Lecterns,
     &super::spawner_nbt::Spawners,
 ];
@@ -62,6 +63,7 @@ pub(super) fn accepts_input(block: Block) -> bool {
         || block.is_structure_block()
         || world::workstations::is_lectern(block)
         || block == Block::SPAWNER
+        || block.is_jigsaw()
 }
 
 /// Reject an unsupported lock before the command changes a block or

@@ -123,7 +123,9 @@ pub fn property_names(id: &str) -> Option<Vec<&'static str>> {
 /// properties: an unknown block is air, and a property or value the game's
 /// block doesn't have leaves it as it is.
 pub(super) fn from_java_state(id: &str, props: &[(String, String)]) -> Block {
-    let Ok((_, mut named)) = read_block(&mut Reader::new(id, &[])) else { return Block::AIR };
+    // Palette entries are complete ids. Avoid scanning the registry for
+    // command suggestions once for every decoded template cell.
+    let Ok((_, mut named)) = read_block(&mut Reader::quiet(id)) else { return Block::AIR };
     for (key, value) in props {
         let _ = named.ask(key, value);
     }

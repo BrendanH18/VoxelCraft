@@ -1374,6 +1374,7 @@ impl Game {
             // v1.0 second gap round R15 (AUT-04c): lecterns and books.
             Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
             Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
+            Request::Open(Used::EditJigsaw { cell }) => self.open_pad_jigsaw(&name, cell),
             // v1.6 Track 6: Java's command block edit screen in their view.
             Request::Open(Used::EditCommandBlock { cell }) => {
                 self.open_pad_command_edit(&name, super::command_block_edit::Edited::Block(cell));

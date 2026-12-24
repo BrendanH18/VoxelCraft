@@ -602,7 +602,13 @@ fn suggestions_respect_branch_permissions_and_argument_boundaries() {
     assert_eq!(options("/kill @e[type=!zombie,ty", Gamemasters), ["/kill @e[type=!zombie,type="]);
     assert_eq!(options("/locate biome minecraft:crimson_f", Gamemasters), ["/locate biome minecraft:crimson_forest"]);
     assert_eq!(options("/locate ", Gamemasters), ["/locate biome", "/locate structure"]);
-    assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place template"]);
+    assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place jigsaw", "/place template"]);
+    assert!(
+        options("/place jigsaw minecraft:village/plains/town", Gamemasters)
+            .iter()
+            .any(|s| s == "/place jigsaw minecraft:village/plains/town_centers")
+    );
+    assert!(options("/place jigsaw ", All).is_empty());
     for name in ["oa", "minecraft:oa"] {
         let offered = options(&format!("/place feature {name}"), Gamemasters);
         assert!(offered.iter().any(|s| s == "/place feature minecraft:oak"));

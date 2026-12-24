@@ -296,3 +296,56 @@ fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
     assert!(w.set_block(p, IMPULSE));
     assert_eq!(command(&w, p).as_deref(), Some(""));
 }
+
+#[test]
+fn jigsaw_records_restore_the_latest_placement_and_forget_removed_data() {
+    use crate::world::jigsaw_block::{Entity, Joint};
+    let dir = temp("jigsaw");
+    let p = IVec3::new(40, GROUND + 2, 5);
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.load_test_column(IVec2::X, GROUND);
+    assert!(w.set_block(p, Block::JIGSAW));
+    let old = Entity { name: "demo:old".into(), ..Entity::default() };
+    assert!(w.set_jigsaw(p, old.clone()));
+    let edited = p + IVec3::X;
+    assert!(w.set_block(edited, Block::JIGSAW));
+    assert!(w.set_jigsaw(edited, old.clone()));
+    w.save_records(Vec::new());
+    let (level, generation) = (w.jigsaws_to_string(), w.save_generation());
+    let owned = World::parse_region_chunks(&w.region_chunks_to_string());
+    w.set_block(p, Block::AIR);
+    assert!(w.jigsaw_block(p).is_none());
+    assert!(!w.set_jigsaw(p, old));
+    w.set_block(p, Block::JIGSAW);
+    assert_eq!(w.jigsaw_block(p), Some(&Entity::default()));
+    let current = Entity {
+        name: "demo:door".into(),
+        pool: "demo:rooms".into(),
+        target: "demo:entrance".into(),
+        final_state: "minecraft:oak_log[axis=x]".into(),
+        joint: Joint::Aligned,
+        selection_priority: -1,
+        placement_priority: 17,
+    };
+    assert!(w.set_jigsaw(p, current.clone()));
+    assert!(w.set_jigsaw(edited, current.clone()));
+    w.unload_test_column(IVec2::X);
+    assert!(!w.has_jigsaws());
+    w.flush_regions().unwrap();
+    drop(w);
+
+    // A crash before the level save must not resurrect the previous settings.
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    w.attach_regions(store, Some(owned), generation, true);
+    w.load_jigsaws(&level);
+    w.load_test_column(IVec2::X, GROUND);
+    assert_eq!(w.jigsaw_block(p), Some(&current));
+    assert_eq!(w.jigsaw_block(edited), Some(&current));
+    w.unload_test_column(IVec2::X);
+    w.flush_regions().unwrap();
+    w.load_test_column(IVec2::X, GROUND);
+    assert_eq!(w.jigsaw_block(p), Some(&current));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -5,6 +5,7 @@
 //!
 //! Dimensions can select the game's generators. Those generators keep
 //! their own noise, biomes, features and structures (FE-01, FE-02).
+//! Map-making commands can also load templates and jigsaw pools.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -76,7 +77,8 @@ impl LoadedPack {
         // v1.8 Track 6: `structure/*.nbt` are the templates `/place
         // template` places; the generator still uses its own.
         let template = folder == "structure" && path.ends_with(".nbt");
-        if IGNORED_FOLDERS.contains(&folder) && !template {
+        let pool = file_id(path, "worldgen/template_pool", ".json").is_some();
+        if IGNORED_FOLDERS.contains(&folder) && !template && !pool {
             self.ignored += 1;
             if folder == "worldgen" && self.unsupported_terrain.is_none() && defines_terrain(path) {
                 self.unsupported_terrain = Some(format!("{path} in {}", self.id));
@@ -85,6 +87,9 @@ impl LoadedPack {
                 self.broken.push(path.to_string());
             }
         } else {
+            if pool && serde_json::from_slice::<Value>(&bytes).is_err() {
+                self.broken.push(path.to_string());
+            }
             self.files.insert(path.to_string(), bytes);
         }
     }

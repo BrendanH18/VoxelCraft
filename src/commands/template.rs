@@ -35,6 +35,7 @@ mod entities;
 mod files;
 mod structure;
 pub(crate) use structure::Templates;
+pub(super) mod jigsaw;
 
 /// `Rotation`, in its argument's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

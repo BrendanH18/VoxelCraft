@@ -116,6 +116,8 @@ pub(super) struct Peer {
     /// A held book to open once the inventory arrives, and its serial.
     book_open: (Option<usize>, u32),
     lectern: lectern::Sender,
+    /// The numbered screen whose jigsaw this player can edit once.
+    jigsaw_edit: Option<super::jigsaw_edit::Target>,
     /// v1.5 Track 4: a command block edit screen this client should open,
     /// with what it shows, numbered like `sign_edit`.
     command_edit: Option<(Value, u32)>,
@@ -305,6 +307,10 @@ impl Peer {
         self.open = false;
         self.body.container = Container::Inventory;
         self.sign_edit = None;
+        self.jigsaw_edit = None;
+        if let Some((data, _)) = &mut self.command_edit {
+            *data = Value::Null;
+        }
         self.structure_edit = None;
         self.lectern = Default::default();
         self.book_open.0 = None;
@@ -344,6 +350,7 @@ impl Peer {
             menu_shown: 0,
             book_open: (None, 0),
             lectern: Default::default(),
+            jigsaw_edit: None,
             command_edit: None,
             structure_edit: None,
             structure_serial: 0,
@@ -677,6 +684,7 @@ impl Game {
 fn names_data(packet: &Packet) -> bool {
     match packet {
         Packet::Book { .. }
+        | Packet::Jigsaw(_)
         | Packet::CommandBlock(_)
         | Packet::StructureBlock(_)
         | Packet::CommandSuggestion { .. }
@@ -1782,6 +1790,7 @@ impl Game {
         let action = match &packet {
             Packet::Chat(_)
             | Packet::CustomClick { .. }
+            | Packet::Jigsaw(_)
             | Packet::CommandBlock(_)
             | Packet::StructureBlock(_)
             | Packet::SignUpdate { .. }
@@ -1838,6 +1847,17 @@ impl Game {
             Packet::CommandSuggestion { id, command } => {
                 let name = peer.profile.clone().unwrap_or_default();
                 let _ = peer.connection.send(self.answer_completion(&name, id, &command));
+            }
+            Packet::Jigsaw(json) => {
+                let sent = peer.command_edit.as_ref().and_then(|(data, n)| data.is_null().then_some(*n));
+                let request = super::jigsaw_edit::Edit::submitted(&json, &mut peer.jigsaw_edit, sent);
+                let result = request.ok_or_else(|| "That jigsaw isn't open for editing".to_string()).and_then(|edit| {
+                    let name = peer.profile.as_deref().ok_or("No player was found")?;
+                    self.apply_jigsaw(Some(name), edit)
+                });
+                if let Err(e) = result {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
             }
             // v1.5: a command block edit, too long for a `Command`.
             Packet::CommandBlock(json) => {
@@ -2677,6 +2697,14 @@ impl Game {
                             peer.inventory.prefer_book(slot);
                             peer.book_open = (Some(slot), peer.book_open.1.wrapping_add(1));
                         }
+                        Request::Open(Used::EditJigsaw { cell }) if self.game_master_now(&name) => {
+                            let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                            if let Some(opened) = self.jigsaw_data(cell, serial) {
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = Some(opened.target);
+                                peer.command_edit = Some((json!({"jigsaw": opened.to_json()}), serial));
+                            }
+                        }
                         // v1.5 Track 4: the guest opens the edit screen with
                         // the host's block entity or cart
                         // (`ClientboundBlockEntityDataPacket`).
@@ -2684,10 +2712,16 @@ impl Game {
                             let target = super::command_block_edit::Edited::Block(cell);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = None;
                                 peer.command_edit = Some((opened.to_json(), serial));
                             }
                         }
                         Request::Open(Used::EditStructureBlock { cell }) if self.game_master_now(&name) => {
+                            peer.jigsaw_edit = None;
+                            if let Some((data, _)) = &mut peer.command_edit {
+                                *data = Value::Null;
+                            }
                             peer.structure_serial = peer.structure_serial.wrapping_add(1);
                             peer.structure_edit =
                                 super::structure_block_edit::Request::new(self, cell, peer.structure_serial);
@@ -2703,6 +2737,8 @@ impl Game {
                             let target = super::command_block_edit::Edited::Cart(id);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = None;
                                 peer.command_edit = Some((opened.to_json(), serial));
                             }
                         }
@@ -3996,14 +4032,18 @@ impl Game {
             self.lan.operator = operator;
         }
         self.sync_operators();
-        // v1.5 Track 4: the host asked for a command block edit screen.
+        // A single numbered screen request carries the host's block data.
         let edit = &snapshot["command_edit"];
         if let Some(serial) = edit["serial"].as_u64()
             && serial as u32 != self.lan.command_serial
-            && let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"])
         {
-            self.lan.command_serial = serial as u32;
-            self.open_command_block_edit(opened);
+            if let Some(opened) = super::jigsaw_edit::Edit::from_json(&edit["data"]["jigsaw"]) {
+                self.lan.command_serial = serial as u32;
+                self.show_jigsaw(opened);
+            } else if let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"]) {
+                self.lan.command_serial = serial as u32;
+                self.open_command_block_edit(opened);
+            }
         }
         if snapshot["structure_edit"].is_object() {
             self.open_remote_structure(&snapshot["structure_edit"]);

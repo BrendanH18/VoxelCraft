@@ -640,6 +640,7 @@ impl Actor<'_> {
             | Used::Bed { .. }
             | Used::EditSign { .. }
             | Used::Lectern { .. }
+            | Used::EditJigsaw { .. }
             | Used::EditCommandBlock { .. }
             | Used::EditStructureBlock { .. }
             | Used::EditCommandCart(_)

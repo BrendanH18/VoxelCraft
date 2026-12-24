@@ -152,15 +152,19 @@ impl Game {
     /// controller player `name`'s view (`openCommandBlock`), after their
     /// use of it passed the operator check. Done applies it as theirs.
     pub(in crate::app) fn open_pad_command_edit(&mut self, name: &str, target: Edited) {
-        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
         let Some(opened) = self.command_edit_data(target) else { return };
+        self.open_pad_editor(name, CommandBlockEdit::for_editor(opened, Editor::Seat(name.to_string())));
+    }
+
+    pub(in crate::app) fn open_pad_editor(&mut self, name: &str, screen: impl gui::Screen<Game>) {
+        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
         if self.pads.seats[i].menu.is_some() {
             return;
         }
         let mut stack = std::mem::take(&mut self.pads.seats[i].screens);
         stack.close();
         stack.show_focus();
-        stack.open(CommandBlockEdit::for_editor(opened, Editor::Seat(name.to_string())));
+        stack.open(screen);
         let seat = &mut self.pads.seats[i];
         seat.screens = stack;
         seat.open(Menu::Screens);

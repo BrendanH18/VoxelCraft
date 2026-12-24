@@ -72,7 +72,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 58] = [
+pub const STATE_KEYS: [&str; 59] = [
     "furnaces",
     "chests",
     "items",
@@ -125,6 +125,7 @@ pub const STATE_KEYS: [&str; 58] = [
     "inhabited",
     // v1.1 Track 5.
     "kept",
+    "jigsaws",
     // v1.5 Track 4.
     "command_blocks",
     "structure_blocks",
@@ -588,7 +589,7 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 26] = [
+    let loads: [(&str, LoadState); 27] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
         ("falling", World::load_falling),
@@ -610,6 +611,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
         ("beacons", World::load_beacons),
         ("conduits", World::load_conduits),
         ("crafters", World::load_crafters),
+        ("jigsaws", World::load_jigsaws),
         ("command_blocks", World::load_command_blocks),
         ("structure_blocks", World::load_structure_blocks),
         ("potent_sulfur", World::load_potent_sulfur),
@@ -664,6 +666,9 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     ];
     for (key, save) in saves {
         props.insert(key.to_string(), save(world));
+    }
+    if world.has_jigsaws() {
+        props.insert("jigsaws".to_string(), world.jigsaws_to_string());
     }
     // v1.5 Track 4: only once a command block stands in the level.
     if world.has_command_blocks() {

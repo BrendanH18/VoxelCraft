@@ -85,7 +85,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 73] = [
+pub(super) const DIMENSION_KEYS: [&str; 74] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
@@ -167,6 +167,7 @@ pub(super) const DIMENSION_KEYS: [&str; 73] = [
     "save_generation",
     // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
     "legacy_walls",
+    "jigsaws",
     // v1.5 Track 4: command blocks the level file still keeps.
     "command_blocks",
     "structure_blocks",
@@ -498,6 +499,9 @@ pub(super) fn restore_contents(
     if let Some(c) = props.get("command_blocks") {
         world.load_command_blocks(c);
     }
+    if let Some(c) = props.get("jigsaws") {
+        world.load_jigsaws(c);
+    }
     if let Some(c) = props.get("structure_blocks") {
         world.load_structure_blocks(c);
     }
@@ -644,6 +648,9 @@ impl Game {
         props.insert("conduits".to_string(), self.world.conduits_to_string());
         props.insert("potent_sulfur".to_string(), self.world.potent_sulfur_to_string());
         props.insert("crafters".to_string(), self.world.crafters_to_string());
+        if self.world.has_jigsaws() {
+            props.insert("jigsaws".to_string(), self.world.jigsaws_to_string());
+        }
         // v1.5 Track 4: only once a command block stands in the level.
         if self.world.has_command_blocks() {
             props.insert("command_blocks".to_string(), self.world.command_blocks_to_string());

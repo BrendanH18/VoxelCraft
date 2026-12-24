@@ -319,8 +319,12 @@ fn place_feature_places_what_the_generator_has() {
         "There is no feature with type \"minecraft:no_such_feature\""
     );
     assert_eq!(
-        g.err("place jigsaw minecraft:village/plains/town_centers minecraft:bottom 7 8 150 8"),
+        g.err("place jigsaw minecraft:village/plains/town_centers minecraft:missing_anchor 7 8 150 8"),
         "Failed to generate jigsaw"
+    );
+    assert_eq!(
+        g.err("place jigsaw demo:no_pool demo:bottom 1 8 150 8"),
+        "There is no template pool with type \"demo:no_pool\""
     );
     assert_eq!(g.err("place structure minecraft:village_plains 8 150 8"), "Failed to place structure");
     assert_eq!(

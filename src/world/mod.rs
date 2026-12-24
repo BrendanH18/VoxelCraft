@@ -111,6 +111,7 @@ mod java_fire_table;
 mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
+pub mod jigsaw_block;
 pub mod jukebox;
 pub mod lava;
 pub mod leaves;
@@ -780,6 +781,7 @@ pub struct World {
     pub(crate) beacon_events: Vec<beacon::Event>,
     /// v0.17 Track C1: crafter block entities and their events (see [`crafter`]).
     pub(crate) crafters: crafter::Crafters,
+    jigsaws: jigsaw_block::Blocks,
     /// v1.5 Track 4: command block entities (see [`command_block`]).
     pub(crate) command_blocks: command_block::CommandBlocks,
     structure_blocks: structure_block::StructureBlocks,
@@ -1381,6 +1383,7 @@ impl World {
             beacons: Default::default(),
             beacon_events: Vec::new(),
             crafters: Default::default(),
+            jigsaws: Default::default(),
             command_blocks: Default::default(),
             structure_blocks: Default::default(),
             conduits: Default::default(),
@@ -2183,6 +2186,7 @@ impl World {
         }
         self.track_beacon(p, old, block);
         self.track_crafter(p, old, block);
+        self.track_jigsaw(p, old, block);
         self.track_command_block(p, old, block);
         self.track_structure_block(p, old, block);
         self.track_conduit(p, old, block);

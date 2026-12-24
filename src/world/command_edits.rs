@@ -18,6 +18,7 @@ pub struct Contents {
     lectern: Option<Box<super::workstations::Lectern>>,
     kept: super::kept::Kept,
     sign: Option<SignEntity>,
+    jigsaw: Option<Box<super::jigsaw_block::Entity>>,
     /// v1.5: a command block's command and settings.
     command_block: Option<super::command_block::Entity>,
     structure: Option<Box<super::structure_block::Entity>>,
@@ -31,6 +32,7 @@ impl Contents {
             && self.lectern.is_none()
             && self.kept.is_empty()
             && self.sign.is_none()
+            && self.jigsaw.is_none()
             && self.command_block.is_none()
             && self.structure.is_none()
             && self.spawner.is_none()
@@ -46,6 +48,7 @@ impl Contents {
             + self.lectern.as_ref().map_or(0, |l| stack(&l.book))
             + kept
             + self.sign.as_ref().map_or(0, SignEntity::saved_bytes)
+            + self.jigsaw.as_ref().map_or(0, |j| j.saved_bytes())
             + self
                 .command_block
                 .as_ref()
@@ -115,6 +118,7 @@ impl World {
             lectern: self.lectern_at(p).copied().map(Box::new),
             kept: self.kept(p),
             sign: self.wood.sign(p).cloned(),
+            jigsaw: self.jigsaw_block(p).cloned().map(Box::new),
             command_block: self.command_block(p).cloned(),
             structure: self.structure_block(p).cloned().map(Box::new),
             spawner: self.spawner(p),
@@ -142,6 +146,9 @@ impl World {
         if let Some(sign) = &contents.sign {
             self.put_sign(p, sign.clone());
         }
+        if let Some(jigsaw) = contents.jigsaw.as_deref() {
+            self.clone_jigsaw(p, jigsaw.clone());
+        }
         // v1.6 Track 5: a new block entity loaded with the data
         // (`CloneCommands` sets a barrier first), which starts an Always
         // Active block and tells comparators.
@@ -160,6 +167,7 @@ impl World {
             && self.kept(a) == self.kept(b)
             && self.lectern_at(a) == self.lectern_at(b)
             && self.wood.sign(a) == self.wood.sign(b)
+            && self.jigsaw_block(a) == self.jigsaw_block(b)
             && self.command_block(a) == self.command_block(b)
             && self.structure_block(a) == self.structure_block(b)
             && self.spawner(a) == self.spawner(b)

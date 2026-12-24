@@ -40,6 +40,10 @@ pub enum Used {
     },
     /// Ridden or targeted vehicle storage should open.
     OpenVehicle(u32),
+    /// A Creative operator opened a jigsaw's settings.
+    EditJigsaw {
+        cell: IVec3,
+    },
     /// v1.5 Track 4: an operator in Creative opened a command block's edit
     /// screen (`CommandBlock.useWithoutItem`).
     EditCommandBlock {
@@ -414,7 +418,7 @@ impl PlayerSession {
             b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
         }) && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
             // v1.5 Track 4: an operator's click opens a command block.
-            || (world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0) || b.is_structure_block())
+            || (world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0) || b.is_structure_block() || b.is_jigsaw())
                 && self.can_use_game_master_blocks())
     }
 
@@ -1862,6 +1866,9 @@ impl PlayerSession {
         }
         if !skipped {
             world.strike_redstone_ore(pos);
+        }
+        if !skipped && self.can_use_game_master_blocks() && world.get_block(pos).is_some_and(Block::is_jigsaw) {
+            return Ok(Some(Used::EditJigsaw { cell: pos }));
         }
         // v1.5 Track 4: `CommandBlock.useWithoutItem` opens the edit screen
         // for an operator in Creative and passes for anyone else.

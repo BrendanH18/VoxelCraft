@@ -426,11 +426,15 @@ impl Game {
     /// Opens the edit screen (Java's `openCommandBlock` and
     /// `openMinecartCommandBlock`).
     pub(super) fn open_command_block_edit(&mut self, opened: Opened) {
+        self.open_block_editor(CommandBlockEdit::new(opened));
+    }
+
+    pub(super) fn open_block_editor(&mut self, screen: impl Screen<Game>) {
         if self.inventory_open {
             self.toggle_inventory();
         }
         self.menu.close();
-        self.menu.open(CommandBlockEdit::new(opened));
+        self.menu.open(screen);
         self.set_grab(false);
         self.keys.clear();
         self.body.left_held = false;

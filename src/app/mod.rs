@@ -52,6 +52,7 @@ mod in_bed;
 mod item_review;
 mod item_scene;
 mod items;
+mod jigsaw_edit;
 mod keys;
 mod lan;
 mod levels;
@@ -2656,6 +2657,7 @@ impl Game {
             {
                 self.world.structure_author(cell, &self.lan.profile);
             }
+            Used::EditJigsaw { cell } => self.open_jigsaw(cell),
             Used::EditCommandCart(id) => self.open_command_target(command_block_edit::Edited::Cart(id)),
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
@@ -2884,6 +2886,7 @@ impl Game {
                     self.open_sign_editor(p, true);
                 }
                 // v1.5 Track 4: a command block opens its edit screen.
+                Some(b) if b.is_jigsaw() => self.open_jigsaw(p),
                 Some(b) if voxelcraft::world::command_block::owns(b.0) => {
                     self.open_command_target(command_block_edit::Edited::Block(p));
                 }
