@@ -18,6 +18,23 @@ pub enum Place {
     After(String),
 }
 
+impl Place {
+    fn insert(&self, list: &mut Vec<String>, p: &crate::datapack::Pack, repo: &crate::datapack::Repository) {
+        match self {
+            Self::Default => {
+                crate::datapack::Pack::insert(list, p, false, |id| repo.pack(id).map(|q| (q.fixed, q.top)))
+            }
+            Self::First => list.insert(0, p.id.clone()),
+            Self::Last => list.push(p.id.clone()),
+            Self::Before(existing) | Self::After(existing) => {
+                let at = list.iter().position(|s| s == existing).unwrap_or(list.len());
+                let at = at + usize::from(matches!(self, Self::After(_)));
+                list.insert(at.min(list.len()), p.id.clone());
+            }
+        }
+    }
+}
+
 /// Which packs `/datapack list` lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Listed {
@@ -110,21 +127,20 @@ impl Server<'_> {
             DataPackCmd::Enable(id, place) => {
                 let p = pack(repo, id, true)?;
                 let mut list = repo.selected_ids().to_vec();
-                match place {
-                    Place::Default => crate::datapack::Pack::insert(&mut list, &p, false, |id| {
-                        repo.pack(id).map(|q| (q.fixed, q.top))
-                    }),
-                    Place::First => list.insert(0, p.id.clone()),
-                    Place::Last => list.push(p.id.clone()),
-                    Place::Before(existing) | Place::After(existing) => {
-                        pack(repo, existing, false)?;
-                        let at = list.iter().position(|s| s == existing).unwrap_or(list.len());
-                        let at = if matches!(place, Place::After(_)) { at + 1 } else { at };
-                        list.insert(at.min(list.len()), p.id.clone());
-                    }
+                if let Place::Before(existing) | Place::After(existing) = place {
+                    pack(repo, existing, false)?;
                 }
+                place.insert(&mut list, &p, repo);
                 let n = list.len() as i32;
-                manager.request_reload(Some(&list))?;
+                manager.request_change(&list, |saved, current| {
+                    saved.disabled.retain(|s| s != id);
+                    // With no explicit position, a normally enabled pack
+                    // belongs at the same priority after repair.
+                    if !matches!(place, Place::Default) || !saved.enabled.contains(id) {
+                        saved.enabled.retain(|s| s != id);
+                        place.insert(&mut saved.enabled, &p, current);
+                    }
+                })?;
                 self.say(format!("Enabling data pack {}", p.chat_link()));
                 Ok(n)
             }
@@ -137,7 +153,12 @@ impl Server<'_> {
                 let mut list = repo.selected_ids().to_vec();
                 list.retain(|s| *s != p.id);
                 let n = list.len() as i32;
-                manager.request_reload(Some(&list))?;
+                manager.request_change(&list, |saved, _| {
+                    saved.enabled.retain(|s| s != id);
+                    if !saved.disabled.contains(id) {
+                        saved.disabled.push(id.clone());
+                    }
+                })?;
                 self.say(format!("Disabling data pack {}", p.chat_link()));
                 Ok(n)
             }

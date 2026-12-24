@@ -48,6 +48,7 @@ pub struct ReloadResources {
 pub(super) struct Candidate {
     repository: Repository,
     config: DataPackConfig,
+    recovery: Option<DataPackConfig>,
     packs: Arc<DataPacks>,
     loot: Registries,
     dialogs: Registry,
@@ -81,7 +82,7 @@ impl Candidate {
         if !problems.is_empty() {
             return Err(problems);
         }
-        Ok(Self { repository, config, packs, loot, dialogs })
+        Ok(Self { repository, config, recovery: None, packs, loot, dialogs })
     }
 }
 
@@ -133,29 +134,51 @@ impl PackManager {
         }
     }
 
+    /// A recovery session can enable a single repaired pack while another
+    /// remains unusable. Apply the same edit to the saved choice without
+    /// treating all other temporarily absent packs as disabled.
+    pub(crate) fn request_change(
+        &mut self,
+        selected: &[String],
+        edit: impl FnOnce(&mut DataPackConfig, &Repository),
+    ) -> Result<(), String> {
+        let saved = self.recovery_selection().cloned();
+        self.request_reload(Some(selected))?;
+        if let Some(mut choice) = saved {
+            let candidate = self.pending.as_mut().expect("reload prepared");
+            edit(&mut choice, &candidate.repository);
+            candidate.recovery = Some(choice);
+        }
+        Ok(())
+    }
+
+    fn recovery_selection(&self) -> Option<&DataPackConfig> {
+        self.pending.as_ref().map_or(self.recovery.as_ref(), |p| p.recovery.as_ref())
+    }
+
     /// Re-scan a private repository. A command that fails must not change
     /// the enabled list, even if a file disappeared during discovery.
     pub(crate) fn request_reload(&mut self, selected: Option<&[String]>) -> Result<(), String> {
         let (current, config) =
-            self.pending.as_ref().map_or((&self.repository, self.config_for_save()), |p| (&p.repository, &p.config));
+            self.pending.as_ref().map_or((&self.repository, &self.config), |p| (&p.repository, &p.config));
         let mut next = current.clone();
-        let ids = match selected {
-            Some(ids) => {
+        let ids = match (selected, self.recovery_selection()) {
+            (Some(ids), _) => {
                 next.reload();
                 ids.to_vec()
             }
-            None if self.recovery.is_some() && self.pending.is_none() => {
+            (None, Some(saved)) => {
                 // Re-discover repaired packs in saved priority order. A
                 // failed recovery must not commit a partial selection.
-                next.configure(config, |line| log::info!("{line}"));
-                let problems = next.discovery_problems(&config.enabled);
+                next.configure(saved, |line| log::info!("{line}"));
+                let problems = next.discovery_problems(&saved.enabled);
                 if !problems.is_empty() {
                     log::warn!("Failed to reload data packs:\n{}", problems.join("\n"));
                     return Err("Reload failed; keeping old data".into());
                 }
                 next.selected_ids().to_vec()
             }
-            None => next.discover_new(&config.disabled),
+            (None, None) => next.discover_new(&config.disabled),
         };
         next.set_selected(&ids);
         let mut next_config = next.config();
@@ -163,9 +186,7 @@ impl PackManager {
             // Reading fresh metadata for enable/disable must not implicitly
             // disable other packs just copied into the folder. They are
             // still new when the next /reload discovers them.
-            next_config
-                .disabled
-                .retain(|id| config.disabled.contains(id) || config.enabled.contains(id) || current.is_selected(id));
+            next_config.disabled.retain(|id| config.disabled.contains(id) || current.is_selected(id));
         }
         let candidate = Self::check_selection(current, next, next_config, &ids).map_err(|problems| {
             log::warn!("Failed to reload data packs:\n{}", problems.join("\n"));
@@ -212,7 +233,7 @@ impl PackManager {
         let candidate = *self.pending.take()?;
         self.repository = candidate.repository;
         self.config = candidate.config;
-        self.recovery = None;
+        self.recovery = candidate.recovery;
         self.packs = candidate.packs;
         self.templates = Default::default();
         let loot = Arc::new(candidate.loot);

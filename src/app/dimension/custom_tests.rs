@@ -57,6 +57,59 @@ fn run(game: &mut Game, text: &str) {
 }
 
 #[test]
+fn first_eviction_keeps_a_filled_chest_and_one_entity_across_recovery_and_save() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    for level in ["overworld", ROOM] {
+        let f = Folder::new(if level == ROOM { "first-pack-record" } else { "first-root-record" });
+        workshop(&f);
+        let start =
+            || open(&f, &["--dimension", level, "--pose", "1024.5,64,0.5,0,0"], false, Arc::new(Installed::none()));
+        let pos = IVec3::new(1026, 64, 2);
+        let at = pos.as_dvec3();
+        let diamonds = Some(Stack::new(Item::DIAMOND, 7));
+        let mut game = start();
+        super::reload_tests::load(&mut game, at);
+        run(&mut game, "setblock 1026 64 2 chest");
+        game.world.chest_mut(pos).unwrap().slots[4] = diamonds;
+        run(&mut game, "summon marker 1026.5 65 2.5 {data:{stage:3}}");
+        assert_eq!(game.mobs.entities.displays.len(), 1);
+        let uuid = game.mobs.entities.displays[0].uuid;
+        // No normal save. Unloading this distant column must be enough
+        // to put its block state and entities into the same record.
+        game.world.release_unloads();
+        game.world.set_player_centers(&[]);
+        game.world.update_background();
+        game.mobs.entities.sync_chunk_entities(&mut game.world);
+        assert!(game.world.get_block(pos).is_none(), "{level}");
+        assert!(game.mobs.entities.displays.is_empty(), "{level}");
+        game.world.flush_regions().unwrap();
+        drop(game);
+        let root = Storage::new(f.0.join("world"));
+        let first = root.load_level().unwrap();
+        assert_eq!(first.props["initial_level"], "1");
+        assert_eq!(first.props[crate::world::REGION_KEY], "");
+        assert_eq!(first.props[crate::world::GENERATION_KEY], "0");
+        assert_eq!(first.props["terrain"], "2");
+        if level == ROOM {
+            assert!(!root.dir().join("dimensions/workshop/rooms/blue_floor/level.txt").exists());
+        }
+        for pass in 1..=2 {
+            let mut game = start();
+            super::reload_tests::load(&mut game, at);
+            game.mobs.entities.sync_chunk_entities(&mut game.world);
+            assert_eq!(game.world.chest(pos).unwrap().slots[4], diamonds, "{level} open {pass}");
+            assert_eq!(game.mobs.entities.displays.len(), 1, "{level} open {pass}");
+            assert_eq!(game.mobs.entities.displays[0].uuid, uuid);
+            game.save();
+            assert_eq!(game.save_error, None);
+            assert_eq!(root.load_level().unwrap().props["terrain"], "2");
+        }
+    }
+}
+
+#[test]
 fn the_seed_precedes_all_region_writes_even_when_a_custom_level_opens_first() {
     use crate::world::terrain::Generation;
     use crate::world::world_type::{WorldKind, WorldOptions};
@@ -228,6 +281,22 @@ fn safe_mode_keeps_the_generator_selected_by_pack_order_and_exclusions() {
     game.update_arrival();
     assert_eq!(game.world.get_block(IVec3::new(0, 63, 0)), Block::from_name("light_blue_concrete"));
     drop(game);
+    // Repair just one pack in Safe Mode. No other pack should be
+    // disabled by implication, even after a second selection edit.
+    let mut partial = open(&f, &[], true, vanilla());
+    run(&mut partial, r#"datapack enable "file/workshop""#);
+    partial.apply_data_pack_reload();
+    assert_eq!(partial.data_packs.config().enabled, ["vanilla", "file/workshop"]);
+    assert_eq!(partial.data_packs.config_for_save(), &selection);
+    run(&mut partial, r#"datapack enable "file/zebra" before "file/workshop""#);
+    partial.apply_data_pack_reload();
+    assert_eq!(partial.data_packs.config_for_save().enabled, ["vanilla", "file/yellow", "file/zebra", "file/workshop"]);
+    run(&mut partial, r#"datapack disable "file/zebra""#);
+    partial.apply_data_pack_reload();
+    partial.save();
+    assert_eq!(partial.save_error, None);
+    drop(partial);
+    assert_eq!(DataPackConfig::deserialize(&storage.load_level().unwrap().props["datapacks"]), selection);
     // A successful explicit reload also follows the saved order.
     let mut repaired = open(&f, &[], true, vanilla());
     run(&mut repaired, "reload");
