@@ -440,6 +440,46 @@ fn using_the_workshop_crystal_runs_its_reward_in_the_room_and_rearms_on_reload()
 }
 
 #[test]
+fn a_cli_player_can_use_the_workshop_switch_while_the_host_stays_home() {
+    use crate::app::server::tests::cli_request;
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("cli-workshop-lens");
+    workshop(&f);
+    let mut game = open(&f, &["--allow-commands"], false, Arc::new(Installed::none()));
+    game.agents.cheats = true;
+    game.gamerules.set("spawn_mobs", "false").unwrap();
+    super::reload_tests::load(&mut game, AT);
+    let base = IVec3::new(3, 64, 0);
+    assert!(game.world.set_block(base, Block::LOG));
+    let cli = |g: &mut Game, line: &str| {
+        let reply = cli_request(g, line);
+        assert_eq!(reply["ok"], true, "{line}: {reply}");
+        reply
+    };
+    assert_eq!(cli(&mut game, "observe")["state"]["dimension"], "overworld");
+    cli(&mut game, "function workshop:visit");
+    let room = game.level_index(Dimension::from_id(ROOM).unwrap()).unwrap();
+    game.with_level(room, |g| super::reload_tests::load(g, AT));
+    game.resolve_player_trips();
+    assert_eq!(cli(&mut game, "observe")["state"]["dimension"], ROOM);
+    cli(&mut game, "function workshop:lens");
+    game.with_level(room, |g| check_crystal(g, false));
+
+    // Using the map is ordinary play. Only the setup needs commands.
+    game.agents.cheats = false;
+    cli(&mut game, "look 0 0");
+    cli(&mut game, "place");
+    game.tick();
+    game.with_level(room, |g| check_crystal(g, true));
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert_eq!(game.world.get_block(base), Some(Block::LOG));
+    assert!(game.mobs.entities.displays.is_empty());
+}
+
+#[test]
 fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     if !crate::app::isolated_pack_test() {
         return;
