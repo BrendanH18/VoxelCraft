@@ -98,7 +98,7 @@ impl MissingMods {
     /// Writes the player's answer to the world, which stays as it is
     /// otherwise.
     fn settle<H: TitleHost>(&self, host: &H) -> Result<(), String> {
-        let storage = Storage::new(host.saves_dir().join(&self.dir));
+        let storage = Storage::for_world(host.saves_dir().join(&self.dir));
         let _lock = storage.lock().map_err(|e| e.to_string())?;
         let level = storage.load_level().map_err(|e| e.to_string())?;
         let saved = level.props.get(WORLD_KEY).map(|t| voxelcraft::mods::manifest::read_world_record(t));

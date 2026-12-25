@@ -360,7 +360,7 @@ impl Game {
         let player = self.host_place();
         let dimension = dimension::storage_for(&self.storage, self.dimension);
         let legacy = self.dimension.builtin_code().is_some();
-        let root = Storage::new(self.storage.dir());
+        let root = self.storage.clone();
         let (own, player_level) = match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());

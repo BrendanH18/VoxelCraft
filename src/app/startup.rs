@@ -60,7 +60,7 @@ impl WorldData {
         if let Some(e) = linked_world(&path, world_dir) {
             return Err(OpenFailure::Access(e));
         }
-        let storage = Storage::new(path);
+        let storage = Storage::for_world(path);
         // One process per save. Scripted captures and benchmarks can share
         // a read-only world with the game.
         let lock = match storage.lock() {
@@ -186,7 +186,7 @@ impl Game {
             shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
-        let storage = Storage::new(saves_dir.join(world_dir));
+        let storage = Storage::for_world(saves_dir.join(world_dir));
         let WorldData { existing, data_packs, loot, dialogs, safe_mode } = data;
         let seed = existing.as_ref().map_or_else(|| initial::new_seed(new.as_ref(), args), |level| level.seed);
         let first_start = existing.as_ref().is_none_or(|level| level.props.contains_key(initial::INITIAL));

@@ -216,7 +216,7 @@ impl CreateWorld {
         let options = world.options.clone().unwrap_or_default();
         out.world = WorldTab::new(options, world.bonus_chest, &seed_text(world.seed));
         let dir = host.saves_dir().join(&world.dir);
-        if let Ok(level) = Storage::new(&dir).load_level() {
+        if let Ok(level) = Storage::for_world(&dir).load_level() {
             if let Some(rules) = level.props.get("gamerules") {
                 *out.rules.borrow_mut() = GameRules::deserialize(rules);
             }

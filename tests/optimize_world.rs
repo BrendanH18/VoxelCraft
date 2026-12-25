@@ -198,6 +198,21 @@ fn copy_dimensions(what: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn migrating_the_end_keeps_a_numeric_fight_owner_until_the_fight_can_be_loaded() {
+    let dir = copy_dimensions("dragon-owner");
+    let end = Storage::new(dir.join("end"));
+    let fight = "1,0,200,-,0,0";
+    let shots = "[[0,129,0,0,0,0,0,0,0,1,0,false,0]]";
+    end.set_props(&[("dragon", fight), ("dragon_fireballs", shots)]).unwrap();
+    optimize::run(&dir, false, &Progress::default()).unwrap();
+    assert!(end.dir().join("chunks.bin_old").exists());
+    let saved = end.load_level().unwrap();
+    assert_eq!(saved.props["dragon"], fight);
+    assert_eq!(saved.props["dragon_fireballs"], shots);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A dimension's files as the fixture has them.
 fn fixture_bytes(d: &str, file: &str) -> Vec<u8> {
     std::fs::read(fixtures().join("dimensions-v0.18/world").join(d).join(file)).unwrap()
@@ -218,6 +233,22 @@ fn write_regions(dir: &Path, id: &str, count: i32) {
     }));
     store.flush().unwrap();
     assert!(store.take_errors().is_empty());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_linked_world_named_dimensions_keeps_its_own_custom_region_root() {
+    let real = copy_dimensions("trusted-root");
+    let id = "isles:sky/dimensions/high/moon";
+    write_regions(&custom_dimension_dir(&real, id).unwrap(), id, 2);
+    let saves = real.join("saves");
+    std::fs::create_dir(&saves).unwrap();
+    let world = saves.join("dimensions");
+    std::os::unix::fs::symlink(&real, &world).unwrap();
+    let progress = Progress::default();
+    optimize::run(&world, false, &progress).unwrap();
+    assert_eq!(progress.skipped(), 2);
+    std::fs::remove_dir_all(real).unwrap();
 }
 
 #[test]

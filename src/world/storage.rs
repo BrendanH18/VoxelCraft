@@ -71,8 +71,12 @@ pub struct LevelInfo {
     pub props: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
 pub struct Storage {
     dir: PathBuf,
+    /// Only a pack dimension needs to recheck a path below the world.
+    /// The world folder and everything above it may themselves be links.
+    custom_root: Option<PathBuf>,
 }
 
 /// A save's exclusive claim, from [`Storage::lock`].
@@ -89,14 +93,64 @@ impl Drop for SessionLock {
 }
 
 impl Storage {
+    /// An unqualified path, which may be a nested save. Check from the
+    /// outermost possible marker since a dimension ID may itself contain
+    /// "dimensions", even before the root level file exists. Game code
+    /// knows the world and uses `for_world` or `for_dimension` instead.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        let dir = dir.into();
+        let custom_root = dir
+            .ancestors()
+            .skip(2)
+            .filter(|p| p.file_name().is_some_and(|n| n == CUSTOM_DIMENSIONS_DIR))
+            .last()
+            .and_then(Path::parent)
+            .map(Path::to_owned);
+        Self { dir, custom_root }
+    }
+
+    /// A world selected by the player. Its name and ancestors are
+    /// unrelated to any dimension names in the save.
+    pub fn for_world(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into(), custom_root: None }
+    }
+
+    /// An individual level under a known world. Preserve this boundary
+    /// when the writer or a region worker opens files again later.
+    pub fn for_dimension(world: &Path, dim: super::terrain::Dimension) -> Self {
+        let dir = dimension_dir(world, dim);
+        let custom_root = dim.builtin_code().is_none().then(|| world.to_owned());
+        Self { dir, custom_root }
+    }
+
+    /// A level discovered by Optimize World, even without its pack.
+    pub(crate) fn scanned_dimension(world: &Path, dir: PathBuf) -> Self {
+        Self { dir, custom_root: Some(world.to_owned()) }
+    }
+
+    fn check_custom_save(&self) -> io::Result<()> {
+        if let Some(world) = &self.custom_root {
+            check_custom_dir(world, &self.dir)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refuse_linked(&self) -> io::Result<()> {
+        self.check_custom_save()?;
+        let region = self.dir.join(super::region::REGION_DIR);
+        if is_linked_dimension(&self.dir) {
+            return Err(link_error(&self.dir));
+        }
+        if is_link(&region) {
+            return Err(link_error(&region));
+        }
+        Ok(())
     }
 
     /// Claims this save for one process (Java's `session.lock`): the returned lock is
     /// exclusive until dropped, or until the process exits, even after a crash.
     pub fn lock(&self) -> io::Result<SessionLock> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         fs::create_dir_all(&self.dir)?;
         let path = self.dir.join("session.lock");
         if is_link(&path) {
@@ -178,7 +232,7 @@ impl Storage {
     /// `chunks.bin.unknown-<secs>`), so later loads read only the regions.
     /// The game never deletes either.
     pub fn retire_chunks_file(&self) -> io::Result<()> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         self.keep_unknown_format()?;
         let from = self.dir.join(CHUNKS_FILE);
         if !from.is_file() {
@@ -208,13 +262,13 @@ impl Storage {
     /// Reads `level.txt`. A missing, empty or cut-off file is an error, so
     /// the caller offers the restore instead of starting a fresh world.
     pub fn load_level(&self) -> io::Result<LevelInfo> {
-        check_custom_save(&self.dir)?;
+        self.check_custom_save()?;
         Self::read_level(&self.dir.join(LEVEL_FILE), LEVEL_FILE)
     }
 
     /// Reads `level.txt_old`, the level file the last save replaced.
     pub fn load_level_old(&self) -> io::Result<LevelInfo> {
-        check_custom_save(&self.dir)?;
+        self.check_custom_save()?;
         Self::read_level(&self.dir.join(LEVEL_OLD), LEVEL_OLD)
     }
 
@@ -256,7 +310,7 @@ impl Storage {
     }
 
     pub fn save(&self, level: &LevelInfo, chunks: &[(IVec3, Arc<ChunkData>)]) -> io::Result<()> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         fs::create_dir_all(&self.dir)?;
 
         let mut buf = Vec::with_capacity(chunks.len() * 256);
@@ -330,7 +384,7 @@ impl Storage {
     /// Writes only `level.txt`, leaving the stored chunks alone. The game
     /// saves through here, so it records this version as the last to save.
     pub fn save_level(&self, level: &LevelInfo) -> io::Result<()> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         fs::create_dir_all(&self.dir)?;
         let mut text = format!("seed={}\n", level.seed);
         if let Some((p, yaw, pitch)) = level.player {
@@ -347,7 +401,7 @@ impl Storage {
     /// other lines, their order and the saving version stay as they were,
     /// as Java's rename leaves the world's version alone.
     pub fn set_props(&self, changes: &[(&str, &str)]) -> io::Result<()> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         let old = fs::read_to_string(self.dir.join("level.txt"))?;
         let mut pending: Vec<(&str, &str)> = changes.to_vec();
         let mut text = String::with_capacity(old.len() + 64);
@@ -375,7 +429,7 @@ impl Storage {
     /// and the new one into place, moving the old one back if that fails.
     /// A crash at any point leaves a readable level file or its kept copy.
     fn write_level(&self, text: &str) -> io::Result<()> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         let tmp = self.dir.join("level.txt.tmp");
         create_replacing(&tmp)?.write_all(text.as_bytes())?;
         let (level, old) = (self.dir.join(LEVEL_FILE), self.dir.join(LEVEL_OLD));
@@ -398,7 +452,7 @@ impl Storage {
     /// moves to `level.txt_corrupted_<stamp>` and `level.txt_old` takes its
     /// place. Returns where the unreadable file went.
     pub fn restore_level_from_old(&self, stamp: &str) -> io::Result<Option<PathBuf>> {
-        refuse_linked(&self.dir)?;
+        self.refuse_linked()?;
         self.load_level_old()?;
         let (level, old) = (self.dir.join(LEVEL_FILE), self.dir.join(LEVEL_OLD));
         let kept = if level.exists() {
@@ -458,7 +512,7 @@ impl Storage {
     /// before the game replaces it, so the damaged original can still be
     /// looked at or repaired by hand. Logs and returns `None` if it can't.
     pub fn keep_damaged(&self, file: &str) -> Option<PathBuf> {
-        if let Err(e) = refuse_linked(&self.dir) {
+        if let Err(e) = self.refuse_linked() {
             log::error!("couldn't keep a copy of the damaged {file}: {e}");
             return None;
         }
@@ -473,7 +527,7 @@ impl Storage {
     }
 
     fn read_chunks_file(&self) -> io::Result<Option<Vec<u8>>> {
-        check_custom_save(&self.dir)?;
+        self.check_custom_save()?;
         let mut buf = Vec::new();
         match fs::File::open(self.dir.join(CHUNKS_FILE)) {
             Ok(mut f) => f.read_to_end(&mut buf)?,
@@ -713,37 +767,27 @@ fn inspect_save_folders(
     Ok(None)
 }
 
-/// Recheck a nested save when opening files, even on a first save before
-/// the root level file exists. Start at the outermost marker because an
-/// ID can itself contain "dimensions". A namespace and a path must follow.
-fn check_custom_save(dir: &Path) -> io::Result<()> {
-    if let Some(base) =
-        dir.ancestors().skip(2).filter(|p| p.file_name().is_some_and(|n| n == CUSTOM_DIMENSIONS_DIR)).last()
-    {
-        return check_custom_dir(base.parent().unwrap_or(Path::new("")), dir);
+/// A dimension's folder under the world's.
+pub fn dimension_dir(world: &Path, d: super::terrain::Dimension) -> PathBuf {
+    use super::terrain::Dimension;
+    match d {
+        Dimension::Overworld => world.to_path_buf(),
+        Dimension::Nether => world.join("nether"),
+        Dimension::End => world.join("end"),
+        Dimension::Custom(_) => custom_dimension_path(world, d.name()).expect("validated dimension id"),
     }
-    Ok(())
 }
 
 /// An error if writing this dimension's files would go through a link.
 /// A linked world merely named like a built-in dimension is still allowed.
 pub fn refuse_linked(dir: &Path) -> io::Result<()> {
-    check_custom_save(dir)?;
-    let region = dir.join(super::region::REGION_DIR);
-    let linked = if is_linked_dimension(dir) {
-        dir
-    } else if is_link(&region) {
-        region.as_path()
-    } else {
-        return Ok(());
-    };
-    Err(link_error(linked))
+    Storage::new(dir).refuse_linked()
 }
 
 /// Whether `dir` is a world's dimension folder and a symbolic link.
 fn is_linked_dimension(dir: &Path) -> bool {
     dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d))
-        && dir.parent().is_some_and(|world| Storage::new(world).exists())
+        && dir.parent().is_some_and(|world| Storage::for_world(world).exists())
         && is_link(dir)
 }
 

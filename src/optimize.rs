@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::entity::Entities;
-use crate::world::region::{REGION_DIR, RegionStore};
+use crate::world::region::RegionStore;
 use crate::world::storage::{self, LevelInfo, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use crate::world::world_type::WorldOptions;
@@ -344,17 +344,7 @@ impl Progress {
     }
 }
 
-/// A dimension's folder under the world's.
-pub fn dimension_dir(world: &Path, d: Dimension) -> PathBuf {
-    match d {
-        Dimension::Overworld => world.to_path_buf(),
-        Dimension::Nether => world.join("nether"),
-        Dimension::End => world.join("end"),
-        Dimension::Custom(_) => {
-            crate::world::storage::custom_dimension_path(world, d.name()).expect("validated dimension id")
-        }
-    }
-}
+pub use crate::world::storage::dimension_dir;
 
 /// Starts optimizing the world in `dir` on a thread of its own.
 pub fn start(dir: PathBuf, erase_cache: bool) -> Arc<Progress> {
@@ -420,7 +410,7 @@ fn run_job(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
     {
         return Err(format!("{} is a symbolic link, so the world isn't changed", link.display()));
     }
-    let root = Storage::new(dir);
+    let root = Storage::for_world(dir);
     let _lock = root.lock().map_err(|e| format!("the world is open elsewhere: {e}"))?;
     let root_level = root.load_level().map_err(|e| format!("couldn't read the level file: {e}"))?;
     let generation = Generation::from_prop(root_level.props.get(Generation::KEY).map(String::as_str));
@@ -436,7 +426,7 @@ fn run_job(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
         if progress.canceled() {
             return Ok(());
         }
-        let storage = Storage::new(dimension_dir(dir, d));
+        let storage = Storage::for_dimension(dir, d);
         if d != Dimension::Overworld && !storage.exists() {
             continue;
         }
@@ -455,7 +445,7 @@ fn run_job(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), Str
         if progress.canceled() {
             return Ok(());
         }
-        let storage = Storage::new(folder);
+        let storage = Storage::scanned_dimension(dir, folder);
         let positions = region_positions(&storage, &name)?;
         total += positions.len();
         plans.push(Plan { name, storage, positions, checkpoint: Checkpoint::CustomDimension, legacy: None });
@@ -517,10 +507,7 @@ fn region_positions(storage: &Storage, name: &str) -> Result<Vec<glam::IVec3>, S
 }
 
 fn open_regions(storage: &Storage, name: &str) -> Result<RegionStore, String> {
-    // Read-only RegionStore opens don't check their parent folders.
-    storage::refuse_linked(storage.dir()).map_err(|e| format!("{name}: {e}"))?;
-    let (store, damage) =
-        RegionStore::open(storage.dir().join(REGION_DIR), false).map_err(|e| format!("{name}: region files: {e}"))?;
+    let (store, damage) = RegionStore::open_for(storage, false).map_err(|e| format!("{name}: region files: {e}"))?;
     for notice in damage {
         log::warn!("{}", notice.notice(name));
     }
@@ -544,8 +531,8 @@ fn migrate(
     let moved: rustc_hash::FxHashSet<_> = chunks.keys().copied().collect();
     let generator = Arc::new(overworld.sibling(d));
     let mut world = World::new_headless(generator, chunks, 1);
-    let (store, damage) = RegionStore::open(storage.dir().join(REGION_DIR), true)
-        .map_err(|e| format!("{}: region files: {e}", d.name()))?;
+    let (store, damage) =
+        RegionStore::open_for(storage, true).map_err(|e| format!("{}: region files: {e}", d.name()))?;
     if let Some(damage) = damage.first() {
         return Err(damage.notice(d.name()));
     }
@@ -567,7 +554,7 @@ fn migrate(
     props.retain(|k, _| !STATE_KEYS.contains(&k.as_str()));
     props.extend(state_props(&world, &entities));
     let saved = LevelInfo { seed: level.seed, player: level.player, props };
-    let writer = Storage::new(storage.dir());
+    let writer = storage.clone();
     let Some(regions) = world.regions() else { return Err(format!("{}: no region store", d.name())) };
     regions.after_writes(move || {
         writer.save_level(&saved)?;
@@ -681,6 +668,10 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
         props.insert("legacy_walls".to_string(), world.legacy_walls_to_string());
     }
     entities.save_props(&mut props);
+    // The fight and its dragon's numeric owner are a pair. Migration
+    // doesn't load the fight, and dragon fireballs never move to chunk
+    // records. Leave their original rows for a normal load to bind.
+    props.remove(crate::entity::portal_travel::DRAGON_FIREBALLS_KEY);
     props.insert(REGION_KEY.to_string(), world.region_chunks_to_string());
     props.insert(GENERATION_KEY.to_string(), world.save_generation().to_string());
     props.insert(FLUID_TICKS_KEY.to_string(), world.fluid_ticks_to_string());

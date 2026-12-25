@@ -304,6 +304,36 @@ fn a_read_only_store_never_writes() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+#[cfg(unix)]
+fn the_writer_rechecks_nested_folders_below_the_trusted_world() {
+    use std::os::unix::fs::symlink;
+    let root = temp("nested-link");
+    let real = root.join("real");
+    let world = root.join("dimensions");
+    let outside = root.join("outside");
+    fs::create_dir_all(real.join("dimensions")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    symlink(&real, &world).unwrap();
+    let storage = Storage::scanned_dimension(&world, world.join("dimensions/pack/sky/dimensions/high/moon"));
+    let (store, _) = RegionStore::open_for(&storage, true).unwrap();
+    let namespace = world.join("dimensions/pack");
+    symlink(&outside, &namespace).unwrap();
+    let pos = IVec3::new(1, 0, 1);
+    store.queue([(pos, Patch::replace(full(pos)))]);
+    assert!(store.flush().unwrap_err().to_string().contains("symbolic link"));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    assert!(RegionStore::open_for(&storage, false).is_err());
+    fs::remove_file(&namespace).unwrap();
+    store.after_writes(|| Ok(()));
+    store.flush().unwrap();
+    drop(store);
+    let (store, _) = RegionStore::open_for(&storage, false).unwrap();
+    same(&store.read(pos).unwrap(), &full(pos));
+    drop(store);
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// Review fix S1: a record that fails to write stays queued, and the level
 /// file waits until it is on disk.
 #[test]
@@ -393,7 +423,7 @@ fn an_unreadable_region_file_is_moved_aside_and_the_others_still_load() {
 fn a_file_owing_its_table_is_never_evicted() {
     let dir = temp("evict");
     fs::create_dir_all(&dir).unwrap();
-    let mut files = Files { writable: true, ..Default::default() };
+    let mut files = Files::new(Storage::new(dir.parent().unwrap()), true);
     let owing = IVec2::new(-1, -1);
     let owing_file = files.get(&dir, owing, true).unwrap().unwrap();
     // Its table must be rewritten, and its handle can't write.
@@ -415,7 +445,7 @@ fn a_file_owing_its_table_is_never_evicted() {
 fn a_file_in_use_is_never_evicted() {
     let dir = temp("held-evict");
     fs::create_dir_all(&dir).unwrap();
-    let mut files = Files { writable: true, ..Default::default() };
+    let mut files = Files::new(Storage::new(dir.parent().unwrap()), true);
     let held = IVec2::new(-1, -1);
     let held_file = files.get(&dir, held, true).unwrap().unwrap();
     for x in 0..OPEN_FILES as i32 * 2 {

@@ -43,6 +43,7 @@ use glam::{IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::chunk::ChunkData;
+use super::storage::Storage;
 use crate::mods::content::saved::{self, Unnamed};
 
 /// The folder inside a dimension's folder that holds its region files.
@@ -711,8 +712,8 @@ impl RegionFile {
 }
 
 /// Open region files, at most [`OPEN_FILES`] (Java's `RegionFileStorage`).
-#[derive(Default)]
 struct Files {
+    storage: Storage,
     open: FxHashMap<IVec2, Arc<Mutex<RegionFile>>>,
     order: VecDeque<IVec2>,
     /// Regions whose damage has been copied aside this session.
@@ -776,6 +777,13 @@ pub struct RegionStore {
 pub struct RegionReader(Arc<Shared>);
 
 impl RegionStore {
+    /// The regular game and Optimize World know which world owns this
+    /// level. Keep that path for the I/O thread's later checks too.
+    pub fn open_for(storage: &Storage, writable: bool) -> io::Result<(Self, Vec<RegionDamage>)> {
+        storage.refuse_linked()?;
+        Self::open_checked(storage.dir().join(REGION_DIR), storage.clone(), writable)
+    }
+
     /// Opens the region folder `dir` (created when the first record is
     /// written), checks every region file's table and starts the I/O
     /// thread. A damaged file is copied to `<name>.damaged-<secs>` first;
@@ -787,10 +795,15 @@ impl RegionStore {
     /// captures): it reads records and copies nothing aside.
     pub fn open(dir: impl Into<PathBuf>, writable: bool) -> io::Result<(Self, Vec<RegionDamage>)> {
         let dir = dir.into();
+        let storage = Storage::new(dir.parent().unwrap_or(Path::new("")));
         if writable {
-            super::storage::refuse_linked(dir.parent().unwrap_or(Path::new("")))?;
+            storage.refuse_linked()?;
         }
-        let mut files = Files { writable, ..Default::default() };
+        Self::open_checked(dir, storage, writable)
+    }
+
+    fn open_checked(dir: PathBuf, storage: Storage, writable: bool) -> io::Result<(Self, Vec<RegionDamage>)> {
+        let mut files = Files::new(storage, writable);
         let mut damage = Vec::new();
         let mut stored = FxHashSet::default();
         let mut generations = Vec::new();
@@ -1045,6 +1058,17 @@ fn keep_damaged(dir: &Path, region: IVec2) -> Option<PathBuf> {
 }
 
 impl Files {
+    fn new(storage: Storage, writable: bool) -> Self {
+        Self {
+            storage,
+            writable,
+            open: FxHashMap::default(),
+            order: VecDeque::new(),
+            kept: FxHashSet::default(),
+            broken: FxHashSet::default(),
+        }
+    }
+
     fn get(&mut self, dir: &Path, region: IVec2, create: bool) -> io::Result<Option<Arc<Mutex<RegionFile>>>> {
         if self.broken.contains(&region) {
             return if create {
@@ -1054,8 +1078,10 @@ impl Files {
             };
         }
         if !self.open.contains_key(&region) {
+            // A pack's namespace or any prefix below it may have changed
+            // since open. Even a read can keep a damaged file aside.
+            self.storage.refuse_linked()?;
             if create {
-                super::storage::refuse_linked(dir.parent().unwrap_or(Path::new("")))?;
                 fs::create_dir_all(dir)?;
             }
             let Some((file, damage)) = RegionFile::open(&dir.join(file_name(region)), create)? else {

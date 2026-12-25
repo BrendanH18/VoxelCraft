@@ -567,7 +567,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         return None;
     }
     let mods = super::mods::load(args, Some(&mods_dir));
-    let storage = Storage::new(config.dir.join(&level));
+    let storage = Storage::for_world(config.dir.join(&level));
     if let Some(e) = super::linked_world(storage.dir(), &level) {
         log::error!("{e}");
         return None;

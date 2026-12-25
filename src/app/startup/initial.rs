@@ -100,7 +100,7 @@ fn replace(dir: &Path, level: &LevelInfo) -> io::Result<()> {
     fs::create_dir(&stage)?;
     let mut moved = Vec::new();
     let result = (|| {
-        Storage::new(&stage).save_level(level)?;
+        Storage::for_world(&stage).save_level(level)?;
         let records = [
             crate::world::region::REGION_DIR,
             CUSTOM_DIMENSIONS_DIR,

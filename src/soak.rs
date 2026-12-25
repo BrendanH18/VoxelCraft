@@ -178,7 +178,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 fn storage_for(root: &Path, dim: Dimension) -> Storage {
-    Storage::new(crate::optimize::dimension_dir(root, dim))
+    Storage::for_dimension(root, dim)
 }
 
 /// The saved properties of one dimension (`Game::dimension_props`).
@@ -236,8 +236,9 @@ fn attach_regions(
     dim: Dimension,
     props: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let dir = storage_for(root, dim).dir().join(crate::world::region::REGION_DIR);
-    let (store, damage) = crate::world::region::RegionStore::open(&dir, true).map_err(|e| format!("regions: {e}"))?;
+    let storage = storage_for(root, dim);
+    let (store, damage) =
+        crate::world::region::RegionStore::open_for(&storage, true).map_err(|e| format!("regions: {e}"))?;
     if let Some(d) = damage.first() {
         return Err(d.notice(dim.name()));
     }

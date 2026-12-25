@@ -118,6 +118,60 @@ fn first_eviction_keeps_a_filled_chest_and_one_entity_across_recovery_and_save()
 }
 
 #[test]
+fn a_damaged_level_file_does_not_claim_or_erase_unloaded_region_records() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    for level in ["nether", ROOM] {
+        let f = Folder::new("damaged-record");
+        workshop(&f);
+        let start =
+            || open(&f, &["--dimension", level, "--pose", "0.5,64,0.5,0,0"], false, Arc::new(Installed::none()));
+        let pos = IVec3::new(1026, 64, 2);
+        let diamonds = Some(Stack::new(Item::DIAMOND, 7));
+        let mut game = start();
+        super::reload_tests::load(&mut game, pos.as_dvec3());
+        run(&mut game, "setblock 1026 64 2 chest");
+        game.world.chest_mut(pos).unwrap().slots[4] = diamonds;
+        run(&mut game, "summon marker 1026.5 65 2.5 {data:{stage:3}}");
+        let uuid = game.mobs.entities.displays[0].uuid;
+        let local = storage_for(&game.storage, game.dimension);
+        game.world.release_unloads();
+        game.world.set_player_centers(&[]);
+        game.world.update_background();
+        game.mobs.entities.sync_chunk_entities(&mut game.world);
+        assert!(game.world.get_block(pos).is_none() && game.mobs.entities.displays.is_empty());
+        game.save();
+        assert_eq!(game.save_error, None);
+        drop(game);
+
+        assert!(local.exists() && local.has_regions());
+        fs::write(local.dir().join(storage::LEVEL_FILE), "seed=42").unwrap();
+        // Both copies are unusable. Even a save before the column is
+        // visited again must leave its independently stored data intact.
+        fs::write(local.dir().join(storage::LEVEL_OLD), "").unwrap();
+        let mut game = start();
+        assert_eq!(game.dimension.name(), level);
+        assert!(game.world.get_block(pos).is_none());
+        assert!(
+            fs::read_dir(local.dir())
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("level.txt.damaged-"))
+        );
+        game.save();
+        assert_eq!(game.save_error, None);
+        drop(game);
+        let mut game = start();
+        super::reload_tests::load(&mut game, pos.as_dvec3());
+        game.mobs.entities.sync_chunk_entities(&mut game.world);
+        assert_eq!(game.world.chest(pos).unwrap().slots[4], diamonds, "{level}");
+        assert_eq!(game.mobs.entities.displays.len(), 1, "{level}");
+        assert_eq!(game.mobs.entities.displays[0].uuid, uuid);
+    }
+}
+
+#[test]
 fn the_seed_precedes_all_region_writes_even_when_a_custom_level_opens_first() {
     use crate::world::terrain::Generation;
     use crate::world::world_type::{WorldKind, WorldOptions};
@@ -224,6 +278,32 @@ fn failed_initialization_keeps_the_world_closed_and_failed_replacement_restores_
     }
     assert_eq!(fs::read(dir.join("level.txt")).unwrap(), b"seed=321\n");
     assert_eq!(fs::read(dir.join(".replacing/region/r.0.0.vxr")).unwrap(), b"old terrain");
+}
+
+#[test]
+#[cfg(unix)]
+fn a_linked_world_below_a_folder_named_dimensions_can_save_and_reopen_the_workshop() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let parent = Folder::new("trusted-world");
+    let f = Folder(parent.0.join("dimensions/saves"));
+    fs::create_dir_all(&f.0).unwrap();
+    let real = parent.0.join("linked");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, f.0.join("world")).unwrap();
+    workshop(&f);
+    let start = || open(&f, &["--dimension", ROOM], false, Arc::new(Installed::none()));
+    let mut game = start();
+    super::reload_tests::load(&mut game, AT);
+    run(&mut game, "setblock 0 64 0 gold_block");
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    assert!(real.join("dimensions/workshop/rooms/blue_floor/level.txt").is_file());
+    let mut game = start();
+    super::reload_tests::load(&mut game, AT);
+    assert_eq!(game.world.get_block(IVec3::new(0, 64, 0)), Some(Block::GOLD_BLOCK));
 }
 
 #[test]

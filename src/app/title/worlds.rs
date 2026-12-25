@@ -114,7 +114,7 @@ pub(in crate::app) fn newer_than_this(saved: Option<&str>) -> Option<Version> {
 pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
     crate::data::validate_world_name(dir).ok()?;
     let path = saves_dir.join(dir);
-    let storage = Storage::new(&path);
+    let storage = Storage::for_world(&path);
     // Java lists a folder with a level file or the copy a save kept of it;
     // saved chunks with neither are listed too, as unreadable, so they
     // can't be opened as a new world over them (v1.0 Track 1).

@@ -242,14 +242,14 @@ fn same_block(b: Block, block: Block) -> bool {
 /// 128 out of it). Only a player who turned spectator on the count's last
 /// tick asks.
 fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3, border: &WorldBorder) -> bool {
-    use crate::world::region::{REGION_DIR, RegionStore};
+    use crate::world::region::RegionStore;
     if blocked_folder(root, to).is_some() {
         return false;
     }
     let storage = storage_for(root, to);
     let chunks =
         if to.builtin_code().is_some() { storage.load_chunks().unwrap_or_default() } else { Default::default() };
-    let store = RegionStore::open(storage.dir().join(REGION_DIR), false).ok().map(|(store, _)| store);
+    let store = RegionStore::open_for(&storage, false).ok().map(|(store, _)| store);
     // A record with blocks is newer than `chunks.bin` (`World::attach_regions`).
     let section = |c: IVec3| {
         let record = store.as_ref().and_then(|s| s.read(c)).and_then(|r| r.blocks);
@@ -264,7 +264,7 @@ fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3, border: &Worl
 
 /// Where a dimension's save lives inside the world folder.
 pub(super) fn storage_for(root: &Storage, dim: Dimension) -> Storage {
-    Storage::new(voxelcraft::optimize::dimension_dir(root.dir(), dim))
+    Storage::for_dimension(root.dir(), dim)
 }
 
 pub(super) fn blocked_folder(root: &Storage, dim: Dimension) -> Option<String> {
@@ -340,10 +340,12 @@ pub(super) fn load_dimension(
                         level.props
                     }
                     Err(_) => {
-                        notices.push(format!(
-                            "The {}'s level file couldn't be read ({e}): its containers and entities are lost.{kept}",
-                            dim.name()
-                        ));
+                        let lost = if legacy && storage.dir().join(storage::CHUNKS_FILE).is_file() {
+                            "its containers and entities are lost"
+                        } else {
+                            "only containers and entities saved in region records can be recovered"
+                        };
+                        notices.push(format!("The {}'s level file couldn't be read ({e}): {lost}.{kept}", dim.name()));
                         Default::default()
                     }
                 }
@@ -355,9 +357,9 @@ pub(super) fn load_dimension(
 
 /// v1.0 Track 3b: opens the dimension's region storage and attaches it to
 /// `world`, which then keeps its unloaded chunks there. `props` are the
-/// dimension's level file properties; without `region_chunks` they are from
-/// before region storage and hold every chunk's state. A new level
-/// without any level file has no such state to override its records.
+/// dimension's level file properties. A pre-region level file holds every
+/// chunk's state. A missing or unreadable file has no such state to override
+/// intact records. Custom dimensions have always used region storage.
 /// If a legacy world also
 /// has region files beside its `chunks.bin`, a session crashed before its
 /// first save wrote them: they are moved aside as `region.unsaved-<secs>`,
@@ -378,10 +380,13 @@ pub(super) fn attach_regions(
     let storage = storage_for(root, dim);
     let dir = storage.dir().join(REGION_DIR);
     let legacy_chunks = dim.builtin_code().is_some() && storage.dir().join(storage::CHUNKS_FILE).is_file();
+    // keep_damaged preserves the unreadable file at its original path.
+    // Existence alone cannot tell us whether the level supplied any data.
+    let records_only = dim.builtin_code().is_none() || (!legacy_chunks && (props.is_empty() || !storage.exists()));
     let owned = props
         .get(crate::world::REGION_KEY)
         .map(|t| World::parse_region_chunks(t))
-        .or_else(|| (!legacy_chunks && !storage.exists()).then(Default::default));
+        .or_else(|| records_only.then(Default::default));
     if writable && owned.is_none() && legacy_chunks && dir.is_dir() {
         let to = storage.dir().join(format!("{REGION_DIR}.unsaved-{}", storage::unix_secs()));
         log::warn!("moving region files no level file names aside to {}", to.display());
@@ -389,7 +394,7 @@ pub(super) fn attach_regions(
             log::error!("couldn't move {} aside: {e}", dir.display());
         }
     }
-    match RegionStore::open(&dir, writable) {
+    match RegionStore::open_for(&storage, writable) {
         Ok((store, damage)) => {
             // v1.0 Track 1b: a stable line for the save cycle's collection
             // (`tools/save_fixtures/collect.py`), with the records the
