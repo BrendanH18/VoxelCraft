@@ -4604,7 +4604,10 @@ track this build. Work is in progress on three parts.
   on their own screen. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
   and entities. [Crafters, shelves and campfires](verification/2026-12-24-v1.15-structure-machines.md)
-  keep their saved state under strict placement. Saved
+  keep their saved state under strict placement. [Scheduled block ticks](verification/2026-12-25-v1.15-placement.md)
+  follow the source area of a clone. A strict paste can also leave a
+  block idle across a restart. [Jukeboxes and chiseled bookshelves](verification/2026-12-25-v1.15-jukebox.md)
+  keep the block properties and their contents separately. Saved
   [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. A pass admits up to eight pulses sharing a
   64-chunk loading limit. Detect reads saved corners without starting

@@ -115,6 +115,14 @@ claims of villagers, and the heart-bound creakings, stored in records),
 scheduling (`redstone`, `automation`) stay in the level file whole: they
 run on a world-wide clock.
 
+In 1.15, an optional `i,x,y,z,state` entry in the existing `redstone`
+v2 value records a block that [strict placement](verification/2026-12-25-v1.15-placement.md)
+left deliberately idle. A powered observer, powered lightning rod, level
+seven composter, sniffer egg, frogspawn, frosted ice or fire would otherwise
+start a timer as the chunk loads. The entry applies only to that exact
+state. Replacing it or scheduling a real tick clears the entry. Older
+saves without these entries keep the repair for missing ticks.
+
 **Save generations.** Each level file save is numbered (`save_generation`,
 one more each save), and every record the game writes, and the header of
 its region file, carries the number of the level file save it goes with:

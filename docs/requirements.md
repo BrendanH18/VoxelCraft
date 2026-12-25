@@ -299,7 +299,8 @@ The [integration record](verification/2026-12-24-v1.15-integration.md)
 covers level saves, map making and guests who travel independently. The new
 work adds evidence to existing rows, including recovery with damaged
 level files, copying [machine state](verification/2026-12-24-v1.15-structure-machines.md)
-and using a workshop interaction from another player's screen. Commands
+and [scheduled ticks](verification/2026-12-25-v1.15-placement.md), and
+using a workshop interaction from another player's screen. Commands
 and data packs still cover part of the reference. Recounting the 134
 rows left the totals unchanged. Owner play remains open.
 

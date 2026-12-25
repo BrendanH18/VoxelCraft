@@ -87,8 +87,9 @@ through all four. Cancel discards the draft.
   even when the neighbours at the destination differ. A later change
   beside the build can still update those blocks. A restored inventory
   can also change a comparator reading. A template saves a crafter's
-  slots, but a pending craft belongs to the level. Use `/clone` to copy
-  that timer too. A craft already due at the destination keeps its time.
+  slots. Its pending craft belongs to the level. Use `/clone` to copy
+  [scheduled block ticks](verification/2026-12-25-v1.15-placement.md#saved-timers-and-limits)
+  too. A craft already due at the destination keeps its time.
 - A redstone pulse on **Save** takes a temporary snapshot in memory.
   Use the editor's **Save** button for a file you can reopen. Powering
   **Load** skips the preview. A large batch of pulses can take several
