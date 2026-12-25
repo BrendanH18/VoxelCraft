@@ -555,7 +555,7 @@ as a fresh world.
 | A region file can't be opened, or is from a newer version | It is moved aside to `r.<x>.<z>.vxr.damaged-<secs>`, its chunks regenerate, chat says so, and the dimension's other region files load. If the region folder itself can't be read, or can't even be checked for, saving that dimension is refused ("Could not save the world") rather than writing a `chunks.bin` the next launch would mistake for an unfinished migration |
 | The game stopped while records were being written | Each record is written into free sectors before its table entry points at it, so a chunk reads as its last record or its one before; the level file is only written after the records queued before it, all of them written |
 | The game stopped after records were written but before the next level file | Mobs and carts the level file holds that were also stored in a newer record come back once, from the record ([save generations](#region-files)). Dropped items and orbs have no id and can come back twice |
-| The Nether's or End's `level.txt` is damaged | Its `level.txt_old` is used and the damaged file is kept as `level.txt.damaged-<secs>`; without a kept copy the dimension's containers and entities are lost, and chat says so |
+| A Nether, End or pack level's `level.txt` is damaged | The game keeps the damaged file as `level.txt.damaged-<secs>` and tries `level.txt_old`. If neither file works, chat reports the loss. Intact region records still supply the containers and entities they hold. Anything stored only in the level files is lost, including container and entity data in a legacy `chunks.bin` world. |
 
 **The recovery screen** is Java's `RecoverWorldDataScreen`: "Failed to load
 world", the folder, and for the level file and its kept copy when each was

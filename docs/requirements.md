@@ -294,11 +294,14 @@ at `9ae5c4f8`. The counts below were checked against the individual rows.
 The tag includes both integration records above. No owner play was reported
 for this build, so no row moved to Verified.
 
-**Updated 2026-12-24** for [Worlds made by players](roadmap.md#v115-proposal).
+**Updated 2026-12-25** for [Worlds made by players](roadmap.md#v115-proposal).
 The [integration record](verification/2026-12-24-v1.15-integration.md)
 covers level saves, map making and guests who travel independently. The new
-work adds evidence to existing rows. Commands and data packs still cover
-part of the reference, and the counts stay the same.
+work adds evidence to existing rows, including recovery with damaged
+level files, copying [machine state](verification/2026-12-24-v1.15-structure-machines.md)
+and using a workshop interaction from another player's screen. Commands
+and data packs still cover part of the reference. Recounting the 134
+rows left the totals unchanged. Owner play remains open.
 
 | State | Rows |
 |---|---|

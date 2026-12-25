@@ -4587,7 +4587,10 @@ track this build. Work is in progress on three parts.
   custom levels, even when an earlier command in the same batch moved it.
   A pack selection that adds dimensions with custom noise, features or
   biomes fails with a diagnostic. Changes to level definitions take effect
-  when the world reopens. [End gateways](verification/2026-12-24-v1.15-gateways.md)
+  when the world reopens. If both copies of a dimension's level file
+  are damaged, [recovery](saves.md#interrupted-and-damaged-saves) preserves
+  containers and entities stored in intact region records.
+  [End gateways](verification/2026-12-24-v1.15-gateways.md)
   use known exits within their level. Only the built-in End creates
   missing exits.
 - **Map making** brings barriers, lights, structure blocks and structure
@@ -4600,7 +4603,9 @@ track this build. Work is in progress on three parts.
   [Operator Utilities tab](verification/2026-12-24-v1.15-operator-seats.md)
   on their own screen. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
   [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
-  and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
+  and entities. [Crafters, shelves and campfires](verification/2026-12-24-v1.15-structure-machines.md)
+  keep their saved state under strict placement. Saved
+  [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. A pass admits up to eight pulses sharing a
   64-chunk loading limit. Detect reads saved corners without starting
   their redstone or entities. [Jigsaw placement](verification/2026-12-24-v1.15-jigsaw-projection.md)
@@ -4615,8 +4620,9 @@ track this build. Work is in progress on three parts.
   keep the fields the new mob or item can carry. Each type supports a
   subset of the reference NBT fields.
   Projectiles keep the original owner's UUID through mob conversions,
-  portal travel and saves. A shulker bullet forgets a missing target on
-  its first running tick.
+  portal travel and saves. A shulker bullet can still identify a
+  player in another loaded level. It forgets a missing target on its
+  first running tick.
   `execute on origin` can follow that UUID into another loaded level.
   A player named by UUID can claim a restricted drop on arrival, and
   active projectiles and clouds find that player again after a join or reload.

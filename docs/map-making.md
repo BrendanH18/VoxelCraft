@@ -83,6 +83,12 @@ through all four. Cancel discards the draft.
   the same nonzero seed to repeat a pattern. If you reuse that block for
   **Save**, reset the mirror and rotation in **Load** first. The outline
   remembers them, while **Save** always counts along positive X, Y and Z.
+- Turn on **Strict Placement** in **Load** to keep saved block shapes
+  even when the neighbours at the destination differ. A later change
+  beside the build can still update those blocks. A restored inventory
+  can also change a comparator reading. A template saves a crafter's
+  slots, but a pending craft belongs to the level. Use `/clone` to copy
+  that timer too. A craft already due at the destination keeps its time.
 - A redstone pulse on **Save** takes a temporary snapshot in memory.
   Use the editor's **Save** button for a file you can reopen. Powering
   **Load** skips the preview. A large batch of pulses can take several
