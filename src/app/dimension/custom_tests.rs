@@ -383,12 +383,18 @@ fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
 
 fn check_crystal(g: &Game, lit: bool) {
     use voxelcraft::commands::blocks::state_java_id;
+    use voxelcraft::entity::display::Picture;
     use voxelcraft::entity::wither::NETHER_STAR;
     assert_eq!(g.dimension.name(), ROOM);
     let entities = &g.mobs.entities.displays;
     assert_eq!(entities.len(), 3);
     let shard = entities.iter().find_map(|e| e.slot()).flatten().unwrap();
     assert_eq!(shard.item, if lit { NETHER_STAR } else { Item::AMETHYST_SHARD });
+    let label = entities.iter().find_map(|e| match &e.display()?.picture {
+        Picture::Text(t) => Some(t.text.as_str()),
+        _ => None,
+    });
+    assert_eq!(label, Some(if lit { "Use the star" } else { "Use the crystal" }));
     let pedestal = g.world.get_block(IVec3::new(3, 64, 0)).and_then(state_java_id);
     assert_eq!(pedestal, Some(if lit { "ochre_froglight" } else { "waxed_cut_copper" }));
     assert!(entities.iter().find_map(|e| e.interaction()).unwrap().interaction.is_none());

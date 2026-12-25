@@ -121,8 +121,10 @@ for the stored properties and limits.
 
 In a clear workshop, run `/function workshop:visit`, then
 `/function workshop:lens`. Look east from the arrival point. Use the
-floating amethyst above the copper block. The base lights up and the
-amethyst becomes a glowing star. Use the star to turn the light off.
+floating amethyst above the copper block. The base lights up, the
+amethyst becomes a glowing star and the label changes to **Use the
+star** in gold. Use the star to turn the light off and restore the
+crystal.
 
 The [setup function](../examples/datapacks/workshop/data/workshop/function/lens.mcfunction)
 puts an item and a label above the base at **3 64 0**. The item is a
