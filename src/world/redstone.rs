@@ -18,6 +18,9 @@ use super::redstone_blocks::{self as r, Component, conductor};
 use super::redstone_order::{self as order, DIRECTIONS, HORIZONTAL, VERTICAL, flags, priority};
 use super::vibration::{EventSource, GameEvent};
 
+mod copied_ticks;
+pub(crate) use copied_ticks::CopiedTicks;
+
 /// `block_open` or `block_close` for a door, gate or trapdoor's new state.
 fn open_event(open: bool) -> GameEvent {
     if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }
@@ -143,6 +146,22 @@ const SIDES: [IVec3; 6] = [IVec3::Y, IVec3::NEG_Y, IVec3::NEG_Z, IVec3::Z, IVec3
 
 type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
 
+/// The position index also stores priority so a small /clone never
+/// scans the scheduled heap or unloaded chunks to find a matching tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingTick {
+    due: u64,
+    sequence: u64,
+    family: u16,
+    priority: i8,
+}
+
+impl PendingTick {
+    fn matches(&self, due: u64, family: u16, sequence: u64) -> bool {
+        (self.due, self.family, self.sequence) == (due, family, sequence)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RedstoneState {
     pub(super) contacts: FxHashMap<IVec3, super::redstone_contacts::Contacts>,
@@ -154,7 +173,7 @@ pub(super) struct RedstoneState {
     /// Components to re-evaluate once: chunk-load refreshes and saved queues.
     updates: VecDeque<IVec3>,
     queued: FxHashSet<IVec3>,
-    pending: FxHashMap<IVec3, (u64, u16, u64)>,
+    pending: FxHashMap<IVec3, PendingTick>,
     scheduled: BinaryHeap<ScheduledTick>,
     /// Due work in unloaded chunks. Woken only by a chunk load, never retried each tick.
     suspended: FxHashMap<IVec3, Vec<ScheduledTick>>,
@@ -280,7 +299,7 @@ impl World {
             // v1.10 Track 5: a tick scheduled for a block that isn't there
             // yet (brittle ice's cooldown left in the cell it broke from)
             // waits for it, as Java's `LevelTicks` keeps any (pos, block).
-            if self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == family(new).0) {
+            if self.redstone.pending.get(&p).is_some_and(|t| t.family == family(new).0) {
                 self.redstone.order.removed_tick = None;
                 return;
             }
@@ -291,36 +310,26 @@ impl World {
         }
     }
 
-    /// A structure or clone temporarily replaces a cell with a barrier
-    /// before installing its final state. LevelTicks keeps an existing
-    /// (position, block) entry throughout, so a copied tick cannot replace
-    /// that deadline. Keep the heap entry's priority and sub-tick order too.
-    pub(crate) fn place_copy_barrier(&mut self, p: IVec3, next: Block) {
-        let pending = self.redstone.pending.get(&p).copied().filter(|&(_, b, _)| b == family(next).0);
-        self.place_by_command(p, Block::BARRIER, true);
-        if let Some(tick) = pending {
-            self.redstone.pending.insert(p, tick);
-        }
-    }
-
     pub(super) fn load_redstone_chunk(&mut self, c: IVec3) {
         if let Some(at) = self.redstone.unloaded_at.remove(&c) {
             let elapsed = self.redstone.tick.saturating_sub(at);
             let mut scheduled = std::mem::take(&mut self.redstone.scheduled).into_vec();
             for Reverse((due, _, seq, xyz, family)) in &mut scheduled {
                 let p = IVec3::from_array(*xyz);
-                if super::chunk::chunk_of(p) == c && self.redstone.pending.get(&p) == Some(&(*due, *family, *seq)) {
+                if super::chunk::chunk_of(p) == c
+                    && let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq))
+                {
                     *due = due.saturating_add(elapsed);
-                    self.redstone.pending.insert(p, (*due, *family, *seq));
+                    tick.due = *due;
                 }
             }
             self.redstone.scheduled = scheduled.into();
             if let Some(ticks) = self.redstone.suspended.get_mut(&c) {
                 for Reverse((due, _, seq, xyz, family)) in ticks {
                     let p = IVec3::from_array(*xyz);
-                    if self.redstone.pending.get(&p) == Some(&(*due, *family, *seq)) {
+                    if let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq)) {
                         *due = due.saturating_add(elapsed);
-                        self.redstone.pending.insert(p, (*due, *family, *seq));
+                        tick.due = *due;
                     }
                 }
             }
@@ -405,7 +414,7 @@ impl World {
         self.redstone.sequence += 1;
         let sequence = self.redstone.sequence;
         let due = self.redstone.tick + delay;
-        self.redstone.pending.insert(p, (due, b.0, sequence));
+        self.redstone.pending.insert(p, PendingTick { due, family: b.0, sequence, priority });
         self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), b.0)));
     }
 
@@ -959,17 +968,7 @@ impl World {
     /// at `p` is waiting.
     pub(super) fn redstone_tick_scheduled(&self, p: IVec3) -> bool {
         let Some(b) = self.get_block(p).map(family) else { return false };
-        self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == b.0)
-    }
-
-    /// `LevelTicks.copyAreaFrom` preserves the deadline, including a
-    /// craft already collected to run later in the current tick.
-    pub(super) fn pending_craft_delay(&self, p: IVec3) -> Option<u64> {
-        if self.redstone.order.this_tick.get(&p) == Some(&super::crafter::CRAFTER.0) {
-            return Some(0);
-        }
-        let &(due, block, _) = self.redstone.pending.get(&p)?;
-        (block == super::crafter::CRAFTER.0).then_some(due.saturating_sub(self.redstone.tick))
+        self.redstone.pending.get(&p).is_some_and(|t| t.family == b.0)
     }
 
     fn scheduled_tick_dispatch(&mut self, p: IVec3, b: Block) {
@@ -1219,7 +1218,7 @@ impl World {
             }
             self.redstone.scheduled.pop();
             let p = IVec3::from_array(xyz);
-            if self.redstone.pending.get(&p) != Some(&(due, family, sequence)) {
+            if self.redstone.pending.get(&p).is_none_or(|t| !t.matches(due, family, sequence)) {
                 continue;
             }
             if !self.is_block_ticking(p) {
@@ -1239,7 +1238,7 @@ impl World {
             World::order_collected(&mut due_ticks, &mut collected, order::MAX_SCHEDULED_TICKS);
             // Ticks past the cap stay scheduled for a later tick.
             for (due, priority, sequence, p, family) in due_ticks {
-                self.redstone.pending.insert(p, (due, family, sequence));
+                self.redstone.pending.insert(p, PendingTick { due, family, sequence, priority });
                 self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), family)));
             }
             for &(p, family) in &collected {
@@ -1608,7 +1607,7 @@ impl World {
             .iter()
             .chain(self.redstone.suspended.values().flatten())
             .filter(|Reverse((due, _, seq, xyz, family))| {
-                self.redstone.pending.get(&IVec3::from_array(*xyz)) == Some(&(*due, *family, *seq))
+                self.redstone.pending.get(&IVec3::from_array(*xyz)).is_some_and(|t| t.matches(*due, *family, *seq))
             })
             .collect();
         pending.sort_unstable();
@@ -1711,7 +1710,10 @@ impl World {
                         && (-3..=0).contains(&priority) =>
                 {
                     let due = tick.saturating_add(delay as u64);
-                    self.redstone.pending.insert(p, (due, family as u16, seq as u64));
+                    self.redstone.pending.insert(
+                        p,
+                        PendingTick { due, family: family as u16, sequence: seq as u64, priority: priority as i8 },
+                    );
                     self.redstone.scheduled.push(Reverse((due, priority as i8, seq as u64, xyz, family as u16)));
                 }
                 ("q", []) => {
@@ -2265,6 +2267,67 @@ mod tests {
     }
 
     #[test]
+    fn copied_ticks_keep_priority_and_source_order_across_clocks_and_saves() {
+        use crate::world::composter;
+        let mut source = world();
+        let mut target = world();
+        ticks(&mut source, 11);
+        ticks(&mut target, 3);
+        let cells = [AT, AT + IVec3::X, AT + 2 * IVec3::X];
+        let b = composter::state(7);
+        for p in cells {
+            assert!(source.place_by_command(p, b, true));
+            assert!(target.place_by_command(p, b, true));
+        }
+        source.schedule_redstone(cells[2], 7, priority::NORMAL);
+        source.schedule_redstone(cells[0], 7, priority::NORMAL);
+        source.schedule_redstone(cells[1], 7, priority::HIGH);
+        ticks(&mut source, 3);
+        let mut copied = CopiedTicks::default();
+        for p in cells {
+            copied.capture(&source, p, p, b);
+        }
+        copied.apply(&mut target);
+        let saved = target.redstone_to_string();
+        target.load_redstone(&saved);
+        target.trace_redstone(true);
+        ticks(&mut target, 3);
+        assert!(cells.iter().all(|&p| target.get_block(p) == Some(b)));
+        target.tick_redstone();
+        let order = target
+            .take_redstone_trace()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                order::Traced::Tick(p, block) if block == b => Some(p),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(order, [cells[1], cells[2], cells[0]]);
+    }
+
+    #[test]
+    fn strict_fire_copies_keep_a_fresh_timer_or_the_current_destinations_timer() {
+        let mut w = world();
+        let fresh = AT + IVec3::X;
+        let existing = AT + 2 * IVec3::X;
+        for p in [AT, existing] {
+            assert!(w.place_by_command(p, Block::FIRE, true));
+        }
+        w.schedule_fire_in(AT, 13);
+        w.schedule_fire_in(existing, 6);
+        let original = w.fire.pending[&existing];
+        let mut copied = CopiedTicks::default();
+        for p in [fresh, existing] {
+            copied.capture(&w, AT, p, Block::FIRE);
+            w.place_copy_barrier(p, Block::FIRE);
+            assert!(w.place_by_command(p, Block::FIRE, true));
+        }
+        copied.apply(&mut w);
+        assert_eq!(w.fire.pending[&fresh].due, w.fire.pending[&AT].due);
+        assert_eq!(w.fire.pending[&existing], original);
+    }
+
+    #[test]
     fn known_shapes_can_still_run_on_place_but_strict_writes_do_not() {
         use crate::world::{composter, copper, frog_blocks, frosted_ice, pumpkin_blocks, scaffolding, sniffer_egg};
         let rod = copper::encode(copper::Copper {
@@ -2379,7 +2442,7 @@ mod tests {
         assert_eq!(w.placed_redstone_state(lamp, r::LAMP), Block(1211), "a player's is lit");
         let detector = AT + IVec3::X * 4;
         put(&mut w, detector, r::daylight(0, false));
-        assert_eq!(w.redstone.pending[&detector].0 % 20, 0);
+        assert_eq!(w.redstone.pending[&detector].due % 20, 0);
         let lectern = AT + IVec3::Z * 9;
         put(&mut w, lectern, crate::world::workstations::lectern_state(Facing::North, true, true));
         w.trace_redstone(true);
@@ -2652,7 +2715,7 @@ mod tests {
             })
             .collect();
         assert_eq!(neighbours, vec![AT], "only the comparator hears it");
-        let due = w.redstone.pending[&AT].0;
+        let due = w.redstone.pending[&AT].due;
         assert_eq!(due, w.redstone.tick + 2, "scheduled as Java's `scheduleTick(pos, 2)` at the change");
         ticks(&mut w, 2);
         assert_eq!(w.redstone_power(AT + IVec3::X), 1);

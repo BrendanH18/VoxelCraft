@@ -311,6 +311,45 @@ fn fill_keeps_outlines_and_properties() {
 }
 
 #[test]
+fn clone_copies_block_ticks_after_placement_and_keeps_the_first_destination_timer() {
+    use voxelcraft::world::composter;
+    let mut g = Game::new();
+    let tick = |g: &mut Game, n| {
+        for _ in 0..n {
+            g.world.tick_redstone();
+        }
+    };
+    let levels = |g: &Game, z| [1, 2, 3].map(|x| g.world.get_block(IVec3::new(x, 150, z)).and_then(composter::level));
+    // Level 7 finishes after 20 ticks. The right cell will finish first.
+    g.ok("setblock 2 150 1 composter[level=7]");
+    tick(&mut g, 5);
+    g.ok("setblock 1 150 1 composter[level=7]");
+    g.ok("setblock 3 150 1 stone");
+    tick(&mut g, 5);
+    g.ok("clone 1 150 1 2 150 1 1 150 2 strict");
+    g.ok("clone 1 150 1 2 150 1 1 150 3");
+    // The block filter does not filter LevelTicks.copyAreaFrom. Only a
+    // matching block runs the copied tick when its turn comes.
+    g.ok("setblock 1 150 4 composter[level=7] strict");
+    g.ok("clone 1 150 1 3 150 1 1 150 4 filtered stone");
+    // Moving across the source clears both originals. Cell 2 still owns
+    // its earlier deadline, and cell 3 receives a copy of that deadline.
+    g.ok("clone 1 150 1 2 150 1 2 150 1 strict move");
+    tick(&mut g, 9);
+    assert_eq!(levels(&g, 1), [None, Some(7), Some(7)]);
+    tick(&mut g, 1);
+    assert_eq!(levels(&g, 1), [None, Some(8), Some(8)]);
+    assert_eq!(levels(&g, 2), [Some(7), Some(8), None]);
+    tick(&mut g, 5);
+    assert_eq!(levels(&g, 2), [Some(8), Some(8), None]);
+    assert_eq!(levels(&g, 4), [Some(8), None, None]);
+    // Non-strict onPlace already scheduled both destination composters.
+    assert_eq!(levels(&g, 3), [Some(7), Some(7), None]);
+    tick(&mut g, 5);
+    assert_eq!(levels(&g, 3), [Some(8), Some(8), None]);
+}
+
+#[test]
 fn clone_copies_blocks_and_contents() {
     let mut g = Game::new();
     g.ok("setblock 1 150 1 chest");

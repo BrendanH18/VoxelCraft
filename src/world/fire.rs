@@ -35,9 +35,9 @@ const MAX_TICKS_PER_TICK: usize = 65_536;
 /// A fire's schedule: when it is due and the order it was scheduled in
 /// (Java's `subTickOrder`), which breaks ties between equal trigger ticks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Scheduled {
-    due: u64,
-    sequence: u64,
+pub(super) struct Scheduled {
+    pub(super) due: u64,
+    pub(super) sequence: u64,
 }
 
 /// One container entry: trigger tick, sub-tick order and position.
@@ -76,11 +76,11 @@ impl Dowsed {
 pub(super) struct FireState {
     /// Authoritative schedules; removed/replaced fires leave harmless stale
     /// container entries that disappear when they come due.
-    pending: FxHashMap<IVec3, Scheduled>,
+    pub(super) pending: FxHashMap<IVec3, Scheduled>,
     /// `LevelTicks.allContainers`: each chunk column's scheduled fires, the
     /// next one due first.
     containers: FxHashMap<IVec2, BinaryHeap<Entry>>,
-    tick: u64,
+    pub(super) tick: u64,
     remainder: f64,
     /// Java's `subTickCount`.
     sequence: u64,

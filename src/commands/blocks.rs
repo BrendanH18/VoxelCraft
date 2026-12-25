@@ -708,10 +708,13 @@ impl Server<'_> {
         }
         // Solid blocks, then those with contents, then the rest.
         let mut copies: [Vec<_>; 3] = Default::default();
+        let mut ticks = world::redstone::CopiedTicks::default();
         let world = &*self.levels[from].world;
         let target = &*self.levels[to].world;
         for p in area.cells() {
             let Some(b) = world.get_block(p) else { continue };
+            let q = p - area.min + dest.min;
+            ticks.capture(world, p, q, b);
             let copied = match mask {
                 Mask::All => true,
                 Mask::NotAir => b != Block::AIR,
@@ -737,8 +740,10 @@ impl Server<'_> {
             };
             // Snapshot before move clears an overlapping source. Past the
             // build limit a block is lost, moved or not, as in Java.
-            let q = p - area.min + dest.min;
             let previous = target.before_command(q).filter(|_| target.contains_y(q.y));
+            if *mode == CloneMode::Move && from == to && area.min.cmple(q).all() && area.max.cmpge(q).all() {
+                ticks.keep_destination(target, q, b);
+            }
             copies[order].push((p, b, contents, previous));
         }
         if *mode == CloneMode::Move {
@@ -765,6 +770,7 @@ impl Server<'_> {
         for (q, b, ..) in destinations().rev() {
             world.place_copy_barrier(q, b);
         }
+        ticks.restore_destinations(world);
         let mut count = 0;
         for (q, b, ..) in destinations() {
             count += i32::from(world.place_by_command(q, b, *strict));
@@ -775,7 +781,7 @@ impl Server<'_> {
             }
             let q = *p - area.min + dest.min;
             let world = &mut *self.levels[to].world;
-            world.restore_cloned_entity(q, contents);
+            world.set_contents(q, contents);
             world.container_changed(q);
             world.place_by_command(q, *b, *strict);
             if world::workstations::is_lectern(*b) {
@@ -788,9 +794,7 @@ impl Server<'_> {
                 world.updated_by_command(p, old);
             }
         }
-        for (p, _, contents, _) in destinations() {
-            world.copy_block_ticks(p, contents);
-        }
+        ticks.apply(world);
         if count == 0 {
             return Err("No blocks were cloned".into());
         }
