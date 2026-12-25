@@ -30,7 +30,6 @@ use super::{Server, Source, Target};
 use crate::enchant::JavaRandom;
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
-use crate::world::redstone_order::flags;
 
 mod entities;
 mod files;
@@ -597,7 +596,6 @@ impl Server<'_> {
         // the loot seeds. Palette and integrity draws must not advance it.
         let mut loot = create_random(seed);
         let mut placed = Vec::new();
-        let flags = if cmd.strict { flags::STRICT } else { flags::UPDATE_CLIENTS };
         for info in blocks {
             // `BlockRotProcessor`: a block stays when its draw is within the
             // integrity.
@@ -613,7 +611,7 @@ impl Server<'_> {
             let block = game_block(&state);
             // `APPLY_WATERLOGGING`: a waterloggable block takes a source.
             let block = if block == Block::AIR { block } else { crate::world::waterlog::carried(old, block) };
-            if world.place_template_block(p, block, info.nbt.is_some(), flags) {
+            if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {
                 if !cmd.strict {
                     placed.push(p);
                 }

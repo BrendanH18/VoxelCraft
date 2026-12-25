@@ -345,7 +345,7 @@ impl World {
             let local =
                 IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
             if super::lightning::rod(b).is_some() {
-                self.track_lightning_rod(c * CHUNK_SIZE_I + local, Block::AIR, b);
+                self.track_lightning_rod(c * CHUNK_SIZE_I + local, Block::AIR, b, true);
             }
             // Java re-evaluates nothing when a chunk loads: a BUD stays
             // untriggered and a burned-out torch stays out. Only a powered

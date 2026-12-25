@@ -157,7 +157,7 @@ fn turn(b: Block, rotation: Rotation) -> Block {
 pub(super) fn put(world: &mut World, at: IVec3, block: Block, has_data: bool, water: bool) -> bool {
     let Some(old) = world.get_block(at) else { return false };
     let block = if water && block != Block::AIR { waterlog::carried(old, block) } else { block };
-    world.place_template_block(at, block, has_data, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE)
+    world.place_template_block_with_flags(at, block, has_data, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE)
 }
 
 impl Piece {

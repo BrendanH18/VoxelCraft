@@ -117,8 +117,19 @@ impl World {
 
     /// StructureTemplate clears a block entity before installing its new
     /// data. With no data ordinary updates let the old inventory spill.
+    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, strict: bool, has_data: bool) -> bool {
+        let flags = if strict { flags::STRICT } else { flags::UPDATE_CLIENTS };
+        self.place_template_block_with_flags(p, block, has_data, flags)
+    }
+
     /// SinglePoolElement knows the shape but still runs onPlace.
-    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, has_data: bool, flags: u16) -> bool {
+    pub(crate) fn place_template_block_with_flags(
+        &mut self,
+        p: IVec3,
+        block: Block,
+        has_data: bool,
+        flags: u16,
+    ) -> bool {
         if has_data {
             self.place_copy_barrier(p, block);
         }
