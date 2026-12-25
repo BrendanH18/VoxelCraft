@@ -629,6 +629,51 @@ fn a_controller_rearms_the_workshop_switch_after_a_restart_with_the_host_at_home
 }
 
 #[test]
+fn a_cross_level_clone_keeps_running_and_idle_timers_separate_on_disk() {
+    use voxelcraft::world::composter;
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-clone-timers");
+    workshop(&f);
+    let start = || open(&f, &["--creative"], false, Arc::new(Installed::none()));
+    let mut game = start();
+    super::reload_tests::load(&mut game, AT);
+    run(&mut game, "setblock 1 64 1 composter[level=7]");
+    run(&mut game, "setblock 2 64 1 composter[level=7] strict");
+    for _ in 0..7 {
+        game.world.tick_redstone();
+    }
+    run(&mut game, "function workshop:visit");
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    assert_eq!(game.dimension, Dimension::from_id(ROOM).unwrap());
+    // Both cells have identical properties, but only the first has the
+    // remaining 13 ticks of work. The workshop has its own clock.
+    run(&mut game, "clone from overworld 1 64 1 2 64 1 4 64 4 strict");
+    let levels = |g: &Game| [4, 5].map(|x| g.world.get_block(IVec3::new(x, 64, 4)).and_then(composter::level));
+    assert_eq!(levels(&game), [Some(7), Some(7)]);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = start();
+    assert_eq!(game.dimension, Dimension::from_id(ROOM).unwrap());
+    super::reload_tests::load(&mut game, AT);
+    for _ in 0..12 {
+        game.world.tick_redstone();
+    }
+    assert_eq!(levels(&game), [Some(7), Some(7)]);
+    game.world.tick_redstone();
+    assert_eq!(levels(&game), [Some(8), Some(7)]);
+    for _ in 0..20 {
+        game.world.tick_redstone();
+    }
+    assert_eq!(levels(&game), [Some(8), Some(7)]);
+}
+
+#[test]
 fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     if !crate::app::isolated_pack_test() {
         return;
