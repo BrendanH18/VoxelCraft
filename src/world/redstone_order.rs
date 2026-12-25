@@ -264,6 +264,10 @@ impl World {
     fn run_neighbor_changed(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Neighbor(p, b));
+        if super::frosted_ice::owns(b.0) {
+            self.frosted_ice_neighbor_changed(p, self.redstone.order.changed);
+            return;
+        }
         if crate::mods::content::owns_state(b.0) {
             self.mods.post_own(crate::mods::Event::BlockNeighbour, self.generator.dimension, p, b);
         }

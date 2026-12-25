@@ -311,6 +311,38 @@ fn fill_keeps_outlines_and_properties() {
 }
 
 #[test]
+fn cloning_a_path_checks_the_roof_that_replaces_the_barrier() {
+    let mut g = Game::new();
+    g.ok("setblock 1 150 1 dirt_path");
+    g.ok("clone 1 150 1 1 151 1 1 150 2");
+    // Even a real roof next to the temporary barrier is gone before
+    // the copied air sends its shape update to the path below.
+    g.ok("setblock 1 151 3 stone");
+    g.ok("clone 1 150 1 1 151 1 1 150 3");
+    g.world.tick_redstone();
+    for z in [2, 3] {
+        assert_eq!(g.world.get_block(IVec3::new(1, 150, z)), Some(Block::DIRT_PATH));
+    }
+    // A real change to a solid roof still schedules the one-tick break.
+    g.ok("setblock 1 151 3 stone");
+    g.world.tick_redstone();
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 3)), Some(Block::DIRT));
+}
+
+#[test]
+fn clone_restores_a_hoppers_state_after_its_block_entity_data() {
+    let mut g = Game::new();
+    let dest = IVec3::new(1, 150, 3);
+    g.ok("setblock 1 150 1 hopper[facing=down,enabled=true]{Items:[{Slot:2b,id:'minecraft:diamond'}]}");
+    g.ok("setblock 1 149 3 redstone_block");
+    g.ok("clone 1 150 1 1 150 1 1 150 3");
+    assert_eq!(g.world.get_block(dest), g.world.get_block(IVec3::new(1, 150, 1)));
+    assert_eq!(g.world.container_stack(dest, 2), Some(Stack::new(Item::DIAMOND, 1)));
+    g.ok("setblock 2 150 3 stone");
+    assert_ne!(g.world.get_block(dest), g.world.get_block(IVec3::new(1, 150, 1)));
+}
+
+#[test]
 fn clone_copies_block_ticks_after_placement_and_keeps_the_first_destination_timer() {
     use voxelcraft::world::composter;
     let mut g = Game::new();

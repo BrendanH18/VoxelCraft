@@ -107,6 +107,13 @@ impl World {
         changed
     }
 
+    /// CloneCommands writes an already resolved state with flags 2 or
+    /// 818. Running BlockInput's survival checks here would let temporary
+    /// barriers above paths and beside cactus schedule their destruction.
+    pub(crate) fn place_cloned_state(&mut self, p: IVec3, block: Block, strict: bool) -> bool {
+        self.place_template_block(p, block, strict, false)
+    }
+
     /// StructureTemplate clears a block entity before installing its new
     /// data. With no data ordinary updates let the old inventory spill.
     pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, strict: bool, has_data: bool) -> bool {

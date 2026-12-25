@@ -63,11 +63,8 @@ pub fn frost_walker_radius(level: u8) -> i32 {
 }
 
 impl World {
-    /// A frosted ice change: `FrostedIceBlock.onPlace` schedules a tick for
-    /// every new frosted ice state (an ageing included; a tick already
-    /// pending stays), and frosted ice replaced by anything else tells its
-    /// frosted neighbours (`neighborChanged` with the old block), which melt
-    /// with fewer than two frosted neighbours left.
+    /// `FrostedIceBlock.onPlace` schedules a tick for every new frosted
+    /// ice state, including ageing. A pending tick keeps its deadline.
     pub(super) fn track_frosted_ice(&mut self, p: IVec3, old: Block, new: Block) {
         if old == new {
             return;
@@ -75,13 +72,14 @@ impl World {
         if owns(new.0) {
             let delay = self.frost_delay(PLACE_DELAY);
             self.schedule_redstone(p, delay, 0);
-        } else if owns(old.0) {
-            for d in FACES {
-                let q = p + d;
-                if self.get_block(q).is_some_and(|b| owns(b.0)) && self.frosted_neighbours(q, NEIGHBORS_TO_MELT) {
-                    self.melt_ice(q);
-                }
-            }
+        }
+    }
+
+    /// `FrostedIceBlock.neighborChanged` tests the block named in the
+    /// notification. A quiet edit such as a jigsaw write sends none.
+    pub(super) fn frosted_ice_neighbor_changed(&mut self, p: IVec3, changed: Option<Block>) {
+        if changed.is_some_and(|b| owns(b.0)) && self.frosted_neighbours(p, NEIGHBORS_TO_MELT) {
+            self.melt_ice(p);
         }
     }
 
@@ -135,7 +133,7 @@ impl World {
     fn slightly_melt(&mut self, p: IVec3) -> bool {
         let Some(age) = self.get_block(p).and_then(age) else { return false };
         if age < MAX_AGE {
-            self.edit(p, frosted_ice(age + 1), false);
+            self.edit_flags(p, frosted_ice(age + 1), super::redstone_order::flags::UPDATE_CLIENTS);
             // v1.9 Track 2: Java 26.4's `CrackingIceBlock.slightlyMelt` posts
             // `block_change` with the old state, so sculk hears it.
             let old = Some(frosted_ice(age));

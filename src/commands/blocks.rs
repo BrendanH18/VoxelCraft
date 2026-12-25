@@ -2,6 +2,7 @@
 //! `BlockPredicateArgument`), and `/fill`, `/clone`, `/setblock` and
 //! `execute if blocks` on them.
 
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use glam::IVec3;
@@ -708,6 +709,7 @@ impl Server<'_> {
         }
         // Solid blocks, then those with contents, then the rest.
         let mut copies: [Vec<_>; 3] = Default::default();
+        let mut sources = VecDeque::new();
         let mut ticks = world::redstone::CopiedTicks::default();
         let world = &*self.levels[from].world;
         let target = &*self.levels[to].world;
@@ -733,11 +735,20 @@ impl Server<'_> {
             }
             let order = if !contents.is_empty() || super::block_nbt::accepts_input(b) {
                 1
-            } else if b.is_solid() {
+            } else if b.is_opaque() || world::mount_states::collision_is_full(b) {
                 0
             } else {
                 2
             };
+            // CloneCommands.clearBlocksList pushes attachments to the
+            // front and interleaves solids and block entities at the back.
+            if *mode == CloneMode::Move {
+                if order == 2 {
+                    sources.push_front(p);
+                } else {
+                    sources.push_back(p);
+                }
+            }
             // Snapshot before move clears an overlapping source. Past the
             // build limit a block is lost, moved or not, as in Java.
             let previous = target.before_command(q).filter(|_| target.contains_y(q.y));
@@ -748,11 +759,10 @@ impl Server<'_> {
         }
         if *mode == CloneMode::Move {
             let world = &mut *self.levels[from].world;
-            let sources = || copies[2].iter().rev().chain(&copies[0]).chain(&copies[1]);
-            for &(p, ..) in sources() {
+            for &p in &sources {
                 world.place_by_command(p, Block::BARRIER, true);
             }
-            for &(p, ..) in sources() {
+            for p in sources {
                 world.remove_move_barrier(p, *strict);
             }
         }
@@ -773,7 +783,7 @@ impl Server<'_> {
         ticks.restore_destinations(world);
         let mut count = 0;
         for (q, b, ..) in destinations() {
-            count += i32::from(world.place_by_command(q, b, *strict));
+            count += i32::from(world.place_cloned_state(q, b, *strict));
         }
         for (p, b, contents, old) in &copies[1] {
             if old.is_none() {
@@ -783,7 +793,9 @@ impl Server<'_> {
             let world = &mut *self.levels[to].world;
             world.set_contents(q, contents);
             world.container_changed(q);
-            world.place_by_command(q, *b, *strict);
+            // CloneCommands writes the captured state again after
+            // setChanged, even if onPlace changed one of its properties.
+            world.place_cloned_state(q, *b, *strict);
             if world::workstations::is_lectern(*b) {
                 self.resolve_lectern_book(dimension, q);
             }

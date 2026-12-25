@@ -2328,6 +2328,28 @@ mod tests {
     }
 
     #[test]
+    fn frosted_ice_waits_for_an_actual_notification_from_frosted_ice() {
+        use crate::world::frosted_ice::frosted_ice;
+        let mut w = world();
+        let p = AT + IVec3::X;
+        let ice = frosted_ice(0);
+        assert!(w.set_block(p, ice));
+        for flags in [flags::UPDATE_CLIENTS, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE, flags::STRICT] {
+            assert!(w.place_by_command(AT, ice, true));
+            assert!(w.edit_exact_flags(AT, Block::AIR, flags));
+            assert_eq!(w.get_block(p), Some(ice), "flags {flags}");
+        }
+        assert!(w.place_by_command(AT, ice, true));
+        let old = w.before_command(AT).unwrap();
+        assert!(w.place_by_command(AT, Block::AIR, false));
+        w.updated_by_command(AT, old); // ServerLevel sends AIR.
+        assert_eq!(w.get_block(p), Some(ice));
+        assert!(w.place_by_command(AT, ice, true));
+        assert!(w.set_block(AT, Block::AIR)); // Level sends the old block.
+        assert_eq!(w.get_block(p), Some(Block::WATER));
+    }
+
+    #[test]
     fn known_shapes_can_still_run_on_place_but_strict_writes_do_not() {
         use crate::world::{composter, copper, frog_blocks, frosted_ice, pumpkin_blocks, scaffolding, sniffer_egg};
         let rod = copper::encode(copper::Copper {
