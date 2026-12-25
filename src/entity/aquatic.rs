@@ -550,7 +550,6 @@ impl Entities {
         if !m.alive() || m.custom().is_some() {
             return false;
         }
-        let data = m.frog.as_ref().map_or_else(|| variant::to_bucket(m), |s| s.bucket(m.health));
         // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
         let cue = match m.kind {
             MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
@@ -560,7 +559,7 @@ impl Entities {
         if !m.silent() {
             self.play_cue_at(cue, m.pos);
         }
-        let filled = self.take_bucketed(i, item, data);
+        let filled = self.take_bucketed(i, item);
         if !creative {
             inventory.slots[slot] = Some(filled);
         } else if inventory.add_stack(filled) > 0 {
@@ -569,8 +568,9 @@ impl Entities {
         true
     }
     /// Dispensers use the same bucket payload as players.
-    pub fn release_water_creature(&mut self, stack: Stack, pos: DVec3) -> bool {
+    pub fn release_water_creature(&mut self, mut stack: Stack, pos: DVec3) -> bool {
         let Some(kind) = bucket_kind(stack.item) else { return false };
+        stack.upgrade_bucket();
         self.spawn(kind, pos);
         let m = self.mobs.last_mut().unwrap();
         if kind == MobKind::Tadpole {
@@ -975,7 +975,7 @@ mod tests {
         e.nether_view.clear();
         e.aquatic_sense(0.5, &w);
         e.aquatic_sense(0.25, &w);
-        let bucket = e.take_bucketed(0, Item::AXOLOTL_BUCKET, 0);
+        let bucket = e.take_bucketed(0, Item::AXOLOTL_BUCKET);
         let tag = stack_tag(&bucket);
         let data = tag.compound("components").unwrap().compound("minecraft:bucket_entity_data").unwrap();
         assert_eq!(data.get("HuntingCooldown"), Some(&Tag::Long(2395)));
@@ -1196,7 +1196,7 @@ mod tests {
         assert!(m.persistent && m.came_from_bucket() && m.silent());
         assert_eq!(m.health, 6.253);
         assert!(m.age_locked && m.is_baby());
-        assert_eq!(m.age, -137, "the exact age overrides the packed 200-tick steps");
+        assert_eq!(m.age, -137, "the exact age survives capture");
         assert_eq!(m.aquatic.as_ref().unwrap().variant, 3);
         let saved = e.nether_mobs_to_string();
         let mut restored = Entities::new(2);

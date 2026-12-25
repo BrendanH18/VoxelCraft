@@ -18,8 +18,11 @@
 
 use crate::color::DyeColor;
 
+/// `Axolotl.Variant` in its saved numeric order.
+pub(crate) const AXOLOTL_VARIANTS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
+
 /// `Salmon.Variant`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SalmonSize {
     Small = 0,
     #[default]
@@ -63,7 +66,7 @@ impl SalmonSize {
 
 /// `TropicalFish.Pattern`, in Java's order: six on the small body
 /// (`tropical_a`), then six on the large one (`tropical_b`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Pattern {
     #[default]
     Kob,

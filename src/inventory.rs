@@ -251,8 +251,8 @@ pub struct Stack {
     pub repair_cost: u32,
     /// A plain custom display name (Java uses a styled text component).
     pub name: StackName,
-    /// Item-specific component payload: captured creature data (bucket variant/
-    /// health), suspicious stew effect code (see entity::mooshroom), or potion
+    /// Item-specific component payload: pre-1.15 bucket data, suspicious
+    /// stew effect code (see entity::mooshroom), or potion
     /// index + 1 on tipped arrows and the bolt in a charged crossbow
     /// (u32::MAX = empty tipped bolt). Zero means no component.
     pub entity_data: u32,
@@ -1114,7 +1114,7 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
     }
     // v1.14 Track 6: a stack may have a `max_stack_size` of its own.
     let most = extra.and_then(|e| e.own()?.max_stack_size).unwrap_or_else(|| item.max_stack());
-    let stack = (count > 0 && item.is_valid()).then(|| Stack {
+    let mut stack = (count > 0 && item.is_valid()).then(|| Stack {
         item,
         // A mod may have lowered its item's stack size: none is lost for it.
         count: if modded { count } else { count.min(most) },
@@ -1131,6 +1131,9 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
         item_name,
         extra,
     });
+    if let Some(s) = &mut stack {
+        s.upgrade_bucket();
+    }
     Some(match missing {
         Some(id) => stack.map(|s| extra::with_extra(s, |e| e.missing = Some(id))),
         None => stack,

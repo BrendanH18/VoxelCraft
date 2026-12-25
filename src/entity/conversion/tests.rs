@@ -345,11 +345,8 @@ fn bucket_stack_and_command_roundtrips_keep_the_bucket_whitelist_only() {
             t.age = 1203;
             t.age_locked = true;
         }
-        let filled = e.take_bucketed(
-            0,
-            crate::entity::aquatic::bucket_item(kind).unwrap_or(crate::entity::sulfur_cube::BUCKET),
-            0,
-        );
+        let filled =
+            e.take_bucketed(0, crate::entity::aquatic::bucket_item(kind).unwrap_or(crate::entity::sulfur_cube::BUCKET));
         assert!(e.mobs.is_empty());
         assert!(e.items.iter().any(|item| item.stack.item == Item::LEAD));
         let mut b = board();
@@ -421,8 +418,9 @@ fn editing_the_typed_component_does_not_reveal_the_old_packed_values() {
     t.age = 1551;
     t.age_locked = true;
     let packed = t.bucket(m.health);
-    let bucket = e.take_bucketed(0, Item::TADPOLE_BUCKET, packed);
-    assert_eq!(bucket.entity_data, packed);
+    let mut bucket = e.take_bucketed(0, Item::TADPOLE_BUCKET);
+    assert_eq!(bucket.entity_data, 0);
+    bucket.entity_data = packed; // early 1.15 save with both representations
     let mut tag = stack_tag(&bucket);
     let Some(Tag::Compound(components)) = tag.get_mut("components") else { panic!() };
     components.put("minecraft:bucket_entity_data", crate::nbt::parse("{Silent:1b}").unwrap());
@@ -457,7 +455,7 @@ fn potion_glow_does_not_become_a_bucket_flag_and_fish_survive_without_persistenc
     let mut e = Entities::new(12);
     e.spawn(MobKind::Cod, AT);
     e.mobs[0].effects.add(Effect::Glowing, 0, 400);
-    let bucket = e.take_bucketed(0, Item::COD_BUCKET, 0);
+    let bucket = e.take_bucketed(0, Item::COD_BUCKET);
     assert!(e.release_water_creature(bucket, AT));
     assert!(!e.mobs[0].glowing() && !e.mobs[0].persistent);
     let mut reloaded = Entities::new(13);

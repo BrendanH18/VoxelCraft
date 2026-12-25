@@ -11,16 +11,16 @@ use serde_json::{Value, json};
 
 use super::State;
 use crate::color::DyeColor;
-use crate::content::fish_variant::{Pattern, SalmonSize, Tropical};
+use crate::content::fish_variant::{AXOLOTL_VARIANTS, Pattern, SalmonSize, Tropical};
 use crate::entity::{Mob, MobKind, Rng};
-use crate::inventory::Stack;
+use crate::inventory::{Stack, extra::Extra};
 use crate::item::Item;
 use crate::nbt::{Compound, Tag};
 
 /// `GlowSquid.hurtServer`: `setDarkTicks(100)`.
 pub(in crate::entity) const DARK_TICKS: u8 = 100;
 
-/// A bucket's `entity_data`: bit 0 says a mob was scooped up, bits 1 to 8
+/// A pre-1.15 bucket's `entity_data`: bit 0 says a mob was scooped up, bits 1 to 8
 /// are its old variant number and 9 to 23 its health in hundredths. With
 /// [`NEW`] the variant bits are a salmon's size, or a tropical fish's
 /// [`Tropical::code`] whose top four bits follow the health. An axolotl's
@@ -294,12 +294,10 @@ pub fn dress(m: &mut Mob, look: &str) -> bool {
             a.tropical = Some(Tropical { pattern, base, pattern_color });
         }
         (MobKind::Axolotl, "dead") => a.play_dead = 60.0,
-        (MobKind::Axolotl, colour) => {
-            match ["lucy", "wild", "gold", "cyan", "blue"].iter().position(|n| *n == colour) {
-                Some(v) => a.variant = v as u8,
-                None => return false,
-            }
-        }
+        (MobKind::Axolotl, colour) => match AXOLOTL_VARIANTS.iter().position(|n| *n == colour) {
+            Some(v) => a.variant = v as u8,
+            None => return false,
+        },
         // (With its deflating put off.)
         (MobKind::Pufferfish, "half") => (a.puff, a.deflate) = (1, -20_000),
         (MobKind::Pufferfish, "puffed") => (a.puff, a.deflate) = (2, -20_000),
@@ -383,9 +381,70 @@ pub(in crate::entity) fn apply_look(m: &mut Mob, w: &Value) {
 
 // ------------------------------------------------------------- buckets
 
-/// The `entity_data` of the bucket `m` is scooped up in
-/// (`Bucketable.saveToBucketTag`).
-pub(super) fn to_bucket(m: &Mob) -> u32 {
+/// Java stores the looks separately from the mob's health, age and flags.
+pub(in crate::entity) fn save_bucket_look(m: &Mob, extra: &mut Extra) {
+    let Some(a) = &m.aquatic else { return };
+    match m.kind {
+        MobKind::Axolotl => extra.axolotl_variant = Some(axolotl_id(a.variant)),
+        MobKind::Salmon => extra.salmon_size = Some(a.salmon_size()),
+        MobKind::TropicalFish => put_fish(extra, a.tropical_fish()),
+        _ => {}
+    }
+}
+
+/// `Axolotl.Variant.LEGACY_CODEC` falls back to lucy for an unknown id.
+fn axolotl_id(id: u8) -> u8 {
+    if usize::from(id) < AXOLOTL_VARIANTS.len() { id } else { 0 }
+}
+
+fn put_fish(extra: &mut Extra, fish: Tropical) {
+    extra.tropical_fish_pattern.get_or_insert(fish.pattern);
+    extra.tropical_fish_base_color.get_or_insert(fish.base);
+    extra.tropical_fish_pattern_color.get_or_insert(fish.pattern_color);
+}
+
+/// Early 1.15 stacks have both a packed copy and typed bucket data. Keep
+/// only the appearance missing from the components before a command can
+/// remove either copy.
+pub(in crate::entity) fn unpack_bucket_look(item: Item, data: u32, extra: &mut Extra) {
+    let low = (data >> 1 & 0xFF) as u8;
+    match item {
+        Item::AXOLOTL_BUCKET => {
+            extra.axolotl_variant.get_or_insert(axolotl_id(low));
+        }
+        Item::SALMON_BUCKET => {
+            extra.salmon_size.get_or_insert(bucket_salmon(data).unwrap_or_default());
+        }
+        Item::TROPICAL_FISH_BUCKET => put_fish(extra, bucket_fish(data).unwrap_or_else(|| Tropical::from_old(low))),
+        _ => {}
+    }
+}
+
+/// `applyImplicitComponents` overrides just the named parts of the look.
+pub(in crate::entity) fn load_bucket_look(m: &mut Mob, extra: &Extra) {
+    let Some(a) = &mut m.aquatic else { return };
+    match m.kind {
+        MobKind::Axolotl => a.variant = extra.axolotl_variant.unwrap_or(a.variant),
+        MobKind::Salmon => a.salmon = extra.salmon_size.or(a.salmon),
+        MobKind::TropicalFish
+            if extra.tropical_fish_pattern.is_some()
+                || extra.tropical_fish_base_color.is_some()
+                || extra.tropical_fish_pattern_color.is_some() =>
+        {
+            let fish = a.tropical_fish();
+            a.tropical = Some(Tropical {
+                pattern: extra.tropical_fish_pattern.unwrap_or(fish.pattern),
+                base: extra.tropical_fish_base_color.unwrap_or(fish.base),
+                pattern_color: extra.tropical_fish_pattern_color.unwrap_or(fish.pattern_color),
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Produce pre-1.15 fixtures for the compatibility tests.
+#[cfg(test)]
+fn to_bucket(m: &Mob) -> u32 {
     let Some(a) = &m.aquatic else { return 1 };
     let health = ((m.health.clamp(0.0, 255.0) * 100.0).round() as u32) << 9;
     let variant = match (m.kind, a.salmon, a.tropical) {
@@ -403,7 +462,7 @@ pub(super) fn to_bucket(m: &Mob) -> u32 {
     1 | variant | health
 }
 
-/// Gives a mob let out of a bucket what [`to_bucket`] kept. A bucket that
+/// Gives a mob let out of a bucket what the old format kept. A bucket that
 /// never held one (creative's) leaves it as it spawned, but for an axolotl:
 /// `Axolotl.finalizeSpawn` rolls no colour for a bucket's.
 pub(super) fn from_bucket(m: &mut Mob, data: u32) {
@@ -418,7 +477,7 @@ pub(super) fn from_bucket(m: &mut Mob, data: u32) {
     let low = (data >> 1 & 0xFF) as u8;
     let Some(a) = &mut m.aquatic else { return };
     match kind {
-        MobKind::Salmon => a.salmon = (data & NEW != 0).then(|| SalmonSize::ALL[usize::from(low.min(2))]),
+        MobKind::Salmon => a.salmon = bucket_salmon(data),
         MobKind::TropicalFish => {
             a.tropical = bucket_fish(data);
             if data & NEW == 0 {
@@ -438,6 +497,10 @@ pub(super) fn from_bucket(m: &mut Mob, data: u32) {
     }
 }
 
+fn bucket_salmon(data: u32) -> Option<SalmonSize> {
+    (data & NEW != 0).then(|| SalmonSize::ALL[((data >> 1) & 0xFF).min(2) as usize])
+}
+
 fn bucket_fish(data: u32) -> Option<Tropical> {
     (data & NEW != 0).then(|| Tropical::from_code((data >> 1 & 0xFF | (data >> HIGH & 0xF) << 8) as u16)).flatten()
 }
@@ -447,7 +510,20 @@ fn bucket_fish(data: u32) -> Option<Tropical> {
 /// writes the lines in grey italics.
 pub fn bucket_lines(stack: &Stack) -> Vec<String> {
     let data = stack.entity_data;
-    if stack.item != Item::TROPICAL_FISH_BUCKET || data & 1 == 0 {
+    if stack.item != Item::TROPICAL_FISH_BUCKET {
+        return Vec::new();
+    }
+    if let Some(extra) = stack.extra
+        && let Some(pattern) = extra.tropical_fish_pattern
+    {
+        return Tropical {
+            pattern,
+            base: extra.tropical_fish_base_color.unwrap_or_default(),
+            pattern_color: extra.tropical_fish_pattern_color.unwrap_or_default(),
+        }
+        .describe();
+    }
+    if data & 1 == 0 {
         return Vec::new();
     }
     bucket_fish(data).unwrap_or_else(|| Tropical::from_old((data >> 1) as u8)).describe()

@@ -26,7 +26,7 @@
 //!   `!minecraft:name` for a component taken away.
 //!
 //! A beehive's bees and honey, and the other meanings the game packs into
-//! one number (`Stack::entity_data`: a bucket's creature, a map's
+//! one number (`Stack::entity_data`: a pre-1.15 bucket's creature, a map's
 //! destination), have no single Java form here: they go in `minecraft:custom_data` as `{voxelcraft: {hive: …,
 //! entity_data: …}}`, so they move with the stack, and the hive's honey also
 //! as Java's `block_state` `{honey_level}`. The ominous banner's other
@@ -390,6 +390,16 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
 
 /// Writes the components [`stack_tag`] doesn't write itself.
 pub(super) fn put(stack: &Stack, out: &mut Compound) {
+    // A component patch can have added bucket data to a packed stack.
+    // Project only one copy before /data or an item modifier edits it.
+    let mut upgraded;
+    let stack = if stack.entity_data != 0 && stack.extra.is_some() {
+        upgraded = *stack;
+        upgraded.upgrade_bucket();
+        &upgraded
+    } else {
+        stack
+    };
     if let Some(trim) = stack.trim {
         let mut c = Compound::new();
         c.put("pattern", Tag::String(full_id(trim.pattern.name())));
@@ -586,6 +596,7 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
         }
         if let Some(n) = ours.get("entity_data").and_then(Tag::as_i64) {
             stack.entity_data = u32::try_from(n).unwrap_or(0);
+            stack.upgrade_bucket();
         }
     }
 }

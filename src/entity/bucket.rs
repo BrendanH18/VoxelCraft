@@ -1,13 +1,15 @@
-//! Java 26.4.1 `Bucketable` capture and `MobBucketItem` release. The
-//! packed payload still carries the variant or swallowed block and reads
-//! pre-1.15 buckets. The typed component preserves exact health and ages
-//! and carries the separate whitelist of bucket flags.
+//! Java 26.4.1 `Bucketable` capture and `MobBucketItem` release. New
+//! buckets keep each value in its own component. Only older buckets use
+//! the packed payload.
 
-use super::{Entities, Mob, MobKind, Rng, flags::Flag};
+use super::{Entities, Mob, MobKind, Rng, aquatic, flags::Flag, sulfur_cube};
 use crate::commands::entity_nbt::{stack_from_tag, stack_tag};
 use crate::inventory::{Stack, extra::with_extra};
 use crate::item::Item;
 use crate::nbt::{Compound, Tag};
+
+#[cfg(test)]
+mod tests;
 
 const FLAGS: [(&str, Flag); 5] = [
     ("NoAI", Flag::NoAi),
@@ -16,6 +18,28 @@ const FLAGS: [(&str, Flag); 5] = [
     ("Glowing", Flag::Glowing),
     ("Invulnerable", Flag::Invulnerable),
 ];
+
+impl Stack {
+    /// Early 1.15 builds wrote both representations. Discard the redundant
+    /// copy while the components still identify these buckets. Once a command
+    /// removes them the number alone would look like a pre-1.15 save.
+    pub(crate) fn upgrade_bucket(&mut self) {
+        if self.entity_data & 1 == 0 {
+            return;
+        }
+        let Some(extra) = self.extra else { return };
+        if self.item == sulfur_cube::BUCKET {
+            if extra.bucket_entity_data.is_some() || extra.sulfur_cube_content.is_some() {
+                self.entity_data = 0;
+            }
+        } else if extra.bucket_entity_data.is_some() && aquatic::bucket_kind(self.item).is_some() {
+            let mut components = extra.get().clone();
+            aquatic::variant::unpack_bucket_look(self.item, self.entity_data, &mut components);
+            self.extra = components.intern();
+            self.entity_data = 0;
+        }
+    }
+}
 
 impl Mob {
     /// `requiresCustomPersistence`, independent of `PersistenceRequired`.
@@ -60,9 +84,8 @@ impl Mob {
         data
     }
 
-    /// A bucket with a typed component uses Java's field defaults. In
-    /// particular a removed health or age mustn't resurface from the
-    /// backward-compatible packed copy.
+    /// Apply the stack's independent name, data, appearance and body before
+    /// reading the mob fields, as in `MobBucketItem.spawn`.
     pub(super) fn load_bucket_data(&mut self, stack: Stack, rng: &mut Rng) {
         // `EntityType.createDefaultStackConfig` applies the stack's own
         // components. Capture copied the name, never the mob's custom data.
@@ -84,6 +107,9 @@ impl Mob {
             }
         } else if let Some(a) = &mut self.aquatic {
             a.from_bucket = true;
+            if let Some(extra) = stack.extra {
+                aquatic::variant::load_bucket_look(self, extra.get());
+            }
         }
         let Some(text) = stack.extra.and_then(|e| e.get().bucket_entity_data.as_deref()) else { return };
         let Ok(Tag::Compound(data)) = crate::nbt::parse(text) else { return };
@@ -128,14 +154,14 @@ impl Entities {
 
     /// The name goes on the bucket itself. The new mob never receives the
     /// old UUID, tags, team, effects, or leash.
-    pub(super) fn take_bucketed(&mut self, index: usize, item: Item, packed: u32) -> Stack {
+    pub(super) fn take_bucketed(&mut self, index: usize, item: Item) -> Stack {
         self.drop_leash(index, true);
         let m = self.mobs.swap_remove(index);
         self.conversions.record(m.uuid, Default::default());
         let mut stack = Stack::new(item, 1);
-        stack.entity_data = packed;
         stack.name = m.name;
         with_extra(stack, |extra| {
+            aquatic::variant::save_bucket_look(&m, extra);
             extra.bucket_entity_data = Some(Tag::Compound(m.bucket_data()).to_snbt());
             extra.sulfur_cube_content = m.sulfur_body().map(|s| Tag::Compound(stack_tag(s)).to_snbt());
         })

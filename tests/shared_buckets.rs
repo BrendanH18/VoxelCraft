@@ -22,6 +22,9 @@ use voxelcraft::{
     },
 };
 
+#[path = "shared_buckets/components.rs"]
+mod components;
+
 const HIT: IVec3 = IVec3::new(5, 102, 5);
 const POUR: IVec3 = IVec3::new(5, 102, 4);
 

@@ -572,7 +572,7 @@ pub enum Use {
     Bucketed(Stack),
 }
 
-/// The filled bucket's `entity_data` (Java's `bucket_entity_data` health and
+/// A pre-1.15 bucket's `entity_data` (Java's `bucket_entity_data` health and
 /// age lock with the `sulfur_cube_content` block). Bits: 0 set, 1 age locked, 2..=12 health × 100 (at most 800), 13..=28
 /// the held item's id + 1 (0 for none).
 pub fn bucket_data(m: &Mob) -> u32 {
@@ -640,13 +640,11 @@ impl Entities {
             return self.sulfur_swallow(index, body).then_some(Use::Swallowed);
         }
         // v1.13 Track 3: a bucket would let out a custom mob's base.
-        if held.item == Item::BUCKET && self.mobs[index].custom().is_none() {
-            let m = &self.mobs[index];
-            let data = bucket_data(m);
+        if held.item == Item::BUCKET && m.custom().is_none() {
             if !m.silent() {
                 self.sulfur_sound(Cue::BucketFill, at);
             }
-            let filled = self.take_bucketed(index, BUCKET, data);
+            let filled = self.take_bucketed(index, BUCKET);
             return Some(Use::Bucketed(filled));
         }
         None
@@ -706,21 +704,16 @@ impl Entities {
 
     /// `MobBucketItem.spawn`: a released cube keeps its block, health and
     /// age lock, is marked `from_bucket` and never despawns.
-    pub fn release_sulfur_cube(&mut self, stack: Stack, pos: DVec3) -> bool {
+    pub fn release_sulfur_cube(&mut self, mut stack: Stack, pos: DVec3) -> bool {
         if stack.item != BUCKET {
             return false;
         }
+        stack.upgrade_bucket();
         self.spawn(MobKind::SulfurCube, pos);
         let m = self.mobs.last_mut().unwrap();
         m.set_sulfur_size(ADULT_SIZE);
         if let Some((item, health, locked)) = from_bucket_data(stack.entity_data) {
-            // A modern bucket carries the entire stack separately. Removing
-            // that component should also remove the swallowed block.
-            if let Some(item) = item
-                && !stack
-                    .extra
-                    .is_some_and(|e| e.get().bucket_entity_data.is_some() || e.get().sulfur_cube_content.is_some())
-            {
+            if let Some(item) = item {
                 m.equipment.set(Slot::Body, Some(Stack::new(item, 1)));
                 m.equipment.set_guaranteed_drop(Slot::Body);
                 m.sulfur_body_changed();
