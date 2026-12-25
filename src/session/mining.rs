@@ -187,6 +187,10 @@ impl PlayerSession {
         if !world.border.contains_block(pos) {
             return Err("that block is outside the world border");
         }
+        if self.spawn_protects(pos) {
+            self.cancel_mining();
+            return Err("that block is under spawn protection");
+        }
         let block = world.get_block(pos).ok_or("target is unloaded")?;
         // v1.1 Track 5: `blockActionRestricted`: an Adventure player breaks
         // only what the main hand's `can_break` names
@@ -276,7 +280,7 @@ impl PlayerSession {
         self.mining.game_ticks = self.mining.game_ticks.wrapping_add(1);
         let (pos, start) = self.mining.delayed?;
         let block = world.get_block(pos);
-        if block.is_some_and(|b| b == Block::AIR) {
+        if block.is_some_and(|b| b == Block::AIR) || self.spawn_protects(pos) {
             self.mining.delayed = None;
             return None;
         }

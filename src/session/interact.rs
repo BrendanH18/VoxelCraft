@@ -560,7 +560,11 @@ impl PlayerSession {
         } else {
             match self.mob_target_with(world, entities, slot) {
                 Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
-                None => self.block_target_with(world, slot).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+                None => match self.block_target_with(world, slot) {
+                    Some((pos, _)) if self.spawn_protects(pos) => return Err("that block is under spawn protection"),
+                    Some((pos, _)) => !world.border.contains_block(pos),
+                    None => false,
+                },
             }
         };
         if outside {

@@ -155,6 +155,21 @@ impl Agent {
         self.session.block_target_with(world, self.selected)
     }
 
+    /// The CLI's direct block actions bypass a screen's opening click.
+    /// Observations can still report the target inside a protected spawn.
+    pub fn action_block(&self, world: &World, what: &str) -> Result<IVec3, String> {
+        let (pos, _) = self.target(world).ok_or_else(|| format!("no {what} within reach"))?;
+        self.check_spawn(pos)?;
+        Ok(pos)
+    }
+
+    fn check_spawn(&self, pos: IVec3) -> Result<(), String> {
+        if self.session.spawn_protects(pos) {
+            return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
+        }
+        Ok(())
+    }
+
     /// The shared bucket/bottle step, after entity interactions. `None` means
     /// the held item is not a bucket or the targeted block's use comes first.
     /// Changes abilities together so command, host and controller paths agree.
@@ -194,7 +209,7 @@ impl Agent {
         if slot > 2 {
             return Err("furnace slot out of range".into());
         }
-        let (pos, _) = self.target(world).ok_or("no furnace within reach")?;
+        let pos = self.action_block(world, "furnace")?;
         self.unlock(world, pos)?;
         let f = world.furnace(pos).ok_or("target is not a furnace")?;
         let before_output = f.output.map_or(0, |s| s.count);
@@ -352,6 +367,9 @@ impl Agent {
             )
         {
             return Err("spectators cannot interact".into());
+        }
+        if let Command::Sign(pos, ..) | Command::Lectern(pos, _) = &command {
+            self.check_spawn(*pos)?;
         }
         let resting = match &command {
             Command::Observe(_)
@@ -749,7 +767,7 @@ impl Agent {
                     }
                     return Ok(());
                 }
-                let (pos, _) = self.target(world).ok_or("no chest within reach")?;
+                let pos = self.action_block(world, "chest")?;
                 // An ender chest holds each player's own inventory
                 // (`PlayerEnderChestContainer`); the table entry under an open
                 // one is the host's, not this player's.
@@ -825,8 +843,8 @@ impl Agent {
             Command::Cartography(action) => self.cartography(action, world)?,
             Command::Beacon(primary, secondary) => self.beacon(primary, secondary, world)?,
             Command::CrafterToggle(slot) => {
-                let pos = self.target(world).map(|(p, _)| p).filter(|&p| world.crafter(p).is_some());
-                let pos = pos.ok_or("no crafter within reach")?;
+                let pos = self.action_block(world, "crafter")?;
+                world.crafter(pos).ok_or("no crafter within reach")?;
                 if world.chest_slot(pos, slot).is_some() {
                     return Err("only an empty crafter slot can be turned off or on".into());
                 }
@@ -917,7 +935,7 @@ impl Agent {
 
     /// The targeted block, when its base is `base`.
     fn targeted(&self, world: &World, base: Block, what: &str) -> Result<IVec3, String> {
-        let (pos, _) = self.target(world).ok_or_else(|| format!("no {what} within reach"))?;
+        let pos = self.action_block(world, what)?;
         if world.get_block(pos).is_none_or(|b| b.base() != base) {
             return Err(format!("target is not a {what}"));
         }
@@ -1019,7 +1037,9 @@ impl Agent {
     }
 
     fn at_crafting_table(&self, world: &World) -> bool {
-        self.target(world).is_some_and(|(p, _)| world.get_block(p).is_some_and(|b| b.base() == Block::CRAFTING_TABLE))
+        self.target(world).is_some_and(|(p, _)| {
+            !self.session.spawn_protects(p) && world.get_block(p).is_some_and(|b| b.base() == Block::CRAFTING_TABLE)
+        })
     }
 
     /// The inventory after crafting `recipe` once, if the ingredients and
@@ -1637,6 +1657,9 @@ impl Agent {
     /// The targeted enchanting table and its offers for the held item.
     fn table_offers(&self, world: &World) -> Option<(IVec3, [crate::enchant::Offer; 3])> {
         let (pos, _) = self.target(world)?;
+        if self.session.spawn_protects(pos) {
+            return None;
+        }
         let held = self.session.inventory.get(self.selected)?;
         (world.get_block(pos) == Some(Block::ENCHANTING_TABLE) && crate::enchant::table_accepts(held)).then(|| {
             (pos, crate::enchant::offers(self.session.vitals.xp.seed, held, crate::enchant::bookshelves(world, pos)))

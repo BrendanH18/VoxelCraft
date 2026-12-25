@@ -481,7 +481,7 @@ pub(super) fn under_spawn_protection(
     if !spawn_level || !any_ops || op || radius == 0 {
         return false;
     }
-    let distance = (pos.x - spawn.x).unsigned_abs().max((pos.z - spawn.z).unsigned_abs());
+    let distance = pos.x.abs_diff(spawn.x).max(pos.z.abs_diff(spawn.z));
     distance <= radius
 }
 

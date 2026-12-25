@@ -783,6 +783,9 @@ impl Game {
         if self.agents.players[name].reply.is_some() && !observation {
             return Err("player has a timed action in progress".into());
         }
+        // A first click can precede the first tick in this level.
+        let protection = self.spawn_protection_for_connection(name, true);
+        self.agents.players.get_mut(name).unwrap().agent.session.protected_spawn = protection;
         let state = |g: &Self| Ok(Some(g.agent_response(&g.agents.players[name].agent, 0)));
         match command {
             Command::Dimension(to) => {
@@ -954,8 +957,8 @@ impl Game {
                     bot.agent.session.follow_camera(&self.world, &self.mobs.entities, find, sneaking);
                 }
             }
-            bot.agent.session.protected_spawn = self.spawn_protection_for(name);
             let cli = !bot.lan_guest && !self.pads.seated(name);
+            bot.agent.session.protected_spawn = self.spawn_protection_for_connection(name, cli);
             let level = if cli { self.cli_level(name) } else { self.profile_level(name, bot.lan_guest) };
             bot.agent.session.operator = level >= PermissionLevel::Gamemasters;
             let cover = covers.iter().find_map(|&(id, cover)| (id == bot.id).then_some(cover));
@@ -1209,6 +1212,48 @@ mod tests {
     }
 
     #[test]
+    fn a_cli_operator_needs_listener_access_for_the_spawn_exemption() {
+        use crate::app::server::tests::{cli_request, open_test_server, start_cli_request};
+        use crate::{inventory::Stack, item::Item, world::block::Block};
+        let (mut game, dir) = open_test_server("cli-spawn");
+        game.allow_commands = true;
+        game.agents.cheats = false;
+        game.world.load_test_column(glam::IVec2::ZERO, 63);
+        let wall = IVec3::new(6, 65, 4);
+        game.world_spawn = wall;
+        assert!(game.world.set_block(wall, Block::LOG));
+        let mut player = Agent::new(DVec3::new(4.5, 64., 4.5));
+        player.set_mode(voxelcraft::rules::GameMode::Creative);
+        player.session.inventory.slots[0] = Some(Stack::new(Item::from_block(Block::STONE), 8));
+        game.agents.insert("Agent".into(), player);
+        game.run_console_command("op Agent");
+
+        // The first command activates the profile before the first tick.
+        let refused = cli_request(&mut game, "place");
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(refused["error"].as_str().unwrap().contains("spawn protection"));
+        assert_eq!(game.world.get_block(wall - IVec3::X), Some(Block::AIR));
+        assert_eq!(game.spawn_protection_for("Agent"), Some((wall, 16)));
+        let pending = start_cli_request(&mut game, "mine 1");
+        game.tick_agents();
+        assert_eq!(pending()["ok"], true);
+        assert_eq!(game.world.get_block(wall), Some(Block::LOG));
+        let session = &game.agents.players["Agent"].agent.session;
+        assert_eq!(session.protected_spawn, Some((wall, 16)));
+        assert!(session.inventory.get(0).is_some());
+
+        game.agents.cheats = true;
+        assert_eq!(game.spawn_protection_for("Agent"), None);
+        let allowed = cli_request(&mut game, "place");
+        assert_eq!(allowed["ok"], true, "{allowed}");
+        assert_eq!(game.world.get_block(wall - IVec3::X), Some(Block::STONE));
+        game.run_console_command("deop Agent");
+        assert_eq!(game.spawn_protection_for("Agent"), None, "the last operator left the list");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_dedicated_cli_mine_rechecks_the_operator_list_and_the_listener_limit() {
         use crate::app::server::tests::{cli_request, join_player, open_test_server, start_cli_request};
         use crate::{inventory::Stack, item::Item, world::block::Block};
@@ -1261,6 +1306,7 @@ mod tests {
         let guest = join_player(&mut game, "Agent");
         assert_eq!(game.agents.players["Agent"].id, id);
         assert_eq!(game.player_level("Agent"), PermissionLevel::Owners);
+        assert_eq!(game.spawn_protection_for("Agent"), None);
         assert_eq!(permission(&mut game), 4);
         game.agents.cheats = true;
         let before = game.default_mode;

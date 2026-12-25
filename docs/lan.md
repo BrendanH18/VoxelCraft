@@ -272,9 +272,10 @@ so a player is the offline-mode UUID Java derives from the name
   address, reasons and `/setidletimeout`'s minutes suggest nothing.
 - **Spawn protection.** Players who aren't operators can't break, place
   on or use blocks within `spawn-protection` (16) blocks of the world
-  spawn in the Overworld, a square on the horizontal axes; they're told
-  "x, y, z is under spawn protection". It is off while nobody is an
-  operator, or at radius 0.
+  spawn, a square on the horizontal axes in the spawn's level. Moving
+  the spawn to a custom level moves that square too. A CLI player needs
+  both an operator entry and command access on the listener to be exempt.
+  Protection is off while nobody is an operator, or at radius 0.
 - **Idle timeout.** With `player-idle-timeout` above 0 (or set by
   `/setidletimeout`), a guest that hasn't moved a key, clicked, typed or
   used anything for that many minutes is disconnected ("You have been

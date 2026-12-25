@@ -209,9 +209,10 @@ impl Game {
     /// as everyone. Anything but lying down is an error with Java's words.
     pub(super) fn agent_sleep(&mut self, name: &str) -> Result<(), String> {
         let agent = &self.agents.players[name].agent;
-        let pos = (agent.target(&self.world).map(|(p, _)| p))
-            .filter(|&p| self.world.get_block(p).is_some_and(|b| b.is_bed() || is_straw(Some(b))))
-            .ok_or("not looking at a bed")?;
+        let pos = agent.action_block(&self.world, "bed")?;
+        if !self.world.get_block(pos).is_some_and(|b| b.is_bed() || is_straw(Some(b))) {
+            return Err("not looking at a bed".into());
+        }
         match self.use_bed_as(&PlayerRef::Agent(name.to_owned()), pos) {
             BedUse::LayDown(_) => Ok(()),
             BedUse::Refused(problem) => Err(problem.message().into()),

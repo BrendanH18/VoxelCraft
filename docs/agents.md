@@ -112,7 +112,9 @@ with `--agent-cheats` while the world has **Allow Cheats** on. A world
 created with `--agent-cheats` has that option enabled. For an existing
 world, `--allow-commands` turns it on. A dedicated server also checks the
 player's operator level. Giving the listener command access does not
-promote a player on the server. Without permission a
+promote a player on the server. The same two checks apply to the
+[spawn protection](lan.md) exemption, including for a first click after
+joining or a mining action already in progress. Without permission a
 command answers as Java's does, `Unknown or incomplete command. See below
 for error` followed by the command and `<--[HERE]`. A new agent starts in
 the world's default game mode.

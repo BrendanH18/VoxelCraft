@@ -54,7 +54,7 @@ impl Agent {
             }
             return Ok(MenuTarget::Vehicle(id));
         }
-        let (pos, _) = self.target(world).ok_or("no container within reach")?;
+        let pos = self.action_block(world, "container")?;
         if world.furnace(pos).is_some() {
             self.unlock(world, pos)?;
             return Ok(MenuTarget::Furnace(pos));
