@@ -2328,6 +2328,59 @@ mod tests {
     }
 
     #[test]
+    fn strict_idle_blocks_survive_reopening_without_disabling_old_save_repair() {
+        use crate::world::{composter, copper, frog_blocks, frosted_ice, sniffer_egg};
+        let rod = copper::encode(copper::Copper {
+            family: copper::Family::Rod,
+            stage: copper::Stage::Oxidized,
+            local: 12,
+            waxed: false,
+        });
+        let mut w = world();
+        let blocks = [
+            composter::state(7),
+            r::observer(2, true),
+            rod,
+            sniffer_egg::EGG,
+            frog_blocks::FROGSPAWN,
+            frosted_ice::FIRST,
+            Block::FIRE,
+        ];
+        let positions = std::array::from_fn::<_, 7, _>(|i| AT + IVec3::X * i as i32);
+        for (p, b) in positions.into_iter().zip(blocks) {
+            assert!(w.place_by_command(p, b, true));
+        }
+        let saved = w.redstone_to_string();
+        let reopen = |timers: &str| {
+            let mut restored = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+            restored.load_redstone(timers);
+            for (chunk, data) in w.modified_chunks() {
+                restored.insert_chunk(chunk, data, true);
+            }
+            restored
+        };
+        let mut still = reopen(&saved);
+        let repaired = reopen("v2,0,0");
+        for (p, b) in positions.into_iter().zip(blocks) {
+            assert_eq!(still.get_block(p), Some(b));
+            let scheduled = |world: &World| world.redstone_tick_scheduled(p) || world.fire.pending.contains_key(&p);
+            assert!(!scheduled(&still), "strict {b:?}");
+            assert!(scheduled(&repaired), "legacy {b:?}");
+        }
+        ticks(&mut still, 24);
+        assert_eq!(still.get_block(AT), Some(blocks[0]));
+        // A copied timer becomes real work, even for an intentionally
+        // idle block. Ordinary replacement should also start a new timer.
+        still.schedule_redstone(AT, 4, priority::NORMAL);
+        assert!(still.place_by_command(positions[2], Block::AIR, true));
+        assert!(still.place_by_command(positions[2], rod, false));
+        let mut running = reopen(&still.redstone_to_string());
+        ticks(&mut running, 4);
+        assert_eq!(running.get_block(AT), Some(composter::state(8)));
+        assert!(running.redstone_tick_scheduled(positions[2]));
+    }
+
+    #[test]
     fn frosted_ice_waits_for_an_actual_notification_from_frosted_ice() {
         use crate::world::frosted_ice::frosted_ice;
         let mut w = world();
