@@ -83,6 +83,9 @@ fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
     host.players.get_mut("Other").unwrap().player.pos = DVec3::new(2., 151., 0.5);
     let mut input = |host: &mut HeadlessHost, sequence, selected, yaw, buttons| {
         builder.send(Packet::Input(Input { sequence, selected, yaw, buttons, ..Default::default() })).unwrap();
+        // Connection::send only queues a frame. The attack path below
+        // observes the host directly, without waiting on a client reply.
+        builder.flush().unwrap();
         if buttons == 0 {
             until(host, &mut builder, |p| matches!(p, Packet::State(s) if s["sequence"] == sequence));
             return;
@@ -92,6 +95,10 @@ fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
         assert_ne!(host.players["Builder"].player.yaw, yaw);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
+            // Keep both clients draining snapshots and retry a partial
+            // nonblocking write without advancing the simulation twice.
+            builder.poll().unwrap();
+            other.poll().unwrap();
             host.step().unwrap();
             if host.players["Builder"].player.yaw == yaw {
                 break;
