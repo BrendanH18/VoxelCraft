@@ -415,14 +415,12 @@ pub struct BlockHit {
     pub point: DVec3,
 }
 
-/// The shape work done outside the redstone neighbour updater. A wall
-/// walk owns its own downward notifications. A debug edit keeps the exact
-/// state, even when ordinary placement would reshape it or its neighbours.
+/// A wall walk already owns its downward notifications. All other
+/// shape work, including whether a walk can start, follows the edit flags.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ShapeUpdates {
-    All,
-    ExceptWalls,
-    None,
+enum WallUpdates {
+    Start,
+    InProgress,
 }
 
 /// The game rules which change how blocks tick, as Java 26.3 defaults them.
@@ -2075,27 +2073,30 @@ impl World {
     /// written in a powered state so updates only its six neighbours, as
     /// Java's does, not the block it hangs on like a toggle.
     pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
-        let old = self.get_block(p);
-        let flags = redstone_order::flags::UPDATE_CLIENTS
-            | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
-            | redstone_order::flags::COMMAND;
-        let block = match old {
-            Some(old) => waterlog::carried(old, block),
-            None => block,
-        };
-        let changed = self.edit_exact_inner(p, block, true, ShapeUpdates::All, flags);
-        if changed
-            && block == Block::AIR
-            && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
-        {
+        let Some(old) = self.before_command(p) else { return false };
+        let changed = self.place_block_input(p, old.block, block);
+        if changed {
+            self.updated_by_command(p, old);
+            self.update_block_light();
+        }
+        changed
+    }
+
+    /// SetBlockCommand writes its state synchronously but lets BlockInput
+    /// finish loading any inline NBT before notifying neighbours.
+    pub(crate) fn place_block_input(&mut self, p: IVec3, old: Block, block: Block) -> bool {
+        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+        let block = waterlog::carried(old, block);
+        if old == block {
+            return false;
+        }
+        let changed = self.edit_exact_inner(p, block, true, WallUpdates::Start, flags);
+        if changed && block == Block::AIR && !old.is_fluid() {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });
         }
         if changed {
             self.growth_placed_by_command(p);
-            self.settle(p);
-            self.break_unsupported_portals(p);
         }
-        self.update_block_light();
         changed
     }
 
@@ -2116,7 +2117,7 @@ impl World {
     /// drop a cell's water: bucket pickup and sponges drying a waterlogged
     /// block, sponges clearing kelp and seagrass, pistons moving blocks.
     pub(crate) fn edit_exact(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
-        self.edit_exact_inner(p, block, sync, ShapeUpdates::All, redstone_order::flags::UPDATE_ALL)
+        self.edit_exact_inner(p, block, sync, WallUpdates::Start, redstone_order::flags::UPDATE_ALL)
     }
 
     /// [`World::edit`] with Java's `Level.setBlock` flags, for ported block
@@ -2126,29 +2127,33 @@ impl World {
             Some(old) => waterlog::carried(old, block),
             None => block,
         };
-        self.edit_exact_inner(p, block, false, ShapeUpdates::All, flags)
+        self.edit_exact_inner(p, block, false, WallUpdates::Start, flags)
     }
 
     /// [`World::edit_flags`] that writes `block` as given (a cell a piston
     /// empties or fills drops its water), for `world::piston`.
     pub(crate) fn edit_exact_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
-        self.edit_exact_inner(p, block, false, ShapeUpdates::All, flags)
+        self.edit_exact_inner(p, block, false, WallUpdates::Start, flags)
     }
 
     /// `DebugStickItem`: change one property with flags 18, including
     /// waterlogged in either direction. Keep the light, mesh and save work.
     pub(crate) fn set_debug_state(&mut self, p: IVec3, block: Block) -> bool {
         use redstone_order::flags::{UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE};
-        let changed = self.edit_exact_inner(p, block, true, ShapeUpdates::None, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
+        let changed = self.edit_exact_inner(p, block, true, WallUpdates::Start, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
         self.update_block_light();
         changed
     }
 
-    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, shapes: ShapeUpdates, flags: u16) -> bool {
+    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, walls: WallUpdates, flags: u16) -> bool {
         if !self.contains_y(p.y) {
             return false;
         }
-        let update_shapes = shapes != ShapeUpdates::None;
+        // Level.setBlock applies these flags to all shape and placement
+        // callbacks. A temporary barrier must not break an attachment or
+        // put out a fire while a structure's block entity is replaced.
+        let update_shapes = flags & redstone_order::flags::UPDATE_KNOWN_SHAPE == 0;
+        let on_place = flags & redstone_order::flags::UPDATE_SKIP_ON_PLACE == 0;
         let block = if update_shapes {
             colour_blocks::settled_state(wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR)))
         } else {
@@ -2187,12 +2192,17 @@ impl World {
             self.navigation_updates.record(p);
         }
         self.light_block_changed(p, old, block, old_light);
-        self.track_fire(p, old, block);
+        self.track_fire(p, old, block, on_place);
         self.track_redstone(p, old, block);
-        self.track_lightning_rod(p, old, block);
-        self.track_frog_blocks(p, old, block);
-        self.track_sniffer_egg(p, old, block);
-        self.track_frosted_ice(p, old, block);
+        self.track_lightning_rod(p, old, block, on_place);
+        if on_place {
+            self.track_frogspawn(p, old, block);
+            self.track_sniffer_egg(p, old, block);
+            self.track_frosted_ice(p, old, block);
+        }
+        if update_shapes && old != block {
+            self.check_frogspawn_support(p);
+        }
         // LevelChunk.setBlockState removes the old block entity even when
         // a command suppresses its preRemoveSideEffects. Apply this at
         // the source so neither off-cell drops nor stored XP escape.
@@ -2203,6 +2213,8 @@ impl World {
                 self.scaffolding_changed(p);
             }
             self.bubble_changed(p, old, block);
+        } else if on_place && old != block && scaffolding::is_scaffolding(block) {
+            self.schedule_redstone(p, 1, 0);
         }
         self.track_automation(p, old, block);
         self.track_furnace(p, old, block, side_effects);
@@ -2225,13 +2237,13 @@ impl World {
         self.track_utilities(p, old, block, side_effects);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);
-        if composter::level(block) == Some(7) {
+        if on_place && composter::level(block) == Some(7) {
             self.schedule_redstone(p, 20, 0);
         }
-        if pumpkin_blocks::is_head(block) {
+        if on_place && pumpkin_blocks::is_head(block) {
             self.golem_heads.push(p);
         }
-        if old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
+        if on_place && old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
             self.wither_skulls.push(p);
         }
         self.track_beacon(p, old, block);
@@ -2256,7 +2268,7 @@ impl World {
             self.detach_stems_beside(p, old, block, sync);
             self.reshape_chests_beside(p, old, block, sync);
         }
-        if shapes == ShapeUpdates::All {
+        if update_shapes && walls == WallUpdates::Start {
             self.reshape_walls_beside(p, old, block, sync);
         }
         // `updateShape` of a waterlogged state schedules a water tick.

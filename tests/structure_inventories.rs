@@ -648,6 +648,85 @@ fn only_clone_copies_a_real_craft_tick_with_its_remaining_delay() {
 }
 
 #[test]
+fn a_replacement_crafter_keeps_the_destination_deadline() {
+    use voxelcraft::world::{crafter, redstone_blocks::REDSTONE_BLOCK};
+
+    let mut g = Game::new("craft-deadline");
+    // The four destination timers are due in one tick. The source will
+    // have three ticks left. A template contains no scheduled ticks.
+    let targets = [DST, DST.with_x(9), DST.with_x(11), DST.with_x(13)];
+    for p in targets {
+        g.world.set_block(p, crafter::CRAFTER);
+        g.world.set_block(p - IVec3::Y, REDSTONE_BLOCK);
+    }
+    g.world.tick_redstone();
+    g.world.tick_redstone();
+    g.ok("setblock 5 80 4 crafter{Items:[{Slot:0b,id:'minecraft:iron_ingot',count:2}]} strict");
+    g.world.set_block(SRC - IVec3::Y, REDSTONE_BLOCK);
+    g.world.tick_redstone();
+    g.save(IVec3::ONE);
+    g.edit_with_strict(Action::Load, IVec3::ONE, true);
+    g.ok("place template test:inventory 9 80 8");
+    g.ok("clone 5 80 4 5 80 4 11 80 8 strict");
+    g.ok("clone 5 80 4 5 80 4 13 80 8");
+    g.world.tick_redstone();
+    let events = g.world.take_crafter_events();
+    for p in targets {
+        assert!(events.contains(&crafter::Event { pos: p, cue: crafter::Cue::Craft }), "{p}: {events:?}");
+        assert_eq!(g.world.chest_slot(p, 0), Some(Stack::new(Item::IRON_INGOT, 1)));
+    }
+    assert_eq!(events.len(), targets.len());
+    g.world.tick_redstone();
+    g.world.tick_redstone();
+    assert_eq!(g.world.take_crafter_events(), [crafter::Event { pos: SRC, cue: crafter::Cue::Craft }]);
+}
+
+#[test]
+fn replacing_a_support_with_a_block_entity_never_exposes_temporary_air() {
+    let mut g = Game::new("support-under-fire");
+    g.ok("setblock 5 80 4 furnace{Items:[{Slot:0b,id:'minecraft:raw_iron'}]}");
+    g.save(IVec3::ONE);
+    for strict in [true, false] {
+        g.world.set_block(DST, Block::STONE);
+        g.world.set_block(DST + IVec3::Y, Block::FIRE);
+        g.edit_with_strict(Action::Load, IVec3::ONE, strict);
+        assert_eq!(g.world.get_block(DST + IVec3::Y), Some(Block::FIRE));
+        assert_eq!(g.world.container_stack(DST, 0), Some(Stack::new(Item::RAW_IRON, 1)));
+    }
+    // Explicit known-shape edits leave the neighbour alone, even when
+    // the support really goes. An ordinary edit updates it again.
+    g.ok("setblock 5 80 8 air strict");
+    assert_eq!(g.world.get_block(DST + IVec3::Y), Some(Block::FIRE));
+    g.ok("setblock 5 80 8 stone strict");
+    g.ok("setblock 5 80 8 air");
+    assert_eq!(g.world.get_block(DST + IVec3::Y), Some(Block::AIR));
+}
+
+#[test]
+fn a_template_replaces_a_shelf_pair_without_replaying_the_old_woods_removal() {
+    use voxelcraft::world::wood::shelves::{Chain, shelf};
+    let mut g = Game::new("shelf-overwrite");
+    g.ok("fill 5 80 4 6 80 4 spruce_shelf[facing=south]");
+    g.ok("fill 5 79 4 6 79 4 redstone_block");
+    g.save(IVec3::new(2, 1, 1));
+    let chain = |g: &Game| [DST, DST + IVec3::X].map(|p| g.world.get_block(p).and_then(shelf).unwrap().chain);
+
+    g.ok("fill 5 79 8 6 79 8 redstone_block");
+    g.ok("setblock 6 80 8 oak_shelf[facing=south,powered=true] strict");
+    g.ok("setblock 5 80 8 oak_shelf[facing=south] strict");
+    // SetBlockCommand runs affectNeighborsAfterRemoval after onPlace.
+    g.ok("setblock 5 80 8 spruce_shelf[facing=south,powered=true]");
+    assert_eq!(chain(&g), [Chain::Left, Chain::Unconnected]);
+    g.ok("setblock 5 80 8 oak_shelf[facing=south] strict");
+    g.edit(Action::Load, IVec3::new(2, 1, 1));
+    assert_eq!(chain(&g), [Chain::Left, Chain::Right]);
+
+    // With the same wood, only onPlace runs, using the new facing.
+    g.ok("setblock 5 80 8 spruce_shelf[facing=east,powered=true]");
+    assert_eq!(chain(&g), [Chain::Unconnected, Chain::Right]);
+}
+
+#[test]
 fn strict_shelf_copies_keep_the_chain_and_wait_for_a_neighbour_change() {
     use voxelcraft::world::vibration::GameEvent;
     use voxelcraft::world::wood::shelves::{Chain, shelf};

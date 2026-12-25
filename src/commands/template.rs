@@ -30,6 +30,7 @@ use super::{Server, Source, Target};
 use crate::enchant::JavaRandom;
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
+use crate::world::redstone_order::flags;
 
 mod entities;
 mod files;
@@ -541,19 +542,24 @@ impl Server<'_> {
         nbt: &Compound,
         random: Option<&mut JavaRandom>,
     ) {
+        let mut seeded;
+        let mut data = nbt;
         if crate::world::chest::is_chest(block) || crate::world::utilities::decorated_pot_of(block).is_some() {
             let seed = match random {
                 Some(rng) => rng.next_long(),
                 None => self.levels[level].world.roll() as i64,
             };
             if nbt.contains("LootTable") {
-                let mut data = nbt.clone();
-                data.put("LootTableSeed", Tag::Long(seed));
-                self.load_block_data(level, p, &data);
-                return;
+                seeded = nbt.clone();
+                seeded.put("LootTableSeed", Tag::Long(seed));
+                data = &seeded;
             }
         }
-        self.load_block_data(level, p, nbt);
+        if self.load_block_data(level, p, data) {
+            // StructureTemplate calls setChanged even when the freshly
+            // created block entity was loaded with empty/default data.
+            self.levels[level].world.container_changed(p);
+        }
     }
 
     fn plan_template<'a>(
@@ -591,6 +597,7 @@ impl Server<'_> {
         // the loot seeds. Palette and integrity draws must not advance it.
         let mut loot = create_random(seed);
         let mut placed = Vec::new();
+        let flags = if cmd.strict { flags::STRICT } else { flags::UPDATE_CLIENTS };
         for info in blocks {
             // `BlockRotProcessor`: a block stays when its draw is within the
             // integrity.
@@ -606,23 +613,17 @@ impl Server<'_> {
             let block = game_block(&state);
             // `APPLY_WATERLOGGING`: a waterloggable block takes a source.
             let block = if block == Block::AIR { block } else { crate::world::waterlog::carried(old, block) };
-            // A block entity's old data goes first (Java sets a barrier).
-            // A changed facing or kind may still share its old entity,
-            // including the identity and activation state of a command block.
-            if info.nbt.is_some() && old != Block::AIR {
-                world.place_by_command(p, Block::AIR, true);
-            }
-            if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {
-                placed.push((p, old));
+            if world.place_template_block(p, block, info.nbt.is_some(), flags) {
+                if !cmd.strict {
+                    placed.push(p);
+                }
                 if let Some(nbt) = &info.nbt {
                     self.load_template_block_data(level, p, block, nbt, Some(&mut loot));
                 }
             }
         }
-        if !cmd.strict {
-            for &(p, old) in &placed {
-                self.levels[level].world.updated_by_command(p, old);
-            }
+        for p in placed {
+            self.levels[level].world.updated_by_template(p);
         }
         for e in entities {
             let at = transform_vec(e.pos, cmd.mirror, cmd.rotation) + origin.as_dvec3();

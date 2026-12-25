@@ -157,12 +157,7 @@ fn turn(b: Block, rotation: Rotation) -> Block {
 pub(super) fn put(world: &mut World, at: IVec3, block: Block, has_data: bool, water: bool) -> bool {
     let Some(old) = world.get_block(at) else { return false };
     let block = if water && block != Block::AIR { waterlog::carried(old, block) } else { block };
-    if has_data && old != Block::AIR {
-        world.place_by_command(at, Block::AIR, true);
-    } else if block == old {
-        return false;
-    }
-    world.edit_exact_flags(at, block, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE)
+    world.place_template_block(at, block, has_data, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE)
 }
 
 impl Piece {

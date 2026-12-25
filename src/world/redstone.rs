@@ -291,6 +291,18 @@ impl World {
         }
     }
 
+    /// A structure or clone temporarily replaces a cell with a barrier
+    /// before installing its final state. LevelTicks keeps an existing
+    /// (position, block) entry throughout, so a copied tick cannot replace
+    /// that deadline. Keep the heap entry's priority and sub-tick order too.
+    pub(crate) fn place_copy_barrier(&mut self, p: IVec3, next: Block) {
+        let pending = self.redstone.pending.get(&p).copied().filter(|&(_, b, _)| b == family(next).0);
+        self.place_by_command(p, Block::BARRIER, true);
+        if let Some(tick) = pending {
+            self.redstone.pending.insert(p, tick);
+        }
+    }
+
     pub(super) fn load_redstone_chunk(&mut self, c: IVec3) {
         if let Some(at) = self.redstone.unloaded_at.remove(&c) {
             let elapsed = self.redstone.tick.saturating_sub(at);

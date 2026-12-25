@@ -37,8 +37,7 @@ pub const SHAPE_UPDATE_LIMIT: u16 = 512;
 /// `ServerLevel.tick`: `blockTicks.tick(time, 65536, ...)`.
 pub const MAX_SCHEDULED_TICKS: usize = 65_536;
 
-/// `Block.UPDATE_*` flags as `Level.setBlock` reads them, plus one
-/// VoxelCraft-only bit.
+/// `Block.UPDATE_*` flags as `Level.setBlock` reads them.
 pub mod flags {
     pub const UPDATE_NEIGHBORS: u16 = 1;
     pub const UPDATE_CLIENTS: u16 = 2;
@@ -49,11 +48,12 @@ pub mod flags {
     pub const UPDATE_SKIP_ON_PLACE: u16 = 512;
     /// `Block.UPDATE_ALL` (`setBlockAndUpdate`).
     pub const UPDATE_ALL: u16 = UPDATE_NEIGHBORS | UPDATE_CLIENTS;
-    /// VoxelCraft-only: `SetBlockCommand`'s set (`UPDATE_CLIENTS`), then
-    /// `ServerLevel.updateNeighboursOnBlockSet` (R15d,
-    /// [`World::set_block_by_command`]). Until R15d a `COMPAT` bit here
-    /// gave plain edits a switch's toggle updates; Java has none.
-    pub const COMMAND: u16 = 1 << 15;
+    /// Strict command and structure writes (818).
+    pub const STRICT: u16 = UPDATE_CLIENTS
+        | UPDATE_KNOWN_SHAPE
+        | UPDATE_SUPPRESS_DROPS
+        | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
+        | UPDATE_SKIP_ON_PLACE;
 }
 
 /// `ScheduledTick` priorities (`TickPriority.getValue`).
@@ -402,7 +402,6 @@ impl World {
         };
         let moved = flags & UPDATE_MOVE_BY_PISTON != 0;
         let changed_block = super::redstone::family(old) != super::redstone::family(new);
-        let removed_tick = self.redstone.order.removed_tick;
         if (changed_block || new.is_rail()) && (flags & UPDATE_NEIGHBORS != 0 || moved) {
             self.affect_neighbors_after_removal(p, old, moved);
             // `Containers.updateNeighboursAfterDestroy`: a removed block with
@@ -433,26 +432,12 @@ impl World {
             }
             // `updateFlags & -34`, `updateLimit - 1`: only while the limit lasts.
             if flags & UPDATE_KNOWN_SHAPE == 0 && limit > 0 {
-                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS | COMMAND);
+                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS);
                 self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
                 for d in UPDATE_SHAPE_ORDER {
                     self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
                 }
                 self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
-            }
-        }
-        // `updateNeighboursOnBlockSet` after `/setblock`'s set, whatever its
-        // `onPlace` did: the old block's removal updates if the block
-        // changed, then around it, and comparators for what is there now.
-        if flags & COMMAND != 0 {
-            if changed_block {
-                self.redstone.order.removed_tick = removed_tick;
-                self.affect_neighbors_after_removal(p, old, false);
-                self.redstone.order.removed_tick = None;
-            }
-            self.update_neighbors_from(p, new);
-            if self.get_block(p).is_some_and(super::redstone::has_analog_output) {
-                self.update_neighbour_for_output_signal(p);
             }
         }
     }

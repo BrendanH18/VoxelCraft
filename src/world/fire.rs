@@ -129,10 +129,12 @@ impl World {
         out
     }
 
-    pub(super) fn track_fire(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_fire(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
         // Only aging fire is scheduled; soul fire never changes on its own.
         if new.fire_age().is_some() {
-            self.schedule_fire(p);
+            if on_place {
+                self.schedule_fire(p);
+            }
         } else if old.fire_age().is_some() {
             self.fire.pending.remove(&p);
         }

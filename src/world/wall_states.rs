@@ -322,7 +322,7 @@ impl World {
             let next = reshaped(wall, |d| self.get_block(p + d).unwrap_or(Block::AIR));
             if next != wall {
                 let flags = super::redstone_order::flags::UPDATE_ALL;
-                self.edit_exact_inner(p, next, false, super::ShapeUpdates::All, flags);
+                self.edit_exact_inner(p, next, false, super::WallUpdates::Start, flags);
             }
         }
     }
@@ -357,7 +357,7 @@ impl World {
                     n,
                     next,
                     sync,
-                    super::ShapeUpdates::ExceptWalls,
+                    super::WallUpdates::InProgress,
                     super::redstone_order::flags::UPDATE_ALL,
                 );
                 n -= IVec3::Y;

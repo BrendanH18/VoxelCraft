@@ -13,6 +13,15 @@ use crate::inventory::Stack;
 mod inventory;
 pub(crate) use inventory::{Inventory, InventoryKind};
 
+/// State needed when the command finally sends its neighbour updates.
+/// An observer's pending tick is removed from our queue by the write,
+/// before Java asks about it in affectNeighborsAfterRemoval.
+#[derive(Clone, Copy)]
+pub(crate) struct PreviousBlock {
+    pub(crate) block: Block,
+    pending: bool,
+}
+
 /// A pending block tick follows a crafter through `/clone`, even a move.
 /// Keep it out of the inventory used by NBT and `execute if blocks`.
 #[derive(Clone)]
@@ -80,6 +89,15 @@ impl Contents {
 }
 
 impl World {
+    pub(crate) fn before_command(&self, p: IVec3) -> Option<PreviousBlock> {
+        let block = self.get_block(p)?;
+        let pending = matches!(
+            super::redstone_blocks::component(block),
+            Some(super::redstone_blocks::Component::Observer { on: true, .. })
+        ) && self.redstone_tick_scheduled(p);
+        Some(PreviousBlock { block, pending })
+    }
+
     /// Writes one cell exactly as given, without neighbour updates
     /// (`UPDATE_CLIENTS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`): a replaced
     /// container's contents are lost. `strict` also skips shape updates.
@@ -88,13 +106,8 @@ impl World {
         if !self.contains_y(p.y) || self.get_block(p).is_none_or(|old| old == block) {
             return false;
         }
-        let flags = flags::UPDATE_CLIENTS
-            | flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
-            | if strict {
-                flags::UPDATE_KNOWN_SHAPE | flags::UPDATE_SUPPRESS_DROPS | flags::UPDATE_SKIP_ON_PLACE
-            } else {
-                0
-            };
+        let flags =
+            if strict { flags::STRICT } else { flags::UPDATE_CLIENTS | flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS };
         let changed = self.edit_exact_flags(p, block, flags);
         if changed && !strict {
             self.growth_placed_by_command(p);
@@ -102,26 +115,47 @@ impl World {
         changed
     }
 
-    /// StructureTemplate clears a block entity before installing the
-    /// template's data. With no data, ordinary placement uses just
-    /// UPDATE_CLIENTS and lets the old inventory spill. Strict placement
-    /// suppresses side effects in both cases.
-    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, strict: bool, has_data: bool) -> bool {
-        if strict || has_data {
-            self.place_by_command(p, block, strict)
-        } else {
-            self.contains_y(p.y)
-                && self.get_block(p).is_some_and(|old| old != block)
-                && self.edit_exact_flags(p, block, flags::UPDATE_CLIENTS)
+    /// StructureTemplate clears a block entity before installing its new
+    /// data. With no data ordinary updates let the old inventory spill.
+    /// SinglePoolElement knows the shape but still runs onPlace.
+    pub(crate) fn place_template_block(&mut self, p: IVec3, block: Block, has_data: bool, flags: u16) -> bool {
+        if has_data {
+            self.place_copy_barrier(p, block);
+        }
+        self.contains_y(p.y)
+            && self.get_block(p).is_some_and(|old| old != block)
+            && self.edit_exact_flags(p, block, flags)
+    }
+
+    /// StructureTemplate.updateNeighborsAt uses the new state only.
+    /// Unlike commands, it does not run the old block's removal callback
+    /// after the whole structure is in place.
+    pub(crate) fn updated_by_template(&mut self, p: IVec3) {
+        self.growth_placed_by_command(p);
+        let Some(now) = self.get_block(p) else { return };
+        self.update_neighbors_from(p, now);
+        self.settle(p);
+        self.break_unsupported_portals(p);
+    }
+
+    /// CloneCommands removes the source barriers with UPDATE_ALL unless
+    /// the move was strict. The old blocks no longer receive callbacks.
+    pub(crate) fn remove_move_barrier(&mut self, p: IVec3, strict: bool) {
+        if strict {
+            self.place_by_command(p, Block::AIR, true);
+        } else if self.edit_exact_flags(p, Block::AIR, flags::UPDATE_ALL) {
+            self.settle(p);
+            self.break_unsupported_portals(p);
         }
     }
 
-    /// `updateNeighboursOnBlockSet` for a cell that held `old`, once every
-    /// cell of the command is in place.
-    pub fn updated_by_command(&mut self, p: IVec3, old: Block) {
+    /// `updateNeighboursOnBlockSet` once every cell of the command and
+    /// its block entity data are in place.
+    pub(crate) fn updated_by_command(&mut self, p: IVec3, old: PreviousBlock) {
         let Some(now) = self.get_block(p) else { return };
-        if super::redstone::family(old) != super::redstone::family(now) {
-            self.affect_neighbors_after_removal(p, old, false);
+        if super::redstone::family(old.block) != super::redstone::family(now) {
+            self.redstone.order.removed_tick = old.pending.then_some(p);
+            self.affect_neighbors_after_removal(p, old.block, false);
         }
         self.update_neighbors_from(p, now);
         if super::redstone::has_analog_output(now) {
@@ -159,14 +193,22 @@ impl World {
     }
 
     pub fn set_contents(&mut self, p: IVec3, contents: &Contents) {
+        self.restore_cloned_entity(p, contents);
+        self.copy_block_ticks(p, contents);
+    }
+
+    pub(crate) fn copy_block_ticks(&mut self, p: IVec3, contents: &Contents) {
+        if let Some(delay) = contents.inventory.as_ref().and_then(|inventory| inventory.craft_delay) {
+            self.schedule_redstone_for(p, super::crafter::CRAFTER, delay, priority::NORMAL);
+        }
+    }
+
+    pub(crate) fn restore_cloned_entity(&mut self, p: IVec3, contents: &Contents) {
         if let Some(chest) = contents.chest.as_deref() {
             self.load_block_chest(p, chest.slots);
         }
         if let Some(inventory) = contents.inventory.as_deref() {
             inventory.data.restore(self, p);
-            if let Some(delay) = inventory.craft_delay {
-                self.schedule_redstone_for(p, super::crafter::CRAFTER, delay, priority::NORMAL);
-            }
         }
         if let Some(banner) = contents.banner {
             self.load_banner(p, banner);

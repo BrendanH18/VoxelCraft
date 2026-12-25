@@ -600,13 +600,13 @@ impl Server<'_> {
             let mut changed = Vec::new();
             let mut count = 0;
             for (i, p) in area.cells().enumerate() {
-                let Some(old) = world.get_block(p) else { continue };
+                let Some(old) = world.before_command(p) else { continue };
                 let wanted = match (&before, filter) {
                     (Some(before), _) => before[i],
                     (None, Some(f)) => f.matches_in(world, p),
                     (None, None) => true,
                 };
-                if mode == FillMode::Keep && old != Block::AIR || !wanted {
+                if mode == FillMode::Keep && old.block != Block::AIR || !wanted {
                     continue;
                 }
                 let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
@@ -669,13 +669,9 @@ impl Server<'_> {
             FillMode::Destroy => world.destroy_block(p, true),
             _ => false,
         };
-        let mut changed = if world.get_block(p) == Some(block) {
-            false
-        } else if strict {
-            world.place_by_command(p, block, true)
-        } else {
-            world.set_block_by_command(p, block)
-        };
+        let Some(old) = world.before_command(p) else { return false };
+        let mut changed =
+            if strict { world.place_by_command(p, block, true) } else { world.place_block_input(p, old.block, block) };
         if let Some(data) = data
             // Placement can waterlog the block or join a chest to its neighbour.
             && world.get_block(p).is_some_and(|placed| java_id(placed) == java_id(block))
@@ -683,7 +679,13 @@ impl Server<'_> {
             changed |= self.place_block_data(level, p, data);
         }
         // Breaking a block to leave air counts (`destroy` with air).
-        changed || broke && block == Block::AIR
+        changed |= broke && block == Block::AIR;
+        if changed && !strict {
+            let world = &mut *self.levels[level].world;
+            world.updated_by_command(p, old);
+            world.update_block_light();
+        }
+        changed
     }
 
     pub(super) fn clone_blocks(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
@@ -706,7 +708,8 @@ impl Server<'_> {
         }
         // Solid blocks, then those with contents, then the rest.
         let mut copies: [Vec<_>; 3] = Default::default();
-        let world = &mut *self.levels[from].world;
+        let world = &*self.levels[from].world;
+        let target = &*self.levels[to].world;
         for p in area.cells() {
             let Some(b) = world.get_block(p) else { continue };
             let copied = match mask {
@@ -725,49 +728,68 @@ impl Server<'_> {
                     return Err(super::run::TOO_MUCH.into());
                 }
             }
-            let order = match contents.is_empty() {
-                false => 1,
-                true if b.is_solid() => 0,
-                true => 2,
+            let order = if !contents.is_empty() || super::block_nbt::accepts_input(b) {
+                1
+            } else if b.is_solid() {
+                0
+            } else {
+                2
             };
-            copies[order].push((p, b, contents));
+            // Snapshot before move clears an overlapping source. Past the
+            // build limit a block is lost, moved or not, as in Java.
+            let q = p - area.min + dest.min;
+            let previous = target.before_command(q).filter(|_| target.contains_y(q.y));
+            copies[order].push((p, b, contents, previous));
         }
         if *mode == CloneMode::Move {
-            let mut cleared = Vec::new();
-            // Attached blocks first, so nothing pops off what it stood on.
-            for (p, b, _) in copies.iter().rev().flatten() {
-                if world.place_by_command(*p, Block::AIR, true) {
-                    cleared.push((*p, *b));
-                }
+            let world = &mut *self.levels[from].world;
+            let sources = || copies[2].iter().rev().chain(&copies[0]).chain(&copies[1]);
+            for &(p, ..) in sources() {
+                world.place_by_command(p, Block::BARRIER, true);
             }
-            if !strict {
-                for (p, b) in cleared {
-                    world.updated_by_command(p, b);
-                }
+            for &(p, ..) in sources() {
+                world.remove_move_barrier(p, *strict);
             }
         }
         let dimension = self.levels[to].dimension;
+        let destinations = || {
+            copies
+                .iter()
+                .flatten()
+                .filter_map(|&(p, b, ref contents, old)| Some((p - area.min + dest.min, b, contents, old?)))
+        };
+        // CloneCommands clears in reverse order, installs every state,
+        // then loads the block entities. Even identical states receive
+        // fresh data and the final non-strict neighbour notification.
+        let world = &mut *self.levels[to].world;
+        for (q, b, ..) in destinations().rev() {
+            world.place_copy_barrier(q, b);
+        }
         let mut count = 0;
-        let mut changed = Vec::new();
-        for (p, b, contents) in copies.iter().flatten() {
-            let world = &mut *self.levels[to].world;
-            let q = *p - area.min + dest.min;
-            // Past the build limit a block is lost, moved or not, as in Java.
-            let Some(old) = world.get_block(q).filter(|_| world.contains_y(q.y)) else { continue };
-            // Java puts barriers there first, so every cell counts, changed or not.
-            if world.place_by_command(q, *b, *strict) {
-                changed.push((q, old));
+        for (q, b, ..) in destinations() {
+            count += i32::from(world.place_by_command(q, b, *strict));
+        }
+        for (p, b, contents, old) in &copies[1] {
+            if old.is_none() {
+                continue;
             }
-            count += 1;
-            world.set_contents(q, contents);
+            let q = *p - area.min + dest.min;
+            let world = &mut *self.levels[to].world;
+            world.restore_cloned_entity(q, contents);
+            world.container_changed(q);
+            world.place_by_command(q, *b, *strict);
             if world::workstations::is_lectern(*b) {
                 self.resolve_lectern_book(dimension, q);
             }
         }
+        let world = &mut *self.levels[to].world;
         if !strict {
-            for (p, old) in changed.into_iter().rev() {
-                self.levels[to].world.updated_by_command(p, old);
+            for (p, _, _, old) in destinations().rev() {
+                world.updated_by_command(p, old);
             }
+        }
+        for (p, _, contents, _) in destinations() {
+            world.copy_block_ticks(p, contents);
         }
         if count == 0 {
             return Err("No blocks were cloned".into());

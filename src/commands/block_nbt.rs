@@ -131,10 +131,13 @@ pub(crate) fn load_fallen(world: &mut World, p: IVec3, data: &Compound) {
 impl super::Server<'_> {
     /// Command and template writes have the whole server available as
     /// the block entity loads. A following command must see frozen pages.
-    pub(super) fn load_block_data(&mut self, level: usize, p: IVec3, data: &Compound) {
+    pub(super) fn load_block_data(&mut self, level: usize, p: IVec3, data: &Compound) -> bool {
         let l = &mut self.levels[level];
         let before = l.world.lectern_at(p).copied();
-        if set_block_data(l.world, p, data) && l.world.lectern_at(p).is_some() {
+        if !set_block_data(l.world, p, data) {
+            return false;
+        }
+        if l.world.lectern_at(p).is_some() {
             let dimension = l.dimension;
             self.resolve_lectern_book(dimension, p);
         }
@@ -142,6 +145,7 @@ impl super::Server<'_> {
         if before != world.lectern_at(p).copied() {
             world.container_changed(p);
         }
+        true
     }
 
     /// BlockInput.place compares the loaded data with the old contents,
