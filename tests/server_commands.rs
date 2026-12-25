@@ -311,6 +311,27 @@ fn fill_keeps_outlines_and_properties() {
 }
 
 #[test]
+fn clone_reports_its_final_writes_after_clearing_barriers_and_copying_timers() {
+    let mut g = Game::new();
+    // CloneCommands counts only successful writes after the temporary
+    // barriers. Placing that same barrier again is a no-op in LevelChunk.
+    g.ok("setblock 1 150 1 barrier");
+    g.ok("setblock 1 150 2 stone");
+    assert_eq!(g.err("clone 1 150 1 1 150 1 1 150 2 move"), "No blocks were cloned");
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 1)), Some(Block::AIR));
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 2)), Some(Block::BARRIER));
+
+    // copyAreaFrom runs before the count check, on the entire box.
+    g.ok("setblock 1 150 3 composter[level=7]");
+    g.ok("setblock 1 150 4 composter[level=7] strict");
+    assert_eq!(g.err("clone 1 150 3 1 150 3 1 150 4 filtered stone"), "No blocks were cloned");
+    for _ in 0..20 {
+        g.world.tick_redstone();
+    }
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 4)), Some(voxelcraft::world::composter::state(8)));
+}
+
+#[test]
 fn cloning_a_path_checks_the_roof_that_replaces_the_barrier() {
     let mut g = Game::new();
     g.ok("setblock 1 150 1 dirt_path");

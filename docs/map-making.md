@@ -95,6 +95,11 @@ through all four. Cancel discards the draft.
   **Load** skips the preview. A large batch of pulses can take several
   ticks. **Corner** forgets a cached template and **Data** records metadata.
 
+Take care with `/clone … move` on barriers. As in Java, **No blocks
+were cloned** counts the final writes. A barrier can already have moved
+by then. A filtered clone that matches no blocks can also copy pending
+timers onto matching blocks in the destination area.
+
 ## Invisible blocks
 
 | Get the item | What it does |

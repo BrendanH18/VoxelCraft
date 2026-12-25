@@ -806,6 +806,8 @@ impl Server<'_> {
                 world.updated_by_command(p, old);
             }
         }
+        // CloneCommands checks the write count last, even when the
+        // filter matched nothing or only barriers were moved.
         ticks.apply(world);
         if count == 0 {
             return Err("No blocks were cloned".into());
