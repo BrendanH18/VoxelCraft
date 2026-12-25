@@ -198,16 +198,17 @@ impl Owned for Vec<IVec3> {
 struct System {
     key: &'static str,
     take: fn(&mut World, At, &mut Out),
-    load: fn(&mut World, &str),
+    load: fn(&mut World, &str, IVec3),
 }
 
 /// A system whose state is the listed tables. Taking a chunk's entries
 /// swaps them in for the whole tables and runs the system's own level file
 /// writer, so a record holds exactly the text the level file would; loading
 /// runs its reader on empty tables and merges what it read. `$all` and
-/// `$part` name each table's temporaries.
+/// `$part` name each table's temporaries. A reader that needs to check
+/// ownership of legacy entries can request the chunk position.
 macro_rules! system {
-    ($key:literal, $save:ident, $load:ident, [$($all:ident $part:ident: $($f:ident).+),+ $(,)?]) => {
+    ($key:literal, $save:ident, $load:ident $(($pos:ident))?, [$($all:ident $part:ident: $($f:ident).+),+ $(,)?]) => {
         System {
             key: $key,
             take: |w: &mut World, at: At, out: &mut Out| {
@@ -226,12 +227,13 @@ macro_rules! system {
                     out.entry(c).or_default().push(($key.to_string(), text));
                 }
             },
-            load: |w: &mut World, text: &str| {
+            load: |w: &mut World, text: &str, _chunk| {
                 $(
                     let mut $part = Default::default();
                     std::mem::swap(&mut w$(.$f)+, &mut $part);
                 )+
-                w.$load(text);
+                $(let $pos = _chunk;)?
+                w.$load(text $(, $pos)?);
                 $(
                     std::mem::swap(&mut w$(.$f)+, &mut $part);
                     Owned::merge(&mut w$(.$f)+, $part);
@@ -247,7 +249,7 @@ macro_rules! system {
 /// level file: they are scheduled ticks with a world-wide clock.
 fn systems() -> [System; 24] {
     [
-        System { key: "falling", take: take_falling, load: load_falling },
+        System { key: "falling", take: take_falling, load: |w, text, _| load_falling(w, text) },
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
         system!("furnaces", furnaces_to_string, load_furnaces, [a b: furnaces]),
         system!("chests", chests_to_string, load_chests, [a b: chests, c d: chest_positions]),
@@ -256,8 +258,8 @@ fn systems() -> [System; 24] {
         system!(
             "beehives",
             beehives_to_string,
-            load_beehives,
-            [a b: beehives.hives, c d: beehives.released, e f: beehives.flowers]
+            load_beehive_record(pos),
+            [a b: beehives.hives, c d: beehives.pending, e f: beehives.flowers]
         ),
         system!("creaking_hearts", creaking_hearts_to_string, load_creaking_hearts, [a b: creaking_hearts]),
         system!("sculk", sculk_to_string, load_sculk, [a b: sculk.entities]),
@@ -307,7 +309,7 @@ fn systems() -> [System; 24] {
                     out.entry(c).or_default().push(("structure_blocks".into(), text));
                 }
             },
-            load: World::load_structure_blocks,
+            load: |w, text, _| w.load_structure_blocks(text),
         },
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
@@ -627,7 +629,7 @@ impl World {
         if !state.is_empty() {
             for system in systems() {
                 for (_, text) in state.iter().filter(|(k, _)| k == system.key) {
-                    (system.load)(self, text);
+                    (system.load)(self, text, pos);
                 }
             }
         }

@@ -123,6 +123,14 @@ impl HiveItem {
         Self::load(&serde_json::from_slice::<Value>(&bytes).ok()?)
     }
 }
+/// One ordered queue lets a region record take a hive's releases and
+/// subsequent anger together, including when nothing was released.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HiveEvent {
+    Release(Occupant),
+    Anger,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub active: std::collections::BTreeSet<[i32; 3]>,
@@ -131,13 +139,7 @@ pub(crate) struct State {
     /// entering bee knew, which a released bee without one takes nine times
     /// in ten. Saved with the hives (not in the hive item, as in Java).
     pub flowers: std::collections::BTreeMap<[i32; 3], [i32; 3]>,
-    pub released: Vec<(IVec3, Occupant)>,
-    /// v1.2 Track 6 (FOO-01b): hives an explosion hit
-    /// (`BeehiveBlock.onExplosionHit` calls `angerNearbyBees`), each with
-    /// how many of [`State::released`] were queued before it, so the bees a
-    /// blast let out of a hive are out before that hive's anger, as Java
-    /// releases them first.
-    pub angered: Vec<(usize, IVec3)>,
+    pub(super) pending: Vec<(IVec3, HiveEvent)>,
     pub time: f64,
     pub night: Option<bool>,
 }
@@ -156,17 +158,24 @@ impl World {
     }
     pub fn beehives_to_string(&self) -> String {
         let values: Vec<_> = self.beehives.hives.iter().map(|(p, h)| json!([p, h.save()])).collect();
-        let released: Vec<_> = self.beehives.released.iter().map(|(p, o)| json!([p.to_array(), o.save()])).collect();
         let flowers: Vec<_> = self.beehives.flowers.iter().map(|(p, f)| json!([p, f])).collect();
-        let angered: Vec<_> = self.beehives.angered.iter().map(|(i, p)| json!([i, p.to_array()])).collect();
+        // Keep the save format. Each anger entry counts preceding releases
+        // in this record, independent of releases in other chunks.
+        let mut released = Vec::new();
+        let mut angered = Vec::new();
+        for (p, event) in &self.beehives.pending {
+            match event {
+                HiveEvent::Release(o) => released.push(json!([p.to_array(), o.save()])),
+                HiveEvent::Anger => angered.push(json!([released.len(), p.to_array()])),
+            }
+        }
         json!({"hives":values,"released":released,"flowers":flowers,"angered":angered}).to_string()
     }
     pub fn load_beehives(&mut self, text: &str) {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
             return;
         };
-        self.beehives.released.clear();
-        self.beehives.angered.clear();
+        self.beehives.pending.clear();
         let entries = value.as_array().or_else(|| value["hives"].as_array());
         if let Some(values) = entries {
             for v in values {
@@ -187,28 +196,38 @@ impl World {
                 }
             }
         }
-        if let Some(values) = value["released"].as_array() {
-            for v in values {
-                if let (Ok(p), Some(o)) = (serde_json::from_value::<[i32; 3]>(v[0].clone()), Occupant::load(&v[1])) {
-                    self.beehives.released.push((IVec3::from_array(p), o));
-                }
+        let mut releases = value["released"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                let p = serde_json::from_value(v[0].clone()).ok()?;
+                Some((IVec3::from_array(p), HiveEvent::Release(Occupant::load(&v[1])?)))
+            })
+            .enumerate()
+            .peekable();
+        for v in value["angered"].as_array().into_iter().flatten() {
+            let (Some(i), Ok(p)) = (v[0].as_u64(), serde_json::from_value(v[1].clone())) else { continue };
+            while let Some((_, release)) = releases.next_if(|(n, _)| (*n as u64) < i) {
+                self.beehives.pending.push(release);
             }
+            self.beehives.pending.push((IVec3::from_array(p), HiveEvent::Anger));
         }
-        if let Some(values) = value["angered"].as_array() {
-            for v in values {
-                if let (Some(i), Ok(p)) = (v[0].as_u64(), serde_json::from_value::<[i32; 3]>(v[1].clone())) {
-                    let i = (i as usize).min(self.beehives.released.len());
-                    self.beehives.angered.push((i, IVec3::from_array(p)));
-                }
-            }
-        }
+        self.beehives.pending.extend(releases.map(|(_, event)| event));
+    }
+
+    /// Older chunk writers copied every pending anger into every record
+    /// containing a hive. Only replay events owned by this chunk.
+    pub(super) fn load_beehive_record(&mut self, text: &str, pos: IVec3) {
+        self.load_beehives(text);
+        self.beehives.pending.retain(|(p, _)| super::chunk::chunk_of(*p) == pos);
     }
     /// v1.2 Track 6 (FOO-01b): `BeehiveBlock.onExplosionHit`: an explosion
     /// (a wind burst's `TRIGGER_BLOCK` included) that reaches the hive at
     /// `p` angers the bees around it once the bees it let out are out
     /// ([`World::tick_beehives`]).
     pub fn hive_hit_by_explosion(&mut self, p: IVec3) {
-        self.beehives.angered.push((self.beehives.released.len(), p));
+        self.beehives.pending.push((p, HiveEvent::Anger));
     }
     pub fn beehive(&self, p: IVec3) -> Option<&HiveItem> {
         self.beehives.hives.get(&p.to_array())
@@ -295,7 +314,7 @@ impl World {
                 && side_effects
                 && !self.blast_suppresses_bee_release
             {
-                self.beehives.released.extend(h.bees.into_iter().flatten().map(|b| (p, b)));
+                self.beehives.pending.extend(h.bees.into_iter().flatten().map(|b| (p, HiveEvent::Release(b))));
             }
         }
         if let Some((_, _, honey)) = hive(new) {
@@ -449,15 +468,13 @@ impl World {
         }
     }
     pub fn tick_beehives(&mut self, entities: &mut Entities, dt: f64, ctx: &Ctx) {
-        let mut angered = std::mem::take(&mut self.beehives.angered).into_iter().peekable();
-        for (i, (p, o)) in std::mem::take(&mut self.beehives.released).into_iter().enumerate() {
-            while let Some((_, at)) = angered.next_if(|&(before, _)| before <= i) {
-                entities.anger_bees_around(at, None);
+        for (p, event) in std::mem::take(&mut self.beehives.pending) {
+            match event {
+                HiveEvent::Release(o) => {
+                    self.release_bee(entities, p, o, true, false);
+                }
+                HiveEvent::Anger => entities.anger_bees_around(p, None),
             }
-            self.release_bee(entities, p, o, true, false);
-        }
-        for (_, at) in angered {
-            entities.anger_bees_around(at, None);
         }
         self.beehives.time += dt;
         let ticks = (self.beehives.time * 20.).floor() as u32;

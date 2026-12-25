@@ -591,18 +591,20 @@ fn an_explosion_angers_the_hives_bees() {
     e.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
     w.detonate(&[P], 4.0, true, true, false);
     assert_eq!(w.get_block(P), Some(Block::AIR));
-    assert_eq!(w.beehives.angered, [(2, P)], "after the two bees it let out");
     // Through a save before the next tick.
     let saved = w.beehives_to_string();
+    let data: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(data["released"].as_array().unwrap().len(), 2);
+    assert_eq!(data["angered"], json!([[2, P.to_array()]]), "after the two bees it let out");
     let mut loaded = world();
     loaded.load_beehives(&saved);
-    assert_eq!((loaded.beehives.released.len(), loaded.beehives.angered.clone()), (2, vec![(2, P)]));
+    assert_eq!(loaded.beehives.pending, w.beehives.pending);
     loaded.tick_beehives(&mut e, 0.05, &ctx());
     assert_eq!(e.mobs.len(), 3);
     for m in &e.mobs {
         assert_eq!(m.bee_target_player(), Some(PlayerId::HOST), "every bee in the box");
     }
-    assert!(loaded.beehives.angered.is_empty());
+    assert!(loaded.beehives.pending.is_empty());
 }
 
 /// v1.2 Track 6 (FOO-01b): a wind burst's `TRIGGER_BLOCK` breaks nothing,
@@ -626,7 +628,7 @@ fn a_wind_burst_angers_bees_without_breaking_the_hive() {
     };
     w.wind_trigger(&burst);
     assert_eq!(w.get_block(P), Some(hive_block));
-    assert_eq!(w.beehives.angered, [(0, P)]);
+    assert_eq!(w.beehives.pending, [(P, HiveEvent::Anger)]);
     w.tick_beehives(&mut e, 0.05, &ctx());
     assert_eq!(e.mobs[0].bee_target_player(), Some(PlayerId::HOST));
     // Nobody in the box: nothing to anger.
@@ -661,8 +663,8 @@ fn non_tnt_blasts_lose_hived_bees_but_still_anger_outside_bees() {
         }
         assert_eq!(w.get_block(P), Some(Block::AIR));
         let want_released = if releases_bees { 2 } else { 0 };
-        assert_eq!(w.beehives.released.len(), want_released, "sourceless={sourceless} releases={releases_bees}");
-        assert_eq!(w.beehives.angered, [(want_released, P)]);
+        assert_eq!(w.beehives.pending.len(), want_released + 1, "sourceless={sourceless} releases={releases_bees}");
+        assert_eq!(w.beehives.pending[want_released], (P, HiveEvent::Anger));
         w.tick_beehives(&mut e, 0.05, &ctx());
         assert_eq!(e.mobs.len(), 1 + want_released);
         for m in &e.mobs {

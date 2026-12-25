@@ -28,6 +28,7 @@ impl World {
                 self.stash_pot(p);
             } else {
                 self.utilities.sherds.remove(&p);
+                self.utilities.removed_pots.remove(&p);
             }
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
             if let Some(stack) = self.utilities.decorated.remove(&p)

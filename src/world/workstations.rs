@@ -220,8 +220,11 @@ impl World {
         } else {
             self.book_lecterns.remove(&p);
         }
-        let banner_old = banner::decode(old.0).map(|b| b.colour);
-        let banner_new = banner::decode(new.0).map(|b| b.colour);
+        // A wall banner has a different block id even in the same colour.
+        // Rotating a standing banner or turning a wall banner keeps its data.
+        let banner_id = |b: Block| banner::decode(b.0).map(|b| (b.colour, std::mem::discriminant(&b.mount)));
+        let banner_old = banner_id(old);
+        let banner_new = banner_id(new);
         if banner_old != banner_new {
             // A command move or replacement must not leave a second copy
             // for the next banner broken at this cell in the same tick.

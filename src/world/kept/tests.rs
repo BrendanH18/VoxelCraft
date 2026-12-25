@@ -135,6 +135,22 @@ fn heads_keep_names_and_player_heads_their_profile() {
 }
 
 #[test]
+fn a_wall_head_never_borrows_the_previous_floor_heads_name_for_pack_loot() {
+    let mut w = world();
+    let head = give(r#"player_head[custom_name="Trophy",profile={name:"Alex"}]"#);
+    place(&mut w, &head);
+    let wall = skulls::wall(Kind::Player, crate::world::block::Facing::North);
+    assert!(w.place_template_block(P, wall, false, false));
+    assert_eq!(w.kept(P), Kept::default());
+    assert_eq!(w.custom_name_kept(P), None);
+    w.apply_item_components(P, &head);
+    w.set_block(P, Block::AIR);
+    assert_eq!(w.custom_name_kept(P), Some("Trophy"));
+    w.spill_block(P, wall);
+    assert_eq!(w.drops, [(P, head)]);
+}
+
+#[test]
 fn a_note_block_under_a_player_head_plays_its_sound() {
     let mut w = world();
     let below = P - IVec3::Y;

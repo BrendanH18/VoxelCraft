@@ -114,6 +114,98 @@ fn populate(world: &mut World, p: IVec3) -> (Stack, Stack) {
 }
 
 #[test]
+fn changing_a_mount_without_nbt_starts_a_fresh_banner_and_head() {
+    scene("mounts", |s, root| {
+        let (flag, head) = populate(s.levels[0].world, SRC);
+        populate(s.levels[0].world, DST);
+        for p in [SRC, DST] {
+            for q in [p, p + 2 * IVec3::X] {
+                s.levels[0].world.set_block(q + IVec3::Z, Block::STONE);
+                s.levels[0].world.set_block(q - IVec3::Z, Block::STONE);
+            }
+        }
+        // A rotation or a power change within one block keeps its data.
+        ok(s, "setblock 5 80 4 white_banner[rotation=8]");
+        ok(s, "setblock 7 80 4 player_head[rotation=8,powered=true]");
+        let w = &*s.levels[0].world;
+        let skull = SRC + 2 * IVec3::X;
+        assert_eq!(w.banner_item_at(SRC), Some(flag));
+        assert_eq!((w.kept(skull).name, w.kept(skull).extra), (head.name, head.extra));
+
+        ok(s, "setblock 5 80 4 white_wall_banner[facing=north]");
+        ok(s, "setblock 7 80 4 player_wall_head[facing=north]");
+        // Pack templates may omit both block entities' nbt compounds.
+        common::pack(root, "plain", &[]);
+        let folder = root.join("datapacks/plain/data/test/structure");
+        fs::create_dir_all(&folder).unwrap();
+        let (template, _) = voxelcraft::nbt::parse_compound_prefix(
+            r#"{
+            size:[3,1,1],palette:[
+                {Name:"minecraft:white_wall_banner",Properties:{facing:"north"}},
+                {Name:"minecraft:player_wall_head",Properties:{facing:"north"}}],
+            blocks:[{state:0,pos:[0,0,0]},{state:1,pos:[2,0,0]}]
+        }"#,
+        )
+        .unwrap();
+        fs::write(folder.join("wall.nbt"), binary::write_compressed(&template)).unwrap();
+        *s.packs.as_deref_mut().unwrap() = PackManager::open(Some(root), &DataPackConfig::default());
+        ok(s, "place template test:wall 5 80 8");
+        let w = &mut *s.levels[0].world;
+        for p in [SRC, DST] {
+            let skull = p + 2 * IVec3::X;
+            let wall_banner = banner::wall(0, Facing::North);
+            let wall_head = skulls::wall(skulls::Kind::Player, Facing::North);
+            assert_eq!(w.get_block(p), Some(wall_banner));
+            assert_eq!(w.get_block(skull), Some(wall_head));
+            let plain = Stack::new(flag.item, 1);
+            assert_eq!(w.banner_item_at(p), Some(plain));
+            assert_eq!(w.block_entity_item(p, wall_banner), Some(plain));
+            assert_eq!(w.kept(skull), Default::default());
+            let donor = w.block_entity_item(skull, wall_head).unwrap();
+            assert_eq!((donor.name, donor.extra), (StackName::default(), None));
+        }
+        assert!(w.drops.is_empty());
+        w.restore_banner_item(SRC, &flag);
+        w.apply_item_components(skull, &head);
+        ok(s, "setblock 5 80 4 white_wall_banner[facing=south]");
+        ok(s, "setblock 7 80 4 player_wall_head[facing=south,powered=true]");
+        let w = &*s.levels[0].world;
+        assert_eq!(w.banner_item_at(SRC), Some(flag));
+        assert_eq!((w.kept(skull).name, w.kept(skull).extra), (head.name, head.extra));
+        ok(s, "setblock 5 80 4 white_banner");
+        ok(s, "setblock 7 80 4 player_head");
+        let w = &mut *s.levels[0].world;
+        assert!(w.destroy_block(SRC, true));
+        assert!(w.destroy_block(skull, true));
+        assert_eq!(w.drops, [(SRC, Stack::new(flag.item, 1)), (skull, Stack::new(head.item, 1))]);
+    });
+}
+
+#[test]
+fn loot_mine_reads_the_template_pot_even_after_a_break_in_the_same_tick() {
+    scene("pot-loot", |s, root| {
+        ok(s, r#"setblock 5 80 4 decorated_pot{sherds:{left:"minecraft:heart_pottery_sherd"}}"#);
+        save(s, root);
+        ok(s, r#"setblock 5 80 8 decorated_pot{sherds:{front:"minecraft:angler_pottery_sherd"}}"#);
+        let w = &*s.levels[0].world;
+        let old = w.pot_item_at(DST).unwrap();
+        let new = w.pot_item_at(SRC).unwrap();
+        assert_ne!(old, new);
+        ok(s, "setblock 5 80 8 stone destroy");
+        ok(s, "place template test:row 5 80 8");
+        let w = &*s.levels[0].world;
+        assert_eq!(w.block_entity_item(DST, w.get_block(DST).unwrap()), Some(new));
+        ok(s, "setblock 10 80 8 barrel");
+        ok(s, "loot insert 10 80 8 mine 5 80 8");
+        let w = &mut *s.levels[0].world;
+        assert_eq!(w.read_chest_slot(IVec3::new(10, 80, 8), 0), Some(new));
+        assert_eq!(w.pot_item_at(DST), Some(new));
+        assert!(w.destroy_block(DST, true));
+        assert_eq!(w.drops, [(DST, old), (DST, new)]);
+    });
+}
+
+#[test]
 fn a_disk_template_replaces_patterns_occupants_and_profile_on_identical_blocks() {
     scene("disk", |s, root| {
         let (flag, head) = populate(s.levels[0].world, SRC);
