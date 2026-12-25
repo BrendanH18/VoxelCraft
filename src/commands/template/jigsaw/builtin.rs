@@ -128,13 +128,14 @@ impl Entry {
     }
 }
 
-use super::paint::{Heights, put};
+use super::paint::{LayerProcessors, put};
 use crate::commands::{LevelRef, blocks};
 use crate::entity::MobKind;
 use crate::inventory::extra::ContainerLoot;
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
-use crate::world::jigsaw::{Base, Marker, Placed, rules};
+use crate::world::jigsaw::{Base, Placed, rules};
+use crate::world::noise::hash3;
 
 impl Entry {
     /// A catalogue already encodes the block occupying a connector's cell.
@@ -153,7 +154,6 @@ impl Entry {
             junctions: None,
             seed: world.generator.seed ^ position_seed(piece.origin) as u64,
         };
-        let mut heights = Heights::default();
         let style = match t.name.split('/').nth(1) {
             Some("desert") => village::Style::Desert,
             Some("savanna") => village::Style::Savanna,
@@ -173,105 +173,119 @@ impl Entry {
                 _ => jigsaw::Palette::role(&style, role),
             })
             .collect();
-        let mut write = |pos: IVec3, spec: &jigsaw::Spec| {
-            let at = heights.at(world, piece, pos);
-            let Some(old) = world.get_block(at) else { return };
-            if t.overhang > 0 && old != Block::AIR && !old.is_replaceable() {
-                return;
-            }
+        // Like a file-backed layer, finish processing before any write.
+        // An earlier projected fill could otherwise change a later check.
+        let mut processors = LayerProcessors::new(piece, reference, self.processor, self.legacy);
+        let mut planned = Vec::new();
+        let mut plan = |pos: IVec3, spec: &jigsaw::Spec| {
             let Some(mut block) = jigsaw::resolve(spec, &roles, &style, &placed, pos) else { return };
             // The catalogue folds the overgrown layer into the tower. Its
             // five-percent integrity applies only to that layer's leaves.
             if t.name == "pillager_outpost/watchtower"
                 && block == crate::world::overworld_blocks::DARK_OAK_LEAVES
-                && jigsaw::processor_random(at).next_float() > 0.05
+                && jigsaw::processor_random(piece.at(pos)).next_float() > 0.05
             {
                 return;
             }
             if matches!(spec.base, Base::Spawner(_)) && t.name.starts_with("trial_chambers/") {
                 block = crate::world::trial::TRIAL_SPAWNER;
             }
-            if let Some(list) = self.processor {
-                let Some(output) = list.apply_in(block, at, old, reference) else { return };
-                block = output;
+            if let Some((at, block)) = processors.apply(world, pos, block) {
+                planned.push((at, block, spec.base));
             }
-            if self.legacy && block == Block::AIR {
-                return;
-            }
-            let data = matches!(spec.base, Base::Loot(_) | Base::LootIn(..) | Base::Spawner(_));
-            put(world, at, block, data, self.waterlog);
         };
         for &(a, b, spec) in &t.fills {
             for y in a.y..=b.y {
                 for x in a.x..=b.x {
                     for z in a.z..=b.z {
-                        write(IVec3::new(x, y, z), &spec);
+                        plan(IVec3::new(x, y, z), &spec);
                     }
                 }
             }
         }
         for cell in &t.cells {
-            write(cell.pos, &cell.spec);
+            plan(cell.pos, &cell.spec);
         }
-        let surface = |x, z| heights.0.get(&(x, z)).copied().unwrap_or_else(|| world.jigsaw_surface(x, z) - 1);
-        for marker in jigsaw::markers(self.library, &[placed], &surface) {
-            match marker {
-                Marker::Loot(at, table, seed) => {
+        let mut kept = Vec::new();
+        if keep && !t.name.starts_with("feature:") {
+            for joint in self.connectors() {
+                let front = jigsaw::rotate(joint.front, rotation);
+                let top = jigsaw::rotate(joint.top, rotation);
+                let Some(state) = jigsaw_block::oriented(front, top) else { continue };
+                if let Some((at, state)) = processors.apply(world, joint.pos, state) {
+                    kept.push((at, state, joint.data));
+                }
+            }
+        }
+        for (at, block, base) in planned {
+            if t.overhang > 0 && world.get_block(at).is_some_and(|old| old != Block::AIR && !old.is_replaceable()) {
+                continue;
+            }
+            let data = matches!(base, Base::Loot(_) | Base::LootIn(..) | Base::Spawner(_));
+            if !put(world, at, block, data, self.waterlog) {
+                continue;
+            }
+            // The pool can override the catalogue projection. Attach data
+            // only to the actual write, never to a skipped, protected cell.
+            match base {
+                Base::Loot(i) | Base::LootIn(i, _) => {
+                    let table = &self.library.loot[usize::from(i)];
+                    let seed = hash3(at.x, at.y, at.z, placed.seed);
                     let loot_table =
                         if table.contains('/') { full(table) } else { format!("minecraft:chests/{table}") };
                     world.set_container_loot(at, Some(ContainerLoot { loot_table, seed: seed as i64 }));
                 }
-                Marker::Spawner(at, name) => {
+                Base::Spawner(i) => {
+                    let name = &self.library.mobs[usize::from(i)];
                     if t.name.starts_with("trial_chambers/") {
                         world.set_trial_spawner_config(at, name);
                     } else if let Some(kind) = MobKind::from_name(name) {
                         world.set_spawner(at, kind);
                     }
                 }
-                Marker::Mob(at, id) => {
-                    let pos = at.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5);
-                    if let Some(tree) = id.strip_prefix("abandoned_camp/trees/") {
-                        for (p, b) in camp_templates::tree_blocks(tree, at, placed.seed) {
-                            put(world, p, b, false, true);
-                        }
-                    } else if let Some(colour) = id.strip_prefix(camp_templates::CUSHION).and_then(|n| n.parse().ok()) {
-                        level.entities.place_cushion(colour, pos, 90.0 * f32::from(rotation));
-                    } else if let Some(kind) = id.split(':').next().and_then(MobKind::from_name) {
-                        level.entities.spawn(kind, pos);
-                        if let Some(mob) = level.entities.mobs.last_mut() {
-                            mob.persistent |= id.ends_with(":persistent");
-                            if id.ends_with(":baby") {
-                                mob.age = -21359;
-                            }
-                            if id.contains(":nitwit:")
-                                && let Some(v) = &mut mob.villager
-                            {
-                                v.set_profession(crate::entity::villager::Profession::Nitwit);
-                            }
-                        }
+                _ => {}
+            }
+        }
+        for (local, id) in &t.mobs {
+            let at = piece.at(*local);
+            let pos = at.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5);
+            if let Some(tree) = id.strip_prefix("abandoned_camp/trees/") {
+                for (p, b) in camp_templates::tree_blocks(tree, at, placed.seed) {
+                    put(world, p, b, false, true);
+                }
+            } else if let Some(colour) = id.strip_prefix(camp_templates::CUSHION).and_then(|n| n.parse().ok()) {
+                level.entities.place_cushion(colour, pos, 90.0 * f32::from(rotation));
+            } else if let Some(kind) = id.split(':').next().and_then(MobKind::from_name) {
+                level.entities.spawn(kind, pos);
+                if let Some(mob) = level.entities.mobs.last_mut() {
+                    mob.persistent |= id.ends_with(":persistent");
+                    if id.ends_with(":baby") {
+                        mob.age = -21359;
+                    }
+                    if id.contains(":nitwit:")
+                        && let Some(v) = &mut mob.villager
+                    {
+                        v.set_profession(crate::entity::villager::Profession::Nitwit);
                     }
                 }
             }
         }
-        if keep && !t.name.starts_with("feature:") {
-            for joint in self.connectors() {
-                let at = heights.at(world, piece, joint.pos);
-                let front = jigsaw::rotate(joint.front, rotation);
-                let top = jigsaw::rotate(joint.top, rotation);
-                let Some(state) = jigsaw_block::oriented(front, top) else { continue };
-                let mut data = joint.data.clone();
-                if let Some(b) = world.get_block(at) {
-                    let id = blocks::java_id(b);
-                    data.final_state = if id.contains(':') { id.to_owned() } else { full(id) };
-                    let props = blocks::properties(b);
-                    if !props.is_empty() {
-                        let props: Vec<_> = props.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
-                        data.final_state.push_str(&format!("[{}]", props.join(",")));
-                    }
+        for (at, state, mut data) in kept {
+            if !state.is_jigsaw() {
+                put(world, at, state, false, self.waterlog);
+                continue;
+            }
+            if let Some(b) = world.get_block(at) {
+                let id = blocks::java_id(b);
+                data.final_state = if id.contains(':') { id.to_owned() } else { full(id) };
+                let props = blocks::properties(b);
+                if !props.is_empty() {
+                    let props: Vec<_> = props.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    data.final_state.push_str(&format!("[{}]", props.join(",")));
                 }
-                if put(world, at, state, true, true) {
-                    world.set_jigsaw(at, data);
-                }
+            }
+            if put(world, at, state, true, self.waterlog) {
+                world.set_jigsaw(at, data);
             }
         }
     }

@@ -43,6 +43,13 @@ fn needed(world: &World, pieces: &[Piece]) -> Result<Missing, String> {
                     for info in palette(&t.palettes, piece.origin) {
                         info.check_input()?;
                     }
+                    // A centre on a box face can turn into the next chunk,
+                    // even when every block and attachment is inside.
+                    for entity in &t.entities {
+                        let at = piece.entity_at(entity.pos);
+                        run::check_spawn_bounds(at)?;
+                        chunks.require(world, world.entity_chunk(at))?;
+                    }
                 }
                 Layer::Empty => {}
             }
@@ -72,22 +79,40 @@ fn needed(world: &World, pieces: &[Piece]) -> Result<Missing, String> {
     Ok(chunks)
 }
 
-/// GravityProcessor uses the surface before this template's blocks are
-/// written, even for a column the first block just raised.
-#[derive(Default)]
-pub(super) struct Heights(pub FxHashMap<(i32, i32), i32>);
+/// Apply the pool element's processors and projection to a whole layer
+/// before writing any of its blocks. A later layer sees the new surface.
+pub(super) struct LayerProcessors<'a> {
+    piece: &'a Piece,
+    reference: IVec3,
+    processor: Option<&'a Compiled>,
+    legacy: bool,
+    heights: FxHashMap<(i32, i32), i32>,
+}
 
-impl Heights {
-    pub fn at(&mut self, world: &World, piece: &Piece, pos: IVec3) -> IVec3 {
-        let at = piece.at(pos);
-        if !piece.model.terrain {
-            return at;
+impl<'a> LayerProcessors<'a> {
+    pub fn new(piece: &'a Piece, reference: IVec3, processor: Option<&'a Compiled>, legacy: bool) -> Self {
+        Self { piece, reference, processor, legacy, heights: FxHashMap::default() }
+    }
+
+    pub fn apply(&mut self, world: &World, pos: IVec3, mut state: Block) -> Option<(IVec3, Block)> {
+        let mut at = self.piece.at(pos);
+        // SinglePoolElement appends gravity after the named processors.
+        // Position seeds and world predicates use the unprojected cell.
+        if let Some(processor) = self.processor {
+            state = processor.apply_in(state, at, world.get_block(at).unwrap_or(Block::AIR), self.reference)?;
         }
-        let height = self
-            .0
-            .entry((at.x, at.z))
-            .or_insert_with(|| world.world_surface_height(at.x, at.z).unwrap_or_else(|| world.min_y() - 1));
-        at.with_y(*height + pos.y)
+        if self.piece.model.terrain {
+            let height = self
+                .heights
+                .entry((at.x, at.z))
+                .or_insert_with(|| world.world_surface_height(at.x, at.z).unwrap_or_else(|| world.min_y() - 1));
+            at.y = *height + pos.y;
+        }
+        // LegacySinglePoolElement moves its ignore filter to the end.
+        if self.legacy && (state == Block::AIR || state.is_structure_block()) {
+            return None;
+        }
+        Some((at, state))
     }
 }
 
@@ -141,10 +166,16 @@ pub(super) fn put(world: &mut World, at: IVec3, block: Block, has_data: bool, wa
 }
 
 impl Piece {
+    /// StructureTemplate.placeEntities transforms the centre separately.
+    /// GravityProcessor moves blocks only.
+    fn entity_at(&self, pos: DVec3) -> DVec3 {
+        transform_vec(pos, Mirror::None, self.rotation) + self.origin.as_dvec3()
+    }
+
     /// A hanging entity's attachment cell can differ from its centre.
     /// Transform the local blockPos, never the old world's block_pos.
     pub(super) fn entity<'a>(&self, e: &'a EntityInfo) -> (DVec3, Cow<'a, Compound>) {
-        let at = transform_vec(e.pos, Mirror::None, self.rotation) + self.origin.as_dvec3();
+        let at = self.entity_at(e.pos);
         let mut data = Cow::Borrowed(&e.nbt);
         if data.contains("block_pos") {
             data.to_mut().put("block_pos", Tag::IntArray(self.at(e.block_pos).to_array().into()));
@@ -184,7 +215,7 @@ impl Server<'_> {
         keep: bool,
     ) {
         let t = &layer.template.template;
-        let mut heights = Heights::default();
+        let mut processors = LayerProcessors::new(piece, reference, layer.processor, layer.legacy);
         let mut states = FxHashMap::default();
         let mut turned = FxHashMap::default();
         let mut planned = Vec::new();
@@ -193,7 +224,7 @@ impl Server<'_> {
             let key = (&info.state.name, &info.state.props);
             let mut state = *states.entry(key).or_insert_with(|| game_block(&info.state));
             let mut data = info.nbt.as_ref();
-            if state.is_structure_block() {
+            if !layer.legacy && state.is_structure_block() {
                 continue;
             }
             if !keep
@@ -204,16 +235,7 @@ impl Server<'_> {
                 state = block;
                 data = None;
             }
-            if let Some(processor) = layer.processor {
-                let p = piece.at(info.pos);
-                let old = world.get_block(p).unwrap_or(Block::AIR);
-                let Some(block) = processor.apply_in(state, p, old, reference) else { continue };
-                state = block;
-            }
-            if layer.legacy && (state == Block::AIR || state.is_structure_block()) {
-                continue;
-            }
-            let p = heights.at(world, piece, info.pos);
+            let Some((p, state)) = processors.apply(world, info.pos, state) else { continue };
             let block = *turned.entry(state).or_insert_with(|| turn(state, piece.rotation));
             planned.push((p, block, data));
         }

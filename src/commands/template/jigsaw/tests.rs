@@ -312,6 +312,21 @@ fn jigsaw_bad_or_excessive_pools_fail_before_any_world_edit() {
     );
 }
 
+fn tower_leaves(world: &World, floor: IVec3) -> usize {
+    let mut leaves = 0;
+    for x in -5i32..=5 {
+        for z in -5i32..=5 {
+            if x.abs().max(z.abs()) == 5 {
+                for y in 1..=20 {
+                    let block = world.get_block(floor + IVec3::new(x, y, z));
+                    leaves += usize::from(block == Some(crate::world::overworld_blocks::DARK_OAK_LEAVES));
+                }
+            }
+        }
+    }
+    leaves
+}
+
 #[test]
 fn jigsaw_builtin_original_pools_can_be_named_and_placed() {
     let ids = pool_ids();
@@ -329,18 +344,7 @@ fn jigsaw_builtin_original_pools_can_be_named_and_placed() {
         assert!(s.levels[0].world.get_block(POS - IVec3::Y).is_some_and(|b| b != Block::AIR && !b.is_jigsaw()));
         // Of the 800 cells in the original tower's leaf overlay, 27 at
         // these coordinates pass the position-seeded integrity draw.
-        let mut leaves = 0;
-        for x in -5i32..=5 {
-            for z in -5i32..=5 {
-                if x.abs().max(z.abs()) == 5 {
-                    for y in 0..20 {
-                        let block = s.levels[0].world.get_block(POS + IVec3::new(x, y, z));
-                        leaves += i32::from(block == Some(crate::world::overworld_blocks::DARK_OAK_LEAVES));
-                    }
-                }
-            }
-        }
-        assert_eq!(leaves, 27);
+        assert_eq!(tower_leaves(s.levels[0].world, POS - IVec3::Y), 27);
     });
 }
 
@@ -420,16 +424,19 @@ fn jigsaw_cycle_stops_at_the_radius_and_never_reuses_space() {
 }
 
 #[test]
-fn jigsaw_terrain_matching_uses_the_live_surface_for_the_whole_layer() {
-    let mut element = single("ramp");
-    element["projection"] = json!("terrain_matching");
+fn jigsaw_terrain_matching_uses_the_live_surface_once_per_layer() {
+    let element = json!({"element_type":"minecraft:list_pool_element", "projection":"terrain_matching",
+                         "elements":[single("ramp"), single("cap")]});
     let ramp = r#"{
         size:[1,3,1],palette:[{Name:"jigsaw"},{Name:"minecraft:stone"},{Name:"minecraft:glass"}],
         blocks:[
           {pos:[0,0,0],state:0,nbt:{name:"demo:start",final_state:"dirt"}},
           {pos:[0,1,0],state:1},{pos:[0,2,0],state:2}
         ]}"#;
-    with_pack("terrain", &[("root", pool(element, "empty"))], &[("ramp", ramp)], |s| {
+    let cap = r#"{
+        size:[1,2,1],palette:[{Name:"minecraft:bricks"}],
+        blocks:[{pos:[0,1,0],state:0}]}"#;
+    with_pack("terrain", &[("root", pool(element, "empty"))], &[("ramp", ramp), ("cap", cap)], |s| {
         let hill = POS + IVec3::Y * 6;
         s.levels[0].world.place_by_command(hill, Block::COBBLESTONE, true);
         let result = run(s, "place jigsaw demo:root demo:start 1");
@@ -438,7 +445,93 @@ fn jigsaw_terrain_matching_uses_the_live_surface_for_the_whole_layer() {
         assert_eq!(w.get_block(hill), Some(Block::DIRT));
         assert_eq!(w.get_block(hill + IVec3::Y), Some(Block::STONE));
         assert_eq!(w.get_block(hill + IVec3::Y * 2), Some(Block::GLASS));
+        // The list projects both layers. The cap sees the ramp's new top.
+        assert_eq!(w.get_block(hill + IVec3::Y * 3), Some(Block::BRICKS));
         assert_eq!(w.get_block(POS - IVec3::Y), Some(Block::AIR));
+    });
+}
+
+#[test]
+fn jigsaw_protects_before_gravity_and_keeps_entities_at_piece_height() {
+    let probe = r#"{
+        size:[1,6,3],palette:[{Name:"jigsaw"},{Name:"glass"}],
+        blocks:[{pos:[0,0,0],state:0,nbt:{name:"demo:start",final_state:"glass"}},
+                {pos:[0,0,1],state:1},{pos:[0,0,2],state:1},{pos:[0,5,2],state:1}],
+        entities:[{pos:[0.5d,1.0d,0.5d],blockPos:[0,1,0],nbt:{id:"minecraft:pig"}}]
+    }"#;
+    let mut file = single("probe");
+    file["projection"] = json!("terrain_matching");
+    file["processors"] = json!("minecraft:ancient_city_start_degradation");
+    let mut legacy = file.clone();
+    legacy["element_type"] = json!("minecraft:legacy_single_pool_element");
+    let mut cage = file.clone();
+    cage["location"] = json!("minecraft:pillager_outpost/feature_cage1");
+    for (test, element, target, floor) in [
+        ("protect", file, "demo:start", Block::GLASS),
+        ("protect-legacy", legacy, "demo:start", Block::GLASS),
+        ("protect-cage", cage, "minecraft:feature", crate::world::overworld_blocks::COARSE_DIRT),
+    ] {
+        with_pack(test, &[("root", pool(element, "empty"))], &[("probe", probe)], |s| {
+            // In the 26.4.1 probe both checks read y=89. Only the second
+            // block passed, even though the surface there was protected.
+            let low = POS - IVec3::Y;
+            let high = POS + 6 * IVec3::Y;
+            let world = &mut *s.levels[0].world;
+            world.place_by_command(low, Block::BEDROCK, true);
+            world.place_by_command(high, Block::COBBLESTONE, true);
+            world.place_by_command(high + IVec3::X, Block::BEDROCK, true);
+            let roof_check = low + IVec3::new(2, 5, 0);
+            world.place_by_command(roof_check, Block::BEDROCK, true);
+            let result = run(s, &format!("place jigsaw demo:root {target} 1"));
+            assert!(result.errors.is_empty(), "{test}: {result:?}");
+            let level = &s.levels[0];
+            assert_eq!(level.world.get_block(low), Some(Block::BEDROCK), "{test}");
+            assert_eq!(level.world.get_block(high), Some(Block::COBBLESTONE), "{test}");
+            assert_eq!(level.world.get_block(high + IVec3::X), Some(floor), "{test}");
+            // The floor replaces this bedrock. The roof five cells
+            // above it must still see the bedrock during processing.
+            assert_eq!(level.world.get_block(roof_check), Some(floor), "{test}");
+            assert_eq!(level.world.get_block(roof_check + 5 * IVec3::Y), Some(Block::AIR), "{test}");
+            assert_eq!(level.entities.mobs.len(), 1, "{test}");
+            assert_eq!(level.entities.mobs[0].pos.to_array(), [7.5, 90.0, 7.5], "{test}");
+        });
+    }
+}
+
+#[test]
+fn jigsaw_catalogue_loot_follows_only_the_block_that_passed_processing() {
+    use crate::inventory::extra::ContainerLoot;
+
+    let mut tower = single("tower");
+    tower["location"] = json!("minecraft:pillager_outpost/watchtower");
+    tower["processors"] = json!("minecraft:ancient_city_start_degradation");
+    // The chest at local (8,22,8) turns around the (5,0,5) connector.
+    let chest = IVec3::new(10, 111, 4);
+    with_pack("protected-loot", &[("root", pool(tower.clone(), "empty"))], &[], |s| {
+        let original = ContainerLoot { loot_table: "demo:keep".into(), seed: 42 };
+        let world = &mut *s.levels[0].world;
+        world.place_by_command(chest, Block::CHEST, true);
+        world.set_container_loot(chest, Some(original.clone()));
+        world.place_by_command(POS - IVec3::Y, Block::BEDROCK, true);
+        let cell = POS + IVec3::Z;
+        world.place_by_command(cell, Block::JIGSAW, true);
+        let data = Entity { pool: "demo:root".into(), target: "minecraft:tower".into(), ..Default::default() };
+        assert!(world.set_jigsaw(cell, data));
+        s.generate_from_jigsaw(cell, 1, true).unwrap();
+        assert_eq!(s.levels[0].world.container_loot(chest), Some(original));
+        assert_eq!(s.levels[0].world.get_block(POS - IVec3::Y), Some(Block::BEDROCK));
+    });
+    tower["projection"] = json!("terrain_matching");
+    with_pack("projected-loot", &[("root", pool(tower, "empty"))], &[], |s| {
+        let result = run(s, "place jigsaw demo:root minecraft:tower 1");
+        assert!(result.errors.is_empty(), "{result:?}");
+        let world = &*s.levels[0].world;
+        let projected = chest.with_y(62 + 22);
+        assert_eq!(world.get_block(projected).unwrap().base(), Block::CHEST);
+        assert_eq!(world.container_loot(projected).unwrap().loot_table, "minecraft:chests/pillager_outpost");
+        assert!(!world.has_container_loot(chest));
+        // BlockRotProcessor seeds its draw at the original height too.
+        assert_eq!(tower_leaves(world, POS.with_y(62)), 27);
     });
 }
 
@@ -518,6 +611,125 @@ fn jigsaw_turns_entity_centres_and_attachment_cells_independently() {
             let result = run(s, "place jigsaw demo:root demo:start 1");
             assert!(result.errors.is_empty(), "{result:?}");
             assert_eq!(s.levels[0].entities.mobs[0].pos.to_array(), [8.5, 90.0, 7.5]);
+        },
+    );
+}
+
+#[test]
+fn jigsaw_preflights_an_entity_on_the_far_face_before_editing() {
+    use crate::mods::limits::{COMMAND_PLACE_FUEL, COMMAND_WORK_FUEL};
+
+    let edge = r#"{
+        size:[1,2,25],palette:[{Name:"jigsaw"}],
+        blocks:[{pos:[0,0,0],state:0,nbt:{name:"demo:start",final_state:"glass"}}],
+        entities:[{pos:[0.5d,1.0d,25.0d],blockPos:[0,1,24],nbt:{id:"minecraft:pig"}}]
+    }"#;
+    let mut element = single("edge");
+    element["projection"] = json!("terrain_matching");
+    with_pack("edge", &[("root", pool(element, "empty"))], &[("edge", edge)], |s| {
+        // The quarter turn puts the last block at x=31 but the pig at x=32.
+        let at = glam::DVec3::new(32.0, 90.0, 7.5);
+        let chunk = s.levels[0].world.entity_chunk(at);
+        let start = POS - IVec3::Y;
+        s.levels[0].world.place_by_command(start, Block::DIRT, true);
+        assert!(!s.levels[0].world.chunk_loaded(chunk));
+        // Enough for the piece, too little to load the pig's storage chunk.
+        let source = s.mod_source(None, POS);
+        let fuel = COMMAND_PLACE_FUEL + 8192 * COMMAND_WORK_FUEL;
+        let result = s.run_for_mod(&source, "place jigsaw demo:root demo:start 1", fuel);
+        assert_eq!(result.errors, [run::TOO_MUCH]);
+        assert_eq!(s.levels[0].world.get_block(start), Some(Block::DIRT));
+        assert!(!s.levels[0].world.chunk_loaded(chunk));
+        assert!(s.levels[0].entities.mobs.is_empty());
+
+        // Generate shares the preflight. Budget for exactly one extra
+        // chunk, not a whole terrain column beyond the block box.
+        let cell = POS + IVec3::Z;
+        s.levels[0].world.place_by_command(cell, Block::JIGSAW, true);
+        let data = Entity { pool: "demo:root".into(), target: "demo:start".into(), ..Default::default() };
+        assert!(s.levels[0].world.set_jigsaw(cell, data));
+        let work = 8192 + crate::world::chunk::CHUNK_VOLUME as u64;
+        s.allowance = Some(work * COMMAND_WORK_FUEL);
+        s.generate_from_jigsaw(cell, 1, false).unwrap();
+        s.allowance = None;
+        let level = &mut s.levels[0];
+        assert_eq!(level.world.get_block(start), Some(Block::GLASS));
+        assert!(level.world.chunk_loaded(chunk));
+        assert!(!level.world.chunk_loaded(chunk - IVec3::Y));
+        assert_eq!(level.entities.mobs.len(), 1);
+        assert_eq!(level.entities.mobs[0].pos, at);
+        let uuid = level.entities.mobs[0].uuid;
+        level.world.unload_test_column(IVec2::X);
+        level.entities.sync_chunk_entities(level.world);
+        assert!(level.entities.mobs.is_empty());
+        let mut saved = Default::default();
+        level.entities.save_props(&mut saved);
+        *level.entities = Entities::new(2718);
+        level.entities.load_props(&saved);
+        level.entities.sync_chunk_entities(level.world);
+        assert!(level.entities.mobs.is_empty());
+        level.world.load_test_column(IVec2::X, 62);
+        level.entities.sync_chunk_entities(level.world);
+        assert_eq!(level.entities.mobs.len(), 1);
+        assert_eq!(level.entities.mobs[0].pos, at);
+        assert_eq!(level.entities.mobs[0].uuid, uuid);
+
+        // With the pig's chunk already loaded the original fuel suffices.
+        level.world.place_by_command(start, Block::DIRT, true);
+        let result = s.run_for_mod(&source, "place jigsaw demo:root demo:start 1", fuel);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.result, 1);
+        assert_eq!(s.levels[0].world.get_block(start), Some(Block::GLASS));
+        assert_eq!(s.levels[0].entities.mobs.len(), 2);
+    });
+}
+
+#[test]
+fn jigsaw_counts_the_rotated_entity_chunk_against_the_whole_placement_limit() {
+    let span = r#"{
+        size:[128,103,128],palette:[{Name:"jigsaw"}],
+        blocks:[{pos:[24,0,0],state:0,nbt:{name:"demo:start",final_state:"glass"}}],
+        entities:[{pos:[0.0d,1.0d,0.5d],blockPos:[0,1,0],nbt:{id:"minecraft:pig"}}]
+    }"#;
+    with_pack("span", &[("root", pool(single("span"), "empty"))], &[("span", span)], |s| {
+        // The turned box spans x=7..134, y=89..191, z=-96..31. Four
+        // loaded columns leave (5 * 4 - 4) * 4 = 64 missing chunks.
+        for x in 1..=3 {
+            s.levels[0].world.load_test_column(IVec2::new(x, 0), 62);
+        }
+        // Local x=0 turns into z=32 for a centre, z=31 for a block.
+        // The pig needs a 65th chunk. Reject before loading any of them.
+        assert_eq!(run(s, "place jigsaw demo:root demo:start 1").errors, [run::TOO_MUCH]);
+        assert_eq!(s.levels[0].world.get_block(POS - IVec3::Y), Some(Block::AIR));
+        assert_eq!(s.levels[0].world.get_block(IVec3::new(7, 90, 32)), None);
+        assert_eq!(s.levels[0].world.get_block(IVec3::new(7, 90, -1)), None);
+        assert!(s.levels[0].entities.mobs.is_empty());
+    });
+}
+
+#[test]
+fn jigsaw_invalid_entity_destination_in_a_child_cancels_the_start_piece() {
+    let child = r#"{
+        size:[1,1,1],palette:[{Name:"jigsaw",Properties:{orientation:"down_north"}}],
+        blocks:[{pos:[0,0,0],state:0,nbt:{name:"demo:in",final_state:"glass"}}],
+        entities:[{pos:[0.0d,0.5d,0.0d],nbt:{id:"minecraft:pig"}},
+                  {pos:[1.0d,0.5d,1.0d],nbt:{id:"minecraft:pig"}}]
+    }"#;
+    with_pack(
+        "border",
+        &[("root", pool(single("root"), "empty")), ("shaft", pool(single("child"), "empty"))],
+        &[("root", ROOT), ("child", child)],
+        |s| {
+            // Every turn leaves the block inside the border and puts
+            // exactly one of the two opposite corners at x=30,000,000.
+            let start = IVec3::new(29_999_999, 89, 7);
+            let world = &mut *s.levels[0].world;
+            world.load_test_column(IVec2::new(crate::world::chunk::chunk_of(start).x, 0), 62);
+            world.place_by_command(start, Block::DIRT, true);
+            let result = run(s, "place jigsaw demo:root demo:start 1 29999999 90 7");
+            assert_eq!(result.errors, ["Invalid position for summon"]);
+            assert_eq!(s.levels[0].world.get_block(start), Some(Block::DIRT));
+            assert!(s.levels[0].entities.mobs.is_empty());
         },
     );
 }
