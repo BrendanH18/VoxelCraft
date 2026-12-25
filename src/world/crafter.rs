@@ -405,10 +405,6 @@ impl World {
             self.crafters.active.retain(|&q| q != p);
         } else if is && !was {
             self.crafters.map.entry(p.to_array()).or_default();
-            // `setPlacedBy`: a crafter placed powered crafts after the delay.
-            if decode(new).is_some_and(|s| s.triggered) && !self.remote {
-                self.schedule_redstone(p, CRAFTING_TICK_DELAY, 0);
-            }
         }
     }
 

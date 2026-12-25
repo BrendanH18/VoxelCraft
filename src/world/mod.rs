@@ -2106,7 +2106,7 @@ impl World {
     /// and removing a block that holds water leaves the source.
     pub(crate) fn edit(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
         let block = match self.get_block(p) {
-            Some(old) => waterlog::carried(old, block),
+            Some(old) => self.waterlog_campfire(p, old, waterlog::carried(old, block)),
             None => block,
         };
         self.edit_exact(p, block, sync)

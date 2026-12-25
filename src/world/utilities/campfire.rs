@@ -365,8 +365,27 @@ impl World {
         self.utilities.fires.retain(|p| crate::world::chunk::chunk_of(*p) != cpos);
     }
 
-    /// A campfire changed: a wet campfire goes out (`placeLiquid` dowses
-    /// it), and one that is gone spills its food.
+    /// `CampfireBlock.placeLiquid` for a bucket or a new water source.
+    /// A saved state can already have both `lit` and `waterlogged` set.
+    /// Writing that state directly doesn't pour water on a fire.
+    pub(in crate::world) fn waterlog_campfire(&mut self, p: IVec3, old: Block, new: Block) -> Block {
+        if let Some(c) = campfire_of(old)
+            && c.lit
+            && !c.wet
+            && new == old.with_water(true)
+        {
+            if !self.remote {
+                use crate::world::vibration::{EventSource, GameEvent};
+                self.event_sounds.push((p, "entity.generic.extinguish_fire"));
+                self.emit_block_event(p, GameEvent::BlockChange, EventSource::NONE, None);
+            }
+            self.campfire_dowsed(p, c.signal);
+            return campfire(Campfire { wet: true, lit: false, ..c });
+        }
+        new
+    }
+
+    /// Keep client ticks and food in sync even when a command suppresses drops.
     pub(super) fn track_campfire(&mut self, p: IVec3, old: Block, new: Block, side_effects: bool) {
         self.track_client_ticks(p, old, new);
         if let Some(previous) = campfire_of(old)
@@ -376,17 +395,6 @@ impl World {
         {
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
             self.drops.extend(slots.items.into_iter().flatten().map(|s| (p, s)));
-        }
-        if let Some(c) = campfire_of(new)
-            && c.lit
-            && c.wet
-        {
-            self.edit_exact(p, campfire(Campfire { lit: false, ..c }), true);
-            // `placeLiquid` dowses one that was burning; one placed in water
-            // never lit.
-            if side_effects && campfire_of(old).is_some_and(|previous| previous.lit) {
-                self.campfire_dowsed(p, c.signal);
-            }
         }
     }
 

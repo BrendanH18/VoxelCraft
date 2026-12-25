@@ -5,7 +5,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::Block;
-use super::redstone_order::flags;
+use super::redstone_order::{flags, priority};
 use super::wood::entities::SignEntity;
 use super::workstations::BannerEntity;
 use crate::inventory::Stack;
@@ -13,13 +13,21 @@ use crate::inventory::Stack;
 mod inventory;
 pub(crate) use inventory::{Inventory, InventoryKind};
 
+/// A pending block tick follows a crafter through `/clone`, even a move.
+/// Keep it out of the inventory used by NBT and `execute if blocks`.
+#[derive(Clone)]
+struct ClonedInventory {
+    data: Inventory,
+    craft_delay: Option<u64>,
+}
+
 /// What a cell keeps besides its block, for `/clone`.
 #[derive(Clone, Default)]
 pub struct Contents {
     // A large area includes many empty cells. Keep inventories and books
     // off the per-cell record until there is one to copy.
     chest: Option<Box<super::chest::Chest>>,
-    inventory: Option<Box<Inventory>>,
+    inventory: Option<Box<ClonedInventory>>,
     banner: Option<BannerEntity>,
     hive: Option<Box<super::bees::HiveContents>>,
     lectern: Option<Box<super::workstations::Lectern>>,
@@ -55,7 +63,7 @@ impl Contents {
         let kept = self.kept.name.as_str().map_or(0, str::len) + self.kept.extra.map_or(0, |e| e.field().len());
         let text = |t: &Option<String>| t.as_ref().map_or(0, String::len);
         self.chest.iter().flat_map(|c| c.slots.iter().flatten()).map(stack).sum::<usize>()
-            + self.inventory.as_deref().map_or(0, Inventory::saved_bytes)
+            + self.inventory.as_deref().map_or(0, |inv| inv.data.saved_bytes())
             + self.banner.map_or(0, |b| b.name.to_hex().len() + b.patterns.map_or(0, |p| p.field().len()))
             + self.hive.as_deref().map_or(0, super::bees::HiveContents::saved_bytes)
             + self.lectern.as_ref().map_or(0, |l| stack(&l.book))
@@ -128,7 +136,13 @@ impl World {
     pub fn contents(&self, p: IVec3) -> Contents {
         Contents {
             chest: self.block_chest(p).copied().map(Box::new),
-            inventory: Inventory::capture(self, p).map(Box::new),
+            inventory: Inventory::capture(self, p).map(|data| {
+                let craft_delay = match data {
+                    Inventory::Crafter(_) => self.pending_craft_delay(p),
+                    _ => None,
+                };
+                Box::new(ClonedInventory { data, craft_delay })
+            }),
             banner: self
                 .get_block(p)
                 .and_then(|b| super::colour_blocks::banner::decode(b.0))
@@ -149,7 +163,10 @@ impl World {
             self.load_block_chest(p, chest.slots);
         }
         if let Some(inventory) = contents.inventory.as_deref() {
-            inventory.restore(self, p);
+            inventory.data.restore(self, p);
+            if let Some(delay) = inventory.craft_delay {
+                self.schedule_redstone_for(p, super::crafter::CRAFTER, delay, priority::NORMAL);
+            }
         }
         if let Some(banner) = contents.banner {
             self.load_banner(p, banner);

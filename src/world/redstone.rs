@@ -950,6 +950,16 @@ impl World {
         self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == b.0)
     }
 
+    /// `LevelTicks.copyAreaFrom` preserves the deadline, including a
+    /// craft already collected to run later in the current tick.
+    pub(super) fn pending_craft_delay(&self, p: IVec3) -> Option<u64> {
+        if self.redstone.order.this_tick.get(&p) == Some(&super::crafter::CRAFTER.0) {
+            return Some(0);
+        }
+        let &(due, block, _) = self.redstone.pending.get(&p)?;
+        (block == super::crafter::CRAFTER.0).then_some(due.saturating_sub(self.redstone.tick))
+    }
+
     fn scheduled_tick_dispatch(&mut self, p: IVec3, b: Block) {
         if self.sculk_scheduled_tick(p, b) {
             return;
@@ -1933,6 +1943,11 @@ impl World {
     /// `BlockBehaviour.affectNeighborsAfterRemoval` for `old`.
     pub(super) fn affect_neighbors_after_removal(&mut self, p: IVec3, old: Block, moved: bool) {
         let removed_tick = self.redstone.order.removed_tick.take() == Some(p);
+        if !self.remote
+            && let Some(shelf) = super::wood::shelves::shelf(old)
+        {
+            self.shelf_unchain_neighbours(p, shelf);
+        }
         // R15c: the strong sources' own `affectNeighborsAfterRemoval`.
         if let Some((_, _, true)) = super::workstations::lectern(old.0) {
             // `LecternBlock`: a powered lectern's `updateBelow`.
@@ -2004,6 +2019,11 @@ impl World {
 
     /// `BlockBehaviour.onPlace` for `new`, called for every state change.
     pub(super) fn redstone_on_place(&mut self, p: IVec3, old: Block, new: Block) {
+        if !self.remote
+            && let Some(shelf) = super::wood::shelves::shelf(new)
+        {
+            return self.shelf_on_place(p, old, shelf);
+        }
         let changed_block = family(old) != family(new);
         match r::component(new) {
             Some(Component::Wire(_)) if changed_block => {
@@ -2139,6 +2159,11 @@ impl World {
     /// setting the block forgot, so it closes when the power goes.
     pub fn redstone_placed_by(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
+        // `CrafterBlock.setPlacedBy`: only item placement schedules a
+        // craft from an already triggered state. Copies just keep the latch.
+        if !self.remote && super::crafter::decode(b).is_some_and(|s| s.triggered) {
+            return self.schedule_redstone(p, super::crafter::CRAFTING_TICK_DELAY, priority::NORMAL);
+        }
         // R15d: `TripWireHookBlock.setPlacedBy`: `calculateState`.
         if super::gadgets::is_hook(b) {
             return self.tripwire_placed(p, b);

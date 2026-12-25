@@ -330,7 +330,15 @@ pub fn carried(old: Block, new: Block) -> Block {
     }
     match partner(new.0) {
         // LightBlock inherits Block's dry placement, even in a source.
-        Some((wet, false)) if holds_source(old) && !new.is_light() => Block(wet),
+        Some((wet, false)) if holds_source(old) && !new.is_light() => {
+            // A dry campfire taking the cell's water goes out. A state
+            // already carrying its own water keeps its saved lit property.
+            if let Some(c) = super::utilities::campfire_of(new) {
+                super::utilities::campfire(super::utilities::Campfire { wet: true, lit: false, ..c })
+            } else {
+                Block(wet)
+            }
+        }
         _ => new,
     }
 }

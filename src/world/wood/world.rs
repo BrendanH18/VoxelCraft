@@ -119,50 +119,41 @@ impl World {
         }
     }
 
-    /// Java's `ShelfBlock.onPlace` (and `affectNeighborsAfterRemoval` for a
-    /// shelf that went), run on every change of a shelf state.
-    pub(in crate::world) fn shelf_changed(&mut self, p: IVec3, old: Block, new: Block) {
-        let (was, is) = (shelves::shelf(old), shelves::shelf(new));
-        match is {
-            Some(s) if s.powered => {
-                // `updateSelfAndNeighborsOnPoweringUp`, unless a neighbour's
-                // chaining caused this change.
-                let neighbour_update = s.chain.connected() || was.is_some_and(|o| o.powered && o.chain.connected());
-                if neighbour_update {
-                    return;
-                }
-                let mut part = Chain::Unconnected;
-                let left = p + s.left();
-                let right = p + s.right();
-                let left_len = self.chainable(left, s.facing).map_or(0, |_| self.shelf_chain(left).len());
-                let right_len = self.chainable(right, s.facing).map_or(0, |_| self.shelf_chain(right).len());
-                let mut length = 1;
-                if left_len > 0 && length + left_len <= MAX_CHAIN {
-                    part = part.connect_left();
-                    if let Some(n) = self.chainable(left, s.facing) {
-                        self.set_chain(left, n.chain.connect_right());
-                    }
-                    length += left_len;
-                }
-                if right_len > 0 && length + right_len <= MAX_CHAIN {
-                    part = part.connect_right();
-                    if let Some(n) = self.chainable(right, s.facing) {
-                        self.set_chain(right, n.chain.connect_left());
-                    }
-                }
-                self.set_chain(p, part);
+    /// `ShelfBlock.onPlace` uses the supplied power state. Only
+    /// `neighborChanged` samples the signal after placement.
+    pub(in crate::world) fn shelf_on_place(&mut self, p: IVec3, old: Block, s: Shelf) {
+        if !s.powered {
+            return self.shelf_unchain_neighbours(p, s);
+        }
+        // `updateSelfAndNeighborsOnPoweringUp`, unless a neighbour's
+        // chaining caused this change.
+        if s.chain.connected() || shelves::shelf(old).is_some_and(|o| o.powered && o.chain.connected()) {
+            return;
+        }
+        let mut part = Chain::Unconnected;
+        let left = p + s.left();
+        let right = p + s.right();
+        let left_len = self.chainable(left, s.facing).map_or(0, |_| self.shelf_chain(left).len());
+        let right_len = self.chainable(right, s.facing).map_or(0, |_| self.shelf_chain(right).len());
+        let mut length = 1;
+        if left_len > 0 && length + left_len <= MAX_CHAIN {
+            part = part.connect_left();
+            if let Some(n) = self.chainable(left, s.facing) {
+                self.set_chain(left, n.chain.connect_right());
             }
-            Some(s) => self.shelf_unchain_neighbours(p, s),
-            None => {
-                if let Some(o) = was {
-                    self.shelf_unchain_neighbours(p, o);
-                }
+            length += left_len;
+        }
+        if right_len > 0 && length + right_len <= MAX_CHAIN {
+            part = part.connect_right();
+            if let Some(n) = self.chainable(right, s.facing) {
+                self.set_chain(right, n.chain.connect_left());
             }
         }
+        self.set_chain(p, part);
     }
 
-    /// `updateNeighborsAfterPoweringDown`.
-    fn shelf_unchain_neighbours(&mut self, p: IVec3, s: Shelf) {
+    /// `updateNeighborsAfterPoweringDown` on power loss or removal.
+    pub(in crate::world) fn shelf_unchain_neighbours(&mut self, p: IVec3, s: Shelf) {
         if let Some(n) = self.chainable(p + s.left(), s.facing) {
             self.set_chain(p + s.left(), n.chain.disconnect_right());
         }
@@ -174,7 +165,7 @@ impl World {
     /// Java's `ShelfBlock.neighborChanged`: power follows the neighbours'
     /// signal; losing it unchains the shelf.
     pub(in crate::world) fn shelf_power(&mut self, p: IVec3) {
-        let Some(s) = self.get_block(p).and_then(shelves::shelf) else { return };
+        let Some(s) = self.get_block(p).and_then(shelves::shelf).filter(|_| !self.remote) else { return };
         let signal = self.redstone_power(p) > 0;
         if s.powered != signal {
             let chain = if signal { s.chain } else { Chain::Unconnected };

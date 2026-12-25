@@ -72,12 +72,17 @@ impl Game {
 
     #[track_caller]
     fn edit(&mut self, action: Action, size: IVec3) {
+        self.edit_with_strict(action, size, false);
+    }
+
+    #[track_caller]
+    fn edit_with_strict(&mut self, action: Action, size: IVec3, strict: bool) {
         let (mode, offset, message) = match action {
             Action::Save => (Mode::Save, SRC - EDITOR, "Structure saved"),
             Action::Load => (Mode::Load, DST - EDITOR, "Structure loaded"),
             _ => unreachable!(),
         };
-        let edit = Entity { name: "test:inventory".into(), mode, offset, size, ..Entity::default() };
+        let edit = Entity { name: "test:inventory".into(), mode, offset, size, strict, ..Entity::default() };
         let reply = self.server().edit_structure(0, OP, LEVEL, EDITOR, action, edit);
         assert!(reply.as_ref().is_some_and(|s| s.starts_with(message)), "{reply:?}");
     }
@@ -546,6 +551,179 @@ fn automation_uses_only_the_machine_placed_behind_an_open_ender_menu() {
     assert_eq!(g.world.container_stack(DST, 1), Some(Stack::new(Item::STICK, 1)));
     assert_eq!(g.world.container_stack(DST + IVec3::X, 0), Some(Stack::new(Item::STICK, 1)));
     assert_eq!(g.world.take_lent_chest(DST), Some(player));
+}
+
+#[test]
+fn copying_a_triggered_crafter_does_not_schedule_a_craft() {
+    use voxelcraft::world::{crafter, redstone_blocks::REDSTONE_BLOCK};
+
+    let mut g = Game::new("copy-triggered");
+    // Keep the anchor two cells above the machine so a rotation leaves it
+    // in the same column and an ordinary placement sends no signal to it.
+    g.ok("setblock 5 82 4 jigsaw[orientation=down_north]{name:'test:anchor',final_state:'minecraft:stone'}");
+    g.ok(r#"setblock 5 80 4 crafter[triggered=true]{Items:[{Slot:0b,id:"minecraft:iron_ingot",count:2}],disabled_slots:[I;3]} strict"#);
+    let size = IVec3::new(1, 3, 1);
+    common::pack(
+        &g.root,
+        "machines",
+        &[(
+            "data/test/worldgen/template_pool/machines.json",
+            r#"{"fallback":"minecraft:empty","elements":[{"weight":1,"element":{
+                "element_type":"minecraft:single_pool_element","location":"test:inventory",
+                "projection":"rigid","processors":"minecraft:empty"}}]}"#,
+        )],
+    );
+    g.save(size);
+    g.edit_with_strict(Action::Load, size, true);
+    g.ok("place template test:inventory 9 80 8");
+    g.ok("place template test:inventory 13 80 8 none none 1.0 0 strict");
+    g.ok("place jigsaw test:machines test:anchor 1 17 83 8");
+    g.ok("clone 5 80 4 5 80 4 21 80 8");
+    g.ok("clone 5 80 4 5 80 4 25 80 8 strict");
+    let machines = [SRC, DST, DST.with_x(9), DST.with_x(13), DST.with_x(17), DST.with_x(21), DST.with_x(25)];
+    for p in machines {
+        assert!(g.world.get_block(p).and_then(crafter::decode).unwrap().triggered, "{p}");
+        assert!(g.world.crafter_result(p).is_some(), "{p}");
+    }
+    for _ in 0..=crafter::CRAFTING_TICK_DELAY {
+        g.world.tick_redstone();
+    }
+    let events = g.world.take_crafter_events();
+    assert!(events.is_empty(), "{events:?}");
+    for p in machines {
+        assert_eq!(g.world.chest_slot(p, 0), Some(Stack::new(Item::IRON_INGOT, 2)), "{p}");
+        assert!(g.world.crafter_slot_disabled(p, 3));
+    }
+
+    // An actual neighbour change clears the latch. The next rising edge
+    // still crafts once, four ticks later.
+    g.world.set_block(DST - IVec3::Y, Block::STONE);
+    assert!(!g.world.get_block(DST).and_then(crafter::decode).unwrap().triggered);
+    g.world.set_block(DST - IVec3::Y, REDSTONE_BLOCK);
+    for _ in 1..crafter::CRAFTING_TICK_DELAY {
+        g.world.tick_redstone();
+    }
+    assert_eq!(g.world.chest_slot(DST, 0), Some(Stack::new(Item::IRON_INGOT, 2)));
+    g.world.tick_redstone();
+    assert_eq!(g.world.chest_slot(DST, 0), Some(Stack::new(Item::IRON_INGOT, 1)));
+    assert_eq!(g.world.take_crafter_events(), [crafter::Event { pos: DST, cue: crafter::Cue::Craft }]);
+}
+
+#[test]
+fn only_clone_copies_a_real_craft_tick_with_its_remaining_delay() {
+    use voxelcraft::world::{crafter, redstone_blocks::REDSTONE_BLOCK};
+
+    let mut g = Game::new("clone-craft-tick");
+    g.ok("setblock 5 80 4 crafter{Items:[{Slot:0b,id:'minecraft:iron_ingot',count:2}]} strict");
+    g.world.set_block(SRC - IVec3::Y, REDSTONE_BLOCK);
+    g.world.tick_redstone();
+    g.world.tick_redstone();
+    assert!(g.world.get_block(SRC).and_then(crafter::decode).unwrap().triggered);
+
+    g.save(IVec3::ONE);
+    g.edit_with_strict(Action::Load, IVec3::ONE, true);
+    assert_eq!(g.world.get_block(SRC), g.world.get_block(DST));
+    assert!(g.world.same_contents(SRC, DST));
+    g.ok("clone 5 80 4 5 80 4 9 80 8");
+    g.ok("clone 5 80 4 5 80 4 13 80 8 strict");
+    // The falling edge clears TRIGGERED, but the craft is still due.
+    g.world.set_block(SRC - IVec3::Y, Block::AIR);
+    assert!(!g.world.get_block(SRC).and_then(crafter::decode).unwrap().triggered);
+    g.ok("clone 5 80 4 5 80 4 17 80 8 replace move");
+    assert_eq!(g.world.get_block(SRC), Some(Block::AIR));
+    g.world.tick_redstone();
+    assert!(g.world.take_crafter_events().is_empty());
+    g.world.tick_redstone();
+    let events = g.world.take_crafter_events();
+    assert_eq!(events.len(), 3);
+    for p in [DST.with_x(9), DST.with_x(13), DST.with_x(17)] {
+        assert!(events.contains(&crafter::Event { pos: p, cue: crafter::Cue::Craft }));
+        assert_eq!(g.world.chest_slot(p, 0), Some(Stack::new(Item::IRON_INGOT, 1)));
+    }
+    for _ in 0..crafter::CRAFTING_TICK_DELAY {
+        g.world.tick_redstone();
+    }
+    assert!(g.world.take_crafter_events().is_empty());
+    assert_eq!(g.world.chest_slot(DST, 0), Some(Stack::new(Item::IRON_INGOT, 2)));
+}
+
+#[test]
+fn strict_shelf_copies_keep_the_chain_and_wait_for_a_neighbour_change() {
+    use voxelcraft::world::vibration::GameEvent;
+    use voxelcraft::world::wood::shelves::{Chain, shelf};
+
+    let mut g = Game::new("copy-shelves");
+    g.ok("setblock 5 80 4 oak_shelf[facing=south]{Items:[{Slot:2b,id:'minecraft:diamond'}]}");
+    g.ok("setblock 6 80 4 spruce_shelf[facing=south]");
+    g.ok("fill 5 79 4 6 79 4 redstone_block");
+    assert_eq!(g.world.shelf_chain(SRC), [SRC, SRC + IVec3::X]);
+    g.save(IVec3::new(2, 1, 1));
+    g.world.set_entity_listeners(true);
+    g.world.event_sounds.clear();
+    g.world.trace_redstone(true);
+    g.ok("place template test:inventory 5 80 8 none none 1.0 0 strict");
+    assert_eq!(g.world.shelf_chain(DST), [DST, DST + IVec3::X]);
+    assert_eq!(g.world.container_stack(DST, 2), Some(Stack::new(Item::DIAMOND, 1)));
+    assert!(g.world.take_redstone_trace().is_empty());
+    assert!(g.world.event_sounds.is_empty() && g.world.take_entity_game_events().is_empty());
+
+    // Removing one end strictly leaves its neighbour as saved, even if
+    // the saved power is absent at the destination.
+    g.ok("setblock 6 80 8 air strict");
+    assert_eq!(g.world.get_block(DST).and_then(shelf).unwrap().chain, Chain::Left);
+    assert!(g.world.take_redstone_trace().is_empty());
+    g.reload_column();
+    assert_eq!(g.world.get_block(DST), g.world.get_block(SRC));
+    assert_eq!(g.world.container_stack(DST, 2), Some(Stack::new(Item::DIAMOND, 1)));
+    g.world.set_block(DST - IVec3::Y, Block::STONE);
+    let state = g.world.get_block(DST).and_then(shelf).unwrap();
+    assert_eq!((state.powered, state.chain), (false, Chain::Unconnected));
+    assert_eq!(g.world.event_sounds, [(DST, "block.shelf.deactivate")]);
+    assert!(g.world.take_entity_game_events().iter().any(|e| e.event == GameEvent::BlockDeactivate));
+}
+
+#[test]
+fn copying_an_already_waterlogged_lit_campfire_is_not_a_liquid_placement() {
+    let mut g = Game::new("copy-wet-campfires");
+    g.world.set_block(SRC, utilities::CAMPFIRE);
+    // A template that already holds a source keeps its saved state even
+    // when the destination also held water.
+    g.world.set_block(DST, Block::WATER);
+    g.world.trace_redstone(true);
+    g.world.set_entity_listeners(true);
+    g.ok("setblock 5 80 4 campfire[lit=true,waterlogged=true]{Items:[{Slot:0b,id:'minecraft:potato'}]} strict");
+    g.ok("setblock 6 80 4 soul_campfire[lit=true,waterlogged=true] strict");
+    assert!(g.world.take_redstone_trace().is_empty());
+    let size = IVec3::new(2, 1, 1);
+    g.save(size);
+    g.world.take_redstone_trace();
+    g.ok("place template test:inventory 5 80 8 none none 1.0 0 strict");
+    g.ok("clone 5 80 4 6 80 4 5 80 12 strict");
+    assert!(g.world.take_redstone_trace().is_empty());
+    assert!(g.world.event_sounds.is_empty() && g.world.take_entity_game_events().is_empty());
+    for p in [SRC, DST, DST + IVec3::Z * 4] {
+        assert_eq!(g.world.get_block(p), Some(utilities::CAMPFIRE.with_water(true)));
+        assert_eq!(g.world.get_block(p + IVec3::X), Some(utilities::SOUL_CAMPFIRE.with_water(true)));
+    }
+    g.world.tick_utilities();
+    assert_eq!(g.world.campfire_slots(DST).unwrap().progress[0], 1);
+    g.world.set_block(DST - IVec3::Y, Block::HAY_BALE);
+    let state = g.world.get_block(DST).and_then(utilities::campfire_of).unwrap();
+    assert!(state.signal && state.lit && state.wet);
+}
+
+#[test]
+fn loading_a_dry_lit_campfire_into_a_source_keeps_the_water_and_puts_out_the_fire() {
+    let mut g = Game::new("campfire-in-water");
+    g.ok("setblock 5 80 4 campfire{Items:[{Slot:0b,id:'minecraft:potato'}],CookingTimes:[I;7,0,0,0]}");
+    g.save(IVec3::ONE);
+    g.world.set_block(DST, Block::WATER);
+    g.edit_with_strict(Action::Load, IVec3::ONE, true);
+    let c = g.world.get_block(DST).and_then(utilities::campfire_of).unwrap();
+    assert!(c.wet && !c.lit);
+    let slots = g.world.campfire_slots(DST).unwrap();
+    assert_eq!(slots.items[0], Some(Stack::new(Item::POTATO, 1)));
+    assert_eq!(slots.progress[0], 7);
 }
 
 #[test]
