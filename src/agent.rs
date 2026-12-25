@@ -159,19 +159,10 @@ impl Agent {
     /// Observations can still report the target inside a protected spawn.
     pub fn action_block(&self, world: &World, what: &str) -> Result<IVec3, String> {
         let (pos, _) = self.target(world).ok_or_else(|| format!("no {what} within reach"))?;
-        self.check_spawn(pos)?;
+        self.session.check_spawn(pos)?;
         Ok(pos)
     }
 
-    fn check_spawn(&self, pos: IVec3) -> Result<(), String> {
-        if self.session.spawn_protects(pos) {
-            return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
-        }
-        Ok(())
-    }
-
-    /// The shared bucket/bottle step, after entity interactions. `None` means
-    /// the held item is not a bucket or the targeted block's use comes first.
     /// Changes abilities together so command, host and controller paths agree.
     pub fn set_mode(&mut self, mode: GameMode) {
         self.session.set_mode(mode);
@@ -369,7 +360,7 @@ impl Agent {
             return Err("spectators cannot interact".into());
         }
         if let Command::Sign(pos, ..) | Command::Lectern(pos, _) = &command {
-            self.check_spawn(*pos)?;
+            self.session.check_spawn(*pos)?;
         }
         let resting = match &command {
             Command::Observe(_)
@@ -3093,6 +3084,13 @@ mod tests {
         let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
         a.inventory.slots[0] = Some(Stack::new(Item::DIAMOND, 5));
         a.vitals.xp.add_levels(1);
+        a.session.protected_spawn = Some((IVec3::new(4, 151, 1), 16));
+        let err =
+            a.execute(Command::parse("anvil name Shiny rocks").unwrap(), &mut world, &mut entities, &[]).unwrap_err();
+        assert_eq!(err, "4, 151, 1 is under spawn protection");
+        assert_eq!(a.vitals.xp.level, 1);
+        assert_eq!(a.inventory.get(0), Some(Stack::new(Item::DIAMOND, 5)));
+        a.session.protected_spawn = None;
         a.execute(Command::parse("anvil name Shiny rocks").unwrap(), &mut world, &mut entities, &[]).unwrap();
         let named = a.inventory.get(0).unwrap();
         assert_eq!(named.display_name(), "Shiny rocks");

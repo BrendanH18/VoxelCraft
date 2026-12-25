@@ -49,6 +49,8 @@ impl PlayerSession {
         self.stop_riding(entities);
         entities.drop_bobber(self.id);
         self.cancel_mining();
+        self.cancel_brushing();
+        self.protected_spawn = None;
         self.cancel_consumption();
         self.cancel_draw();
         self.stop_blocking();

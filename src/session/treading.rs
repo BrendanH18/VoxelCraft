@@ -3,7 +3,7 @@
 //! (`FarmlandBlock.fallOn`). Every player's tick calls these: the host's, a
 //! split-screen seat's, a LAN guest's and a CLI agent's.
 
-use glam::{DVec3, IVec3};
+use glam::DVec3;
 
 use super::PlayerSession;
 use crate::rules::GameMode;
@@ -11,12 +11,6 @@ use crate::world::World;
 use crate::world::turtle_trample::{FALL_ODDS, STEP_ODDS};
 
 impl PlayerSession {
-    /// `isUnderSpawnProtection`, shared by hands, feet and direct actions.
-    pub fn spawn_protects(&self, cell: IVec3) -> bool {
-        self.protected_spawn
-            .is_some_and(|(spawn, radius)| cell.x.abs_diff(spawn.x).max(cell.z.abs_diff(spawn.z)) <= radius)
-    }
-
     /// After a tick's move on foot: `Block.stepOn` for the block stood on.
     pub fn tread(&self, world: &mut World) {
         let p = &self.player;

@@ -85,7 +85,9 @@ impl PlayerSession {
         {
             return false;
         }
-        if self.block_target(world).is_none() || self.block_takes_use(slot, world, self.player.sneaking) {
+        if self.block_target(world).is_none_or(|(pos, _)| self.spawn_protects(pos))
+            || self.block_takes_use(slot, world, self.player.sneaking)
+        {
             return false;
         }
         self.brushing = State { slot: Some(slot), off, ticks: 0 };
@@ -108,7 +110,7 @@ impl PlayerSession {
             self.cancel_brushing();
             return None;
         }
-        let Some((pos, face)) = self.block_target(world) else {
+        let Some((pos, face)) = self.block_target(world).filter(|(pos, _)| !self.spawn_protects(*pos)) else {
             self.cancel_brushing();
             return None;
         };
@@ -300,6 +302,31 @@ mod tests {
         assert!(!cli.session.brushing(), "a replacement movement/wait command releases the brush");
         assert!(!cli.session.using_item(), "cancelled brushing must not keep movement slowed");
     }
+    #[test]
+    fn spawn_protection_stops_a_held_brush_before_its_first_stroke() {
+        let mut w = World::new_remote(Arc::new(Generator::new(42)), 2);
+        w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let at = IVec3::new(8, 145, 8);
+        w.set_block(at - IVec3::Y, Block::STONE);
+        w.set_block(at, SAND);
+        w.set_archaeology_loot(at, Table::Cold, 42);
+        let mut s = PlayerSession::new(PlayerId(1), DVec3::new(6.5, 144., 8.5));
+        s.inventory.slots[0] = Some(Stack::new(Item::BRUSH, 1));
+        s.protected_spawn = Some((at, 16));
+        assert!(!s.start_brushing(0, &w));
+        s.protected_spawn = None;
+        assert!(s.start_brushing(0, &w));
+        for _ in 0..4 {
+            assert!(s.tick_brushing(0, true, &mut w).is_none());
+        }
+        s.protected_spawn = Some((at, 16));
+        assert!(s.tick_brushing(0, true, &mut w).is_none());
+        assert!(!s.brushing());
+        assert!(w.buried_table(at).is_some());
+        assert_eq!(w.get_block(at), Some(SAND));
+        assert!(w.drops.is_empty());
+    }
+
     #[test]
     fn brush_in_air_passes_to_offhand_shield() {
         let mut w = World::new_remote(Arc::new(Generator::new(42)), 2);

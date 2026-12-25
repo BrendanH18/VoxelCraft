@@ -507,6 +507,8 @@ impl Game {
         let route = trip.route;
         let mut bot = trip.bot;
         bot.dimension = self.unattended.then_some(self.dimension);
+        let cli = !bot.lan_guest && !self.pads.seated(&trip.name);
+        bot.agent.session.protected_spawn = self.spawn_protection_for_connection(&trip.name, cli);
         {
             let p = &mut bot.agent.session.player;
             p.pos = pos;

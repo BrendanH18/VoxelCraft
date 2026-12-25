@@ -2209,19 +2209,15 @@ impl Game {
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
                 let parsed = Command::parse(c)?;
                 let name = peer.profile.as_deref().unwrap();
-                if let Command::Lectern(pos, _) = &parsed {
-                    if !peer.lectern.reading(*pos, &self.world)
-                        || !self.agents.players[name].agent.session.mode.can_interact()
-                    {
-                        return Err("That lectern isn't open".into());
-                    }
-                    if self.spawn_protection_for(name).is_some_and(|(spawn, radius)| {
-                        super::server_lists::under_spawn_protection(*pos, spawn, radius, true, true, false)
-                    }) {
-                        return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
-                    }
+                if let Command::Lectern(pos, _) = &parsed
+                    && (!peer.lectern.reading(*pos, &self.world)
+                        || !self.agents.players[name].agent.session.mode.can_interact())
+                {
+                    return Err("That lectern isn't open".into());
                 }
+                let protection = self.spawn_protection_for_connection(name, false);
                 let bot = self.agents.players.get_mut(name).unwrap();
+                bot.agent.session.protected_spawn = protection;
                 if let Command::Book { offhand, .. } = &parsed
                     && !peer.can_edit_book(&bot.agent, *offhand)
                 {

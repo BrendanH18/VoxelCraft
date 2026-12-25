@@ -225,6 +225,19 @@ pub struct PersonalSpawn {
 }
 
 impl PlayerSession {
+    /// `isUnderSpawnProtection`, shared by hands, feet and direct actions.
+    pub fn spawn_protects(&self, cell: IVec3) -> bool {
+        self.protected_spawn
+            .is_some_and(|(spawn, radius)| cell.x.abs_diff(spawn.x).max(cell.z.abs_diff(spawn.z)) <= radius)
+    }
+
+    pub(crate) fn check_spawn(&self, pos: IVec3) -> Result<(), String> {
+        if self.spawn_protects(pos) {
+            return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
+        }
+        Ok(())
+    }
+
     /// v1.5 Track 4: `Player.canUseGameMasterBlocks`: an operator in
     /// Creative (`abilities.instabuild`).
     pub fn can_use_game_master_blocks(&self) -> bool {
