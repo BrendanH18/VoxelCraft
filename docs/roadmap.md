@@ -4603,7 +4603,10 @@ track this build. Work is in progress on three parts.
   and entities. Saved [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. A pass admits up to eight pulses sharing a
   64-chunk loading limit. Detect reads saved corners without starting
-  their redstone or entities. Commands cover all 161 summonable IDs in the
+  their redstone or entities. [Jigsaw placement](verification/2026-12-24-v1.15-jigsaw-projection.md)
+  processes blocks before projecting them onto terrain and checks the
+  destination chunks of rotated entities before placing any piece.
+  Commands cover all 161 summonable IDs in the
   26.4.1 registry, including [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
   and the [giant](verification/2026-12-24-v1.15-giant.md).
   [Entity flags](verification/2026-12-24-v1.15-entity-flags.md) also apply
