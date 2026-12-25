@@ -45,6 +45,27 @@ fn a_travelling_seat_takes_its_item_on_arrival_and_owns_shots_in_both_levels() {
 }
 
 #[test]
+fn a_native_bullet_keeps_its_player_target_across_a_trip_to_another_loaded_level() {
+    let mut c = Couch::travelling("seat-native-target");
+    // A shulker firing at a player sets the player number, without a
+    // command-supplied UUID. The same state can be read from a save.
+    let shot = serde_json::json!([{"pos":[11,70,9],"target":c.id.0,"steps":10,"delta":[0.5,0,0]}]);
+    c.mobs.entities.load_props(&[("shulker_bullets".into(), shot.to_string())].into());
+    let get = "data get entity @e[type=shulker_bullet,limit=1] Target";
+    let target = command(&mut c, get);
+    c.send_to_nether(SEAT);
+    c.update_mobs(0.05);
+    assert_eq!(command(&mut c, get), target);
+    let pos = c.mobs.entities.shulker_bullets[0].pos;
+    c.with_player_level(SEAT, |g| g.depart_player(SEAT, Dimension::Overworld, TripRoute::At { pos: FEET })).unwrap();
+    c.resolve_player_trips();
+    assert_eq!(c.level_of(SEAT), Dimension::Overworld);
+    c.update_mobs(0.05);
+    assert_eq!(command(&mut c, get), target);
+    assert!(c.mobs.entities.shulker_bullets[0].pos.x > pos.x, "the bullet resumed steering");
+}
+
+#[test]
 fn only_a_missing_bullet_target_is_forgotten_on_a_running_tick() {
     let mut c = Couch::travelling("seat-targets");
     c.send_to_nether(SEAT);

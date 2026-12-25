@@ -196,7 +196,8 @@ impl Entities {
 
     /// The server supplies the players currently in loaded levels, including
     /// other dimensions. A UUID is authoritative even if the saved player
-    /// number now belongs to someone else. Leave numeric-only saves alone.
+    /// number now belongs to someone else. Native bullet targets start
+    /// with just a player number and need a UUID to survive level changes.
     pub fn refresh_player_references(&mut self, players: impl IntoIterator<Item = (Uuid, PlayerId)>) {
         let references = self
             .shared_references()
@@ -217,20 +218,27 @@ impl Entities {
     fn bind_players(
         &mut self,
         references: impl Iterator<Item = Reference>,
-        mut players: impl Iterator<Item = (Uuid, PlayerId)>,
+        players: impl Iterator<Item = (Uuid, PlayerId)>,
     ) {
-        let mut by_uuid = None;
+        let by_uuid = std::cell::LazyCell::new(|| players.collect::<FxHashMap<_, _>>());
+        let by_number =
+            std::cell::LazyCell::new(|| by_uuid.iter().map(|(&id, &number)| (number, id)).collect::<FxHashMap<_, _>>());
         for reference in references {
             let id = reference.uuid(self);
             if !id.is_some() {
+                if let Reference::BulletTarget(i) = reference
+                    && let Some(Owner::Player(number)) = reference.actor(self)
+                    && let Some(&id) = by_number.get(&number)
+                {
+                    self.shulker_bullets[i].target_uuid = id;
+                }
                 continue;
             }
             let actor = reference.actor(self);
             if matches!(actor, Some(Owner::Mob(_))) {
                 continue;
             }
-            let index = by_uuid.get_or_insert_with(|| players.by_ref().collect::<FxHashMap<_, _>>());
-            let player = index.get(&id).copied().map(Owner::Player);
+            let player = by_uuid.get(&id).copied().map(Owner::Player);
             if actor != player {
                 reference.set(self, id, player);
             }
