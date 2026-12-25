@@ -37,12 +37,8 @@ fn drawn_lights(c: &Couch) -> Vec<u16> {
     use crate::world::technical_blocks::t::LIGHT;
     let mut ui = Ui::with_scale(320., 180., 1.);
     c.pad_menu_ui(&mut ui, SEAT, c.pad_menu(SEAT).unwrap());
-    ui.verts
-        .chunks_exact(6)
-        .map(|q| q[0].layer as u16)
-        .filter(|id| (LIGHT..LIGHT + 16).contains(id))
-        .map(|id| id - LIGHT)
-        .collect()
+    let (quads, _) = ui.verts.as_chunks::<6>();
+    quads.iter().map(|q| q[0].layer as u16).filter(|id| (LIGHT..LIGHT + 16).contains(id)).map(|id| id - LIGHT).collect()
 }
 
 #[test]

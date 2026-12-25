@@ -62,9 +62,11 @@ fn outlines(r: &mut Renderer) {
     mesh.glow_end(mark, true);
     r.set_entities(mesh, None);
     let rgba = capture(r, &p);
+    let (rows, remainder) = rgba.as_chunks::<{ 192 * 4 }>();
+    assert!(remainder.is_empty());
     for (channel, columns) in [0..75, 75..117, 117..192].into_iter().enumerate() {
         let mut peak = [0u8; 3];
-        for row in rgba.chunks_exact(192 * 4) {
+        for row in rows {
             for pixel in &row.as_chunks::<4>().0[columns.clone()] {
                 for (value, &sample) in peak.iter_mut().zip(pixel) {
                     *value = (*value).max(sample);
