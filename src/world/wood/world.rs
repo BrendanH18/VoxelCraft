@@ -70,16 +70,11 @@ impl World {
         self.wood.version += 1;
     }
 
-    /// A load doesn't interact with a slot. Keep the saved comparator
-    /// memory even when the last slot used is now empty.
+    /// ChiseledBookShelfBlockEntity.loadAdditional loads the books and
+    /// comparator memory. Only a slot interaction rewrites occupied bits.
     pub(in crate::world) fn load_bookshelf(&mut self, p: IVec3, entity: super::entities::Bookshelf) {
-        let Some((facing, slots)) = self.get_block(p).and_then(bookshelf::shelf) else { return };
         self.wood.bookshelves.insert(p, entity);
         self.wood.version += 1;
-        let occupied = entity.books.iter().enumerate().fold(0, |mask, (i, book)| mask | u8::from(book.is_some()) << i);
-        if occupied != slots {
-            self.edit_flags(p, bookshelf::state(facing, occupied), crate::world::redstone_order::flags::UPDATE_CLIENTS);
-        }
     }
 
     /// A shelf that is powered and faces `facing` (Java's

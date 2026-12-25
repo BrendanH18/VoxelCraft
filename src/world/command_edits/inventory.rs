@@ -110,7 +110,7 @@ impl Inventory {
             (Self::Brewing(b), InventoryKind::Brewing) => {
                 world.brewing_stands.insert(p, *b);
             }
-            (Self::Jukebox(j), InventoryKind::Jukebox) => world.load_jukebox(p, *j),
+            (Self::Jukebox(j), InventoryKind::Jukebox) => world.copy_jukebox(p, *j),
             (Self::Shelf(items), InventoryKind::Shelf) => world.load_shelf(p, *items),
             (Self::Bookshelf(books), InventoryKind::Bookshelf) => world.load_bookshelf(p, *books),
             (Self::Campfire(slots), InventoryKind::Campfire) => {

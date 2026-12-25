@@ -211,12 +211,15 @@ pub(super) fn replace(
                 data.get("ticks_since_song_started").and_then(Tag::as_i64).and_then(|n| u64::try_from(n).ok()).filter(
                     |&ticks| record.and_then(|r| jukebox::song_of(r.item)).is_some_and(|(_, s)| !s.finished(ticks)),
                 );
-            Inventory::Jukebox(Jukebox {
-                record,
-                playing,
-                playlist: data.int("playlist_position"),
-                listed: world.get_block(p).is_some_and(jukebox::playlist_mode),
-            })
+            return world.load_jukebox(
+                p,
+                Jukebox {
+                    record,
+                    playing,
+                    playlist: data.int("playlist_position"),
+                    listed: world.get_block(p).is_some_and(jukebox::playlist_mode),
+                },
+            );
         }
         InventoryKind::Shelf => Inventory::Shelf(items(data)),
         InventoryKind::Bookshelf => {

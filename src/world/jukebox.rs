@@ -555,22 +555,45 @@ impl World {
         self.jukeboxes.boxes.get(&p)
     }
 
-    /// Restore without inserting or ejecting a disc. In particular, don't
-    /// advance the old playlist and swap a disc with the chest above.
-    pub(super) fn load_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) {
-        let Some(block) = self.get_block(p).filter(|&b| is_jukebox(b)) else { return };
-        jukebox.listed = playlist_mode(block);
+    /// A clone replaces the entity, even on an identical block. Retire the
+    /// old song without advancing its playlist. The copy's block state is
+    /// already in place and Inventory::restore tells comparators.
+    pub(super) fn copy_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) {
+        jukebox.listed = self.get_block(p).is_some_and(playlist_mode);
         if let Some(old) = self.jukeboxes.boxes.insert(p, jukebox)
             && old.playing.is_some()
-            && (jukebox.playing.is_none() || old.record != jukebox.record)
         {
             self.jukebox_events.push((p, JukeboxEvent::Stop));
         }
-        let want = state(jukebox.record.is_some(), jukebox.listed);
-        if want != block {
-            self.edit_flags(p, want, super::redstone_order::flags::UPDATE_CLIENTS);
+    }
+
+    /// JukeboxBlockEntity.loadAdditional loads into a fresh entity for a
+    /// template, but /data can replace a playing disc in a live entity.
+    /// Only a real stop calls onSongChanged. setSongWithoutPlaying leaves
+    /// an existing song alone when no usable elapsed time was supplied.
+    pub(crate) fn load_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) -> bool {
+        let old = self.jukeboxes.boxes.entry(p).or_default();
+        // Like Inventory::capture, compare the saved data independently
+        // of the playlist_mode cache, which can lag after a chunk load.
+        old.listed = jukebox.listed;
+        let same_disc = matches!((&old.record, &jukebox.record), (Some(a), Some(b)) if a.stacks_with(b));
+        if same_disc {
+            jukebox.playing = jukebox.playing.or(old.playing);
         }
-        self.redstone_changed(p);
+        if *old == jukebox {
+            return false;
+        }
+        let stopped = old.playing.is_some() && !same_disc;
+        *old = jukebox;
+        if stopped {
+            // Don't let the outgoing playlist exchange items with the
+            // chest during a data load.
+            self.jukebox_events.push((p, JukeboxEvent::Stop));
+            self.redstone_changed(p);
+        } else {
+            self.container_changed(p);
+        }
+        true
     }
 
     /// Whether the jukebox at `p` is playing a song (`isSignalSource`).
@@ -826,7 +849,9 @@ impl World {
                 }
             }
         } else if is_jukebox(new) {
-            self.jukeboxes.boxes.entry(p).or_default();
+            // getTicker follows the placed state even when known-shape
+            // placement skips sampling the chest and supplies no NBT.
+            self.jukeboxes.boxes.entry(p).or_default().listed = playlist_mode(new);
         }
     }
 
