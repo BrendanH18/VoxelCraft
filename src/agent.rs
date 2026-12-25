@@ -3362,6 +3362,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mob_inside_spawn_can_be_used_but_cannot_pass_a_click_to_the_wall() {
+        let mut world = world();
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::new(1.5, 150., 1.5));
+        let wall = IVec3::new(5, 151, 1);
+        assert!(world.set_block(wall, Block::LOG));
+        a.session.protected_spawn = Some((wall, 16));
+        entities.spawn(crate::entity::MobKind::Cow, DVec3::new(2.5, 150.5, 1.5));
+        assert_eq!(a.session.mob_target_with(&world, &entities, 0), Some(0));
+        a.inventory.add(Block::STONE, 1);
+        assert!(a.execute(Command::Place, &mut world, &mut entities, &[]).is_err());
+        assert_eq!(world.get_block(wall - IVec3::X), Some(Block::AIR));
+        assert_eq!(a.inventory.get(0).unwrap().count, 1);
+        a.inventory.slots[0] = Some(Stack::new(Item::BUCKET, 1));
+        a.execute(Command::Place, &mut world, &mut entities, &[]).unwrap();
+        assert_eq!(a.inventory.get(0).unwrap().item, Item::MILK_BUCKET);
+    }
+
+    #[test]
     fn placement_validates_reach_occupancy_and_spends_once() {
         let mut world = world();
         let mut entities = Entities::new(1);

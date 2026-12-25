@@ -555,16 +555,20 @@ impl PlayerSession {
             }
             pick => pick.hit(),
         };
+        // Use the same ray for the mob and the block. A mob can take a
+        // click inside spawn, but passing it must not activate the block
+        // behind it, including via an off-hand or a direct CLI use.
+        let hit = if interaction.is_none() { self.block_target_with(world, slot) } else { None };
+        let protected = hit.is_some_and(|(pos, _)| self.spawn_protects(pos));
+        let entity_only = UseContext { spare_block: true, ..*ctx };
+        let ctx = if protected { &entity_only } else { ctx };
         let outside = if let Some(i) = interaction {
             !world.border.contains_block(entities.displays[i].pos.floor().as_ivec3())
         } else {
-            match self.mob_target_with(world, entities, slot) {
+            match self.mob_before(entities, hit) {
                 Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
-                None => match self.block_target_with(world, slot) {
-                    Some((pos, _)) if self.spawn_protects(pos) => return Err("that block is under spawn protection"),
-                    Some((pos, _)) => !world.border.contains_block(pos),
-                    None => false,
-                },
+                None if protected => return Err("that block is under spawn protection"),
+                None => hit.is_some_and(|(pos, _)| !world.border.contains_block(pos)),
             }
         };
         if outside {
@@ -612,7 +616,7 @@ impl PlayerSession {
             return inside.then_some(Used::OpenVehicle(id));
         }
         let (cell, block) = self.spectator_opens(world).filter(|_| !spare_block)?;
-        if !world.border.contains_block(cell) {
+        if self.spawn_protects(cell) || !world.border.contains_block(cell) {
             return None;
         }
         if crate::world::workstations::lectern(block.0).is_some() {
