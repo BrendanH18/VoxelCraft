@@ -965,10 +965,12 @@ fn a_dedicated_cli_player_first_joins_at_the_saved_workshop_spawn() {
     let mut game = start();
     game.run_console_command(&format!("execute in {ROOM} run setworldspawn 4 64 6 120 10"));
     assert_eq!(game.world_spawn_dimension.name(), ROOM);
+    game.run_console_command("op Agent");
     assert!(game.stop_server());
     drop(game);
 
     let mut game = start();
+    game.agents.cheats = false;
     assert_eq!(game.dimension, Dimension::Overworld);
     let reply = cli_request(&mut game, "observe");
     assert_eq!(reply["state"]["dimension"], ROOM, "{reply}");
@@ -977,6 +979,18 @@ fn a_dedicated_cli_player_first_joins_at_the_saved_workshop_spawn() {
     assert_eq!(p.pos, glam::DVec3::new(4.5, 64., 6.5));
     assert_eq!((p.yaw, p.pitch), from_java_rotation(120., 10.));
     assert!(!game.agents.players.contains_key("Agent"));
+    // The disabled listener keeps this operator inside the protected
+    // square. Its Y is irrelevant, but the saved dimension is not.
+    let spawn = IVec3::new(4, 64, 6);
+    assert_eq!(game.spawn_protection_for("Agent"), None);
+    let session = &game.levels[room].players["Agent"].agent.session;
+    assert_eq!(session.protected_spawn, Some((spawn, 16)));
+    assert!(session.spawn_protects(spawn + IVec3::new(-16, 60, 16)));
+    assert!(!session.spawn_protects(spawn + IVec3::new(0, 0, 17)));
+    game.run_console_command("execute in overworld run setworldspawn 4 64 6");
+    assert_eq!(game.spawn_protection_for("Agent"), Some((spawn, 16)));
+    assert_eq!(cli_request(&mut game, "observe")["state"]["dimension"], ROOM);
+    assert_eq!(game.levels[room].players["Agent"].agent.session.protected_spawn, None);
     assert!(game.stop_server());
 }
 
