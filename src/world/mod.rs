@@ -2193,7 +2193,7 @@ impl World {
         }
         self.light_block_changed(p, old, block, old_light);
         self.track_fire(p, old, block, on_place);
-        self.track_redstone(p, old, block);
+        self.track_redstone(p, old, block, on_place);
         self.track_lightning_rod(p, old, block, on_place);
         if on_place {
             self.track_frogspawn(p, old, block);

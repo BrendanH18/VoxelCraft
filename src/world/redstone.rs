@@ -162,6 +162,28 @@ impl PendingTick {
     }
 }
 
+/// Older saves sometimes lack the tick that onPlace would have started.
+/// Keep repair and the strict-placement exception on the same list.
+enum MissingTick {
+    After(u64),
+    SnifferEgg,
+    Frogspawn,
+}
+
+fn missing_tick(b: Block) -> Option<MissingTick> {
+    if matches!(r::component(b), Some(Component::Observer { on: true, .. })) {
+        Some(MissingTick::After(2))
+    } else if super::sniffer_egg::owns(b.0) {
+        Some(MissingTick::SnifferEgg)
+    } else if super::frosted_ice::owns(b.0) || super::composter::level(b) == Some(7) {
+        Some(MissingTick::After(20))
+    } else if b == super::frog_blocks::FROGSPAWN {
+        Some(MissingTick::Frogspawn)
+    } else {
+        super::lightning::rod(b).filter(|rod| rod.local >= 12).map(|_| MissingTick::After(8))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RedstoneState {
     pub(super) contacts: FxHashMap<IVec3, super::redstone_contacts::Contacts>,
@@ -174,6 +196,9 @@ pub(super) struct RedstoneState {
     updates: VecDeque<IVec3>,
     queued: FxHashSet<IVec3>,
     pending: FxHashMap<IVec3, PendingTick>,
+    /// Only cells that would otherwise start a timer during chunk load.
+    /// The state id prevents an older level backup silencing another block.
+    idle: FxHashMap<IVec3, u16>,
     scheduled: BinaryHeap<ScheduledTick>,
     /// Due work in unloaded chunks. Woken only by a chunk load, never retried each tick.
     suspended: FxHashMap<IVec3, Vec<ScheduledTick>>,
@@ -291,9 +316,28 @@ impl World {
         }
     }
 
-    pub(super) fn track_redstone(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn tick_intentionally_idle(&self, p: IVec3, b: Block) -> bool {
+        self.redstone.idle.get(&p) == Some(&b.0)
+    }
+
+    pub(super) fn forget_idle_tick(&mut self, p: IVec3) {
+        self.redstone.idle.remove(&p);
+    }
+
+    pub(super) fn track_redstone(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
         if old == new {
             return;
+        }
+        self.forget_idle_tick(p);
+        if !on_place && new != Block::BARRIER && new != Block::AIR {
+            let idle = if new.fire_age().is_some() {
+                !self.fire.pending.contains_key(&p)
+            } else {
+                missing_tick(new).is_some() && !self.redstone_tick_scheduled(p)
+            };
+            if idle {
+                self.redstone.idle.insert(p, new.0);
+            }
         }
         if family(old) != family(new) {
             // v1.10 Track 5: a tick scheduled for a block that isn't there
@@ -353,47 +397,26 @@ impl World {
         data.for_each_block(|b| {
             let local =
                 IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
+            let p = c * CHUNK_SIZE_I + local;
+            // Lightning attraction is independent of the powered timer.
             if super::lightning::rod(b).is_some() {
-                self.track_lightning_rod(c * CHUNK_SIZE_I + local, Block::AIR, b, true);
+                self.track_lightning_rod(p, Block::AIR, b, false);
             }
-            // Java re-evaluates nothing when a chunk loads: a BUD stays
-            // untriggered and a burned-out torch stays out. Only a powered
-            // observer whose old save lost its scheduled tick gets one, so
-            // it can still fall.
-            if matches!(r::component(b), Some(Component::Observer { on: true, .. })) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_redstone(p, 2, priority::NORMAL);
+            if let Some(repair) = missing_tick(b)
+                && !self.redstone.pending.contains_key(&p)
+                && !self.tick_intentionally_idle(p, b)
+            {
+                match repair {
+                    MissingTick::After(delay) => self.schedule_redstone(p, delay, priority::NORMAL),
+                    MissingTick::SnifferEgg => {
+                        self.schedule_sniffer_egg(p);
+                    }
+                    MissingTick::Frogspawn => {
+                        let delay = super::frog_blocks::HATCH_MIN
+                            + self.roll() % (super::frog_blocks::HATCH_MAX - super::frog_blocks::HATCH_MIN);
+                        self.schedule_redstone(p, delay, priority::NORMAL);
+                    }
                 }
-            }
-            if super::sniffer_egg::owns(b.0) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_sniffer_egg(p);
-                }
-            }
-            // v0.15 Track D: frosted ice in a chunk whose save carried no
-            // tick (Java saves the tick; a lost one would freeze the ice).
-            if super::frosted_ice::owns(b.0) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_redstone(p, 20, 0);
-                }
-            }
-            if b == super::frog_blocks::FROGSPAWN {
-                let local =
-                    IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    let delay = super::frog_blocks::HATCH_MIN
-                        + self.roll() % (super::frog_blocks::HATCH_MAX - super::frog_blocks::HATCH_MIN);
-                    self.schedule_redstone(p, delay, 0);
-                }
-            }
-            if super::composter::level(b) == Some(7) {
-                let local =
-                    IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                self.schedule_redstone(c * CHUNK_SIZE_I + local, 20, 0);
             }
             i += 1;
         });
@@ -411,6 +434,7 @@ impl World {
             return;
         }
         let b = family(block);
+        self.forget_idle_tick(p);
         self.redstone.sequence += 1;
         let sequence = self.redstone.sequence;
         let due = self.redstone.tick + delay;
@@ -1648,6 +1672,10 @@ impl World {
         for p in &self.redstone.powered {
             entries.push(format!("p,{},{},{}", p.x, p.y, p.z));
         }
+        // Optional v2 records. Earlier readers ignore unrecognised keys.
+        for (p, state) in &self.redstone.idle {
+            entries.push(format!("i,{},{},{},{}", p.x, p.y, p.z, state));
+        }
         self.block_events_to_string(&mut entries);
         entries.join("|")
     }
@@ -1745,6 +1773,11 @@ impl World {
                 ("w", _) => {}
                 ("p", []) => {
                     self.redstone.powered.insert(p);
+                }
+                ("i", &[state]) => {
+                    if let Ok(id) = u16::try_from(state) {
+                        self.redstone.idle.insert(p, id);
+                    }
                 }
                 _ => {}
             }
@@ -2215,6 +2248,7 @@ impl RedstoneState {
             ("redstone.updates", self.updates.len()),
             ("redstone.queued", self.queued.len()),
             ("redstone.pending", self.pending.len()),
+            ("redstone.idle", self.idle.len()),
             ("redstone.scheduled", self.scheduled.len()),
             ("redstone.suspended", self.suspended.values().map(Vec::len).sum()),
             ("redstone.sleeping_updates", sum(&self.sleeping_updates)),

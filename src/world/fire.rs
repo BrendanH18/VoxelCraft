@@ -91,6 +91,7 @@ impl World {
         if self.fire.pending.contains_key(&p) {
             return;
         }
+        self.forget_idle_tick(p);
         let due = self.fire.tick + 30 + self.roll() % 10;
         let sequence = self.fire.sequence;
         self.fire.sequence += 1;
@@ -104,6 +105,7 @@ impl World {
         if self.fire.pending.contains_key(&p) {
             return;
         }
+        self.forget_idle_tick(p);
         let due = self.fire.tick + u64::from(delay);
         let sequence = self.fire.sequence;
         self.fire.sequence += 1;
@@ -174,7 +176,10 @@ impl World {
             if b.fire_age().is_some() {
                 let l =
                     IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                self.schedule_fire(cpos * CHUNK_SIZE_I + l);
+                let p = cpos * CHUNK_SIZE_I + l;
+                if !self.tick_intentionally_idle(p, b) {
+                    self.schedule_fire(p);
+                }
             }
             i += 1;
         });
