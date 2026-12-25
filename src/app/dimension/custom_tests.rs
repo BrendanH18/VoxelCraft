@@ -560,6 +560,75 @@ fn a_cli_player_can_use_the_workshop_switch_while_the_host_stays_home() {
 }
 
 #[test]
+fn a_controller_rearms_the_workshop_switch_after_a_restart_with_the_host_at_home() {
+    use voxelcraft::rules::GameMode;
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("pad-workshop-lens");
+    workshop(&f);
+    let seat = "Player2";
+    let base = IVec3::new(3, 64, 0);
+    let start = || {
+        let mut g = open(&f, &[], false, Arc::new(Installed::none()));
+        g.gamerules.set("spawn_mobs", "false").unwrap();
+        super::reload_tests::load(&mut g, AT);
+        g.virtual_pad("none");
+        g
+    };
+    let arrive = |g: &mut Game| {
+        let room = g.level_index(Dimension::from_id(ROOM).unwrap()).unwrap();
+        g.with_level(room, |g| {
+            super::reload_tests::load(g, AT);
+            g.mobs.entities.sync_chunk_entities(&mut g.world);
+        });
+        g.resolve_player_trips();
+        assert!(g.player_trips.is_empty());
+    };
+    let mut game = start();
+    assert!(game.world.set_block(base, Block::LOG));
+    let id = game.agents.players[seat].id;
+    run(&mut game, "execute in workshop:rooms/blue_floor run tp Player2 0.5 64 0.5");
+    arrive(&mut game);
+    run(&mut game, "execute as Player2 at @s run function workshop:lens");
+    game.with_player_level(seat, |g| {
+        let agent = &mut g.agents.players.get_mut(seat).unwrap().agent;
+        agent.set_mode(GameMode::Survival);
+        agent.session.player.yaw = 0.0;
+        agent.session.player.pitch = 0.0;
+    })
+    .unwrap();
+
+    // Exercise the owning level's input queue and advancement rewards.
+    // The second use relies on the restored seat, aim and interaction box.
+    let toggle = |g: &mut Game, lit: bool| {
+        g.allow_commands = false;
+        g.agents.cheats = false;
+        g.with_player_level(seat, |g| {
+            assert_eq!(g.agents.players[seat].id, id);
+            assert_eq!(g.agents.players[seat].agent.session.mode, GameMode::Survival);
+            check_crystal(g, lit);
+        })
+        .unwrap();
+        g.press_pad(false, true);
+        g.press_pad(false, false);
+        g.tick();
+        g.with_player_level(seat, |g| check_crystal(g, !lit)).unwrap();
+        assert_eq!(g.dimension, Dimension::Overworld);
+        assert_eq!(g.world.get_block(base), Some(Block::LOG));
+        assert!(g.mobs.entities.displays.is_empty());
+    };
+    toggle(&mut game, false);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+    let mut game = start();
+    arrive(&mut game);
+    toggle(&mut game, true);
+}
+
+#[test]
 fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     if !crate::app::isolated_pack_test() {
         return;
