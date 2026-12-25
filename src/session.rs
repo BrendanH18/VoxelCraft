@@ -103,8 +103,8 @@ pub struct PlayerSession {
     /// last world tick, taken as it landed (as mobs are hit) and applied by
     /// the next vitals tick.
     pub stalactite: f32,
-    /// v1.14 Track 5: where a dedicated server's spawn protection keeps this
-    /// player from trampling (the spawn and the radius); the server sets it.
+    /// The square where the server prevents block interaction and
+    /// trampling. Refreshed for this player's connection and current level.
     pub protected_spawn: Option<(IVec3, u32)>,
     /// The player's ender chest contents (`PlayerEnderChestContainer`),
     /// shared by every ender chest and saved with the player.

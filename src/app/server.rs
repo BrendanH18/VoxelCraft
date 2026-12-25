@@ -2317,6 +2317,30 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_guests_hands_use_the_current_spawn_exemption_between_ticks() {
+        let (mut game, dir) = open_test_server("guest-hands-op");
+        let guest = join_player(&mut game, "Builder");
+        game.run_console_command("op Admin");
+        let spawn = game.world_spawn;
+        let check = |game: &mut Game, allowed: bool| {
+            game.agent_hands("Builder", &mut Default::default(), |h| {
+                assert_eq!(h.session.operator, allowed);
+                assert_eq!(h.session.spawn_protects(spawn), !allowed);
+            })
+            .unwrap();
+        };
+        check(&mut game, false);
+        game.run_console_command("op Builder");
+        check(&mut game, true);
+        game.run_console_command("deop Builder");
+        check(&mut game, false);
+
+        drop(guest);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// v1.11 Track 2: a guest's level is its `ops.json` level (none for
     /// others), `op` gives `op-permission-level`, spawn protection needs an
     /// operator and spares them, and the dedicated-only commands exist only

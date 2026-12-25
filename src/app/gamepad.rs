@@ -1443,7 +1443,7 @@ impl Game {
         // The pad or LAN packet can change sneak and click together,
         // before the next movement tick has set the player's pose.
         let stick = session.holds_debug_stick(bot.agent.selected);
-        let operator = self.player_level(name) >= voxelcraft::agent::PermissionLevel::Gamemasters;
+        let operator = self.connected_level(name, bot.lan_guest) >= voxelcraft::agent::PermissionLevel::Gamemasters;
         let sneaking = if stick { bot.agent.movement_input().descend } else { session.player.sneaking };
         let sprinting = session.player.sprinting;
         let id = bot.id;
@@ -1456,10 +1456,11 @@ impl Game {
             .collect();
         body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
-        let protected_spawn = self.spawn_protection_for(name);
+        let protected_spawn = self.spawn_protection_for_connection(name, !bot.lan_guest && !self.pads.seated(name));
         let cover = self.interaction_cover(session, bot.agent.selected);
         let bot = self.agents.players.get_mut(name)?;
         bot.agent.session.operator = operator;
+        bot.agent.session.protected_spawn = protected_spawn;
         let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = super::hands::Actor {
                 session: &mut bot.agent.session,
@@ -1473,7 +1474,6 @@ impl Game {
                 sprinting,
                 others: &others,
                 requests: Vec::new(),
-                protected_spawn,
             };
             let result = f(&mut actor);
             (result, actor.requests)

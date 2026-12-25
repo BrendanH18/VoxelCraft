@@ -3243,7 +3243,6 @@ impl Game {
                 sprinting,
                 others: &others,
                 requests: Vec::new(),
-                protected_spawn: None,
             };
             let result = f(&mut actor);
             (result, actor.requests)

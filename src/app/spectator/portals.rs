@@ -46,7 +46,7 @@ impl Game {
         };
         let Some(cell) = self.spectator_portal(session) else { return false };
         // `ServerLevel.mayInteract`; the hands tell about spawn protection.
-        let protected = session.protected_spawn.is_some_and(|(spawn, radius)| {
+        let protected = who.and_then(|name| self.spawn_protection_for(name)).is_some_and(|(spawn, radius)| {
             server_lists::under_spawn_protection(cell, spawn, radius, true, true, false)
         });
         if protected || !self.world.border.contains_block(cell) {

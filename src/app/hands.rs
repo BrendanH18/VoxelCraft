@@ -72,9 +72,6 @@ pub(super) struct Actor<'a> {
     /// Other players' positions, which block placement.
     pub others: &'a [DVec3],
     pub requests: Vec<Request>,
-    /// v1.11 Track 2: a dedicated server's spawn protection for this
-    /// player (the spawn and radius), from [`Game::spawn_protection_for`].
-    pub protected_spawn: Option<(glam::IVec3, u32)>,
 }
 
 impl Actor<'_> {
@@ -91,11 +88,13 @@ impl Actor<'_> {
     /// (`isUnderSpawnProtection`); with `tell`, Java's overlay message
     /// (`build.spawn_protection`).
     fn spawn_protected(&mut self, tell: bool) -> bool {
-        let Some((spawn, radius)) = self.protected_spawn else { return false };
+        if self.session.protected_spawn.is_none() {
+            return false;
+        }
         let Some((cell, _)) = self.session.block_target_with(self.world, self.body.actions.selected) else {
             return false;
         };
-        if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
+        if !self.session.spawn_protects(cell) {
             return false;
         }
         if tell {

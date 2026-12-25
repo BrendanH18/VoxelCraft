@@ -38,7 +38,6 @@ fn display_entities_the_interaction_answers_before_the_held_item_and_the_chest()
             sprinting: false,
             others: &[],
             requests: Vec::new(),
-            protected_spawn: None,
         };
         actor.use_button(true);
         assert_eq!(actor.hand.swing_time().is_some(), response);
@@ -85,7 +84,6 @@ fn spectator_use_reports_waiting_loot_and_only_opens_after_a_real_read() {
         sprinting: false,
         others: &[],
         requests: Vec::new(),
-        protected_spawn: None,
     };
     actor.use_button(true);
     actor.use_button(false);
@@ -149,7 +147,6 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                     sprinting: false,
                     others: &[],
                     requests: Vec::new(),
-                    protected_spawn: None,
                 };
                 actor.use_button(true);
                 assert_eq!(actor.world.get_block(p) == Some(block), bypass);
@@ -211,7 +208,6 @@ fn the_use_button_places_trapdoors_rails_and_pillars_as_java() {
             sprinting: false,
             others: &[],
             requests: Vec::new(),
-            protected_spawn: None,
         };
         actor.use_button(true);
         actor.use_button(false);
@@ -261,7 +257,6 @@ fn a_click_that_starts_a_meal_swings_nothing() {
             sprinting: false,
             others: &[],
             requests: Vec::new(),
-            protected_spawn: None,
         };
         actor.use_button(true);
         assert_eq!(actor.hand.swing_time().is_some(), swings, "{held}, a chest: {chest}");
@@ -319,7 +314,6 @@ fn a_click_that_holds_an_item_up_swings_no_arm() {
             sprinting: false,
             others: &[],
             requests: Vec::new(),
-            protected_spawn: None,
         };
         actor.use_button(true);
         let what = format!("{} at {food} by a chest: {at_chest}", stack.display_name());
@@ -359,7 +353,6 @@ fn a_water_bottle_that_makes_mud_swings_the_arm() {
             sprinting: false,
             others: &[],
             requests: Vec::new(),
-            protected_spawn: None,
         };
         actor.use_button(true);
         assert_eq!(
