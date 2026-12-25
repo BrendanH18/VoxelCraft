@@ -247,36 +247,23 @@ impl World {
         point: glam::DVec3,
         held: Option<Stack>,
     ) -> Option<(ShelfUse, Option<Stack>)> {
-        let b = self.get_block(p)?;
-        let (facing, slots) = bookshelf::shelf(b)?;
-        let slot = bookshelf::hit_slot(facing, p, face, point);
-        let holding_book = held.is_some_and(|s| bookshelf::is_book(s.item));
-        let mut out = None;
-        let used = match slot {
-            None => return None,
-            Some(slot) if holding_book && slots & (1 << slot) == 0 => {
-                let book = held?;
-                let entity = self.wood.bookshelves.entry(p).or_default();
-                entity.books[slot] = Some(Stack { count: 1, ..book });
-                entity.last_slot = Some(slot as u8);
-                self.edit(p, bookshelf::state(facing, slots | 1 << slot), false);
-                ShelfUse::BookIn { enchanted: book.item == crate::item::Item::ENCHANTED_BOOK }
-            }
-            // An empty slot under an empty hand (or a non-book) spends the use.
-            Some(slot) if slots & (1 << slot) == 0 => ShelfUse::Nothing,
-            Some(slot) => {
-                let entity = self.wood.bookshelves.entry(p).or_default();
-                let book = entity.books[slot].take();
-                entity.last_slot = Some(slot as u8);
-                self.edit(p, bookshelf::state(facing, slots & !(1 << slot)), false);
-                let enchanted = book.is_some_and(|b| b.item == crate::item::Item::ENCHANTED_BOOK);
-                out = book;
-                ShelfUse::BookOut { enchanted }
-            }
-        };
-        self.wood.version += 1;
-        self.container_changed(p);
-        Some((used, out))
+        let (facing, slots) = bookshelf::shelf(self.get_block(p)?)?;
+        let slot = bookshelf::hit_slot(facing, p, face, point)?;
+        // The clicked property chooses the action, even when a command
+        // supplied books that disagree with the block state.
+        if slots & (1 << slot) == 0 {
+            let Some(book) = held.filter(|s| bookshelf::is_book(s.item)) else {
+                return Some((ShelfUse::Nothing, None));
+            };
+            self.set_bookshelf_book(p, slot, Some(book));
+            let enchanted = book.item == crate::item::Item::ENCHANTED_BOOK;
+            Some((ShelfUse::BookIn { enchanted }, None))
+        } else {
+            let book = self.wood.bookshelf(p).and_then(|entity| entity.books[slot]);
+            self.set_bookshelf_book(p, slot, None);
+            let enchanted = book.is_some_and(|b| b.item == crate::item::Item::ENCHANTED_BOOK);
+            Some((ShelfUse::BookOut { enchanted }, book))
+        }
     }
 
     /// v0.17 Track C2: a hopper or dropper fills or empties shelf slot
@@ -290,19 +277,21 @@ impl World {
         self.container_changed(p);
     }
 
-    /// v0.17 Track C2: a hopper or dropper puts a book into, or takes one
-    /// out of, chiseled bookshelf slot `slot`. As Java's
-    /// `ChiseledBookShelfBlockEntity.updateState`, the slot becomes the last
-    /// one used and the block shows which slots hold books.
+    /// ChiseledBookShelfBlockEntity.updateState rebuilds every occupied
+    /// bit after a player, hopper or dropper changes a slot. removeItem
+    /// skips this step when there was no book to take.
     pub(in crate::world) fn set_bookshelf_book(&mut self, p: IVec3, slot: usize, stack: Option<Stack>) {
-        let Some((facing, slots)) = self.get_block(p).and_then(bookshelf::shelf) else { return };
+        let Some((facing, _)) = self.get_block(p).and_then(bookshelf::shelf) else { return };
         if slot >= 6 {
             return;
         }
         let entity = self.wood.bookshelves.entry(p).or_default();
+        if stack.is_none() && entity.books[slot].is_none() {
+            return;
+        }
         entity.books[slot] = stack.map(|s| Stack { count: 1, ..s });
         entity.last_slot = Some(slot as u8);
-        let slots = if stack.is_some() { slots | 1 << slot } else { slots & !(1 << slot) };
+        let slots = entity.books.iter().enumerate().fold(0, |mask, (i, book)| mask | u8::from(book.is_some()) << i);
         self.edit(p, bookshelf::state(facing, slots), false);
         self.wood.version += 1;
         self.container_changed(p);

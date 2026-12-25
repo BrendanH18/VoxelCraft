@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::sync::Arc;
 
-use glam::{IVec2, IVec3};
+use glam::{DVec3, IVec2, IVec3};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::commands::{LevelRef, Server};
 use voxelcraft::datapack::{DataPackConfig, PackManager};
@@ -22,7 +22,7 @@ use voxelcraft::world::redstone_blocks::{self as r, Component};
 use voxelcraft::world::redstone_order::Traced;
 use voxelcraft::world::region::RegionStore;
 use voxelcraft::world::terrain::{Dimension, Generator};
-use voxelcraft::world::wood::bookshelf;
+use voxelcraft::world::wood::{ShelfUse, bookshelf};
 
 const SRC: IVec3 = IVec3::new(4, 80, 4);
 const DST: IVec3 = IVec3::new(8, 80, 8);
@@ -345,4 +345,70 @@ fn strict_block_nbt_does_not_reconcile_record_or_occupied_bits() {
         assert_eq!(w.wood_entities().bookshelf(DST).unwrap().books[2], Some(Stack::new(Item::BOOK, 1)));
         quiet_load(w, false, 5);
     });
+}
+
+// The flags mark slots 0 and 5, but the inventory holds books in 2 and 5.
+const BOOKS: &str = "setblock 8 80 8 chiseled_bookshelf[facing=south,slot_0_occupied=true,slot_5_occupied=true]\
+    {Items:[{Slot:2b,id:'minecraft:book'},{Slot:5b,id:'minecraft:enchanted_book'}],last_interacted_slot:3} strict";
+
+#[test]
+fn only_a_real_player_edit_rebuilds_all_six_bookshelf_flags() {
+    scene(None, |s| {
+        run(s, BOOKS);
+        let w = &mut *s.levels[0].world;
+        let hit = |x, y| DST.as_dvec3() + DVec3::new(x, y, 1.0);
+        outputs(w, false, 4);
+        w.trace_redstone(true);
+        // The block chooses the interaction from the clicked flag. An
+        // empty removal leaves both the flags and last slot untouched.
+        assert_eq!(
+            w.use_bookshelf(DST, IVec3::Z, hit(0.1, 0.75), None),
+            Some((ShelfUse::BookOut { enchanted: false }, None))
+        );
+        assert_eq!(w.use_bookshelf(DST, IVec3::Z, hit(0.9, 0.75), None), Some((ShelfUse::Nothing, None)));
+        assert_eq!(w.get_block(DST), Some(bookshelf::state(Facing::South, 0b100001)));
+        quiet_load(w, false, 4);
+
+        let book = Some(Stack::new(Item::BOOK, 3));
+        assert_eq!(
+            w.use_bookshelf(DST, IVec3::Z, hit(0.5, 0.25), book),
+            Some((ShelfUse::BookIn { enchanted: false }, None))
+        );
+        assert_eq!(w.get_block(DST), Some(bookshelf::state(Facing::South, 0b110100)));
+        assert_eq!(w.wood_entities().bookshelf(DST).unwrap().books[4], Some(Stack::new(Item::BOOK, 1)));
+        outputs(w, false, 5);
+
+        run(s, BOOKS);
+        let w = &mut *s.levels[0].world;
+        assert_eq!(
+            w.use_bookshelf(DST, IVec3::Z, hit(0.9, 0.25), None),
+            Some((ShelfUse::BookOut { enchanted: true }, Some(Stack::new(Item::ENCHANTED_BOOK, 1))))
+        );
+        assert_eq!(w.get_block(DST), Some(bookshelf::state(Facing::South, 0b000100)));
+        outputs(w, false, 6);
+    });
+}
+
+#[test]
+fn a_hopper_inserting_or_pulling_a_book_rebuilds_all_six_flags() {
+    for (offset, expected, signal) in [(IVec3::Y, 0b100101, 1), (IVec3::NEG_Y, 0b100000, 3)] {
+        scene(None, |s| {
+            run(s, BOOKS);
+            let level = &mut s.levels[0];
+            let w = &mut *level.world;
+            let hopper = DST + offset;
+            w.set_block(hopper, r::hopper(4, false));
+            let book = Some(Stack::new(Item::BOOK, 1));
+            if offset == IVec3::Y {
+                assert!(w.set_chest_slot(hopper, 0, book));
+            }
+            for _ in 0..3 {
+                w.tick_redstone();
+                w.tick_automation_entities(level.entities);
+            }
+            assert_eq!(w.chest_slot(hopper, 0), if offset == IVec3::Y { None } else { book });
+            assert_eq!(w.get_block(DST), Some(bookshelf::state(Facing::South, expected)));
+            outputs(w, false, signal);
+        });
+    }
 }
