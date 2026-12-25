@@ -796,10 +796,11 @@ impl Entities {
 
     /// After the mobs have moved: mob-on-mob hits, finished admiring,
     /// item pickups and zombification.
-    pub(super) fn nether_upkeep(&mut self, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+    pub(super) fn nether_upkeep(&mut self, ctx: &Ctx, events: &mut Vec<EntityEvent>) -> super::relations::RemovedMobs {
+        let mut removed = super::relations::RemovedMobs::default();
         self.resolve_mob_hits(events);
         if self.nether_view.is_empty() {
-            return;
+            return removed;
         }
         let mut i = 0;
         while i < self.mobs.len() {
@@ -812,7 +813,7 @@ impl Entities {
                 continue;
             };
             if std::mem::take(&mut n.convert) {
-                self.zombify(i, events);
+                self.zombify(i, events, &mut removed);
             }
             if self.mobs[i].nether.as_ref().is_some_and(|n| n.barter) {
                 self.finish_admiring(i, ctx);
@@ -822,6 +823,7 @@ impl Entities {
             }
             i += 1;
         }
+        removed
     }
 
     /// Mob melee and projectile hits share retaliation and kill attribution.
@@ -1379,7 +1381,7 @@ impl Entities {
     /// `AbstractPiglin.finishConversion` and `Hoglin.finishConversion`.
     /// Piglin inventory and the admired item drop before the replacement
     /// takes over the other gear.
-    fn zombify(&mut self, index: usize, events: &mut Vec<EntityEvent>) {
+    fn zombify(&mut self, index: usize, events: &mut Vec<EntityEvent>, removed: &mut super::relations::RemovedMobs) {
         let old = &self.mobs[index];
         let into = match old.kind {
             MobKind::Piglin | MobKind::PiglinBrute => MobKind::ZombifiedPiglin,
@@ -1401,7 +1403,7 @@ impl Entities {
         if !old.silent() {
             events.push(EntityEvent::Sound { sound, pos });
         }
-        self.convert_mob(index, into);
+        self.convert_mob_in_batch(index, into, removed);
         let mob = &mut self.mobs[index];
         mob.held = weapon;
         mob.effects.add(crate::simulation::effects::Effect::Nausea, 0, 200);

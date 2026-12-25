@@ -570,8 +570,6 @@ impl Game {
         self.entity_portals();
         let (entities, players) = self.entities_and_players();
         entities.refresh_player_references(players);
-        let others = self.levels.iter().chain(&self.across.held);
-        self.mobs.entities.forget_missing_bullet_targets(&self.world, others.map(|l| (&l.entities, &l.world)));
         self.mobs.entities.tell_mods(true);
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
         let phase = match self.dimension {
@@ -686,7 +684,9 @@ impl Game {
             self.mobs.entities.set_loot_players(views);
         }
         self.tick_siege(&ctx);
-        let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        let others = self.levels.iter().chain(&self.across.held).map(|l| (&l.entities, &l.world));
+        let mut events =
+            self.mobs.entities.update_world_with_levels(dt, &mut self.world, &ctx, self.difficulty, others);
         self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen

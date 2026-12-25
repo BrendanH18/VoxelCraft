@@ -79,6 +79,90 @@ fn only_a_missing_bullet_target_is_forgotten_on_a_running_tick() {
 }
 
 #[test]
+fn a_removed_or_replaced_mob_is_forgotten_on_the_bullets_first_tick() {
+    for lightning in [false, true] {
+        let mut c = Couch::travelling(if lightning { "bolt-target" } else { "removed-target" });
+        command(&mut c, "summon pig 2 64 2 {UUID:[I;1,2,3,4]}");
+        command(&mut c, "summon shulker_bullet 11 70 9 {Owner:[I;1,2,3,4],Target:[I;1,2,3,4],Steps:10,TXD:0.5d}");
+        let start = c.mobs.entities.shulker_bullets[0].pos;
+        let get_owner = "data get entity @e[type=shulker_bullet,limit=1] Owner";
+        let owner = command(&mut c, get_owner);
+        if lightning {
+            command(&mut c, "summon lightning_bolt 2 64 2");
+        } else {
+            // A removal between ticks leaves a cached local number.
+            c.mobs.entities.mobs.clear();
+        }
+        c.update_mobs(0.05);
+        if lightning {
+            assert_eq!(c.mobs.entities.mobs[0].kind, voxelcraft::entity::MobKind::ZombifiedPiglin);
+        }
+        let bullet = &c.mobs.entities.shulker_bullets[0];
+        assert_eq!(bullet.pos.x, start.x, "the bullet did not steer");
+        assert!(bullet.pos.y < start.y);
+        assert_eq!(command(&mut c, get_owner), owner);
+        let forgotten = "execute unless data entity @e[type=shulker_bullet,limit=1] Target";
+        assert_eq!(command(&mut c, forgotten), "Test passed");
+        command(&mut c, "summon cow 4 64 2 {UUID:[I;1,2,3,4]}");
+        c.update_mobs(0.05);
+        let origin = "execute as @e[type=shulker_bullet] on origin if entity @s[type=cow]";
+        assert!(command(&mut c, origin).starts_with("Test passed"));
+        assert_eq!(command(&mut c, forgotten), "Test passed");
+        assert_eq!(c.mobs.entities.shulker_bullets[0].pos.x, start.x);
+    }
+}
+
+#[test]
+fn a_dying_target_falls_out_of_steering_before_it_leaves_the_level() {
+    let mut c = Couch::travelling("dying-target");
+    command(&mut c, "summon cow 2 64 2 {UUID:[I;1,2,3,4]}");
+    command(&mut c, "summon shulker_bullet 11 70 9 {Owner:[I;1,2,3,4],Target:[I;1,2,3,4],Steps:10,TXD:0.5d}");
+    let start = c.mobs.entities.shulker_bullets[0].pos;
+    let get_target = "data get entity @e[type=shulker_bullet,limit=1] Target";
+    let target = command(&mut c, get_target);
+    command(&mut c, "kill @e[type=cow]");
+    c.update_mobs(0.05);
+    let bullet = &c.mobs.entities.shulker_bullets[0];
+    assert!(bullet.pos.y < start.y && bullet.pos.x == start.x);
+    assert_eq!(command(&mut c, get_target), target);
+    assert!(
+        command(&mut c, "execute as @e[type=shulker_bullet] on origin if entity @s[type=cow]").contains("Test passed")
+    );
+    c.mobs.entities.remove_targets(vec![voxelcraft::entity::targets::Key::Mob(0)]);
+    c.update_mobs(0.05);
+    assert_eq!(command(&mut c, "execute unless data entity @e[type=shulker_bullet,limit=1] Target"), "Test passed");
+}
+
+#[test]
+fn a_held_level_can_supply_a_target_and_frozen_or_inactive_bullets_wait() {
+    let mut c = Couch::travelling("held-target");
+    c.send_to_nether(SEAT);
+    command(&mut c, "summon marker 1 70 1 {UUID:[I;1,2,3,4]}");
+    command(&mut c, "execute in the_nether run summon shulker_bullet 11 70 9 {Target:[I;1,2,3,4]}");
+    let get = "execute in the_nether run data get entity @e[type=shulker_bullet,limit=1] Target";
+    let original = command(&mut c, get);
+    c.tick();
+    assert_eq!(command(&mut c, get), original, "the Overworld was held aside during the Nether tick");
+    command(&mut c, "kill @e[type=marker]");
+    c.tick_rate.set_frozen(true);
+    c.tick();
+    assert_eq!(command(&mut c, get), original);
+    c.tick_rate.set_frozen(false);
+    let i = c.level_index(Dimension::Nether).unwrap();
+    c.with_level(i, |g| {
+        g.world.set_simulation_players([]);
+        let pos = g.mobs.entities.shulker_bullets[0].pos;
+        assert!(!g.world.is_entity_ticking(pos.floor().as_ivec3()));
+        g.update_mobs(0.05);
+        assert_eq!(g.mobs.entities.shulker_bullets[0].pos, pos);
+    });
+    assert_eq!(command(&mut c, get), original);
+    c.tick();
+    assert!(!c.run_server_command(None, PermissionLevel::Owners, get).errors.is_empty());
+    assert_eq!(c.levels[i].entities.shulker_bullets.len(), 1);
+}
+
+#[test]
 fn a_seat_checks_the_tridents_owner_before_the_entity_tick() {
     let mut c = Couch::travelling("trident-refs");
     let host = player_uuid("Host");
@@ -114,4 +198,27 @@ fn a_restored_cloud_finds_the_host_after_the_credits() {
     c.world.load_test_column(IVec2::X, 63);
     c.update_mobs(0.05);
     assert_eq!(c.mobs.entities.clouds[0].owner, Some(PlayerId::HOST));
+}
+
+#[test]
+fn a_level_past_empty_time_waits_for_a_player_before_forgetting_the_target() {
+    let mut c = Couch::travelling("empty-target");
+    let i = c.level_index(Dimension::Nether).unwrap();
+    command(&mut c, "execute in the_nether run summon marker 1 70 1 {UUID:[I;1,2,3,4]}");
+    command(&mut c, "summon shulker_bullet 11 70 9 {Tags:[here],Target:[I;1,2,3,4]}");
+    command(&mut c, "execute in the_nether run summon shulker_bullet 11 70 9 {Tags:[away],Target:[I;4,3,2,1]}");
+    let here = "data get entity @e[tag=here,limit=1] Target";
+    let get = "execute in the_nether run data get entity @e[tag=away,limit=1] Target";
+    let marker = command(&mut c, here);
+    let original = command(&mut c, get);
+    c.levels[i].empty.0 = voxelcraft::world::tickets::EMPTY_TIME;
+    c.tick();
+    assert!(!c.levels[i].empty.running());
+    assert_eq!(command(&mut c, here), marker, "the inactive level still has its marker");
+    assert_eq!(command(&mut c, get), original);
+    c.send_to_nether(SEAT);
+    c.tick();
+    assert!(c.levels[i].empty.running());
+    assert_eq!(c.levels[i].entities.shulker_bullets.len(), 1);
+    assert!(!c.run_server_command(None, PermissionLevel::Owners, get).errors.is_empty());
 }

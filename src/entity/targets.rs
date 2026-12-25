@@ -592,11 +592,12 @@ impl Entities {
     pub fn remove_targets(&mut self, mut keys: Vec<Key>) {
         keys.sort_unstable();
         keys.dedup();
+        let mut removed = super::relations::RemovedMobs::default();
         // From the back, so earlier places stay good.
         for key in keys.into_iter().rev() {
             match key {
                 // v1.13 Track 6: `/kill` lets a mob die, a mod may discard it.
-                Key::Mob(i) => self.discard_mob(i),
+                Key::Mob(i) => self.discard_mob(i, &mut removed),
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {
@@ -620,6 +621,7 @@ impl Entities {
                 _ => {}
             }
         }
+        removed.detach(self);
     }
 
     /// The mob a key names.

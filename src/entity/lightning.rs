@@ -264,6 +264,7 @@ impl super::Entities {
                     self.thunder_hit_objects(bolt.pos);
                     let mut bowls = Vec::new();
                     let mut victims = Vec::new();
+                    let mut removed = super::relations::RemovedMobs::default();
                     for m in &mut self.mobs {
                         let (lo, hi) = m.shape().aabb(m.pos);
                         if !m.alive()
@@ -289,12 +290,12 @@ impl super::Entities {
                                 self.claimed_jobs.remove(&p);
                             }
                         }
-                        let old = m.uuid;
+                        let old = (m.kind, m.uuid);
                         if m.thunder_transform(bolt.id, world.rules.difficulty) {
                             if m.kind == MobKind::Witch {
                                 m.roll_handedness(&mut self.rng);
                             }
-                            self.conversions.record(old, m.uuid);
+                            self.conversions.replaced(old, m, &mut removed);
                             continue;
                         }
                         if m.kind == MobKind::Turtle {
@@ -325,6 +326,7 @@ impl super::Entities {
                             }
                         }
                     }
+                    removed.detach(self);
                     if let Some(player) = bolt.cause {
                         self.reports.to(player, Fact { others: victims, ..Trigger::ChanneledLightning.fact() });
                     }

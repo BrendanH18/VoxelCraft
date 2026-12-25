@@ -238,6 +238,17 @@ pub(super) const BULLET_SIZE: f64 = 0.3125;
 const BULLET_MAX_AGE: u32 = 20 * 60;
 
 impl Bullet {
+    /// Loaded bullets outside simulation distance wait, including their
+    /// unresolved Target. Unloaded bullets still expire in bullet_tick.
+    fn paused<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        let pos = self.pos.floor().as_ivec3();
+        !world.entity_ticking(pos) && world.loaded(pos)
+    }
+
+    pub(super) fn will_tick<W: MobWorld + ?Sized>(&self, dt: f64, world: &W) -> bool {
+        self.carry + dt.max(0.) + 1e-9 >= TICK && !self.paused(world)
+    }
+
     pub(crate) fn target_entity(&self) -> Option<super::trident::Owner> {
         super::projectile::owner_of(self.target, self.target_mob)
     }
@@ -609,6 +620,10 @@ impl Entities {
         while i < self.shulker_bullets.len() {
             let b = &mut self.shulker_bullets[i];
             b.previous_pos = b.pos;
+            if b.paused(world) {
+                i += 1;
+                continue;
+            }
             b.carry += dt.max(0.0);
             let ticks = ((b.carry + 1e-9) / TICK).floor();
             b.carry -= ticks * TICK;
@@ -651,19 +666,27 @@ impl Entities {
         // v1.2 Track 4: a bullet left bound by a tick no portal pass
         // followed (a test, a LAN replica) flies on.
         self.shulker_bullets[i].portal_bound = None;
-        let b = self.shulker_bullets[i].clone();
-        // Its target's feet and height while it lives (a player or, v1.2
-        // Track 2b, a mob).
+        let mut b = self.shulker_bullets[i].clone();
+        // A dying target or spectator cannot steer the bullet. Keep the
+        // local number while present, even on a new shot with no UUID yet.
+        // UUID-backed players can also be in another loaded level.
         let target = match (b.target, b.target_mob) {
             (Some(id), _) => {
-                ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator).map(|t| (t.pos, t.shape.height))
+                let player = ctx.players.iter().find(|t| t.id == id);
+                if player.is_none() && !b.target_uuid.is_some() {
+                    b.target = None;
+                }
+                player.filter(|t| t.alive && !t.spectator).map(|t| (t.pos, t.shape.height))
             }
             (None, Some(uid)) => {
-                self.mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| (m.pos, m.shape().height))
+                let mob = self.mobs.iter().find(|m| m.uid == uid);
+                if mob.is_none() {
+                    b.target_mob = None;
+                }
+                mob.filter(|m| m.alive()).map(|m| (m.pos, m.shape().height))
             }
             (None, None) => None,
         };
-        let mut b = b;
         b.age += 1;
         if b.age > BULLET_MAX_AGE
             || !world.loaded(b.pos.floor().as_ivec3())
@@ -673,8 +696,6 @@ impl Entities {
         }
         match target {
             None => {
-                b.target = None;
-                b.target_mob = None;
                 if !b.identity.no_gravity() {
                     b.vel.y -= BULLET_GRAVITY;
                 }

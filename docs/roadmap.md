@@ -4614,7 +4614,9 @@ track this build. Work is in progress on three parts.
   [Mob conversions and buckets](verification/2026-12-24-v1.15-conversions.md)
   keep the fields the new mob or item can carry. Each type supports a
   subset of the reference NBT fields.
-  Projectile owners keep their UUID through portal travel and saves.
+  Projectiles keep the original owner's UUID through mob conversions,
+  portal travel and saves. A shulker bullet forgets a missing target on
+  its first running tick.
   `execute on origin` can follow that UUID into another loaded level.
   A player named by UUID can claim a restricted drop on arrival, and
   active projectiles and clouds find that player again after a join or reload.

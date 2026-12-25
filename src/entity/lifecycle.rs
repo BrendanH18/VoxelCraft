@@ -181,9 +181,19 @@ impl Entities {
         ctx: &Ctx,
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
+        self.update_with_targets(dt, world, ctx, difficulty, &mut std::iter::empty())
+    }
+
+    /// The world tick supplies additional targets from outside this list.
+    pub(super) fn update_with_targets<W: MobWorld + ?Sized>(
+        &mut self,
+        dt: f64,
+        world: &W,
+        ctx: &Ctx,
+        difficulty: crate::simulation::difficulty::Difficulty,
+        other_targets: &mut dyn Iterator<Item = holder::Uuid>,
+    ) -> Vec<EntityEvent> {
         self.snapshot_positions();
-        // An owner named by a command may only just have been summoned.
-        self.refresh_mob_references();
         // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
@@ -265,6 +275,10 @@ impl Entities {
         self.raid_tick(dt, world, ctx, &mut events);
         self.happy_ghast_upkeep(dt, world, ctx);
         self.nautilus_upkeep(dt, world, ctx, &mut events);
+        // Lightning and the earlier passes can replace or remove a mob.
+        // Drop stale local numbers before checking for a missing Target.
+        self.refresh_mob_references();
+        self.forget_missing_bullet_targets(dt, world, other_targets);
         self.shulker_upkeep(dt, world, ctx, &mut events);
         self.trader_upkeep();
         // `Entity.hasMovedHorizontallyRecently`, from last update's positions.
@@ -343,6 +357,7 @@ impl Entities {
         }
         // v1.1 Track 2 (MOB-02a): what the mobs collide with as they move.
         let mut solids = self.mob_solids();
+        let mut removed = relations::RemovedMobs::default();
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
@@ -416,6 +431,7 @@ impl Entities {
                     self.particles.push(about_body(Kind::Poof, m.pos, m.shape(), 20, 0.0));
                 }
                 let dead = self.mobs.swap_remove(i);
+                removed.record(dead.uid, dead.uuid);
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
@@ -524,10 +540,10 @@ impl Entities {
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             super::solid::fill_mob_solids(i, &mut self.mobs[i], &solids);
-            let old = self.mobs[i].uuid;
+            let old = (self.mobs[i].kind, self.mobs[i].uuid);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
             // Water and snow conversions and zombie villager cures run in Mob::update.
-            self.conversions.record(old, self.mobs[i].uuid);
+            self.conversions.replaced(old, &self.mobs[i], &mut removed);
             self.refresh_mob_solid(i, &mut solids);
             if self.mobs[i].honey_sliding {
                 let pos = self.mobs[i].pos;
@@ -607,6 +623,7 @@ impl Entities {
             }
             i += 1;
         }
+        removed.detach(self);
         self.resolve_breeding_in(world);
         self.illager_after(dt, world, ctx, &mut events);
         self.mobs_pick_up_loot(&mut events);
@@ -615,7 +632,7 @@ impl Entities {
         self.resolve_strikes(ctx, &mut events);
         self.separate(dt, ctx, &mut events);
         self.position_undead_riders();
-        self.nether_upkeep(ctx, &mut events);
+        let zombified = self.nether_upkeep(ctx, &mut events);
         self.dolphin_items();
         // `TurtleLayEggGoal` places its clutch (`setBlockAndUpdate`) in the
         // update that clears the turtle's eggs, so a save can't fall between.
@@ -807,6 +824,9 @@ impl Entities {
                 _ => {}
             }
         }
+        // A piglin can loose a bolt in the tick it zombifies. Include
+        // the queued shot before any projectile checks for a hit.
+        zombified.detach(self);
         events.retain(|e| {
             !matches!(
                 e,

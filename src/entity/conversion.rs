@@ -6,6 +6,7 @@ use super::{
     Entities, Mob, MobKind, Rng,
     flags::Flag,
     holder::{Uuid, new_uuid},
+    relations::RemovedMobs,
 };
 use crate::scoreboard::Scoreboard;
 
@@ -142,6 +143,15 @@ impl Mob {
 pub(super) struct Conversions(Vec<(Uuid, Uuid)>);
 
 impl Conversions {
+    /// A kind change catches even an unobserved replacement, where both
+    /// UUIDs are still zero. A mooshroom's coat change keeps its identity.
+    pub(super) fn replaced(&mut self, (kind, id): (MobKind, Uuid), new: &Mob, removed: &mut RemovedMobs) {
+        if kind != new.kind {
+            removed.record(new.uid, id);
+            self.record(id, new.uuid);
+        }
+    }
+
     pub(super) fn record(&mut self, from: Uuid, to: Uuid) {
         if from.is_some() && from != to {
             self.0.push((from, to));
@@ -151,10 +161,16 @@ impl Conversions {
 
 impl Entities {
     pub(super) fn convert_mob(&mut self, index: usize, kind: MobKind) {
+        let mut removed = RemovedMobs::default();
+        self.convert_mob_in_batch(index, kind, &mut removed);
+        removed.detach(self);
+    }
+
+    pub(super) fn convert_mob_in_batch(&mut self, index: usize, kind: MobKind, removed: &mut RemovedMobs) {
         let m = &mut self.mobs[index];
-        let old = m.uuid;
+        let old = (m.kind, m.uuid);
         m.convert_to(kind);
-        self.conversions.record(old, m.uuid);
+        self.conversions.replaced(old, m, removed);
     }
 
     /// Settle changes before the next commands and before saving. Use the

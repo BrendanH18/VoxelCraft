@@ -18,6 +18,7 @@ use super::{Entities, Mob, PlayerId};
 
 mod references;
 pub(crate) use references::Reference;
+pub(super) use references::RemovedMobs;
 
 /// `/execute on`'s relations, as Java names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

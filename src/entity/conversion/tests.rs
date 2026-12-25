@@ -11,6 +11,8 @@ use crate::simulation::{difficulty::Difficulty, effects::Effect, lighting::Spawn
 use crate::world::{block::Block, terrain::Dimension};
 use glam::{DVec3, IVec3};
 
+mod references;
+
 const AT: DVec3 = DVec3::new(0.5, 1., 0.5);
 const OLD: Uuid = Uuid(0x123456789abcdef);
 

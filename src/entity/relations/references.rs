@@ -8,6 +8,38 @@ use super::{Entities, Key, Owner, Passing, PlayerId};
 use crate::entity::holder::{Uuid, new_uuid};
 use crate::world::World;
 
+/// Mobs discarded in one pass. A conversion reuses a vehicle number, but
+/// no projectile should follow that number to the replacement. Batch the
+/// work so even a group converting together visits the live shots once.
+#[derive(Default)]
+#[must_use = "detach the old mob references before the shots tick"]
+pub(in crate::entity) struct RemovedMobs(FxHashMap<u32, Uuid>);
+
+impl RemovedMobs {
+    pub(in crate::entity) fn record(&mut self, uid: u32, id: Uuid) {
+        if uid != 0 {
+            self.0.entry(uid).or_insert(id);
+        }
+    }
+
+    pub(in crate::entity) fn detach(mut self, e: &mut Entities) {
+        if self.0.is_empty() {
+            return;
+        }
+        for reference in e.mob_references() {
+            let Some(Owner::Mob(uid)) = reference.actor(e) else { continue };
+            let Some(old) = self.0.get_mut(&uid) else { continue };
+            let id = reference.uuid(e);
+            // A saved UUID is authoritative. For numeric-only shots
+            // allocate one identity for the departing mob, only if used.
+            if !id.is_some() && !old.is_some() {
+                *old = new_uuid();
+            }
+            reference.set(e, if id.is_some() { id } else { *old }, None);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Reference {
     Origin(Key),
@@ -205,41 +237,44 @@ impl Entities {
         }
     }
 
+    /// The local entity list can change up until the bullet tick. Borrow
+    /// only the rest of the loaded entities from the world and other levels.
+    pub(in crate::entity) fn other_bullet_targets<'a>(
+        world: &World,
+        others: impl Iterator<Item = (&'a Entities, &'a World)>,
+    ) -> impl Iterator<Item = Uuid> {
+        world.falling_blocks().iter().map(|f| f.identity.uuid).chain(others.flat_map(|(e, w)| {
+            e.command_targets(0)
+                .filter_map(move |k| e.target_uuid(k))
+                .chain(w.falling_blocks().iter().map(|f| f.identity.uuid))
+        }))
+    }
+
     /// Java 26.4.1 ShulkerBullet.tick forgets an unresolved Target on
     /// the first running tick. A remote entity or one the local steering
     /// code can't follow is still a valid target. Check all missing UUIDs
     /// together, visiting only live lists, and only when needed.
-    pub fn forget_missing_bullet_targets<'a>(
+    pub(in crate::entity) fn forget_missing_bullet_targets<W: crate::entity::MobWorld + ?Sized>(
         &mut self,
-        world: &World,
-        mut others: impl Iterator<Item = (&'a Entities, &'a World)>,
+        dt: f64,
+        world: &W,
+        others: &mut dyn Iterator<Item = Uuid>,
     ) {
-        let mut missing = self
-            .shulker_bullets
-            .iter()
-            .filter(|b| b.target_uuid.is_some() && b.target_entity().is_none())
-            .map(|b| b.target_uuid)
-            .collect::<FxHashSet<_>>();
+        let unresolved = |b: &crate::entity::shulker::Bullet| {
+            b.target_uuid.is_some() && b.target_entity().is_none() && b.will_tick(dt, world)
+        };
+        let mut missing =
+            self.shulker_bullets.iter().filter(|b| unresolved(b)).map(|b| b.target_uuid).collect::<FxHashSet<_>>();
         if missing.is_empty() {
             return;
         }
-        let mut found_all = |entities: &Entities, world: &World| {
-            let ids = entities
-                .command_targets(0)
-                .filter_map(|k| entities.target_uuid(k))
-                .chain(world.falling_blocks().iter().map(|f| f.identity.uuid));
-            for id in ids {
-                if missing.remove(&id) && missing.is_empty() {
-                    return true;
-                }
+        for id in self.command_targets(0).filter_map(|k| self.target_uuid(k)).chain(others) {
+            if missing.remove(&id) && missing.is_empty() {
+                return;
             }
-            false
-        };
-        if found_all(self, world) || others.any(|(e, w)| found_all(e, w)) {
-            return;
         }
         for b in &mut self.shulker_bullets {
-            if missing.contains(&b.target_uuid) {
+            if missing.contains(&b.target_uuid) && unresolved(b) {
                 b.target_uuid = Uuid::default();
             }
         }
@@ -267,8 +302,9 @@ impl Entities {
         }
     }
 
-    /// A loaded mob can return under a new uid. A list of shots and
-    /// their targets shares one index of the active mobs.
+    /// A loaded mob can return under a new uid. EntityReference tests
+    /// removal, not health. A dying owner is still present, and the
+    /// bullet's steering separately checks whether a target is alive.
     pub(in crate::entity) fn refresh_mob_references(&mut self) {
         let mut by_uuid = None;
         for reference in self.mob_references() {
@@ -284,7 +320,7 @@ impl Entities {
                 self.mobs
                     .iter()
                     .enumerate()
-                    .filter(|(_, m)| m.uuid.is_some() && m.alive())
+                    .filter(|(_, m)| m.uuid.is_some())
                     .map(|(i, m)| (m.uuid, i))
                     .collect::<FxHashMap<_, _>>()
             });
@@ -310,7 +346,7 @@ impl Entities {
             }
             let id = reference.uuid(self);
             let local = if id.is_some() {
-                destination.mobs.iter().position(|m| m.uuid == id && m.alive()).map(|i| {
+                destination.mobs.iter().position(|m| m.uuid == id).map(|i| {
                     if destination.mobs[i].uid == 0 {
                         destination.ensure_mob_ids();
                     }

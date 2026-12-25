@@ -95,9 +95,10 @@ impl Entities {
 
     /// `Entity.discard` for a mob: it leaves the level without dying, so it
     /// drops nothing. Its place goes to the last mob of the list.
-    pub(super) fn discard_mob(&mut self, i: usize) {
+    pub(super) fn discard_mob(&mut self, i: usize, removed: &mut super::relations::RemovedMobs) {
         if i < self.mobs.len() {
             let gone = self.mobs.swap_remove(i);
+            removed.record(gone.uid, gone.uuid);
             self.depart(&gone);
         }
     }
