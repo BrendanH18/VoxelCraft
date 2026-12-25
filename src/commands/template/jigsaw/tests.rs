@@ -134,6 +134,45 @@ fn jigsaw_named_start_rotates_joins_ignores_markers_and_falls_back_at_depth() {
 }
 
 #[test]
+fn a_jigsaw_piece_starts_the_composter_without_disturbing_the_fire_above_its_furnace() {
+    use crate::world::composter;
+    let workshop = r#"{
+      size:[1,3,1],palette:[
+        {Name:"minecraft:jigsaw",Properties:{orientation:"down_north"}},
+        {Name:"minecraft:composter",Properties:{level:"7"}},
+        {Name:"minecraft:furnace"}],
+      blocks:[
+        {pos:[0,0,0],state:0,nbt:{name:"demo:start",final_state:"minecraft:stone"}},
+        {pos:[0,1,0],state:1},
+        {pos:[0,2,0],state:2,nbt:{Items:[{Slot:0b,id:"minecraft:raw_iron"}]}}
+      ]}"#;
+    let pool = pool(single("machine"), "empty");
+    with_pack("known-shapes", &[("root", pool)], &[("machine", workshop)], |s| {
+        let furnace = POS + IVec3::Y;
+        let fire = furnace + IVec3::Y;
+        for (command, after) in [
+            ("place template demo:machine 7 89 7 none none 1.0 0 strict", 7),
+            ("place jigsaw demo:root demo:start 1", 8),
+        ] {
+            let w = &mut *s.levels[0].world;
+            w.place_by_command(POS, Block::AIR, true);
+            w.set_block(furnace, Block::STONE);
+            w.set_block(fire, Block::FIRE);
+            let reply = run(s, command);
+            assert!(reply.errors.is_empty(), "{command}: {reply:?}");
+            let w = &mut *s.levels[0].world;
+            assert_eq!(w.get_block(fire), Some(Block::FIRE));
+            assert_eq!(w.container_stack(furnace, 0).unwrap().item, crate::item::Item::RAW_IRON);
+            assert_eq!(w.get_block(POS), Some(composter::state(7)));
+            for _ in 0..20 {
+                w.tick_redstone();
+            }
+            assert_eq!(w.get_block(POS), Some(composter::state(after)), "{command}");
+        }
+    });
+}
+
+#[test]
 fn jigsaw_editor_starts_in_front_keeps_turned_connectors_and_saves_their_data() {
     tower("edit", |s| {
         let cell = POS + IVec3::Z;

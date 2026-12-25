@@ -2264,6 +2264,43 @@ mod tests {
         put(w, p, b);
     }
 
+    #[test]
+    fn known_shapes_can_still_run_on_place_but_strict_writes_do_not() {
+        use crate::world::{composter, copper, frog_blocks, frosted_ice, pumpkin_blocks, scaffolding, sniffer_egg};
+        let rod = copper::encode(copper::Copper {
+            family: copper::Family::Rod,
+            stage: copper::Stage::Oxidized,
+            local: 12,
+            waxed: false,
+        });
+        let mut w = world();
+        for b in [
+            sniffer_egg::EGG,
+            frog_blocks::FROGSPAWN,
+            frosted_ice::FIRST,
+            rod,
+            composter::state(7),
+            scaffolding::state(7, true, false),
+        ] {
+            assert!(w.place_by_command(AT, b, true));
+            assert_eq!(w.get_block(AT), Some(b));
+            assert!(!w.redstone_tick_scheduled(AT), "{b:?}");
+            assert!(w.place_by_command(AT, Block::AIR, true));
+            assert!(w.edit_exact_flags(AT, b, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
+            assert_eq!(w.get_block(AT), Some(b));
+            assert!(w.redstone_tick_scheduled(AT), "{b:?}");
+            assert!(w.place_by_command(AT, Block::AIR, true));
+        }
+        assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, true));
+        assert!(w.golem_heads.is_empty());
+        assert!(w.place_by_command(AT, Block::FIRE, true));
+        assert!(w.fire_ticks(&|_| true).is_empty());
+        assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, false));
+        assert_eq!(w.golem_heads, [AT]);
+        assert!(w.edit_exact_flags(AT, Block::FIRE, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
+        assert_eq!(w.fire_ticks(&|_| true).len(), 1);
+    }
+
     /// R15d (AUT-01a): `/setblock` of a powered lever places it with
     /// `UPDATE_CLIENTS` and runs `updateNeighboursOnBlockSet`: only its own
     /// six neighbours hear it, so a lamp beside the block it stands on
