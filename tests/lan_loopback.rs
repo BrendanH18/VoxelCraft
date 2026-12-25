@@ -83,7 +83,22 @@ fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
     host.players.get_mut("Other").unwrap().player.pos = DVec3::new(2., 151., 0.5);
     let mut input = |host: &mut HeadlessHost, sequence, selected, yaw, buttons| {
         builder.send(Packet::Input(Input { sequence, selected, yaw, buttons, ..Default::default() })).unwrap();
-        until(host, &mut builder, |p| matches!(p, Packet::State(s) if s["sequence"] == sequence));
+        if buttons == 0 {
+            until(host, &mut builder, |p| matches!(p, Packet::State(s) if s["sequence"] == sequence));
+            return;
+        }
+        // Read the first swing at the host. Waiting for the reply to
+        // cross the socket can repeat the attack with an updated view.
+        assert_ne!(host.players["Builder"].player.yaw, yaw);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            host.step().unwrap();
+            if host.players["Builder"].player.yaw == yaw {
+                break;
+            }
+            assert!(Instant::now() < deadline, "attack did not arrive");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     };
     input(&mut host, 1, 0, std::f32::consts::FRAC_PI_2, 0);
     input(&mut host, 2, 1, 0., 8);
@@ -92,7 +107,7 @@ fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
     assert_eq!(a.inventory.get(1), Some(tool));
     assert_eq!(a.debug_stick_message, None);
 
-    // Turn through the other player on release. The first attack back
+    // Keep facing the other player on release. The first attack back
     // toward a clear log should also use the new aim immediately.
     input(&mut host, 3, 1, 0., 0);
     assert!(host.world.set_block(IVec3::new(0, 152, 3), Block::LOG));
