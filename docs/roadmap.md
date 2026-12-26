@@ -93,8 +93,9 @@ known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 **1.15 includes all three parts of [Worlds made by players](#v115-proposal).**
 [Try a workshop or a moonlit observatory](custom-dimensions.md)
 to explore a new level. The [combined checks](verification/2026-12-25-v1.15-integration.md#combined-results)
-cover input, travel, rendering and saves. This build is unreleased.
-Owner play remains open.
+cover input, travel, rendering and saves. [Checks during review](verification/2026-12-25-v1.15-integration.md#checks-during-pr-review)
+also cover silent goat jumps, the view through barriers and personal respawns.
+This build is unreleased. Owner play remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
