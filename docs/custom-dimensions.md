@@ -6,6 +6,11 @@ inventory when you travel between them. They share the world's seed and
 game rules. Each level has its own terrain, entities, border, forced
 chunks and save folder.
 
+Use VoxelCraft's built-in terrain generators and biomes. Packs can mix
+them and set the rules, sky and sounds for each level. A pack selection
+that adds levels and defines its own noise, features or biomes will
+fail to load. See [limits and recovery](#limits-and-recovery).
+
 ## Try the blue workshop
 
 1. Copy the [workshop folder](../examples/datapacks/workshop) into

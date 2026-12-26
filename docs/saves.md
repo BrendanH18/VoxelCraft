@@ -619,7 +619,7 @@ Bug** button is left out.
 | Check | Where it runs |
 | --- | --- |
 | Start, build and save a world, quit by closing the window, reopen and quit again, on Linux | `tools/save_fixtures/cycle-current.sh` on Boat (Linux has no release package, so this is the `ci` source build) |
-| Install the two ZIP examples, save two players in different levels, back up the world and rejoin in reverse order | [Custom level save cycle](verification/2026-12-25-v1.15-integration.md#installable-examples-and-a-new-desktop-session) on Boat, including a comparison of the backup with the first save |
+| Install the two ZIP examples, save two players in different levels, back up the world and rejoin in reverse order | [Custom level save cycle](verification/2026-12-25-v1.15-integration.md#installable-examples-and-a-new-desktop-session) on Boat and [the same trip in a 1.14 world](verification/2026-12-25-v1.15-integration.md#bringing-a-114-world-into-115). Each backup is compared with the save. |
 | The same cycle for every tagged release v0.8.0–v0.18 | `tools/save_fixtures/run-tag.sh` on Boat, once per tag; its results are the fixtures |
 | A world built and saved in the Nether and the End by v0.18 (v1.0 R17) | `tools/save_fixtures/make-dimension-fixture.sh v0.18` on Boat (after `build-tag.sh v0.18`); its result is `tests/fixtures/saves/dimensions-v0.18`, checked by `tests/save_dimensions.rs` |
 | Windows install, reinstall, the updater's install and rollback, and uninstall keeping a save | CI's Windows installer job ([releases](releases.md#manual-validation-before-publishing)) |

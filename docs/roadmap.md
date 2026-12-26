@@ -90,10 +90,11 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The owner accepted the 62
 known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
-**Work on 1.15 began on 2026-12-24.** The owner asked for the next
-part of the plan. [Worlds made by players](#v115-proposal) follows the
-1.14 draft. [Try a workshop or a moonlit observatory](custom-dimensions.md)
-for examples of a pack and a mod that add levels.
+**1.15 includes all three parts of [Worlds made by players](#v115-proposal).**
+[Try a workshop or a moonlit observatory](custom-dimensions.md)
+to explore a new level. The [combined checks](verification/2026-12-25-v1.15-integration.md#combined-results)
+cover input, travel, rendering and saves. This build is unreleased.
+Owner play remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
@@ -920,7 +921,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 and [1.12](delivery-records.md#published-updates) shipped on 2026-12-24 UTC |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23. Included in the [1.14 tag](delivery-records.md#114-release-preparation) |
 | v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. Tagged [1.14](delivery-records.md#114-release-preparation) at `9ae5c4f8` on 2026-12-24 with v1.13. Publication and the owner's play remain separate |
-| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | In progress on the 1.15.0 build, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) |
+| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | Implemented, unverified. Version 1.15.0, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) and [combined results](verification/2026-12-25-v1.15-integration.md#combined-results). DEF-03 and DEF-05 remain Partial. |
 
 Notes:
 
@@ -4574,10 +4575,11 @@ generation, and everything in the proposal below.
 
 ### v1.15 plan · Worlds made by players
 
-The [scouting notes](verification/2026-12-22-v1.15-scouting.md) predate
-v1.14's integration. The [ID reservations](architecture.md#v115-id-reservations)
-and [integration record](verification/2026-12-24-v1.15-integration.md)
-track this build. Work is in progress on three parts.
+Work began on 2026-12-24, after the [scouting notes](verification/2026-12-22-v1.15-scouting.md)
+and v1.14's integration. All three parts are in the 1.15.0 build.
+See the [ID reservations](architecture.md#v115-id-reservations),
+[integration record](verification/2026-12-24-v1.15-integration.md)
+and [combined checks](verification/2026-12-25-v1.15-integration.md).
 
 - **Custom dimensions** use data packs and mods to make new levels on
   VoxelCraft's own terrain (FE-01). The first integrated changes cover
@@ -4606,7 +4608,9 @@ track this build. Work is in progress on three parts.
   and entities. [Crafters, shelves and campfires](verification/2026-12-24-v1.15-structure-machines.md)
   keep their saved state under strict placement. [Scheduled block ticks](verification/2026-12-25-v1.15-placement.md)
   follow the source area of a clone. A strict paste can also leave a
-  block idle across a restart. [Jukeboxes and chiseled bookshelves](verification/2026-12-25-v1.15-jukebox.md)
+  block idle across a restart. A [retracting piston](verification/2026-12-25-v1.15-placement.md#what-supports-a-block-during-retraction)
+  keeps its stationary face for redstone, attachments and wall shapes.
+  [Jukeboxes and chiseled bookshelves](verification/2026-12-25-v1.15-jukebox.md)
   keep the block properties and their contents separately. Saved
   [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
   can run after a reload. A pass admits up to eight pulses sharing a
@@ -4631,14 +4635,18 @@ track this build. Work is in progress on three parts.
   active projectiles and clouds find that player again after a join or reload.
   [Mods](mods.md#entity) can find falling blocks, projectiles and clouds
   and change them using the UUIDs command selectors return.
-  The test blocks remain outside this build.
+  [Debug Mode](gameplay.md#debug-mode) now has a barrier floor and
+  shows the new states in the grid. The test blocks remain outside
+  this build.
 - **Independent controller and CLI players** can stay behind when the
   host travels. Controls, menus, commands and sounds follow each player
   into their own level. Each profile saves its last level. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
   can also travel without the host. [Split screens](verification/2026-12-24-v1.15-split-views.md)
   keep each player's place in the window through loading and credits.
   The game streams each visible level once, even when several players
-  share it.
+  share it. The [workshop and observatory](verification/2026-12-25-v1.15-integration.md#player-input-travel-and-capture-timing)
+  exercise separate levels, saving and reconnecting two controllers
+  in reverse order.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

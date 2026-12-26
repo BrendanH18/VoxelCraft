@@ -7,7 +7,8 @@
 - [Roadmap](roadmap.md): authoritative scope, dependencies and completion criteria.
 - [Worlds made by players](verification/2026-12-24-v1.15-integration.md)
   tracks the v1.15 work on custom dimensions, map making, entities
-  and independent split-screen and CLI travel.
+  and independent split-screen and CLI travel. The [combined results](verification/2026-12-25-v1.15-integration.md#combined-results)
+  include the latest rendering checks and the [upgrade from 1.14](verification/2026-12-25-v1.15-integration.md#bringing-a-114-world-into-115).
 - The [three-month build](roadmap.md#three-month-build) and its
   [integration record](verification/2026-12-21-three-month-build.md)
   cover pack recovery, released saves, multiplayer and gameplay changes
