@@ -219,6 +219,150 @@ fn destroyable_blocks_in_the_path_break_and_drop() {
     assert!(!w.drops.is_empty(), "the cobweb dropped");
 }
 
+/// Slime drags the block at `q` sideways. No other moving block takes
+/// its place. PistonBaseBlock writes air with flags 82, then sends its shapes.
+fn side_push(block: Block) -> (World, IVec3) {
+    let mut w = world();
+    let q = O + IVec3::X + IVec3::Y;
+    put(&mut w, O, r::piston(EAST, false, false));
+    put(&mut w, O + IVec3::X, SLIME_BLOCK);
+    if block != Block::AIR {
+        put(&mut w, q, block);
+    }
+    (w, q)
+}
+
+fn start_side_push(w: &mut World, q: IVec3) {
+    put(w, O - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(w, 1);
+    assert_eq!(w.get_block(q), Some(Block::AIR));
+    assert_eq!(w.get_block(q + IVec3::X), Some(r::MOVING));
+}
+
+#[test]
+fn vacated_support_puts_out_fire_immediately() {
+    let (mut w, q) = side_push(Block::STONE);
+    put(&mut w, q + IVec3::Y, Block::FIRE);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::FIRE));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::AIR));
+}
+
+#[test]
+fn vacated_support_wakes_scaffolding_on_the_next_tick() {
+    use voxelcraft::world::scaffolding;
+
+    let (mut w, q) = side_push(Block::STONE);
+    let supported = scaffolding::state(0, false, false);
+    put(&mut w, q + IVec3::Y, supported);
+    ticks(&mut w, 2); // Let the placement tick run while supported.
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(supported));
+    ticks(&mut w, 1);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::AIR));
+}
+
+#[test]
+fn vacated_stairs_straighten_a_corner() {
+    use voxelcraft::world::{block::Facing, slab_stair_states as steps};
+
+    let stairs = |f| steps::with_facing(Block::STONE_STAIRS, f).unwrap();
+    let (mut w, q) = side_push(Block::AIR);
+    let corner = q + IVec3::Z;
+    put(&mut w, corner, stairs(Facing::South));
+    put(&mut w, q, stairs(Facing::East));
+    let shape = |w: &World| w.get_block(corner).and_then(steps::stairs).unwrap().shape;
+    assert_eq!(shape(&w), steps::StairShape::OuterLeft);
+    start_side_push(&mut w, q);
+    assert_eq!(shape(&w), steps::StairShape::Straight);
+}
+
+#[test]
+fn vacated_stone_restores_the_adjacent_wall_post() {
+    use voxelcraft::world::wall_states;
+
+    let (mut w, q) = side_push(Block::STONE);
+    let wall = q + IVec3::Z;
+    put(&mut w, wall + IVec3::Z, Block::STONE);
+    put(&mut w, wall, Block::COBBLESTONE_WALL);
+    assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(true));
+}
+
+#[test]
+fn vacated_magma_stops_the_geyser_above_it() {
+    use voxelcraft::world::gen5_blocks::{Potent, potent};
+
+    let (mut w, q) = side_push(Block::MAGMA);
+    put(&mut w, q + IVec3::Y, potent(Potent::Dry));
+    put(&mut w, q + IVec3::Y * 2, Block::WATER);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(potent(Potent::Dormant)));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(potent(Potent::Wet)));
+}
+
+#[test]
+fn coral_losing_water_to_a_piston_has_a_death_tick() {
+    use voxelcraft::world::overworld_blocks::coral;
+
+    let live = coral(2, 0, false).with_water(false);
+    for vacated in [false, true] {
+        let (mut w, q) = if vacated {
+            side_push(Block::STONE_STAIRS.with_water(true))
+        } else {
+            let mut w = world();
+            put(&mut w, O, r::piston(EAST, false, false));
+            put(&mut w, O + IVec3::X, Block::WATER);
+            (w, O + IVec3::X)
+        };
+        let fan = q + IVec3::Z;
+        put(&mut w, fan - IVec3::Y, Block::STONE);
+        put(&mut w, fan, live);
+        assert!(w.get_block(q).unwrap().holds_water());
+        put(&mut w, O - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 59);
+        assert!(!w.get_block(q).unwrap().holds_water());
+        assert_eq!(w.get_block(fan), Some(live));
+        ticks(&mut w, 42);
+        assert_eq!(w.get_block(fan), Some(coral(2, 0, true)), "vacated={vacated}");
+    }
+}
+
+#[test]
+fn vacated_log_cuts_off_leaves() {
+    use voxelcraft::world::growth_states::{Leaf, leaf};
+
+    let (mut w, q) = side_push(Block::LOG);
+    put(&mut w, q + IVec3::Y, Block::LEAVES);
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Y).and_then(leaf), Some(Leaf::Natural));
+    start_side_push(&mut w, q);
+    ticks(&mut w, 2);
+    assert_eq!(w.get_block(q + IVec3::X), Some(Block::LOG));
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Y).and_then(leaf), Some(Leaf::CutOff));
+}
+
+#[test]
+fn a_leaf_destroyed_in_a_pistons_path_cuts_off_the_far_leaves() {
+    use voxelcraft::world::growth_states::{Leaf, leaf};
+
+    let mut w = world();
+    let q = O + IVec3::X;
+    put(&mut w, O, r::piston(EAST, false, false));
+    put(&mut w, q - IVec3::Z, Block::LOG);
+    put(&mut w, q, Block::LEAVES);
+    put(&mut w, q + IVec3::Z, Block::LEAVES);
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Z).and_then(leaf), Some(Leaf::Natural));
+    put(&mut w, O - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 1);
+    assert_eq!(w.get_block(q), Some(r::MOVING));
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Z).and_then(leaf), Some(Leaf::CutOff));
+}
+
 /// A standing body for traces: a player-sized box with no gravity of its
 /// own, so only pistons move it.
 struct Body {

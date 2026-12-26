@@ -145,7 +145,7 @@ impl World {
         flags: u16,
     ) -> bool {
         if has_data {
-            self.place_copy_barrier(p, block);
+            self.place_copy_barrier(p, block, flags & flags::UPDATE_KNOWN_SHAPE != 0);
         }
         self.contains_y(p.y)
             && self.get_block(p).is_some_and(|old| old != block)

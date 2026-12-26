@@ -760,7 +760,7 @@ impl Server<'_> {
         if *mode == CloneMode::Move {
             let world = &mut *self.levels[from].world;
             for &p in &sources {
-                world.place_by_command(p, Block::BARRIER, true);
+                world.place_copy_barrier(p, Block::AIR, *strict);
             }
             for p in sources {
                 world.remove_move_barrier(p, *strict);
@@ -778,7 +778,7 @@ impl Server<'_> {
         // fresh data and the final non-strict neighbour notification.
         let world = &mut *self.levels[to].world;
         for (q, b, ..) in destinations().rev() {
-            world.place_copy_barrier(q, b);
+            world.place_copy_barrier(q, b, *strict);
         }
         ticks.restore_destinations(world);
         let mut count = 0;

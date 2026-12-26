@@ -1923,7 +1923,10 @@ impl World {
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, update: order::ShapeUpdate) {
-        let order::ShapeUpdate { toward, flags, limit, .. } = update;
+        let order::ShapeUpdate { toward, neighbor, flags, limit } = update;
+        if b == Block::AIR {
+            return;
+        }
         if b == Block::WATER && toward == IVec3::NEG_Y {
             return self.start_water_column(p);
         }
@@ -1932,6 +1935,28 @@ impl World {
         }
         if self.growth_shape_update(p, b, update) {
             return;
+        }
+        if super::overworld_flora::live_coral_plant(b) {
+            return self.schedule_coral_death(p);
+        }
+        // The sender may already have been cleared with UPDATE_KNOWN_SHAPE
+        // by a piston, clone or structure. The receiver handles the new
+        // neighbour regardless of what occupied that cell in between.
+        if toward.y == 0 {
+            // StairBlock.getStairsShape reads the current layout. A chest
+            // compares the state carried by the update on its partner side.
+            let shaped = super::slab_stair_states::reshaped(b, |d| self.get_block(p + d.offset()));
+            if shaped != b {
+                self.set_block_limited(p, shaped, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+                return;
+            }
+            if let Some(neighbor) = neighbor
+                && let Some(dir) = Facing::from_offset(toward)
+                && let Some(next) = super::double_chest::reshaped(b, dir, neighbor)
+            {
+                self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+                return;
+            }
         }
         match r::component(b) {
             // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
@@ -2371,7 +2396,7 @@ mod tests {
         let mut copied = CopiedTicks::default();
         for p in [fresh, existing] {
             copied.capture(&w, AT, p, Block::FIRE);
-            w.place_copy_barrier(p, Block::FIRE);
+            w.place_copy_barrier(p, Block::FIRE, false);
             assert!(w.place_by_command(p, Block::FIRE, true));
         }
         copied.apply(&mut w);

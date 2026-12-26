@@ -41,7 +41,16 @@ impl World {
     /// StructureTemplate and CloneCommands replace a cell with a barrier
     /// before installing its final state. LevelTicks keeps any existing
     /// (position, block) entry, so a copied tick cannot replace it.
-    pub(crate) fn place_copy_barrier(&mut self, p: IVec3, next: Block) {
+    pub(crate) fn place_copy_barrier(&mut self, p: IVec3, next: Block, strict: bool) {
+        // Natural leaves remember connectivity, not exact distances.
+        // Only the final state sends updates, by which time the previous
+        // route through this cell is no longer visible.
+        if !strict
+            && next != Block::BARRIER
+            && let Some(old) = self.get_block(p)
+        {
+            self.track_lost_leaf_support(p, old, next);
+        }
         let tick = self.existing_tick(p, next);
         self.place_by_command(p, Block::BARRIER, true);
         if let Some(tick) = tick {

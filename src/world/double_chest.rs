@@ -540,20 +540,6 @@ impl World {
             self.container_changed(q);
         }
     }
-
-    /// `ChestBlock.updateShape` for the chests beside a changed cell.
-    pub(super) fn reshape_chests_beside(&mut self, p: IVec3, old: Block, block: Block, sync: bool) {
-        if shape_key(old) == shape_key(block) {
-            return;
-        }
-        for f in Facing::ALL {
-            let n = p + f.offset();
-            let Some(chest) = self.get_block(n).filter(|&b| state(b).is_some()) else { continue };
-            if let Some(shaped) = reshaped(chest, f.opposite(), block) {
-                self.edit(n, shaped, sync);
-            }
-        }
-    }
 }
 
 #[cfg(test)]

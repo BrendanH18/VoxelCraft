@@ -2221,17 +2221,12 @@ impl World {
             self.track_sniffer_egg(p, old, block);
             self.track_frosted_ice(p, old, block);
         }
-        if update_shapes && old != block {
-            self.check_frogspawn_support(p);
-        }
         // LevelChunk.setBlockState removes the old block entity even when
         // a command suppresses its preRemoveSideEffects. Apply this at
         // the source so neither off-cell drops nor stored XP escape.
         let side_effects = flags & redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
         self.track_jukebox(p, old, block, side_effects);
-        if update_shapes && old != block {
-            self.scaffolding_changed(p);
-        } else if on_place && old != block && scaffolding::is_scaffolding(block) {
+        if on_place && !update_shapes && old != block && scaffolding::is_scaffolding(block) {
             self.schedule_redstone(p, 1, 0);
         }
         self.track_automation(p, old, block);
@@ -2272,19 +2267,10 @@ impl World {
         self.track_conduit(p, old, block);
         // v0.16 Track H: potent sulfur's block entity and `updateShape`.
         self.track_potent_sulfur(p, old, block);
-        if old != block && update_shapes {
-            self.potent_sulfur_neighbours(p);
-            self.speleothem_neighbours(p);
-        }
         if update_shapes {
-            self.track_leaves(p, old, block);
-            self.extinguish_unsupported_fire(p);
+            self.update_support_shapes(p, old, block);
         }
         self.reheight_and_remesh(p, old, block, sync);
-        if update_shapes {
-            self.reshape_stairs_beside(p, old, block, sync);
-            self.reshape_chests_beside(p, old, block, sync);
-        }
         if update_shapes && walls == WallUpdates::Start {
             self.reshape_walls_beside(p, old, block, sync);
         }
@@ -2296,13 +2282,6 @@ impl World {
         if update_shapes && overworld_flora::live_coral_plant(block) {
             self.schedule_coral_death(p);
         }
-        if update_shapes && old.holds_water() && !block.holds_water() {
-            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
-                if self.get_block(p + d).is_some_and(overworld_flora::live_coral_plant) {
-                    self.schedule_coral_death(p + d);
-                }
-            }
-        }
         // `Level.setBlock`'s neighbour and shape updates, after every other
         // effect of the edit is in place.
         if old != block {
@@ -2311,24 +2290,18 @@ impl World {
         true
     }
 
-    /// Java's `StairBlock.updateShape`: stairs beside a changed cell take the
-    /// corner shape their horizontal neighbours give them. A stairs shape
-    /// depends only on which neighbours are stairs and their facing and
-    /// half, so other changes (fluids, waterlogging, a shape change) skip
-    /// the lookups.
-    fn reshape_stairs_beside(&mut self, p: IVec3, old: Block, block: Block, sync: bool) {
-        let key = |b: Block| slab_stair_states::stairs(b).map(|s| (s.facing, s.top));
-        if key(old) == key(block) {
-            return;
+    /// Local support and distance checks that run once per changed cell.
+    /// Pistons defer these along with the six directional updates until
+    /// every cell left behind by the move is empty.
+    fn update_support_shapes(&mut self, p: IVec3, old: Block, block: Block) {
+        if old != block {
+            self.check_frogspawn_support(p);
+            self.scaffolding_changed(p);
+            self.potent_sulfur_neighbours(p);
+            self.speleothem_neighbours(p);
         }
-        for f in block::Facing::ALL {
-            let n = p + f.offset();
-            let Some(stairs) = self.get_block(n).filter(|&b| key(b).is_some()) else { continue };
-            let shaped = slab_stair_states::reshaped(stairs, |d| self.get_block(n + d.offset()));
-            if shaped != stairs {
-                self.edit(n, shaped, sync);
-            }
-        }
+        self.track_leaves(p, old, block);
+        self.extinguish_unsupported_fire(p);
     }
 
     /// Java's `Block.updateFromNeighbourShapes` for a block set without its

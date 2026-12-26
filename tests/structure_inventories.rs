@@ -362,6 +362,120 @@ fn chest_slots_remain_physical_and_loot_stays_pending_beside_machine_state() {
     assert_eq!(shulker_box::contents(&g.world.drops[0].1)[26], Some(Stack::new(Item::EMERALD, 7)));
 }
 
+// Each operation silently installs a temporary barrier at DST. A
+// non-strict final write must still update the neighbours of the block
+// that used to be there. Include the source cleared by a move.
+fn replace_through_barrier(name: &str, prepare: impl Fn(&mut World), check: impl Fn(&mut World, bool, &str)) {
+    for (cmd, strict) in [
+        ("clone 5 80 4 5 80 4 5 80 8 strict", true),
+        ("clone 5 80 8 5 80 8 5 80 12 strict move", true),
+        ("place template test:inventory 5 80 8 none none 1.0 0 strict", true),
+        ("clone 5 80 4 5 80 4 5 80 8", false),
+        ("clone 5 80 8 5 80 8 5 80 12 move", false),
+        ("place template test:inventory 5 80 8", false),
+    ] {
+        let mut g = Game::new(name);
+        if cmd.starts_with("place") {
+            g.ok("setblock 5 80 4 barrel{Items:[{Slot:0b,id:'minecraft:diamond'}]}");
+            g.save(IVec3::ONE);
+        } else {
+            g.ok("setblock 5 80 4 stone");
+        }
+        prepare(&mut g.world);
+        g.ok(cmd);
+        check(&mut g.world, strict, cmd);
+    }
+}
+
+#[test]
+fn replacing_a_chest_half_through_a_barrier_updates_its_partner() {
+    use voxelcraft::world::double_chest::{self, ChestState, ChestType, Kind};
+
+    let other = DST + IVec3::X;
+    let half = |ty| double_chest::block(ChestState { kind: Kind::Plain, facing: Facing::North, ty, wet: false });
+    replace_through_barrier(
+        "barrier-chests",
+        |w| {
+            w.set_block(DST, half(ChestType::Left));
+            w.set_block(other, half(ChestType::Right));
+            assert_eq!(w.chest_partner(DST), Some(other));
+            w.chest_mut(other).unwrap().slots[0] = Some(Stack::new(Item::EMERALD, 4));
+        },
+        |w, strict, cmd| {
+            let ty = if strict { ChestType::Right } else { ChestType::Single };
+            assert_eq!(w.get_block(other), Some(half(ty)), "{cmd}");
+            assert_eq!(w.chest(other).unwrap().slots[0], Some(Stack::new(Item::EMERALD, 4)), "{cmd}");
+        },
+    );
+}
+
+#[test]
+fn replacing_stairs_through_a_barrier_updates_the_corner() {
+    use voxelcraft::world::slab_stair_states as steps;
+
+    let corner = DST + IVec3::Z;
+    let shape = |w: &World| w.get_block(corner).and_then(steps::stairs).unwrap().shape;
+    replace_through_barrier(
+        "barrier-stairs",
+        |w| {
+            w.set_block(corner, steps::with_facing(Block::STONE_STAIRS, Facing::South).unwrap());
+            w.set_block(DST, steps::with_facing(Block::STONE_STAIRS, Facing::East).unwrap());
+            assert_eq!(shape(w), steps::StairShape::OuterLeft);
+        },
+        |w, strict, cmd| {
+            let want = if strict { steps::StairShape::OuterLeft } else { steps::StairShape::Straight };
+            assert_eq!(shape(w), want, "{cmd}");
+        },
+    );
+}
+
+#[test]
+fn replacing_a_log_through_a_barrier_updates_adjacent_leaves() {
+    use voxelcraft::world::growth_states::{Leaf, leaf};
+
+    let at = DST + IVec3::X;
+    replace_through_barrier(
+        "barrier-log",
+        |w| {
+            w.set_block(DST, Block::LOG);
+            w.set_block(at, Block::LEAVES);
+            w.finish_leaves();
+            assert_eq!(w.get_block(at).and_then(leaf), Some(Leaf::Natural));
+        },
+        |w, strict, cmd| {
+            w.finish_leaves();
+            let want = if strict { Leaf::Natural } else { Leaf::CutOff };
+            assert_eq!(w.get_block(at).and_then(leaf), Some(want), "{cmd}");
+        },
+    );
+}
+
+#[test]
+fn replacing_water_through_a_barrier_starts_the_coral_timer() {
+    use voxelcraft::world::overworld_blocks::coral;
+
+    let at = DST + IVec3::X;
+    let live = coral(2, 0, false).with_water(false);
+    replace_through_barrier(
+        "barrier-coral",
+        |w| {
+            w.set_block(DST, Block::WATER);
+            w.set_block(at - IVec3::Y, Block::STONE);
+            w.set_block(at, live);
+        },
+        |w, strict, cmd| {
+            for _ in 0..59 {
+                w.tick_redstone();
+            }
+            assert_eq!(w.get_block(at), Some(live), "{cmd}");
+            for _ in 59..100 {
+                w.tick_redstone();
+            }
+            assert_eq!(w.get_block(at), Some(if strict { live } else { coral(2, 0, true) }), "{cmd}");
+        },
+    );
+}
+
 #[test]
 fn a_double_chest_serializes_each_half_once_and_commands_cannot_cross_the_seam() {
     use voxelcraft::world::double_chest::{self, ChestState, ChestType, Kind};

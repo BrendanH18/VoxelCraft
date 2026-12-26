@@ -129,9 +129,7 @@ impl World {
         let moved = r::piston(facing_of_java(b1).unwrap_or(facing), sticky, false);
         self.add_moving(p, moved, facing, false, true, flags::KNOWN);
         self.update_neighbors_from(p, r::MOVING);
-        for d in UPDATE_SHAPE_ORDER {
-            self.neighbor_shape_changed(p + d, -d, r::MOVING);
-        }
+        self.piston_shape_updates(p, b, r::MOVING);
         if sticky {
             let two = p + dir * 2;
             // v1.1: the pull's `getBlockState` loads an unloaded chunk too
@@ -176,6 +174,16 @@ impl World {
         self.set_block_flags(arm, Block::AIR, flags::ALL);
     }
 
+    /// `BlockState.updateNeighbourShapes` after a known-shape write.
+    /// Include the local support and wall checks skipped by that write.
+    fn piston_shape_updates(&mut self, p: IVec3, old: Block, new: Block) {
+        self.update_support_shapes(p, old, new);
+        self.reshape_walls_beside(p, old, new, false);
+        for d in UPDATE_SHAPE_ORDER {
+            self.neighbor_shape_changed(p + d, -d, new);
+        }
+    }
+
     /// `PistonBaseBlock.moveBlocks`.
     fn move_piston_blocks(&mut self, p: IVec3, facing: u8, sticky: bool, extending: bool) -> bool {
         let dir = r::direction(facing);
@@ -197,6 +205,9 @@ impl World {
                 self.spill_block(q, b);
             }
             self.edit_exact_flags(q, Block::AIR, flags::DESTROYED);
+            // The moving cell sends the shape update, but the old
+            // leaf or log is already gone by then.
+            self.track_lost_leaf_support(q, b, r::MOVING);
             // v0.17 Track E1: the destroyed block is the context.
             self.emit_block_event(q, GameEvent::BlockDestroy, EventSource::NONE, Some(b));
             destroyed.push((q, b));
@@ -219,9 +230,7 @@ impl World {
         }
         for &(q, old) in &vacated {
             self.wire_indirect_shapes(q, old);
-            for d in UPDATE_SHAPE_ORDER {
-                self.neighbor_shape_changed(q + d, -d, Block::AIR);
-            }
+            self.piston_shape_updates(q, old, Block::AIR);
         }
         for &(q, old) in &destroyed {
             self.affect_neighbors_after_removal(q, old, false);
