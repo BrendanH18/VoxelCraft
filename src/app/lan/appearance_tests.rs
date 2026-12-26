@@ -12,7 +12,9 @@ mod beams_and_wolves;
 mod custom_mobs;
 mod flying;
 
-pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
+// A host and two guests can exhaust a Windows test thread's stack.
+// Box each game at creation so helpers never return several games by value.
+pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Box<Game> {
     let address = host.lan.host.as_ref().unwrap().address;
     let args = crate::parse_args_from([
         "--join".into(),
@@ -36,7 +38,8 @@ pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
         loading: None,
         mods: Default::default(),
     };
-    let mut guest = Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest());
+    let mut guest =
+        Box::new(Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest()));
     guest.lan.client = Some(Connection::connect(address, name).unwrap());
     guest.lan.offline_render_distance = Some(2);
     guest.arrival = None;
@@ -84,14 +87,14 @@ fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
     game.mobs.entities.mesh(&game.world.maps, eye, Vec3::X, 100.0, 0.0, 0.5)
 }
 
-pub(super) fn open(dir: &Path) -> Game {
+pub(super) fn open(dir: &Path) -> Box<Game> {
     let mut config = server::tests::test_config(dir);
     config.view_distance = 2;
     config.simulation_distance = 2;
-    server::tests::start_test_server_with(config)
+    Box::new(server::tests::start_test_server_with(config))
 }
 
-pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {
+pub(super) fn pair(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-servers")
         .join(format!("lan-appearance-{test}-{}", std::process::id()));

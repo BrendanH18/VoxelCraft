@@ -42,8 +42,8 @@ impl Who {
 /// The game, on a stone floor high in the air where each player has a
 /// place of their own.
 struct Play {
-    host: Game,
-    guest: Game,
+    host: Box<Game>,
+    guest: Box<Game>,
     base: IVec3,
     _folder: Folder,
 }

@@ -20,7 +20,7 @@ fn session(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
 }
 
 /// A guest in Survival looking down at [`CELL`], where its host has `block`.
-fn facing(test: &str, block: Block) -> (PathBuf, Game, Game) {
+fn facing(test: &str, block: Block) -> (PathBuf, Box<Game>, Box<Game>) {
     let (dir, mut host, mut guest) = pair(test);
     guest.mouse_grabbed = true;
     let s = session(&mut host);

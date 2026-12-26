@@ -18,7 +18,7 @@ use voxelcraft::simulation::damage::Cause;
 const GUEST: &str = "Alex";
 
 /// A host that plays, as on the desktop, and Alex, its guest.
-fn desktop(test: &str) -> (PathBuf, Game, Game) {
+fn desktop(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     let (dir, mut host, guest) = pair(&format!("seam-{test}"));
     host.server = None;
     host.lan.profile = "Host".into();
