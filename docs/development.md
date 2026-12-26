@@ -192,6 +192,13 @@ For Python tests or reading logs, `--no-cargo -- CMD` skips the Rust
 toolchain setup and crate fetch. It works even with a stale lockfile
 and keeps Cargo offline. Use the ordinary `-- CMD` for anything that
 builds the game, including `bash tools/save_fixtures/cycle-current.sh`.
+The [two-player save cycle](verification/2026-12-25-v1.15-integration.md#installable-examples-and-a-new-desktop-session)
+also builds both clients. It creates ZIPs of the [Workshop pack and
+High Meadow mod](custom-dimensions.md) and uses a private X display.
+
+```sh
+scripts/boat-check.sh -- 'bash tools/save_fixtures/cycle-levels.sh'
+```
 
 For Cargo maintenance, pass `sfw cargo` and each argument separately,
 as in `scripts/boat-check.sh -- sfw cargo update --workspace`. This

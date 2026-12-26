@@ -9,8 +9,10 @@ chunks and save folder.
 ## Try the blue workshop
 
 1. Copy the [workshop folder](../examples/datapacks/workshop) into
-   `saves/<world>/datapacks/` while the world is closed. The file
-   `workshop/pack.mcmeta` should sit directly inside the copy.
+   `saves/<world>/datapacks/` while the world is closed. You should see
+   `datapacks/workshop/pack.mcmeta`. A `workshop.zip` in the same
+   `datapacks` folder works too, with `pack.mcmeta` at the root of the
+   archive. Install one copy.
 2. Open the world with commands enabled. For an existing world the
    experimental settings screen offers **Create Backup and Load**.
    Keep a backup before changing packs.
@@ -62,8 +64,10 @@ are reserved. Both `workshop:rooms` and `workshop:rooms/blue_floor` can
 exist in the same world.
 
 The [High Meadow mod](../examples/mods/high_meadow) adds two levels
-using data files alone. Install that folder in `mods/`, restart the
-game and open a world. Its first level is `high_meadow:meadow`.
+using data files alone. Put its folder or `high_meadow.zip` in the
+[`mods` folder](modding.md#where-things-are) with `mod.json` at the
+root of the folder or archive. Restart the game and open a world.
+Its first level is `high_meadow:meadow`.
 This is the whole [definition](../examples/mods/high_meadow/data/high_meadow/dimension/meadow.json).
 
 ```json
