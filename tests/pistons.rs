@@ -263,6 +263,89 @@ fn vacated_support_wakes_scaffolding_on_the_next_tick() {
 }
 
 #[test]
+fn retracting_base_keeps_supporting_scaffolding() {
+    use voxelcraft::world::scaffolding;
+
+    let down = 5;
+    for sticky in [false, true] {
+        let mut w = world();
+        let supported = scaffolding::state(0, false, false);
+        put(&mut w, O, r::piston(down, sticky, false));
+        put(&mut w, O + IVec3::Y, supported);
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 5);
+        assert_eq!(w.get_block(O), Some(r::piston(down, sticky, true)));
+        assert_eq!(w.get_block(O + IVec3::Y), Some(supported));
+        w.drops.clear();
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for tick in 1..=5 {
+            w.tick_redstone();
+            if tick == 1 {
+                assert_eq!(w.get_block(O), Some(r::MOVING));
+                // A second shape change must also see the base during the move.
+                put(&mut w, O + IVec3::Y + IVec3::X, Block::STONE);
+            }
+            assert_eq!(w.get_block(O + IVec3::Y), Some(supported), "sticky={sticky} tick={tick}");
+            assert!(w.drops.is_empty());
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(down, sticky, false)));
+    }
+}
+
+#[test]
+fn retracting_base_only_keeps_fire_on_a_sturdy_top() {
+    let down = 5;
+    for facing in [down, EAST] {
+        let mut w = world();
+        put(&mut w, O, r::piston(facing, false, false));
+        let top = O + IVec3::Y;
+        assert!(w.ignite(top));
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        assert_eq!(w.get_block(O), Some(r::piston(facing, false, true)));
+        let expected = if facing == down { Block::FIRE } else { Block::AIR };
+        assert_eq!(w.get_block(top), Some(expected));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for _ in 0..4 {
+            w.tick_redstone();
+            assert_eq!(w.get_block(top), Some(expected));
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(facing, false, false)));
+    }
+}
+
+#[test]
+fn retracting_base_does_not_pulse_a_wall_observer() {
+    use voxelcraft::world::wall_states;
+
+    for sticky in [false, true] {
+        let mut w = world();
+        let wall = O - IVec3::X;
+        let eye = wall - IVec3::Y;
+        put(&mut w, O, r::piston(EAST, sticky, false));
+        put(&mut w, wall - IVec3::X, Block::STONE);
+        put(&mut w, wall, Block::COBBLESTONE_WALL);
+        put(&mut w, eye, r::observer(UP, false));
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 6);
+        assert_eq!(w.get_block(O), Some(r::piston(EAST, sticky, true)));
+        assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for tick in 1..=7 {
+            w.tick_redstone();
+            if tick == 1 {
+                assert_eq!(w.get_block(O), Some(r::MOVING));
+                // Force the wall to check both ends again before the head lands.
+                put(&mut w, wall - IVec3::X, Block::OBSIDIAN);
+            }
+            assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false), "sticky={sticky} tick={tick}");
+            assert_eq!(w.get_block(eye), Some(r::observer(UP, false)), "sticky={sticky} tick={tick}");
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(EAST, sticky, false)));
+    }
+}
+
+#[test]
 fn vacated_stairs_straighten_a_corner() {
     use voxelcraft::world::{block::Facing, slab_stair_states as steps};
 

@@ -586,11 +586,12 @@ impl World {
     /// tests see it (`isFaceSturdy`, `canSupportCenter` and
     /// `canSupportRigidBlock`, which read `getBlockSupportShape`): a box
     /// whose lid isn't shut (`!isClosed()`) as its open support shape's
-    /// stand-in ([`open_support`]), anything else as itself. Only those
+    /// stand-in ([`open_support`]), a retracting piston as its stationary
+    /// extended base and anything else as itself. Only those
     /// tests take it; what asks for the box itself (`isSolid`, connections,
     /// the block's kind) reads [`World::get_block`].
     pub fn support_block(&self, p: IVec3) -> Option<Block> {
-        let b = self.get_block(p)?;
+        let b = self.block_with_piston_base(p)?;
         if owns(b.0)
             && self.shulker_boxes.lids.get(&p).is_some_and(|l| l.status != Status::Closed)
             && let Some(s) = decode(b)

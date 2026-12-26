@@ -260,8 +260,12 @@ impl World {
         SIDES.iter().filter_map(|&d| self.get_block(p + d)).map(|b| b.fire_odds().0).max().unwrap_or(0)
     }
 
+    fn sturdy_fire_base(&self, p: IVec3) -> bool {
+        self.support_block(p - IVec3::Y).is_some_and(|b| super::mount_states::face_sturdy(b, IVec3::Y))
+    }
+
     fn fire_supported(&self, p: IVec3) -> bool {
-        self.get_block(p - IVec3::Y).is_some_and(|b| b.supports_fire()) || self.fire_fuel(p) > 0
+        self.sturdy_fire_base(p) || self.fire_fuel(p) > 0
     }
 
     /// Java's `BaseFireBlock.getState`: soul fire over soul sand and soul
@@ -341,7 +345,7 @@ impl World {
         }
         if !eternal {
             if self.fire_fuel(p) == 0 {
-                if !below.supports_fire() || age > 3 {
+                if !self.sturdy_fire_base(p) || age > 3 {
                     self.edit(p, Block::AIR, false);
                 }
                 return;

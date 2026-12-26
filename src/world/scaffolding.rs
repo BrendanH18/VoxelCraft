@@ -174,7 +174,7 @@ impl World {
             self.schedule_redstone(p, 1, 0);
             return;
         }
-        let new = placed(|q| self.get_block(q), p, wet);
+        let new = placed(|q| self.support_block(q), p, wet);
         if properties(new).unwrap().0 == 7 {
             if old_distance == 7 {
                 self.start_scaffolding_fall(p, new.with_water(false), wet);

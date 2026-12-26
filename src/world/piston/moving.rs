@@ -103,6 +103,11 @@ impl Moving {
         !self.extending && self.source && is_piston(self.moved)
     }
 
+    /// The part of a moving piston that stays in its cell throughout retraction.
+    fn stationary_base(&self) -> Option<Block> {
+        self.retracting_base().then(|| r::piston(self.facing, self.sticky_piston(), true))
+    }
+
     fn sticky_piston(&self) -> bool {
         matches!(
             r::component(self.moved),
@@ -156,8 +161,7 @@ impl Moving {
     /// `noclip` is its movement (`NOCLIP` while entities are being pushed).
     pub fn collision(&self, p: IVec3, noclip: Option<IVec3>, f: &mut dyn FnMut(DVec3, DVec3)) {
         let lo = p.as_dvec3();
-        if self.retracting_base() {
-            let extended = r::piston(self.facing, self.sticky_piston(), true);
+        if let Some(extended) = self.stationary_base() {
             crate::physics::block_collision_boxes(extended, |a, b| f(lo + a, lo + b));
         }
         if self.progress < 1.0 && noclip == Some(self.movement()) {
@@ -179,6 +183,19 @@ impl World {
     /// The moving block entity at `p`, if any.
     pub fn moving_piston(&self, p: IVec3) -> Option<Moving> {
         self.pistons.moving.get(&p).copied()
+    }
+
+    /// For support and wall shapes, a retracting source still has the
+    /// extended base's sturdy back face. The stored state and the state
+    /// sent to observers both remain `moving_piston`.
+    pub(in crate::world) fn block_with_piston_base(&self, p: IVec3) -> Option<Block> {
+        let block = self.get_block(p)?;
+        if block == r::MOVING
+            && let Some(base) = self.moving_piston(p).and_then(|m| m.stationary_base())
+        {
+            return Some(base);
+        }
+        Some(block)
     }
 
     /// The `facing` and sticky `type` of the `moving_piston` state at `p`,

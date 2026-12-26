@@ -251,7 +251,7 @@ impl PlayerSession {
                 ctx.face[axis] = if look[axis] > 0.0 { -1 } else { 1 };
             }
             ctx.at = crate::world::scaffolding::placement_target(
-                |p| world.get_block(p),
+                |p| world.support_block(p),
                 &ctx,
                 inside,
                 world.min_y(),
@@ -364,7 +364,7 @@ impl PlayerSession {
             } else {
                 let mut raw = raw;
                 if crate::world::scaffolding::is_scaffolding(raw) {
-                    raw = crate::world::scaffolding::placed(|p| world.get_block(p), at, false);
+                    raw = crate::world::scaffolding::placed(|p| world.support_block(p), at, false);
                 }
                 if petals::state(raw).is_some() {
                     // v1.14 Track 1: a bed of petals or leaf litter, or one
@@ -579,7 +579,7 @@ impl PlayerSession {
             block = Block::DIRT;
         }
         let partner = partner.map(|(at, b)| (at, watered(world, at, b)));
-        block = crate::world::wall_states::reshaped(block, |d| world.get_block(cell + d).unwrap_or(Block::AIR));
+        block = world.wall_by_neighbours(cell, block);
         // v1.2 Track 8: `SnowyBlock.getStateForPlacement`: grass, podzol and
         // mycelium placed under `#snow` are snowy.
         if crate::world::snowy::snowy_of(block).is_some() {

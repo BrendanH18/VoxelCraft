@@ -997,7 +997,7 @@ impl World {
             {
                 self.schedule_redstone(p, 1, 0);
             } else {
-                survives = super::scaffolding::distance(|q| self.get_block(q), p) != 7;
+                survives = super::scaffolding::distance(|q| self.support_block(q), p) != 7;
             }
         }
         // `wouldContinueFalling`: at rest on a ledge's edge or on a boat, with

@@ -2173,11 +2173,7 @@ impl World {
         // put out a fire while a structure's block entity is replaced.
         let update_shapes = flags & redstone_order::flags::UPDATE_KNOWN_SHAPE == 0;
         let on_place = flags & redstone_order::flags::UPDATE_SKIP_ON_PLACE == 0;
-        let block = if update_shapes {
-            colour_blocks::settled_state(wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR)))
-        } else {
-            block
-        };
+        let block = if update_shapes { colour_blocks::settled_state(self.wall_by_neighbours(p, block)) } else { block };
         let cpos = chunk_of(p);
         let l = local_of(p);
         let Some(slot) = self.chunks.get_mut(&cpos) else { return false };
@@ -2308,7 +2304,7 @@ impl World {
     /// own placement rules (a piston's moved block): stairs and walls take their shape.
     pub(crate) fn shaped_by_neighbours(&self, p: IVec3, block: Block) -> Block {
         let block = slab_stair_states::reshaped(block, |d| self.get_block(p + d.offset()));
-        wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR))
+        self.wall_by_neighbours(p, block)
     }
 
     /// Keep the column heightmap and skylight current after a cell changed
