@@ -1123,7 +1123,16 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     game.mobs.entities.sync_chunk_entities(&mut game.world);
     game.virtual_pad("none");
     assert_eq!(check_observatory_guest(&mut game), id);
-    assert_eq!(game.world.get_block(IVec3::new(12, 73, 8)), Some(Block::AIR));
+    let rim = IVec3::new(12, 73, 8);
+    assert_eq!(game.world.get_block(rim), Some(Block::AIR));
+    check_crystal(&game, true);
+
+    // The host can repair the ring with the documented command after
+    // the guest arrives, without leaving the workshop.
+    game.with_player_level("Player2", |g| assert!(g.world.set_block(rim, Block::AIR))).unwrap();
+    run(&mut game, "execute as Player2 at @s run function high_meadow:build");
+    assert_eq!(check_observatory_guest(&mut game), id);
+    assert_eq!(game.world.get_block(rim), Some(Block::AIR));
     check_crystal(&game, true);
 }
 

@@ -150,6 +150,26 @@ while time passes in other levels.
 3. Walk through the ring, or run the [visit function](../examples/mods/high_meadow/data/high_meadow/function/visit.mcfunction)
    again to return to the viewing spot.
 
+## Visit both levels in split screen
+
+Install the Workshop pack and High Meadow mod together. With commands
+enabled, run `/function workshop:visit`, wait for the blue floor, then
+run `/function workshop:lens`. A second player can join with **Start**
+on a controller. Use the [profile name](agents.md#split-screen-views)
+shown when they join in place of `Player2` if it differs.
+
+From the keyboard, run
+`/execute as Player2 run function high_meadow:visit`. When the other
+player sees the dark prismarine floor, run
+`/execute as Player2 at @s run function high_meadow:build`.
+The `as` selects who travels. The `at @s` also puts the building commands
+in that player's level.
+
+Click the floating crystal above the copper block. A star lights up the
+Workshop while the second player looks through the copper ring. Save
+and reopen the world, then join with the same controller to return to
+the two rooms.
+
 ## Limits and recovery
 
 - The game can open up to 16 custom levels. A fully qualified level name
