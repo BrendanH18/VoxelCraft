@@ -87,8 +87,9 @@ mod tests {
         w.edit(at - IVec3::Y, Block::STONE, false);
         w.edit(at, Block::SOUL_SAND, false);
         w.edit(at + IVec3::Y, Block::WATER, false);
-        for _ in 0..2 {
-            w.tick_fluids(0.25);
+        for _ in 0..20 {
+            w.tick_block_ticks();
+            w.tick_fluids(0.05);
         }
         assert!(w.get_block(at + IVec3::Y).is_some_and(bubble::is_column));
         let player = Target::new(PlayerId::HOST, at.as_dvec3() + DVec3::new(0.5, 1.2, 0.5), false);

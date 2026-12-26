@@ -59,6 +59,13 @@ block. Choose at least one level to place pieces. **Keep Jigsaws** leaves
 the connectors available for further editing. See the [jigsaw record](verification/2026-12-24-v1.15-jigsaw.md)
 for matching rules, supported pool entries and limits.
 
+For a bubble lift, include the soul sand and the water sources above it
+in the piece. Put the base in place before the water. The first source
+starts the column after 20 game ticks. If a jigsaw puts just the base
+under existing water, the water can stay still. Break and replace the
+base by hand to start it. A magma block works the same way and pulls
+swimmers down.
+
 ## Make your own template
 
 Get a block with `/give @s structure_block`. Place it beside your build.
