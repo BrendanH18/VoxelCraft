@@ -710,3 +710,10 @@ when a save it waited for is on disk; `collect.py` reads both, and counts
 the records in the first run's region files itself. That trimming step
 applies to the optional live-run check. The published release fixtures
 above keep complete region files.
+
+For the [live check](../tools/save_fixtures/cycle-current.sh), the first
+launch uses `--still-mobs` to keep the four spawned mobs near their
+starting positions while the agent fills the chest. The
+[compatibility test](../tests/save_compat.rs) looks for each within 24
+blocks of its start. Mobs move as usual on reopening and in runs of
+tagged releases.
