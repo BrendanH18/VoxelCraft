@@ -185,6 +185,20 @@ impl World {
         self.pistons.moving.get(&p).copied()
     }
 
+    /// Mesh snapshots usually have only a few moving blocks to check.
+    /// Walking a hash map costs its capacity, even after most blocks land.
+    /// Let the caller switch to a local scan if that would cost too much.
+    pub(in crate::world) fn retracting_bases(
+        &self,
+        budget: usize,
+    ) -> Option<impl Iterator<Item = (IVec3, Block)> + '_> {
+        let moving = &self.pistons.moving;
+        if !moving.is_empty() && moving.capacity() > budget {
+            return None;
+        }
+        Some(moving.iter().filter_map(|(&p, m)| Some((p, m.stationary_base()?))))
+    }
+
     /// For support and wall shapes, a retracting source still has the
     /// extended base's sturdy back face. The stored state and the state
     /// sent to observers both remain `moving_piston`.

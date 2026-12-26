@@ -2507,12 +2507,24 @@ impl World {
     fn mesh_piston_bases(&self, pos: IVec3, neighbors: &Neighborhood) -> Vec<(IVec3, Block)> {
         use redstone_blocks::MOVING;
 
-        let mut bases = Vec::new();
-        // The iterator knows the moving map's length. Skip even the palette
-        // checks when nothing is moving, including after a piston has landed.
-        if self.moving_piston_blocks(0.0).size_hint().1 == Some(0) {
-            return bases;
+        // An ordinary piston move needn't scan an entire chunk on the
+        // main thread. Bound the sparse walk by one layer of a chunk.
+        if let Some(bases) = self.retracting_bases(CHUNK_SIZE * CHUNK_SIZE) {
+            let origin = pos * CHUNK_SIZE_I;
+            let lo = origin - IVec3::splat(MARGIN as i32);
+            let hi = origin + IVec3::splat(CHUNK_SIZE_I + MARGIN as i32);
+            return bases
+                .filter(|&(p, _)| p.cmpge(lo).all() && p.cmplt(hi).all() && self.get_block(p) == Some(MOVING))
+                .map(|(p, base)| (p - origin, base))
+                .collect();
         }
+        self.scan_mesh_piston_bases(pos, neighbors)
+    }
+
+    fn scan_mesh_piston_bases(&self, pos: IVec3, neighbors: &Neighborhood) -> Vec<(IVec3, Block)> {
+        use redstone_blocks::MOVING;
+
+        let mut bases = Vec::new();
         let span = |i: usize| {
             let (_, start, len) = MESH_SEGMENTS[i % 3];
             start..start + len
@@ -4473,6 +4485,10 @@ mod remesh_tests {
             assert_eq!(w.get_block(p), Some(r::MOVING));
             let job = w.mesh_job_input(chunk_of(behind));
             let base_job = w.mesh_job_input(chunk_of(p));
+            // Sparse and large-machine snapshots use the same signed margin.
+            assert_eq!(job.piston_bases, w.scan_mesh_piston_bases(chunk_of(behind), &job.neighbors));
+            assert_eq!(base_job.piston_bases, w.scan_mesh_piston_bases(chunk_of(p), &base_job.neighbors));
+            assert!(w.mesh_job_input(chunk_of(p) + IVec3::Y).piston_bases.is_empty());
             // Workers can pick up both snapshots after the piston has landed.
             w.tick_redstone();
             w.tick_redstone();

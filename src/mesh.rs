@@ -386,9 +386,10 @@ pub struct MeshInput {
     /// v0.18 Track 9: local cells drawn as block-entity models instead (a
     /// chest whose lid is open or moving, a barrel in use); usually empty.
     pub models: Vec<glam::IVec3>,
-    /// Stationary parts of retracting pistons for neighbour shapes. Local
-    /// coordinates include the margin, so a base can be in another chunk.
-    pub(crate) piston_bases: Vec<(glam::IVec3, Block)>,
+    /// Stationary parts of retracting pistons for neighbour shapes. Each
+    /// axis is local to the chunk, in `-MARGIN..CHUNK_SIZE + MARGIN`.
+    /// Leave this empty if no base is retracting in the padded region.
+    pub piston_bases: Vec<(glam::IVec3, Block)>,
     /// v1.0 gap track 6d: the world position of the chunk's first block,
     /// for model choices seeded by position (bamboo's stalk models).
     pub origin: glam::IVec3,
