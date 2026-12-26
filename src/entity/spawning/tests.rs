@@ -9,7 +9,8 @@ use crate::world::chunk::ChunkData;
 use crate::world::custom_dimension::Registry;
 use crate::world::terrain::{Biome, Generator};
 
-fn level(kind: &str, settings: &str, biome: &str) -> Dimension {
+fn level(kind: impl Into<serde_json::Value>, settings: &str, biome: &str) -> Dimension {
+    let kind = kind.into();
     let text = json!({"maps:pasture":{
         "type":kind, "generator":{"type":"noise", "settings":settings,
             "biome_source":{"type":"fixed","biome":biome}}
@@ -89,7 +90,20 @@ fn generation_heightmaps_and_roof_scan_follow_the_custom_level_type() {
     assert_eq!(generation_cell(&cave, roof, MobKind::Strider, -1, 9).unwrap().y, 0);
     // A Nether shape without a ceiling has no roof scan. An End shape
     // disables initial herds even when its type has a ceiling.
-    let open_nether = level("the_end", "nether", "nether_wastes");
+    // The built-in End type also requests a dragon fight, which needs
+    // End terrain. Change the ceiling on a valid Nether-sized type.
+    let open_nether = level(
+        json!({
+            "min_y":0, "height":256, "logical_height":128, "coordinate_scale":8,
+            "has_ceiling":false, "has_skylight":false, "has_ender_dragon_fight":false,
+            "skybox":"none", "ambient_light":0.1, "infiniburn":"#minecraft:infiniburn_nether",
+            "monster_spawn_block_light_limit":15, "monster_spawn_light_level":7
+        }),
+        "nether",
+        "nether_wastes",
+    );
+    assert!(!open_nether.has_ceiling());
+    assert_eq!(open_nether.shape(), Dimension::Nether);
     assert_eq!(generation_cell(&cave, open_nether, MobKind::Strider, 2, 9).unwrap().y, 128);
     assert!(!generation_enabled(level("the_nether", "end", "the_end")));
 }

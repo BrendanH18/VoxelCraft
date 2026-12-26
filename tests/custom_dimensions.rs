@@ -225,6 +225,13 @@ fn invalid_or_unsupported_stems_are_refused_before_play() {
     bad["generator"]["settings"] = "pack:own_noise".into();
     let error = parse(json!({ID:bad})).unwrap_err();
     assert!(error.contains(ID) && error.contains("generator"), "{error}");
+    // The vertical range fits, but the End type requests a dragon fight.
+    let bad = json!({
+        "type":"minecraft:the_end",
+        "generator":{"type":"noise","settings":"nether","biome_source":{"type":"fixed","biome":"nether_wastes"}}
+    });
+    let error = parse(json!({ID:bad})).unwrap_err();
+    assert!(error.contains(ID) && error.contains("has_ender_dragon_fight requires the End generator"), "{error}");
     let extra = pack(
         "file/other",
         &[("demo/dimension/garden.json", valid.clone()), ("demo/worldgen/biome/pink.json", json!({}))],
