@@ -2438,7 +2438,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "wasmi",
- "wasmparser 0.228.0",
+ "wasmparser 0.264.0",
  "wat",
  "wgpu",
  "winit",
