@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3, Vec3};
 
-use super::block::Block;
+use super::block::{Block, RenderKind};
 use super::overworld_blocks as ob;
 use crate::physics::{self, BlockSource};
 
@@ -50,7 +50,9 @@ fn near_plane(camera: DVec3, forward: Vec3, fov_y: f32, aspect: f32) -> (DVec3, 
 
 /// `BlockState.isViewBlocking` for a near plane between `min` and `max`.
 fn blocks_view<W: BlockSource + ?Sized>(world: &W, p: IVec3, b: Block, min: DVec3, max: DVec3) -> bool {
-    if b == Block::AIR || b.is_water() || b.is_lava() {
+    // LevelExtractor skips invisible render shapes before testing suffocation.
+    // A barrier can smother a player without drawing over the camera.
+    if matches!(b.kind(), RenderKind::Invisible | RenderKind::Undrawn) || b.is_fluid() {
         return false;
     }
     let meets = |lo: DVec3, hi: DVec3| lo.cmplt(max).all() && hi.cmpgt(min).all();
