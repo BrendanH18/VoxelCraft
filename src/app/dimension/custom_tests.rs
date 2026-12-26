@@ -456,12 +456,38 @@ fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
     click_workshop_switch(&mut game);
 }
 
+fn stream_until_ready(game: &mut Game) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        game.stream_viewed_levels();
+        if game.views_settled() {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the viewed levels finish streaming");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 fn click_workshop_switch(game: &mut Game) {
+    use crate::app::ScreenshotState;
+    stream_until_ready(game);
+    game.update_arrival();
     check_crystal(game, false);
-    game.press_scripted_keys();
-    game.session.settle_deeds(&mut game.mobs.entities);
-    game.session.tick_progress(&game.world, &game.mobs.entities);
-    game.finish_advancements();
+    // The scene has finished loading. Simulate several fast redraws
+    // before the first tick that can run the click's advancement.
+    game.screenshot_settled = Some(std::time::Instant::now() - crate::app::SCREENSHOT_FLUID_WAIT);
+    for _ in 0..3 {
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Pressed(game.client_ticks));
+        assert!(game.scripted_keys.is_empty());
+    }
+    game.client_ticks += 1;
+    game.tick();
+    assert!(!game.screenshot_done());
+    assert_eq!(game.screenshot_state, ScreenshotState::Settling);
+    stream_until_ready(game);
+    assert!(!game.screenshot_done());
+    assert_eq!(game.screenshot_state, ScreenshotState::Ready);
     check_crystal(game, true);
 }
 
@@ -1109,27 +1135,43 @@ fn a_controller_joins_the_workshop_visits_the_observatory_and_brings_a_gift_back
     let f = Folder::new("workshop-round-trip");
     workshop(&f);
     let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
-    let mut game = open(&f, &["--allow-commands"], false, installed);
+    let mut game = open(&f, &["--allow-commands"], false, installed.clone());
     super::reload_tests::load(&mut game, AT);
-    run(&mut game, "function workshop:visit");
+    game.execute_line("/function workshop:visit");
     super::reload_tests::load(&mut game, AT);
     game.update_arrival();
-    run(&mut game, "function workshop:lens");
-    game.virtual_pad("none");
+    game.execute_line("/function workshop:lens");
+    let (first, second) = ([1; 16], [2; 16]);
+    assert_eq!(game.seat_pad(None, first).unwrap(), "Player2");
     let id = game.agents.players["Player2"].id;
 
     // Follow the two players' instructions without preloading a pad
     // dimension or building the ring with a capture command.
-    run(&mut game, "execute as Player2 run function high_meadow:visit");
+    game.execute_line("/execute as Player2 run function high_meadow:visit");
     arrive_at_observatory(&mut game);
-    run(&mut game, "execute as Player2 at @s run function high_meadow:build");
+    game.execute_line("/execute as Player2 at @s run function high_meadow:build");
     assert_eq!(check_observatory_guest(&mut game), id);
     assert_eq!(game.world.get_block(IVec3::new(12, 73, 8)), Some(Block::AIR));
     assert_eq!(game.session.player.pos, AT);
     check_crystal(&game, false);
 
-    run(&mut game, "give Player2 diamond 3");
-    run(&mut game, "execute as Player2 run function workshop:visit");
+    game.execute_line("/give Player2 diamond 3");
+    assert_eq!(game.seat_pad(None, second).unwrap(), "Player3");
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    // The second controller returns first. Taking the first free slot
+    // would put its player in the observatory with the other inventory.
+    let mut game = open(&f, &[], false, installed);
+    super::reload_tests::load(&mut game, AT);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    assert_eq!(game.seat_pad(None, second).unwrap(), "Player3");
+    assert!(game.agents.players["Player3"].agent.session.inventory.find(Item::DIAMOND).is_none());
+    assert_eq!(game.seat_pad(None, first).unwrap(), "Player2");
+    arrive_at_observatory(&mut game);
+    assert_eq!(check_observatory_guest(&mut game), id);
+    game.execute_line("/execute as Player2 run function workshop:visit");
     game.resolve_player_trips();
     assert!(game.player_trips.is_empty());
     let guest = &game.agents.players["Player2"];
@@ -1159,16 +1201,25 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     let id = check_observatory_guest(&mut game);
     click_workshop_switch(&mut game);
     assert_eq!(check_observatory_guest(&mut game), id);
+    let player = &game.session.player;
+    let pose = (player.pos, player.yaw, player.pitch);
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
 
     // No scripted camera, dimension, command, or click on the second launch.
     let mut game = open(&f, &[], false, installed);
-    super::reload_tests::load(&mut game, start);
+    let player = &game.session.player;
+    assert_eq!(player.pos, pose.0);
+    assert!((player.yaw - pose.1).abs() < 0.0001 && (player.pitch - pose.2).abs() < 0.0001);
+    assert!(game.allow_commands);
+    super::reload_tests::load(&mut game, pose.0);
     game.mobs.entities.sync_chunk_entities(&mut game.world);
     game.virtual_pad("none");
     arrive_at_observatory(&mut game);
+    assert_eq!(game.split.follow, ["Player2"]);
+    stream_until_ready(&mut game);
+    assert_eq!(game.viewports().len(), 2);
     assert_eq!(check_observatory_guest(&mut game), id);
     let rim = IVec3::new(12, 73, 8);
     assert_eq!(game.world.get_block(rim), Some(Block::AIR));
@@ -1177,7 +1228,7 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     // The host can repair the ring with the documented command after
     // the guest arrives, without leaving the workshop.
     game.with_player_level("Player2", |g| assert!(g.world.set_block(rim, Block::AIR))).unwrap();
-    run(&mut game, "execute as Player2 at @s run function high_meadow:build");
+    game.execute_line("/execute as Player2 at @s run function high_meadow:build");
     assert_eq!(check_observatory_guest(&mut game), id);
     assert_eq!(game.world.get_block(rim), Some(Block::AIR));
     check_crystal(&game, true);

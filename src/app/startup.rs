@@ -641,7 +641,7 @@ impl Game {
             panorama_out: args.panorama.clone(),
             item_review: args.item_review.clone().map(|dir| item_review::ItemReview::new(dir, &args.item_review_range)),
             panorama_face: None,
-            screenshot_state: 0,
+            screenshot_state: ScreenshotState::Setup,
             screenshot_settled: None,
             open_trading: args.open_trading,
             open_book: args.open_book,

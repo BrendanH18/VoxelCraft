@@ -871,10 +871,16 @@ impl Game {
 
     /// Seat a controller as the first free local profile and give it a view.
     fn join_pad(&mut self, id: Option<GamepadId>) -> Result<String, String> {
+        let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
+        self.seat_pad(id, uuid)
+    }
+
+    /// The input device ID lasts one session. The saved UUID selects
+    /// the profile even if the controllers reconnect in a different order.
+    pub(super) fn seat_pad(&mut self, id: Option<GamepadId>, uuid: [u8; 16]) -> Result<String, String> {
         if self.split.follow.len() >= super::split::MAX_VIEWS - 1 {
             return Err("Split-screen is full".into());
         }
-        let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
         let free = |n: &String| {
             !((self.has_host() && *n == self.lan.profile)
                 || self.pads.seated(n)

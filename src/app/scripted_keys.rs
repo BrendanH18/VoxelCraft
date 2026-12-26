@@ -86,4 +86,24 @@ mod tests {
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn a_paused_capture_after_a_key_press_does_not_require_a_game_tick() {
+        use crate::app::ScreenshotState;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("paused-press");
+        game.server = None;
+        game.screenshot = Some("unused.png".into());
+        game.open_menu();
+        game.screenshot_state = ScreenshotState::Pressed(game.client_ticks);
+        // A shared game keeps ticking while the host looks at the menu.
+        assert!(!game.simulation_paused());
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Pressed(game.client_ticks));
+        game.lan.host = None;
+        assert!(game.simulation_paused());
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Settling);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

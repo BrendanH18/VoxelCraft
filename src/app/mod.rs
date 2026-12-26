@@ -231,6 +231,17 @@ pub(crate) enum Container {
     Mod(u32),
 }
 
+/// Steps in a scripted screenshot. A redraw can happen without a tick,
+/// and a tick can change a block after the frame has streamed its meshes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScreenshotState {
+    Setup,
+    Pressed(u64),
+    Settling,
+    Ready,
+    Requested,
+}
+
 struct Game {
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
@@ -406,7 +417,7 @@ struct Game {
     /// v1.0 gap track 6: `--item-review`'s contact sheets in progress.
     item_review: Option<item_review::ItemReview>,
     panorama_face: Option<usize>,
-    screenshot_state: u32,
+    screenshot_state: ScreenshotState,
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
@@ -2906,12 +2917,13 @@ impl Game {
     /// Drives `--screenshot`: once streaming settles, capture a frame and
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
+        use ScreenshotState::*;
         let Some(path) = self.screenshot.clone() else { return false };
         // R8c: `--gateway-age` holds the gateways' age from the settled world
         // until the capture: a spawn beam lasts 200 ticks, fewer than a
         // software renderer's frames can take, so a one-off setting had
         // passed before the frame was drawn (R8b's missing capture).
-        if self.screenshot_state >= 1
+        if self.screenshot_state != Setup
             && let Some(age) = self.gateway_age
             && let Some(fight) = &mut self.mobs.entities.fight
         {
@@ -2942,18 +2954,20 @@ impl Game {
             self.open_trading = false;
         }
         match self.screenshot_state {
-            0 if settled && !self.placed => {
+            Setup if settled && !self.placed => {
                 self.apply_placements();
                 false
             }
             // Paused captures cannot drain simulation work queued by
             // --place (fluid wakeups, falling blocks). Wait only for jobs.
-            0 if settled
-                && (self.menu.is_open()
-                    || self.console.open
-                    || self.world.is_idle()
-                    || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
-                && self.mobs.waited() =>
+            Setup
+                if settled
+                    && (self.menu.is_open()
+                        || self.console.open
+                        || self.world.is_idle()
+                        || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed()
+                            >= SCREENSHOT_FLUID_WAIT)
+                    && self.mobs.waited() =>
             {
                 if let Some(age) = self.gateway_age {
                     log::info!(
@@ -2992,13 +3006,34 @@ impl Game {
                     *from = Some(yaw);
                     self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
                 }
-                self.press_scripted_keys();
-                self.screenshot_state = 1;
+                self.screenshot_state = if self.scripted_keys.is_empty() {
+                    Ready
+                } else {
+                    self.press_scripted_keys();
+                    Pressed(self.client_ticks)
+                };
+                false
+            }
+            Setup => false,
+            // An interaction may run an advancement reward in the next
+            // tick. A key that opened a pause screen gets no such tick.
+            Pressed(before) => {
+                if self.client_ticks != before || self.simulation_paused() {
+                    self.screenshot_state = Settling;
+                }
+                false
+            }
+            // Streaming precedes the tick. Give all the visible levels
+            // a streaming pass to pick up its edits, then await their jobs.
+            Settling => {
+                if settled {
+                    self.screenshot_state = Ready;
+                }
                 false
             }
             // v0.18 Track 7: `--panorama`: the six faces first, one per frame.
             // Each face is drawn and captured on the frame after it is set.
-            1 if let Some(dir) = self.panorama_out.clone() => {
+            Ready if let Some(dir) = self.panorama_out.clone() => {
                 if self.panorama_face.is_some() && !self.renderer.capture_saved() {
                     return false;
                 }
@@ -3022,25 +3057,24 @@ impl Game {
             }
             // v1.0 gap track 6: `--item-review`: one item a frame, then the
             // screenshot.
-            1 if self.item_review.is_some() => {
+            Ready if self.item_review.is_some() => {
                 if let Err(reason) = self.step_item_review() {
                     self.renderer.fail_capture(reason);
                 }
                 false
             }
             // `--world-icon` waits for the icon before the screenshot.
-            1 if self.world_icon.as_ref().is_some_and(|i| !i.done()) && self.screenshot.is_some() => false,
+            Ready if self.world_icon.as_ref().is_some_and(|i| !i.done()) => false,
             // Settled for one frame (uploads applied); capture on the next.
-            1 => {
+            Ready => {
                 if let Some((_, Some(yaw))) = self.turn {
                     self.session.player.yaw = yaw;
                 }
                 self.renderer.request_capture(path);
-                self.screenshot_state = 2;
+                self.screenshot_state = Requested;
                 false
             }
-            2 => self.renderer.capture_saved(),
-            _ => false,
+            Requested => self.renderer.capture_saved(),
         }
     }
 
@@ -3271,11 +3305,15 @@ impl Game {
         result
     }
 
+    fn simulation_paused(&self) -> bool {
+        let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
+        pauses_simulation(self.menu.pauses(), shared)
+    }
+
     /// What the window shows, for how soon it needs its next frame.
     fn scene(&self) -> pacing::Scene {
-        let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
         // Scripted runs (captures, benchmarks) draw as fast as they can.
-        if self.settings_path.is_none() || !pauses_simulation(self.menu.pauses(), shared) {
+        if self.settings_path.is_none() || !self.simulation_paused() {
             return pacing::Scene::Live;
         }
         let loading = self.world.pending_jobs() > 0
@@ -3300,10 +3338,7 @@ impl Game {
         // not the sign editor, a lectern's book or the console (Java's
         // `ChatScreen`). Track 8e: nor the End credits (`WinScreen` with
         // its poem), during which the player has left the level.
-        let paused = pauses_simulation(
-            self.menu.pauses(),
-            self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some(),
-        );
+        let paused = self.simulation_paused();
         // R18: the pause screen pauses the sound instances.
         self.audio.pause_instances(paused);
         self.respawn_if_due();
