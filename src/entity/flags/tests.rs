@@ -322,10 +322,10 @@ fn a_drop_keeps_its_pickup_and_origin_in_saves_alone() {
 
     let save = item.serialize();
     for field in [",origin_uuid=", ",pickup_uuid=", ",by=m31", ",own=7", ",delay=20", ",pc=23"] {
-        assert!(save.contains(field), "{save} lost {field}");
+        assert!(save.contains(field), "missing item field {field}");
     }
     let loaded = ItemEntity::deserialize(&save, &mut rng).unwrap();
-    assert_eq!(loaded.serialize(), save);
+    assert!(loaded.serialize() == save, "loading changed the saved item record");
     let guest = item.serialize_for_lan();
     assert_eq!(guest.split(',').count(), 7, "five legacy fields plus map and outline");
     let copy = ItemEntity::deserialize(&guest, &mut rng).unwrap();
@@ -334,7 +334,7 @@ fn a_drop_keeps_its_pickup_and_origin_in_saves_alone() {
     assert!(!copy.origin_uuid.is_some() && !copy.pickup_uuid.is_some());
     assert!(copy.owner.is_none() && copy.thrower.is_none());
     assert_eq!((copy.pickup_delay, copy.portal_cooldown), (0., 0));
-    assert_eq!(item.serialize(), save);
+    assert!(item.serialize() == save, "preparing a guest record changed the saved item");
 }
 
 #[test]

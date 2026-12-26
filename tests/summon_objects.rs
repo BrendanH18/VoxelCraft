@@ -83,22 +83,22 @@ impl Game {
     #[track_caller]
     fn ok(&mut self, line: &str) -> String {
         let reply = self.run(line);
-        assert!(reply.errors.is_empty(), "{line} failed with {:?}", reply.errors);
+        assert!(reply.errors.is_empty(), "command failed with {} errors", reply.errors.len());
         reply.feedback.join("\n")
     }
 
     #[track_caller]
     fn err(&mut self, line: &str) -> String {
         let reply = self.run(line);
-        assert!(reply.feedback.is_empty(), "{line} unexpectedly worked: {reply:?}");
-        reply.errors.first().unwrap_or_else(|| panic!("no error for {line}")).clone()
+        assert!(reply.feedback.is_empty(), "unexpected command feedback");
+        reply.errors.into_iter().next().expect("expected a command error")
     }
 
     #[track_caller]
     fn check(&mut self, id: &str, field: &str, expected: &str) {
         let line = format!("data get entity @e[type={id},limit=1] {field}");
         let text = self.ok(&line);
-        assert!(text.ends_with(&format!(": {expected}")), "{line} expected {expected}, got {text}");
+        assert!(text.ends_with(&format!(": {expected}")), "unexpected {field} for {id}");
     }
 
     fn reload(&mut self) {
@@ -127,7 +127,7 @@ impl Game {
 #[track_caller]
 fn across(here: &mut Game, there: &mut Game, line: &str) -> String {
     let reply = here.run_with(Some(there), line);
-    assert!(reply.errors.is_empty(), "{line} failed with {:?}", reply.errors);
+    assert!(reply.errors.is_empty(), "command failed with {} errors", reply.errors.len());
     reply.feedback.join("\n")
 }
 
@@ -390,7 +390,7 @@ fn supplied_uuids_share_one_namespace_and_only_summoning_can_set_them() {
         g.ok(&format!("tag {uuid} add placed"));
         for other in ["pig", "glow_item_frame", "chest_minecart", "text_display", "falling_block"] {
             let err = g.err(&format!("summon {other} ~ ~ ~ {{UUID:[I;1,2,3,{i}]}}"));
-            assert!(err.contains("duplicate UUIDs"), "{err}");
+            assert!(err.contains("duplicate UUIDs"), "expected a duplicate UUID error for {other} after {id}");
         }
     }
     assert_eq!(g.world.falling_blocks().len(), 1);
@@ -540,7 +540,7 @@ fn a_late_player_can_pick_up_their_item_before_the_first_entity_tick() {
     assert!(!g.host.pick_up_items(&mut g.entities), "the thrower isn't the pickup owner");
     let mut guest = PlayerSession::new(PlayerId(4), FEET);
     guest.profile_uuid = voxelcraft::waypoints::player_uuid("Bo");
-    assert_eq!(guest.profile_uuid.to_string(), bo);
+    assert!(guest.profile_uuid.to_string() == bo, "the guest must match the saved pickup owner");
     assert!(guest.pick_up_items(&mut g.entities));
     assert!(g.entities.items.is_empty());
     assert_eq!(guest.inventory.get(0), Some(Stack::new(Item::BREAD, 1)));
@@ -557,7 +557,7 @@ fn a_saved_pickup_owner_cannot_be_impersonated_by_reusing_the_player_number() {
     assert_eq!(g.entities.items[0].owner, Some(PlayerId::HOST));
     let profile = g.host.profile_uuid;
     let own = g.ok("data get entity @s UUID");
-    assert_eq!(g.ok(&format!("data get entity {profile} UUID")), own);
+    assert!(g.ok(&format!("data get entity {profile} UUID")) == own, "profile lookup must find the caller");
     g.err(&format!("data get entity {} UUID", commands::offline_uuid("Ada")));
     g.reload();
     let mut new_host = PlayerSession::new(PlayerId::HOST, FEET);

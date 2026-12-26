@@ -79,14 +79,14 @@ impl Game {
     #[track_caller]
     fn run_as(&mut self, player: usize, line: &str) -> (Reply, Vec<Output>) {
         let (reply, outputs) = self.with(|s| s.run(player, PermissionLevel::Owners, line));
-        assert_eq!(reply.errors, Vec::<String>::new(), "{line}");
+        assert!(reply.errors.is_empty(), "player command failed with {} errors", reply.errors.len());
         (reply, outputs)
     }
 
     #[track_caller]
     fn console(&mut self, line: &str) -> (Reply, Vec<Output>) {
         let (reply, outputs) = self.with(|s| s.run_as_server(PermissionLevel::Owners, IVec3::ZERO, line));
-        assert_eq!(reply.errors, Vec::<String>::new(), "{line}");
+        assert!(reply.errors.is_empty(), "console command failed with {} errors", reply.errors.len());
         (reply, outputs)
     }
 
@@ -94,8 +94,11 @@ impl Game {
     #[track_caller]
     fn found(&mut self, player: usize, selector: &str) -> Vec<String> {
         let line = format!("tag {selector} add seen");
-        let (reply, _) = if player == SERVER_CALLER { self.console(&line) } else { self.run_as(player, &line) };
-        assert_eq!(reply.errors, Vec::<String>::new());
+        if player == SERVER_CALLER {
+            self.console(&line);
+        } else {
+            self.run_as(player, &line);
+        }
         let mut seen = Vec::new();
         for (name, session) in &mut self.players {
             if session.tags.remove("seen") {
@@ -123,7 +126,7 @@ fn explicit_summon_uuids_are_checked_in_the_destination_level() {
         let cmd = format!("execute in minecraft:{d} run summon marker 8 90 8 {{UUID:[I;1,2,3,4]}}");
         g.console(&cmd);
         let (reply, _) = g.with(|s| s.run_as_server(PermissionLevel::Owners, IVec3::ZERO, &cmd));
-        assert!(reply.errors.iter().any(|s| s.contains("duplicate UUIDs")), "{reply:?}");
+        assert!(reply.errors.iter().any(|s| s.contains("duplicate UUIDs")));
     }
     // Java's bare UUID selector searches levels in server order.
     g.console("tag 00000001-0000-0002-0000-000300000004 add first");

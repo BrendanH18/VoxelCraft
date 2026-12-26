@@ -7,7 +7,7 @@ use voxelcraft::waypoints::player_uuid;
 #[track_caller]
 fn command(g: &mut Game, line: &str) -> String {
     let reply = g.run_server_command(None, PermissionLevel::Owners, line);
-    assert!(reply.errors.is_empty(), "{line}: {:?}", reply.errors);
+    assert!(reply.errors.is_empty(), "command failed with {} errors", reply.errors.len());
     reply.feedback.join("\n")
 }
 

@@ -49,7 +49,7 @@ fn game(name: &str, test: impl FnOnce(&mut Server<'_>, &Path)) {
 #[track_caller]
 fn run(server: &mut Server<'_>, command: &str) -> String {
     let reply = server.run(0, OP, command);
-    assert!(reply.errors.is_empty(), "{command} returned {reply:?}");
+    assert!(reply.errors.is_empty(), "command failed with {} errors", reply.errors.len());
     reply.feedback.join("\n")
 }
 

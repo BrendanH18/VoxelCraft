@@ -456,7 +456,7 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     assert!((reward.pos.y - (bea.player.eye().y - 0.3)).abs() < 1e-9);
     // Saved and read back with its owner; an older record has none.
     let text = reward.serialize();
-    assert!(text.contains(",own=2"), "{text}");
+    assert!(text.contains(",own=2"));
     let back = ItemEntity::deserialize(&text, &mut Rng::new(1)).unwrap();
     assert_eq!((back.owner, back.stack), (Some(PlayerId(2)), reward.stack));
     assert!(back.pos.distance(reward.pos) < 1e-3);

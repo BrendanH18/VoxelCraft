@@ -142,7 +142,8 @@ fn the_host_keeps_the_thrower_and_pickup_owner_out_of_item_packets() {
         at.x, at.y, at.z
     ));
     let save = host.mobs.entities.items[0].serialize();
-    assert!(save.contains(",origin_uuid=") && save.contains(",pickup_uuid="), "{save}");
+    assert!(save.contains(",origin_uuid="));
+    assert!(save.contains(",pickup_uuid="));
     host.send_lan_state();
     let until = Instant::now() + Duration::from_secs(20);
     let row = 'wait: loop {
@@ -156,12 +157,12 @@ fn the_host_keeps_the_thrower_and_pickup_owner_out_of_item_packets() {
         std::thread::sleep(Duration::from_millis(2));
     };
     let items = row["items"].as_str().unwrap();
-    assert_eq!(items.split(',').count(), 5, "{items}");
+    assert_eq!(items.split(',').count(), 5, "fields in the guest item packet");
     guest.receive_lan_state(&row);
     let item = guest.mobs.entities.items[0];
     assert_eq!(item.stack, Stack::new(Item::DIAMOND, 1));
     assert!(item.map_data.flags.is_empty() && item.owner.is_none() && item.thrower.is_none());
-    assert_eq!(host.mobs.entities.items[0].serialize(), save);
+    assert!(host.mobs.entities.items[0].serialize() == save, "sending changed the host's item record");
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

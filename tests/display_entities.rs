@@ -80,14 +80,14 @@ impl Game {
     #[track_caller]
     fn ok(&mut self, line: &str) -> String {
         let reply = self.run(line);
-        assert!(reply.errors.is_empty(), "{line}: {reply:?}");
+        assert!(reply.errors.is_empty(), "command failed with {} errors", reply.errors.len());
         reply.feedback.join("\n")
     }
 
     #[track_caller]
     fn fails(&mut self, line: &str) {
         let reply = self.run(line);
-        assert!(!reply.errors.is_empty(), "{line}: {reply:?}");
+        assert!(!reply.errors.is_empty(), "expected a command error");
     }
 
     fn display(&self, i: usize) -> &Display {
