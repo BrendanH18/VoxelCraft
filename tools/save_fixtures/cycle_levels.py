@@ -1,7 +1,7 @@
 """Exercise the example archives with the desktop and two CLI players on Boat.
 
-Run with cycle-levels.sh under scripts/boat-check.sh. Both launches use the
-normal mods folder and a world pack. Only the first builds the rooms.
+Run with cycle-levels.sh under scripts/boat-check.sh. The current game uses
+the normal mods folder and a world pack. Only its first launch builds the rooms.
 Use --archives-only to export the ZIP files without a game build or display.
 """
 
@@ -24,6 +24,7 @@ ROOM = "workshop:rooms/blue_floor"
 RING = "high_meadow:observatory"
 # Both are off the arrival points. Amber can still reach the switch from here.
 STOPS = {"Amber": (0.875, 64, 0.5), "Iris": (4.125, 64, 8.75)}
+OLD_STOP = (1.25, -60, 0.75)
 
 
 def package(out, example, manifest):
@@ -68,43 +69,53 @@ def request(client, player, command):
     return result
 
 
-def wait_for(client, player, dimension, game):
+def wait_for(client, player, dimension, game, settle_ticks=2):
     """A traveller has no current world until the arrival chunks are ready."""
     deadline = time.monotonic() + 240
     last = None
+    arrived_tick = None
     while time.monotonic() < deadline:
         if game.poll() is not None:
             raise RuntimeError(f"Game exited with {game.returncode}")
         try:
-            state = request(client, player, "observe")["state"]
+            observation = request(client, player, "observe")
         except ConnectionError as exc:
             last = str(exc)
         except ValueError as exc:
-            if "travelling" not in str(exc):
+            # The listener can bind before the first frame finishes compiling shaders.
+            # Only retry reads. A timed-out action may already have taken effect.
+            if "travelling" not in str(exc) and "host did not answer" not in str(exc):
                 raise
             last = str(exc)
         else:
-            last = (state["dimension"], state["position"], state["loaded"])
+            state, tick = observation["state"], observation["tick"]
+            last = (state["dimension"], state["position"], state["loaded"], tick)
             if state["dimension"] == dimension and state["loaded"]:
-                print(player, "arrived at", dimension, state["position"])
-                return state
+                # A cold software renderer can still stall on the first world frame.
+                if arrived_tick is None:
+                    arrived_tick = tick
+                if tick - arrived_tick >= settle_ticks:
+                    print(player, "arrived at", dimension, state["position"])
+                    return state
+            else:
+                arrived_tick = None
         time.sleep(0.25)
     raise RuntimeError(f"{player} did not reach {dimension}, last observation {last}")
 
 
-def backup_and_load(game, data):
+def backup_and_load(game, log, old_log):
     """Opening a saved custom level brings up the experimental settings prompt."""
     deadline = time.monotonic() + 180
-    log = data / "voxelcraft.log"
     while time.monotonic() < deadline:
         if game.poll() is not None:
             raise RuntimeError(f"Game exited before the backup prompt with {game.returncode}")
-        # Wait for log rotation before reading. The first session can show a title screen too.
-        if (
-            (data / "voxelcraft.previous.log").exists()
-            and log.exists()
-            and "uploaded the title panorama" in log.read_text(errors="replace")
-        ):
+        # Wait for this launch. An earlier session can have shown the same prompt.
+        try:
+            with log.open(errors="replace") as current:
+                ready = os.fstat(current.fileno()).st_ino != old_log and "uploaded the title panorama" in current.read()
+        except FileNotFoundError:  # The game is rotating the log.
+            ready = False
+        if ready:
             # At 960x540 and default GUI scale, the centre of Create Backup and Load.
             (window,) = subprocess.check_output(
                 ["xdotool", "search", "--onlyvisible", "--pid", str(game.pid)], text=True
@@ -122,7 +133,7 @@ def contents(folder):
 
 
 @contextmanager
-def host(binary, data, first):
+def host(binary, data, create, *, classic=False):
     args = [
         binary,
         "--data-dir",
@@ -139,12 +150,19 @@ def host(binary, data, first):
         ADDRESS,
         "--agent-cheats",
     ]
-    if first:
+    if classic:
+        args += ["--graphics", "classic"]
+    log = data / "voxelcraft.log"
+    if create:
         args += ["--creative", "--allow-commands", "--seed", "42", "--world-type", "flat"]
+    else:
+        old_log = log.stat().st_ino
+        saved = contents(data / "saves" / "journey")
+        backups = set((data / "backups").glob("*_journey"))
     with subprocess.Popen(args) as game:
         try:
-            if not first:
-                backup_and_load(game, data)
+            if not create:
+                backup_and_load(game, log, old_log)
             yield game
             # Close only this game on the private X display, like the save compatibility check.
             windows = subprocess.check_output(["xdotool", "search", "--pid", str(game.pid)], text=True).split()
@@ -155,19 +173,57 @@ def host(binary, data, first):
             if game.poll() is None:
                 game.kill()
     print("Desktop closed normally.")
+    if not create:
+        (backup,) = set((data / "backups").glob("*_journey")) - backups
+        assert not list(backup.rglob("session.lock"))
+        assert saved == contents(backup), "backup differs from the world as saved before reopening"
+        print(f"Verified {len(saved)} files in the backup against the previous save.")
 
 
-def cycle(binaries, data, first):
+def count_item(state, item):
+    return sum(s["count"] for s in state["inventory"] if s["item"] == item)
+
+
+def world_settings(folder, version):
+    lines = (folder / "level.txt").read_text().splitlines()
+    props = dict(line.split("=", 1) for line in lines if "=" in line)
+    assert props["version"] == version, props["version"]
+    assert props["seed"] == "42"
+    world_type = json.loads(props["world_type"])
+    assert world_type["type"] == "minecraft:flat"
+    return props["worldgen"], world_type
+
+
+def create_114(binaries, data):
+    """Save the old player and terrain before either archive is present."""
+    client = binaries / "voxelcraft-agent"
+    with host(binaries / "voxelcraft", data, create=True, classic=True) as game:
+        wait_for(client, "Amber", "overworld", game, settle_ticks=40)
+        request(client, "Amber", "give emerald 2")
+        request(client, "Amber", "setblock 3 -60 0 emerald_block")
+        request(client, "Amber", "tp " + " ".join(map(str, OLD_STOP)))
+        request(client, "Amber", "wait 2")
+        state = wait_for(client, "Amber", "overworld", game)
+        assert math.dist(state["position"], OLD_STOP) < 0.001, state["position"]
+        assert count_item(state, "emerald") == 2, state["inventory"]
+    return world_settings(data / "saves" / "journey", "1.14.0")
+
+
+def cycle(binaries, data, first, upgrade):
     client = binaries / "voxelcraft-agent"
 
     def check_block(player, where, block):
         result = request(client, player, f"execute if block {where} {block}")
         assert "Test passed" in result["message"], result
 
-    with host(binaries / "voxelcraft", data, first) as game:
+    with host(binaries / "voxelcraft", data, create=first and not upgrade) as game:
         if first:
             for player, visit in [("Amber", "workshop"), ("Iris", "high_meadow")]:
-                wait_for(client, player, "overworld", game)
+                state = wait_for(client, player, "overworld", game)
+                if upgrade and player == "Amber":
+                    assert math.dist(state["position"], OLD_STOP) < 0.001, state["position"]
+                    assert count_item(state, "emerald") == 2, state["inventory"]
+                    check_block(player, "3 -60 0", "emerald_block")
                 request(client, player, "function " + visit + ":visit")
             wait_for(client, "Amber", ROOM, game)
             request(client, "Amber", "function workshop:lens")
@@ -182,7 +238,12 @@ def cycle(binaries, data, first):
         amber = wait_for(client, "Amber", ROOM, game)
         for name, state, count in [("Iris", iris, 3), ("Amber", amber, 0)]:
             assert math.dist(state["position"], STOPS[name]) < 0.001, (name, state["position"])
-            assert sum(s["count"] for s in state["inventory"] if s["item"] == "diamond") == count, state["inventory"]
+            assert count_item(state, "diamond") == count, state["inventory"]
+        if upgrade:
+            assert count_item(amber, "emerald") == 2 and count_item(iris, "emerald") == 0
+            result = request(client, "Amber", "execute in overworld if block 3 -60 0 emerald_block")
+            assert "Test passed" in result["message"], result
+            print("Verified the 1.14 Overworld build and Amber's two emeralds.")
         expected = {"Amber": ROOM, "Iris": RING}
         players = request(client, "Amber", "players")["players"]
         assert {p["name"]: p["dimension"] for p in players} == expected, players
@@ -202,7 +263,14 @@ def cycle(binaries, data, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "level-examples")
-    parser.add_argument("--archives-only", action="store_true", help="Write and check both ZIP files, then exit.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--archives-only", action="store_true", help="Write and check both ZIP files, then exit.")
+    mode.add_argument(
+        "--upgrade-from-114",
+        type=Path,
+        metavar="BIN_DIR",
+        help="Start with the tagged 1.14 game and CLI binaries in this directory.",
+    )
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -211,22 +279,28 @@ def main():
     if args.archives_only:
         return
     binaries = Path(os.environ["CARGO_TARGET_DIR"]) / "ci"
+    version = subprocess.check_output([binaries / "voxelcraft", "--version"], text=True, timeout=15).strip().split()[-1]
     subprocess.run([binaries / "voxelcraft", "--check-mod", mod], check=True, timeout=90)
     with tempfile.TemporaryDirectory() as temporary:
         data = Path(temporary)
+        upgrade = args.upgrade_from_114 is not None
+        original = create_114(args.upgrade_from_114.resolve(), data) if upgrade else None
         packs = data / "saves" / "journey" / "datapacks"
-        packs.mkdir(parents=True)
-        (data / "mods").mkdir()
+        packs.mkdir(parents=True, exist_ok=True)
+        (data / "mods").mkdir(exist_ok=True)
         shutil.copy(pack, packs)
         shutil.copy(mod, data / "mods")
-        cycle(binaries, data, True)
-        saved = contents(packs.parent)
-        assert saved[Path("datapacks") / pack.name] == pack.read_bytes()
-        cycle(binaries, data, False)
-        (backup,) = (data / "backups").glob("*_journey")
-        assert not list(backup.rglob("session.lock"))
-        assert saved == contents(backup), "backup differs from the world as saved before reopening"
-        print(f"Verified {len(saved)} files in the backup against the first save.")
+        for first in (True, False):
+            cycle(binaries, data, first=first, upgrade=upgrade)
+            assert (packs / pack.name).read_bytes() == pack.read_bytes()
+            for dimension in (ROOM, RING):
+                level = packs.parent / "dimensions" / dimension.replace(":", "/")
+                assert (level / "level.txt").is_file(), level
+            settings = world_settings(packs.parent, version)
+            if original is None:
+                original = settings
+            assert settings == original, "The generator or Superflat settings changed"
+        print(f"Both {version} saves kept seed 42, generation {original[0]} and the original Superflat settings.")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two real launches in Boat, with only the example pack and mod installed.
+# Two launches in Boat with the example ZIPs. Optionally create the save in 1.14 first.
 # scripts/boat-check.sh -- 'bash tools/save_fixtures/cycle-levels.sh'
 set -euo pipefail
 cd "$(dirname "$0")/../.."
