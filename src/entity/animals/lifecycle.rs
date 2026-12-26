@@ -98,11 +98,10 @@ impl Entities {
                 }
             }
             if m.kind == MobKind::Goat {
+                let start = events.len();
                 // v1.13 Track 3: a goat a mod steers doesn't ram.
                 if !m.steered() {
-                    let start = events.len();
                     self.tick_goat_ram(i, dt, w, ctx, events);
-                    self.mobs[i].filter_sounds(events, start);
                 }
                 let m = &mut self.mobs[i];
                 let a = m.animal.as_mut().unwrap();
@@ -125,6 +124,7 @@ impl Entities {
                 if let Some(cue) = cue {
                     events.push(EntityEvent::Sound { sound: super::super::MobSound::Goat(cue), pos: m.pos });
                 }
+                m.filter_sounds(events, start);
             }
         }
     }
