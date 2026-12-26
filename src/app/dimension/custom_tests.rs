@@ -453,12 +453,16 @@ fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
     let start = game.session.player.pos;
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
-    check_crystal(&game, false);
+    click_workshop_switch(&mut game);
+}
+
+fn click_workshop_switch(game: &mut Game) {
+    check_crystal(game, false);
     game.press_scripted_keys();
     game.session.settle_deeds(&mut game.mobs.entities);
     game.session.tick_progress(&game.world, &game.mobs.entities);
     game.finish_advancements();
-    check_crystal(&game, true);
+    check_crystal(game, true);
 }
 
 fn check_crystal(g: &Game, lit: bool) {
@@ -1064,24 +1068,63 @@ fn the_split_moonrise_scene_points_only_the_second_player_at_the_ring() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let installed = Arc::new(Installed::load(&root.join("examples/mods")));
     let mut game = capture_scene(&f, "split-moonrise", installed);
+    assert_eq!(game.split.capture_dimension.unwrap().id(), "high_meadow:observatory");
     let start = game.session.player.pos;
-    let pad = game.split.capture_dimension.unwrap();
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
+    check_observatory_guest(&mut game);
+    assert_eq!(game.dimension, Dimension::Overworld);
+    assert_eq!(game.session.player.pos, start);
+}
+
+fn check_observatory_guest(game: &mut Game) -> voxelcraft::entity::PlayerId {
+    let pad = Dimension::from_id("high_meadow:observatory").unwrap();
     let index = game.level_index(pad).unwrap();
     let feet = DVec3::new(1.5, 64., 8.5);
     game.with_level(index, |g| super::reload_tests::load(g, feet));
     game.resolve_player_trips();
     assert!(game.player_trips.is_empty());
-    assert_eq!(game.dimension, Dimension::Overworld);
-    assert_eq!(game.session.player.pos, start);
-    game.with_level(index, |g| {
+    game.with_player_level("Player2", |g| {
+        assert_eq!(g.dimension, pad);
         let player = &g.agents.players["Player2"].agent.session.player;
         assert_eq!(player.pos, feet);
         assert!((player.pitch.to_degrees() - 19.43).abs() < 0.001);
         let rim = g.world.get_block(IVec3::new(12, 73, 8)).unwrap();
         assert_eq!(voxelcraft::commands::blocks::state_java_id(rim), Some("waxed_cut_copper"));
-    });
+        assert_eq!(g.world.get_block(IVec3::new(3, 64, 0)), Some(Block::AIR));
+        g.agents.players["Player2"].id
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("split-workshop");
+    workshop(&f);
+    let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
+    let mut game = capture_scene(&f, "split-workshop", installed.clone());
+    assert_eq!(game.split.capture_dimension.unwrap().id(), "high_meadow:observatory");
+    let start = game.session.player.pos;
+    super::reload_tests::load(&mut game, start);
+    game.apply_placements();
+    let id = check_observatory_guest(&mut game);
+    click_workshop_switch(&mut game);
+    assert_eq!(check_observatory_guest(&mut game), id);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    // No scripted camera, dimension, command, or click on the second launch.
+    let mut game = open(&f, &[], false, installed);
+    super::reload_tests::load(&mut game, start);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    game.virtual_pad("none");
+    assert_eq!(check_observatory_guest(&mut game), id);
+    assert_eq!(game.world.get_block(IVec3::new(12, 73, 8)), Some(Block::AIR));
+    check_crystal(&game, true);
 }
 
 #[test]
