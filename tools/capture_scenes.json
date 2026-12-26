@@ -23260,6 +23260,56 @@
    ]
   },
   {
+   "name": "workshop-save",
+   "group": "workshop-editors",
+   "description": "A right click on the source structure block opens Save with the name and 3 × 6 × 3 size of the lantern.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, 2.5, 0, -20],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--allow-commands", "--command", "/function workshop:lantern", "--press", "mouse.right"]
+  },
+  {
+   "name": "workshop-load",
+   "group": "workshop-editors",
+   "description": "The destination structure block opens in Load mode with the name of the lantern and the controls for turning its copy.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, 9.5, 0, -20],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--allow-commands", "--command", "/function workshop:lantern", "--press", "mouse.right"]
+  },
+  {
+   "name": "workshop-connector",
+   "group": "workshop-editors",
+   "description": "Opening the jigsaw at the top of the lantern shows the vertical joint, connector name and copper block to place.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [2.5, 68, 4.5, 0, 0],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:connector",
+    "--press",
+    "mouse.right"
+   ]
+  },
+  {
    "name": "workshop-crystal",
    "group": "workshop",
    "description": "The workshop pack's amethyst switch on its copper pedestal, with the sample lantern beyond it.",

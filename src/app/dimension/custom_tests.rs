@@ -773,6 +773,94 @@ fn a_cross_level_clone_keeps_running_and_idle_timers_separate_on_disk() {
 }
 
 #[test]
+fn the_workshop_editors_save_preview_load_and_change_the_joint_by_mouse() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    use voxelcraft::world::jigsaw_block::Joint;
+    use winit::event::MouseButton;
+
+    let f = Folder::new("workshop-editors");
+    workshop(&f);
+    let editor = |scene| {
+        let mut game = capture_scene(&f, scene, Arc::new(Installed::none()));
+        let at = game.session.player.pos;
+        super::reload_tests::load(&mut game, at);
+        game.apply_placements();
+        game.press_scripted_keys();
+        assert!(game.menu.is_open(), "{scene} opens on Use");
+        assert!(!game.body.right_held);
+        game
+    };
+    // The screen centres its controls in GUI pixels. Move the pointer
+    // in window pixels, releasing in the menu if it stays open.
+    let click = |game: &mut Game, x: f32, y: f32| {
+        let scale = game.ui_scale();
+        let center = (game.ui_size().0 as f32 / scale / 2.).floor();
+        game.cursor_px = ((center + x) * scale, y * scale);
+        game.menu_cursor_moved();
+        game.menu_click(MouseButton::Left, true);
+        if game.menu.is_open() {
+            game.menu_click(MouseButton::Left, false);
+        }
+    };
+    // Save and Load are the right-hand buttons on the mode row.
+    let apply = |game: &mut Game| {
+        click(game, 129., 195.);
+        assert!(!game.menu.is_open());
+    };
+    let mut game = editor("workshop-save");
+    apply(&mut game);
+    assert_eq!(&*game.data_packs.generated_templates(), &["workshop:lantern"]);
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = editor("workshop-load");
+    let destination = IVec3::new(3, 64, 9);
+    let size = |game: &Game| game.world.structure_block(destination).unwrap().size;
+    let lamp = IVec3::new(5, 67, 11);
+    assert_eq!(size(&game), IVec3::ZERO);
+    apply(&mut game);
+    assert_eq!(size(&game), IVec3::new(3, 6, 3));
+    assert_eq!(game.world.get_block(lamp), Some(Block::AIR));
+    game.use_button(true);
+    game.use_button(false);
+    assert!(game.menu.is_open());
+    apply(&mut game);
+    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    assert_eq!(game.world.get_block(IVec3::new(4, 64, 10)), Block::from_name("diamond_block"));
+    assert_eq!(game.world.get_block(IVec3::new(6, 64, 12)), Some(Block::AIR));
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    let mut game = editor("workshop-connector");
+    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    let cap = IVec3::new(5, 69, 4);
+    assert_eq!(game.world.jigsaw_block(cap).unwrap().joint, Joint::Rollable);
+    click(&mut game, 104., 170.); // Joint
+    assert!(game.menu.is_open());
+    assert_eq!(game.world.jigsaw_block(cap).unwrap().joint, Joint::Rollable);
+    click(&mut game, -79., 220.); // Done
+    assert!(!game.menu.is_open());
+    let edited = game.world.jigsaw_block(cap).unwrap();
+    assert_eq!(edited.joint, Joint::Aligned);
+    assert_eq!(edited.name, "workshop:cap");
+    assert_eq!(edited.final_state, "minecraft:waxed_cut_copper");
+    let expected = edited.clone();
+    game.save();
+    assert_eq!(game.save_error, None);
+    drop(game);
+
+    // Reopen without the pack's setup commands or a preset camera.
+    let mut game = open(&f, &[], false, Arc::new(Installed::none()));
+    super::reload_tests::load(&mut game, AT);
+    assert_eq!(game.world.jigsaw_block(cap), Some(&expected));
+    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+}
+
+#[test]
 fn a_workshop_structure_survives_restart_and_can_be_placed_in_another_level() {
     if !crate::app::isolated_pack_test() {
         return;

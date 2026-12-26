@@ -925,7 +925,13 @@ command line of each variant. `scripts/boat-capture.sh` puts one folder of
 PNGs per commit under `target/captures/`.
 
 Run `scripts/boat-capture.sh --scene workshop` to compare the crystal
-switch before and after a right click. Each scene's `datapacks` list
+switch before and after a right click. Add `--scene workshop-editors`
+to see the [lantern's Save, Load and jigsaw screens](map-making.md#copy-a-lantern).
+Each scene aims at a block and presses Use. The
+[desktop test](../src/app/dimension/custom_tests.rs) also clicks the
+buttons and reopens the world to check the copy and the joint.
+
+Each scene's `datapacks` list
 names folders under [examples/datapacks](../examples/datapacks). The
 runner copies those folders into a fresh `saves/capture/datapacks/`
 under that scene's data directory before starting the game. To run
