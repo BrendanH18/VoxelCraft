@@ -239,12 +239,8 @@ fn distance(v: &Value) -> Read<Distance> {
 }
 
 fn dimension(v: &Value) -> Read<Dimension> {
-    match text(v)? {
-        "overworld" => Ok(Dimension::Overworld),
-        "the_nether" => Ok(Dimension::Nether),
-        "the_end" => Ok(Dimension::End),
-        id => Err(format!("unknown dimension {id}")),
-    }
+    let id = text(v)?;
+    Dimension::from_id(id).ok_or_else(|| format!("unknown dimension {id}"))
 }
 
 fn items(packs: Option<&Active>, v: &Value) -> Read<Items> {
@@ -746,9 +742,9 @@ struct View<'a> {
 
 /// The Java id of the biome at `p`.
 fn biome_at(world: &World, p: IVec3) -> &'static str {
-    match world.generator.dimension {
+    match world.generator.shape {
         Dimension::Nether => world.generator.nether_biome_at(p).map_or("", |b| b.name()),
-        Dimension::Overworld => world.biome_at(p).name(),
+        Dimension::Overworld | Dimension::Custom(_) => world.biome_at(p).name(),
         // No criterion names an End biome.
         Dimension::End => "",
     }
@@ -763,7 +759,7 @@ fn in_structure(world: &World, s: Structure, p: IVec3) -> bool {
         Structure::Bastion => g.bastions_near(p, 0).iter().any(|b| b.pieces.iter().any(|q| q.bounds.contains(p))),
         Structure::TrialChambers => g.trial_chambers.holds(g, p),
         Structure::Stronghold => {
-            g.dimension == Dimension::Overworld
+            g.shape == Dimension::Overworld
                 && g.strongholds
                     .near(&**g, column, column)
                     .iter()
@@ -1002,6 +998,7 @@ impl PlayerSession {
             Used::Vault { cell, unlocked: true, .. }
             | Used::Harvested { cell }
             | Used::CompassLocked { cell }
+            | Used::DebugStick { cell, .. }
             | Used::SignInked { cell, .. }
             | Used::Jukebox { cell, inserted: true }
             | Used::Utility { cell, effect: Utility::AnchorCharged } => cell,
@@ -1161,7 +1158,9 @@ impl PlayerSession {
         // `ServerPlayer.startSleepInBed`, in a bed that sets the spawn.
         let bed = self.sleeping_bed();
         if bed != std::mem::replace(&mut self.watch.bed, bed)
-            && bed.and_then(|p| world.get_block(p)).is_some_and(Block::is_bed)
+            && let Some(block) = bed.and_then(|p| world.get_block(p))
+            && crate::world::dismount::is_sleep_head(block)
+            && dimension.can_respawn_at_bed(!block.is_bed(), world.sky_darken())
         {
             self.record(Trigger::SleptInBed.fact());
         }

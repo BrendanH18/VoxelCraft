@@ -108,8 +108,11 @@ fn mist_medium(y: f32, n: f32) -> f32 {
         low += inputs.x * 0.012 * exp(-h / 7.0) * (0.2 + 1.6 * n);
         sigma += low * open;
     } else if g.environment.x < 1.5 {
-        // The Nether's haze, thickest down by the lava sea.
-        sigma += (0.0015 + 0.004 * exp(-max(y - MIST_LAVA_SEA, 0.0) / 16.0)) * (0.5 + n);
+        // A type with no skybox shares this background path, but
+        // only the Nether preset carries haze from a lava sea.
+        if g.ambient.w < 0.5 {
+            sigma += (0.0015 + 0.004 * exp(-max(y - MIST_LAVA_SEA, 0.0) / 16.0)) * (0.5 + n);
+        }
     } else {
         // The End's mist lies below the islands' tops.
         sigma += (0.0012 + 0.008 * (1.0 - smoothstep(28.0, 62.0, y))) * (0.3 + 1.4 * n);
@@ -127,7 +130,7 @@ fn mist_ambient(y: f32) -> vec3<f32> {
     if g.environment.x < 0.5 {
         return g.fog_color.rgb * mix(0.06, 1.0, sky);
     }
-    if g.environment.x < 1.5 {
+    if g.environment.x < 1.5 && g.ambient.w < 0.5 {
         // Beyond the hue volume's lamps.
         let lava = exp(-max(y - MIST_LAVA_SEA, 0.0) / 12.0);
         return g.fog_color.rgb + vec3<f32>(1.0, 0.32, 0.06) * (0.2 * lava);
@@ -214,7 +217,7 @@ fn fs_march(in: Full) -> @location(0) vec4<f32> {
     // Lamps' halos don't show by day in the open, and lava seas would make
     // the Nether's all halo.
     let halo_gain = MIST_HALO * (1.0 - 0.85 * g.params.z * inputs.z)
-        * select(1.0, 0.4, g.environment.x > 0.5 && g.environment.x < 1.5) * inputs.w;
+        * select(1.0, 0.4, g.environment.x > 0.5 && g.environment.x < 1.5 && g.ambient.w < 0.5) * inputs.w;
     let jitter = mist_order(cell);
     var light = vec3<f32>(0.0);
     var glow = vec3<f32>(0.0);

@@ -89,10 +89,12 @@ fn pick_splash(scripted: bool) -> Option<String> {
 }
 
 /// Whether the world in `dir` has a question to answer before it opens: it
-/// was last saved by a newer VoxelCraft, or with mods that aren't there.
+/// was last saved by a newer VoxelCraft, uses experimental dimensions,
+/// or depends on mods that aren't there.
 pub(super) fn asks_first(saves_dir: &Path, dir: &str, mods: &voxelcraft::mods::Installed) -> bool {
     use voxelcraft::mods::world::{absent, asks};
-    worlds::summary(saves_dir, dir).is_some_and(|w| w.newer().is_some() || asks(&absent(mods, &w.mods)))
+    worlds::summary(saves_dir, dir)
+        .is_some_and(|w| w.newer().is_some() || asks(&absent(mods, &w.mods)) || w.has_dimensions(saves_dir, mods))
 }
 
 /// A world made on the create screen.
@@ -1012,6 +1014,7 @@ impl Title {
         let yaw = t * 0.02;
         let forward = Vec3::new(yaw.cos(), 0.18, yaw.sin()).normalize();
         let params = FrameParams {
+            viewer: crate::entity::PlayerId::HOST,
             mob_counts: [0; 2],
             flat: false,
             camera: DVec3::new(0.0, 90.0, 0.0),

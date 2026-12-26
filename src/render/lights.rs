@@ -339,6 +339,23 @@ pub(super) struct Lights {
     views: Vec<View>,
 }
 
+impl Lights {
+    pub(super) fn retain_views(&mut self, count: usize) {
+        self.views.truncate(count);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn remembers_view(&self, slot: usize) -> bool {
+        self.views.get(slot).is_some_and(|view| view.last.is_some())
+    }
+
+    pub(super) fn reset(&mut self, slot: usize) {
+        if let Some(view) = self.views.get_mut(slot) {
+            *view = View::default();
+        }
+    }
+}
+
 impl Renderer {
     /// Fills `Globals::lights` for view `slot` from its sources, fading the
     /// lights that come and go, and settles volumetric fog's inputs at the
@@ -382,6 +399,27 @@ mod tests {
 
     fn source(kind: Kind, x: f64, level: f32) -> Source {
         Source { kind, at: DVec3::new(x, 64.0, 0.0), level, color: [1.0, 0.8, 0.5], gain: 1.0 }
+    }
+
+    #[test]
+    fn closing_cameras_forgets_only_their_lights_and_fog() {
+        let mut lights = Lights::default();
+        for i in 0..3 {
+            let mut view = View::default();
+            view.follow(&[source(Kind::Held, f64::from(i), 14.0)], None);
+            view.settle([0.25, 0.5, 0.75], None);
+            lights.views.push(view);
+        }
+        lights.reset(1);
+        assert!(shown(&lights.views[1]).is_empty());
+        assert!(lights.views[1].air.is_none());
+        assert_eq!(shown(&lights.views[2]), [(2.0, 1.0, true)]);
+        lights.retain_views(1);
+        assert_eq!(lights.views.len(), 1);
+        assert_eq!(shown(&lights.views[0]), [(0.0, 1.0, true)]);
+        assert_eq!(lights.views[0].air, Some([0.25, 0.5, 0.75]));
+        lights.retain_views(0);
+        assert!(lights.views.is_empty());
     }
 
     /// The fog's inputs at the eye don't step: they start where they are

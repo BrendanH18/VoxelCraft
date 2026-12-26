@@ -8,7 +8,7 @@ use std::{
 use glam::{DVec3, IVec3};
 use voxelcraft::{
     agent::{Agent, Command, Event},
-    entity::{Entities, MobKind},
+    entity::{Entities, MobKind, flags::Flag},
     inventory::{Inventory, Stack},
     item::Item,
     rules::GameMode,
@@ -21,6 +21,9 @@ use voxelcraft::{
         terrain::{Dimension, Generator},
     },
 };
+
+#[path = "shared_buckets/components.rs"]
+mod components;
 
 const HIT: IVec3 = IVec3::new(5, 102, 5);
 const POUR: IVec3 = IVec3::new(5, 102, 4);
@@ -184,7 +187,13 @@ fn misses_out_of_reach_and_spectator_actions_leave_inventory_and_world_unchanged
 fn creature_capture_still_precedes_pouring_and_preserves_saved_payload() {
     let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
     entities.spawn(MobKind::Cod, DVec3::new(5.5, 102.5, 4.));
-    entities.mobs[0].health = 1.5;
+    let cod = &mut entities.mobs[0];
+    cod.health = 1.5125;
+    cod.flags.set(Flag::NoAi, true);
+    cod.flags.set(Flag::Silent, true);
+    cod.flags.set(Flag::Glowing, true);
+    cod.flags.set(Flag::CustomNameVisible, true);
+    cod.tags.add("old_cod");
     agent.inventory.slots[0] = Some(Stack::new(Item::WATER_BUCKET, 1));
     agent.execute(Command::Place, &mut world, &mut entities, &[]).unwrap();
     assert!(entities.mobs.is_empty());
@@ -193,10 +202,54 @@ fn creature_capture_still_precedes_pouring_and_preserves_saved_payload() {
     agent.inventory = Inventory::deserialize(&agent.inventory.serialize()).unwrap();
     agent.execute(Command::Place, &mut world, &mut entities, &[]).unwrap();
     assert_eq!(entities.mobs.len(), 1);
-    assert_eq!(entities.mobs[0].health, 1.5);
-    assert!(entities.mobs[0].persistent);
+    let cod = &entities.mobs[0];
+    assert_eq!(cod.health, 1.5125);
+    assert!(cod.came_from_bucket() && !cod.persistent);
+    assert!(cod.no_ai() && cod.silent() && cod.glowing());
+    assert!(!cod.flags.has(Flag::CustomNameVisible) && cod.tags.is_empty());
     assert_eq!(world.get_block(POUR), Some(Block::WATER));
     assert_eq!(agent.inventory.get(0).unwrap().item, Item::BUCKET);
+}
+
+#[test]
+fn command_bucket_payloads_survive_inventory_saves_and_only_apply_bucket_keys() {
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    let stack = voxelcraft::agent::item_argument::parse(
+        "tadpole_bucket[custom_name={text:'Leaf',color:'green'},custom_data={Silent:false},\
+         bucket_entity_data={Age:-137,AgeLocked:true,Health:2.375,NoAI:true,Silent:true,\
+         PersistenceRequired:true,Tags:['skip'],CustomNameVisible:true,PortalCooldown:67}]",
+    )
+    .unwrap();
+    agent.inventory.slots[0] = Some(stack);
+    agent.inventory = Inventory::deserialize(&agent.inventory.serialize()).unwrap();
+    assert_eq!(direct(&mut world, &mut agent, &mut entities), Some(Effect::Released { at: POUR, bucket: stack.item }));
+    let m = &entities.mobs[0];
+    assert_eq!(m.kind, MobKind::Tadpole);
+    assert_eq!(m.name, stack.name);
+    assert_eq!(m.health, 2.375);
+    assert!(m.no_ai() && m.silent() && m.came_from_bucket() && m.persistent);
+    assert_eq!(m.portal_cooldown, 0);
+    assert!(!m.flags.has(Flag::CustomNameVisible) && m.tags.is_empty());
+    let t = m.frog.as_ref().unwrap();
+    assert_eq!((t.age, t.age_locked), (-137, true));
+}
+
+#[test]
+fn a_full_age_tadpole_bucket_releases_a_frog_before_the_next_tick() {
+    let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
+    let stack = voxelcraft::agent::item_argument::parse(
+        "tadpole_bucket[custom_name='Lily',bucket_entity_data={Age:24000,AgeLocked:true,Health:2.0,\
+         NoAI:true,Silent:true,NoGravity:true,Invulnerable:true,Glowing:true}]",
+    )
+    .unwrap();
+    agent.inventory.slots[0] = Some(stack);
+    assert_eq!(direct(&mut world, &mut agent, &mut entities), Some(Effect::Released { at: POUR, bucket: stack.item }));
+    let frog = &entities.mobs[0];
+    assert_eq!(frog.kind, MobKind::Frog);
+    assert_eq!(frog.health, frog.max_health());
+    assert_eq!(frog.name, stack.name);
+    assert!(frog.no_ai() && frog.no_gravity() && frog.silent() && frog.persistent);
+    assert!(frog.flags.has(Flag::Invulnerable) && !frog.glowing() && !frog.came_from_bucket());
 }
 
 #[test]

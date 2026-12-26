@@ -192,6 +192,13 @@ For Python tests or reading logs, `--no-cargo -- CMD` skips the Rust
 toolchain setup and crate fetch. It works even with a stale lockfile
 and keeps Cargo offline. Use the ordinary `-- CMD` for anything that
 builds the game, including `bash tools/save_fixtures/cycle-current.sh`.
+The [two-player save cycle](verification/2026-12-25-v1.15-integration.md#installable-examples-and-a-new-desktop-session)
+also builds both clients. It creates ZIPs of the [Workshop pack and
+High Meadow mod](custom-dimensions.md) and uses a private X display.
+
+```sh
+scripts/boat-check.sh -- 'bash tools/save_fixtures/cycle-levels.sh'
+```
 
 For Cargo maintenance, pass `sfw cargo` and each argument separately,
 as in `scripts/boat-check.sh -- sfw cargo update --workspace`. This
@@ -656,13 +663,18 @@ For UI captures, add `--f3` for the debug overlay, `--open-inventory` for
 the inventory, `--open-recipe-book` for the recipe book (in the inventory, or
 beside a crafting table opened with `--open-block`; `--recipe-alternatives
 oak_stairs` also opens the alternatives of the button making that item), `--creative-tab <id>` for
-the creative inventory on one of Java's tabs (`building_blocks`, `search`,
-`combat`, ...; today every tab shows the one creative palette) or `--open-menu pause|options|video|sound|controls|mouse|keybinds|accessibility|lan` for the menus, `--weather rain` for rain (snow in cold biomes), and `--give iron_pickaxe --give coal,16` to fill it (`--drop` throws items
-in front of the player instead). In
+the creative inventory on a tab such as `building_blocks`, `search` or
+`combat`, or `--open-menu pause|options|video|sound|controls|mouse|keybinds|accessibility|lan`
+for the menus. Use `--weather rain` for rain (snow in cold biomes)
+and `--give iron_pickaxe --give coal,16` to add items to the inventory.
+`--drop` throws items in front of the player. In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. On a bed (both halves placed, the pose beside it, `--time 0.75`)
+container block, the crafting table included. To see a [map editor](map-making.md),
+set a structure block or jigsaw with `--command` and pass its coordinates
+to `--open-block` in Creative with commands enabled.
+On a bed (both halves placed, the pose beside it, `--time 0.75`)
 it lies down, and `--wait` shows the view fading. `--advancement "story/root nether/explore_nether,3"`
 starts with advancements earned, or that many of one's requirements met;
 `--advancement-view nether` opens the advancement screen on a tab, or on an
@@ -673,11 +685,25 @@ pixels, so a capture shows what a hover shows (a slot's tooltip, or a chat
 line's hover text with `--open-console`). `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 
-`--press <keys>` (v1.14, repeatable) presses keys the way a player does,
-right before the picture, by Java's names for them: `--press f3+b` shows the
-hitboxes, `--press f3+f6` opens Debug Options, `--press 1` opens a
-spectator's menu and `--press mouse.left` clicks. Keys that end in `+` are
-still held in the picture: `--press f3+f4+` for the game mode switcher.
+To see two levels in a single capture, use `--pad-player play` and
+`--pad-dimension` with a built-in name or the ID of a loaded pack
+level. The second player starts at the host's coordinates and faces
+the same way. The [split-workshop scene](../tools/capture_scenes.json)
+then runs a function as Player2 to point their camera through the
+observatory's copper ring.
+
+`--press <keys>` (repeatable) sends input once the scene has loaded.
+Use Java's key names. `--press f3+b` shows hitboxes, `--press f3+f6` opens
+Debug Options, `--press 1` opens a spectator's menu and `--press mouse.left`
+clicks. A final `+` keeps the keys held through the picture, as in
+`--press f3+f4+` for the game mode switcher or `--press mouse.right+`
+with a spyglass. The capture waits for a tick to process the input
+unless the game is paused. Once players arrive, a private game holds
+the scene still until the terrain in each view has finished meshing.
+For example, `--press mouse.right`
+in the [workshop](custom-dimensions.md#visit-both-levels-in-split-screen)
+runs the switch's reward before the picture is taken.
+
 `--command "/spectate @e[type=creeper,limit=1]"` captures a mob's view.
 
 To point a capture at a structure, find it without starting the game:
@@ -903,7 +929,22 @@ animation time; `defaults` fills in what a scene leaves out, and every
 scene holds the time and weather with game rules. `python3
 tools/capture_scenes.py list` prints them, and `args NAME` prints the
 command line of each variant. `scripts/boat-capture.sh` puts one folder of
-PNGs per commit under `target/captures/`. Moving animals and simulation
+PNGs per commit under `target/captures/`.
+
+Run `scripts/boat-capture.sh --scene workshop` to compare the crystal
+switch before and after a right click. Add `--scene workshop-editors`
+to see the [lantern's Save, Load and jigsaw screens](map-making.md#copy-a-lantern).
+Each scene aims at a block and presses Use. The
+[desktop test](../src/app/dimension/custom_tests.rs) also clicks the
+buttons and reopens the world to check the copy and the joint.
+
+Each scene's `datapacks` list
+names folders under [examples/datapacks](../examples/datapacks). The
+runner copies those folders into a fresh `saves/capture/datapacks/`
+under that scene's data directory before starting the game. To run
+the printed arguments by hand, copy those packs first.
+
+Moving animals and simulation
 ticks during loading can differ between runs. `--still-mobs`
 (capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its
@@ -942,7 +983,8 @@ this player's line or `fishing_bobber:player`'s. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before
 it is drawn turned back by about one frame's turn, and the capture keeps
 the `--pose` view, so motion blur and temporal smoothing show a camera in
-motion (the `temporal` group).
+motion (the `temporal` group). Only the camera turns. A scripted click
+still aims along the pose.
 
 `python3 tools/compare_captures.py target/captures/<before> target/captures/<after>`
 puts each capture the two folders share side by side (before on the left)

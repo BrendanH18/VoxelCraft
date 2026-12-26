@@ -42,8 +42,8 @@ impl Who {
 /// The game, on a stone floor high in the air where each player has a
 /// place of their own.
 struct Play {
-    host: Game,
-    guest: Game,
+    host: Box<Game>,
+    guest: Box<Game>,
     base: IVec3,
     _folder: Folder,
 }
@@ -1028,19 +1028,15 @@ fn respawning_and_changing_level() {
         let pos = p.session(who).player.pos;
         assert!((e["pos"][0].as_f64().unwrap() - pos.x).abs() < 2.0, "{who:?} stands there: {e} {pos}");
     }
-    // A guest goes to another level alone, and a seat with the host.
-    for (traveller, others) in [(Who::Guest, &[Who::Guest][..]), (Who::Host, &[Who::Host, Who::Seat])] {
+    // Each player changes level once and independently.
+    for traveller in [Who::Guest, Who::Host, Who::Seat] {
         p.command(&format!("execute in minecraft:the_nether run tp {} 8 80 8", traveller.name()));
-        let mut arrived = Vec::new();
-        while arrived.len() < others.len() {
-            arrived.extend(p.wait_for(Duration::from_secs(60)));
-        }
-        assert_eq!(arrived.len(), others.len(), "{arrived:?}");
-        for (e, who) in arrived.iter().zip(others) {
-            assert_eq!((&e["event"], &e["player"]), (&json!("player.changed_level"), &who.uuid()));
-            assert_eq!(e["from"], "minecraft:overworld");
-            assert_eq!((&e["to"], &e["level"]), (&json!("minecraft:the_nether"), &json!("minecraft:the_nether")));
-        }
+        let arrived = p.wait_for(Duration::from_secs(60));
+        assert_eq!(arrived.len(), 1, "{arrived:?}");
+        let e = &arrived[0];
+        assert_eq!((&e["event"], &e["player"]), (&json!("player.changed_level"), &traveller.uuid()));
+        assert_eq!(e["from"], "minecraft:overworld");
+        assert_eq!((&e["to"], &e["level"]), (&json!("minecraft:the_nether"), &json!("minecraft:the_nether")));
     }
     p.tick(5);
     assert_eq!(p.heard().len(), 0, "once each");

@@ -39,6 +39,8 @@ mod overworld;
 pub(super) mod pottery;
 #[path = "stone_textures.rs"]
 mod stone;
+#[path = "technical_textures.rs"]
+mod technical;
 #[path = "turned_textures.rs"]
 mod turned;
 #[path = "utility_textures.rs"]
@@ -297,6 +299,9 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     // v1.7 Track 5: the world border's force field (5200).
     if (crate::world::border::TEX..crate::world::border::TEX_END).contains(&layer) {
         return crate::world::border::pixel(layer, x, y);
+    }
+    if (crate::world::technical_blocks::t::BARRIER..crate::world::technical_blocks::t::END).contains(&layer) {
+        return technical::pixel(layer, x, y);
     }
     // v1.5 Track 4: command blocks and the command block minecart's icon.
     if (crate::world::command_block::TEX..crate::world::command_block::TEX_END).contains(&layer) {

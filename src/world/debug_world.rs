@@ -5,8 +5,7 @@
 //! of Java's block registry and, within a block, of its `StateDefinition`.
 //! `commands::blocks` knows which state of this game each of them is. Java's
 //! own grid is kept: a cell whose state the game doesn't have stays empty, so
-//! each of the others is where Java has it. Under the grid Java has a floor
-//! of barriers at y 60, which isn't a block of this game yet.
+//! each of the others is where Java has it. A barrier floor spans the world.
 //!
 //! North-west of it stand Java's entity types ([`entity_grid`]), which
 //! `entity::debug_grid` places as a new world is made.
@@ -22,8 +21,8 @@ use super::chunk::{CHUNK_SIZE_I, ChunkData};
 pub const SPAWN: IVec3 = IVec3::new(0, 80, 0);
 /// `DebugLevelSource.HEIGHT`, the grids' height.
 pub const GRID_Y: i32 = 70;
-/// On top of the grid's first block that isn't air, stone at 1, 70, 3.
-pub const FOOTHOLD: DVec3 = DVec3::new(1.5, GRID_Y as f64 + 1.0, 3.5);
+/// `DebugLevelSource.BARRIER_HEIGHT`.
+pub const FLOOR_Y: i32 = 60;
 /// The entity grid's blocks from one to the next.
 const ENTITY_STEP: i32 = 8;
 
@@ -74,15 +73,23 @@ fn state_at(grid: &Grid, x: i32, z: i32) -> Block {
 /// `DebugLevelSource.applyBiomeDecoration`: the chunk at `cpos`.
 pub fn chunk(cpos: IVec3) -> ChunkData {
     let base = cpos * CHUNK_SIZE_I;
+    let mut chunk = ChunkData::Uniform(Block::AIR);
+    let heights = base.y..base.y + CHUNK_SIZE_I;
+    if heights.contains(&FLOOR_Y) {
+        for z in 0..CHUNK_SIZE_I {
+            for x in 0..CHUNK_SIZE_I {
+                chunk.set(x as usize, (FLOOR_Y - base.y) as usize, z as usize, Block::BARRIER);
+            }
+        }
+    }
+    if !heights.contains(&GRID_Y) || base.x.min(base.z) + CHUNK_SIZE_I <= 0 {
+        return chunk;
+    }
     let grid = grid();
     let end = grid.width * 2;
-    if !(base.y..base.y + CHUNK_SIZE_I).contains(&GRID_Y) || base.x.min(base.z) + CHUNK_SIZE_I <= 0 {
-        return ChunkData::Uniform(Block::AIR);
-    }
     if base.x > end || base.z > end {
-        return ChunkData::Uniform(Block::AIR);
+        return chunk;
     }
-    let mut chunk = ChunkData::Uniform(Block::AIR);
     let y = (GRID_Y - base.y) as usize;
     for z in 0..CHUNK_SIZE_I {
         for x in 0..CHUNK_SIZE_I {

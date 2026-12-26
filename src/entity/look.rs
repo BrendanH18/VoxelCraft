@@ -214,7 +214,8 @@ impl Mob {
             });
         }
         if self.uuid.is_some() {
-            // The renderer looks up this mob's team outline by UUID.
+            // Team outlines, spectator cameras and tracked waypoints all
+            // identify this mob by its own UUID, even before it glows.
             v["uuid"] = json!(self.uuid.to_string());
         }
         v

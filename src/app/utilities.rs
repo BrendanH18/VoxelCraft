@@ -68,6 +68,7 @@ pub(super) fn decor_feedback(audio: &mut Audio, at: DVec3, effect: decor::Effect
     let frame = |glow: bool, cue: C| C::frame(glow, cue);
     let cue = match effect {
         E::Refused => return,
+        E::HurtMannequin | E::Placed(Kind::Mannequin) | E::Broken(Kind::Mannequin) => return,
         E::Placed(Kind::Frame { glow }) => frame(glow, C::ItemFramePlace),
         E::Placed(Kind::Painting(_)) => C::PaintingPlace,
         E::Placed(Kind::Stand) => C::ArmorStandPlace,
@@ -98,6 +99,7 @@ impl Game {
     pub(super) fn decor_models<'a>(
         &'a self,
         camera: DVec3,
+        dial: crate::item::Dial,
         view: &'a voxelcraft::entity::draw_distance::DrawDistance,
         through: Option<voxelcraft::entity::targets::Key>,
     ) -> impl Iterator<Item = crate::render::BlockModel> + 'a {
@@ -108,11 +110,13 @@ impl Game {
             voxelcraft::world::maps::has_map_id(s) && s.map_id.is_some_and(|id| maps.maps.contains_key(&id))
         };
         decor::framed_items(&self.mobs.entities.decor, through, camera, view).filter(move |f| !shows_map(&f.2)).map(
-            move |(centre, orient, stack, sky, torch)| {
+            move |(centre, orient, stack, sky, torch, frame)| {
+                let outline = self.model_outline(frame.map_data, frame.uuid);
                 // v1.8 Track 3: a resource pack's model for a framed stack
                 // (`ItemFrameRenderer`: `fixed`, held by the frame).
                 use voxelcraft::resource_pack::models as pack;
-                let view = pack::View::new(pack::DisplayContext::Fixed, pack::Holder::Thing).of("item_frame");
+                let owner = frame.frame_dial(dial);
+                let view = pack::View::new(pack::DisplayContext::Fixed, pack::Holder::Thing).of("item_frame").at(owner);
                 let _view = pack::enter(view);
                 let packed = pack::item_kind(&stack) == pack::Kind::Flat;
                 let block = crate::item::model_block(&stack);
@@ -122,6 +126,7 @@ impl Game {
                 // more.
                 if voxelcraft::content::item_models::has_mesh_for(&stack) {
                     return crate::render::BlockModel {
+                        outline,
                         loose: None,
                         patterns: None,
                         lid: None,
@@ -157,6 +162,7 @@ impl Game {
                         * glam::Mat4::from_scale(glam::Vec3::splat(0.5))
                         * local;
                     return crate::render::BlockModel {
+                        outline,
                         loose: None,
                         patterns: None,
                         lid: None,
@@ -177,9 +183,9 @@ impl Game {
                     };
                 }
                 let size = 0.5;
-                let icon = crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
-                    .or_else(|| crate::item::stack_flat_layer(&stack));
+                let icon = crate::item::own_dial_layer(&stack, owner).or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
+                    outline,
                     loose: None,
                     patterns: None,
                     lid: None,

@@ -133,12 +133,24 @@ impl Game {
         }
     }
 
+    /// Mob replacements and captures may happen between ticks. Process
+    /// them even when the general removal sweep is waiting for travellers.
+    pub(super) fn settle_conversion_scores(&mut self) {
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
+        // with_level keeps the original level in held. A command issued
+        // in the other level can already select its replacement mobs.
+        for level in self.levels.iter_mut().chain(&mut self.across.held) {
+            level.entities.apply_conversion_scores(&mut self.scoreboard);
+        }
+    }
+
     /// The criteria's scores for this tick ([`Scoreboard::track`]). A LAN
     /// guest's copy comes from the host.
     pub(super) fn track_scores(&mut self) {
         if self.lan.client.is_some() {
             return;
         }
+        self.settle_conversion_scores();
         self.forget_removed_entities();
         if self.scoreboard.objectives().is_empty() {
             return;
@@ -171,8 +183,10 @@ impl Game {
         }
         let mut kept = rustc_hash::FxHashSet::default();
         self.mobs.entities.holder_uuids(&mut kept);
-        for level in &self.levels {
+        kept.extend(self.world.falling_uuids());
+        for level in self.levels.iter().chain(&self.across.held) {
             level.entities.holder_uuids(&mut kept);
+            kept.extend(level.world.falling_uuids());
         }
         self.scoreboard.forget_removed(|u| kept.contains(&u));
     }

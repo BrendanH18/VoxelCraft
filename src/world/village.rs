@@ -63,7 +63,7 @@ impl Style {
     fn at_start(g: &Generator, b: Bounds) -> Option<Self> {
         let (x, z) = ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
         let y = surface(g, x, z) + 1;
-        Self::of(g.biome_at(IVec3::new(x, y.div_euclid(4) * 4, z)))
+        Self::of(g.structure_biome(IVec3::new(x, y.div_euclid(4) * 4, z)))
     }
     fn materials(self) -> (Block, Block, Block) {
         match self {
@@ -883,7 +883,7 @@ impl Villages {
         (region * SPACING + IVec2::new(r.next_bounded(SPACING - SEPARATION), r.next_bounded(SPACING - SEPARATION))) * 16
     }
     fn start(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
-        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
+        if g.shape != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return None;
         }
         let at = self.candidate(region);
@@ -894,7 +894,27 @@ impl Villages {
         if !g.dry_start(c.height) {
             return None;
         }
-        Some((IVec3::new(at.x, surface(g, at.x, at.y) + 1, at.y), Style::of(c.biome)?))
+        let origin = IVec3::new(at.x, surface(g, at.x, at.y) + 1, at.y);
+        if g.generation >= Generation::V7 && g.explicit_biomes().is_some() {
+            // The five start pools can project onto different quarts.
+            // Try the equal-weight entries in StructureSet order until
+            // a centre passes, even if the chunk corner has no village.
+            use Style::*;
+            let mut styles = vec![Plains, Desert, Savanna, Snowy, Taiga];
+            let mut order = super::java_pieces::large_feature_random(g.seed, at / 16);
+            let (lib, seed) = (Village::templates(g), self.layout_seed(region));
+            while !styles.is_empty() {
+                let style = styles.remove(order.next_bounded(styles.len() as i32) as usize);
+                if let Some(b) = jigsaw::start_box(lib, style.start_pool(), at, seed)
+                    && Style::at_start(g, b) == Some(style)
+                {
+                    return Some((origin, style));
+                }
+            }
+            return None;
+        }
+        let biome = if g.explicit_biomes().is_some() { g.structure_biome(origin) } else { c.biome };
+        Some((origin, Style::of(biome)?))
     }
     fn layout_seed(&self, region: IVec2) -> u64 {
         super::noise::hash3(region.x, 0, region.y, self.seed ^ SALT)
@@ -904,7 +924,7 @@ impl Villages {
     /// turn it away as it is built.
     fn styled(&self, g: &Generator, region: IVec2) -> Option<(IVec3, Style)> {
         let (at, first) = self.start(g, region)?;
-        if g.generation < Generation::V7 {
+        if g.generation < Generation::V7 || g.explicit_biomes().is_some() {
             return Some((at, first));
         }
         // R8b (GEN-05b): `Structure.isValidBiome` at the start piece's
@@ -949,7 +969,7 @@ impl Villages {
     }
     fn visit_margin(&self, g: &Generator, base: IVec3, margin: i32, mut f: impl FnMut(&Village)) {
         let extent = EXTENT + margin;
-        if g.dimension != Dimension::Overworld || !g.allows(StructureSet::Villages) {
+        if g.shape != Dimension::Overworld || !g.allows(StructureSet::Villages) {
             return;
         }
         for z in (base.z - extent).div_euclid(REGION)..=(base.z + CHUNK_SIZE_I - 1 + extent).div_euclid(REGION) {
@@ -1051,7 +1071,7 @@ impl Villages {
         super::structure_search::find(g, &[Target::Village(Some(style))], from, max_rings, &|_| false)
     }
     pub fn nearest(&self, g: &Generator, from: IVec3) -> Option<IVec3> {
-        if g.dimension != Dimension::Overworld {
+        if g.shape != Dimension::Overworld {
             return None;
         }
         let region = IVec2::new(from.x.div_euclid(REGION), from.z.div_euclid(REGION));

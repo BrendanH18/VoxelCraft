@@ -100,8 +100,8 @@ impl Mist {
     }
 
     /// Drop the view-sized images and keep the pipelines.
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     /// `depth` is the view's depth with the translucent world drawn, and

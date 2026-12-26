@@ -131,6 +131,8 @@ enum Spared {
 /// v1.13 Track 6: what a blast does besides hurting.
 #[derive(Clone, Copy)]
 struct Breaks {
+    /// Whether the source suppresses the blast sound.
+    silent: bool,
     /// False: no block breaks (`ExplosionInteraction.NONE`).
     blocks: bool,
     spared: Spared,
@@ -141,7 +143,7 @@ struct Breaks {
 }
 
 impl Breaks {
-    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false };
+    const ALL: Breaks = Breaks { blocks: true, spared: Spared::Nothing, fire: false, vibrates: false, silent: false };
     /// [`Breaks::ALL`] of a blast in the level (`ServerExplosion.explode`).
     const EVENT: Breaks = Breaks { vibrates: true, ..Breaks::ALL };
 }
@@ -491,40 +493,35 @@ impl Game {
         // level (`ServerPlayer.showEndCredits`: `removePlayerImmediately`),
         // so no mob, projectile or spawn rule finds them.
         // v1.11 Track 0: nor is a dedicated server's absent host.
-        if self.credits.is_some() || !self.has_host() {
+        if self.credits.is_some() || !self.host_here() {
             players.clear();
         }
-        // Agents keep source-dimension positions until arrival relocates them.
-        if self.arrival.is_none() {
-            players.extend(self.agents.targets());
-        }
-        // v1.0 final F11: nobody is in a background level, and nothing
-        // spawns there (natural and custom spawning need a player near).
-        // v1.10 Track 1: but the LAN guests playing in it are.
-        if !self.host_here() {
-            players.clear();
-            players.extend(self.agents.targets());
-        }
+        // Those already in the destination keep playing as the host
+        // arrives. Only followers in the single-level fallback wait.
+        players.extend(self.agents.targets());
         for p in &mut players {
             p.difficulty = self.difficulty;
             // v1.5 Track 2: teams decide friendly fire for projectiles.
             p.team = self.player_name(p.id).and_then(|name| self.scoreboard.team_key(&name));
         }
+        let spawn_light = crate::simulation::lighting::SpawnLight::for_dimension(
+            self.dimension,
+            self.environment_day_tick(),
+            self.weather.rain_level(),
+            self.weather.thunder_level(),
+        );
+        let daylight = match self.dimension {
+            crate::world::terrain::Dimension::Overworld => self.weather.dim(super::sky_state(self.day_time).daylight),
+            crate::world::terrain::Dimension::Custom(_) if self.dimension.has_skylight() => {
+                f32::from(15 - spawn_light.sky_darken) / 15.0
+            }
+            _ => 0.0,
+        };
         entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::for_dimension(
-                self.dimension,
-                (self.day_time.rem_euclid(1.) * 24000.).floor() as u32,
-                self.weather.rain_level(),
-                self.weather.thunder_level(),
-            ),
+            spawn_light,
             players,
-            // The Nether has no sun to burn the undead.
-            daylight: if self.dimension.has_sky() {
-                self.weather.dim(super::sky_state(self.day_time).daylight)
-            } else {
-                0.0
-            },
-            raining: self.weather.is_raining() && self.dimension.has_sky(),
+            daylight,
+            raining: self.weather.is_raining() && self.dimension.can_have_weather(),
             spawning: self.gamerules.bool("spawn_mobs") && (self.host_here() || self.agents.targets().next().is_some()),
             dimension: self.dimension,
         }
@@ -542,26 +539,48 @@ impl Game {
         self.mobs.entities.siege_tick(&self.world, ctx, clock, enemies);
     }
 
+    /// As for command UUID lookup, include players of other loaded levels
+    /// (including those held aside by with_level), but no offline profiles,
+    /// players between levels or host watching the credits.
+    pub(super) fn entities_and_players(
+        &mut self,
+    ) -> (&mut Entities, impl Iterator<Item = (entity::holder::Uuid, PlayerId)> + '_) {
+        let host = (self.has_host() && self.credits.is_none()).then_some(&self.session);
+        let others = self.levels.iter().chain(&self.across.held);
+        let guests = self
+            .agents
+            .players
+            .values()
+            .chain(others.flat_map(|l| l.players.values()))
+            .filter(|b| b.active && !b.follows_host)
+            .map(|b| &b.agent.session);
+        let players = host.into_iter().chain(guests).map(|s| (s.profile_uuid, s.id));
+        (&mut self.mobs.entities, players)
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
+        // Register new return gateways at age 0 before a traveller can
+        // start their cooldown.
+        for g in std::mem::take(&mut self.world.generated_gateways) {
+            self.mobs.entities.gateways_mut().placed(g);
+        }
         // v1.0 final Track F2: entities through portals, before they move.
         self.entity_portals();
+        let (entities, players) = self.entities_and_players();
+        entities.refresh_player_references(players);
         self.mobs.entities.tell_mods(true);
-        // Return gateways generated since: new block entities, age 0.
-        for g in std::mem::take(&mut self.world.generated_gateways) {
-            if let Some(fight) = &mut self.mobs.entities.fight {
-                fight.gateway_entities.placed(g);
-            }
-        }
         self.mobs.entities.halloween = voxelcraft::special_dates::is_halloween();
-        self.mobs.entities.moon_brightness =
-            [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][self.day_count.rem_euclid(8) as usize];
+        let phase = match self.dimension {
+            crate::world::terrain::Dimension::Custom(_) => self.dimension.visual_moon_phase(self.day_count),
+            _ => self.day_count.rem_euclid(8) as u8,
+        };
+        self.mobs.entities.moon_brightness = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][usize::from(phase)];
         self.mobs.entities.clock_time =
             self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64;
-        // The world spawn (Java's respawn data) is an Overworld position.
-        self.mobs.entities.world_spawn =
-            (self.dimension == crate::world::terrain::Dimension::Overworld).then_some(self.world_spawn);
+        // Natural spawning checks distance to the shared spawn only in its level.
+        self.mobs.entities.world_spawn = (self.dimension == self.world_spawn_dimension).then_some(self.world_spawn);
         self.mobs.entities.trader_spawning =
             self.gamerules.bool("spawn_wandering_traders") && self.gamerules.bool("spawn_mobs");
         self.mobs.entities.phantom_spawning = self.gamerules.bool("spawn_phantoms");
@@ -569,20 +588,18 @@ impl Game {
         self.mobs.entities.raids.enabled = self.gamerules.bool("raids");
         self.mobs.entities.raids.patrols = self.gamerules.bool("spawn_patrols");
         self.mobs.entities.monster_spawning = self.gamerules.bool("spawn_monsters");
+        self.mobs.entities.generation_spawning = self.gamerules.bool("spawn_mobs");
         self.mobs.entities.spawner_blocks = self.gamerules.bool("spawner_blocks_work");
         self.mobs.entities.villager_griefing = self.gamerules.bool("mob_griefing");
         self.mobs.entities.max_entity_cramming = self.gamerules.int("max_entity_cramming");
         self.mobs.entities.mob_loot = self.gamerules.bool("mob_drops");
         self.mobs.entities.neutral_forgive_dead_players = self.gamerules.bool("forgive_dead_players");
-        self.mobs.entities.thundering = self.dimension.has_sky() && self.weather.thunder_level() > 0.9;
+        self.mobs.entities.thundering = self.dimension.can_have_weather() && self.weather.thunder_level() > 0.9;
         self.mobs.entities.neutral_universal_anger = self.gamerules.bool("universal_anger");
         self.mobs.entities.village_time = self.day_time;
         self.mobs.entities.village_day = self.day_count;
         self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
         self.mobs.entities.dimension = self.dimension;
-        // v1.10 Track 3: the mobs' scoreboard teams (`Entity.getTeam`).
-        let board = &self.scoreboard;
-        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
         // v1.12 Track 1: not a host in another level's bed.
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
@@ -638,8 +655,14 @@ impl Game {
             self.mobs.entities.hatch_turtles(cell, count);
         }
         let ctx = self.entity_ctx();
-        self.world.set_bee_clock(self.dimension, (self.day_time.rem_euclid(1.) * 24000.).floor() as u32);
+        let ticks = self.environment_day_tick();
+        self.world.set_bee_clock(self.dimension, ticks);
         self.mobs.entities.tick_lightning(dt, &mut self.world, &ctx, self.weather.is_thundering());
+        // Include player interactions and lightning conversions before AI
+        // resolves team membership by UUID.
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
+        let board = &self.scoreboard;
+        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         let mut smashed = Vec::new();
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
@@ -661,7 +684,10 @@ impl Game {
             self.mobs.entities.set_loot_players(views);
         }
         self.tick_siege(&ctx);
-        let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        let others = self.levels.iter().chain(&self.across.held).map(|l| (&l.entities, &l.world));
+        let mut events =
+            self.mobs.entities.update_world_with_levels(dt, &mut self.world, &ctx, self.difficulty, others);
+        self.mobs.entities.apply_conversion_scores(&mut self.scoreboard);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen
         // (host, split-screen seat, or LAN guest) when the trader stops trading.
@@ -677,12 +703,10 @@ impl Game {
             .map(|v| v.id)
             .collect();
         for id in stopped {
-            if attended {
-                if self.inventory_open && self.body.container == super::Container::Trading(id) {
-                    self.toggle_inventory();
-                }
-                self.close_pad_trading(id);
+            if attended && self.inventory_open && self.body.container == super::Container::Trading(id) {
+                self.toggle_inventory();
             }
+            self.close_pad_trading(id);
             self.close_lan_trading(id);
         }
         self.bullet_portals();
@@ -1137,7 +1161,7 @@ impl Game {
                         bot.agent.session.axolotl_support(pos);
                     }
                 }
-                EntityEvent::PotionSplashed { pos, colour, instant } => {
+                EntityEvent::PotionSplashed { pos, colour, instant, silent } => {
                     use crate::particles::{Event, Request};
                     // v1.14 Track 8: level events 2002 and 2007.
                     let event = if instant { Event::InstantSplash } else { Event::Splash };
@@ -1146,7 +1170,9 @@ impl Game {
                     self.world.particles.push(Request::event(cell, event, r << 16 | g << 8 | b));
                     // `SPLASH_POTION_BREAK` plays in `NEUTRAL` (R16b: its own
                     // event, no longer the glass's break).
-                    self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
+                    if !silent {
+                        self.audio.play_event(voxelcraft::event_cues::Cue::SplashPotionBreak, Some(pos), None);
+                    }
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break
@@ -1204,21 +1230,21 @@ impl Game {
                         }
                     }
                 }
-                EntityEvent::Explosion { center, power, cause, credit_player } => {
-                    self.explosion_event(center, power, cause, credit_player)
+                EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
+                    self.explosion_event(center, power, cause, credit_player, silent)
                 }
                 EntityEvent::CartExplosion { center, power, spares_rails } => {
                     let spared = if spares_rails { Spared::Rails } else { Spared::Nothing };
                     self.explode_blocks(center, power, Cause::TNT, false, Breaks { spared, ..Breaks::EVENT });
                 }
-                EntityEvent::PortalTntExplosion { center, power, cause, credit_player } => {
-                    let breaks = Breaks { spared: Spared::NetherPortals, ..Breaks::EVENT };
+                EntityEvent::PortalTntExplosion { center, power, cause, credit_player, silent } => {
+                    let breaks = Breaks { spared: Spared::NetherPortals, silent, ..Breaks::EVENT };
                     self.explode_blocks(center, power, cause, credit_player, breaks);
                 }
                 EntityEvent::WindBurst(burst) => self.wind_burst(&burst),
                 // v0.16 Track C: the Wither's blasts, broken blocks and roses.
-                EntityEvent::WitherBlast { center, power, dangerous, owner } => {
-                    self.wither_explode(center, power, dangerous, owner)
+                EntityEvent::WitherBlast { center, power, dangerous, owner, silent } => {
+                    self.wither_explode(center, power, dangerous, owner, silent)
                 }
                 EntityEvent::WitherBreak { min, max, pos, uid } => self.wither_break(min, max, pos, uid),
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
@@ -1729,7 +1755,9 @@ impl Game {
                             let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
                             let gain = base * mob_volume(kind, baby);
                             let source = source.unwrap_or(voice(kind).source());
-                            self.audio.play_in(source, Sound::Mob(v, call), Some(pos), gain, (pitch, pitch));
+                            // Giant inherits Monster's generic hit for both hurt and death.
+                            let sound = if kind == MobKind::Giant { Sound::Hit } else { Sound::Mob(v, call) };
+                            self.audio.play_in(source, sound, Some(pos), gain, (pitch, pitch));
                             continue;
                         }
                         MobSound::Scream => (Sound::Scream, 1.0),
@@ -1746,6 +1774,12 @@ impl Game {
                         // blaze's shot stood in).
                         MobSound::DragonShoot => {
                             self.audio.play_event(voxelcraft::event_cues::Cue::EnderDragonShoot, Some(pos), None);
+                            continue;
+                        }
+                        // Java uses the generic explosion samples at a
+                        // different pitch and in the hostile category.
+                        MobSound::DragonFireballExplode => {
+                            self.audio.play_in(SoundSource::Hostile, Sound::Explosion, Some(pos), 1.0, (0.9, 1.0));
                             continue;
                         }
                         // Java plays the death to the whole dimension.
@@ -1917,15 +1951,15 @@ impl Game {
                 EntityEvent::PearlGateway { owner, pos, .. } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
-                EntityEvent::PearlGateway { owner, cell, pos } => {
+                EntityEvent::PearlGateway { owner, cell, .. } => {
                     if owner == PlayerId::HOST {
-                        if !self.session.vitals.is_dead() {
+                        if !self.session.vitals.is_dead() && self.session.sleeping.is_none() {
                             self.enter_gateway(cell);
                         }
-                    } else {
-                        // Agents can't travel by gateway yet: the pearl
-                        // lands at its mouth instead.
-                        self.pearl_landed(owner, pos);
+                    } else if let Some(name) =
+                        self.agents.players.iter().find(|(_, bot)| bot.id == owner).map(|(name, _)| name.clone())
+                    {
+                        self.guest_gateway(&name, cell);
                     }
                 }
                 EntityEvent::DragonKilled { first } => {
@@ -2108,7 +2142,8 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Tadpole => Voice::Tadpole,
         MobKind::Sheep => Voice::Sheep,
         MobKind::Chicken => Voice::Chicken,
-        MobKind::Zombie => Voice::Zombie,
+        // Giant uses just the hostile category, with no zombie calls.
+        MobKind::Zombie | MobKind::Giant => Voice::Zombie,
         MobKind::Husk => Voice::Husk,
         MobKind::Drowned => Voice::Drowned,
         MobKind::ZombieVillager => Voice::ZombieVillager,
@@ -2177,10 +2212,13 @@ impl Game {
         // doesn't hold back the LAN guests of this one.
         let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
             if self.credits.is_none() && self.host_here() { vec![&mut self.session] } else { Vec::new() };
-        if self.arrival.is_none() || self.unattended {
-            sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
-        }
+        sessions.extend(
+            self.agents.players.values_mut().filter(|b| b.active && !b.follows_host).map(|b| &mut b.agent.session),
+        );
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);
+        if burst.silent {
+            return;
+        }
         // R16c: a breeze's charge (`BreezeWindCharge.explode`) and the Wind
         // Charged effect's burst (`WindChargedMobEffect`) play
         // `BREEZE_WIND_CHARGE_BURST`; a player's charge its own.
@@ -2204,8 +2242,8 @@ impl Game {
             self.mobs.entities.settle_crystal_hits(&ctx, &mut events);
             for event in events {
                 match event {
-                    EntityEvent::Explosion { center, power, cause, credit_player } => {
-                        self.explosion_event(center, power, cause, credit_player)
+                    EntityEvent::Explosion { center, power, cause, credit_player, silent } => {
+                        self.explosion_event(center, power, cause, credit_player, silent)
                     }
                     EntityEvent::ExitPortal { active } => self.world.set_exit_portal(active, false),
                     _ => {}
@@ -2240,8 +2278,8 @@ impl Game {
 
     /// An entity's [`EntityEvent::Explosion`]: `ServerExplosion.explode`
     /// posts `explode` at its centre, then the blast.
-    fn explosion_event(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool) {
-        self.explode_blocks(center, power, cause, credit_player, Breaks::EVENT);
+    fn explosion_event(&mut self, center: DVec3, power: f32, cause: Cause, credit_player: bool, silent: bool) {
+        self.explode_blocks(center, power, cause, credit_player, Breaks { silent, ..Breaks::EVENT });
     }
 
     /// Blows a hole in the world and hurts everything around `center`.
@@ -2306,8 +2344,7 @@ impl Game {
             Some(crate::entity::trident::Owner::Mob(uid)) => Some(uid),
             _ => None,
         };
-        // A player watching the credits isn't in the level (v1.0 gap Track 8e),
-        // and nobody is in a background one (v1.0 final F11).
+        // The host is absent while watching the credits or in another level.
         if self.credits.is_none()
             && self.host_here()
             && let Some((damage, push)) = self.session.blast(&self.world, center, power)
@@ -2323,20 +2360,18 @@ impl Game {
             self.session.player.vel += push;
             self.session.blown_by("explosion");
         }
-        if self.unattended || self.arrival.is_none() {
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                    let taken =
-                        bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
-                    if taken > 0.0
-                        && let Some(uid) = blamed
-                    {
-                        self.mobs.entities.mob_hurt_player(bot.id, uid);
-                        self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
-                    }
-                    bot.agent.session.player.vel += push;
-                    bot.agent.session.blown_by("explosion");
+        for bot in self.agents.players.values_mut().filter(|b| b.active && !b.follows_host) {
+            if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
+                let taken =
+                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                if taken > 0.0
+                    && let Some(uid) = blamed
+                {
+                    self.mobs.entities.mob_hurt_player(bot.id, uid);
+                    self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                 }
+                bot.agent.session.player.vel += push;
+                bot.agent.session.blown_by("explosion");
             }
         }
         if blast.destroys_blocks {
@@ -2361,7 +2396,9 @@ impl Game {
         for (cell, short_fuse) in std::mem::take(&mut self.world.primed_tnt) {
             self.mobs.entities.prime_tnt(cell, short_fuse, cause.by);
         }
-        self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        if !breaks.silent {
+            self.audio.play(Sound::Explosion, Some(center), 1.0, (0.9, 1.05));
+        }
     }
 
     /// v0.16 Track G: `SUMMONING_PILLARS` rebuilds pillar `index`: its top

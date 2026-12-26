@@ -218,3 +218,67 @@ fn pack_music_picks_the_game_s_own_a_file_or_nothing() {
     let o = pack::Overrides::new(stack, registry).unwrap();
     assert!(matches!(o.choose(event_index("music.menu"), &mut rng), pack::Choice::Silent));
 }
+
+#[test]
+fn dimension_tracks_are_optional_and_biomes_replace_the_whole_selection() {
+    use crate::world::custom_dimension::Visuals;
+    use serde_json::json;
+    let mut ctx = Context { title: false, dimension: Visuals::test_level(json!({})), ..Context::default() };
+    assert_eq!(ctx.selection(), None);
+    ctx.dimension = Visuals::test_level(json!({"skybox":"end"}));
+    ctx.dragon = true;
+    assert_eq!(ctx.selection(), None);
+    ctx.dragon = false;
+    ctx.dimension = Visuals::test_level(json!({"attributes":{
+        "audio/music_volume":0.4,
+        "audio/background_music":{
+            "default":{"sound":"music.end","min_delay":3,"max_delay":3,"replace_current_music":true},
+            "creative":{"sound":"music.overworld.swamp","min_delay":1,"max_delay":7},
+            "underwater":{"sound":"music.nether.warped_forest","min_delay":3,"max_delay":5}
+        }
+    }}));
+    assert_eq!(ctx.music_volume(), 0.4);
+    let choice = ctx.selection().unwrap();
+    assert_eq!(ctx.select(None), Situation::End);
+    assert_eq!(ctx.track().unwrap().event, "music.end");
+    assert_eq!(choice.situation, Situation::End);
+    assert_eq!(choice.track.rules, Rules { min: 3, max: 3, replace: true });
+    ctx.creative = true;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::Swamp);
+    assert_eq!(ctx.java_event(ctx.select(None)), "music.overworld.swamp");
+    ctx.underwater = true;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::WarpedForest);
+    ctx.biome = Biome::FrozenOcean;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::WarpedForest);
+    ctx.biome = Biome::River;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::Underwater);
+    ctx.biome = Biome::Forest;
+    assert_eq!(ctx.selection().unwrap().track.event, "music.overworld.forest");
+    ctx.biome = Biome::BasaltDeltas;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::BasaltDeltas);
+    ctx.biome = Biome::PaleGarden;
+    assert_eq!(ctx.selection(), None);
+    assert_eq!(ctx.music_volume(), 0.0);
+    ctx.credits = true;
+    assert_eq!(ctx.selection().unwrap().situation, Situation::Credits);
+    assert_eq!(ctx.music_volume(), 1.0);
+}
+
+#[test]
+fn dimension_track_rules_use_event_identity_and_custom_delays() {
+    let mut manager = Manager::new(42);
+    let info = MusicInfo { music: Some(Situation::Forest), volume: 0.5 };
+    let rules = Rules { min: 3, max: 3, replace: false };
+    for _ in 0..2 {
+        assert_eq!(manager.tick_request(info, false, Some((rules, true))), Action::None);
+    }
+    assert_eq!(manager.tick_request(info, false, Some((rules, true))), Action::Start(Situation::Forest));
+    assert_eq!(manager.gain, 0.5);
+    assert_eq!(manager.tick_request(info, true, Some((rules, false))), Action::None);
+    assert_eq!(manager.delay, 2);
+    let immediate = Rules { min: 0, max: 0, replace: true };
+    assert_eq!(manager.tick_request(info, false, Some((immediate, true))), Action::Start(Situation::Forest));
+    assert_eq!(manager.tick_request(info, false, Some((immediate, false))), Action::None);
+    // Two sound events can share the Forest fallback.
+    assert_eq!(manager.tick_request(info, false, Some((immediate, true))), Action::Replace(Situation::Forest));
+}

@@ -48,6 +48,7 @@ pub struct ReloadResources {
 pub(super) struct Candidate {
     repository: Repository,
     config: DataPackConfig,
+    recovery: Option<DataPackConfig>,
     packs: Arc<DataPacks>,
     loot: Registries,
     dialogs: Registry,
@@ -81,20 +82,25 @@ impl Candidate {
         if !problems.is_empty() {
             return Err(problems);
         }
-        Ok(Self { repository, config, packs, loot, dialogs })
+        Ok(Self { repository, config, recovery: None, packs, loot, dialogs })
     }
 }
 
 impl PackManager {
-    /// Explicit recovery. Keep the pack folder available to commands,
-    /// but load only vanilla and leave the disabled list empty so a
-    /// repaired pack can be discovered on the next ordinary open. No
-    /// mod's data counts either (v1.13 Track 8), after a `/reload` too.
+    /// Vanilla-only recovery for a world with no saved selection.
     pub fn safe_mode(dir: &std::path::Path) -> Self {
+        Self::recover(dir, DataPackConfig::default())
+    }
+
+    /// Load only vanilla. Keep the saved order and exclusions for the next
+    /// ordinary open or explicit reload. No mod data is available in this
+    /// session, even after a successful reload.
+    pub fn recover(dir: &std::path::Path, saved: DataPackConfig) -> Self {
         let mut manager = Self::none();
         manager.repository = Repository::new(Some(dir.join(super::DATAPACK_DIR)));
         manager.repository.reload();
         manager.repository.set_selected(&manager.config.enabled);
+        manager.recovery = Some(saved);
         manager
     }
 
@@ -108,11 +114,12 @@ impl PackManager {
     ) -> Result<(Self, Arc<Registries>, Registry), Vec<String>> {
         let mut manager = Self::open_with(Some(dir), saved, mods);
         let mut problems = manager.repository.discovery_problems(&saved.enabled);
-        manager.packs.check_static_registries(&mut problems);
+        let dimensions = manager.packs.check_static_registries(&mut problems);
         let (loot, dialogs) = manager.packs.validate_reload(&mut problems);
         if !problems.is_empty() {
             return Err(problems);
         }
+        manager.dimensions = dimensions.register().map_err(|e| vec![e])?;
         let loot = Arc::new(loot);
         manager.checked_loot = Some(loot.clone());
         Ok((manager, loot, dialogs))
@@ -127,18 +134,51 @@ impl PackManager {
         }
     }
 
+    /// A recovery session can enable a single repaired pack while another
+    /// remains unusable. Apply the same edit to the saved choice without
+    /// treating all other temporarily absent packs as disabled.
+    pub(crate) fn request_change(
+        &mut self,
+        selected: &[String],
+        edit: impl FnOnce(&mut DataPackConfig, &Repository),
+    ) -> Result<(), String> {
+        let saved = self.recovery_selection().cloned();
+        self.request_reload(Some(selected))?;
+        if let Some(mut choice) = saved {
+            let candidate = self.pending.as_mut().expect("reload prepared");
+            edit(&mut choice, &candidate.repository);
+            candidate.recovery = Some(choice);
+        }
+        Ok(())
+    }
+
+    fn recovery_selection(&self) -> Option<&DataPackConfig> {
+        self.pending.as_ref().map_or(self.recovery.as_ref(), |p| p.recovery.as_ref())
+    }
+
     /// Re-scan a private repository. A command that fails must not change
     /// the enabled list, even if a file disappeared during discovery.
     pub(crate) fn request_reload(&mut self, selected: Option<&[String]>) -> Result<(), String> {
         let (current, config) =
             self.pending.as_ref().map_or((&self.repository, &self.config), |p| (&p.repository, &p.config));
         let mut next = current.clone();
-        let ids = match selected {
-            Some(ids) => {
+        let ids = match (selected, self.recovery_selection()) {
+            (Some(ids), _) => {
                 next.reload();
                 ids.to_vec()
             }
-            None => next.discover_new(&config.disabled),
+            (None, Some(saved)) => {
+                // Re-discover repaired packs in saved priority order. A
+                // failed recovery must not commit a partial selection.
+                next.configure(saved, |line| log::info!("{line}"));
+                let problems = next.discovery_problems(&saved.enabled);
+                if !problems.is_empty() {
+                    log::warn!("Failed to reload data packs:\n{}", problems.join("\n"));
+                    return Err("Reload failed; keeping old data".into());
+                }
+                next.selected_ids().to_vec()
+            }
+            (None, None) => next.discover_new(&config.disabled),
         };
         next.set_selected(&ids);
         let mut next_config = next.config();
@@ -193,7 +233,9 @@ impl PackManager {
         let candidate = *self.pending.take()?;
         self.repository = candidate.repository;
         self.config = candidate.config;
+        self.recovery = candidate.recovery;
         self.packs = candidate.packs;
+        self.templates = Default::default();
         let loot = Arc::new(candidate.loot);
         self.checked_loot = Some(loot.clone());
         self.install();

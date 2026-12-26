@@ -1,4 +1,4 @@
-//! Java 26.3 gameplay sky brightness, separate from visual sky colour.
+//! Java 26.4.1 gameplay sky brightness, separate from visual sky colour.
 //! The day timeline uses linear float interpolation, then weather alpha blends.
 //! Sources: timeline/day.json, KeyframeTrack codec, WeatherAttributes and
 //! Level.updateSkyBrightness in the pinned official server artifact.
@@ -22,9 +22,12 @@ impl SpawnLight {
     /// them. Thundering is derived from that faded level, as
     /// `Level.isThundering` does, never from the weather's target state.
     /// Callers own their clock and weather transitions; visual daylight is not
-    /// sufficient to reconstruct these inputs. Only dimensions with weather
-    /// and the day timeline (the Overworld) use this; see [`Self::for_dimension`].
+    /// sufficient to reconstruct these inputs. This is the Overworld case.
     pub fn at(ticks: u32, rain: f32, thunder: f32) -> Self {
+        Self::with_weather(15. * Self::day_factor(ticks), rain, thunder)
+    }
+
+    fn day_factor(ticks: u32) -> f32 {
         const KEYS: [(u32, f32); 4] = [(133, 1.), (11867, 1.), (13670, 0.26666668), (22330, 0.26666668)];
         let tick = ticks % 24000;
         let (lo, hi, sample) = if tick < KEYS[0].0 {
@@ -35,9 +38,11 @@ impl SpawnLight {
             (KEYS[i], next, tick)
         };
         let alpha = (sample - lo.0) as f32 / (hi.0 - lo.0) as f32;
-        let day = lo.1 + alpha * (hi.1 - lo.1);
+        lo.1 + alpha * (hi.1 - lo.1)
+    }
+
+    fn with_weather(mut level: f32, rain: f32, thunder: f32) -> Self {
         let weather_level = |strength: f32| if strength.is_finite() { strength.clamp(0., 1.) } else { 0. };
-        let mut level = 15. * day;
         let thunder = weather_level(thunder);
         let rain_only = weather_level(rain) - thunder;
         // WeatherAttributes blends the rain-only layer (rain minus thunder)
@@ -50,19 +55,25 @@ impl SpawnLight {
         if thunder > 0. {
             level = lerp(thunder, level, lerp(0.52734375, level, 4.));
         }
-        let sky_darken = (15. - level).clamp(0., 15.) as u8;
+        // EnvironmentAttributeSystem sanitizes only the final layered
+        // value. A dimension modifier alone can exceed 15 or go below 0.
+        let sky_darken = (15. - level.clamp(0., 15.)) as u8;
         let thundering = f64::from(thunder) > crate::simulation::weather::THUNDERING_ABOVE;
         Self { sky_darken, monster_darken: if thundering { 10 } else { sky_darken } }
     }
 
-    /// Gameplay sky darkening of a dimension. Only the Overworld has the day
-    /// timeline and weather layers (`Level.canHaveWeather`); the End's sky
-    /// light level keeps its default of 15, and the Nether has no skylight.
+    /// The day track multiplies the dimension's base value, then weather
+    /// blends it toward four. Neither depends on the visual skybox or the
+    /// clock used by commands. A ceiling disables weather but not a day track.
     pub fn for_dimension(dimension: crate::world::terrain::Dimension, ticks: u32, rain: f32, thunder: f32) -> Self {
-        if dimension == crate::world::terrain::Dimension::Overworld {
-            Self::at(ticks, rain, thunder)
+        let mut level = dimension.gameplay().sky_light_level;
+        if dimension.has_day_timeline() {
+            level *= Self::day_factor(ticks);
+        }
+        if dimension.can_have_weather() {
+            Self::with_weather(level, rain, thunder)
         } else {
-            Self::DAY
+            Self::with_weather(level, 0., 0.)
         }
     }
 }

@@ -4,7 +4,7 @@ use super::*;
 use crate::entity::mob::brain_walk::{Walk, WalkTo};
 use crate::entity::mob::head::Tracked;
 use crate::entity::mob::{Ai, goals, line_of_sight};
-use crate::entity::{MobSound, attributes, decor, item::ItemEntity, path, trident::Owner};
+use crate::entity::{MobSound, attributes, item::ItemEntity, path, trident::Owner};
 use crate::event_cues::Cue;
 use crate::knockback::{Hit, Push};
 use crate::simulation::{damage::Cause, difficulty::Difficulty};
@@ -86,7 +86,7 @@ impl Entities {
         let mut visit = |j: usize| {
             let m = &self.mobs[j];
             if !m.alive()
-                || !m.simulation_active
+                || !m.ticking()
                 || matches!(m.kind, MobKind::Goat | MobKind::Ghast)
                 || goat.allied_to_mob(ctx, m)
             {
@@ -109,8 +109,8 @@ impl Entities {
         }
         if self.villager_griefing {
             for d in &self.decor {
-                if d.kind == decor::Kind::Stand && d.health > 0.0 {
-                    let eye = d.pos + DVec3::Y * 1.7775;
+                if !d.is_hanging() && !d.settings().marker && d.health > 0.0 {
+                    let eye = d.pos + DVec3::Y * d.eye_height();
                     consider(Tracked::Point(eye), d.pos, eye, d.aabb(), range);
                 }
             }

@@ -192,7 +192,8 @@ impl super::Game {
         self.skins.refresh(&self.settings);
         self.skins.slots.begin_frame();
         self.skins.local_ref = self.skins.slots.resolve(&self.skins.local.skin);
-        for (name, bot) in &mut self.agents.players {
+        let others = self.levels.iter_mut().filter(|l| !l.world.is_background()).flat_map(|l| &mut l.players);
+        for (name, bot) in self.agents.players.iter_mut().chain(others) {
             bot.skin_ref = self.skins.slots.resolve(other_skin(&self.lan.skins, &self.skins.seats, name));
         }
         for (slot, image) in self.skins.slots.take_pending() {

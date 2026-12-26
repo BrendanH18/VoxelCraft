@@ -386,6 +386,10 @@ pub struct MeshInput {
     /// v0.18 Track 9: local cells drawn as block-entity models instead (a
     /// chest whose lid is open or moving, a barrel in use); usually empty.
     pub models: Vec<glam::IVec3>,
+    /// Stationary parts of retracting pistons for neighbour shapes. Each
+    /// axis is local to the chunk, in `-MARGIN..CHUNK_SIZE + MARGIN`.
+    /// Leave this empty if no base is retracting in the padded region.
+    pub piston_bases: Vec<(glam::IVec3, Block)>,
     /// v1.0 gap track 6d: the world position of the chunk's first block,
     /// for model choices seeded by position (bamboo's stalk models).
     pub origin: glam::IVec3,
@@ -1156,7 +1160,7 @@ fn sweep_classes() -> &'static [u8] {
                 let b = Block(id as u16);
                 let plain = !b.is_waterlogged() && b.fluid().is_none();
                 let mut class = 0;
-                if plain && b.kind() == RenderKind::Invisible {
+                if plain && matches!(b.kind(), RenderKind::Invisible | RenderKind::Undrawn) {
                     class |= SWEEP_SKIP;
                 }
                 if plain && b.kind() == RenderKind::Opaque && !java_uv::cube_model(b) {
@@ -1676,8 +1680,7 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     }
     region.copy_light(&input.light);
     let mut tinter = Tinter::new(input);
-    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
-    let mut mesh = mesh_region(region, &mut tinter, input.origin, pack, input.fluid_detail);
+    let mut mesh = mesh_region(region, &mut tinter, input);
     // Entry bits saturate at TINT_MAX. Later colours cannot be
     // referenced, even on a chunk with a different tint in every cell.
     tinter.palette.truncate(TINT_MAX as usize);
@@ -1692,13 +1695,19 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
 }
 
 /// Greedy-meshes the centre chunk of a lit region.
-fn mesh_region(
-    r: &Region,
-    tinter: &mut Tinter,
-    origin: glam::IVec3,
-    pack: Option<&crate::resource_pack::models::Blocks>,
-    fluid_detail: bool,
-) -> MeshData {
+fn mesh_region(r: &mut Region, tinter: &mut Tinter, input: &MeshInput) -> MeshData {
+    let origin = input.origin;
+    let fluid_detail = input.fluid_detail;
+    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
+    let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
+    // Freeze the cells to draw while MOVING is still invisible. The moving
+    // renderer owns both piston parts. Only then let neighbouring boxes,
+    // bar layouts and pack models see the extended base in worker scratch.
+    let sweep = Sweep::new(&r.blocks, pack_states);
+    for &(local, base) in &input.piston_bases {
+        let p = (local + glam::IVec3::splat(MARGIN as i32)).as_uvec3();
+        r.blocks[ridx(p.x as usize, p.y as usize, p.z as usize)] = base;
+    }
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
     let mut out: [Quads; PASSES] = Default::default();
@@ -1720,8 +1729,6 @@ fn mesh_region(
     // v1.7 Track 3: the states a resource pack's models take over (empty
     // without packs), the cells holding them, and each cell's picked face
     // ranges (found on the +X pass, for the six passes).
-    let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
-    let sweep = Sweep::new(blocks, pack_states);
     let looks = Look::table();
     let mut pack_cells: Vec<usize> = Vec::new();
     let mut pack_ranges: Vec<(usize, u32, u32, bool)> = Vec::new();
@@ -1788,6 +1795,8 @@ fn mesh_region(
                     // or root cube, or a bottom slab, as one box).
                     if face == 0 && raw.is_waterlogged() && !raw.is_opaque() && !taken {
                         match raw.kind() {
+                            // Barriers and lights draw just their water.
+                            RenderKind::Undrawn => {}
                             // v1.0 second gap round R6b: wet sea pickles and
                             // small dripleaves are Java's baked models.
                             RenderKind::Cross if java_uv::cross_family(raw.canonical()) => {
@@ -2920,10 +2929,9 @@ mod tests {
         assert_eq!(tint_of(&m, side.1), None);
     }
 
-    /// The chunk [`without_a_pack_chunks_mesh_as_before`] hashes: every
-    /// other block state the game has, side by side in fourteen layers (so
-    /// fences, walls, panes, wire and vines stand among neighbours), and
-    /// its mesh's FNV-1a hash with its quad count.
+    /// Sample named built-in states in ID order, side by side in fourteen
+    /// layers so fences, walls, panes, wire and vines have neighbours.
+    /// Hash the mesh words with FNV-1a and count the quads.
     fn no_pack_mesh_hash() -> (u64, usize) {
         use crate::world::redstone_order::flags::*;
         let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
@@ -2943,6 +2951,11 @@ mod tests {
         for (cell, b) in cells.iter().zip(states.iter().step_by(step)) {
             world.edit_exact_flags(*cell, *b, quiet);
         }
+        // Check after the last write. A later neighbour used to change
+        // thousands of already written cells even with UPDATE_KNOWN_SHAPE.
+        for (cell, b) in cells.iter().zip(states.iter().step_by(step)) {
+            assert_eq!(world.get_block(*cell), Some(*b), "state at {cell}");
+        }
         let input = world.mesh_input(glam::IVec3::new(0, 2, 0));
         let m = build(&input, &mut Region::default());
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -2957,11 +2970,10 @@ mod tests {
         (hash, m.quads.len())
     }
 
-    /// v1.8 Track 3 (DEF-05): with no resource pack a chunk meshes bit for
-    /// bit as it did before pack models reached the neighbour-shaped
-    /// blocks, tints, emission and the ambient occlusion flag. The hash is
-    /// the one commit 02c36436 (the commit before this track) gives for
-    /// this same chunk.
+    /// v1.8 Track 3 (DEF-05): pin the mesh with no resource pack, including
+    /// neighbour-shaped blocks, tints, emission and ambient occlusion.
+    /// The first baseline came from 02c36436. See [`NO_PACK_MESH`] for
+    /// changes to the sample and the expected mesh since then.
     #[test]
     fn without_a_pack_chunks_mesh_as_before() {
         let got = no_pack_mesh_hash();
@@ -2995,8 +3007,11 @@ mod tests {
     /// over 127,356 quads). After the tracks the old upper half of tall dry
     /// grass draws nothing and left the sampled states, a cactus takes Java's
     /// model, and monster and trial spawners Java's inner bars (before:
-    /// `0x7707_5408_c13a_0f18` over 127,360 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x5b9b_bea5_495c_31e8, 127_296);
+    /// `0x7707_5408_c13a_0f18` over 127,360 quads). v1.15 honours
+    /// UPDATE_KNOWN_SHAPE. The v1.14 writer changed 4,740 of the 12,600
+    /// states (hash `0x5b9b_bea5_495c_31e8` over 127,296 quads). Given
+    /// the requested states directly, the v1.14 mesher gives this result.
+    const NO_PACK_MESH: (u64, usize) = (0xe24a_8fb0_a3e3_eabe, 133_013);
 
     /// The sea is drawn in patches of four by four cells, but cell by cell
     /// under ice and against glass, which are sorted by the cell. The top of
@@ -3753,6 +3768,56 @@ mod tests {
                     }
                 }
                 assert_eq!(side_cross(bud), (turn != 0).then_some(turn));
+            }
+        }
+    }
+
+    #[test]
+    fn all_structure_modes_and_jigsaw_orientations_draw_their_marked_faces() {
+        use crate::commands::blocks::with_property;
+        use crate::world::{crafter::ORIENTATIONS, technical_blocks::t};
+
+        let check = |block: Block, layers: [u16; 6]| {
+            let m = mesh_blocks(&[([5, 5, 5], block)]);
+            assert_eq!(m.face_quads[OPAQUE], [1; 6], "{block:?}");
+            assert_eq!(m.quads.len(), 6);
+            for q in m.quads {
+                let face = (q[0] >> 18 & 7) as usize;
+                assert_eq!(quad_layer(q), layers[face], "{block:?} face {face}");
+            }
+        };
+        for (i, mode) in ["save", "load", "corner", "data"].into_iter().enumerate() {
+            let block = with_property(Block::STRUCTURE_BLOCK, "mode", mode).unwrap();
+            check(block, [t::STRUCTURE + i as u16; 6]);
+        }
+        let face = |dir: &str| ["east", "west", "up", "down", "south", "north"].iter().position(|&n| n == dir).unwrap();
+        for orientation in ORIENTATIONS {
+            let block = with_property(Block::JIGSAW, "orientation", orientation).unwrap();
+            let (front, top) = orientation.split_once('_').unwrap();
+            let mut layers = [t::SIDE; 6];
+            layers[face(front)] = t::FRONT;
+            layers[face(front) ^ 1] = t::BACK;
+            layers[face(top)] = t::TOP;
+            check(block, layers);
+        }
+    }
+
+    #[test]
+    fn invisible_map_blocks_draw_only_their_water_and_leave_neighbour_faces() {
+        use crate::commands::blocks::with_property;
+
+        // These high IDs fall outside the no-pack sample. Exercise all
+        // sixteen light levels with and without water.
+        let lights = (0..16).map(|level| with_property(Block::LIGHT, "level", &level.to_string()).unwrap());
+        let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
+        for block in [Block::BARRIER, Block::STRUCTURE_VOID].into_iter().chain(lights) {
+            let dry = mesh_blocks(&[([5, 5, 5], block), ([6, 5, 5], Block::STONE)]);
+            assert_eq!(dry.quads.len(), 6, "{block:?}");
+            assert_eq!(dry.face_quads[OPAQUE], [1; 6], "{block:?}");
+            if block != Block::STRUCTURE_VOID {
+                let wet = mesh_blocks(&[([5, 5, 5], block.with_water(true))]);
+                assert_eq!(wet.quads.len(), water.quads.len(), "{block:?}");
+                assert_eq!(wet.face_quads, water.face_quads, "{block:?}");
             }
         }
     }

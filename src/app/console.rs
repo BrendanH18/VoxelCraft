@@ -3,8 +3,10 @@ use super::Game;
 use super::settings::{ChatOptions, ChatVisibility};
 use super::suggestions::{Pending, Picker};
 use crate::render::ui::Ui;
+use crate::world::custom_dimension::Clock as WorldClock;
+use crate::world::terrain::Dimension;
 use std::collections::VecDeque;
-use voxelcraft::agent::{Command, TimeQuery, WeatherKind};
+use voxelcraft::agent::{Command, TimeQuery, WeatherKind, command::TimeSet};
 use voxelcraft::rules::GameRules;
 use voxelcraft::text::Text;
 use winit::event::KeyEvent;
@@ -679,42 +681,36 @@ impl Game {
             // turns from it.
             Command::Rotate(turn) => voxelcraft::agent::command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
-                if self.dimension != crate::world::terrain::Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
-                self.session.spawn_bed = None;
-                self.session.spawn_anchor = None;
-                self.session.spawn_point = Some(p);
-                // v1.0 R2: the stored angle (`SetSpawnCommand.setSpawn`).
-                self.session.spawn_angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
+                if !voxelcraft::session::spawnable(p) {
+                    return Err("That position is out of this world!".into());
+                }
+                let angle = voxelcraft::agent::command::spawn_angle(rotation, &self.session.player);
+                self.session.set_spawn_point(self.dimension, p, angle);
                 return Ok(format!("Set spawn point to {} {} {}", p.x, p.y, p.z));
             }
-            // R15c (ENV-05): in the End, `/time` sets the End's own clock
-            // (`TimeCommand`'s default clock is the dimension's).
-            Command::Time(time) if self.dimension == crate::world::terrain::Dimension::End => {
-                self.end_clock = (time * 24_000.0).round().max(0.0) as i64;
-                return Ok(format!("Set time to {}", self.end_clock));
-            }
-            Command::TimeAdd(ticks) if self.dimension == crate::world::terrain::Dimension::End => {
-                self.end_clock = self.end_clock.saturating_add(ticks).max(0);
-                return Ok(format!("Added {ticks} ticks"));
-            }
             Command::Time(time) => {
-                self.day_time = time.rem_euclid(1.0);
-                return Ok(format!("Set time to {}", (self.day_time * 24_000.0).round() as i64));
+                let clock = self.command_clock()?;
+                let ticks = self.set_command_time(clock, time)?;
+                return Ok(format!("Set time to {ticks}"));
             }
             Command::TimeAdd(ticks) => {
-                self.add_time_ticks(ticks);
+                let clock = self.command_clock()?;
+                if clock == WorldClock::Overworld && self.dimension.builtin_code().is_some() {
+                    self.add_time_ticks(ticks);
+                } else {
+                    self.apply_clock_ticks(clock, self.command_clock_ticks(clock).saturating_add(ticks).max(0));
+                }
                 return Ok(format!("Added {ticks} ticks"));
             }
+            // Game time counts server ticks independently of the level's clock.
             Command::TimeQuery(query) => {
+                let ticks = || self.command_clock().map(|clock| self.command_clock_ticks(clock));
                 return Ok(match query {
-                    TimeQuery::Daytime => ((self.day_time * 24_000.0).round() as i64).to_string(),
-                    TimeQuery::Day => self.day_count.to_string(),
-                    TimeQuery::Gametime => {
-                        (self.day_count.saturating_mul(24_000) + (self.day_time * 24_000.0).round() as i64).to_string()
-                    }
+                    TimeQuery::Absolute => ticks()?.to_string(),
+                    TimeQuery::Day => ticks()?.div_euclid(24_000).to_string(),
+                    TimeQuery::Daytime => ticks()?.rem_euclid(24_000).to_string(),
+                    TimeQuery::Gametime => self.world.maps.game_ticks.to_string(),
                 });
             }
             Command::Weather(kind, duration) => {
@@ -742,7 +738,13 @@ impl Game {
             Command::Seed => return Ok(format!("Seed: [{}]", self.world.generator.seed)),
             Command::SetWorldSpawn(pos) => {
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
+                if !voxelcraft::session::spawnable(p) {
+                    return Err("That position is out of this world!".into());
+                }
                 self.world_spawn = p;
+                self.world_spawn_dimension = self.dimension;
+                self.missing_world_spawn_dimension = None;
+                self.world_spawn_angle = [0.0; 2];
                 return Ok(format!("Set the world spawn point to {} {} {}", p.x, p.y, p.z));
             }
             Command::SetBlock(pos, block) => {
@@ -773,7 +775,22 @@ impl Game {
                         crate::world::terrain::Dimension::Nether => super::dimension::Arrival::Portal(
                             crate::world::portal::PortalTrip::without_portal(glam::IVec3::new(0, 64, 0)),
                         ),
-                        crate::world::terrain::Dimension::Overworld => super::dimension::Arrival::Respawn,
+                        crate::world::terrain::Dimension::Overworld => {
+                            let (home, arrival) = self.home_trip();
+                            if home == to {
+                                arrival
+                            } else if self.world_spawn_dimension == to {
+                                super::dimension::Arrival::Respawn
+                            } else {
+                                let cell = self.world.generator.sibling(to).find_spawn();
+                                super::dimension::Arrival::Command {
+                                    pos: cell.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5),
+                                }
+                            }
+                        }
+                        crate::world::terrain::Dimension::Custom(_) => {
+                            super::dimension::Arrival::Command { pos: self.session.player.pos }
+                        }
                     };
                     if !self.switch_dimension(to, arrival) {
                         return Err("the world couldn't be saved, so it stayed".into());
@@ -781,17 +798,9 @@ impl Game {
                 }
             }
             Command::Players => {
-                return Ok(format!(
-                    "Host + {} agents: {}",
-                    self.agents.players.values().filter(|b| b.active).count(),
-                    self.agents
-                        .players
-                        .iter()
-                        .filter(|(_, b)| b.active)
-                        .map(|(n, _)| n.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+                let mut names: Vec<_> = self.online_bots().map(|(name, _)| name.as_str()).collect();
+                names.sort_unstable();
+                return Ok(format!("Host + {} agents: {}", names.len(), names.join(", ")));
             }
             Command::Xp(change) => {
                 if let Some(chime) = change.apply(&mut self.session.vitals.xp) {
@@ -833,6 +842,66 @@ impl Game {
             _ => return Err("use the agent CLI for movement and interaction commands".into()),
         }
         Ok("Done".into())
+    }
+
+    /// `TimeCommand.ClockGetter.FOR_LEVEL_DEFAULT`. Keep the legacy Nether
+    /// command route used by LAN operators, but never infer a clock for a
+    /// custom level from its skybox, generator or current host level.
+    fn command_clock(&self) -> Result<WorldClock, String> {
+        if self.dimension == Dimension::Nether {
+            return Ok(WorldClock::Overworld);
+        }
+        self.dimension.default_clock().ok_or_else(|| format!("No default clock for {}", self.dimension.id()))
+    }
+
+    fn command_clock_ticks(&self, clock: WorldClock) -> i64 {
+        match clock {
+            WorldClock::End => self.end_clock,
+            WorldClock::Overworld => {
+                self.day_count.saturating_mul(24_000).saturating_add((self.day_time * 24_000.0).round() as i64)
+            }
+        }
+    }
+
+    fn apply_clock_ticks(&mut self, clock: WorldClock, ticks: i64) {
+        match clock {
+            WorldClock::End => self.end_clock = ticks,
+            WorldClock::Overworld => {
+                self.day_count = ticks.div_euclid(24_000);
+                self.day_time = ticks.rem_euclid(24_000) as f64 / 24_000.0;
+            }
+        }
+    }
+
+    fn set_command_time(&mut self, clock: WorldClock, time: TimeSet) -> Result<i64, String> {
+        if self.dimension.builtin_code().is_some() {
+            // Existing worlds set a time of day and retain the day count.
+            let tick = match time {
+                TimeSet::Absolute(tick) | TimeSet::Marker { tick, .. } => tick % 24_000,
+            };
+            match clock {
+                WorldClock::End => self.end_clock = i64::from(tick),
+                WorldClock::Overworld => self.day_time = f64::from(tick) / 24_000.0,
+            }
+            return Ok(i64::from(tick));
+        }
+
+        let now = self.command_clock_ticks(clock);
+        let ticks = match time {
+            TimeSet::Absolute(ticks) => i64::from(ticks),
+            TimeSet::Marker { name, tick } => {
+                if clock != WorldClock::Overworld {
+                    return Err(format!("No time marker minecraft:{name} for minecraft:the_end"));
+                }
+                let advance = (i64::from(tick) - now.rem_euclid(24_000)).rem_euclid(24_000);
+                now.saturating_add(advance)
+            }
+        };
+        if ticks == now {
+            return Err(format!("Clock already at {ticks}"));
+        }
+        self.apply_clock_ticks(clock, ticks);
+        Ok(ticks)
     }
 
     pub(super) fn add_time_ticks(&mut self, ticks: i64) {

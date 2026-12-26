@@ -74,31 +74,21 @@ impl World {
         added
     }
 
-    /// Puts `contents` in the chest table at `p` for a screen (an ender
-    /// chest showing its player's inventory).
+    /// Show this player's inventory through the chest menu at `p`.
     pub fn lend_chest(&mut self, p: IVec3, contents: crate::world::chest::Chest) {
-        self.chests.insert(p, contents);
-        self.utilities.lent = Some(p);
+        self.utilities.lent = Some((p, Box::new(contents)));
     }
 
     /// Takes back what [`World::lend_chest`] put at `p`, even if the ender
     /// chest has since been mined; `None` for any other chest.
     pub fn take_lent_chest(&mut self, p: IVec3) -> Option<crate::world::chest::Chest> {
-        if self.utilities.lent != Some(p) {
-            return None;
-        }
-        self.utilities.lent = None;
-        let lent = self.chests.remove(&p);
-        // A real chest placed there meanwhile keeps (empty) storage of its own.
-        if self.get_block(p).is_some_and(crate::world::chest::is_chest) {
-            self.chests.entry(p).or_default();
-        }
-        lent
+        let (_, lent) = self.utilities.lent.take_if(|(at, _)| *at == p)?;
+        Some(*lent)
     }
 
-    /// The cell whose chest table entry is a lent ender inventory.
+    /// The cell where the player opened the ender chest menu.
     pub fn lent_chest(&self) -> Option<IVec3> {
-        self.utilities.lent
+        self.utilities.lent.as_ref().map(|(p, _)| *p)
     }
 
     /// Whether a player or copper golem has the chest at `p` open, so

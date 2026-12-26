@@ -112,21 +112,21 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     [c[0], c[1], c[2], 255]
 }
 impl World {
-    pub(super) fn track_frog_blocks(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_frogspawn(&mut self, p: IVec3, old: Block, new: Block) {
         if old != new && new == FROGSPAWN {
             let delay = HATCH_MIN + self.roll() % (HATCH_MAX - HATCH_MIN);
             self.schedule_redstone(p, delay, 0);
         }
-        if old != new {
-            for at in [p, p + IVec3::Y] {
-                if self.get_block(at) == Some(FROGSPAWN) && self.get_block(at - IVec3::Y).is_some_and(|b| !supports(b))
-                {
-                    self.edit(at, Block::AIR, false);
-                    // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
-                    self.post_destroyed(at, FROGSPAWN);
-                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                    self.destroy_effects(at, FROGSPAWN);
-                }
+    }
+
+    pub(super) fn check_frogspawn_support(&mut self, p: IVec3) {
+        for at in [p, p + IVec3::Y] {
+            if self.get_block(at) == Some(FROGSPAWN) && self.get_block(at - IVec3::Y).is_some_and(|b| !supports(b)) {
+                self.edit(at, Block::AIR, false);
+                // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
+                self.post_destroyed(at, FROGSPAWN);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(at, FROGSPAWN);
             }
         }
     }

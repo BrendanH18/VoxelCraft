@@ -7,7 +7,7 @@ use glam::DVec3;
 
 use super::Game;
 use crate::simulation::difficulty::Difficulty;
-use crate::world::debug_world::{FOOTHOLD, SPAWN};
+use crate::world::debug_world::SPAWN;
 use crate::world::world_type::WorldKind;
 use voxelcraft::rules::GameMode;
 
@@ -22,13 +22,11 @@ impl Game {
         self.world.generator.options().kind == WorldKind::Debug
     }
 
-    /// Where a player in `mode` arrives in a debug world. Java's search for a
-    /// place finds its floor of barriers at y 60 or the grid. There is no
-    /// floor here yet, and whoever fell from the spawn would die again and
-    /// again, so all but spectators stand on the grid.
+    /// Spectators start above the grid. For other players the ordinary
+    /// spawn search finds the grid or the barrier floor.
     pub(super) fn debug_arrival(&self, mode: GameMode) -> Option<DVec3> {
-        let at = if mode == GameMode::Spectator { SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) } else { FOOTHOLD };
-        self.world.generator.is_debug().then_some(at)
+        (self.world.generator.is_debug() && mode == GameMode::Spectator)
+            .then(|| SPAWN.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
     }
 
     /// Sets up a debug world as it opens. A LAN guest has the host's.

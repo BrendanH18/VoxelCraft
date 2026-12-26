@@ -853,7 +853,7 @@ impl Entities {
                     }
                 }
                 // `AgeableMob.aiStep`: a ghastling grows a tick at a time.
-                if m.age < 0 {
+                if m.age < 0 && !m.age_locked {
                     m.age += 1;
                     m.baby = m.age < 0;
                 }

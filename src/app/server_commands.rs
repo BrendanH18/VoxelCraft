@@ -82,9 +82,9 @@ struct TravelPlan {
     dropped: bool,
 }
 
-/// Java moves only the players sent. Here every player shares the host's
-/// level, as a portal trip of the host's takes everyone along, so the
-/// whole game goes: to the host's destination, or else the first player's.
+/// The host's own trip, plus any players sharing it when levels can't
+/// stay loaded. In that fallback the whole game goes to the host's
+/// destination, or else the first player's.
 /// The host arrives where it was sent, or else where the first other player
 /// sent was; each other player sent arrives where it was sent, and the rest
 /// stand beside the host ([`Game::relocate_agents`]). A player sent to a
@@ -135,11 +135,34 @@ impl Game {
         player: Option<&str>,
         f: impl FnOnce(&mut Server, usize) -> R,
     ) -> Option<R> {
+        self.settle_conversion_scores();
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
         // v1.13 Track 7: what a mod sees when a command calls it.
         let view = voxelcraft::commands::modded::any().then(|| self.mod_view());
+        // Each new level occupies one stable slot until all borrowed
+        // LevelRefs are returned. The slots start empty and only a
+        // command targeting an unopened dimension creates a World.
+        const SLOTS: usize = crate::world::custom_dimension::MAX_CUSTOM + Dimension::BUILTINS.len();
+        let mut opened = [const { None }; SLOTS];
+        let mut vacant = opened.iter_mut();
+        let loader = self.runs_levels().then(|| levels::Loader::new(self));
+        let mut open = |dimension: Dimension| {
+            let loader = loader.as_ref()?;
+            if Dimension::from_name(dimension.name()) != Some(dimension) {
+                return None;
+            }
+            let slot = vacant.next()?;
+            let loaded = slot.insert(Box::new(loader.open(
+                &self.storage,
+                &self.overworld_props,
+                &self.agents.offline,
+                dimension,
+            )));
+            let level = &mut loaded.0;
+            Some(LevelRef { dimension, world: &mut level.world, entities: &mut level.entities })
+        };
         // v1.11 Track 2: its `max-players` and `function-permission-level`.
         let limits = self.server.as_ref().map(|s| {
             let config = &s.config;
@@ -199,10 +222,12 @@ impl Game {
         };
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, current, loaded, &self.gamerules, self.command_seed);
+        server.open_level = Some(&mut open);
         server.player_levels = places;
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
         server.host_dimension = self.host_dimension.filter(|_| !no_host);
+        server.world_spawn_dimension = self.world_spawn_dimension;
         server.no_host = no_host;
         if let Some((max_players, function_level)) = limits {
             server.max_players = Some(max_players);
@@ -245,11 +270,21 @@ impl Game {
         server.mods = self.mods.server.clone();
         server.mod_view = view;
         let result = f(&mut server, runner);
+        if let Some((pos, angle)) = server.changed_spawn {
+            self.world_spawn = pos;
+            self.world_spawn_dimension = server.world_spawn_dimension;
+            self.missing_world_spawn_dimension = None;
+            self.world_spawn_angle = angle;
+        }
         let view = server.mod_view.take();
         self.command_outputs.append(&mut server.outputs);
         // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
         // is its log; the desktop game keeps none.
         let logged = std::mem::take(&mut server.logged);
+        drop(server);
+        for level in opened.into_iter().flatten() {
+            self.add_level(*level);
+        }
         if self.server.is_some() {
             for line in logged {
                 self.console.push(line);
@@ -301,15 +336,21 @@ impl Game {
         }
     }
 
-    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
-    /// more), for game master blocks and command block output.
-    pub(super) fn sync_operators(&mut self) {
+    /// The host's inventory and outlines can change while the world is frozen.
+    pub(super) fn sync_host_operator(&mut self) {
         // v1.6 Track 6: a LAN guest is an operator as its host says.
         self.session.operator = if self.lan.client.is_some() {
             self.lan.operator
         } else {
             self.host_level() >= PermissionLevel::Gamemasters
         };
+        self.sync_operator_tab();
+    }
+
+    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
+    /// more), for game master blocks and command block output.
+    pub(super) fn sync_operators(&mut self) {
+        self.sync_host_operator();
         // v1.10 Track 1: in every level.
         let operators: Vec<(String, bool)> = self
             .all_profiles()
@@ -321,7 +362,6 @@ impl Game {
                 bot.agent.session.operator = *operator;
             }
         }
-        self.sync_operator_tab();
     }
 
     /// v1.5 Track 4: the command blocks whose scheduled tick fired and the
@@ -333,7 +373,7 @@ impl Game {
         }
         let due = std::iter::once(&self.world)
             .chain(self.levels.iter().map(|l| &l.world))
-            .any(|w| w.has_command_block_ticks())
+            .any(|w| w.has_command_block_ticks() || w.has_structure_edges())
             || std::iter::once(&self.mobs.entities)
                 .chain(self.levels.iter().map(|l| &l.entities))
                 .any(|e| e.minecarts.iter().any(|c| c.command_due));
@@ -381,8 +421,9 @@ impl Game {
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
         let mut travels = Vec::new();
-        // v1.13 Track 4: the last sound played here, and for whom.
-        let mut played: Option<(PlayerId, PlayedSound)> = None;
+        // Split-screen views in one level share a play. Two levels may
+        // have the same coordinates but different listeners.
+        let mut played: Vec<(Dimension, PlayerId, PlayedSound)> = Vec::new();
         let mut outputs = std::mem::take(&mut self.command_outputs);
         // v1.12 Track 1: what waited for the top level goes first.
         if !self.unattended && !self.across.deferred.is_empty() {
@@ -406,21 +447,38 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].show(title_to_json(&change)),
                     Screen::None => {}
                 },
-                Output::Sound(id, sound) => match self.screen_of(id) {
-                    // v1.13 Track 4: split-screen players share the
-                    // speakers, which play a sound for all of them once.
-                    Screen::Here if played.as_ref().is_some_and(|(who, last)| *who != id && *last == sound) => {}
-                    Screen::Here => {
+                Output::Sound(id, sound) => match self.sound_screen(id) {
+                    (Screen::Here, level) => {
+                        let last = played.iter_mut().find(|(d, ..)| *d == level);
+                        if let Some((_, who, previous)) = &last
+                            && *who != id
+                            && *previous == sound
+                        {
+                            continue;
+                        }
+                        self.audio.set_level(level);
+                        // The command's source can be an unattended level.
+                        let muted = self.audio.suppress(false);
                         self.play_command_sound(&sound);
-                        played = Some((id, sound));
+                        self.audio.suppress(muted);
+                        self.audio.set_level(self.dimension);
+                        if let Some(last) = last {
+                            *last = (level, id, sound);
+                        } else {
+                            played.push((level, id, sound));
+                        }
                     }
-                    Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
-                    Screen::None => {}
+                    (Screen::Guest(i), _) => self.lan.peers[i].show(sound_to_json(&sound)),
+                    (Screen::None, _) => {}
                 },
-                Output::StopSound(id, source, sound) => match self.screen_of(id) {
-                    Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
-                    Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
-                    Screen::None => {}
+                Output::StopSound(id, source, sound) => match self.sound_screen(id) {
+                    (Screen::Here, level) => {
+                        self.audio.set_level(level);
+                        self.stop_command_sounds(source, sound.as_deref());
+                        self.audio.set_level(self.dimension);
+                    }
+                    (Screen::Guest(i), _) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    (Screen::None, _) => {}
                 },
                 // v1.8 Track 6: `/swing`. The game draws its own swing; a
                 // `none` animation shows nothing.
@@ -534,17 +592,15 @@ impl Game {
         self.command_travel(travels);
     }
 
-    /// v1.5 Track 5: the players commands sent to another dimension
-    /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
-    /// whole game goes ([`plan_travel`]).
+    /// The players commands sent to another dimension
+    /// (`TeleportCommand.performTeleport` with another `ServerLevel`).
     pub(super) fn command_travel(&mut self, travels: Vec<Travel>) {
-        // v1.10 Track 1: a LAN guest sent to another level goes there
-        // alone (`ServerPlayer.teleport`), as Java moves only the players
-        // sent. The host's party's trip waits for the host's level.
+        // Each player leaves from their own level. The host's trip and
+        // the single-level fallback wait for the host's level.
         let mut together = Vec::new();
         for (id, to, pos) in travels {
-            if to != self.dimension && self.travels_alone(id) {
-                self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+            if self.travels_alone(id) {
+                self.send_player_to(id, to, pos);
             // v1.12 Track 1: one in another level or between levels (from
             // the top level, as `apply_command_outputs` waits for it).
             } else if !self.command_trip_elsewhere(id, to, pos) {
@@ -624,10 +680,22 @@ impl Game {
         }
         // v1.12 Track 1: a LAN guest's in any level.
         let Some((spot, name)) = self.spot_of(id) else { return Screen::None };
-        if spot == super::across_levels::Spot::Here && self.pad_view(name).is_some() {
+        if !matches!(spot, super::across_levels::Spot::Trip(_)) && self.pads.seated(name) {
             return Screen::Here;
         }
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)
+    }
+
+    /// The local ear for a targeted sound may be in a background level.
+    /// A LAN guest still gets the event through their own connection.
+    fn sound_screen(&self, id: PlayerId) -> (Screen, Dimension) {
+        if let Some(level) = self.local_sound_level(id) {
+            return (Screen::Here, level);
+        }
+        match self.screen_of(id) {
+            Screen::Guest(i) => (Screen::Guest(i), self.dimension),
+            _ => (Screen::None, self.dimension),
+        }
     }
 
     /// `/playsound` on this computer alone. v1.13 Track 4: of any event the

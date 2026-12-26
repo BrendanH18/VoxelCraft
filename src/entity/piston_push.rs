@@ -89,9 +89,10 @@ impl super::Entities {
                 }
                 continue;
             }
-            let mut vel = DVec3::Y * d.vel_y;
-            body(&mut d.pos, &mut vel, 1.0, super::decor::STAND_SHAPE, None);
-            d.vel_y = vel.y;
+            let shape = d.living_shape();
+            if !(d.settings().immovable || d.settings().marker) {
+                body(&mut d.pos, &mut d.vel, 1.0, shape, None);
+            }
         }
         for i in broken.into_iter().rev() {
             self.piston_break_decor(i);

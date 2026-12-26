@@ -36,7 +36,7 @@ impl PlayerSession {
     /// The use chain's step for signs, shelves and chiseled bookshelves;
     /// `None` passes the click on (to placing the held item).
     pub(super) fn use_wood_block(&mut self, slot: usize, world: &mut World, sneaking: bool) -> Option<Used> {
-        let hit = self.block_hit(world)?;
+        let hit = self.block_hit_with(world, slot)?;
         let (pos, face, point) = (hit.cell, hit.normal, hit.point);
         let block = world.get_block(pos)?;
         let held = self.inventory.get(slot);

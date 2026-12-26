@@ -252,13 +252,16 @@ pub struct DimensionVisuals {
     pub cloud_height: f32,
     pub fog_start: f32,
     pub fog_end: f32,
-    /// Has the Overworld day timeline and weather layers.
+    /// Has the day timeline, independently of weather.
     pub day: bool,
     /// Lowest block y (void darkness starts [`void_darkness_range`] above it).
     pub min_y: f32,
     /// v1.9 Track 8: `visual/has_sky_occluder` (Java 26.4), the fog-coloured
     /// band the Overworld sky fades into below the horizon.
     pub has_sky_occluder: bool,
+    // Keep floating-point overrides intact for the spatial sampler. The
+    // packed colours above are the public palette used by older callers.
+    visual: &'static crate::world::custom_dimension::Visuals,
 }
 
 /// Attribute defaults (`EnvironmentAttributes`).
@@ -276,41 +279,24 @@ pub const fn void_darkness_range(flat: bool) -> f32 {
     if flat { 1.0 } else { 32.0 }
 }
 
-pub const fn dimension(d: Dimension) -> DimensionVisuals {
-    match d {
-        Dimension::Overworld => DimensionVisuals {
-            sky_color: 0x78A7FF,
-            fog_color: 0xC0D8FF,
-            cloud_color: 0xCCFFFFFF,
-            cloud_height: CLOUD_HEIGHT,
-            fog_start: DEFAULT_FOG_START,
-            fog_end: DEFAULT_FOG_END,
-            day: true,
-            min_y: -64.0,
-            has_sky_occluder: true,
-        },
-        Dimension::Nether => DimensionVisuals {
-            sky_color: 0,
-            fog_color: 0,
-            cloud_color: 0,
-            cloud_height: CLOUD_HEIGHT,
-            fog_start: 10.0,
-            fog_end: 96.0,
-            day: false,
-            min_y: 0.0,
-            has_sky_occluder: false,
-        },
-        Dimension::End => DimensionVisuals {
-            sky_color: 0,
-            fog_color: 0x181318,
-            cloud_color: 0,
-            cloud_height: CLOUD_HEIGHT,
-            fog_start: DEFAULT_FOG_START,
-            fog_end: DEFAULT_FOG_END,
-            day: false,
-            min_y: 0.0,
-            has_sky_occluder: false,
-        },
+pub fn dimension(d: Dimension) -> DimensionVisuals {
+    let visual = d.visuals();
+    let pack = |rgba: Rgba| {
+        let [r, g, b, a] = rgba.map(|x| (x * 255.0).round() as u8);
+        u32::from_be_bytes([a, r, g, b])
+    };
+    let color = |[r, g, b]: Rgb| pack([r, g, b, 0.0]);
+    DimensionVisuals {
+        sky_color: color(visual.sky_color),
+        fog_color: color(visual.fog_color),
+        cloud_color: pack(visual.cloud_color),
+        cloud_height: visual.cloud_height,
+        fog_start: visual.fog_start,
+        fog_end: visual.fog_end,
+        day: d.has_day_timeline(),
+        min_y: d.min_y() as f32,
+        has_sky_occluder: visual.has_sky_occluder && d.skybox() == Dimension::Overworld,
+        visual,
     }
 }
 
@@ -394,14 +380,12 @@ pub fn sample<T: Copy>(keys: &[(u32, T)], ticks: f64, lerp: impl Fn(f32, T, T) -
     segment((f64::from(last.0), last.1), (f64::from(first.0) + DAY_TICKS, first.1))
 }
 
-fn day_rgb(keys: &[(u32, u32)], ticks: f64) -> Rgb {
-    let keys: Vec<(u32, Rgb)> = keys.iter().map(|&(t, c)| (t, rgb(c))).collect();
-    sample(&keys, ticks, lerp3)
+fn day_rgb<const N: usize>(keys: &[(u32, u32); N], ticks: f64) -> Rgb {
+    sample(&keys.map(|(t, c)| (t, rgb(c))), ticks, lerp3)
 }
 
-fn day_argb(keys: &[(u32, u32)], ticks: f64) -> Rgba {
-    let keys: Vec<(u32, Rgba)> = keys.iter().map(|&(t, c)| (t, argb(c))).collect();
-    sample(&keys, ticks, lerp4)
+fn day_argb<const N: usize>(keys: &[(u32, u32); N], ticks: f64) -> Rgba {
+    sample(&keys.map(|(t, c)| (t, argb(c))), ticks, lerp4)
 }
 
 // ----------------------------------------------------------------- weather
@@ -493,9 +477,9 @@ impl Local {
     /// One biome's values over its dimension's.
     pub fn resolve(d: DimensionVisuals, b: BiomeVisuals) -> Self {
         Self {
-            sky: rgb(b.sky_color.unwrap_or(d.sky_color)),
-            fog: rgb(b.fog_color.unwrap_or(d.fog_color)),
-            water_fog: rgb(b.water_fog_color.unwrap_or(WATER_FOG_COLOR)),
+            sky: b.sky_color.map_or(d.visual.sky_color, rgb),
+            fog: b.fog_color.map_or(d.visual.fog_color, rgb),
+            water_fog: b.water_fog_color.map_or(d.visual.water_fog_color, rgb),
             water_fog_end_multiplier: b.water_fog_end_multiplier,
         }
     }
@@ -678,44 +662,107 @@ impl RainFog {
     /// Moves toward this eye's target over `ticks` game ticks.
     pub fn update(&mut self, eye: &Eye, ticks: f32) {
         let open = ((f32::from(eye.sky_light) - 8.0) / 7.0).clamp(0.0, 1.0);
-        let target = eye.weather.rain * open * if eye.precipitation { 1.0 } else { 0.5 };
+        let target = eye.weather_layer().rain * open * if eye.precipitation { 1.0 } else { 0.5 };
         self.0 += (target - self.0) * (ticks * 0.2).min(1.0);
+    }
+}
+
+impl Eye {
+    fn weather_layer(&self) -> Weather {
+        if self.dimension.can_have_weather() { self.weather } else { Weather::default() }
+    }
+
+    fn lightning(&self) -> bool {
+        self.sky_flash && self.dimension.can_have_weather()
     }
 }
 
 /// The sky colour overhead (`visual/sky_color` through its layers), with a
 /// lightning flash lerped in.
 pub fn sky_color(eye: &Eye) -> Rgb {
-    if !dimension(eye.dimension).day {
-        return eye.local.sky;
+    let mut sky = eye.local.sky;
+    if eye.dimension.has_day_timeline() {
+        sky = mul3(sky, day_rgb(&DAY_SKY, eye.day_ticks));
     }
-    let sky = eye.weather.sky(mul3(eye.local.sky, day_rgb(&DAY_SKY, eye.day_ticks)));
-    if eye.sky_flash { lerp3(0.22, sky, [0.8, 0.8, 1.0]) } else { sky }
+    let sky = eye.weather_layer().sky(sky);
+    if eye.lightning() { lerp3(0.22, sky, [0.8, 0.8, 1.0]) } else { sky }
 }
 
 /// `visual/sky_light_factor` and `visual/sky_light_color` for the lightmap.
 pub fn sky_light(eye: &Eye) -> (f32, Rgb) {
-    match eye.dimension {
-        Dimension::Overworld => {
-            let sample_f = |keys: &[(u32, f32)]| sample(keys, eye.day_ticks, lerp);
-            let factor = eye.weather.sky_light_factor(sample_f(&DAY_SKY_LIGHT_FACTOR));
-            let color = eye.weather.sky_light_color(day_rgb(&DAY_SKY_LIGHT_COLOR, eye.day_ticks));
-            (if eye.sky_flash { 1.0 } else { factor }, color)
-        }
-        Dimension::Nether => (0.0, rgb(0x7A7AFF)),
-        Dimension::End => (0.0, rgb(0xAC60CD)),
+    let visual = eye.dimension.visuals();
+    let (mut factor, mut color) = (visual.sky_light_factor, visual.sky_light_color);
+    if eye.dimension.has_day_timeline() {
+        factor *= sample(&DAY_SKY_LIGHT_FACTOR, eye.day_ticks, lerp);
+        color = mul3(color, day_rgb(&DAY_SKY_LIGHT_COLOR, eye.day_ticks));
     }
+    let weather = eye.weather_layer();
+    factor = if eye.lightning() { 1.0 } else { weather.sky_light_factor(factor).clamp(0.0, 1.0) };
+    (factor, weather.sky_light_color(color))
 }
 
-/// The cloud colour (`visual/cloud_color` through its layers); alpha 0 means
+/// The cloud colour (`visual/cloud_color` through its layers). Alpha 0 means
 /// Java draws no clouds.
 pub fn cloud_color(eye: &Eye) -> Rgba {
-    let d = dimension(eye.dimension);
-    let base = argb(d.cloud_color);
-    if !d.day {
-        return base;
+    let mut color = eye.dimension.visuals().cloud_color;
+    if eye.dimension.has_day_timeline() {
+        color = mul4(color, day_argb(&DAY_CLOUD, eye.day_ticks));
     }
-    eye.weather.cloud(mul4(base, day_argb(&DAY_CLOUD, eye.day_ticks)))
+    eye.weather_layer().cloud(color)
+}
+
+/// Independent rotations for the Overworld skybox. The star rotation is
+/// the direction of its north pole in the same plane as the sun and moon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Celestials {
+    pub sun: [f32; 3],
+    pub moon: [f32; 3],
+    pub phase: u8,
+    pub stars: [f32; 2],
+    pub brightness: f32,
+}
+
+/// The day timeline overrides the three angles but only raises the star
+/// brightness. The moon timeline sets just the phase.
+pub fn celestials(d: Dimension, ticks: u32, day: i64, weather: Weather) -> Celestials {
+    const STARS: [(u32, f32); 12] = [
+        (92, 0.037),
+        (627, 0.0),
+        (11373, 0.0),
+        (11732, 0.016),
+        (11959, 0.044),
+        (12399, 0.143),
+        (12729, 0.258),
+        (13228, 0.5),
+        (22772, 0.5),
+        (23032, 0.364),
+        (23356, 0.225),
+        (23758, 0.101),
+    ];
+    let v = d.visuals();
+    let sun = d.visual_sun_angle(ticks);
+    let mut brightness = v.star_brightness;
+    let (moon, stars) = if d.has_day_timeline() {
+        brightness = brightness.max(sample(&STARS, f64::from(ticks), lerp));
+        (sun + 180.0, sun)
+    } else {
+        (v.moon_angle, v.star_angle)
+    };
+    if d.can_have_weather() {
+        brightness = weather.apply(brightness, |_| 0.0, |_| 0.0, lerp);
+    }
+    let direction = |degrees: f32| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [-s, c, 0.0]
+    };
+    let [x, y, _] = direction(stars);
+    Celestials {
+        sun: direction(sun),
+        moon: direction(moon),
+        phase: d.visual_moon_phase(day),
+        stars: [x, y],
+        brightness: brightness.clamp(0.0, 1.0),
+    }
 }
 
 /// `FogRenderer.setupFog` and `computeFogColor` for `eye`, with the rain
@@ -726,6 +773,7 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
     let chunks = (rd / 16.0).floor();
     let sky = sky_color(eye);
     let mut sunrise = [0.0; 4];
+    let weather = eye.weather_layer();
 
     // Colour source: the first applicable environment that provides one.
     let base = match eye.medium {
@@ -734,20 +782,24 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
         Medium::Water => eye.local.water_fog,
         Medium::Air => {
             let mut fog = eye.local.fog;
+            sunrise = d.visual.sunrise;
             if d.day {
-                fog = eye.weather.fog(mul3(fog, day_rgb(&DAY_FOG, eye.day_ticks)));
-                sunrise = eye.weather.sunrise(day_argb(&DAY_SUNRISE, eye.day_ticks));
+                fog = mul3(fog, day_rgb(&DAY_FOG, eye.day_ticks));
+                sunrise = day_argb(&DAY_SUNRISE, eye.day_ticks);
             }
+            sunrise = weather.sunrise(sunrise);
+            fog = weather.fog(fog);
             if chunks >= 4.0 {
                 // The sun sets in the west (-x) after noon and rises in the east.
-                let sun_x = if day_sun_angle_sin(eye.day_ticks) > 0.0 { -1.0 } else { 1.0 };
+                let sin = if d.day { day_sun_angle_sin(eye.day_ticks) } else { d.visual.sun_angle.to_radians().sin() };
+                let sun_x = if sin > 0.0 { -1.0 } else { 1.0 };
                 let facing = eye.forward_x * sun_x;
                 if facing > 0.0 && sunrise[3] > 0.0 {
                     fog = lerp3(facing * sunrise[3], fog, [sunrise[0], sunrise[1], sunrise[2]]);
                 }
             }
-            let dark_sky = eye.weather.darken(sky);
-            let sky_fog_end = (SKY_FOG_END / 16.0).min(chunks);
+            let dark_sky = weather.darken(sky);
+            let sky_fog_end = (d.visual.sky_fog_end / 16.0).min(chunks);
             let mix = 1.0 - lerp((sky_fog_end / 32.0).clamp(0.0, 1.0), 0.25, 1.0).powf(0.25);
             lerp3(mix, fog, dark_sky)
         }
@@ -809,15 +861,15 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
             };
         }
         Medium::Water => {
-            start = WATER_FOG_START;
-            end = WATER_FOG_END * eye.local.water_fog_end_multiplier * eye.water_vision.max(0.25);
+            start = d.visual.water_fog_start;
+            end = d.visual.water_fog_end * eye.local.water_fog_end_multiplier * eye.water_vision.max(0.25);
             (sky_end, cloud_end) = (end, end);
         }
         Medium::Air => {
             start = d.fog_start - 160.0 * rain_fog.0;
             end = (d.fog_end.min(96.0)).max(d.fog_end - 256.0 * rain_fog.0);
-            sky_end = rd.min(SKY_FOG_END);
-            cloud_end = (eye.cloud_range as f32 * 16.0).min(CLOUD_FOG_END);
+            sky_end = rd.min(d.visual.sky_fog_end);
+            cloud_end = (eye.cloud_range as f32 * 16.0).min(d.visual.cloud_fog_end);
         }
     }
     let span = (rd / 10.0).clamp(4.0, 64.0);
@@ -1054,6 +1106,75 @@ mod tests {
             water_vision: 0.0,
             boss_darkening: 0.0,
         }
+    }
+
+    #[test]
+    fn inline_fog_water_clouds_and_biome_override_use_the_camera_layer() {
+        use crate::world::custom_dimension::Visuals;
+        let level = Visuals::test_level(serde_json::json!({"attributes":{
+            "visual/fog_color":"#204060", "visual/sky_color":"#4080ff",
+            "visual/fog_start_distance":-4.0, "visual/fog_end_distance":36.0,
+            "visual/sky_fog_end_distance":48.0, "visual/cloud_fog_end_distance":64.0,
+            "visual/cloud_color":"#7f804020","visual/cloud_height":123.5,
+            "visual/sunrise_sunset_color":"#7faa1144","visual/sun_angle":90,
+            "visual/water_fog_color":[0.1,0.2,0.3],"visual/water_fog_start_distance":-16,
+            "visual/water_fog_end_distance":44,"visual/has_sky_occluder":true
+        }}));
+        let base = dimension(level);
+        assert_eq!(base.cloud_height, 123.5);
+        let plains = Local::resolve(base, overworld_biome(Biome::Plains));
+        assert_eq!(plains.sky, rgb(0x78a7ff));
+        assert_eq!(plains.fog, rgb(0x204060));
+        let nether = Local::resolve(base, nether_biome(NetherBiome::NetherWastes));
+        assert_eq!(nether.sky, rgb(0x4080ff));
+        assert_eq!(nether.fog, rgb(0x330808));
+        let end = Local::resolve(base, overworld_biome(Biome::TheEnd));
+        assert_eq!(end.fog, rgb(0x181318));
+        assert_eq!(end.sky, [0.0; 3]);
+        let mut e = Eye { dimension: level, local: plains, ..eye() };
+        let air = fog(&e, RainFog::default());
+        assert_eq!(air.sky_occluder, Some([-1.0, -8.0]));
+        assert_eq!((air.environmental_start, air.environmental_end), (-4.0, 36.0));
+        assert_eq!((air.sky_end, air.cloud_end), (48.0, 64.0));
+        assert_eq!(cloud_color(&e), argb(0x7f804020));
+        assert_eq!(air.sunrise, argb(0x7faa1144));
+        e.forward_x = -1.0;
+        assert!(fog(&e, RainFog::default()).color[0] > air.color[0]);
+        e.medium = Medium::Water;
+        let water = fog(&e, RainFog::default());
+        assert_eq!(water.color, [0.1, 0.2, 0.3]);
+        assert_eq!((water.environmental_start, water.environmental_end), (-16.0, 11.0));
+        e.local = Local::resolve(base, overworld_biome(Biome::Swamp));
+        assert_eq!(fog(&e, RainFog::default()).environmental_end, 11.0 * 0.85);
+    }
+
+    #[test]
+    fn sky_light_uses_timeline_then_weather_even_with_an_end_skybox() {
+        use crate::world::custom_dimension::Visuals;
+        use serde_json::json;
+        let level = |ceiling, timelines: serde_json::Value| {
+            Visuals::test_level(json!({
+                "skybox":"end","timelines":timelines,"has_ceiling":ceiling,"attributes":{
+                    "visual/sky_light_factor":{"modifier":"multiply","argument":2},
+                    "visual/sky_light_color":"#80ff00","visual/has_sky_occluder":true
+                }
+            }))
+        };
+        let mut e = Eye { dimension: level(false, json!(["day"])), day_ticks: 18000.0, ..eye() };
+        assert!(e.dimension.can_have_weather());
+        assert!(!e.dimension.has_sun());
+        assert_eq!(sky_occluder(&e), None);
+        let color = mul3(rgb(0x80ff00), rgb(0x7a7aff));
+        assert_eq!(sky_light(&e), (0.48, color));
+        e.weather = Weather { rain: 1.0, thunder: 0.0 };
+        assert_eq!(sky_light(&e), (e.weather.sky_light_factor(0.48), e.weather.sky_light_color(color)));
+        e.sky_flash = true;
+        assert_eq!(sky_light(&e).0, 1.0);
+        e.dimension = level(true, json!(["day"]));
+        assert_eq!(sky_light(&e), (0.48, color));
+        e.dimension = level(false, json!([]));
+        e.sky_flash = false;
+        assert_eq!(sky_light(&e), (1.0, e.weather.sky_light_color(rgb(0x80ff00))));
     }
 
     /// v1.0 R15b: `LightmapRenderStateExtractor.tick`'s flicker and

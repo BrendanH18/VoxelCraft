@@ -204,6 +204,19 @@ impl Entities {
         ctx: &Ctx,
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
+        self.update_world_with_levels(dt, world, ctx, difficulty, std::iter::empty())
+    }
+
+    /// A shulker bullet can keep a target in any other open level, even
+    /// though only a local target can guide its flight.
+    pub fn update_world_with_levels<'a>(
+        &mut self,
+        dt: f64,
+        world: &mut World,
+        ctx: &Ctx,
+        difficulty: crate::simulation::difficulty::Difficulty,
+        others: impl Iterator<Item = (&'a Entities, &'a World)>,
+    ) -> Vec<EntityEvent> {
         self.sculk_before(world);
         // v1.0 second gap round R13: merchants' due trade sets.
         self.fill_trades(world);
@@ -222,7 +235,8 @@ impl Entities {
         // R13b: villagers draw their offers when Java's `getOffers` reads
         // them, from the world's sequences.
         self.lend_sequences(world);
-        let mut events = self.update_difficulty(dt, world, ctx, difficulty);
+        let mut events =
+            self.update_with_targets(dt, world, ctx, difficulty, &mut Self::other_bullet_targets(world, others));
         self.return_sequences(world);
         // R14 (PRO-03): Soul Speed boots on mobs.
         self.tick_mob_soul_speed(world);
@@ -234,7 +248,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            if m.bee.is_none() {
+            if m.bee.is_none() || m.no_ai() {
                 i += 1;
                 continue;
             }
@@ -297,6 +311,9 @@ impl Entities {
     pub fn confirm_bee_sting(&mut self, uid: u32, hurt: bool) {
         if hurt && let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive() && m.bee.is_some()) {
             m.bee_stung();
+            if m.silent() {
+                return;
+            }
             let pos = m.pos;
             self.pending_sounds
                 .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::BeeSting), pos });

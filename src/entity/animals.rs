@@ -353,7 +353,7 @@ impl Mob {
             self.age = -((1200.0 - self.grow) * 20.0) as i32;
         } else if self.age < 0 {
             // `getSpeedUpSecondsWhenFeeding`: `(int)(ticks / 20 * 0.1F)`.
-            self.age_up(((-self.age / 20) as f32 * 0.1) as i32, true);
+            self.age_up(((self.age.saturating_neg() / 20) as f32 * 0.1) as i32, true);
         }
     }
     /// v1.0 gap Track 3b: `AgeableMob.ageUp(seconds, forced)`: older by
@@ -791,6 +791,7 @@ impl Entities {
         {
             c.tame = true;
             c.owner = p.owner;
+            c.owner_uuid = p.owner_uuid;
         }
         // v1.1 Track 4 + v1.3 Track 1: `Rabbit.getBreedOffspring` rolls
         // `getRandomRabbitVariant(level, blockPosition)` and uses it 1 in 20
@@ -868,6 +869,9 @@ impl Entities {
             if hearts {
                 a.hearts = 0.5;
                 self.animal_hearts(i);
+            }
+            if self.mobs[i].no_ai() {
+                continue;
             }
             let courting = self.mobs[i].breeding();
             let m = &self.mobs[i];
@@ -1470,7 +1474,12 @@ impl Entities {
     /// Java's gift comes from each cat whose `CatRelaxOnOwnerGoal` stops
     /// then (`mob::feline`); `_pos` is no longer needed.
     pub fn cat_morning_gifts(&mut self, owner: PlayerId, _pos: DVec3) {
-        self.cat_wake.insert(owner, 10);
+        self.cat_wake_with_chance(owner, 0.7);
+    }
+
+    /// Remember the chance at the wake-up tick for cats whose goal stops later.
+    pub fn cat_wake_with_chance(&mut self, owner: PlayerId, chance: f32) {
+        self.cat_wake.insert(owner, (10, chance));
     }
     pub(super) fn tick_companions<W: MobWorld + ?Sized>(
         &mut self,
@@ -1485,9 +1494,10 @@ impl Entities {
             if !self.mobs[i].alive() || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3()) {
                 continue;
             }
-            if self.mobs[i].animal.is_none() {
+            if self.mobs[i].animal.is_none() || self.mobs[i].no_ai() {
                 continue;
             }
+            let start = events.len();
             // R16b: `Parrot.aiStep`: one tick in 400, `imitateNearbyMobs`: one
             // time in two, a random mob it knows within its box grown by 20
             // (`MOB_SOUND_MAP`), from the parrot's own sound stream.
@@ -1602,6 +1612,7 @@ impl Entities {
             if ate_chorus {
                 self.fox_chorus_teleport(i, w, events);
             }
+            self.mobs[i].filter_sounds(events, start);
         }
         self.items.retain(|i| i.stack.count > 0);
     }

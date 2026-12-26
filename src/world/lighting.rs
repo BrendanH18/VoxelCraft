@@ -374,10 +374,8 @@ impl World {
     /// exact: cells whose column or a
     /// horizontal neighbour column is not fully loaded and lit.
     pub fn sky_light(&self, p: IVec3) -> Option<u8> {
-        use super::terrain::Dimension;
-        match self.generator.dimension {
-            Dimension::Nether => return Some(0),
-            Dimension::Overworld | Dimension::End => {}
+        if !self.generator.dimension.has_skylight() {
+            return Some(0);
         }
         let key = IVec2::new(p.x >> 5, p.z >> 5);
         let lit = (-1..=1)
@@ -1167,6 +1165,25 @@ mod tests {
     }
 
     #[test]
+    fn map_blocks_pass_skylight_dry_and_light_emits_through_water() {
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| IVec2::new(x, z)));
+        let mut w = flat_test_world(columns, 63);
+        let p = IVec3::new(16, 68, 16);
+        for b in [Block::BARRIER, Block::STRUCTURE_VOID, Block(32715)] {
+            w.edit_exact(p, b, true);
+            w.update_block_light();
+            assert_eq!(w.sky_light(p), Some(15), "{b:?}");
+            assert_eq!(w.sky_light(p - IVec3::Y), Some(15), "{b:?}");
+            if b.waterloggable() {
+                w.set_block(p, b.with_water(true));
+                assert_eq!(w.sky_light(p), Some(14), "{b:?}");
+            }
+            assert_eq!(w.block_light(p), b.emission(), "{b:?}");
+            assert_eq!(w.block_light(p + IVec3::X), b.emission().saturating_sub(1), "{b:?}");
+        }
+    }
+
+    #[test]
     fn blockers_and_overlapping_sources_relight_correctly() {
         let mut world = world(&[IVec3::new(0, 4, 0)]);
         for y in 128..160 {
@@ -1179,7 +1196,9 @@ mod tests {
         let other_side = hole + IVec3::X;
         torch(&mut world, p);
         assert_eq!(world.block_light(other_side), 0);
-        for (block, level) in [(Block::AIR, 11), (Block::STONE, 0), (Block::GLASS, 11), (Block::LEAVES, 11)] {
+        for (block, level) in
+            [(Block::AIR, 11), (Block::STONE, 0), (Block::GLASS, 11), (Block::BARRIER, 11), (Block::LEAVES, 11)]
+        {
             world.set_block(hole, block);
             assert_eq!(world.block_light(other_side), level, "{block:?}");
         }

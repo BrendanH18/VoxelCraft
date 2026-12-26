@@ -2,6 +2,8 @@
 //! built on them, run in a headless game. Messages come from the 26.3
 //! client's `en_us.json`; see
 //! `docs/verification/2026-12-03-v1.4-track-5-commands.md`.
+mod common;
+
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -311,6 +313,181 @@ fn fill_keeps_outlines_and_properties() {
 }
 
 #[test]
+fn clone_reports_its_final_writes_after_clearing_barriers_and_copying_timers() {
+    let mut g = Game::new();
+    // CloneCommands counts only successful writes after the temporary
+    // barriers. Placing that same barrier again is a no-op in LevelChunk.
+    g.ok("setblock 1 150 1 barrier");
+    g.ok("setblock 1 150 2 stone");
+    assert_eq!(g.err("clone 1 150 1 1 150 1 1 150 2 move"), "No blocks were cloned");
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 1)), Some(Block::AIR));
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 2)), Some(Block::BARRIER));
+
+    // copyAreaFrom runs before the count check, on the entire box.
+    g.ok("setblock 1 150 3 composter[level=7]");
+    g.ok("setblock 1 150 4 composter[level=7] strict");
+    assert_eq!(g.err("clone 1 150 3 1 150 3 1 150 4 filtered stone"), "No blocks were cloned");
+    for _ in 0..20 {
+        g.world.tick_redstone();
+    }
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 4)), Some(voxelcraft::world::composter::state(8)));
+}
+
+#[test]
+fn a_strict_wall_copy_keeps_its_post_setting_until_a_neighbour_update() {
+    use glam::IVec2;
+    use voxelcraft::world::{region::RegionStore, wall_states};
+
+    let root = common::world_dir("commands", "strict-wall");
+    let mut g = Game::new();
+    let (store, _) = RegionStore::open(root.join("regions"), true).unwrap();
+    g.world.attach_regions(store, Some(Default::default()), 0, true);
+    let raised = Block::COBBLESTONE_WALL.with_water(true);
+    let lowered = wall_states::with_up(raised, false);
+    let walls = |g: &Game| [2, 6, 10].map(|x| g.world.get_block(IVec3::new(x, 150, 2)).unwrap());
+    // An isolated wall normally has its post up. Only the ordinary
+    // clone should recalculate it here.
+    g.ok("setblock 2 150 2 cobblestone_wall[up=false,waterlogged=true] strict");
+    g.ok("clone 2 150 2 2 150 2 6 150 2 strict");
+    g.ok("clone 2 150 2 2 150 2 10 150 2");
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+    g.ok("setblock 7 150 2 stone strict");
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+
+    g.world.unload_test_column(IVec2::ZERO);
+    g.world.flush_regions().unwrap();
+    assert!(!g.world.is_loaded(IVec3::new(6, 150, 2)));
+    g.world.load_test_column(IVec2::ZERO, 64);
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+    g.ok("setblock 7 150 2 air");
+    assert_eq!(walls(&g), [lowered, raised, raised]);
+    drop(g);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn setblock_rechecks_a_supplied_column_unless_the_write_is_strict() {
+    use voxelcraft::world::bubble::UP;
+    let mut g = Game::new();
+    g.ok("setblock 1 150 1 bubble_column[drag=false]");
+    g.ok("setblock 1 150 3 bubble_column[drag=false] strict");
+    let cells = |g: &Game| [1, 3].map(|z| g.world.get_block(IVec3::new(1, 150, z)).unwrap());
+    for _ in 0..4 {
+        g.world.tick_redstone();
+    }
+    assert_eq!(cells(&g), [UP, UP]);
+    g.world.tick_redstone();
+    assert_eq!(cells(&g), [Block::WATER, UP]);
+}
+
+#[test]
+fn cloned_water_and_bubble_columns_keep_their_remaining_block_ticks_on_reload() {
+    use voxelcraft::world::bubble::{DOWN, UP};
+
+    let mut g = Game::new();
+    let tick = |g: &mut Game, n| {
+        for _ in 0..n {
+            g.world.tick_redstone();
+        }
+    };
+    let cells = |g: &Game| [1, 2, 3].map(|z| g.world.get_block(IVec3::new(1, 150, z)).unwrap());
+    g.ok("setblock 1 149 1 soul_sand");
+    g.ok("setblock 1 150 1 water");
+    tick(&mut g, 7);
+    g.ok("clone 1 149 1 1 150 1 1 149 2 strict");
+    // A normal copy starts its own 20-tick delay before copyAreaFrom.
+    g.ok("clone 1 149 1 1 150 1 1 149 3");
+    let saved = g.world.redstone_to_string();
+    g.world.load_redstone(&saved);
+    tick(&mut g, 12);
+    assert_eq!(cells(&g), [Block::WATER; 3]);
+    tick(&mut g, 1);
+    assert_eq!(cells(&g), [UP, UP, Block::WATER]);
+    tick(&mut g, 7);
+    assert_eq!(cells(&g), [UP; 3]);
+    g.ok("setblock 1 149 1 magma_block");
+    tick(&mut g, 2);
+    g.ok("clone 1 149 1 1 150 1 1 149 2 strict");
+    let saved = g.world.redstone_to_string();
+    g.world.load_redstone(&saved);
+    tick(&mut g, 2);
+    assert_eq!(cells(&g), [UP; 3]);
+    tick(&mut g, 1);
+    assert_eq!(cells(&g), [DOWN, DOWN, UP]);
+}
+
+#[test]
+fn cloning_a_path_checks_the_roof_that_replaces_the_barrier() {
+    let mut g = Game::new();
+    g.ok("setblock 1 150 1 dirt_path");
+    g.ok("clone 1 150 1 1 151 1 1 150 2");
+    // Even a real roof next to the temporary barrier is gone before
+    // the copied air sends its shape update to the path below.
+    g.ok("setblock 1 151 3 stone");
+    g.ok("clone 1 150 1 1 151 1 1 150 3");
+    g.world.tick_redstone();
+    for z in [2, 3] {
+        assert_eq!(g.world.get_block(IVec3::new(1, 150, z)), Some(Block::DIRT_PATH));
+    }
+    // A real change to a solid roof still schedules the one-tick break.
+    g.ok("setblock 1 151 3 stone");
+    g.world.tick_redstone();
+    assert_eq!(g.world.get_block(IVec3::new(1, 150, 3)), Some(Block::DIRT));
+}
+
+#[test]
+fn clone_restores_a_hoppers_state_after_its_block_entity_data() {
+    let mut g = Game::new();
+    let dest = IVec3::new(1, 150, 3);
+    g.ok("setblock 1 150 1 hopper[facing=down,enabled=true]{Items:[{Slot:2b,id:'minecraft:diamond'}]}");
+    g.ok("setblock 1 149 3 redstone_block");
+    g.ok("clone 1 150 1 1 150 1 1 150 3");
+    assert_eq!(g.world.get_block(dest), g.world.get_block(IVec3::new(1, 150, 1)));
+    assert_eq!(g.world.container_stack(dest, 2), Some(Stack::new(Item::DIAMOND, 1)));
+    g.ok("setblock 2 150 3 stone");
+    assert_ne!(g.world.get_block(dest), g.world.get_block(IVec3::new(1, 150, 1)));
+}
+
+#[test]
+fn clone_copies_block_ticks_after_placement_and_keeps_the_first_destination_timer() {
+    use voxelcraft::world::composter;
+    let mut g = Game::new();
+    let tick = |g: &mut Game, n| {
+        for _ in 0..n {
+            g.world.tick_redstone();
+        }
+    };
+    let levels = |g: &Game, z| [1, 2, 3].map(|x| g.world.get_block(IVec3::new(x, 150, z)).and_then(composter::level));
+    // Level 7 finishes after 20 ticks. The right cell will finish first.
+    g.ok("setblock 2 150 1 composter[level=7]");
+    tick(&mut g, 5);
+    g.ok("setblock 1 150 1 composter[level=7]");
+    g.ok("setblock 3 150 1 stone");
+    tick(&mut g, 5);
+    g.ok("clone 1 150 1 2 150 1 1 150 2 strict");
+    g.ok("clone 1 150 1 2 150 1 1 150 3");
+    // The block filter does not filter LevelTicks.copyAreaFrom. Only a
+    // matching block runs the copied tick when its turn comes.
+    g.ok("setblock 1 150 4 composter[level=7] strict");
+    g.ok("clone 1 150 1 3 150 1 1 150 4 filtered stone");
+    // Moving across the source clears both originals. Cell 2 still owns
+    // its earlier deadline, and cell 3 receives a copy of that deadline.
+    g.ok("clone 1 150 1 2 150 1 2 150 1 strict move");
+    tick(&mut g, 9);
+    assert_eq!(levels(&g, 1), [None, Some(7), Some(7)]);
+    tick(&mut g, 1);
+    assert_eq!(levels(&g, 1), [None, Some(8), Some(8)]);
+    assert_eq!(levels(&g, 2), [Some(7), Some(8), None]);
+    tick(&mut g, 5);
+    assert_eq!(levels(&g, 2), [Some(8), Some(8), None]);
+    assert_eq!(levels(&g, 4), [Some(8), None, None]);
+    // Non-strict onPlace already scheduled both destination composters.
+    assert_eq!(levels(&g, 3), [Some(7), Some(7), None]);
+    tick(&mut g, 5);
+    assert_eq!(levels(&g, 3), [Some(8), Some(8), None]);
+}
+
+#[test]
 fn clone_copies_blocks_and_contents() {
     let mut g = Game::new();
     g.ok("setblock 1 150 1 chest");
@@ -602,7 +779,13 @@ fn suggestions_respect_branch_permissions_and_argument_boundaries() {
     assert_eq!(options("/kill @e[type=!zombie,ty", Gamemasters), ["/kill @e[type=!zombie,type="]);
     assert_eq!(options("/locate biome minecraft:crimson_f", Gamemasters), ["/locate biome minecraft:crimson_forest"]);
     assert_eq!(options("/locate ", Gamemasters), ["/locate biome", "/locate structure"]);
-    assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place template"]);
+    assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place jigsaw", "/place template"]);
+    assert!(
+        options("/place jigsaw minecraft:village/plains/town", Gamemasters)
+            .iter()
+            .any(|s| s == "/place jigsaw minecraft:village/plains/town_centers")
+    );
+    assert!(options("/place jigsaw ", All).is_empty());
     for name in ["oa", "minecraft:oa"] {
         let offered = options(&format!("/place feature {name}"), Gamemasters);
         assert!(offered.iter().any(|s| s == "/place feature minecraft:oak"));

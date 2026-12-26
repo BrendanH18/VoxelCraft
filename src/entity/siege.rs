@@ -139,7 +139,7 @@ impl Entities {
             let Some(top) = world.world_surface(x, z) else { continue };
             let cell = IVec3::new(x, top + 1, z);
             if self.is_village(world, cell)
-                && dark_enough(world, cell, ctx.spawn_light.monster_darken, &mut self.rng)
+                && dark_enough(world, cell, ctx.dimension, ctx.spawn_light.monster_darken, &mut self.rng)
                 && world.block(cell - IVec3::Y).is_some_and(|b| valid_spawn_floor(b, MobKind::Zombie))
             {
                 return Some(cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));

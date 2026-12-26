@@ -32,6 +32,8 @@ mod appearance_tests;
 #[cfg(test)]
 mod departure_tests;
 #[cfg(test)]
+mod dimension_tests;
+#[cfg(test)]
 mod display_tests;
 mod inventory;
 #[cfg(test)]
@@ -114,9 +116,13 @@ pub(super) struct Peer {
     /// A held book to open once the inventory arrives, and its serial.
     book_open: (Option<usize>, u32),
     lectern: lectern::Sender,
+    /// The numbered screen whose jigsaw this player can edit once.
+    jigsaw_edit: Option<super::jigsaw_edit::Target>,
     /// v1.5 Track 4: a command block edit screen this client should open,
     /// with what it shows, numbered like `sign_edit`.
     command_edit: Option<(Value, u32)>,
+    structure_edit: Option<super::structure_block_edit::Request>,
+    structure_serial: u32,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
     /// v1.4 Track 3: the advancement revision this client last got.
@@ -301,6 +307,11 @@ impl Peer {
         self.open = false;
         self.body.container = Container::Inventory;
         self.sign_edit = None;
+        self.jigsaw_edit = None;
+        if let Some((data, _)) = &mut self.command_edit {
+            *data = Value::Null;
+        }
+        self.structure_edit = None;
         self.lectern = Default::default();
         self.book_open.0 = None;
     }
@@ -339,7 +350,10 @@ impl Peer {
             menu_shown: 0,
             book_open: (None, 0),
             lectern: Default::default(),
+            jigsaw_edit: None,
             command_edit: None,
+            structure_edit: None,
+            structure_serial: 0,
             recipe_book_sent: None,
             advancements_sent: None,
             scoreboard_sent: None,
@@ -632,7 +646,7 @@ impl Game {
             return self.lan.remote_cracks.clone();
         }
         // v1.10 Track 1: the host's own only in the host's level.
-        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_here()).collect();
+        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_present()).collect();
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
             let body = self
                 .pad_view(name)
@@ -670,7 +684,9 @@ impl Game {
 fn names_data(packet: &Packet) -> bool {
     match packet {
         Packet::Book { .. }
+        | Packet::Jigsaw(_)
         | Packet::CommandBlock(_)
+        | Packet::StructureBlock(_)
         | Packet::CommandSuggestion { .. }
         | Packet::CustomClick { .. } => true,
         Packet::Command(c) => {
@@ -828,7 +844,27 @@ fn shorten_stacks(v: &mut Value) {
 /// Shed optional fields until a snapshot fits one frame. Also report
 /// whether the next snapshot needs to repeat mob looks.
 fn fit_state(mut v: Value) -> (Option<Value>, bool) {
-    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() <= STATE_BYTES);
+    let mut encoded = Vec::new();
+    let mut size = |v: &Value| {
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, v).map_or(usize::MAX, |()| encoded.len())
+    };
+    let mut bytes = size(&v);
+    // Display rows arrive nearest first. Drop only the tail that doesn't
+    // fit, counting each escaped row and its comma once. Removing the
+    // whole field also saves its key and clears old copies on the guest.
+    if bytes > STATE_BYTES
+        && let Some(extras) = v.get_mut("extras").and_then(Value::as_object_mut)
+        && let Some(rows) = extras.get_mut("displays").and_then(Value::as_array_mut)
+    {
+        while bytes > STATE_BYTES && bytes != usize::MAX && rows.len() > 1 {
+            bytes -= size(&rows.pop().unwrap()) + 1;
+        }
+        if bytes > STATE_BYTES {
+            extras.remove("displays");
+            bytes = size(&v);
+        }
+    }
     let mut shed_looks = false;
     for shed in [
         "kept",
@@ -837,6 +873,8 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         // edit screen by serial; boss bars every snapshot).
         "scoreboard",
         "command_edit",
+        "structure_boxes",
+        "structure_edit",
         "boss_bars",
         "recipe_book",
         "advancements",
@@ -858,7 +896,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "stacks",
         "container",
     ] {
-        if fits(&v) {
+        if bytes <= STATE_BYTES {
             return (Some(v), shed_looks);
         }
         match shed {
@@ -878,8 +916,9 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
             "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
             key => v[key] = Value::Null,
         }
+        bytes = size(&v);
     }
-    (fits(&v).then_some(v), true)
+    ((bytes <= STATE_BYTES).then_some(v), true)
 }
 
 /// A LAN peer's look: its input, unless a respawn angle is still held
@@ -1213,7 +1252,7 @@ impl Game {
     ) {
         let message = message.into();
         if owner == voxelcraft::entity::PlayerId::HOST
-            || self.agents.players.iter().any(|(n, b)| b.id == owner && self.pad_view(n).is_some())
+            || self.spot_of(owner).is_some_and(|(_, name)| self.pads.seated(name))
         {
             self.chat_line(message);
             return;
@@ -1233,7 +1272,14 @@ impl Game {
         let mut profiles: Vec<Cow<'_, Value>> = self
             .all_profiles()
             .into_iter()
-            .map(|(name, b)| Cow::Owned(super::agents::profile(name, b, dimension)))
+            .map(|(name, b)| {
+                let mut profile = super::agents::profile(name, b, dimension);
+                if let Some((from, pos)) = self.parked_ride_origin(b.id) {
+                    profile["dimension"] = json!(from.name());
+                    profile["position"] = json!(pos.to_array());
+                }
+                Cow::Owned(profile)
+            })
             .collect();
         profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
         for p in &mut profiles {
@@ -1310,17 +1356,26 @@ impl Game {
                     return;
                 }
             };
+            // The first checked Welcome makes the host's snapshot current,
+            // even when it has no custom levels. Keep it across trips and
+            // ordinary pack reloads. Only the game thread publishes names.
+            if !self.lan.welcomed
+                && let Some(dimensions) = client.host_dimensions()
+            {
+                dimensions.install();
+            }
             for packet in packets {
                 match packet {
                     Packet::Welcome { seed, generation, dimension, id, options } => {
-                        let Some(dimension) = Dimension::from_name(&dimension) else {
+                        let Some(dimension) = self.lan.client.as_ref().and_then(|c| c.host_dimension(&dimension))
+                        else {
                             self.lan.lost = Some("Invalid server dimension".into());
                             break;
                         };
                         self.lan.id = id;
-                        self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
                         self.reset_lan_world(Generator::with_options(seed, dimension, generation, options));
+                        self.lan.welcomed = true;
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
@@ -1570,14 +1625,14 @@ impl Game {
                         self.admit_guest(&name, address)?;
                         self.resume_profile(&name)?;
                         if !self.agents.players.contains_key(&name) {
-                            // v1.11 Track 0: a dedicated server's new player
-                            // starts at the world spawn (`PlayerSpawnFinder`).
-                            let mut a = Agent::new(self.newcomer_place(self.lan.mode));
-                            a.set_mode(self.lan.mode);
-                            if a.creative {
-                                a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
+                            let turn = !self.has_host() && self.world_spawn_angle != [0.0; 2];
+                            let bot = self.insert_new_player(&name, self.lan.mode);
+                            if turn || bot.dimension.is_some() {
+                                peer.turn(bot.agent.session.player.yaw, bot.agent.session.player.pitch);
                             }
-                            self.agents.insert(name.clone(), a);
+                            if bot.agent.creative {
+                                bot.agent.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
+                            }
                         }
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
                         // Force Game Mode on: outside Hardcore, a returning guest
@@ -1603,7 +1658,7 @@ impl Game {
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
-                            .send(Packet::welcome(&self.world.generator, dimension, id))
+                            .send_login(&self.data_packs.dimensions, &self.world.generator, dimension, id)
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
                         Ok((name, id, at))
@@ -1744,7 +1799,9 @@ impl Game {
         let action = match &packet {
             Packet::Chat(_)
             | Packet::CustomClick { .. }
+            | Packet::Jigsaw(_)
             | Packet::CommandBlock(_)
+            | Packet::StructureBlock(_)
             | Packet::SignUpdate { .. }
             | Packet::Click { .. }
             | Packet::Book { .. } => true,
@@ -1800,10 +1857,35 @@ impl Game {
                 let name = peer.profile.clone().unwrap_or_default();
                 let _ = peer.connection.send(self.answer_completion(&name, id, &command));
             }
+            Packet::Jigsaw(json) => {
+                let sent = peer.command_edit.as_ref().and_then(|(data, n)| data.is_null().then_some(*n));
+                let request = super::jigsaw_edit::Edit::submitted(&json, &mut peer.jigsaw_edit, sent);
+                let result = request.ok_or_else(|| "That jigsaw isn't open for editing".to_string()).and_then(|edit| {
+                    let name = peer.profile.as_deref().ok_or("No player was found")?;
+                    self.apply_jigsaw(Some(name), edit)
+                });
+                if let Err(e) = result {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
             // v1.5: a command block edit, too long for a `Command`.
             Packet::CommandBlock(json) => {
                 if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            Packet::StructureBlock(json) => {
+                if let Some(request) = peer.structure_edit.as_ref().filter(|r| r.pending.is_none())
+                    && let Some(answer) = super::structure_block_edit::decode_packet(&json, request.serial)
+                    && let Some(name) = peer.profile.as_deref()
+                {
+                    let target = request.target;
+                    peer.structure_edit = None;
+                    if let super::structure_block_edit::Answer::Edit(action, edit) = answer
+                        && let Some(line) = self.apply_structure_edit(Some(name), target, action, edit)
+                    {
+                        let _ = peer.connection.send(Packet::Chat(line));
+                    }
                 }
             }
             Packet::SignUpdate { serial, lines } => {
@@ -1882,6 +1964,7 @@ impl Game {
             | Packet::ModMessage { .. }
             | Packet::CustomClick { .. }) => self.peer_packet(peer, p),
             Packet::Disconnect(_) => PeerFlow::Leave(None),
+            Packet::Dimensions(_) => PeerFlow::Leave(Some("Invalid client packet")),
             _ => PeerFlow::Keep,
         }
     }
@@ -1997,24 +2080,13 @@ impl Game {
         if self.agents.players.get(name).is_some_and(|b| b.agent.session.vitals.is_dead()) {
             self.peer_close(peer);
         }
-        // v1.10 Track 1: an anchor found gone or out of charge is forgotten
-        // ([`Game::respawn_from_screen`]), and the guest goes on to the
-        // Overworld.
-        let anchor_of = |g: &Self| {
-            g.all_profiles()
-                .into_iter()
-                .find(|(n, _)| n.as_str() == name)
-                .and_then(|(_, b)| b.agent.session.spawn_anchor)
-        };
-        let had_anchor = anchor_of(self).is_some();
-        let respawned = self.respawn_from_screen(name);
-        if had_anchor && anchor_of(self).is_none() {
-            let text = "You have no home bed or charged respawn anchor, or it was obstructed";
-            let _ = peer.connection.send(Packet::Chat(text.into()));
-        }
-        let Some(missing) = respawned else { return };
+        let Some(missing) = self.respawn_from_screen(name) else { return };
         if missing {
-            let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
+            let _ = peer.connection.send(Packet::Chat(super::dimension::NO_RESPAWN_BLOCK.into()));
+        }
+        if let Some(bot) = self.agents.players.get(name) {
+            let player = &bot.agent.session.player;
+            peer.turn(player.yaw, player.pitch);
         }
         peer.body = Body::default();
         peer.forget_menu();
@@ -2137,19 +2209,15 @@ impl Game {
             c if c.starts_with("book ") || c.starts_with("lectern ") => {
                 let parsed = Command::parse(c)?;
                 let name = peer.profile.as_deref().unwrap();
-                if let Command::Lectern(pos, _) = &parsed {
-                    if !peer.lectern.reading(*pos, &self.world)
-                        || !self.agents.players[name].agent.session.mode.can_interact()
-                    {
-                        return Err("That lectern isn't open".into());
-                    }
-                    if self.spawn_protection_for(name).is_some_and(|(spawn, radius)| {
-                        super::server_lists::under_spawn_protection(*pos, spawn, radius, true, true, false)
-                    }) {
-                        return Err(format!("{}, {}, {} is under spawn protection", pos.x, pos.y, pos.z));
-                    }
+                if let Command::Lectern(pos, _) = &parsed
+                    && (!peer.lectern.reading(*pos, &self.world)
+                        || !self.agents.players[name].agent.session.mode.can_interact())
+                {
+                    return Err("That lectern isn't open".into());
                 }
+                let protection = self.spawn_protection_for_connection(name, false);
                 let bot = self.agents.players.get_mut(name).unwrap();
+                bot.agent.session.protected_spawn = protection;
                 if let Command::Book { offhand, .. } = &parsed
                     && !peer.can_edit_book(&bot.agent, *offhand)
                 {
@@ -2288,7 +2356,7 @@ impl Game {
                 let name = peer.profile.as_deref().unwrap();
                 // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
                 // v1.12 Track 1: nor is a host in another level.
-                let host: Vec<DVec3> = self.host_here().then_some(self.session.player.pos).into_iter().collect();
+                let host: Vec<DVec3> = self.host_present().then_some(self.session.player.pos).into_iter().collect();
                 self.agents.players.get_mut(name).unwrap().agent.execute_with_rules(
                     parsed,
                     &self.gamerules,
@@ -2596,6 +2664,9 @@ impl Game {
                         }
                         // v1.11 Track 2: spawn protection's overlay message.
                         Request::Overlay(text) => peer.overlay = Some(text),
+                        Request::ActionBar(text) => peer.show(super::server_commands::title_to_json(
+                            &voxelcraft::commands::TitleChange::ActionBar(text.into()),
+                        )),
                         Request::StopSprint => self.stop_sprint(&name),
                         Request::Smash(smash) => {
                             if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -2634,20 +2705,48 @@ impl Game {
                             peer.inventory.prefer_book(slot);
                             peer.book_open = (Some(slot), peer.book_open.1.wrapping_add(1));
                         }
+                        Request::Open(Used::EditJigsaw { cell }) if self.game_master_now(&name) => {
+                            let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                            if let Some(opened) = self.jigsaw_data(cell, serial) {
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = Some(opened.target);
+                                peer.command_edit = Some((json!({"jigsaw": opened.to_json()}), serial));
+                            }
+                        }
                         // v1.5 Track 4: the guest opens the edit screen with
                         // the host's block entity or cart
                         // (`ClientboundBlockEntityDataPacket`).
-                        Request::Open(Used::EditCommandBlock { cell }) => {
+                        Request::Open(Used::EditCommandBlock { cell }) if self.game_master_now(&name) => {
                             let target = super::command_block_edit::Edited::Block(cell);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = None;
                                 peer.command_edit = Some((opened.to_json(), serial));
                             }
                         }
-                        Request::Open(Used::EditCommandCart(id)) => {
+                        Request::Open(Used::EditStructureBlock { cell }) if self.game_master_now(&name) => {
+                            peer.jigsaw_edit = None;
+                            if let Some((data, _)) = &mut peer.command_edit {
+                                *data = Value::Null;
+                            }
+                            peer.structure_serial = peer.structure_serial.wrapping_add(1);
+                            peer.structure_edit =
+                                super::structure_block_edit::Request::new(self, cell, peer.structure_serial);
+                        }
+                        Request::Open(Used::Placed(voxelcraft::session::placement::Outcome::Placed {
+                            cell,
+                            block,
+                            ..
+                        })) if block.is_structure_block() => {
+                            self.world.structure_author(cell, &name);
+                        }
+                        Request::Open(Used::EditCommandCart(id)) if self.game_master_now(&name) => {
                             let target = super::command_block_edit::Edited::Cart(id);
                             if let Some(opened) = self.command_edit_data(target) {
                                 let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.structure_edit = None;
+                                peer.jigsaw_edit = None;
                                 peer.command_edit = Some((opened.to_json(), serial));
                             }
                         }
@@ -2758,9 +2857,10 @@ impl Game {
         // a lost connection. Its menu closes first, its items returned.
         for trip in &mut self.player_trips {
             if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
-                && peer.dimension != trip.to
+                && (trip.needs_welcome || peer.dimension != trip.to)
             {
                 welcome_peer(peer, &mut trip.bot, &self.world.generator, trip.to);
+                trip.needs_welcome = false;
             }
         }
         self.send_player_lists();
@@ -2789,7 +2889,7 @@ impl Game {
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
-        let host_here = self.credits.is_none() && self.host_here();
+        let host_here = self.host_present();
         // v1.0 R17c: each player's outer layers and main arm go along
         // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
         // `DATA_PLAYER_MAIN_HAND`).
@@ -3205,9 +3305,7 @@ impl Game {
                 .iter()
                 .filter(|f| f.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(256)
-                .map(|f| {
-                    json!([f.block.0, f.pos.x, f.pos.y, f.pos.z, f.previous_pos.x, f.previous_pos.y, f.previous_pos.z])
-                })
+                .map(|f| f.replica())
                 .collect();
             let carts: Vec<_> = self
                 .mobs
@@ -3235,7 +3333,7 @@ impl Game {
                 .iter()
                 .filter(|m| m.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
                 .take(256)
-                .map(|m| m.serialize())
+                .map(|m| m.serialize_for_lan())
                 .collect::<Vec<_>>()
                 .join(";");
             let arrows: Vec<_> = self
@@ -3282,6 +3380,16 @@ impl Game {
             if let Some((data, serial)) = peer.command_edit.as_ref().filter(|(d, _)| !d.is_null()) {
                 snapshot["command_edit"] = json!({"serial": serial, "data": data});
             }
+            let viewer = &bot.agent.session;
+            if peer.structure_edit.as_ref().is_some_and(|r| !r.valid(viewer, &self.world, self.dimension)) {
+                peer.structure_edit = None;
+            }
+            if let Some(data) = peer.structure_edit.as_ref().and_then(|request| request.pending.as_ref()) {
+                snapshot["structure_edit"] = data.clone();
+            }
+            if viewer.can_use_game_master_blocks() || viewer.mode == GameMode::Spectator {
+                snapshot["structure_boxes"] = self.world.structure_boxes_json(viewer.player.eye());
+            }
             // v1.6 Track 6: whether the guest is an operator, for its
             // Operator Utilities tab (a wire addition).
             snapshot["operator"] = json!(bot.agent.session.operator);
@@ -3308,6 +3416,9 @@ impl Game {
             // `ClientboundSetDefaultSpawnPositionPacket`: where the guest's
             // compass points. Its own world is another's until it joins.
             snapshot["world_spawn"] = json!(self.world_spawn.to_array());
+            if self.world_spawn_dimension != Dimension::Overworld {
+                snapshot["world_spawn_dimension"] = json!(self.world_spawn_dimension.name());
+            }
             // v1.0 final Track F4: brushed finds rising out of their blocks.
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
@@ -3429,6 +3540,11 @@ impl Game {
             {
                 *data = Value::Null;
             }
+            if snapshot.as_ref().is_some_and(|v| v["structure_edit"].is_object())
+                && let Some(request) = &mut peer.structure_edit
+            {
+                request.pending = None;
+            }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
             }
@@ -3458,20 +3574,66 @@ impl Game {
         if let Some(renderer) = self.renderer.get_mut() {
             renderer.clear_world();
         }
+        // There can be many ticks between the Welcome and the first
+        // snapshot. Finish actions while the old entities are available.
+        self.session.reset_camera();
+        self.session.end_level_actions(&mut self.mobs.entities);
+        self.session.player.solid_entities.clear();
+        self.body.actions.reset();
+        self.set_lan_inventory_open(false);
+        // Match the host's forget_menu without returning any of its
+        // inventory slots locally. The host settles those on departure.
+        self.body.container = Container::Inventory;
+        self.session.show_lan_menu(None);
+        self.lan.sign_serial = None;
+        // Stop playback in the old level while it still owns the listener.
+        self.audio.stop_records();
+        self.audio.stop(None, None);
+        self.agents.players.clear();
+        self.lan.remote_cracks.clear();
+        self.lan.raid_bar = None;
+
+        // Maps are game-wide. The host sends only changed rectangles after
+        // the first image, including while the holder changes levels.
+        let maps = self.lan.welcomed.then(|| std::mem::take(&mut self.world.maps));
         let seed = generator.seed;
         self.dimension = generator.dimension;
         self.arrival = None;
         self.view.arrive();
         self.world = World::new_remote(Arc::new(generator), self.settings.render_distance);
+        self.sync_listeners();
+        self.sound_instances.clear();
+        self.audio.stop_instances();
+        self.elytra_sound.interrupt();
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
+        self.lan.predicted_draw = None;
+        self.lan.use_pressed = false;
         self.lan.lectern = None;
         self.lan.ready = false;
+        if let Some(maps) = maps {
+            self.world.maps = maps;
+        }
+        // A fresh system drops pending particle sounds and the old
+        // biome cache as well as the visible particles and emitters.
+        self.particles = crate::particles::System::new(seed);
         self.session.player.enter_level();
         self.mobs.entities = crate::entity::Entities::new(seed);
+        self.mobs.entities.dimension = self.dimension;
     }
+
+    fn set_lan_inventory_open(&mut self, open: bool) {
+        if self.inventory_open != open {
+            self.inventory_open = open;
+            self.mouse_after_screen();
+            self.body.left_held = false;
+            self.body.right_held = false;
+            self.keys.clear();
+        }
+    }
+
     fn sample_lan_input(&mut self) -> Input {
         let movement = self.movement_input(false);
         let active = !self.menu.is_open() && !self.console.open && !self.inventory_open && self.mouse_grabbed;
@@ -3534,9 +3696,11 @@ impl Game {
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.
-        let mut loops = self.sound_instances.clone();
-        self.player_sound_instances(&mut loops);
-        self.audio.tick_instances(&mut loops);
+        if self.lan.ready {
+            let mut loops = self.sound_instances.clone();
+            self.player_sound_instances(&mut loops);
+            self.audio.tick_instances(&mut loops);
+        }
         let mut input = self.sample_lan_input();
         // v1.0 Track 9: the host simulates this player, so an auto-jump the
         // client's own move found goes to it as a jump press.
@@ -3564,12 +3728,16 @@ impl Game {
         }
         self.lan.use_was_held = use_held;
         self.lan.use_pressed = false;
-        self.lan.predicted_draw = match self.lan.predicted_draw {
-            Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
-            _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
-            _ => None,
+        let use_state = if self.lan.ready {
+            self.lan.predicted_draw = match self.lan.predicted_draw {
+                Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
+                _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
+                _ => None,
+            };
+            self.lan.sample_use(&self.session, &self.world, &input, pressed)
+        } else {
+            LanUse::default()
         };
-        let use_state = self.lan.sample_use(&self.session, &self.world, &input, pressed);
         let movement = self.lan_movement(&input, use_state);
         self.lan_send(Packet::Input(input));
         // v1.0 R17c: Skin Customization and Main Hand go to the host when
@@ -3665,16 +3833,6 @@ impl Game {
             return;
         }
         let was_dead = self.session.vitals.is_dead();
-        if let Some(dimension) = snapshot["dimension"].as_str().and_then(Dimension::from_name)
-            && dimension != self.dimension
-        {
-            // v1.10 Track 1: this guest's own trip (Java's
-            // `ClientboundRespawnPacket`), the host's own Welcome having
-            // come first; a snapshot of another level starts it too.
-            let seed = snapshot["seed"].as_u64().unwrap_or(0);
-            let g = &self.world.generator;
-            self.reset_lan_world(Generator::with_options(seed, dimension, g.generation, g.options().clone()));
-        }
         let sequence = snapshot["sequence"].as_u64().unwrap_or(0) as u32;
         while self.lan.predictions.front().is_some_and(|(i, _)| i.sequence <= sequence) {
             self.lan.predictions.pop_front();
@@ -3810,14 +3968,7 @@ impl Game {
         self.weather.raining = snapshot["rain"] == true;
         self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
         self.weather.thundering = snapshot["thunder"] == true;
-        let was_open = self.inventory_open;
-        self.inventory_open = snapshot["open"] == true;
-        if self.inventory_open != was_open {
-            self.mouse_after_screen();
-            self.body.left_held = false;
-            self.body.right_held = false;
-            self.keys.clear();
-        }
+        self.set_lan_inventory_open(snapshot["open"] == true);
         if let Some(text) = snapshot["wood"].as_str() {
             self.world.replace_wood(text);
         }
@@ -3841,6 +3992,8 @@ impl Game {
         }
         if let Some(spawn) = vector(&snapshot["world_spawn"]) {
             self.world_spawn = spawn.as_ivec3();
+            self.world_spawn_dimension =
+                snapshot["world_spawn_dimension"].as_str().and_then(Dimension::from_name).unwrap_or_default();
         }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
@@ -3885,15 +4038,23 @@ impl Game {
             self.lan.operator = operator;
         }
         self.sync_operators();
-        // v1.5 Track 4: the host asked for a command block edit screen.
+        // A single numbered screen request carries the host's block data.
         let edit = &snapshot["command_edit"];
         if let Some(serial) = edit["serial"].as_u64()
             && serial as u32 != self.lan.command_serial
-            && let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"])
         {
-            self.lan.command_serial = serial as u32;
-            self.open_command_block_edit(opened);
+            if let Some(opened) = super::jigsaw_edit::Edit::from_json(&edit["data"]["jigsaw"]) {
+                self.lan.command_serial = serial as u32;
+                self.show_jigsaw(opened);
+            } else if let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"]) {
+                self.lan.command_serial = serial as u32;
+                self.open_command_block_edit(opened);
+            }
         }
+        if snapshot["structure_edit"].is_object() {
+            self.open_remote_structure(&snapshot["structure_edit"]);
+        }
+        self.world.receive_structure_boxes(&snapshot["structure_boxes"]);
         // The inventory for a held book always precedes this request.
         let open = &snapshot["book_open"];
         if let Some(serial) = open["serial"].as_u64()
@@ -4195,9 +4356,7 @@ impl Game {
                 }
             }
         }
-        if let Some(loops) = snapshot["loops"].as_array() {
-            self.apply_lan_sound_instances(loops);
-        }
+        self.apply_lan_sound_instances(snapshot["loops"].as_array().map(Vec::as_slice).unwrap_or_default());
         if let Some(effects) = snapshot["effects"].as_array() {
             let setting = self.settings.particles;
             for e in effects.iter().take(128) {
@@ -4211,18 +4370,12 @@ impl Game {
         }
         if snapshot["extras"].is_object() {
             self.mobs.entities.apply_replica_extras(&snapshot["extras"]);
+        } else {
+            // A shed snapshot must not leave an old, clickable box behind.
+            self.mobs.entities.displays.clear();
         }
         if let Some(falling) = snapshot["falling"].as_array() {
-            self.world.set_falling_replica(falling.iter().filter_map(|f| {
-                let n = |i: usize| f.get(i).and_then(Value::as_f64);
-                let block = voxelcraft::world::block::Block(u16::try_from(f.get(0)?.as_u64()?).ok()?);
-                if block.0 as usize >= voxelcraft::world::block::STATE_CAPACITY {
-                    return None;
-                }
-                let pos = DVec3::new(n(1)?, n(2)?, n(3)?);
-                let previous = DVec3::new(n(4)?, n(5)?, n(6)?);
-                (pos.is_finite() && previous.is_finite()).then_some((block, pos, previous))
-            }));
+            self.world.apply_falling_snapshot(falling);
         }
         self.mobs.entities.arrows.clear();
         if let Some(arrows) = snapshot["arrows"].as_array() {
@@ -4536,7 +4689,7 @@ impl Game {
             Roper::new(b.id, &s.player, b.agent.previous_pos.lerp(s.player.pos, alpha), b.look.1, own)
                 .burning(s.vitals.burning())
         });
-        std::iter::once(own).chain(others).collect()
+        self.host_present().then_some(own).into_iter().chain(others).collect()
     }
 
     pub(super) fn player(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
@@ -4544,6 +4697,20 @@ impl Game {
             PlayerRef::Host => Some(&self.session),
             PlayerRef::Agent(name) => self.agents.players.get(name).map(|b| &b.agent.session),
         }
+    }
+
+    /// All living players in this level. The keyboard player's session
+    /// remains in Game while a different level is swapped in or the
+    /// credits are rolling, but their body cannot be hit there.
+    fn combat_players(&self) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
+        let host = self.host_present().then_some((PlayerRef::Host, &self.session));
+        let agents = self
+            .agents
+            .players
+            .iter()
+            .filter(|(_, b)| b.active)
+            .map(|(name, b)| (PlayerRef::Agent(name.clone()), &b.agent.session));
+        host.into_iter().chain(agents).filter(|(_, s)| !s.vitals.is_dead())
     }
 
     /// v1.0 round 2 R1: `MaceItem.knockback` and Wind Burst's blast on the
@@ -4556,10 +4723,8 @@ impl Game {
         smash: &voxelcraft::session::combat::Smash,
     ) {
         use voxelcraft::weapons::mace;
-        let world = &self.world;
-        let host = std::iter::once(&mut self.session);
-        let agents = self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session);
-        for s in host.chain(agents) {
+        let (players, world) = self.level_sessions_mut();
+        for s in players {
             let flying = s.mode.is_creative() && s.player.flying;
             if s.id == attacker || s.vitals.is_dead() || s.mode == GameMode::Spectator || flying {
                 continue;
@@ -4594,16 +4759,9 @@ impl Game {
         if self.lan.host.is_none() || !self.lan.pvp {
             return;
         }
-        let host = std::iter::once((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active)
-            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
-        let struck: Vec<PlayerRef> = host
-            .chain(agents)
-            .filter(|(_, s)| s.id != attacker && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+        let struck: Vec<PlayerRef> = self
+            .combat_players()
+            .filter(|(_, s)| s.id != attacker && s.mode != GameMode::Spectator)
             .filter(|(_, s)| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
@@ -4634,16 +4792,9 @@ impl Game {
             return;
         }
         let Some(attacker_id) = self.player(attacker).map(|s| s.id) else { return };
-        let host = std::iter::once((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active)
-            .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session));
-        let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = host
-            .chain(agents)
-            .filter(|(_, s)| s.id != attacker_id && !s.vitals.is_dead() && s.mode != GameMode::Spectator)
+        let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = self
+            .combat_players()
+            .filter(|(_, s)| s.id != attacker_id && s.mode != GameMode::Spectator)
             .filter(|(_, s)| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
@@ -4775,28 +4926,28 @@ impl Game {
         }
         let me = self.player(attacker)?;
         let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
+        let slot = match attacker {
+            PlayerRef::Host => self.body.actions.selected,
+            PlayerRef::Agent(name) => self.agents.players.get(name)?.agent.selected,
+        };
         let mut reach = me
-            .block_target(&self.world)
+            .block_target_with(&self.world, slot)
             .and_then(|(p, _)| crate::physics::ray_aabb(eye, dir, p.as_dvec3(), p.as_dvec3() + DVec3::ONE))
             .unwrap_or(me.entity_reach())
             .min(me.entity_reach());
+        if let Some(i) = me.interaction_target_with(&self.world, &self.mobs.entities, slot) {
+            let (min, max) = self.mobs.entities.displays[i].placement().aabb;
+            if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {
+                reach = reach.min(distance);
+            }
+        }
         for mob in &self.mobs.entities.mobs {
             let (min, max) = mob.shape().aabb(mob.pos);
             if let Some(distance) = crate::physics::ray_aabb(eye, dir, min, max) {
                 reach = reach.min(distance);
             }
         }
-        // v1.11 Track 0: a dedicated server's absent host can't be hit.
-        // v1.12 Track 1: nor can a host in another level.
-        let host = (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-        let agents = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-            .map(|(name, b)| (PlayerRef::Agent(name.clone()), &b.agent.session));
-        host.into_iter()
-            .chain(agents)
+        self.combat_players()
             .filter(|(who, _)| who != attacker)
             .filter_map(|(who, s)| {
                 let p = &s.player;
@@ -4901,17 +5052,8 @@ impl Game {
             Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
             None => knockback::sweep_damage(base, level, bonus, strength),
         };
-        let near_host =
-            (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-        let near: Vec<PlayerRef> = near_host
-            .into_iter()
-            .chain(
-                self.agents
-                    .players
-                    .iter()
-                    .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-                    .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
-            )
+        let near: Vec<PlayerRef> = self
+            .combat_players()
             // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
             .filter(|(who, _)| !self.allied_refs(who, attacker))
             .filter(|(who, s)| {
@@ -5028,17 +5170,8 @@ impl Game {
                 None => knockback::sweep_damage(base, level, enchant_bonus, strength),
             };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
-            let near_host =
-                (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
-            let near: Vec<PlayerRef> = near_host
-                .into_iter()
-                .chain(
-                    self.agents
-                        .players
-                        .iter()
-                        .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
-                        .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
-                )
+            let near: Vec<PlayerRef> = self
+                .combat_players()
                 // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
                 .filter(|(who, _)| !self.allied_refs(who, attacker))
                 .filter(|(who, s)| {
@@ -5066,8 +5199,8 @@ impl Game {
                     owner: attacker_id,
                     ratio,
                 };
-                self.mobs.entities.player_sweep(target_box, None, sweep);
                 let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
+                self.mobs.entities.player_sweep_as(target_box, None, sweep, creative);
                 self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
             }
             // `doSweepAttack`'s `sweep_attack` particle one block ahead of
@@ -5217,13 +5350,15 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Gener
     peer.cages_sent = None;
     peer.border_sent = None;
     peer.biomes_sent = None;
-    let _ = peer.connection.send(Packet::welcome(generator, dimension, bot.id.0));
+    peer.send(Packet::welcome(generator, dimension, bot.id.0));
 }
 
 #[cfg(test)]
 mod seam_tests;
 #[cfg(test)]
 mod spectator_tests;
+#[cfg(test)]
+mod structure_tests;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
@@ -5512,6 +5647,49 @@ mod tests {
         assert_eq!(peer_look(&mut expired, &stale), (3.0, 1.2));
         assert!(expired.is_none());
     }
+    #[test]
+    fn a_crowded_frame_loses_the_farthest_displays_before_the_scoreboard_or_end_state() {
+        let rows = json!(["near", "middle", "\\\"".repeat(500)]);
+        for keep in [2, 1, 0] {
+            let mut wanted = json!({
+                "self":{"health":20}, "padding":"", "kept":["chest"], "statistics":"score",
+                "scoreboard":{"points":12}, "extras":{"fight":{"ticks":5}, "end_crystals":[[0,64,0]]},
+                "mobs":[{"uid":7,"look":{"name":"Alice"}}]
+            });
+            if keep > 0 {
+                wanted["extras"]["displays"] = json!(&rows.as_array().unwrap()[..keep]);
+            }
+            let room = STATE_BYTES - serde_json::to_vec(&wanted).unwrap().len();
+            wanted["padding"] = "p".repeat(room).into();
+            let mut full = wanted.clone();
+            full["extras"]["displays"] = rows.clone();
+            let (fitted, shed_looks) = fit_state(full);
+            assert!(!shed_looks);
+            let frame = Packet::State(fitted.unwrap()).encode().unwrap();
+            let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
+            assert!(received == wanted, "only the nearest {keep} displays fit");
+        }
+    }
+
+    #[test]
+    fn display_entities_do_not_linger_when_the_host_sheds_extras() {
+        use voxelcraft::entity::display::Kind;
+        let (dir, mut host, mut guest) = appearance_tests::pair("shed-displays");
+        let pos = host.agents.players["Alex"].agent.session.player.pos;
+        host.mobs.entities.spawn_display(Kind::Interaction, pos);
+        appearance_tests::send(&mut host, &mut guest);
+        assert_eq!(guest.mobs.entities.displays.len(), 1);
+        guest.receive_lan_state(&json!({"extras": null}));
+        assert!(guest.mobs.entities.displays.is_empty());
+        appearance_tests::send(&mut host, &mut guest);
+        assert_eq!(guest.mobs.entities.displays.len(), 1);
+        host.mobs.entities.displays.clear();
+        appearance_tests::send(&mut host, &mut guest);
+        assert!(guest.mobs.entities.displays.is_empty());
+        drop((host, guest));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn oversized_state_sheds_optional_parts_instead_of_disconnecting() {
         let big = "x".repeat(1000);
@@ -5841,7 +6019,8 @@ mod tests {
             voxelcraft::world::block::Block::appended_palette().map(crate::item::Item::from_block).collect();
         let v1_9 = 3 + appended.len() + 4;
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds + 1 + v1_9, "nothing else follows the End crystal");
+        let map_blocks = voxelcraft::world::technical_blocks::PALETTE.map(crate::item::Item::from_block);
+        assert_eq!(after.len(), eggs + sherds + 1 + v1_9 + map_blocks.len() + 1);
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
         let late = &after[eggs + sherds..];
         assert_eq!(
@@ -5855,8 +6034,10 @@ mod tests {
         );
         assert_eq!(&late[4..4 + appended.len()], &appended[..]);
         assert!(appended.iter().any(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
-        let potions = &late[4 + appended.len()..];
-        assert_eq!(potions.len(), 4);
+        let (potions, added) = late[4 + appended.len()..].split_at(4);
+        let (blocks, stick) = added.split_at(map_blocks.len());
+        assert_eq!(blocks, &map_blocks);
+        assert_eq!(stick, [crate::item::Item::DEBUG_STICK]);
         assert!(potions.iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
@@ -5875,7 +6056,7 @@ mod tests {
         ]
         .map(crate::item::Item::from_block)
         .into_iter()
-        .chain([crate::item::Item::COMMAND_BLOCK_MINECART])
+        .chain([crate::item::Item::COMMAND_BLOCK_MINECART, crate::item::Item::DEBUG_STICK])
         {
             let code = encode_slot(SlotRef::Palette(Stack::new(item, 1))).unwrap();
             let slot = decode_slot(code, inventory, GameMode::Creative, 2).unwrap();

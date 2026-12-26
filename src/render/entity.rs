@@ -386,7 +386,7 @@ impl EntityPass {
     }
 
     /// A Glowing mask pipeline (no depth, no culling) for `entry_point`.
-    fn mask_pipeline(
+    pub(super) fn mask_pipeline(
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
         shader: &wgpu::ShaderModule,
@@ -604,9 +604,7 @@ impl Renderer {
     /// its `FrameParams::camera`).
     pub fn set_entities(&mut self, mesh: &EntityMesh, light: Option<(glam::DVec3, glam::Vec3)>) {
         let sun = light.map(|(eye, d)| super::sun::Projection::new(eye, d));
-        self.held_models.clear();
-        self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
-        self.held_models.extend(mesh.placed_blocks().iter().map(super::block_model::placed_model));
+        super::block_model::entity_models(&mut self.held_models, mesh);
         let e = &mut self.entities;
         e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();
@@ -705,6 +703,13 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flame_emission_names_the_base_fire_layer() {
+        let shader = include_str!("shaders/entity.wgsl");
+        let fire = crate::world::block::tex::FIRE_0;
+        assert!(shader.contains(&format!("const FIRE_0: u32 = {fire}u;")));
+    }
+
     /// v1.2 Track 10: the mob atlas as a review sheet, at twice its size
     /// on a grey checkerboard (so the cut-outs show), written to
     /// `VC_MOB_ATLAS_SHEET`. Run with `--ignored`.

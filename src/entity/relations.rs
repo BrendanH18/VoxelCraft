@@ -11,9 +11,14 @@
 use super::leash::Leash;
 use super::mob::goals::Foe;
 use super::mounts::MOB_VEHICLE;
+use super::passing::Passing;
 use super::targets::Key;
 use super::trident::Owner;
 use super::{Entities, Mob, PlayerId};
+
+mod references;
+pub(crate) use references::Reference;
+pub(super) use references::RemovedMobs;
 
 /// `/execute on`'s relations, as Java names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +67,8 @@ impl Relation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Related {
     Player(PlayerId),
+    /// The player named by a saved interaction, if present in that level.
+    Profile(super::holder::Uuid),
     Entity(Key),
 }
 
@@ -70,6 +77,62 @@ pub enum Related {
 const HURT_BY_MEMORY: u32 = 100;
 
 impl Entities {
+    /// `TraceableEntity.getOwner`. NBT and `execute on origin` refer to the
+    /// same actor, including a stack's thrower rather than its pickup owner.
+    fn origin(&self, key: Key) -> Option<Owner> {
+        use super::projectile::owner_of;
+        let mob = |id| (id != 0).then_some(Owner::Mob(id));
+        match key {
+            Key::Arrow(i) => owner_of(self.arrows[i].owner, self.arrows[i].shooter),
+            Key::Trident(i) => self.tridents[i].owner,
+            Key::Tnt(i) => self.tnt[i].owner,
+            Key::Item(i) => self.items[i].thrower,
+            Key::Passing(Passing::Thrown(i)) => owner_of(self.thrown[i].owner, self.thrown[i].shooter),
+            Key::Passing(Passing::Fireball(i)) => self.fireballs[i].owner,
+            Key::Passing(Passing::Potion(i)) => owner_of(self.potions[i].owner, self.potions[i].thrower),
+            Key::Passing(Passing::Pearl(i)) => self.pearls[i].owner.map(Owner::Player),
+            Key::Passing(Passing::Rocket(i)) => owner_of(self.fireworks[i].owner, self.fireworks[i].shooter),
+            Key::Passing(Passing::Fangs(i)) => mob(self.fangs[i].owner),
+            Key::Passing(Passing::Bullet(i)) => mob(self.shulker_bullets[i].owner),
+            Key::Passing(Passing::Skull(i)) => self.wither_skulls[i].owner.map(Owner::Mob),
+            Key::Passing(Passing::Cloud(i)) => self.clouds[i].owner.map(Owner::Player),
+            _ => None,
+        }
+    }
+
+    fn set_origin(&mut self, key: Key, origin: Option<Owner>) {
+        use super::saved_projectiles::{mob_of, player_of};
+        let (player, mob) = (player_of(origin), mob_of(origin));
+        match key {
+            Key::Arrow(i) => {
+                let a = &mut self.arrows[i];
+                (a.owner, a.shooter, a.from_player) = (player, mob, player.is_some());
+            }
+            Key::Trident(i) => self.tridents[i].owner = origin,
+            Key::Tnt(i) => self.tnt[i].owner = origin,
+            Key::Item(i) => self.items[i].thrower = origin,
+            Key::Passing(Passing::Thrown(i)) => {
+                let t = &mut self.thrown[i];
+                (t.owner, t.shooter) = (player, mob);
+            }
+            Key::Passing(Passing::Fireball(i)) => self.fireballs[i].owner = origin,
+            Key::Passing(Passing::Potion(i)) => {
+                let p = &mut self.potions[i];
+                (p.owner, p.thrower) = (player, mob);
+            }
+            Key::Passing(Passing::Pearl(i)) => self.pearls[i].owner = player,
+            Key::Passing(Passing::Rocket(i)) => {
+                let r = &mut self.fireworks[i];
+                (r.owner, r.shooter) = (player, mob);
+            }
+            Key::Passing(Passing::Fangs(i)) => self.fangs[i].owner = mob.unwrap_or(0),
+            Key::Passing(Passing::Bullet(i)) => self.shulker_bullets[i].owner = mob.unwrap_or(0),
+            Key::Passing(Passing::Skull(i)) => self.wither_skulls[i].owner = mob,
+            Key::Passing(Passing::Cloud(i)) => self.clouds[i].owner = player,
+            _ => {}
+        }
+    }
+
     /// The loaded mob with this uid.
     fn mob_by_uid(&self, uid: u32) -> Option<Key> {
         self.mobs.iter().position(|m| m.uid == uid && m.alive()).map(Key::Mob)
@@ -95,7 +158,10 @@ impl Entities {
     fn owner(&self, owner: Owner) -> Option<Related> {
         match owner {
             Owner::Player(id) => Some(Related::Player(id)),
-            Owner::Mob(uid) => self.mob_by_uid(uid).map(Related::Entity),
+            // TraceableEntity.getOwner rejects removed entities. A dying
+            // shooter is still the origin until its death animation ends.
+            Owner::Mob(0) => None,
+            Owner::Mob(uid) => self.mobs.iter().position(|m| m.uid == uid).map(|i| Related::Entity(Key::Mob(i))),
         }
     }
 
@@ -186,28 +252,28 @@ impl Entities {
                 Key::Mob(i) => {
                     let m = &self.mobs[i];
                     let owner = m.animal.as_ref().and_then(|a| a.owner).or(m.mount.as_ref().and_then(|s| s.owner));
-                    one(owner.map(Related::Player))
+                    one(m
+                        .mount
+                        .as_ref()
+                        .and_then(|s| s.owner_uuid)
+                        .map(Related::Profile)
+                        .or_else(|| owner.map(Related::Player)))
                 }
                 _ => Vec::new(),
             },
-            // `TraceableEntity`: projectiles, primed TNT and dropped items.
-            Relation::Origin => match key {
-                Key::Arrow(i) => {
-                    let a = &self.arrows[i];
-                    let mob = a.shooter.and_then(|uid| self.mob_by_uid(uid)).map(Related::Entity);
-                    one(a.owner.map(Related::Player).or(mob))
-                }
-                Key::Trident(i) => one(self.tridents[i].owner.and_then(|o| self.owner(o))),
-                Key::Tnt(i) => one(self.tnt[i].owner.and_then(|o| self.owner(o))),
-                Key::Item(i) => one(self.items[i].thrower.and_then(|o| self.owner(o))),
-                _ => Vec::new(),
-            },
+            Relation::Origin => one(self.origin(key).and_then(|o| self.owner(o))),
             Relation::Target => match key {
                 Key::Mob(i) => one(Self::mob_target(&self.mobs[i]).and_then(|f| self.related_foe(f))),
+                Key::Display(i) => {
+                    one(self.displays[i].interaction().and_then(|e| e.interaction).map(|a| Related::Profile(a.player)))
+                }
                 _ => Vec::new(),
             },
             // `LivingEntity.getLastAttacker`: `getLastHurtByMob`.
             Relation::Attacker => match key {
+                Key::Display(i) => {
+                    one(self.displays[i].interaction().and_then(|e| e.attack).map(|a| Related::Profile(a.player)))
+                }
                 Key::Mob(i) => {
                     let m = &self.mobs[i];
                     let recent = m.hurt_by.filter(|_| m.hurt_by_mob_ticks <= HURT_BY_MEMORY);

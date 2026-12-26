@@ -586,11 +586,12 @@ impl World {
     /// tests see it (`isFaceSturdy`, `canSupportCenter` and
     /// `canSupportRigidBlock`, which read `getBlockSupportShape`): a box
     /// whose lid isn't shut (`!isClosed()`) as its open support shape's
-    /// stand-in ([`open_support`]), anything else as itself. Only those
+    /// stand-in ([`open_support`]), a retracting piston as its stationary
+    /// extended base and anything else as itself. Only those
     /// tests take it; what asks for the box itself (`isSolid`, connections,
     /// the block's kind) reads [`World::get_block`].
     pub fn support_block(&self, p: IVec3) -> Option<Block> {
-        let b = self.get_block(p)?;
+        let b = self.block_with_piston_base(p)?;
         if owns(b.0)
             && self.shulker_boxes.lids.get(&p).is_some_and(|l| l.status != Status::Closed)
             && let Some(s) = decode(b)
@@ -706,7 +707,8 @@ impl World {
         // Explosions and pistons roll the drop before removal. Match the
         // live donor used by copy_kept_components, so a replacement's
         // pending table cannot also receive a previous box's rolled items.
-        let chest = if self.get_block(p) == Some(block) { self.chest(p) } else { self.shulker_boxes.removed.get(&p) };
+        let chest =
+            if self.get_block(p) == Some(block) { self.block_chest(p) } else { self.shulker_boxes.removed.get(&p) };
         let slots = chest.map_or(&[None; SLOTS], |c| &c.slots);
         Some(crate::content::shulker_box::with_contents(
             Stack::new(crate::content::shulker_box::item(s.colour), 1),

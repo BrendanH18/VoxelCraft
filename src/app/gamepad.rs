@@ -28,6 +28,7 @@ use super::{Container, Game};
 use crate::inventory::Stack;
 use crate::player::MoveInput;
 use crate::world::block::Block;
+#[cfg(test)]
 use voxelcraft::agent::Agent;
 use voxelcraft::rules::GameMode;
 
@@ -270,6 +271,24 @@ impl Seat {
     /// Opens a screen, dropping held gameplay input.
     fn open(&mut self, menu: Menu) {
         self.menu = Some(menu);
+        self.release_controls();
+    }
+
+    /// A displaced screen's held presses must not act on its replacement.
+    fn forget_menu(&mut self) {
+        self.menu = None;
+        self.drag = None;
+        self.last_click = None;
+        self.last_quick = None;
+        self.throw_since = None;
+        self.release_controls();
+        self.pick = None;
+        self.bundle = None;
+    }
+
+    /// Opening a screen or disconnecting releases both physical presses
+    /// and latched toggles. Reconnecting starts with neither held.
+    fn release_controls(&mut self) {
         self.held = Held::default();
         self.presses.clear();
         self.nav = None;
@@ -446,12 +465,7 @@ impl Pads {
     /// has a container of the same kind at the same coordinates.
     pub(super) fn forget_menu(&mut self, name: &str) {
         if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
-            seat.menu = None;
-            seat.drag = None;
-            seat.last_click = None;
-            seat.last_quick = None;
-            seat.throw_since = None;
-            seat.body.let_go();
+            seat.forget_menu();
         }
     }
 
@@ -597,7 +611,9 @@ impl Game {
     pub(super) fn close_pad_trading(&mut self, id: u64) {
         let mut names = Vec::new();
         for seat in &mut self.pads.seats {
-            if matches!(seat.menu, Some(Menu::Items { tab: Tab::Trading(other), .. }) if other == id) {
+            if self.agents.players.contains_key(&seat.name)
+                && matches!(seat.menu, Some(Menu::Items { tab: Tab::Trading(other), .. }) if other == id)
+            {
                 seat.menu = None;
                 names.push(seat.name.clone());
             }
@@ -612,6 +628,15 @@ impl Game {
         let Some(gilrs) = self.pads.gilrs.as_mut() else {
             return;
         };
+        // Poll the hardware once. A seat can be riding or using an item
+        // in a different level, or temporarily in none while travelling.
+        let player = |name: &str| {
+            self.agents
+                .players
+                .get(name)
+                .map(|b| (b, &self.mobs.entities))
+                .or_else(|| self.levels.iter().find_map(|l| l.players.get(name).map(|b| (b, &l.entities))))
+        };
         let mut joins = Vec::new();
         let mut popups = Vec::new();
         let mut navs = Vec::new();
@@ -622,19 +647,29 @@ impl Game {
         let mut closing = Vec::new();
         let mut pad_screens = Vec::new();
         let mut skip_credits = false;
+        let mut pad_skips = Vec::new();
         // v1.13 Track 10: for the mods' keys.
         let mut mod_buttons = Vec::new();
         while let Some(event) = gilrs.next_event() {
             self.frame_limit.input();
-            if self.credits.is_some() {
-                // The credits swallow every press, like the keyboard's Escape/Space/Enter.
+            let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
+            if self.credits.is_some() && seat.is_none() {
+                // An unassigned controller can skip the host's credits.
                 skip_credits |= matches!(event.event, EventType::ButtonPressed(button, _) if skips_credits(button));
                 if matches!(event.event, EventType::ButtonPressed(..) | EventType::ButtonReleased(..)) {
                     continue;
                 }
             }
-            let seat = self.pads.seats.iter_mut().find(|s| s.id == Some(event.id));
             if let Some(seat) = &seat {
+                // A release still ends a held mod key during a trip.
+                if let EventType::ButtonPressed(button, _) = event.event
+                    && player(&seat.name).is_none()
+                {
+                    if skips_credits(button) {
+                        pad_skips.push(seat.name.clone());
+                    }
+                    continue;
+                }
                 match event.event {
                     EventType::ButtonPressed(b, _) => mod_buttons.push((seat.name.clone(), b, seat.menu.is_none())),
                     EventType::ButtonReleased(b, _) => mod_buttons.push((seat.name.clone(), b, false)),
@@ -679,8 +714,9 @@ impl Game {
                     // v1.0 second gap round R15: riding, the inventory
                     // button opens the vehicle's store (Java's `OPEN_INVENTORY`).
                     Button::North => {
-                        let vehicle = self.agents.players.get(&seat.name).and_then(|b| b.agent.session.player.vehicle);
-                        let tab = self.mobs.entities.ridden_store(vehicle).map_or(Tab::Inventory, Tab::Vehicle);
+                        let store = player(&seat.name)
+                            .and_then(|(b, entities)| entities.ridden_store(b.agent.session.player.vehicle));
+                        let tab = store.map_or(Tab::Inventory, Tab::Vehicle);
                         seat.open(Menu::items(tab));
                     }
                     Button::East => {
@@ -706,18 +742,9 @@ impl Game {
                 }
                 (EventType::Disconnected, Some(seat)) => {
                     seat.id = None;
-                    seat.held = Held::default();
-                    seat.presses.clear();
+                    seat.release_controls();
                     seat.triggers = (false, false);
-                    seat.drop_since = None;
-                    seat.body.let_go();
-                    if let Some(bot) = self.agents.players.get_mut(&seat.name) {
-                        bot.agent.session.cancel_consumption();
-                        bot.agent.session.cancel_mining();
-                    }
-                    if seat.menu.take().is_some() {
-                        closing.push(seat.name.clone());
-                    }
+                    closing.push((seat.name.clone(), seat.menu.take().is_some()));
                     popups.push(format!("{}'s controller disconnected", seat.name));
                 }
                 _ => {}
@@ -729,14 +756,19 @@ impl Game {
             let Some(id) = seat.id else { continue };
             let pad = gilrs.gamepad(id);
             let trigger = |b: Button| pad.button_data(b).is_some_and(|d| d.value() > TRIGGER);
-            let using = self.agents.players.get(&seat.name).is_some_and(|b| b.agent.session.using_item());
+            let here = player(&seat.name);
+            let using = here.is_some_and(|(b, _)| b.agent.session.using_item());
             seat.trigger_edges(
                 trigger(Button::RightTrigger2),
                 trigger(Button::LeftTrigger2),
-                seat.menu.is_none(),
+                here.is_some() && seat.menu.is_none(),
                 toggle,
                 using,
             );
+            if here.is_none() {
+                seat.held = Held::default();
+                continue;
+            }
             if seat.menu.is_some() {
                 if seat.throw_since.is_some_and(|t| now - t >= DROP_STACK_HOLD) {
                     seat.throw_since = None;
@@ -762,21 +794,13 @@ impl Game {
             }
         }
         if !paused {
-            for seat in &self.pads.seats {
-                if let Some(bot) = self.agents.players.get_mut(&seat.name)
-                    && seat.menu.is_none()
-                    && !bot.agent.session.vitals.is_dead()
-                {
-                    let d = look_delta(seat.held.look, dt, self.settings.sensitivity);
-                    bot.agent.session.player.look(d.x, -d.y);
-                    // R11: `onPassengerTurned` clamps each turn in a boat.
-                    let id = bot.agent.session.id;
-                    self.mobs.entities.clamp_boat_rider(&mut bot.agent.session.player, id);
-                }
-            }
+            self.turn_pads(dt);
         }
         if skip_credits {
             self.skip_credits();
+        }
+        for name in pad_skips {
+            self.skip_pad_credits(&name);
         }
         for (name, button, down) in mod_buttons {
             self.mod_pad_button(&name, button, down);
@@ -787,11 +811,20 @@ impl Game {
                 Err(e) => popups.push(e),
             }
         }
-        for name in closing {
-            self.close_pad_menu(&name);
+        for (name, menu) in closing {
+            self.with_player_level(&name, |g| {
+                if let Some(bot) = g.agents.players.get_mut(&name) {
+                    bot.agent.session.cancel_consumption();
+                    bot.agent.session.cancel_mining();
+                }
+                if menu {
+                    g.close_pad_menu(&name);
+                    g.pads.forget_menu(&name);
+                }
+            });
         }
         for name in pad_screens {
-            self.open_pad_screen(&name, super::pad_menu::PadScreen::Advancements);
+            self.with_player_level(&name, |g| g.open_pad_screen(&name, super::pad_menu::PadScreen::Advancements));
         }
         for (name, nav) in navs {
             if self.pad_nav(&name, nav) {
@@ -805,7 +838,7 @@ impl Game {
             self.pad_drag_end(&name);
         }
         for (name, down) in picks {
-            self.pad_pick(&name, down);
+            self.with_player_level(&name, |g| g.pad_pick(&name, down));
         }
         for nav in host_navs {
             if let Some(action) = self.menu_nav(nav) {
@@ -817,14 +850,42 @@ impl Game {
         }
     }
 
+    /// Turn against this rider's boat. This runs every frame, so borrow the
+    /// player and entities in place without a world swap for each stick.
+    fn turn_pads(&mut self, dt: f32) {
+        for seat in self.pads.seats.iter().filter(|s| s.menu.is_none()) {
+            let Some((bot, entities)) =
+                self.agents.players.get_mut(&seat.name).map(|b| (b, &self.mobs.entities)).or_else(|| {
+                    self.levels.iter_mut().find_map(|l| l.players.get_mut(&seat.name).map(|b| (b, &l.entities)))
+                })
+            else {
+                continue;
+            };
+            if !bot.agent.session.vitals.is_dead() {
+                let d = look_delta(seat.held.look, dt, self.settings.sensitivity);
+                bot.agent.session.player.look(d.x, -d.y);
+                entities.clamp_boat_rider(&mut bot.agent.session.player, bot.id);
+            }
+        }
+    }
+
     /// Seat a controller as the first free local profile and give it a view.
     fn join_pad(&mut self, id: Option<GamepadId>) -> Result<String, String> {
+        let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
+        self.seat_pad(id, uuid)
+    }
+
+    /// The input device ID lasts one session. The saved UUID selects
+    /// the profile even if the controllers reconnect in a different order.
+    pub(super) fn seat_pad(&mut self, id: Option<GamepadId>, uuid: [u8; 16]) -> Result<String, String> {
         if self.split.follow.len() >= super::split::MAX_VIEWS - 1 {
             return Err("Split-screen is full".into());
         }
-        let uuid = self.pads.gilrs.as_ref().zip(id).map_or([0; 16], |(g, id)| g.gamepad(id).uuid());
         let free = |n: &String| {
-            !self.pads.seated(n) && !self.lan_owns(n) && !self.agents.players.get(n).is_some_and(|b| b.active)
+            !((self.has_host() && *n == self.lan.profile)
+                || self.pads.seated(n)
+                || self.lan_owns(n)
+                || self.online_bots().any(|(name, _)| name == n))
         };
         // A controller gets the profile it played last, if that's free.
         let name = self
@@ -837,13 +898,10 @@ impl Game {
             .ok_or("No free player profile")?;
         self.resume_profile(&name)?;
         if !self.agents.players.contains_key(&name) {
-            let mut agent = Agent::new(self.newcomer_place(self.default_mode));
-            agent.session.player.yaw = self.session.player.yaw;
-            // v1.0 R17d: a new player starts in the world's default game mode.
-            agent.set_mode(self.default_mode);
-            self.agents.insert(name.clone(), agent);
+            let yaw = self.session.player.yaw;
+            self.insert_new_player(&name, self.default_mode).agent.session.player.yaw = yaw;
         }
-        self.agents.players.get_mut(&name).unwrap().active = true;
+        self.join_local_player(&name);
         if !self.split.follow.contains(&name) {
             self.split.follow.push(name.clone());
         }
@@ -851,13 +909,8 @@ impl Game {
         if uuid != [0; 16] {
             self.pads.assigned.insert(uuid, name.clone());
         }
+        self.sync_listeners();
         Ok(name)
-    }
-
-    /// Where a new player in `mode` starts: beside the host, or without one,
-    /// on a dedicated server, at the world spawn (`PlayerSpawnFinder`).
-    pub(super) fn newcomer_place(&mut self, mode: GameMode) -> DVec3 {
-        if self.has_host() { self.beside_host(mode) } else { self.world_spawn_point(mode) }
     }
 
     /// A free standing spot next to the host, or the host's own (players
@@ -917,7 +970,7 @@ impl Game {
             .filter(|&p| free(p, SHAPE) && safe(p));
         match landing {
             Some(at) => at,
-            None if self.dimension == crate::world::terrain::Dimension::Overworld => self.world_spawn_point(mode),
+            None if self.dimension == self.world_spawn_dimension => self.world_spawn_point(mode),
             None => host,
         }
     }
@@ -926,12 +979,8 @@ impl Game {
     pub(super) fn leave_pad(&mut self, name: &str) {
         self.pads.seats.retain(|s| s.name != name);
         self.split.follow.retain(|n| n != name);
-        if let Some(bot) = self.agents.players.get_mut(name) {
-            bot.active = false;
-            bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
-            bot.agent.disconnect(&self.world, &mut self.mobs.entities);
-        }
-        self.track_leaving(name, None);
+        self.leave_local_player(name);
+        self.sync_listeners();
     }
 
     /// The last controller's button goes down or up in the next tick:
@@ -983,14 +1032,14 @@ impl Game {
                 } else {
                     super::pad_menu::PadScreen::Statistics
                 };
-                self.open_pad_screen(&name, screen);
+                self.with_player_level(&name, |g| g.open_pad_screen(&name, screen));
             }
             "inventory" => seat.open(Menu::items(Tab::Inventory)),
             "crafting" => seat.open(Menu::items(Tab::Crafting)),
             // v0.18 Track 4: the first creative tab, Building Blocks.
             "palette" => {
-                if let Some(&t) = super::pad_menu::creative_tabs().first() {
-                    seat.open(Menu::items(Tab::Palette(t)));
+                if let Some(c) = self.pad_catalogue(&name) {
+                    self.pads.show(&name, Menu::items(Tab::Palette(c.default_tab() as u8)));
                 }
             }
             _ => {}
@@ -1030,7 +1079,17 @@ impl Game {
 
     /// One menu press. Returns whether the player left the game.
     pub(super) fn pad_nav(&mut self, name: &str, nav: Nav) -> bool {
+        let left = self.with_player_level(name, |g| g.pad_nav_here(name, nav)).unwrap_or(false);
+        self.apply_admin_outputs();
+        self.flush_deferred_commands();
+        left
+    }
+
+    fn pad_nav_here(&mut self, name: &str, nav: Nav) -> bool {
         let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return false };
+        if self.refresh_pad_palette(i) && matches!(nav, Nav::A | Nav::X | Nav::Y) {
+            return false;
+        }
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
@@ -1130,9 +1189,26 @@ impl Game {
         }
     }
 
-    /// The open screen of a controller player, for drawing.
+    /// The open screen for drawing, even between a permission change and
+    /// the next controller tick.
     pub(super) fn pad_menu(&self, name: &str) -> Option<Menu> {
-        self.pads.seats.iter().find(|s| s.name == name).and_then(|s| s.menu)
+        let menu = self.pads.seats.iter().find(|s| s.name == name)?.menu?;
+        Some(self.visible_pad_menu(name, menu))
+    }
+
+    /// Persist the visible tab even without input. A press aimed at the
+    /// hidden tab must not pick a stack from the new one.
+    fn refresh_pad_palette(&mut self, i: usize) -> bool {
+        let seat = &self.pads.seats[i];
+        let Some(menu) = seat.menu else { return false };
+        let visible = self.visible_pad_menu(&seat.name, menu);
+        if visible == menu {
+            return false;
+        }
+        let seat = &mut self.pads.seats[i];
+        seat.forget_menu();
+        seat.menu = Some(visible);
+        true
     }
 
     /// Hands, bed and messages of a controller player, for their view.
@@ -1157,6 +1233,12 @@ impl Game {
     /// their own hands (`hands::Actor`). Runs before the agents tick.
     pub(super) fn drive_pads(&mut self, dt: f64) {
         for i in 0..self.pads.seats.len() {
+            // Only the owning level consumes the presses, even when the
+            // host's level runs first. Travellers have no input target.
+            if !self.agents.players.get(&self.pads.seats[i].name).is_some_and(|b| b.active && !b.follows_host) {
+                continue;
+            }
+            self.refresh_pad_palette(i);
             let tick = self.pads.seats[i].tick_input();
             let name = self.pads.seats[i].name.clone();
             // v1.2 Track 5 (PLY-03c): a respawn waiting for its bed's ground.
@@ -1255,6 +1337,11 @@ impl Game {
             if let Some((_, r)) = self.agent_hands(&name, &mut body, |h| h.act(true, dt, aiming)) {
                 requests.extend(r);
             }
+            // A spectator action or a clickable sign can teleport the
+            // player in the middle of these presses.
+            if !self.agents.players.contains_key(&name) {
+                continue;
+            }
             self.pads.seats[i].body = body;
             for request in requests {
                 self.pad_request(i, request);
@@ -1268,7 +1355,7 @@ impl Game {
         use voxelcraft::session::interact::Used;
         let name = self.pads.seats[i].name.clone();
         match request {
-            Request::Popup(text) | Request::Overlay(text) => self.pad_message(&name, text),
+            Request::Popup(text) | Request::Overlay(text) | Request::ActionBar(text) => self.pad_message(&name, text),
             Request::StopSprint => self.stop_sprint(&name),
             Request::Smash(smash) => {
                 if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -1315,9 +1402,16 @@ impl Game {
             // v1.0 second gap round R15 (AUT-04c): lecterns and books.
             Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
             Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
+            Request::Open(Used::EditJigsaw { cell }) => self.open_pad_jigsaw(&name, cell),
             // v1.6 Track 6: Java's command block edit screen in their view.
             Request::Open(Used::EditCommandBlock { cell }) => {
                 self.open_pad_command_edit(&name, super::command_block_edit::Edited::Block(cell));
+            }
+            Request::Open(Used::EditStructureBlock { cell }) => self.open_pad_structure(&name, cell),
+            Request::Open(Used::Placed(voxelcraft::session::placement::Outcome::Placed { cell, block, .. }))
+                if block.is_structure_block() =>
+            {
+                self.world.structure_author(cell, &name);
             }
             Request::Open(Used::EditCommandCart(id)) => {
                 self.open_pad_command_edit(&name, super::command_block_edit::Edited::Cart(id));
@@ -1352,36 +1446,44 @@ impl Game {
     ) -> Option<(R, Vec<super::hands::Request>)> {
         let bot = self.agents.players.get(name)?;
         let session = &bot.agent.session;
-        let sneaking = session.player.sneaking;
+        // The pad or LAN packet can change sneak and click together,
+        // before the next movement tick has set the player's pose.
+        let stick = session.holds_debug_stick(bot.agent.selected);
+        let operator = self.connected_level(name, bot.lan_guest) >= voxelcraft::agent::PermissionLevel::Gamemasters;
+        let sneaking = if stick { bot.agent.movement_input().descend } else { session.player.sneaking };
         let sprinting = session.player.sprinting;
         let id = bot.id;
         // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
         // v1.12 Track 1: nor is a host in another level.
-        let host = self.host_here().then_some(self.session.player.pos);
+        let host = self.host_present().then_some(self.session.player.pos);
         let others: Vec<glam::DVec3> = host
             .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))
             .collect();
         body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
-        let protected_spawn = self.spawn_protection_for(name);
+        let protected_spawn = self.spawn_protection_for_connection(name, !bot.lan_guest && !self.pads.seated(name));
+        let cover = self.interaction_cover(session, bot.agent.selected);
         let bot = self.agents.players.get_mut(name)?;
-        let mut actor = super::hands::Actor {
-            session: &mut bot.agent.session,
-            body: &mut *body,
-            hand: &mut bot.hand,
-            world: &mut self.world,
-            entities: &mut self.mobs.entities,
-            audio: &mut self.audio,
-            gamerules: &self.gamerules,
-            sneaking,
-            sprinting,
-            others: &others,
-            requests: Vec::new(),
-            protected_spawn,
-        };
-        let result = f(&mut actor);
-        let requests = std::mem::take(&mut actor.requests);
+        bot.agent.session.operator = operator;
+        bot.agent.session.protected_spawn = protected_spawn;
+        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+            let mut actor = super::hands::Actor {
+                session: &mut bot.agent.session,
+                body: &mut *body,
+                hand: &mut bot.hand,
+                world: &mut self.world,
+                entities,
+                audio: &mut self.audio,
+                gamerules: &self.gamerules,
+                sneaking,
+                sprinting,
+                others: &others,
+                requests: Vec::new(),
+            };
+            let result = f(&mut actor);
+            (result, actor.requests)
+        });
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
         if bot.agent.session.has_sign_click() {
@@ -1409,15 +1511,14 @@ impl Game {
             .map(|s| s.name.clone())
             .collect();
         for name in names {
-            if self.agents.players.get(&name).is_none_or(|b| b.agent.session.recipe_book.highlighted_count() == 0) {
-                continue;
-            }
-            let ids: Vec<_> = self.pad_crafts(&name).into_iter().map(|(id, ..)| id).collect();
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                for id in ids {
-                    bot.agent.session.recipe_book.mark_seen(id);
+            self.with_player_level(&name, |g| {
+                let bot = g.agents.players.get_mut(&name).unwrap();
+                if bot.agent.session.recipe_book.highlighted_count() > 0 {
+                    for (id, ..) in bot.agent.book_entries(&g.world) {
+                        bot.agent.session.recipe_book.mark_seen(id);
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -1512,10 +1613,17 @@ impl Game {
     /// under a controller player's cursor, through the same screen
     /// transactions as the keyboard's Q, F, number keys and middle button.
     pub(super) fn pad_slot_key(&mut self, name: &str, key: SlotKey) {
+        self.with_player_level(name, |g| g.pad_slot_key_here(name, key));
+    }
+
+    fn pad_slot_key_here(&mut self, name: &str, key: SlotKey) {
         let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        if self.refresh_pad_palette(seat) {
+            return;
+        }
         let Some(menu @ Menu::Items { tab, .. }) = self.pads.seats[seat].menu else { return };
         let Some(cursor) = menu.slot(self.pad_lists(name, tab)) else { return };
-        let Some(slot) = self.pad_slot_ref(tab, cursor) else { return };
+        let Some(slot) = self.pad_slot_ref(name, tab, cursor) else { return };
         let Some(bot) = self.agents.players.get(name) else { return };
         let (held, selected) = (bot.agent.session.inventory.cursor, bot.agent.selected);
         let creative = bot.agent.session.mode.is_creative();
@@ -1575,6 +1683,10 @@ impl Game {
     /// The drag's button came up: one slot is an ordinary click, more share
     /// the held stack out (`QUICK_CRAFT`).
     fn pad_drag_end(&mut self, name: &str) {
+        self.with_player_level(name, |g| g.pad_drag_end_here(name));
+    }
+
+    fn pad_drag_end_here(&mut self, name: &str) {
         let Some(seat) = self.pads.seats.iter().position(|s| s.name == name) else { return };
         let Some(drag) = self.pads.seats[seat].drag.take() else { return };
         if self.pads.seats[seat].menu.is_none() {
@@ -1644,10 +1756,10 @@ impl Game {
         let Some(bot) = self.agents.players.get(name) else { return false };
         let s = &bot.agent.session;
         body.attack_held
-            || s.mob_target(&self.world, &self.mobs.entities).is_some()
+            || s.mob_target_with(&self.world, &self.mobs.entities, bot.agent.selected).is_some()
             || {
                 let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-                let block = s.block_target(&self.world).and_then(|(b, _)| {
+                let block = s.block_target_with(&self.world, bot.agent.selected).and_then(|(b, _)| {
                     crate::physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + glam::DVec3::ONE)
                 });
                 let reach = block.map_or(s.entity_reach(), |d| d.min(s.entity_reach()));
@@ -1743,7 +1855,7 @@ impl Game {
         let name = self.pads.seats[i].name.clone();
         let Some(missing) = self.respawn_from_screen(&name) else { return false };
         if missing {
-            self.pad_message(&name, "Your home bed was missing".into());
+            self.pad_message(&name, super::dimension::NO_RESPAWN_BLOCK.into());
         }
         let seat = &mut self.pads.seats[i];
         seat.sneaking = false;
@@ -1906,6 +2018,19 @@ mod tests {
         s.trigger_edges(false, true, true, toggle, false);
         s.open(Menu::Pause { choice: 0 });
         assert_eq!(s.toggled, (false, false));
+    }
+
+    #[test]
+    fn a_disconnected_controller_releases_its_toggles_without_a_menu() {
+        let mut s = seat();
+        for attack in [false, true] {
+            s.trigger_edges(attack, !attack, true, (true, true), false);
+            s.trigger_edges(false, false, true, (true, true), false);
+            assert_ne!(s.toggled, (false, false));
+            s.release_controls();
+            assert!(s.tick_input().actions.is_empty());
+            assert_eq!(s.toggled, (false, false));
+        }
     }
 
     #[test]

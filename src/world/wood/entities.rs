@@ -572,12 +572,6 @@ impl World {
             }
         };
         let (was, is) = (family(old), family(new));
-        if was == 2 || is == 2 {
-            self.shelf_changed(p, old, new);
-            if was != 2 {
-                self.shelf_power(p);
-            }
-        }
         if was == is && (was != 2 || old.base() == new.base()) {
             // A rotation or water change keeps this block entity. A
             // different wood or mount is a new sign, with no old grant,

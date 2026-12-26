@@ -34,6 +34,11 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        // A view can close between frames. Drop its ear before any
+        // level plays sounds, including when the last extra view closed.
+        if self.has_host() {
+            self.sync_listeners();
+        }
         self.settle_bonus_chest();
         self.begin_mod_tick();
         // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a
@@ -57,10 +62,14 @@ impl Game {
         }
         // R13b: villagers' POI tickets in the dimensions they left.
         self.share_foreign_claims();
+        // Determine the host's level before splitting the tick around
+        // it. Changing it between the two tick_levels calls would skip
+        // the players left behind or tick the destination twice.
+        let arriving = self.has_host() && self.tick_host_travel();
         self.tick_levels(true);
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
-        self.tick_attended();
+        self.tick_attended(arriving);
         self.mod_level_tick();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
@@ -90,8 +99,32 @@ impl Game {
         self.end_mod_tick();
     }
 
+    /// Other players use the same input order on every level.
+    pub(super) fn tick_other_players(&mut self, dt: f64) {
+        // These players can pick up a trident before update_mobs, even
+        // during a frozen tick. The host takes theirs after update_mobs.
+        if !self.mobs.entities.tridents.is_empty() && !self.agents.players.is_empty() {
+            let (entities, players) = self.entities_and_players();
+            entities.refresh_trident_owners(players);
+        }
+        self.drive_lan(dt);
+        self.drive_pads(dt);
+        self.tick_agents();
+    }
+
+    /// Before any interaction in a level, including in a frozen tick.
+    /// Breaking a cart or lighting a TNT cart reads these rules directly.
+    pub(super) fn set_interaction_rules(&mut self) {
+        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
+        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
+        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
+        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
+        self.world.rules =
+            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
+    }
+
     /// The host's level's tick, with the host's own.
-    fn tick_attended(&mut self) {
+    fn tick_attended(&mut self, arriving: bool) {
         // v1.0 final F11: its tickets (portals, pearls far away) load and
         // tick chunks beyond the players' own.
         self.update_level_tickets();
@@ -112,18 +145,11 @@ impl Game {
         );
         // v1.0 gap Track 8f: pearls leave and come back with their owners.
         self.sync_owned_pearls();
-        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
-        // Before any interaction this tick: breaking a cart or lighting a TNT
-        // cart reads these rules directly in Java.
-        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
-        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
-        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
-        self.world.rules =
-            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
+        self.set_interaction_rules();
         let dt = crate::simulation::TICK_SECONDS;
         // v1.11 Track 0: a dedicated server has no host to move or hurt.
         let host = self.has_host();
-        let (input, arriving, moved) = if host { self.tick_host_moves() } else { (MoveInput::default(), false, 0.0) };
+        let (input, moved) = if host { self.tick_host_moves(arriving) } else { (MoveInput::default(), 0.0) };
         // Framed maps mark their frames every 10 ticks, as Java's server
         // entity ticks a framed map (BLD-05b).
         if self.world.maps.game_ticks.is_multiple_of(10) {
@@ -139,9 +165,9 @@ impl Game {
         // `ServerLevel.tick`.
         self.update_sleep();
         // Java's isRaining compares the faded rain level, not the target state.
-        self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         self.update_weathering(runs);
         if host {
             self.tick_host_vitals(dt, arriving, moved);
@@ -157,14 +183,7 @@ impl Game {
             let v = &self.session.vitals;
             self.hearts.tick(v.health, !v.is_dead(), now);
         }
-        for (name, bot) in &self.agents.players {
-            let v = &bot.agent.session.vitals;
-            self.seat_hearts.entry(name.clone()).or_default().tick(v.health, !v.is_dead(), now);
-        }
-        self.seat_hearts.retain(|name, _| self.agents.players.contains_key(name));
-        self.drive_lan(dt);
-        self.drive_pads(dt);
-        self.tick_agents();
+        self.tick_other_players(dt);
         // v1.10 Track 1: the guests' own portals.
         self.guest_portals();
         self.finish_advancements();
@@ -177,7 +196,7 @@ impl Game {
         }
         // Detectors share Java's skyDarken with spawning, then apply the sun
         // angle themselves (DaylightDetectorBlock.updateSignalStrength).
-        let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
+        let ticks = self.environment_day_tick();
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
             ticks,
@@ -185,11 +204,7 @@ impl Game {
             self.weather.thunder_level(),
         )
         .sky_darken;
-        let sun_angle = if self.dimension == crate::world::terrain::Dimension::Overworld {
-            crate::simulation::lighting::sun_angle(ticks)
-        } else {
-            0.0
-        };
+        let sun_angle = self.dimension.visual_sun_angle(ticks);
         self.world.set_redstone_daylight(self.day_time, darken, sun_angle);
         // Plates name whoever pressed them as their game event's source.
         let source = |s: &voxelcraft::session::PlayerSession| crate::world::vibration::EventSource {
@@ -217,23 +232,7 @@ impl Game {
                         }),
                 );
         self.world.redstone_contacts_from(players, &self.mobs.entities);
-        // Spectators view the slots without lifting lids, making sounds
-        // or powering trapped chests, whichever input path opened them.
-        let keyboard = match self.body.container {
-            super::Container::Chest(p) if self.inventory_open && self.session.mode.can_interact() => Some(p),
-            _ => None,
-        };
-        let opens = |name: &str| self.agents.players.get(name).is_some_and(|b| b.agent.session.mode.can_interact());
-        let pads = self.pads.open_chests().filter_map(|(name, p)| opens(name).then_some(p));
-        let open: Vec<_> = keyboard.into_iter().chain(pads).chain(self.open_chests()).collect();
-        // v0.16 Track B: open shulker boxes lift their lids.
-        self.world.set_shulker_viewers(&open);
-        // v0.18 Track 9: chest lids and barrel tops, with their sounds.
-        self.world.set_container_viewers(&open);
-        self.world.set_chest_viewers(open);
-        // v1.0 Track 9: vehicle stores closing post `container_close`.
-        let vehicles = self.viewed_vehicles();
-        self.mobs.entities.set_vehicle_viewers(vehicles);
+        self.update_container_viewers();
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
@@ -241,6 +240,9 @@ impl Game {
         // scheduled functions, entities, block entities and time) waits
         // while the game is frozen (`isEntityFrozen`, `runsNormally`).
         if !runs {
+            if self.has_host() {
+                self.sync_host_operator();
+            }
             // `entityManager.tick` runs in a frozen game as well: entities
             // leave with their chunks and come back with them. Those made
             // meanwhile get their numbers, by which guests know them.
@@ -325,11 +327,11 @@ impl Game {
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             landed(&self.world, &mut bot.agent.session);
         }
-        // v1.0 second gap round R15: a falling anvil hurts the mobs and the
-        // players (not creative or spectating) in its cell as it lands.
-        if !self.world.anvil_hits().is_empty() {
-            let hits = self.world.anvil_hits().to_vec();
-            self.mobs.entities.falling_block_hits(&hits, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+        // Falling blocks hurt mobs and non-creative, non-spectating
+        // players in their cell as they land.
+        let impacts = self.world.landing_impacts().map(|(cause, hits)| (cause, hits.to_vec())).collect::<Vec<_>>();
+        for (cause, hits) in impacts {
+            self.mobs.entities.falling_block_hits(&hits, cause);
             let under = |s: &voxelcraft::session::PlayerSession| {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let exposed = !matches!(s.mode, GameMode::Creative | GameMode::Spectator);
@@ -341,17 +343,12 @@ impl Game {
             };
             let damage = if host { under(&self.session) } else { 0.0 };
             if damage > 0.0 {
-                self.damage_player_armored(damage, voxelcraft::simulation::damage::Cause::FALLING_ANVIL);
+                self.damage_player_armored(damage, cause);
             }
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 let damage = under(&bot.agent.session);
                 if damage > 0.0 {
-                    bot.agent.hurt(
-                        damage,
-                        voxelcraft::simulation::damage::Cause::FALLING_ANVIL,
-                        DVec3::ZERO,
-                        &mut self.mobs.entities,
-                    );
+                    bot.agent.hurt(damage, cause, DVec3::ZERO, &mut self.mobs.entities);
                 }
             }
         }
@@ -405,17 +402,19 @@ impl Game {
             crate::simulation::advance_day(self.day_time, self.day_count, dt, &self.gamerules);
     }
 
-    /// The host's own part of the tick before the world's (`ServerPlayer
-    /// .tick` and the client's movement): portals, movement, game events,
-    /// progress and held maps. Returns the movement input, whether the host
-    /// is arriving somewhere, and how far it moved across.
-    fn tick_host_moves(&mut self) -> (MoveInput, bool, f64) {
+    /// Handle portals before movement and before ticking either level.
+    fn tick_host_travel(&mut self) -> bool {
         self.session.settle_wake(&self.world);
         // v1.0 gap Track 8b: `handlePortal` comes before the player moves,
         // and a trip it sets off holds them until they arrive.
         // v1.0 final Track F2: a ridden vehicle's portal marks the host's count.
         self.update_vehicle_portal();
-        let arriving = self.update_arrival() || self.process_portal();
+        self.update_arrival() || self.process_portal()
+    }
+
+    /// The host's movement, game events, progress and held maps. Returns
+    /// the movement input and horizontal distance.
+    fn tick_host_moves(&mut self, arriving: bool) -> (MoveInput, f64) {
         // v1.0 gap Track 8e: a player watching the End credits has left the
         // level (`showEndCredits`) and doesn't move; their own tick
         // (`ServerPlayer.doTick`: effects, hunger, burning) runs on.
@@ -537,7 +536,7 @@ impl Game {
         {
             self.world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
-        (input, arriving, moved)
+        (input, moved)
     }
 
     /// The host's vitals after the world's weather and sleep: breath, fire,
@@ -721,7 +720,7 @@ impl Game {
     /// level, and stand still with the weather. A LAN guest's tick calls it
     /// too, with the host's level from the last snapshot.
     pub(super) fn update_weathering(&mut self, runs: bool) {
-        let level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
+        let level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
         let dt = if runs { crate::simulation::TICK_SECONDS as f32 } else { 0.0 };
         self.weathering.update(dt, level);
     }

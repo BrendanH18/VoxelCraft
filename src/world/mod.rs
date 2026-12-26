@@ -49,7 +49,7 @@ pub mod colors;
 pub mod colour_blocks;
 pub mod column_light;
 pub mod command_block;
-mod command_edits;
+pub(crate) mod command_edits;
 pub mod composter;
 pub mod conduit;
 pub mod container_loot;
@@ -59,6 +59,7 @@ pub mod copper_golem_statue;
 pub mod crafter;
 pub mod creaking;
 pub mod crops;
+pub mod custom_dimension;
 pub mod debug_world;
 pub mod deep_dark;
 pub mod diagnostics;
@@ -110,6 +111,7 @@ mod java_fire_table;
 mod java_growth;
 pub mod java_pieces;
 pub mod jigsaw;
+pub mod jigsaw_block;
 pub mod jukebox;
 pub mod lava;
 pub mod leaves;
@@ -189,9 +191,11 @@ pub mod stone_blocks;
 pub mod storage;
 pub mod stronghold;
 pub mod structure;
+pub mod structure_block;
 pub mod structure_search;
 pub mod sugar_cane;
 pub mod sulfur_springs;
+pub mod technical_blocks;
 pub mod temples;
 pub mod terrain;
 pub mod tickets;
@@ -225,7 +229,7 @@ use glam::{DVec3, IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::mesh::{self, D, MARGIN, MeshData, MeshInput, NO_HEIGHT, Neighborhood, REGION_VOLUME, Region};
-use crate::workers::{Job, JobResult, LoadedChunk, Workers};
+use crate::workers::{Job, JobResult, LoadedChunk, WorkerPool, Workers};
 use block::Block;
 use chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, chunk_of, local_of};
 use terrain::Generator;
@@ -331,22 +335,20 @@ impl GeneratedChunk {
     pub fn new(generator: &Generator, pos: IVec3, mut data: ChunkData) -> Self {
         // v1.14 Track 14: what grows on a flat world's land, and the fluids
         // that flow in it, come with its own features.
-        let flat = generator.is_flat() && generator.dimension == terrain::Dimension::Overworld;
+        let flat = generator.is_flat() && generator.shape == terrain::Dimension::Overworld;
         if !flat {
             foraging::decorate(generator, pos, &mut data);
         }
         let features = generator.structure_features(pos);
         let mut fluid_ticks = if flat {
             generator.flat_ticks(pos)
-        } else if generator.dimension == terrain::Dimension::Overworld {
+        } else if generator.shape == terrain::Dimension::Overworld {
             generator.geodes.fluid_ticks(generator, pos * CHUNK_SIZE_I)
         } else {
             Vec::new()
         };
         // GEN-02: generation 2's springs start flowing.
-        if !flat
-            && generator.dimension == terrain::Dimension::Overworld
-            && generator.generation >= terrain::Generation::V2
+        if !flat && generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V2
         {
             fluid_ticks.extend(underground::spring_ticks(generator, pos, &data));
         }
@@ -360,7 +362,7 @@ impl GeneratedChunk {
                 nether_decoration::v6::spring_ticks(nether, pos, &data)
             });
         }
-        let bubble_seeds = if generator.dimension == terrain::Dimension::End {
+        let bubble_seeds = if generator.shape == terrain::Dimension::End {
             Vec::new()
         } else {
             bubble::seeds(&data, pos * CHUNK_SIZE_I)
@@ -374,13 +376,12 @@ impl GeneratedChunk {
                 (seed != 0).then(|| (*p, loot::RolledChest::roll(generator, name, seed, *p)))
             })
             .collect();
-        let block_ticks = if generator.dimension == terrain::Dimension::Overworld
-            && generator.generation >= terrain::Generation::V7
-        {
-            eyeblossom::generated(&data, pos)
-        } else {
-            Vec::new()
-        };
+        let block_ticks =
+            if generator.shape == terrain::Dimension::Overworld && generator.generation >= terrain::Generation::V7 {
+                eyeblossom::generated(&data, pos)
+            } else {
+                Vec::new()
+            };
         // Java has nothing above tall dry grass.
         data.replace(biome_plants::TALL_DRY_GRASS_TOP, Block::AIR);
         Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
@@ -412,6 +413,14 @@ pub struct BlockHit {
     pub cell: IVec3,
     pub normal: IVec3,
     pub point: DVec3,
+}
+
+/// A wall walk already owns its downward notifications. All other
+/// shape work, including whether a walk can start, follows the edit flags.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WallUpdates {
+    Start,
+    InProgress,
 }
 
 /// The game rules which change how blocks tick, as Java 26.3 defaults them.
@@ -580,6 +589,9 @@ pub struct World {
     /// Chunks of other players shown in split-screen: loaded and meshed at
     /// the full render distance, like the host's.
     view_centers: Vec<IVec3>,
+    /// Extra spectator views which may see existing chunks but must not
+    /// add loading tickets under `spectators_generate_chunks false`.
+    passive_views: Vec<IVec3>,
     /// v1.10 Track 6 (PLY-03d): the host is a spectator under
     /// `spectators_generate_chunks` false (Java's `ChunkMap.skipPlayer`):
     /// its view loads and generates nothing, and shows what is loaded.
@@ -606,11 +618,17 @@ pub struct World {
     /// v1.7 Track 4 (DEF-05): the resource packs' colour maps the meshes
     /// were made with ([`biome_tint::pack_generation`]).
     pack_tints: u32,
-    /// v1.0 final F11: a level nobody is in (see [`tickets`]): no host
-    /// view to stream, mesh or keep; only what its tickets reach loads.
+    /// No local view to stream or mesh. Players and tickets still load
+    /// their surroundings. A level viewed without the host is foreground
+    /// for streaming only, not for simulation.
     background: bool,
+    /// Viewed levels share the frame's worker queue and light budgets.
+    stream_shares: u32,
     /// Whether meshing was on before [`World::set_background`] turned it off.
     meshes_when_viewed: bool,
+    /// Mesh updates were discarded since the last upload. A level may
+    /// close and reopen between two frames, while its old store exists.
+    reset_meshes: bool,
     /// v1.0 final F11: the level's loading tickets (Java chunk, level).
     ticket_loads: Vec<(IVec2, i32)>,
     remote: bool,
@@ -780,8 +798,10 @@ pub struct World {
     pub(crate) beacon_events: Vec<beacon::Event>,
     /// v0.17 Track C1: crafter block entities and their events (see [`crafter`]).
     pub(crate) crafters: crafter::Crafters,
+    jigsaws: jigsaw_block::Blocks,
     /// v1.5 Track 4: command block entities (see [`command_block`]).
     pub(crate) command_blocks: command_block::CommandBlocks,
+    structure_blocks: structure_block::StructureBlocks,
     /// v0.16 Track F: conduits (see [`conduit`]) and what they did since
     /// the game last asked.
     pub(crate) conduits: conduit::State,
@@ -853,6 +873,13 @@ pub struct World {
 
 fn column_of(chunk: IVec3) -> IVec2 {
     IVec2::new(chunk.x, chunk.z)
+}
+
+/// Two cameras or tickets sharing a level can be millions of blocks
+/// apart. A wrapped square would put a distant column inside the view.
+fn column_distance_squared(a: IVec3, b: IVec3) -> i32 {
+    let (dx, dz) = (i64::from(a.x - b.x), i64::from(a.z - b.z));
+    (dx * dx + dz * dz).min(i64::from(i32::MAX)) as i32
 }
 
 /// Where the padded mesh region's cells come from along one axis: the
@@ -944,7 +971,32 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Opens sibling levels of the same save, even while commands borrow the
+/// current level. The options and worker threads belong to the save. Each
+/// level has its own generator, regions, queues of results and mesh state.
+#[derive(Clone)]
+pub struct LevelSource {
+    generator: Arc<Generator>,
+    pool: WorkerPool,
+    meshes: bool,
+}
+
+impl LevelSource {
+    pub fn open(&self, dimension: terrain::Dimension, saved: storage::SavedChunks, distance: i32) -> World {
+        let generator = Arc::new(self.generator.sibling(dimension));
+        World::with_meshing(generator, saved, distance, self.meshes, self.pool.clone())
+    }
+}
+
 impl World {
+    pub fn level_source(&self) -> LevelSource {
+        LevelSource {
+            generator: self.generator.clone(),
+            pool: self.workers.pool.clone(),
+            meshes: self.meshes_when_viewed,
+        }
+    }
+
     /// R16b: queues a block's Java event (at most 64 a tick) for the game
     /// to play at `pos` at the event's own volume and pitch.
     pub fn cue_sound(&mut self, pos: glam::DVec3, cue: crate::event_cues::Cue) {
@@ -984,11 +1036,17 @@ impl World {
     /// (`Block.updateOrDestroy`); fire's break is `block.fire.extinguish`.
     /// v1.9 Track 2: brittle ice breaking at its last age too.
     pub fn destroy_effects(&mut self, p: IVec3, old: Block) {
+        self.destroy_effects_with_sound(p, old, true);
+    }
+
+    fn destroy_effects_with_sound(&mut self, p: IVec3, old: Block, sound: bool) {
         if self.remote || old == Block::AIR || old.is_fluid() {
             return;
         }
         self.particles.push(crate::particles::Request::Break { cell: p, block: old });
-        self.queue_break_sound(p, old);
+        if sound {
+            self.queue_break_sound(p, old);
+        }
     }
 
     /// The break sound of [`World::destroy_effects`] alone, for a break
@@ -1011,14 +1069,14 @@ impl World {
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
     /// `saved` contains edited chunks; `render_distance` is measured in 32-block chunks.
     pub fn new(generator: Arc<Generator>, saved: FxHashMap<IVec3, Arc<ChunkData>>, render_distance: i32) -> Self {
-        Self::with_meshing(generator, saved, render_distance, true)
+        Self::with_meshing(generator, saved, render_distance, true, WorkerPool::new())
     }
 
     /// Stream and simulate terrain without submitting render-mesh jobs or
     /// allocating meshing scratch space. Gameplay light is maintained by
     /// the same authority as a graphical world.
     pub fn new_headless(generator: Arc<Generator>, saved: FxHashMap<IVec3, Arc<ChunkData>>, distance: i32) -> Self {
-        Self::with_meshing(generator, saved, distance, false)
+        Self::with_meshing(generator, saved, distance, false, WorkerPool::new())
     }
 
     /// v1.14 Track 8: whether this is a guest's copy of its host's level.
@@ -1059,10 +1117,7 @@ impl World {
         let mut chunks: Vec<_> = self
             .chunks
             .iter()
-            .filter(|(p, _)| {
-                let d = (**p - center).with_y(0);
-                d.length_squared() <= radius * radius
-            })
+            .filter(|(p, _)| column_distance_squared(**p, center) <= radius * radius)
             .map(|(&p, s)| (p, s.data.clone()))
             .collect();
         chunks.sort_unstable_by_key(|(p, _)| {
@@ -1220,6 +1275,7 @@ impl World {
         saved: FxHashMap<IVec3, Arc<ChunkData>>,
         render_distance: i32,
         meshes_enabled: bool,
+        pool: WorkerPool,
     ) -> Self {
         // Build the per-state explosion tables while the world loads, not
         // in the frame of the first blast.
@@ -1233,7 +1289,7 @@ impl World {
             loot_sequences: Default::default(),
             loot_text: None,
             mods: Default::default(),
-            workers: Workers::new(generator.clone()),
+            workers: pool.attach(generator.clone()),
             generator,
             chunks: FxHashMap::default(),
             columns: FxHashMap::default(),
@@ -1261,6 +1317,7 @@ impl World {
             hold_unloads: false,
             agent_radius: 4,
             view_centers: Vec::new(),
+            passive_views: Vec::new(),
             spectator_view: false,
             render_distance,
             activity: Default::default(),
@@ -1278,7 +1335,9 @@ impl World {
             biome_edits: Default::default(),
             pack_tints: biome_tint::pack_generation(),
             background: false,
+            stream_shares: 1,
             meshes_when_viewed: meshes_enabled,
+            reset_meshes: false,
             ticket_loads: Vec::new(),
             remote: false,
             light_updates: Default::default(),
@@ -1354,7 +1413,9 @@ impl World {
             beacons: Default::default(),
             beacon_events: Vec::new(),
             crafters: Default::default(),
+            jigsaws: Default::default(),
             command_blocks: Default::default(),
+            structure_blocks: Default::default(),
             conduits: Default::default(),
             conduit_events: Vec::new(),
             potent_sulfur: Default::default(),
@@ -1511,12 +1572,36 @@ impl World {
         self.gen_in_flight.len() + self.mesh_in_flight + usize::from(held)
     }
 
+    /// A reopened level may have all its columns in memory and no jobs,
+    /// but it has no meshes until the first stream around the new eye.
+    pub fn view_streamed(&self) -> bool {
+        !self.background
+            && self.center.is_some()
+            && !self.chunks.is_empty()
+            && (self.remote || self.load_cursor == self.load_list.len())
+            && self.pending_jobs() == 0
+    }
+
+    /// A tick after streaming can dirty a mesh before it has a worker
+    /// job. Don't wait for neighbours a non-loading eye can't request.
+    pub fn view_meshed(&self) -> bool {
+        self.view_streamed()
+            && (self.dirty.is_empty()
+                || (self.remote || self.spectator_view || !self.passive_views.is_empty())
+                    && self.dirty.iter().all(|&p| !self.mesh_columns_ready(p, |_| true)))
+    }
+
     pub fn mesh_stats(&self) -> MeshStats {
         self.mesh_stats
     }
 
     pub fn has_mesh_updates(&self) -> bool {
         !self.mesh_uploads.is_empty() || !self.mesh_removals.is_empty()
+    }
+
+    /// Call before draining the first batch after reopening a local view.
+    pub fn take_mesh_reset(&mut self) -> bool {
+        std::mem::take(&mut self.reset_meshes)
     }
 
     /// Only World may add or reorder uploads. Chunk slots cache their
@@ -1543,8 +1628,10 @@ impl World {
         self.dirty.len()
     }
 
+    /// Thread budget used to bound this level's in-flight jobs. All
+    /// levels of a world already submit to the same worker pool.
     pub fn worker_threads(&self) -> usize {
-        self.workers.threads
+        self.workers.pool.threads.div_ceil(self.stream_shares as usize)
     }
 
     /// Horizontal chunk distance² to the nearest view (the host's or a
@@ -1553,10 +1640,8 @@ impl World {
         let c = self.center.unwrap_or(IVec3::ZERO);
         std::iter::once(c)
             .chain(self.view_centers.iter().copied())
-            .map(|c| {
-                let (dx, dz) = (pos.x - c.x, pos.z - c.z);
-                dx * dx + dz * dz
-            })
+            .chain(self.passive_views.iter().copied())
+            .map(|c| column_distance_squared(pos, c))
             .min()
             .unwrap_or(0)
     }
@@ -1571,7 +1656,7 @@ impl World {
         }
         let c = self.center.unwrap_or(IVec3::ZERO);
         let dy = (pos.y - c.y) * 3 / 2;
-        self.horizontal_dist2(pos) * 2 + dy * dy
+        self.horizontal_dist2(pos).saturating_mul(2).saturating_add(dy.saturating_mul(dy))
     }
 
     /// Chunks within this radius are meshed and drawn.
@@ -1581,27 +1666,12 @@ impl World {
             && self.horizontal_dist2(pos) <= self.render_distance * self.render_distance
     }
 
-    /// Loaded radius is one ring larger than the mesh radius so every meshed
-    /// chunk has all of its neighbours.
-    fn in_load_range(&self, pos: IVec3) -> bool {
-        let r = self.render_distance as f32 + 1.5;
-        (!self.background && (self.horizontal_dist2(pos) as f32) <= r * r)
-            || self.agent_centers.iter().any(|c| {
-                let d = (pos - *c).with_y(0);
-                d.length_squared() <= self.agent_radius * self.agent_radius
-            })
-            || self.ticket_loaded(pos)
-    }
-
     /// Extra hysteresis before unloading so walking back and forth across a
     /// chunk border doesn't thrash.
     fn in_keep_range(&self, pos: IVec3) -> bool {
         let r = self.render_distance + 3;
         (!self.background && self.horizontal_dist2(pos) <= r * r)
-            || self.agent_centers.iter().any(|c| {
-                let d = (pos - *c).with_y(0);
-                d.length_squared() <= (self.agent_radius + 1) * (self.agent_radius + 1)
-            })
+            || self.agent_centers.iter().any(|&c| column_distance_squared(pos, c) <= (self.agent_radius + 1).pow(2))
             || self.ticket_loaded(pos)
     }
 
@@ -1630,17 +1700,26 @@ impl World {
         })
     }
 
-    /// v1.0 final F11: makes this a level nobody is in (`true`): the host's
-    /// view no longer loads, keeps or meshes anything, so only what its
-    /// tickets ([`World::set_tickets`]) reach stays loaded, and nothing is
-    /// meshed. `false` makes it the viewed level again: every loaded chunk
-    /// is meshed afresh for the renderer, which kept none of it.
+    pub fn is_background(&self) -> bool {
+        self.background
+    }
+
+    /// After its last local view closes (`true`), only what the level's
+    /// players and tickets reach stays loaded and nothing is meshed.
+    /// Reopening a view (`false`) meshes the loaded chunks afresh. Changing
+    /// which player is the host while a view stays open preserves them.
     pub fn set_background(&mut self, background: bool) {
         if background == self.background {
             return;
         }
         self.background = background;
         if background {
+            self.reset_meshes = true;
+            self.view_centers.clear();
+            self.passive_views.clear();
+            self.spectator_view = false;
+            self.set_stream_shares(1);
+            self.stream_light_budget = None;
             self.meshes_when_viewed = self.meshes_enabled;
             self.meshes_enabled = false;
             self.dirty.clear();
@@ -1667,7 +1746,11 @@ impl World {
             // Streaming is planned again only when a ticket reaches (or
             // reached) past what the host's view keeps loaded anyway: a
             // pearl flying near the host changes nothing there.
-            let replan = self.background || self.beyond_view(&loads) || self.beyond_view(&self.ticket_loads);
+            let replan = self.background
+                || self.spectator_view
+                || !self.passive_views.is_empty()
+                || self.beyond_view(&loads)
+                || self.beyond_view(&self.ticket_loads);
             self.ticket_loads = loads;
             if replan {
                 self.center = None;
@@ -1712,11 +1795,13 @@ impl World {
     /// Herd placement reads skylight, which is only exact once the column and
     /// its eight neighbours are lit, so frontier columns wait.
     pub(crate) fn visit_spawn_columns(&self, visit: &mut dyn FnMut(IVec2)) {
-        let lit = |c: IVec2| self.columns.get(&c).is_some_and(|c| c.sky_lit);
+        // Levels without skylight never set sky_lit. Still wait for the
+        // same complete neighbourhood before a generation herd can run.
+        let sky = self.generator.dimension.has_skylight();
+        let full = self.column_chunks();
+        let ready = |c: IVec2| self.columns.get(&c).is_some_and(|c| c.loaded == full && (!sky || c.sky_lit));
         for (&c, column) in &self.columns {
-            if column.loaded == self.column_chunks()
-                && (-1..=1).all(|dz| (-1..=1).all(|dx| lit(c + IVec2::new(dx, dz))))
-            {
+            if column.loaded == full && (-1..=1).all(|dz| (-1..=1).all(|dx| ready(c + IVec2::new(dx, dz)))) {
                 for dz in 0..2 {
                     for dx in 0..2 {
                         visit(c * 2 + IVec2::new(dx, dz));
@@ -1909,7 +1994,7 @@ impl World {
         // Match the weather renderer: dry biomes stay clear, and cold
         // biomes and high ground get snow.
         self.raining
-            && self.generator.dimension.has_sky()
+            && self.generator.dimension.can_have_weather()
             && self.sky_exposed(p)
             && self.snow_line_at(p.x, p.z).is_some_and(|line| {
                 // Like the weather sheets: snow or rain by the column's ground.
@@ -2007,27 +2092,30 @@ impl World {
     /// written in a powered state so updates only its six neighbours, as
     /// Java's does, not the block it hangs on like a toggle.
     pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
-        let old = self.get_block(p);
-        let flags = redstone_order::flags::UPDATE_CLIENTS
-            | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
-            | redstone_order::flags::COMMAND;
-        let block = match old {
-            Some(old) => waterlog::carried(old, block),
-            None => block,
-        };
-        let changed = self.edit_exact_inner(p, block, true, true, flags);
-        if changed
-            && block == Block::AIR
-            && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
-        {
+        let Some(old) = self.before_command(p) else { return false };
+        let changed = self.place_block_input(p, old.block, block);
+        if changed {
+            self.updated_by_command(p, old);
+            self.update_block_light();
+        }
+        changed
+    }
+
+    /// SetBlockCommand writes its state synchronously but lets BlockInput
+    /// finish loading any inline NBT before notifying neighbours.
+    pub(crate) fn place_block_input(&mut self, p: IVec3, old: Block, block: Block) -> bool {
+        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+        let block = waterlog::carried(old, block);
+        if old == block {
+            return false;
+        }
+        let changed = self.edit_exact_inner(p, block, true, WallUpdates::Start, flags);
+        if changed && block == Block::AIR && !old.is_fluid() {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });
         }
         if changed {
-            self.growth_placed_by_command(p);
-            self.settle(p);
-            self.break_unsupported_portals(p);
+            self.update_command_shapes(p);
         }
-        self.update_block_light();
         changed
     }
 
@@ -2038,7 +2126,7 @@ impl World {
     /// and removing a block that holds water leaves the source.
     pub(crate) fn edit(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
         let block = match self.get_block(p) {
-            Some(old) => waterlog::carried(old, block),
+            Some(old) => self.waterlog_campfire(p, old, waterlog::carried(old, block)),
             None => block,
         };
         self.edit_exact(p, block, sync)
@@ -2048,7 +2136,7 @@ impl World {
     /// drop a cell's water: bucket pickup and sponges drying a waterlogged
     /// block, sponges clearing kelp and seagrass, pistons moving blocks.
     pub(crate) fn edit_exact(&mut self, p: IVec3, block: Block, sync: bool) -> bool {
-        self.edit_exact_inner(p, block, sync, true, redstone_order::flags::UPDATE_ALL)
+        self.edit_exact_inner(p, block, sync, WallUpdates::Start, redstone_order::flags::UPDATE_ALL)
     }
 
     /// [`World::edit`] with Java's `Level.setBlock` flags, for ported block
@@ -2058,23 +2146,34 @@ impl World {
             Some(old) => waterlog::carried(old, block),
             None => block,
         };
-        self.edit_exact_inner(p, block, false, true, flags)
+        self.edit_exact_inner(p, block, false, WallUpdates::Start, flags)
     }
 
     /// [`World::edit_flags`] that writes `block` as given (a cell a piston
     /// empties or fills drops its water), for `world::piston`.
     pub(crate) fn edit_exact_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
-        self.edit_exact_inner(p, block, false, true, flags)
+        self.edit_exact_inner(p, block, false, WallUpdates::Start, flags)
     }
 
-    /// The wall-post walk owns its downward notifications; other edits
-    /// notify surrounding walls after recording the normal edit effects.
-    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, update_walls: bool, flags: u16) -> bool {
+    /// `DebugStickItem`: change one property with flags 18, including
+    /// waterlogged in either direction. Keep the light, mesh and save work.
+    pub(crate) fn set_debug_state(&mut self, p: IVec3, block: Block) -> bool {
+        use redstone_order::flags::{UPDATE_CLIENTS, UPDATE_KNOWN_SHAPE};
+        let changed = self.edit_exact_inner(p, block, true, WallUpdates::Start, UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE);
+        self.update_block_light();
+        changed
+    }
+
+    fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, walls: WallUpdates, flags: u16) -> bool {
         if !self.contains_y(p.y) {
             return false;
         }
-        let block = wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR));
-        let block = colour_blocks::settled_state(block);
+        // Level.setBlock applies these flags to all shape and placement
+        // callbacks. A temporary barrier must not break an attachment or
+        // put out a fire while a structure's block entity is replaced.
+        let update_shapes = flags & redstone_order::flags::UPDATE_KNOWN_SHAPE == 0;
+        let on_place = flags & redstone_order::flags::UPDATE_SKIP_ON_PLACE == 0;
+        let block = if update_shapes { colour_blocks::settled_state(self.wall_by_neighbours(p, block)) } else { block };
         let cpos = chunk_of(p);
         let l = local_of(p);
         let Some(slot) = self.chunks.get_mut(&cpos) else { return false };
@@ -2092,13 +2191,17 @@ impl World {
             slot.modified = true;
             slot.unsaved = true;
             self.mods.block_changed(self.generator.dimension, p, old, block);
+            // A fire age edit can start a timer or change the exact state
+            // of an intentionally idle fire, even when its mesh is unchanged.
+            self.track_fire(p, old, block, on_place);
+            self.track_redstone(p, old, block, on_place);
         }
         // Fire ages are saved state, but all ages have identical geometry
         // and lighting: don't invalidate meshes or copy light snapshots.
         if old.fire_age().is_some() && block.fire_age().is_some() {
             // `FireBlock.tick` still updates neighbour shapes (flags 260), so
             // an observer facing the fire sees its age change.
-            if old != block {
+            if old != block && update_shapes {
                 self.notify_observers(p);
             }
             return true;
@@ -2108,26 +2211,27 @@ impl World {
             self.navigation_updates.record(p);
         }
         self.light_block_changed(p, old, block, old_light);
-        self.track_fire(p, old, block);
-        self.track_redstone(p, old, block);
-        self.track_lightning_rod(p, old, block);
-        self.track_frog_blocks(p, old, block);
-        self.track_sniffer_egg(p, old, block);
-        self.track_frosted_ice(p, old, block);
+        self.track_lightning_rod(p, old, block, on_place);
+        if on_place {
+            self.track_frogspawn(p, old, block);
+            self.track_sniffer_egg(p, old, block);
+            self.track_frosted_ice(p, old, block);
+        }
         // LevelChunk.setBlockState removes the old block entity even when
         // a command suppresses its preRemoveSideEffects. Apply this at
         // the source so neither off-cell drops nor stored XP escape.
         let side_effects = flags & redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
         self.track_jukebox(p, old, block, side_effects);
-        if old != block {
-            self.scaffolding_changed(p);
+        if on_place && !update_shapes && old != block && scaffolding::is_scaffolding(block) {
+            self.schedule_redstone(p, 1, 0);
         }
-        self.bubble_changed(p, old, block);
         self.track_automation(p, old, block);
         self.track_furnace(p, old, block, side_effects);
         self.track_chest(p, old, block, side_effects);
         // v1.9 Track 6: a jukebox's `playlist_mode` follows the chest above.
-        self.track_jukebox_playlist(p, old, block);
+        if update_shapes {
+            self.track_jukebox_playlist(p, old, block);
+        }
         self.track_banner(p, old, block);
         self.track_workstations(p, old, block, side_effects);
         self.track_brewing_stand(p, old, block, side_effects);
@@ -2142,48 +2246,37 @@ impl World {
         self.track_utilities(p, old, block, side_effects);
         self.track_spawner(p, old, block);
         self.track_village_poi(p, block);
-        if composter::level(block) == Some(7) {
+        if on_place && composter::level(block) == Some(7) {
             self.schedule_redstone(p, 20, 0);
         }
-        if pumpkin_blocks::is_head(block) {
+        if on_place && pumpkin_blocks::is_head(block) {
             self.golem_heads.push(p);
         }
-        if old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
+        if on_place && old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
             self.wither_skulls.push(p);
         }
         self.track_beacon(p, old, block);
         self.track_crafter(p, old, block);
+        self.track_jigsaw(p, old, block);
         self.track_command_block(p, old, block);
+        self.track_structure_block(p, old, block);
         self.track_conduit(p, old, block);
         // v0.16 Track H: potent sulfur's block entity and `updateShape`.
         self.track_potent_sulfur(p, old, block);
-        if old != block {
-            self.potent_sulfur_neighbours(p);
-            self.speleothem_neighbours(p);
+        if update_shapes {
+            self.update_support_shapes(p, old, block);
         }
-        self.track_leaves(p, old, block);
-        self.extinguish_unsupported_fire(p);
         self.reheight_and_remesh(p, old, block, sync);
-        self.reshape_stairs_beside(p, old, block, sync);
-        self.detach_stems_beside(p, old, block, sync);
-        self.reshape_chests_beside(p, old, block, sync);
-        if update_walls {
+        if update_shapes && walls == WallUpdates::Start {
             self.reshape_walls_beside(p, old, block, sync);
         }
         // `updateShape` of a waterlogged state schedules a water tick.
-        if block != old && waterlog::wet(block.0) {
+        if update_shapes && block != old && waterlog::wet(block.0) {
             self.wake_fluids(p);
         }
         // Live coral plants without water die on a scheduled tick.
-        if overworld_flora::live_coral_plant(block) {
+        if update_shapes && overworld_flora::live_coral_plant(block) {
             self.schedule_coral_death(p);
-        }
-        if old.holds_water() && !block.holds_water() {
-            for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
-                if self.get_block(p + d).is_some_and(overworld_flora::live_coral_plant) {
-                    self.schedule_coral_death(p + d);
-                }
-            }
         }
         // `Level.setBlock`'s neighbour and shape updates, after every other
         // effect of the edit is in place.
@@ -2193,31 +2286,25 @@ impl World {
         true
     }
 
-    /// Java's `StairBlock.updateShape`: stairs beside a changed cell take the
-    /// corner shape their horizontal neighbours give them. A stairs shape
-    /// depends only on which neighbours are stairs and their facing and
-    /// half, so other changes (fluids, waterlogging, a shape change) skip
-    /// the lookups.
-    fn reshape_stairs_beside(&mut self, p: IVec3, old: Block, block: Block, sync: bool) {
-        let key = |b: Block| slab_stair_states::stairs(b).map(|s| (s.facing, s.top));
-        if key(old) == key(block) {
-            return;
+    /// Local support and distance checks that run once per changed cell.
+    /// Pistons defer these along with the six directional updates until
+    /// every cell left behind by the move is empty.
+    fn update_support_shapes(&mut self, p: IVec3, old: Block, block: Block) {
+        if old != block {
+            self.check_frogspawn_support(p);
+            self.scaffolding_changed(p);
+            self.potent_sulfur_neighbours(p);
+            self.speleothem_neighbours(p);
         }
-        for f in block::Facing::ALL {
-            let n = p + f.offset();
-            let Some(stairs) = self.get_block(n).filter(|&b| key(b).is_some()) else { continue };
-            let shaped = slab_stair_states::reshaped(stairs, |d| self.get_block(n + d.offset()));
-            if shaped != stairs {
-                self.edit(n, shaped, sync);
-            }
-        }
+        self.track_leaves(p, old, block);
+        self.extinguish_unsupported_fire(p);
     }
 
     /// Java's `Block.updateFromNeighbourShapes` for a block set without its
     /// own placement rules (a piston's moved block): stairs and walls take their shape.
     pub(crate) fn shaped_by_neighbours(&self, p: IVec3, block: Block) -> Block {
         let block = slab_stair_states::reshaped(block, |d| self.get_block(p + d.offset()));
-        wall_states::reshaped(block, |d| self.get_block(p + d).unwrap_or(Block::AIR))
+        self.wall_by_neighbours(p, block)
     }
 
     /// Keep the column heightmap and skylight current after a cell changed
@@ -2357,11 +2444,15 @@ impl World {
     /// loaded (skylight needs complete heightmaps) and their biome colours
     /// are known (v1.2 Track 9: Biome Blend reads into the neighbours).
     fn ready_to_mesh(&self, pos: IVec3) -> bool {
+        self.mesh_columns_ready(pos, |c| c.tints.is_some())
+    }
+
+    fn mesh_columns_ready(&self, pos: IVec3, ready: impl Fn(&Column) -> bool) -> bool {
         (-1..=1).all(|dz| {
             (-1..=1).all(|dx| {
                 self.columns
                     .get(&IVec2::new(pos.x + dx, pos.z + dz))
-                    .is_some_and(|c| c.loaded == self.column_chunks() && c.tints.is_some())
+                    .is_some_and(|c| c.loaded == self.column_chunks() && ready(c))
             })
         })
     }
@@ -2398,6 +2489,7 @@ impl World {
             .map(local_of)
             .collect();
         Box::new(MeshInput {
+            piston_bases: self.mesh_piston_bases(pos, &neighbors),
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
             light_sources: Some(Box::new(sources)),
@@ -2408,6 +2500,64 @@ impl World {
             pack: crate::resource_pack::models::installed(),
             fluid_detail: self.fluid_detail,
         })
+    }
+
+    /// Capture only retracting sources in the job's padded box. Even a world
+    /// with many distant or unloaded pistons costs at most one region scan.
+    fn mesh_piston_bases(&self, pos: IVec3, neighbors: &Neighborhood) -> Vec<(IVec3, Block)> {
+        use redstone_blocks::MOVING;
+
+        // An ordinary piston move needn't scan an entire chunk on the
+        // main thread. Bound the sparse walk by one layer of a chunk.
+        if let Some(bases) = self.retracting_bases(CHUNK_SIZE * CHUNK_SIZE) {
+            let origin = pos * CHUNK_SIZE_I;
+            let lo = origin - IVec3::splat(MARGIN as i32);
+            let hi = origin + IVec3::splat(CHUNK_SIZE_I + MARGIN as i32);
+            return bases
+                .filter(|&(p, _)| p.cmpge(lo).all() && p.cmplt(hi).all() && self.get_block(p) == Some(MOVING))
+                .map(|(p, base)| (p - origin, base))
+                .collect();
+        }
+        self.scan_mesh_piston_bases(pos, neighbors)
+    }
+
+    fn scan_mesh_piston_bases(&self, pos: IVec3, neighbors: &Neighborhood) -> Vec<(IVec3, Block)> {
+        use redstone_blocks::MOVING;
+
+        let mut bases = Vec::new();
+        let span = |i: usize| {
+            let (_, start, len) = MESH_SEGMENTS[i % 3];
+            start..start + len
+        };
+        for (i, chunk) in neighbors.iter().enumerate() {
+            let Some(data) = chunk.as_deref() else { continue };
+            // Byte IDs cannot include MOVING. Skip palettes without it and
+            // inspect dense storage only within the rows the job reads.
+            let candidate = match data {
+                ChunkData::Bytes(_) => false,
+                ChunkData::Dense(_) => true,
+                _ => data.contains(MOVING),
+            };
+            if !candidate {
+                continue;
+            }
+            let offset = mesh_offset(i) * CHUNK_SIZE_I;
+            for y in span(i / 9) {
+                for z in span(i / 3) {
+                    for x in span(i) {
+                        if data.get(x, y, z) != MOVING {
+                            continue;
+                        }
+                        let local = offset + IVec3::new(x as i32, y as i32, z as i32);
+                        let p = pos * CHUNK_SIZE_I + local;
+                        if let Some(base) = self.block_with_piston_base(p).filter(|&b| b != MOVING) {
+                            bases.push((local, base));
+                        }
+                    }
+                }
+            }
+        }
+        bases
     }
 
     /// A light snapshot can affect corner samples in adjacent chunks. Bump
@@ -2561,10 +2711,16 @@ impl World {
             let own = (!self.spectator_view).then_some(center);
             own.into_iter().chain(self.view_centers.iter().copied()).collect()
         };
+        // One ring of neighbours for the outermost meshes. Use only the
+        // loading eye's disc: the nearest eye may be a passive spectator
+        // and must not fill in the corners of this bounding square.
+        let load_radius = self.render_distance as f32 + 1.5;
         for c in views {
             for dz in -r..=r {
-                let row = (-r..=r).map(|dx| column_of(c) + IVec2::new(dx, dz));
-                columns.extend(row.filter(|&c| self.in_load_range(at(c))));
+                let row = (-r..=r).map(|dx| IVec2::new(dx, dz));
+                columns.extend(
+                    row.filter(|d| d.length_squared() as f32 <= load_radius * load_radius).map(|d| column_of(c) + d),
+                );
             }
         }
         let r = self.agent_radius;
@@ -2703,6 +2859,7 @@ impl World {
         generated: Option<GeneratedFeatures>,
         light: InstallLight,
     ) {
+        self.structure_blocks.no_corners.remove(&pos);
         // Saved portal blocks from before the `axis` state get theirs.
         let mut data = if modified { self.axis_legacy_portals(pos, data) } else { data };
         // And tall dry grass from before v1.14 loses its upper half, as what
@@ -2877,18 +3034,32 @@ impl World {
         self.update_players(player, &[]);
     }
 
-    /// Stream the host view and the union of agents' smaller simulation ranges.
-    /// Agent-only chunks remain unmeshed outside the host's view distance.
     /// Other players seen in split-screen views: their surroundings load and
     /// mesh at the render distance too (applied on the next update).
     pub fn set_viewers(&mut self, viewers: &[DVec3]) {
-        let mut centers: Vec<_> = viewers.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
-        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        centers.dedup();
-        if centers != self.view_centers {
-            self.view_centers = centers;
+        self.set_split_viewers(viewers, &[]);
+    }
+
+    /// `passive` spectators add no loading tickets, as for the main view.
+    pub fn set_split_viewers(&mut self, viewers: &[DVec3], passive: &[DVec3]) {
+        let centers = |points: &[DVec3]| {
+            let mut centers: Vec<_> = points.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
+            centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+            centers.dedup();
+            centers
+        };
+        let (views, passive) = (centers(viewers), centers(passive));
+        if views != self.view_centers || passive != self.passive_views {
+            self.view_centers = views;
+            self.passive_views = passive;
             self.center = None;
         }
+    }
+
+    /// Share the in-flight budget among visible levels. Jobs already
+    /// queued keep the result channel of the level that issued them.
+    pub fn set_stream_shares(&mut self, levels: u32) {
+        self.stream_shares = levels.max(1);
     }
 
     /// v1.10 Track 6 (PLY-03d): whether the host's view is a spectator's
@@ -2904,13 +3075,13 @@ impl World {
 
     pub fn update_players(&mut self, player: DVec3, agents: &[DVec3]) {
         self.set_simulation_players(std::iter::once(player).chain(agents.iter().copied()));
-        let mut centers: Vec<_> = agents.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
-        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        centers.dedup();
-        if centers != self.agent_centers {
-            self.agent_centers = centers;
-            self.center = None;
-        }
+        self.update_viewed(player, agents);
+    }
+
+    /// Stream around the first eye and any split views without making
+    /// that eye a host for simulation. The level tick registers players.
+    pub fn update_viewed(&mut self, player: DVec3, agents: &[DVec3]) {
+        self.set_player_centers(agents);
         let center = chunk_of(player.floor().as_ivec3());
         if self.center != Some(center) {
             self.recenter(center);
@@ -2940,7 +3111,7 @@ impl World {
                 }
             }
         }
-        let threads = self.workers.threads;
+        let threads = self.worker_threads();
         let rows = self.column_chunks() as usize;
         let queued = self.column_queue.after_frame(self.gen_in_flight.len() / rows, threads, COLUMN_QUEUE) * rows;
         let cap = self.mesh_queue.after_frame(self.mesh_in_flight, threads, MESH_QUEUE);
@@ -2976,7 +3147,7 @@ impl World {
         let frame = self.streamed.replace(now).map_or(std::time::Duration::ZERO, |last| now - last);
         let settled = match self.stream_light_budget {
             Some(budget) => {
-                let share = (frame / LIGHT_FRAME_SHARE).min(budget * LIGHT_BUDGET_STRETCH);
+                let share = (frame / LIGHT_FRAME_SHARE / self.stream_shares).min(budget * LIGHT_BUDGET_STRETCH);
                 self.update_block_light_within(budget.max(share))
             }
             None => {
@@ -3102,12 +3273,17 @@ impl World {
     /// Like [`World::raycast`], with the exact point where the ray meets the
     /// block's outline (Java's `BlockHitResult.getLocation`).
     pub fn raycast_hit(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, false)
+        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, None)
     }
 
     /// `ScaffoldingBlock.getShape` is a full cube while holding scaffolding.
     pub fn raycast_scaffolding(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
-        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, true)
+        self.raycast_by(origin, dir, max_dist, Block::is_targetable, false, Some(scaffolding::SCAFFOLDING))
+    }
+
+    /// `LightBlock.getShape` has an outline only for a player holding light.
+    pub fn raycast_light(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
+        self.raycast_by(origin, dir, max_dist, |b| b.is_light() || b.is_targetable(), false, Some(Block::LIGHT))
     }
 
     /// The selection outline of the block at `p`: min and max corners
@@ -3125,6 +3301,7 @@ impl World {
     /// Visit the boxes of the selection shape without flattening a stair,
     /// connected pane or fence into one rectangular prism.
     pub fn outline_parts(&self, p: IVec3, mut visit: impl FnMut(glam::Vec3, glam::Vec3)) {
+        use crate::physics::BlockSource;
         use glam::Vec3;
         let Some(b) = self.get_block(p) else { return visit(Vec3::ZERO, Vec3::ONE) };
         if b == frog_blocks::FROGSPAWN {
@@ -3151,9 +3328,9 @@ impl World {
                 return visit(a.as_vec3(), c.as_vec3());
             }
         }
-        let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
+        let neighbour = |f: block::Facing| self.shape_neighbour(b, p + f.offset());
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);
-        let above = shape::Above::read(b, |d| self.get_block(p + d).unwrap_or(Block::AIR));
+        let above = shape::Above::read(b, |d| self.shape_neighbour(b, p + d));
         let boxes = shape::outline_with(b, neighbour, below, above);
         if boxes.as_slice().is_empty() {
             visit(Vec3::ZERO, Vec3::ONE);
@@ -3182,7 +3359,7 @@ impl World {
                 b.is_targetable() || b == Block::WATER || b == Block::LAVA || b.is_waterlogged() || bubble::is_column(b)
             },
             true,
-            false,
+            None,
         )
         .map(|h| (h.cell, h.normal))
     }
@@ -3191,7 +3368,7 @@ impl World {
     /// (`ClipContext.Fluid.ANY`).
     pub fn raycast_fluids(&self, origin: DVec3, dir: DVec3, max_dist: f64) -> Option<BlockHit> {
         let hits = |b: Block| b.is_targetable() || b.is_fluid() || b.is_waterlogged() || bubble::is_column(b);
-        self.raycast_by(origin, dir, max_dist, hits, true, false)
+        self.raycast_by(origin, dir, max_dist, hits, true, None)
     }
 
     /// DDA traversal stopping at the first cell `hits` accepts whose shape
@@ -3205,7 +3382,7 @@ impl World {
         max_dist: f64,
         hits: impl Fn(Block) -> bool,
         sources: bool,
-        holding_scaffolding: bool,
+        full_outline: Option<Block>,
     ) -> Option<BlockHit> {
         if !origin.is_finite() || !dir.is_finite() || !max_dist.is_finite() || max_dist < 0.0 || dir == DVec3::ZERO {
             return None;
@@ -3240,7 +3417,7 @@ impl World {
                 && hits(b)
                 && cell.y >= self.min_y()
             {
-                let mut intersection = if holding_scaffolding && scaffolding::is_scaffolding(b) {
+                let mut intersection = if full_outline.is_some_and(|held| b.base() == held) {
                     crate::physics::ray_aabb_face(origin, dir, cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE)
                 } else {
                     crate::physics::ray_shape(self, cell, origin, dir)
@@ -3288,6 +3465,113 @@ mod tests {
     use super::*;
     use crate::player::{MoveInput, Player};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_capture_waits_for_loaded_neighbours_but_a_spectator_cannot_request_new_ones() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        w.set_spectator_view(true);
+        w.load_test_column(IVec2::ZERO, 64);
+        w.update_block_light();
+        assert!(!w.view_streamed());
+        w.recenter(home);
+        assert!(w.chunks_awaiting_mesh() > 0);
+        assert!(w.view_meshed(), "no ticket for the neighbouring columns");
+        for x in -1..=1 {
+            for z in -1..=1 {
+                if (x, z) != (0, 0) {
+                    w.load_test_column(IVec2::new(x, z), 64);
+                }
+            }
+        }
+        w.update_block_light();
+        assert!(w.view_streamed());
+        assert!(!w.view_meshed(), "the centre can now be meshed");
+        w.set_background(true);
+        w.set_background(false);
+        assert!(!w.view_streamed(), "no stream since the view reopened");
+    }
+
+    #[test]
+    fn a_passive_split_eye_draws_loaded_chunks_without_extending_the_load_list() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        let corner = IVec3::new(4, 2, 4);
+        let at = |c: IVec3| c.as_dvec3() * f64::from(CHUNK_SIZE_I);
+        w.recenter(home);
+        let before = w.load_list.clone();
+        w.set_split_viewers(&[], &[at(corner)]);
+        w.recenter(home);
+        assert!(w.in_mesh_range(corner) && w.in_keep_range(corner));
+        assert!(!w.load_list.contains(&corner));
+        assert_eq!(w.load_list.len(), before.len());
+        assert!(w.load_list.iter().all(|p| before.contains(p)));
+        w.set_spectator_view(true);
+        w.recenter(home);
+        assert!(w.load_list.is_empty());
+        w.set_split_viewers(&[at(corner)], &[]);
+        w.recenter(home);
+        assert!(w.load_list.contains(&corner) && !w.load_list.contains(&home));
+    }
+
+    #[test]
+    fn a_viewed_level_keeps_only_the_landing_areas_after_a_long_trip() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        // Squaring a difference of 65,536 chunks used to wrap to zero.
+        let far = home + IVec3::X * 65_536;
+        let at = far.as_dvec3() * f64::from(CHUNK_SIZE_I);
+        w.set_player_centers(&[at]);
+        w.recenter(home);
+        assert!(w.in_keep_range(far));
+        assert!(!w.in_mesh_range(far));
+        assert!(w.priority(far) > w.priority(home));
+        w.set_viewers(&[at]);
+        w.recenter(home);
+        assert!(w.in_mesh_range(home) && w.in_mesh_range(far));
+        w.set_viewers(&[]);
+        w.recenter(far);
+        assert!(!w.in_keep_range(home));
+    }
+
+    #[test]
+    fn a_viewed_level_streams_without_registering_a_host_and_remeshes_on_reopen() {
+        let generator = Arc::new(Generator::with_generation(7, terrain::Dimension::Overworld, terrain::Generation::V1));
+        let mut w = World::new(generator, Default::default(), 2);
+        let all = w.worker_threads();
+        let pos = DVec3::new(512.5, 80., 512.5);
+        let center = chunk_of(pos.floor().as_ivec3());
+        w.set_simulation_players_with_host(None, [pos], [false, false]);
+        w.set_background(true);
+        for _ in 0..2 {
+            w.set_background(false);
+            assert!(w.take_mesh_reset());
+            assert!(!w.take_mesh_reset());
+            w.set_stream_shares(2);
+            assert_eq!(w.worker_threads(), all.div_ceil(2));
+            let deadline = Instant::now() + Duration::from_secs(40);
+            let mut uploaded = false;
+            loop {
+                w.update_viewed(pos, &[pos]);
+                for (p, mesh) in w.drain_mesh_updates() {
+                    uploaded |= p == center && mesh.is_some();
+                }
+                if w.pending_jobs() == 0 && w.dirty.is_empty() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "viewed level never settled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(uploaded && w.simulation_host_away && w.simulation_host.is_none());
+            assert!(!w.is_loaded(IVec3::new(0, 80, 0)));
+            w.set_background(false);
+            assert!(!w.take_mesh_reset(), "a continuous view retains its terrain");
+            w.set_background(true);
+            w.update_background();
+            assert_eq!(w.worker_threads(), all);
+            assert!(!w.has_mesh_updates());
+        }
+    }
 
     /// Streams the world around `at` until all jobs are done. Generation 1
     /// terrain: generation 2's springs pour while these scenes run.
@@ -4145,6 +4429,117 @@ mod remesh_tests {
         w.center = Some(IVec3::ZERO);
         w.meshes_enabled = true;
         w
+    }
+
+    #[test]
+    fn queued_mesh_keeps_the_arm_behind_a_retracting_piston_across_a_chunk_border() {
+        use crate::resource_pack::models;
+        use block::Facing;
+        use redstone_blocks as r;
+
+        let files = models::tests::fence_pack().with(
+            "minecraft/blockstates/sticky_piston.json",
+            serde_json::json!({"variants": {"": {"model": "example:block/post"}}}),
+        );
+        let pack = Arc::new(models::bake_all(&files));
+        for (block, pack) in [
+            (Block::COBBLESTONE_WALL, None),
+            (Block::OAK_FENCE, None),
+            (Block::GLASS_PANE, None),
+            (Block::IRON_BARS, None),
+            (Block::OAK_FENCE, Some(pack)),
+        ] {
+            // Face the other way for the pack, so both signed margins are read.
+            let sticky = pack.is_some();
+            let (x, facing) = if sticky { (CHUNK_SIZE_I - 1, Facing::West) } else { (CHUNK_SIZE_I, Facing::East) };
+            let p = IVec3::new(x, 70, 8);
+            let behind = p - facing.offset();
+            let piston = |extended| r::piston(facing as u8, sticky, extended);
+            let mut w = lit_columns();
+            let mut region = Region::default();
+            let mut finish = |mut job: Box<MeshInput>| {
+                job.resolve_light();
+                job.pack = pack.clone();
+                mesh::build(&job, &mut region)
+            };
+            w.edit(behind, block, false);
+            w.update_block_light();
+            let alone = finish(w.mesh_job_input(chunk_of(behind)));
+            w.edit(p, piston(false), false);
+            w.edit(p + IVec3::Z, r::REDSTONE_BLOCK, false);
+            for _ in 0..3 {
+                w.tick_redstone();
+            }
+            w.edit(p + IVec3::Z, Block::AIR, false);
+            w.update_block_light();
+            assert_eq!(w.get_block(p), Some(piston(true)));
+            let extended = finish(w.mesh_job_input(chunk_of(behind)));
+            assert_ne!(extended.face_quads, alone.face_quads, "{block:?} must join the back face");
+            if let Some(pack) = &pack {
+                assert!(pack.blocks.model(piston(true)).is_some());
+                assert_eq!(extended.quads.len(), 12, "the pack's post and single rail");
+            }
+
+            w.tick_redstone();
+            w.update_block_light();
+            assert_eq!(w.get_block(p), Some(r::MOVING));
+            let job = w.mesh_job_input(chunk_of(behind));
+            let base_job = w.mesh_job_input(chunk_of(p));
+            // Sparse and large-machine snapshots use the same signed margin.
+            assert_eq!(job.piston_bases, w.scan_mesh_piston_bases(chunk_of(behind), &job.neighbors));
+            assert_eq!(base_job.piston_bases, w.scan_mesh_piston_bases(chunk_of(p), &base_job.neighbors));
+            assert!(w.mesh_job_input(chunk_of(p) + IVec3::Y).piston_bases.is_empty());
+            // Workers can pick up both snapshots after the piston has landed.
+            w.tick_redstone();
+            w.tick_redstone();
+            assert_eq!(w.get_block(p), Some(piston(false)));
+            assert!(finish(base_job).is_empty(), "the moving renderer owns both piston parts");
+            let moving = finish(job);
+            assert_eq!(moving.face_quads, extended.face_quads, "{block:?}, {facing:?}");
+            assert_eq!(moving.quads, extended.quads, "{block:?}, {facing:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_back_of_the_retracting_source_joins_fences_in_its_chunk() {
+        use redstone_blocks as r;
+
+        let mut w = lit_columns();
+        let p = IVec3::new(8, 70, 8);
+        let east = block::Facing::East as u8;
+        let arm = p + IVec3::X;
+        let pushed = arm + IVec3::X;
+        let back = p - IVec3::X;
+        let fences = [back, p + IVec3::Z, arm - IVec3::Z, pushed + IVec3::Z];
+        for f in fences {
+            w.edit(f, Block::OAK_FENCE, false);
+        }
+        w.edit(p, r::piston(east, true, false), false);
+        w.edit(arm, Block::STONE, false);
+        w.edit(p - IVec3::Y, r::REDSTONE_BLOCK, false);
+        let faces = |m: &MeshData, f: IVec3| {
+            let [x, y, z] = local_of(f).as_uvec3().to_array();
+            m.quads.iter().filter(|q| (q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31) == (x, y, z)).count()
+        };
+        let mut region = Region::default();
+        w.tick_redstone();
+        w.update_block_light();
+        assert_eq!(w.moving_piston(pushed).unwrap().moved, Block::STONE);
+        let extending = mesh::build(&w.mesh_input(chunk_of(p)), &mut region);
+        let joined = faces(&extending, back);
+        assert!(joined > 6);
+        for &f in &fences[1..] {
+            assert_eq!(faces(&extending, f), 6, "only a post by the side, moving head or pushed stone at {f}");
+        }
+        w.tick_redstone();
+        w.tick_redstone();
+        w.edit(p - IVec3::Y, Block::AIR, false);
+        w.tick_redstone();
+        w.update_block_light();
+        assert_eq!(w.moving_piston(arm).unwrap().moved, Block::STONE);
+        let retracting = mesh::build(&w.mesh_input(chunk_of(p)), &mut region);
+        assert_eq!(faces(&retracting, back), joined);
+        assert_eq!(retracting.quads.len(), joined + 3 * 6, "three lone posts and no terrain copy of the piston");
     }
 
     #[test]

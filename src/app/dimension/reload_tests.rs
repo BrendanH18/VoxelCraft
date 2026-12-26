@@ -41,6 +41,8 @@ fn in_flight(game: &mut Game, at: DVec3) -> BTreeMap<String, String> {
         json!([{"pos": p(2.5), "dir": [1.0, 0.0, 0.0], "large": true}]),
         json!([{"pos": p(3.0), "fuse": 3.0}]),
         json!([{"pos": p(3.5), "motion": [0.0, 0.1, 0.0]}]),
+        json!([{"pos": p(3.75), "owner": null, "identity": {"tags": "unowned"}}]),
+        json!([{"pos": p(3.875), "warmup": 240, "yaw": 1.25}]),
         json!([{"pos": p(4.0), "steps": 9}]),
         json!([[at.x, at.y + 4.0, at.z, 0.1, 0.0, 0.0, 1.0, 0.0, 0.0, 3]]),
     ];
@@ -61,7 +63,7 @@ fn flying(game: &Game) -> BTreeMap<String, String> {
 }
 
 /// Waits for the chunk at `at`, with the game standing still.
-fn load(game: &mut Game, at: DVec3) {
+pub(super) fn load(game: &mut Game, at: DVec3) {
     let until = Instant::now() + Duration::from_secs(60);
     while game.world.get_block(at.floor().as_ivec3()).is_none() {
         assert!(Instant::now() < until, "the chunk loads");
@@ -69,6 +71,51 @@ fn load(game: &mut Game, at: DVec3) {
         game.world.update_background();
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+#[test]
+fn display_entities_survive_a_world_restart_and_saving_in_another_dimension() {
+    let f = Folder::new("map-entities");
+    let open = || {
+        let args = ["--screenshot", "unused.png", "--seed", "42", "--world-type", "flat", "--allow-commands"];
+        let args = crate::parse_args_from(args.map(String::from)).unwrap();
+        let installed = Arc::new(Installed::none());
+        let storage = Storage::new(f.0.join("world"));
+        let level = crate::app::read_level(&storage, false).unwrap();
+        let data = WorldData::open(&storage, level, None, &installed).unwrap();
+        Game::start(f.shell(installed, true), &args, &f.0, "world", None, data)
+    };
+    let mut game = open();
+    let at = game.session.player.pos;
+    load(&mut game, at);
+    for line in [
+        "summon marker ~ ~ ~ {data:{stage:2},Tags:[start]}",
+        "summon block_display ~ ~ ~ {block_state:'minecraft:stone'}",
+        "summon item_display ~ ~ ~ {item:{id:'minecraft:diamond'}}",
+        "summon text_display ~ ~ ~ {text:{text:'Enter',color:'gold'}}",
+        "summon interaction ~ ~ ~ {height:2f,interaction:{player:[I;1,2,3,4],timestamp:93L}}",
+    ] {
+        game.run_console_command(line);
+    }
+    assert_eq!(game.mobs.entities.displays.len(), 5);
+    let before = game.dimension_props()["displays"].clone();
+    game.save();
+    drop(game);
+    let mut game = open();
+    load(&mut game, at);
+    assert_eq!(game.dimension_props()["displays"], before);
+    assert!(game.switch_dimension(Dimension::Nether, Arrival::EndSpawn { vel: DVec3::ZERO }));
+    assert!(game.mobs.entities.displays.is_empty());
+    game.save();
+    drop(game);
+    let mut game = open();
+    assert_eq!(game.dimension, Dimension::Nether);
+    assert_eq!(game.overworld_props["displays"], before);
+    assert!(game.switch_dimension(Dimension::Overworld, Arrival::EndSpawn { vel: DVec3::ZERO }));
+    load(&mut game, at);
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
+    assert_eq!(game.mobs.entities.displays.len(), 5);
+    assert_eq!(game.dimension_props()["displays"], before);
 }
 
 #[test]

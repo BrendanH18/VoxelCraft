@@ -246,6 +246,36 @@ fn a_dragons_fireball_passes_its_own_dragon_until_it_has_left() {
     assert_eq!((old.owner, old.left_owner), (None, false));
 }
 
+#[test]
+fn legacy_dragon_shots_can_only_use_a_number_in_their_saved_level() {
+    use super::Hit;
+    use serde_json::json;
+
+    // v1.9 saved only the local number plus one. The second dragon is
+    // missing, and a damaged UUID must not pick the first dragon either.
+    let shots = json!([
+        [0, 81, 0, 0, 0, 0, 0, 0, 0, 3, 17, false, 1],
+        [0, 81, 0, 0, 0, 0, 0, 0, 0, 3, 17, true, 2],
+        [0, 81, 0, 0, 0, 0, 0, 0, 0, 3, 17, false, 1, {"origin_uuid": "broken"}]
+    ]);
+    let batch = vec![("dragon_fireballs".to_string(), shots.to_string())];
+    let mut props = batch.iter().cloned().collect::<std::collections::BTreeMap<_, _>>();
+    props.insert("ender_dragons".into(), r#"[{"pos":[0,80,0]}]"#.into());
+    let mut e = Entities::new(1);
+    e.load_props(&props);
+    let balls = &e.wild_dragons.fireballs;
+    assert_eq!(e.wild_dragons.dragons[0].dragon.portal_cooldown, 0);
+    assert_eq!(balls[0].owner, Some(Hit::Wild(0, Part::Body)));
+    assert!(balls[0].identity.origin_uuid.is_some());
+    assert_eq!(balls[0].identity.origin_uuid, e.wild_dragons.dragons[0].dragon.uuid);
+    assert_eq!(balls[1].owner, None);
+    assert!(balls[1].left_owner);
+    assert_eq!(balls[2].owner, None);
+    e.arrive(&batch, DVec3::Y * 81., None, 0., false);
+    assert_eq!(e.wild_dragons.fireballs.len(), 6);
+    assert!(e.wild_dragons.fireballs[3..].iter().all(|f| f.owner.is_none()));
+}
+
 /// v1.9 Track 6: Java 26.4's `killIfTooHigh`: over the End's top block
 /// (255) plus 30, a dragon fireball is gone.
 #[test]
@@ -269,18 +299,27 @@ fn a_dragon_fireball_over_the_top_plus_thirty_is_gone() {
 #[test]
 fn a_bursting_fireball_throws_breath_about() {
     use crate::particles::{Event, Request};
-    let mut e = Entities::new(1);
-    let from = DVec3::new(0.5, 12.0, 0.5);
-    e.wild_dragons.fireballs.push(DragonFireball::new(from, DVec3::NEG_Y));
     let world = Grid::flat(10);
-    let mut bursts = Vec::new();
-    for _ in 0..40 {
-        e.update(0.05, &world, &ctx());
-        bursts.extend(e.particles.drain().filter_map(|r| match r {
-            Request::Event { pos, event: Event::DragonBreath, .. } => Some(pos.floor()),
-            _ => None,
-        }));
+    for silent in [false, true] {
+        let mut e = Entities::new(1);
+        let from = DVec3::new(0.5, 12.0, 0.5);
+        let mut ball = DragonFireball::new(from, DVec3::NEG_Y);
+        ball.identity.map_data.flags.set(crate::entity::flags::Flag::Silent, silent);
+        e.wild_dragons.fireballs.push(ball);
+        let mut bursts = Vec::new();
+        let mut sounds = Vec::new();
+        for _ in 0..40 {
+            sounds.extend(e.update(0.05, &world, &ctx()).into_iter().filter_map(|ev| match ev {
+                EntityEvent::Sound { sound: MobSound::DragonFireballExplode, pos } => Some(pos),
+                _ => None,
+            }));
+            bursts.extend(e.particles.drain().filter_map(|r| match r {
+                Request::Event { pos, event: Event::DragonBreath, .. } => Some(pos.floor()),
+                _ => None,
+            }));
+        }
+        assert!(e.wild_dragons.fireballs.is_empty() && e.wild_dragons.clouds.len() == 1);
+        assert_eq!(bursts, [DVec3::new(0.0, 10.0, 0.0)]);
+        assert!(sounds.into_iter().eq((!silent).then_some(DVec3::new(0.5, 10.5, 0.5))));
     }
-    assert!(e.wild_dragons.fireballs.is_empty() && e.wild_dragons.clouds.len() == 1);
-    assert_eq!(bursts, [DVec3::new(0.0, 10.0, 0.0)]);
 }

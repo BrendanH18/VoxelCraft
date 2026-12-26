@@ -308,7 +308,7 @@ fn an_agents_respawn_command_goes_where_every_player_respawns() {
     drop(game);
     let _ = std::fs::remove_dir_all(dir);
 
-    // In a debug world, on the grid.
+    // In a debug world, above the barrier floor or on the grid.
     let f = Folder::new("standing-agent-debug");
     let mut game = start(&f, 42, &["--world-type", "debug_all_block_states"]);
     let host = game.session.player.pos;
@@ -316,7 +316,8 @@ fn an_agents_respawn_command_goes_where_every_player_respawns() {
     game.default_mode = GameMode::Survival;
     cli_request(&mut game, "observe");
     let at = respawn(&mut game);
-    assert_eq!(Some(at), game.debug_arrival(GameMode::Survival));
+    assert!([61.0, 71.0].contains(&at.y), "{at}");
+    assert!(game.world.get_block(at.floor().as_ivec3() - IVec3::Y).is_some_and(Block::is_solid));
 }
 
 /// `ServerPlayer.tick`: a dead camera is let go of.

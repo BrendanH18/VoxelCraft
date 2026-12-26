@@ -139,7 +139,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            let (active, persistent) = (m.simulation_active && m.alive(), m.persistent);
+            let (active, persistent) = (m.ticking() && m.alive(), m.persistent);
             let Some(s) = m.endermite.as_mut().filter(|_| active) else {
                 i += 1;
                 continue;
@@ -163,7 +163,7 @@ impl Entities {
             let at = self
                 .mobs
                 .iter()
-                .find(|o| o.uid == foe && o.alive() && o.simulation_active)
+                .find(|o| o.uid == foe && o.alive() && o.ticking())
                 .filter(|o| o.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
                 .map(|o| (o.pos, o.shape(), o.eye_height()));
             let s = self.mobs[i].endermite.as_mut().unwrap();
@@ -187,7 +187,7 @@ impl Entities {
         let mites: Vec<DVec3> = self
             .mobs
             .iter()
-            .filter(|m| m.kind == MobKind::Endermite && m.alive() && m.simulation_active)
+            .filter(|m| m.kind == MobKind::Endermite && m.alive() && m.ticking())
             .map(|m| m.pos)
             .collect();
         for m in &mut self.mobs {

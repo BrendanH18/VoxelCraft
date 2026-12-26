@@ -83,7 +83,7 @@ impl Game {
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
         picked |= self.mobs.entities.take_tridents(id, player, shape, creative, inventory);
-        for stack in self.mobs.entities.take_arrow_stacks(id, player, inventory) {
+        for stack in self.mobs.entities.take_arrow_stacks(id, player, creative, inventory) {
             picked = true;
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {
@@ -204,13 +204,29 @@ impl Game {
         voxelcraft::session::storage::toss_cursor(&mut self.session, &mut self.mobs.entities, one)
     }
 
+    /// The free-standing model pass shares the entity outline mask.
+    pub(super) fn model_outline(
+        &self,
+        data: crate::entity::flags::MapData,
+        uuid: crate::entity::holder::Uuid,
+    ) -> Option<[u8; 3]> {
+        data.has(crate::entity::flags::Flag::Glowing)
+            .then(|| if uuid.is_some() { self.scoreboard.outline_rgb(&uuid.to_string()) } else { [255; 3] })
+    }
+
     /// Spinning, bobbing models for nearby dropped items: a small cube for
     /// blocks, a flat icon for everything else, with extra copies for
     /// bigger stacks.
-    pub(super) fn item_models(&self, alpha: f64, camera: DVec3, through: Option<Key>) -> Vec<BlockModel> {
+    pub(super) fn item_models(
+        &self,
+        alpha: f64,
+        camera: DVec3,
+        dial: crate::item::Dial,
+        through: Option<Key>,
+    ) -> Vec<BlockModel> {
         let mut out = Vec::new();
         for (i, item) in self.mobs.entities.items.iter().enumerate() {
-            let far = item.pos.distance_squared(self.session.player.pos) > DRAW_DIST * DRAW_DIST;
+            let far = item.pos.distance_squared(camera) > DRAW_DIST * DRAW_DIST;
             if far || through == Some(Key::Item(i)) {
                 continue;
             }
@@ -218,23 +234,36 @@ impl Game {
             // `ItemEntityRenderer`: `sin(ageInTicks / 10 + bobOffs) * 0.1 + 0.1`.
             let bob = 0.1 + 0.1 * (item.age * 2.0 + item.phase).sin() as f64;
             let light = pos + DVec3::Y * 0.25;
-            self.dropped_models(item.stack, pos, item.age + item.phase, bob, camera, light, &mut out);
+            let start = out.len();
+            let spin = item.age + item.phase;
+            // ItemEntity.getVisualRotationYInDegrees samples the turn
+            // halfway through the tick, measured back from Java's 180°.
+            let yaw = -std::f32::consts::FRAC_PI_2 - (spin + 0.5 / 20.);
+            let owner = dial.on_entity(item.pos, yaw);
+            self.dropped_models(item.stack, pos, spin, bob, camera, Some(owner), light, &mut out);
+            if let Some(rgb) = self.model_outline(item.map_data, item.uuid) {
+                for model in &mut out[start..] {
+                    model.outline = Some(rgb);
+                }
+            }
         }
         // R14 (PRO-07): `VaultRenderer`: the display item at (0.5, 0.4, 0.5)
         // of the vault, turning 10 degrees a tick (`VaultClientData`).
         let spin = (self.started.elapsed().as_secs_f64() * 200.0).to_radians().rem_euclid(std::f64::consts::TAU) as f32;
         for (p, stack) in self.world.vault_displays() {
             let pos = p.as_dvec3() + DVec3::new(0.5, 0.4, 0.5);
-            if pos.distance_squared(self.session.player.pos) <= DRAW_DIST * DRAW_DIST {
+            if pos.distance_squared(camera) <= DRAW_DIST * DRAW_DIST {
                 // Lit as the vault's block is (`lightCoords`): from the open
                 // cell above, not the vault's own solid cell.
                 let light = p.as_dvec3() + DVec3::new(0.5, 1.5, 0.5);
-                self.dropped_models(stack, pos, spin, 0.0, camera, light, &mut out);
+                // VaultRenderer passes no item owner. NeedleDirectionHelper
+                // supplies a constant zero rather than a player's bearing.
+                self.dropped_models(stack, pos, spin, 0.0, camera, None, light, &mut out);
             }
         }
         // v1.0 gap track 6: `--item-review`'s staged item, at rest.
         if let Some((stack, pos, spin)) = self.item_review_drop() {
-            self.dropped_models(stack, pos, spin, 0.0, camera, pos + DVec3::Y * 0.25, &mut out);
+            self.dropped_models(stack, pos, spin, 0.0, camera, Some(dial), pos + DVec3::Y * 0.25, &mut out);
         }
         out
     }
@@ -251,13 +280,17 @@ impl Game {
         spin: f32,
         bob: f64,
         camera: DVec3,
+        dial: Option<crate::item::Dial>,
         light: DVec3,
         out: &mut Vec<BlockModel>,
     ) {
         // v1.8 Track 3: a resource pack's model for a stack on the ground,
         // held by its item entity (`ItemEntityRenderer`).
         use voxelcraft::resource_pack::models as pack;
-        let view = pack::View::new(pack::DisplayContext::Ground, pack::Holder::Thing).of("item");
+        let view = match dial {
+            Some(owner) => pack::View::new(pack::DisplayContext::Ground, pack::Holder::Thing).of("item").at(owner),
+            None => pack::View::new(pack::DisplayContext::Ground, pack::Holder::None),
+        };
         let _view = pack::enter(view);
         let packed = pack::item_kind(&stack) == pack::Kind::Flat;
         // v1.0 gap track 6b: beds, banners, the shield and two plants
@@ -267,8 +300,7 @@ impl Game {
         let block = crate::item::model_block(&stack);
         let icon = match block {
             Some(_) => None,
-            None => crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
-                .or_else(|| crate::item::stack_flat_layer(&stack)),
+            None => crate::item::own_dial_layer(&stack, dial).or_else(|| crate::item::stack_flat_layer(&stack)),
         };
         let size = if block.is_some() { 1.0 } else { 0.5 };
         // v1.0 gap track 6d: a block item through its whole `ground`
@@ -304,6 +336,7 @@ impl Game {
                 glam::Mat4::from_translation((min - camera).as_vec3()) * glam::Mat4::from_rotation_y(-spin) * local
             });
             out.push(BlockModel {
+                outline: None,
                 loose: None,
                 patterns: None,
                 lid: None,

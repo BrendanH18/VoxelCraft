@@ -35,6 +35,7 @@ pub struct Crystal {
     /// v1.12 Track 6: its command tags (`/tag`), saved in the level file's
     /// `crystal_tags` beside `crystal_uuids`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// Feet, block-centred.
     pub pos: DVec3,
     /// Java's `time`: ticks alive, for the spin and bob.
@@ -192,6 +193,7 @@ impl Crystals {
             id,
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             pos,
             age,
             beam,
@@ -266,10 +268,15 @@ impl Crystals {
         if c.invulnerable && !matches!(blow, Blow::Player { creative: true, .. }) {
             return false;
         }
+        self.hit_after_check(id, blow);
+        true
+    }
+
+    /// Physical hits and commands have separate source checks.
+    pub(super) fn hit_after_check(&mut self, id: u32, blow: Blow) {
         if !self.pending.iter().any(|&(i, _)| i == id) {
             self.pending.push((id, blow));
         }
-        true
     }
 
     /// A blast of `power` at `center`: Java hurts every entity within
@@ -324,6 +331,7 @@ impl Crystals {
                 events.push(EntityEvent::Explosion {
                     center: c.pos,
                     power: POWER,
+                    silent: c.map_data.has(super::flags::Flag::Silent),
                     cause,
                     credit_player: blow.player().is_some(),
                 });
@@ -367,6 +375,9 @@ impl Crystals {
             if c.portal_cooldown > 0 {
                 out += &format!(" {}", c.portal_cooldown);
             }
+            if let Some(field) = c.map_data.field().strip_prefix(',') {
+                out += &format!(" {field}");
+            }
         }
         out
     }
@@ -374,7 +385,8 @@ impl Crystals {
     /// Restores [`Crystals::serialize`]'s crystals, skipping broken entries.
     pub fn load(&mut self, text: &str) {
         for entry in text.split(';').filter(|s| !s.is_empty()) {
-            let f: Vec<&str> = entry.split(' ').collect();
+            let mut f: Vec<&str> = entry.split(' ').collect();
+            let data = super::flags::MapData::take_field(&mut f);
             let (&[x, y, z, beam, flags], cooldown) = (f.get(..5).unwrap_or_default(), f.get(5)) else { continue };
             if f.len() > 6 {
                 continue;
@@ -393,8 +405,9 @@ impl Crystals {
             };
             let flags: u8 = flags.parse().unwrap_or(1);
             let id = self.spawn(pos, beam, flags & 1 != 0, flags & 2 != 0);
-            if let (Some(c), Some(cooldown)) = (self.get_mut(id), cooldown.and_then(|t| t.parse().ok())) {
-                c.portal_cooldown = cooldown;
+            if let Some(c) = self.get_mut(id) {
+                c.map_data = data;
+                c.portal_cooldown = cooldown.and_then(|t| t.parse().ok()).unwrap_or_default();
             }
         }
     }
@@ -406,7 +419,7 @@ impl Crystals {
                 .iter()
                 .take(64)
                 .map(|c| {
-                    serde_json::json!([
+                    let mut v = serde_json::json!([
                         c.pos.x,
                         c.pos.y,
                         c.pos.z,
@@ -414,7 +427,13 @@ impl Crystals {
                         c.beam.map(|b| [b.x, b.y, b.z]),
                         c.show_bottom,
                         c.id
-                    ])
+                    ]);
+                    if c.map_data.visual() != Default::default() {
+                        let mut data = serde_json::json!({});
+                        c.map_data.write_look(c.uuid, &mut data);
+                        v.as_array_mut().unwrap().push(data);
+                    }
+                    v
                 })
                 .collect(),
         )
@@ -442,8 +461,9 @@ impl Crystals {
                         });
                         Some(Crystal {
                             id: c.get(6).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-                            uuid: Default::default(),
+                            uuid: super::holder::saved(&c[7]),
                             tags: Default::default(),
+                            map_data: super::flags::MapData::read(&c[7]),
                             pos,
                             age: c.get(3)?.as_u64()? as u32,
                             beam,

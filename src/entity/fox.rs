@@ -643,8 +643,10 @@ impl Entities {
                     a.sleeping = false;
                 }
                 let at = m.pos + DVec3::Y * (m.shape().height * 0.8);
-                self.pending_sounds
-                    .push(super::EntityEvent::Sound { sound: super::MobSound::Fox(Cue::Aggro), pos: at });
+                if !m.silent() {
+                    self.pending_sounds
+                        .push(super::EntityEvent::Sound { sound: super::MobSound::Fox(Cue::Aggro), pos: at });
+                }
             }
         }
     }
@@ -655,7 +657,7 @@ impl Entities {
     /// of `LandRandomPos.getPos(15, 7)`'s spots by `-sectionsToVillage`
     /// becomes its `wantedPos` (its goal at priority 9 takes it).
     pub(super) fn fox_village_stroll<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &super::Ctx) {
-        if ctx.daylight > 0.5 || !self.mobs.iter().any(|m| m.fox.is_some()) {
+        if ctx.bright_for_goals() || !self.mobs.iter().any(|m| m.fox.is_some()) {
             for m in &mut self.mobs {
                 if let Some(s) = m.fox.as_mut() {
                     s.village_stroll = None;
@@ -720,13 +722,14 @@ impl Entities {
         // level's dimension's (the Nether's 0 to 127, the End's 0 to 255).
         // A Nether-biome world outside a dimension (a test) is the Nether.
         let here = self.mobs[i].pos;
-        let dimension = if w.nether_biome_at(here.floor().as_ivec3()).is_some() {
-            crate::world::terrain::Dimension::Nether
-        } else {
-            self.dimension
-        };
+        let dimension =
+            if self.dimension.builtin_code().is_some() && w.nether_biome_at(here.floor().as_ivec3()).is_some() {
+                crate::world::terrain::Dimension::Nether
+            } else {
+                self.dimension
+            };
         let floor = dimension.min_y();
-        let (lo, hi) = (f64::from(floor), f64::from(floor + dimension.logical_height() - 1));
+        let Some((lo, hi)) = dimension.chorus_bounds() else { return false };
         // v1.2 Track 4: `level.noCollision(aabb)` also asks the entities a
         // box collides with (`canBeCollidedWith(null)`: boats, living
         // shulkers, still happy ghasts), as they stand now.

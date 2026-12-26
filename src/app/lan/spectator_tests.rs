@@ -10,7 +10,7 @@ use voxelcraft::entity::mounts::MOB_VEHICLE;
 const AT: DVec3 = DVec3::new(8.5, 200.0, 8.5);
 
 /// Alex, a spectator in the air of the server's world.
-fn spectator(test: &str) -> (PathBuf, Game, Game) {
+fn spectator(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     let (dir, mut host, mut guest) = pair(&format!("spectator-{test}"));
     guest.mouse_grabbed = true;
     let s = &mut host.agents.players.get_mut("Alex").unwrap().agent.session;

@@ -12,7 +12,7 @@ struct Globals {
     // x: night vision strength 0..1, y: Brightness (less Darkness's blend),
     // z: Darkness's pulsing lightmap scale, w: vertical angular pixel size.
     effects: vec4<f32>,
-    // rgb: visual/ambient_light_color; w: use the skyless dimension lightmap.
+    // rgb: visual/ambient_light_color, w: inline dimension type.
     ambient: vec4<f32>,
     // Java's fog: environmental start/end (spherical), render-distance start/end (cylindrical).
     fog: vec4<f32>,
@@ -29,8 +29,13 @@ struct Globals {
     // v1.0 R15b: x: the lightmap's `BlockFactor` (1.4 plus the flicker),
     // y: a Wither boss bar's world darkening.
     lightmap: vec4<f32>,
-    // rgb: `visual/block_light_tint` (#FFD88C).
+    // rgb: visual/block_light_tint, w: Nether cardinal lighting.
     block_tint: vec4<f32>,
+    night_vision_color: vec4<f32>,
+    // xyz: moon direction, w: phase. Stars have their own rotation,
+    // brightness and a flag for explicit sky attributes.
+    moon: vec4<f32>,
+    stars: vec4<f32>,
     // The End's flash, for `sky_background` (sky_common.wgsl). Elsewhere
     // Detailed Sky's inputs, 0 without it (render/air.rs): the eye's height
     // over the sea or the lava sea, dawn mist, unused, lightning flash.
@@ -78,7 +83,7 @@ struct Globals {
     // w: lens flare (0 or 1).
     camera: vec4<f32>,
     // x: colour grading (level), y: heat haze (0 or 1), z: Render Scale, 1
-    // for the whole view, w: unused.
+    // for the whole view, w: reset the camera when this slot changes level.
     look: vec4<f32>,
     // The last frame's view_proj in this frame's camera-relative space, for
     // where a pixel was, without temporal smoothing's jitter. view_proj and

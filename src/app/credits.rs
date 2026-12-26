@@ -66,6 +66,15 @@ pub(super) const TEXT: &[&str] = &[
     "Thank you for playing.",
 ];
 
+/// A player on the way home stays out of the level while their own
+/// screen rolls. A network guest sends an acknowledgement. A controller
+/// player has a timer for just their panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum GuestCredits {
+    Network,
+    Controller(f32),
+}
+
 impl Game {
     /// Starts the credits if this player hasn't seen them. Returns whether
     /// they did, in which case the caller must not leave the End yet.
@@ -101,10 +110,26 @@ impl Game {
 
     /// Scrolls the credits; at the end (or when skipped) the player respawns.
     pub(super) fn update_credits(&mut self, dt: f32) {
+        for i in 0..self.player_trips.len() {
+            let trip = &self.player_trips[i];
+            let Some(GuestCredits::Controller(t)) = trip.credits else { continue };
+            let h = self.view_ui_size(&trip.name).map_or(0.0, |(_, h)| h);
+            self.player_trips[i].credits = (self.pads.seated(&trip.name) && (t + dt) * SPEED <= total_height(h))
+                .then_some(GuestCredits::Controller(t + dt));
+        }
         let Some(t) = &mut self.credits else { return };
         *t += dt;
         if *t * SPEED > total_height(self.ui_size().1 as f32 / self.ui_scale()) {
             self.finish_credits();
+        }
+    }
+
+    pub(super) fn skip_pad_credits(&mut self, name: &str) {
+        if let Some(trip) = self.player_trips.iter_mut().find(|t| t.name == name)
+            && let Some(GuestCredits::Controller(t)) = trip.credits
+            && t >= SKIP_DELAY
+        {
+            trip.credits = None;
         }
     }
 
@@ -125,14 +150,14 @@ impl Game {
         }
         self.set_grab(true);
     }
-
-    pub(super) fn credits_ui(&self, ui: &mut Ui, t: f32) {
-        let (sw, sh) = ui.size();
-        ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 1.0]);
-        draw(ui, t);
-        let hint = "Press Escape to skip";
-        ui.text(sw - Ui::text_width(hint) - 6.0, sh - 12.0, hint, DIM);
-    }
+}
+/// Each local player sees the scroll in their own viewport. The main
+/// menu's version uses just the text over its own background.
+pub(super) fn panel(ui: &mut Ui, t: f32, hint: &str) {
+    let (sw, sh) = ui.size();
+    ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 1.0]);
+    draw(ui, t);
+    ui.text(sw - Ui::text_width(hint) - 6.0, sh - 12.0, hint, DIM);
 }
 
 /// Height of a line: headings are drawn twice as big.

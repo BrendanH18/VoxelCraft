@@ -48,7 +48,12 @@ impl Game {
                 }
             }
         }
-        self.mouse_grabbed = grabbed;
+        // A held hand (or a single mining tap) still has work in the
+        // gameplay tick. Without the virtual grab it cancels item use and
+        // drops queued mining. A screen may already have freed the mouse.
+        if !self.body.left_held && !self.body.right_held && !self.body.mine_pressed {
+            self.mouse_grabbed = grabbed;
+        }
     }
 }
 
@@ -83,6 +88,26 @@ mod tests {
         assert_eq!(game.body.actions.selected, 1);
         assert!(game.debug.switching());
         assert!(!game.mouse_grabbed && game.scripted_keys.is_empty());
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_paused_capture_after_a_key_press_does_not_require_a_game_tick() {
+        use crate::app::ScreenshotState;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("paused-press");
+        game.server = None;
+        game.screenshot = Some("unused.png".into());
+        game.open_menu();
+        game.screenshot_state = ScreenshotState::Pressed(game.client_ticks);
+        // A shared game keeps ticking while the host looks at the menu.
+        assert!(!game.simulation_paused());
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Pressed(game.client_ticks));
+        game.lan.host = None;
+        assert!(game.simulation_paused());
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Settling);
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

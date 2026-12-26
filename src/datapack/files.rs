@@ -3,9 +3,9 @@
 //! one, and tag files merge (`TagLoader.load`: each pack's file adds its
 //! `values`, a `replace` file first clears what the packs below gave).
 //!
-//! Worldgen folders don't apply in VoxelCraft (FE-01 keeps its own terrain
-//! and FE-02 its own structure templates), so their files are counted and
-//! dropped: `dimension`, `dimension_type`, `worldgen/*` and `structure`.
+//! Dimensions can select the game's generators. Those generators keep
+//! their own noise, biomes, features and structures (FE-01, FE-02).
+//! Map-making commands can also load templates and jigsaw pools.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -14,7 +14,34 @@ use serde_json::{Value, json};
 use super::repository::{Location, Repository, VANILLA};
 
 /// Folders under `data/<namespace>/` VoxelCraft leaves out (FE-01, FE-02).
-pub const IGNORED_FOLDERS: [&str; 4] = ["dimension", "dimension_type", "worldgen", "structure"];
+pub const IGNORED_FOLDERS: [&str; 2] = ["worldgen", "structure"];
+
+/// Java 26.4.1's RegistryDataLoader.WORLDGEN_REGISTRIES. Files in
+/// unrelated folders (including a pack's world preset picker entries)
+/// cannot change the terrain a dimension selects. Keep ignoring those
+/// without preventing another pack from adding a level.
+fn defines_terrain(path: &str) -> bool {
+    path.ends_with(".json")
+        && matches!(
+            path.split('/').nth(2),
+            Some(
+                "biome"
+                    | "carver"
+                    | "configured_carver"
+                    | "feature"
+                    | "configured_feature"
+                    | "placed_feature"
+                    | "structure"
+                    | "structure_set"
+                    | "noise_settings"
+                    | "noise"
+                    | "density_function"
+                    | "material_rule"
+                    | "material_condition"
+                    | "multi_noise_biome_source_parameter_list"
+            )
+        )
+}
 
 /// One selected pack's files: `<namespace>/<folder>/<path>` (under `data/`)
 /// to the bytes, overlays applied.
@@ -24,6 +51,9 @@ pub struct LoadedPack {
     files: BTreeMap<String, Vec<u8>>,
     /// Worldgen files left out (FE-01, FE-02).
     pub ignored: usize,
+    /// First ignored terrain definition. A dimension pack relying on a
+    /// replacement biome or noise must never silently get different land.
+    unsupported_terrain: Option<String>,
     /// v1.7 Track 4: the left-out worldgen files that aren't JSON, which
     /// fail Java's registry load ([`DataPacks::validation_problems`]).
     pub broken: Vec<String>,
@@ -47,12 +77,19 @@ impl LoadedPack {
         // v1.8 Track 6: `structure/*.nbt` are the templates `/place
         // template` places; the generator still uses its own.
         let template = folder == "structure" && path.ends_with(".nbt");
-        if IGNORED_FOLDERS.contains(&folder) && !template {
+        let pool = file_id(path, "worldgen/template_pool", ".json").is_some();
+        if IGNORED_FOLDERS.contains(&folder) && !template && !pool {
             self.ignored += 1;
+            if folder == "worldgen" && self.unsupported_terrain.is_none() && defines_terrain(path) {
+                self.unsupported_terrain = Some(format!("{path} in {}", self.id));
+            }
             if path.ends_with(".json") && serde_json::from_slice::<Value>(&bytes).is_err() {
                 self.broken.push(path.to_string());
             }
         } else {
+            if pool && serde_json::from_slice::<Value>(&bytes).is_err() {
+                self.broken.push(path.to_string());
+            }
             self.files.insert(path.to_string(), bytes);
         }
     }
@@ -118,6 +155,35 @@ fn walk(
 pub(crate) fn is_data(rel: &str, overlays: &[String]) -> bool {
     rel.starts_with("data/")
         || overlays.iter().any(|o| rel.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with("/data/")))
+}
+
+impl Repository {
+    /// For the title screen's experimental settings warning. Inspect only
+    /// file names, including selected overlays, without loading the packs
+    /// or publishing a registry. Opening the world still validates them.
+    pub fn has_dimensions(&self) -> bool {
+        self.selected().any(|pack| {
+            let is_stem = |rel: &str| {
+                let data = rel.strip_prefix("data/").or_else(|| {
+                    pack.overlays.iter().find_map(|o| rel.strip_prefix(o.as_str())?.strip_prefix("/data/"))
+                });
+                data.and_then(|p| file_id(p, "dimension", ".json"))
+                    .is_some_and(|id| crate::world::custom_dimension::valid_key(&id))
+            };
+            match &pack.location {
+                Location::BuiltIn => false,
+                Location::Folder(dir) => {
+                    let mut found = Vec::new();
+                    walk(dir, "", &pack.overlays, &mut found, &mut Vec::new());
+                    found.iter().any(|(name, _)| is_stem(name))
+                }
+                Location::Zip(file) => {
+                    crate::resource_pack::zip::Zip::open(file).is_ok_and(|zip| zip.names().any(is_stem))
+                }
+                Location::Mod(m) => crate::mods::packs::has_data_path(m, is_stem),
+            }
+        })
+    }
 }
 
 /// Reads one pack's `data/` tree (`PathPackResources`, `FilePackResources`)
@@ -287,7 +353,7 @@ impl DataPacks {
             let loaded = load_pack(&pack.id, &pack.location, &pack.overlays, &mut |w| warnings.push(w));
             if loaded.ignored > 0 {
                 warnings.push(format!(
-                    "Data pack {} has {} worldgen file(s) (dimension, dimension_type, worldgen, structure); VoxelCraft \
+                    "Data pack {} has {} worldgen file(s) (worldgen, structure); VoxelCraft \
                      keeps its own terrain and structures (FE-01, FE-02) and ignores them",
                     pack.id, loaded.ignored
                 ));
@@ -300,6 +366,10 @@ impl DataPacks {
     /// The selected packs' ids, bottom first.
     pub fn pack_ids(&self) -> impl Iterator<Item = &str> {
         self.packs.iter().map(|p| p.id.as_str())
+    }
+
+    pub(crate) fn unsupported_terrain(&self) -> Option<&str> {
+        self.packs.iter().find_map(|p| p.unsupported_terrain.as_deref())
     }
 
     /// Whether anything above the built-in data is loaded.
@@ -455,7 +525,7 @@ impl DataPacks {
         out
     }
 
-    pub(super) fn check_static_registries(&self, out: &mut Vec<String>) {
+    pub(super) fn check_static_registries(&self, out: &mut Vec<String>) -> crate::world::custom_dimension::Catalog {
         out.extend(self.packs.iter().flat_map(|p| p.broken.iter().map(move |f| format!("{f} in {}", p.id))));
         // Loading a world also reads the static registries. Only the
         // registries VoxelCraft replaces at runtime need the reload check.
@@ -464,6 +534,10 @@ impl DataPacks {
             .filter(|f| !matches!(*f, "dialog" | "dispense_behavior" | "block_sound_set"))
             .collect();
         self.check_registries(&static_folders, out);
+        crate::world::custom_dimension::Catalog::read(self).unwrap_or_else(|e| {
+            out.push(e);
+            Default::default()
+        })
     }
 
     pub(super) fn check_reads(&self, out: &mut Vec<String>) {

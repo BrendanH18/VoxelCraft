@@ -93,8 +93,8 @@ impl Mob {
     /// check, which the skeleton's tracker gained too) the clock runs.
     /// Returns the kind it converted from.
     pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) -> Option<MobKind> {
-        // `ConversionTracker.tick`: alive (mobs have no `NoAI` here).
-        if !self.alive() {
+        // `ConversionTracker.tick` only counts for a live mob with AI.
+        if !self.alive() || self.no_ai() {
             return None;
         }
         let (to, cue) = super::frostbite::freezing_conversion(self.kind)?;
@@ -103,14 +103,10 @@ impl Mob {
                 && !super::frostbite::wears_freeze_immune(self);
         if self.freezing.get_or_insert_with(Default::default).tick(dt, snow) {
             let from = self.kind;
-            self.kind = to;
-            self.freezing = None;
+            self.convert_to(to);
             // R16c: `Skeleton.doFreezeConversion`'s level event 1048; v1.9
             // Track 4: the zombies' 1056, 1041 and 1058.
-            self.cry_after = Some(super::MobSound::Event(cue));
-            // `Mob.convertTo` makes a new entity: full health. SINGLE keeps
-            // identity, equipment, effects and persistence.
-            self.health = self.kind.max_health();
+            self.cry_after = (!self.silent()).then_some(super::MobSound::Event(cue));
             return Some(from);
         }
         None

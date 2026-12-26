@@ -355,7 +355,7 @@ impl Mob {
         if z.village.visited.len() > 15 {
             z.village.visited.remove(0);
         }
-        if ctx.daylight > 0.5 {
+        if ctx.bright_for_goals() {
             return false;
         }
         let Some(sense) = z.sense.clone().filter(|s| s.near) else { return false };

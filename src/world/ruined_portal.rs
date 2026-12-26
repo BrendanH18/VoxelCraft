@@ -266,7 +266,7 @@ impl RuinedPortals {
     }
     fn enabled(g: &Generator) -> bool {
         g.generation >= Generation::V3
-            && matches!(g.dimension, Dimension::Overworld | Dimension::Nether)
+            && matches!(g.shape, Dimension::Overworld | Dimension::Nether)
             && g.allows(StructureSet::RuinedPortals)
     }
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Portal>> {
@@ -387,12 +387,12 @@ impl RuinedPortals {
     fn build_variant(&self, g: &Generator, chunk: IVec2, variant: Variant) -> Option<Portal> {
         // `has_structure/ruined_portal_nether` is `#is_nether`, in an
         // Overworld made of one of its biomes too.
-        let nether = g.dimension == Dimension::Nether || g.foreign_biome().is_some_and(|b| b.nether().is_some());
+        let nether = g.shape == Dimension::Nether || g.foreign_biome().is_some_and(|b| b.nether().is_some());
         if (variant == Variant::Nether) != nether {
             return None;
         }
         let column = |x, z| g.structure_column(x, z);
-        let biome = |p| g.biome_at(p);
+        let biome = |p| g.structure_biome(p);
         let (min_y, snow_level) = (g.dimension.min_y(), g.snow_level());
         let site = Site { nether, min_y, snow_level, column: &column, biome: &biome };
         let layout = self.layout(&site, chunk, variant)?;
@@ -400,7 +400,7 @@ impl RuinedPortals {
         // it decorates the Java chunk holding their middle (see
         // `NetherGen::ruined_portals`), so here, where `nearest` asks, the
         // layout is enough.
-        if g.dimension == Dimension::Nether && g.generation >= Generation::V7 {
+        if g.shape == Dimension::Nether && g.generation >= Generation::V7 {
             return Some(layout.unprocessed());
         }
         // Placement above used Java's base columns. Piece processors operate

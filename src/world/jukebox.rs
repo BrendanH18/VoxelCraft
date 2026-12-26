@@ -555,6 +555,47 @@ impl World {
         self.jukeboxes.boxes.get(&p)
     }
 
+    /// A clone replaces the entity, even on an identical block. Retire the
+    /// old song without advancing its playlist. The copy's block state is
+    /// already in place and Inventory::restore tells comparators.
+    pub(super) fn copy_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) {
+        jukebox.listed = self.get_block(p).is_some_and(playlist_mode);
+        if let Some(old) = self.jukeboxes.boxes.insert(p, jukebox)
+            && old.playing.is_some()
+        {
+            self.jukebox_events.push((p, JukeboxEvent::Stop));
+        }
+    }
+
+    /// JukeboxBlockEntity.loadAdditional loads into a fresh entity for a
+    /// template, but /data can replace a playing disc in a live entity.
+    /// Only a real stop calls onSongChanged. setSongWithoutPlaying leaves
+    /// an existing song alone when no usable elapsed time was supplied.
+    pub(crate) fn load_jukebox(&mut self, p: IVec3, mut jukebox: Jukebox) -> bool {
+        let old = self.jukeboxes.boxes.entry(p).or_default();
+        // Like Inventory::capture, compare the saved data independently
+        // of the playlist_mode cache, which can lag after a chunk load.
+        old.listed = jukebox.listed;
+        let same_disc = matches!((&old.record, &jukebox.record), (Some(a), Some(b)) if a.stacks_with(b));
+        if same_disc {
+            jukebox.playing = jukebox.playing.or(old.playing);
+        }
+        if *old == jukebox {
+            return false;
+        }
+        let stopped = old.playing.is_some() && !same_disc;
+        *old = jukebox;
+        if stopped {
+            // Don't let the outgoing playlist exchange items with the
+            // chest during a data load.
+            self.jukebox_events.push((p, JukeboxEvent::Stop));
+            self.redstone_changed(p);
+        } else {
+            self.container_changed(p);
+        }
+        true
+    }
+
     /// Whether the jukebox at `p` is playing a song (`isSignalSource`).
     pub fn jukebox_playing(&self, p: IVec3) -> bool {
         self.jukebox(p).is_some_and(|j| j.playing.is_some())
@@ -648,7 +689,7 @@ impl World {
         in_tag
             && super::chest::is_chest(block)
             && chest.is_none_or(|s| s.ty == super::double_chest::ChestType::Single)
-            && self.chest(above).is_some()
+            && self.chests.contains_key(&above)
     }
 
     /// v1.10 Track 7: the slots of the playlist container above the
@@ -657,7 +698,7 @@ impl World {
     fn playlist_slots(&self, p: IVec3) -> Option<&[Option<Stack>]> {
         let above = p + IVec3::Y;
         let size = super::chest::block_slots(self.get_block(above)?);
-        Some(&self.chest(above)?.slots[..size])
+        Some(&self.chests.get(&above)?.slots[..size])
     }
 
     /// `JukeboxBlockEntity.shouldLoop`: the record is a disc and the
@@ -760,7 +801,7 @@ impl World {
         self.set_jukebox_playlist(p, next.map(|i| i as i32));
         match next {
             Some(i) => {
-                self.set_chest_slot(above, i, record);
+                self.set_block_chest_slot(above, i, record);
                 self.set_the_item(p, disc);
             }
             None if replay => self.set_the_item(p, record),
@@ -808,7 +849,9 @@ impl World {
                 }
             }
         } else if is_jukebox(new) {
-            self.jukeboxes.boxes.entry(p).or_default();
+            // getTicker follows the placed state even when known-shape
+            // placement skips sampling the chest and supplies no NBT.
+            self.jukeboxes.boxes.entry(p).or_default().listed = playlist_mode(new);
         }
     }
 

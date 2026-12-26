@@ -13,7 +13,7 @@ use glam::{DVec3, IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
 use super::BlockModel;
-use super::block_model::BlockVertex;
+use super::block_model::{BlockVertex, FACE_SHADE, FaceLight};
 use crate::entity::model::EntityVertex;
 use crate::world::World;
 use crate::world::block::Block;
@@ -70,20 +70,17 @@ pub fn models(world: &World, camera: DVec3) -> Vec<SignModel> {
     out
 }
 
-/// Face shading by the face a baked face is shaded as, ordered +X, -X, +Y,
-/// -Y, +Z, -Z (as in `chunk.wgsl`).
-const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
-
 /// Triangles of `models`, camera-relative, for the block model pass.
 pub fn vertices(models: &[SignModel], camera: DVec3, out: &mut Vec<BlockVertex>) {
     for m in models {
         let origin = (m.cell.as_dvec3() - camera).as_vec3();
         for f in &m.faces {
+            let layer = FaceLight::Block(f.shade).layer(f.layer);
             for i in [0, 1, 2, 2, 3, 0] {
                 out.push(BlockVertex {
                     pos: (origin + Vec3::from_array(f.corners[i])).to_array(),
                     uv: f.uv[i],
-                    layer: u32::from(f.layer),
+                    layer,
                     light: [m.sky_light, FACE_SHADE[f.shade.min(5)], m.block_light],
                     tint: [255; 4],
                 });
@@ -465,6 +462,7 @@ pub fn shelf_items(world: &World, camera: DVec3, out: &mut Vec<BlockModel>) {
                 * Mat4::from_translation(Vec3::new(0.0, -(low + high) / 2.0, 0.0))
                 * local;
             out.push(BlockModel {
+                outline: None,
                 loose: None,
                 patterns: None,
                 lid: None,
@@ -570,8 +568,11 @@ mod tests {
             // sign texture.
             assert_eq!(v.len(), model.faces.len() * 6, "{mount:?}");
             let hanging = matches!(mount, Mount::Hanging { .. } | Mount::WallHanging { .. });
-            let layer = u32::from(voxelcraft::content::big_art::sign_layer(Kind::Cherry as u8, hanging));
-            assert!(!v.is_empty() && v.iter().all(|p| p.layer == layer), "{mount:?}");
+            let layer = voxelcraft::content::big_art::sign_layer(Kind::Cherry as u8, hanging);
+            assert!(!v.is_empty() && v.iter().all(|p| p.layer as u16 == layer), "{mount:?}");
+            for (face, quad) in model.faces.iter().zip(v.as_chunks::<6>().0) {
+                assert!(quad.iter().all(|p| p.layer >> 16 == face.shade as u32 + 1), "{mount:?}");
+            }
             // A turned body may reach past its cell only by the standing
             // board's diagonal overhang.
             for p in &v {

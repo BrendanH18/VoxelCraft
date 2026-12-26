@@ -187,6 +187,16 @@ pub struct PlayerView {
     pub saturation: f32,
 }
 
+/// Mob NBT kept by gameplay tables, separate from the `flags` predicate.
+/// The compound is only materialized when a predicate or function asks.
+#[derive(Clone, Copy, Debug)]
+pub struct MobFlagView {
+    pub flags: crate::entity::flags::Flags,
+    pub portal_cooldown: u16,
+    pub can_pick_up_loot: bool,
+    pub persistent: bool,
+}
+
 /// An entity as a predicate sees it, taken from the game by the caller.
 /// `handle` is the caller's own reference, given back to [`Env`] for the
 /// data that is costly to take (NBT, advancements, recipes).
@@ -212,6 +222,7 @@ pub struct EntityView {
     pub tags: Vec<String>,
     pub team: Option<String>,
     pub flags: Flags,
+    pub mob_flags: Option<MobFlagView>,
     pub equipment: [Option<Stack>; 8],
     pub effects: Vec<EffectView>,
     pub player: Option<PlayerView>,
@@ -316,8 +327,8 @@ pub trait Env {
     fn block_slot(&self, _p: IVec3, _i: i32) -> Option<Option<Stack>> {
         None
     }
-    fn entity_nbt(&self, _entity: &EntityView) -> Option<crate::nbt::Compound> {
-        None
+    fn entity_nbt(&self, entity: &EntityView) -> Option<crate::nbt::Compound> {
+        entity.mob_flags.map(|_| entity.snapshot_data())
     }
     /// A command-backed context has the live server's selectors and
     /// styled scores. Gameplay tables can instead use their entity views.

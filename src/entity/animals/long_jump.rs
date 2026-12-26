@@ -307,6 +307,48 @@ mod tests {
     use crate::entity::MobKind;
     use crate::physics::test_util::Grid;
 
+    #[test]
+    fn silent_goats_launch_and_land_without_muting_their_neighbours() {
+        use crate::entity::{Ctx, Entities, EntityEvent, MobSound, flags::Flag};
+        let w = Grid::flat(64);
+        let ctx = Ctx {
+            players: vec![],
+            spawning: false,
+            raining: false,
+            daylight: 1.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let mut e = Entities::new(7);
+        let at = DVec3::new(0.5, 64.0, 0.5);
+        // Both goats are one tick from launch. The silent one acts second.
+        for (pos, silent) in [(at, false), (at + DVec3::Z * 3.0, true)] {
+            e.spawn(MobKind::Goat, pos);
+            let m = e.mobs.last_mut().unwrap();
+            m.on_ground = true;
+            m.flags.set(Flag::Silent, silent);
+            let a = m.animal.as_mut().unwrap();
+            a.screaming = silent;
+            a.ram_cooldown = 10.0;
+            a.jump_cooldown = 0.0;
+            a.long_jump = Some(Box::new(LongJump {
+                candidates: vec![],
+                initial: pos,
+                tries: TRIES,
+                chosen: Some((DVec3::new(0.2, 0.8, 0.0), pos.floor().as_ivec3() + IVec3::X * 4)),
+                prepared: PREPARE - 1,
+                left: TIMEOUT,
+            }));
+        }
+        let mut events = vec![];
+        e.tick_animal_lifecycle(0.05, &w, &ctx, &mut events);
+        assert!(e.mobs.iter().all(Mob::goat_long_jumping));
+        e.tick_animal_lifecycle(0.05, &w, &ctx, &mut events);
+        assert!(e.mobs.iter().all(|m| !m.goat_long_jumping()));
+        let sound = |cue| EntityEvent::Sound { sound: MobSound::Goat(cue), pos: at };
+        assert_eq!(events, [sound(Cue::LongJump), sound(Cue::Step)]);
+    }
+
     /// The arc: Java's vector for a goat four blocks from a spot two up
     /// clears open air, lands near the spot under 0.08 gravity, and stays
     /// within 1.5 blocks a tick; a wall in the way refuses it.

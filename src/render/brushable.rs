@@ -40,13 +40,14 @@ pub fn emerging_items(world: &World, camera: DVec3, range: f64, out: &mut Vec<Bl
         let block = stack.item.block().filter(|b| !b.flat_icon());
         let icon = match block {
             Some(_) => None,
-            None => stack.item.flat_layer(),
+            None => crate::item::stack_flat_layer(&stack),
         };
         // Java turns 75° then 11° (plus 90° on the east-west axis) about +Y;
         // a positive `BlockModel` yaw turns the other way.
         let degrees = 75.0 + 11.0 + if face.x != 0 { 90.0 } else { 0.0 };
         let centre = cell.as_dvec3() + translation(face, dust) + DVec3::new(0.0, 0.5, 0.0);
         out.push(BlockModel {
+            outline: None,
             loose: None,
             patterns: None,
             lid: None,

@@ -159,13 +159,20 @@ fn the_dragon_turns_bubble_columns_to_water_and_they_re_form() {
     for y in 1..=4 {
         w.edit(base + IVec3::Y * y, Block::WATER, false);
     }
-    for _ in 0..8 {
-        w.tick_fluids(0.25);
+    for _ in 0..20 {
+        w.tick_block_ticks();
+        w.tick_fluids(0.05);
     }
     let at = base + IVec3::Y * 2;
     assert!(is_column(w.get_block(at).unwrap()), "the column stands");
     w.break_blocks(&[at]);
     assert_eq!(w.get_block(at), Some(Block::WATER), "a water source, as `removeBlock` leaves");
-    w.tick_fluids(0.25);
+    for _ in 0..4 {
+        w.tick_block_ticks();
+        w.tick_fluids(0.05);
+    }
+    assert_eq!(w.get_block(at), Some(Block::WATER), "the repair needs five block ticks");
+    w.tick_block_ticks();
+    w.tick_fluids(0.05);
     assert!(is_column(w.get_block(at).unwrap()), "and the column re-forms through it");
 }

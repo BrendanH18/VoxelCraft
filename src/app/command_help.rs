@@ -132,7 +132,7 @@ fn forms(root: &str, level: PermissionLevel, caller: Caller<'_>) -> &'static [&'
 
         // Desktop commands.
         "catalog" => &["[<query>]"],
-        "dimension" => &["(overworld|nether|end)"],
+        "dimension" => &["(overworld|nether|end|<namespace:path>)"],
         "observe" => &["[0..2]"],
         "players" => &[""],
         "pvp" => &["(on|off)"],
@@ -277,7 +277,7 @@ fn forms(root: &str, level: PermissionLevel, caller: Caller<'_>) -> &'static [&'
             "players display (name|numberformat) <targets> <objective> [<value>]",
         ],
         "setblock" => &["<pos> <block> [destroy|keep|replace|strict]"],
-        "setworldspawn" => &["[<pos>]"],
+        "setworldspawn" => &["[<pos> [<yaw> <pitch>]]"],
         "spawnpoint" if server => &["<targets> [<pos> [<yaw> <pitch>]]"],
         "spawnpoint" => &["[<targets> [<pos> [<yaw> <pitch>]]]"],
         "spectate" if server => &["<target> <player>"],

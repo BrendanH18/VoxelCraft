@@ -1,4 +1,5 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
+mod dimensions;
 pub mod headless;
 pub mod latency;
 pub mod maps;
@@ -21,6 +22,7 @@ use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
     chunk::{CHUNK_VOLUME, ChunkData},
+    custom_dimension,
     terrain::{Dimension, Generator},
     world_type::{self, WorldOptions},
 };
@@ -89,7 +91,9 @@ use glam::IVec3;
 /// player is using, sees through and waits on (Tracks 6, 7 and 9), more of
 /// how a mob looks (Tracks 10 to 12) and an evoker's fangs, so a v1.13 peer
 /// is refused.
-pub const PROTOCOL: u16 = 24;
+/// 25: v1.15: dimension definitions, map-making blocks, the operator
+/// editors and new entity state.
+pub const PROTOCOL: u16 = 25;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -205,10 +209,14 @@ pub enum Packet {
         player: String,
         bytes: Vec<u8>,
     },
+    /// Save a jigsaw's settings and, optionally, generate from them (tag 41).
+    Jigsaw(String),
     /// v1.5: a guest's command block edit (`ServerboundSetCommandBlockPacket`
     /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
     /// 32,500-character command is far over a `Command`'s 1024 bytes.
     CommandBlock(String),
+    /// One edit of a host-opened structure block, including its serial.
+    StructureBlock(String),
     /// v1.6 Track 5: an ordered part of the host's scoreboard (the JSON a
     /// state snapshot's `scoreboard` key carries) when it is too large for
     /// one snapshot. The guest applies it once the `last` part arrives.
@@ -335,8 +343,12 @@ pub enum Packet {
     /// has nothing against ([`mods`]). Tag 62.
     HostMods(mods::ModList),
     /// v1.13 Track 11: the guest's mods, its answer to
-    /// [`Packet::HostMods`]. The host's is [`Packet::Welcome`]. Tag 63.
+    /// [`Packet::HostMods`]. Tag 63.
     GuestMods(mods::ModList),
+    /// v1.15: the host's resolved dimension definitions, once after the
+    /// mods agree and before the first [`Packet::Welcome`]. Tag 43.
+    /// Only a joining guest may register the contents.
+    Dimensions(String),
     /// v1.13 Track 11: `net.send` from one half of a mod to the other, both
     /// ways: the channel, `mod_id:name`, and the JSON, at most
     /// [`NET_BYTES`](crate::mods::limits::NET_BYTES). The host names the
@@ -406,9 +418,13 @@ pub const MAX_CUSTOM_PAYLOAD: usize = 65_536;
 pub const PACK_PART_BYTES: usize = MAX_FRAME / 2;
 pub const MAX_PACK_BYTES: usize = 32 * 1024 * 1024;
 
+/// Three resource locations, the escaped replacement state and envelope.
+const MAX_JIGSAW_EDIT: usize = 4096;
+
 /// v1.5: the largest command block edit: 32,500 characters of up to four
 /// UTF-8 bytes each, with room for the JSON around them.
 pub const MAX_COMMAND_BLOCK_EDIT: usize = 4 * crate::world::command_block::MAX_COMMAND + 1024;
+pub const MAX_STRUCTURE_EDIT: usize = 4096;
 
 /// v1.5 Track 6 (DEF-04): the largest skin a `Skin` packet carries: the
 /// model, the image flag and 64 × 64 RGBA.
@@ -419,8 +435,9 @@ pub const MAX_SKIN_BYTES: usize = 2 + crate::entity::player_skin::BYTES;
 pub struct MapPacket {
     pub id: u32,
     pub scale: u8,
-    /// 0 the Overworld, 1 the Nether, 2 the End.
-    pub dimension: u8,
+    /// Dimension save key. Codes 0–2 retain their original encoding,
+    /// while 3 is followed by a namespaced string.
+    pub dimension: String,
     pub center: (i32, i32),
     pub tracking: bool,
     pub unlimited: bool,
@@ -496,6 +513,9 @@ impl Packet {
                 string(&mut out, profile);
             }
             Self::Welcome { seed, generation, dimension, id, options } => {
+                if dimension.is_empty() || dimension.len() > custom_dimension::MAX_ID {
+                    return Err(bad("invalid dimension name"));
+                }
                 let options = options.to_text();
                 if options.len() > world_type::MAX_TEXT {
                     return Err(bad("world options too long"));
@@ -684,11 +704,25 @@ impl Packet {
                 string(&mut out, player);
                 out.extend_from_slice(bytes);
             }
+            Self::Jigsaw(json) => {
+                if json.is_empty() || json.len() > MAX_JIGSAW_EDIT {
+                    return Err(bad("invalid jigsaw edit"));
+                }
+                out.push(41);
+                out.extend_from_slice(json.as_bytes());
+            }
             Self::CommandBlock(json) => {
                 if json.len() > MAX_COMMAND_BLOCK_EDIT {
                     return Err(bad("command block edit too long"));
                 }
                 out.push(14);
+                out.extend_from_slice(json.as_bytes());
+            }
+            Self::StructureBlock(json) => {
+                if json.is_empty() || json.len() > MAX_STRUCTURE_EDIT {
+                    return Err(bad("invalid structure block edit length"));
+                }
+                out.push(40);
                 out.extend_from_slice(json.as_bytes());
             }
             Self::StyledChat(json) => {
@@ -755,12 +789,20 @@ impl Packet {
                 }
             }
             Self::Map(m) => {
-                if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
+                if m.scale > 4 || m.decorations.len() > MAX_MAP_DECORATIONS {
                     return Err(bad("invalid map"));
                 }
                 out.push(12);
                 out.extend_from_slice(&m.id.to_le_bytes());
-                out.extend_from_slice(&[m.scale, m.dimension]);
+                out.push(m.scale);
+                if let Some(i) = Dimension::BUILTINS.iter().position(|d| d.name() == m.dimension) {
+                    out.push(i as u8);
+                } else if crate::world::custom_dimension::valid_key(&m.dimension) {
+                    out.push(3);
+                    string(&mut out, &m.dimension);
+                } else {
+                    return Err(bad("invalid map dimension"));
+                }
                 out.extend_from_slice(&m.center.0.to_le_bytes());
                 out.extend_from_slice(&m.center.1.to_le_bytes());
                 out.push(u8::from(m.tracking) | u8::from(m.unlimited) << 1 | u8::from(m.locked) << 2);
@@ -791,6 +833,13 @@ impl Packet {
                 out.push(if matches!(self, Self::HostMods(_)) { 62 } else { 63 });
                 list.write(&mut out)?;
             }
+            Self::Dimensions(text) => {
+                if text.len() > custom_dimension::MAX_TEXT {
+                    return Err(bad("dimension definitions too long"));
+                }
+                out.extend_from_slice(&[43, dimensions::VERSION]);
+                string(&mut out, text);
+            }
             Self::ModMessage { channel, data } => {
                 out.push(64);
                 mods::write_message(&mut out, channel, data)?;
@@ -810,7 +859,7 @@ impl Packet {
             1 => Self::Welcome {
                 seed: r.u64()?,
                 generation: r.u8()?,
-                dimension: r.text(16)?,
+                dimension: r.text(crate::world::custom_dimension::MAX_ID)?,
                 id: r.u32()?,
                 options: Arc::new(
                     WorldOptions::from_text(&r.text(world_type::MAX_TEXT)?)
@@ -935,11 +984,22 @@ impl Packet {
             }
             12 => {
                 let id = r.u32()?;
-                let (scale, dimension) = (r.u8()?, r.u8()?);
+                let scale = r.u8()?;
+                let dimension = match r.u8()? {
+                    i @ 0..=2 => Dimension::BUILTINS[usize::from(i)].name().to_owned(),
+                    3 => {
+                        let id = r.text(crate::world::custom_dimension::MAX_ID)?;
+                        if !crate::world::custom_dimension::valid_key(&id) {
+                            return Err(bad("invalid map dimension"));
+                        }
+                        id
+                    }
+                    _ => return Err(bad("invalid map dimension")),
+                };
                 let center = (r.i32()?, r.i32()?);
                 let flags = r.u8()?;
                 let count = r.u16()? as usize;
-                if scale > 4 || dimension > 2 || flags > 7 || count > MAX_MAP_DECORATIONS {
+                if scale > 4 || flags > 7 || count > MAX_MAP_DECORATIONS {
                     return Err(bad("invalid map"));
                 }
                 let mut decorations = Vec::with_capacity(count);
@@ -989,12 +1049,27 @@ impl Packet {
                 }
                 Self::Skin { player, bytes: std::mem::take(&mut r.0).to_vec() }
             }
+            41 => {
+                if r.0.is_empty() || r.0.len() > MAX_JIGSAW_EDIT {
+                    return Err(bad("invalid jigsaw edit"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
+                Self::Jigsaw(json)
+            }
             14 => {
                 if r.0.len() > MAX_COMMAND_BLOCK_EDIT {
                     return Err(bad("command block edit too long"));
                 }
                 let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
                 Self::CommandBlock(json)
+            }
+            40 => {
+                if r.0.is_empty() || r.0.len() > MAX_STRUCTURE_EDIT {
+                    return Err(bad("invalid structure block edit length"));
+                }
+                Self::StructureBlock(
+                    std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned(),
+                )
             }
             17 => {
                 let last = r.u8()?;
@@ -1132,6 +1207,12 @@ impl Packet {
             }
             62 => Self::HostMods(mods::ModList::read(&mut r)?),
             63 => Self::GuestMods(mods::ModList::read(&mut r)?),
+            43 => {
+                if r.u8()? != dimensions::VERSION {
+                    return Err(bad("unknown dimension definitions version"));
+                }
+                Self::Dimensions(r.text(custom_dimension::MAX_TEXT)?)
+            }
             64 => mods::read_message(&mut r)?,
             _ => return Err(bad("unknown packet")),
         };
@@ -1295,6 +1376,9 @@ impl Connection {
         }
         Ok(())
     }
+    /// Reads raw packets on accepted connections. For guests, checks and
+    /// consumes the login lists. Install [the host's registry](Self::host_dimensions)
+    /// on the game thread when handling the first Welcome.
     pub fn poll(&mut self) -> io::Result<Vec<Packet>> {
         // v1.11 Track 2: a server that kicks a guest closes the socket right
         // after the reason, so a write can fail while the reason still
@@ -1302,14 +1386,16 @@ impl Connection {
         if self.closed {
             return Err(closed());
         }
-        if let Err(e) = self.flush() {
-            return match self.read_packets() {
-                Ok(packets) if !packets.is_empty() => self.join(packets),
-                _ => Err(e),
-            };
-        }
-        let packets = self.read_packets()?;
-        self.join(packets)
+        let packets = match self.flush() {
+            Ok(()) => self.read_packets()?,
+            Err(e) => match self.read_packets() {
+                Ok(packets) if !packets.is_empty() => packets,
+                _ => return Err(e),
+            },
+        };
+        // A login violation consumes the offending frame. Reject it for
+        // good, even if another poll follows before the game has left.
+        self.join(packets).inspect_err(|_| self.close("Invalid server packet"))
     }
 
     fn read_packets(&mut self) -> io::Result<Vec<Packet>> {
@@ -1705,6 +1791,19 @@ mod tests {
         long.truncate(3 + MAX_SKIN_BYTES);
         let Packet::Skin { bytes, .. } = Packet::decode(&long).unwrap() else { panic!("wrong packet") };
         assert!(PlayerSkin::decode(&bytes).is_err(), "not a skin: the default is drawn");
+    }
+    #[test]
+    fn jigsaw_packet_round_trips_only_bounded_utf8() {
+        let json = r#"{"serial":123,"generate":[3,true]}"#;
+        let encoded = Packet::Jigsaw(json.to_owned()).encode().unwrap();
+        assert_eq!(encoded[4], 41);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::Jigsaw(j)) if j == json));
+        assert!(Packet::Jigsaw("a".repeat(MAX_JIGSAW_EDIT + 1)).encode().is_err());
+        assert!(Packet::decode(&[41]).is_err());
+        assert!(Packet::decode(&[41, 255]).is_err());
+        let mut over = vec![41];
+        over.resize(MAX_JIGSAW_EDIT + 2, b'x');
+        assert!(Packet::decode(&over).is_err());
     }
     #[test]
     fn fragmented_frames_and_invalid_length() {

@@ -71,6 +71,7 @@ impl Minecart {
             CartKind::Hopper => (Some(crate::world::redstone_blocks::HOPPER), 1),
             CartKind::Tnt => (Some(Block::TNT), 6),
             CartKind::CommandBlock => (Some(crate::world::command_block::IMPULSE), 6),
+            CartKind::Spawner => (Some(Block::SPAWNER), 6),
             CartKind::Furnace => {
                 let block = if self.has_fuel() { Block::LIT_FURNACE } else { Block::FURNACE };
                 (Some(block.with_facing(Facing::North)), 6)

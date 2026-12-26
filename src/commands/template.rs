@@ -1,7 +1,6 @@
-//! v1.8 Track 6: `/place template` (`PlaceCommand.placeTemplate`) for the
-//! structure templates a data pack supplies (`data/<ns>/structure/*.nbt`,
-//! `StructureTemplateManager`'s pack source), placed as
-//! `StructureTemplate.placeInWorld` places them:
+//! Structure blocks and `/place template` share a per-server cache, the
+//! world's generated files and the enabled packs' `structure/*.nbt`.
+//! Placement follows `StructureTemplate.placeInWorld`.
 //!
 //! - the template's blocks (`StructureTemplate.load`: one palette, or one
 //!   of `palettes` picked at random) in Java's order: full blocks, then the
@@ -16,7 +15,7 @@
 //! - block entity data loads into the placed block, a waterloggable block
 //!   placed in a water source holds it (`LiquidSettings.APPLY_WATERLOGGING`),
 //!   and without `strict` the placed blocks update their neighbours;
-//! - entities: the template's mobs are summoned with their data at the
+//! - entities: the template's entities are summoned with their data at the
 //!   turned position, facing `Entity.rotate` and `Entity.mirror`'s way.
 //!
 //! The game ships no Mojang templates, so the vanilla pack's (villages,
@@ -29,10 +28,15 @@ use glam::{DVec3, IVec3};
 use super::reader::{HERE, Parse, Position, Reader};
 use super::{Server, Source, Target};
 use crate::enchant::JavaRandom;
-use crate::entity::MobKind;
-use crate::entity::targets::Key;
 use crate::nbt::{Compound, Tag};
 use crate::world::block::Block;
+
+mod entities;
+mod files;
+mod preflight;
+mod structure;
+pub(crate) use structure::Templates;
+pub(super) mod jigsaw;
 
 /// `Rotation`, in its argument's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,24 +121,28 @@ pub fn ids() -> Vec<String> {
 }
 
 /// A Java block state: id and properties.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct State {
     name: String,
     props: Vec<(String, String)>,
 }
 
+#[derive(Debug)]
 struct BlockInfo {
     pos: IVec3,
     state: State,
     nbt: Option<Compound>,
 }
 
+#[derive(Debug)]
 struct EntityInfo {
     pos: DVec3,
+    block_pos: IVec3,
     nbt: Compound,
 }
 
 /// `StructureTemplate`.
+#[derive(Debug)]
 struct Template {
     size: IVec3,
     palettes: Vec<Vec<BlockInfo>>,
@@ -166,7 +174,9 @@ impl Template {
             .filter_map(|e| {
                 let pos = e.list("pos").unwrap_or(&[]);
                 let at = |i: usize| pos.get(i).and_then(Tag::as_f64).unwrap_or(0.0);
-                Some(EntityInfo { pos: DVec3::new(at(0), at(1), at(2)), nbt: e.compound("nbt")?.clone() })
+                let pos = DVec3::new(at(0), at(1), at(2));
+                let block_pos = if e.contains("blockPos") { ints(e, "blockPos") } else { pos.floor().as_ivec3() };
+                Some(EntityInfo { pos, block_pos, nbt: e.compound("nbt")?.clone() })
             })
             .collect();
         Self { size: ints(tag, "size"), palettes, entities }
@@ -190,13 +200,16 @@ impl Template {
             })
             .collect();
         let air = State { name: "minecraft:air".into(), props: Vec::new() };
+        // Classify each palette entry once, even on a large pack template.
+        let is_full: Vec<bool> = states.iter().map(full_block).collect();
         let (mut full, mut other, mut entities) = (Vec::new(), Vec::new(), Vec::new());
         for b in blocks.iter().filter_map(Tag::as_compound) {
-            let state = b.int("state").and_then(|i| states.get(usize::try_from(i).ok()?)).unwrap_or(&air).clone();
+            let index = b.int("state").and_then(|i| usize::try_from(i).ok()).unwrap_or(usize::MAX);
+            let state = states.get(index).unwrap_or(&air).clone();
             let info = BlockInfo { pos: ints(b, "pos"), nbt: b.compound("nbt").cloned(), state };
             if info.nbt.is_some() {
                 entities.push(info);
-            } else if full_block(&info.state) {
+            } else if is_full.get(index) == Some(&true) {
                 full.push(info);
             } else {
                 other.push(info);
@@ -222,7 +235,7 @@ fn game_block(state: &State) -> Block {
 }
 
 /// `StructureTemplate.transform` about the origin.
-fn transform(p: IVec3, mirror: Mirror, rotation: Rotation) -> IVec3 {
+pub(crate) fn transform(p: IVec3, mirror: Mirror, rotation: Rotation) -> IVec3 {
     let (mut x, y, mut z) = (p.x, p.y, p.z);
     // A file's positions may be any int.
     match mirror {
@@ -460,12 +473,12 @@ impl State {
 }
 
 /// `StructureBlockEntity.createRandom`: seed 0 is the clock's.
-fn create_random(seed: i32) -> JavaRandom {
+fn create_random(seed: i64) -> JavaRandom {
     if seed == 0 {
         let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         JavaRandom::new(millis as i64)
     } else {
-        JavaRandom::new(i64::from(seed))
+        JavaRandom::new(seed)
     }
 }
 
@@ -483,22 +496,22 @@ fn position_seed(p: IVec3) -> i64 {
     seed >> 16
 }
 
+/// Keep the chosen palette and its random source together while checking
+/// all destination chunks. Never reroll the palette between check and use.
+struct Placement<'a> {
+    blocks: &'a [BlockInfo],
+    entities: &'a [EntityInfo],
+    rot: Option<JavaRandom>,
+    seed: i64,
+}
+
 impl Server<'_> {
     pub(super) fn place_template(&mut self, source: &Source, cmd: &TemplateCmd) -> Result<i32, String> {
         let level = self.source_level(source)?;
         let pos = self.loaded_block(source, level, cmd.pos)?;
         let invalid = || format!("There is no template with ID \"{}\"", cmd.id);
-        let packs = match self.packs.as_deref() {
-            Some(manager) => Some(std::sync::Arc::clone(manager.packs())),
-            None => crate::datapack::active::active().map(|a| std::sync::Arc::clone(&a.packs)),
-        };
-        let bytes = packs.as_ref().and_then(|p| p.file("structure", &cmd.id)).ok_or_else(invalid)?;
-        // `loadFromResource`: a file that doesn't read is logged and absent.
-        let tag = crate::nbt::binary::read(bytes).map_err(|e| {
-            log::error!("Couldn't load structure {}: {e}", cmd.id);
-            invalid()
-        })?;
-        let template = Template::load(&tag);
+        let found = self.lookup_structure(&cmd.id).ok_or_else(invalid)?;
+        let template = &found.template;
         // Java checks the box before it is turned, as here; a file's size
         // may be any int.
         self.chunks_loaded(level, pos, pos.wrapping_add(template.size))?;
@@ -510,21 +523,59 @@ impl Server<'_> {
                 + 100 * template.entities.len() as u64
                 + 3 * data.map(Compound::weight).sum::<u64>()
         })?;
-        if !self.put_template(level, pos, &template, cmd) {
-            return Err("Failed to place template".into());
-        }
+        let (placement, chunks) = self.plan_template(level, pos, template, cmd, i64::from(cmd.seed), false)?;
+        chunks.load(self, level)?;
+        self.put_prepared(level, pos, cmd, placement);
         self.say(format!("Loaded template \"{}\" at {}, {}, {}", cmd.id, pos.x, pos.y, pos.z));
         Ok(1)
     }
 
-    /// `StructureTemplate.placeInWorld` with `PlaceCommand`'s settings.
-    fn put_template(&mut self, level: usize, origin: IVec3, t: &Template, cmd: &TemplateCmd) -> bool {
+    /// StructureTemplate.placeInWorld draws once per randomizable
+    /// container, even when the template saved explicit inventory slots.
+    /// JigsawPlacement supplies the level's own random source.
+    fn load_template_block_data(
+        &mut self,
+        level: usize,
+        p: IVec3,
+        block: Block,
+        nbt: &Compound,
+        random: Option<&mut JavaRandom>,
+    ) {
+        let mut seeded;
+        let mut data = nbt;
+        if crate::world::chest::is_chest(block) || crate::world::utilities::decorated_pot_of(block).is_some() {
+            let seed = match random {
+                Some(rng) => rng.next_long(),
+                None => self.levels[level].world.roll() as i64,
+            };
+            if nbt.contains("LootTable") {
+                seeded = nbt.clone();
+                seeded.put("LootTableSeed", Tag::Long(seed));
+                data = &seeded;
+            }
+        }
+        if self.load_block_data(level, p, data) {
+            // StructureTemplate calls setChanged even when the freshly
+            // created block entity was loaded with empty/default data.
+            self.levels[level].world.container_changed(p);
+        }
+    }
+
+    fn plan_template<'a>(
+        &self,
+        level: usize,
+        origin: IVec3,
+        t: &'a Template,
+        cmd: &TemplateCmd,
+        seed: i64,
+        ignore_entities: bool,
+    ) -> Result<(Placement<'a>, preflight::Missing), String> {
         if t.palettes.is_empty() {
-            return false;
+            return Err("Failed to place template".into());
         }
         // `getRandomPalette` draws from the processor's source when there is
         // one, else from one seeded by the position.
-        let mut rot = (cmd.integrity < 1.0).then(|| create_random(cmd.seed));
+        let mut rot = (cmd.integrity < 1.0).then(|| create_random(seed));
         let count = t.palettes.len() as i32;
         let palette = match &mut rot {
             Some(r) => r.next_bounded(count),
@@ -532,8 +583,18 @@ impl Server<'_> {
         };
         let blocks = &t.palettes[palette as usize];
         if (blocks.is_empty() && t.entities.is_empty()) || t.size.min_element() < 1 {
-            return false;
+            return Err("Failed to place template".into());
         }
+        let entities = if ignore_entities { &[][..] } else { &t.entities };
+        let chunks = self.template_chunks(level, origin, t.size, cmd, blocks, entities)?;
+        Ok((Placement { blocks, entities, rot, seed }, chunks))
+    }
+
+    fn put_prepared(&mut self, level: usize, origin: IVec3, cmd: &TemplateCmd, placement: Placement<'_>) {
+        let Placement { blocks, entities, mut rot, seed } = placement;
+        // PlaceCommand and StructureBlockEntity use a separate source for
+        // the loot seeds. Palette and integrity draws must not advance it.
+        let mut loot = create_random(seed);
         let mut placed = Vec::new();
         for info in blocks {
             // `BlockRotProcessor`: a block stays when its draw is within the
@@ -550,63 +611,28 @@ impl Server<'_> {
             let block = game_block(&state);
             // `APPLY_WATERLOGGING`: a waterloggable block takes a source.
             let block = if block == Block::AIR { block } else { crate::world::waterlog::carried(old, block) };
-            // A block entity's old data goes first (Java sets a barrier).
-            if info.nbt.is_some() && old == block {
-                world.place_by_command(p, Block::AIR, true);
-            }
             if world.place_template_block(p, block, cmd.strict, info.nbt.is_some()) {
-                placed.push((p, old));
+                if !cmd.strict {
+                    placed.push(p);
+                }
                 if let Some(nbt) = &info.nbt {
-                    self.load_block_data(level, p, nbt);
+                    self.load_template_block_data(level, p, block, nbt, Some(&mut loot));
                 }
             }
         }
-        if !cmd.strict {
-            for &(p, old) in &placed {
-                self.levels[level].world.updated_by_command(p, old);
-            }
+        for p in placed {
+            self.levels[level].world.updated_by_template(p);
         }
-        for e in &t.entities {
+        for e in entities {
             let at = transform_vec(e.pos, cmd.mirror, cmd.rotation) + origin.as_dvec3();
-            self.put_template_entity(level, at, &e.nbt, cmd);
-        }
-        true
-    }
-
-    /// `placeEntities` for one entity: the template's mobs (the game's other
-    /// entities aren't made from data).
-    fn put_template_entity(&mut self, level: usize, at: DVec3, nbt: &Compound, cmd: &TemplateCmd) {
-        let Some(kind) =
-            nbt.string("id").and_then(|id| MobKind::from_name(id.strip_prefix("minecraft:").unwrap_or(id)))
-        else {
-            return;
-        };
-        let entities = &mut *self.levels[level].entities;
-        entities.spawn(kind, at);
-        let key = Key::Mob(entities.mobs.len() - 1);
-        let mut data = nbt.clone();
-        data.remove("Pos");
-        data.remove("UUID");
-        data.remove("id");
-        // `Entity.rotate` then `Entity.mirror`, from the saved facing.
-        let rotation = data.list("Rotation").unwrap_or(&[]);
-        let yaw = rotation.first().and_then(Tag::as_f64).unwrap_or(0.0) as f32;
-        let pitch = rotation.get(1).and_then(Tag::as_f64).unwrap_or(0.0) as f32;
-        let wrapped = wrap_degrees(yaw);
-        let turned = wrapped + [0.0, 90.0, 180.0, 270.0][cmd.rotation.turns()];
-        let mirrored = match cmd.mirror {
-            Mirror::FrontBack => -wrapped,
-            Mirror::LeftRight => 180.0 - wrapped,
-            Mirror::None => wrapped,
-        };
-        let yaw = turned + mirrored - yaw;
-        data.put("Rotation", Tag::floats(&[yaw, pitch]));
-        let t = Target::Entity(level, key);
-        let old = self.entity_data(t);
-        let mut new = old.clone();
-        new.merge(&data);
-        if self.set_entity_data(t, &old, &new).is_err() {
-            log::warn!("Couldn't load a template's {} data", kind.name());
+            if e.nbt.contains("block_pos") {
+                let p = origin.wrapping_add(transform(e.block_pos, cmd.mirror, cmd.rotation));
+                let mut data = e.nbt.clone();
+                data.put("block_pos", Tag::IntArray(p.to_array().into()));
+                self.put_template_entity(level, at, &data, cmd);
+            } else {
+                self.put_template_entity(level, at, &e.nbt, cmd);
+            }
         }
     }
 }
@@ -649,6 +675,28 @@ mod tests {
         // A block Java's class doesn't turn keeps its state.
         let fire = state("minecraft:fire", &[("north", "true"), ("east", "false")]);
         assert_eq!(fire.clone().rotated(Rotation::Clockwise90), fire);
+    }
+
+    #[test]
+    fn jigsaw_rotates_and_mirrors_front_and_top() {
+        use super::super::blocks::{java_id, properties, with_property};
+        for (before, cw, lr, fb) in [
+            ("north_up", "east_up", "south_up", "north_up"),
+            ("east_up", "south_up", "east_up", "west_up"),
+            ("down_east", "down_south", "down_east", "down_west"),
+            ("up_south", "up_west", "up_north", "up_south"),
+        ] {
+            let jig = with_property(Block::JIGSAW, "orientation", before).unwrap();
+            let input = state(java_id(jig), &properties(jig));
+            for (output, expected) in [
+                (input.clone().rotated(Rotation::Clockwise90), cw),
+                (input.clone().mirrored(Mirror::LeftRight), lr),
+                (input.mirrored(Mirror::FrontBack), fb),
+            ] {
+                assert_eq!(output.get("orientation"), Some(expected));
+                assert!(with_property(jig, "orientation", expected).unwrap().is_jigsaw());
+            }
+        }
     }
 
     /// v1.14 Track 1: what hangs, lies and faces goes round with the

@@ -46,6 +46,7 @@ fn adult(kind: MobKind) -> f32 {
         K::Fox => 0.4,
         K::Frog => 0.5 * 0.85,
         K::Ghast | K::HappyGhast => 2.6,
+        K::Giant => 10.44,
         K::GlowSquid | K::Squid => 0.4,
         K::Goat => 1.3 * 0.85,
         K::Guardian => 0.425,

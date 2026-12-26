@@ -16,6 +16,9 @@ use crate::world::World;
 use crate::world::block::Block;
 use crate::world::terrain::{Dimension, Generator};
 
+mod operator;
+mod travel;
+
 /// A desktop world with one controller player.
 struct Couch {
     game: Option<Game>,
@@ -111,8 +114,8 @@ impl Couch {
     }
 
     fn session(&mut self) -> &mut PlayerSession {
-        let name = self.name.clone();
-        &mut self.agents.players.get_mut(&name).unwrap().agent.session
+        let id = self.id;
+        &mut self.bot_anywhere_mut(id).unwrap().agent.session
     }
 }
 
@@ -349,6 +352,62 @@ fn bars(c: &mut Couch) -> (String, String) {
     let name = c.name.clone();
     let host = c.view.bar.take();
     (host, c.agents.players.get_mut(&name).unwrap().view.bar.take())
+}
+
+#[test]
+fn debug_stick_uses_the_seats_current_sneak_and_permission() {
+    let mut c = Couch::new("debug-stick");
+    stand_before(&mut c, Dimension::Overworld, Block::FURNACE);
+    c.allow_commands = true;
+    c.agents.cheats = true;
+    c.session().set_mode(GameMode::Creative);
+    c.session().inventory.slots[0] = Some(Stack::new(Item::DEBUG_STICK, 1));
+    c.pads.seats[0].presses = vec![Press::Sneak, Press::MineDown, Press::MineUp];
+    c.drive_pads(0.05);
+    assert_eq!(bars(&mut c), (String::new(), r#"selected "lit" (false)"#.into()));
+    use_block(&mut c);
+    assert_eq!(bars(&mut c), (String::new(), r#""lit" to true"#.into()));
+    assert_eq!(c.world.get_block(CELL), Some(Block::LIT_FURNACE));
+    c.agents.cheats = false;
+    use_block(&mut c);
+    assert_eq!(bars(&mut c), (String::new(), String::new()));
+    assert_eq!(c.world.get_block(CELL), Some(Block::LIT_FURNACE));
+    assert_eq!(c.menu(), None);
+}
+
+#[test]
+fn debug_stick_host_clicks_report_on_the_hosts_action_bar() {
+    let mut c = Couch::new("debug-stick-host");
+    stand_before(&mut c, Dimension::Overworld, Block::LOG);
+    let s = c.session();
+    let (feet, yaw, pitch) = (s.player.pos, s.player.yaw, s.player.pitch);
+    s.player.pos += DVec3::X * 8.;
+    let g = c.game.as_mut().unwrap();
+    g.allow_commands = true;
+    g.session.set_mode(GameMode::Creative);
+    (g.session.player.pos, g.session.player.yaw, g.session.player.pitch) = (feet, yaw, pitch);
+    g.session.inventory.slots[0] = Some(Stack::new(Item::DEBUG_STICK, 1));
+    g.attack_button(true);
+    g.act(true, 0.05);
+    g.attack_button(false);
+    assert_eq!(g.view.bar.take(), r#"selected "axis" (y)"#);
+    g.use_button(true);
+    g.use_button(false);
+    assert_eq!(bars(&mut c), (r#""axis" to z"#.into(), String::new()));
+    c.allow_commands = false;
+    c.use_button(true);
+    c.use_button(false);
+    assert_eq!(bars(&mut c), (String::new(), String::new()));
+    assert_eq!(c.world.get_block(CELL), voxelcraft::commands::blocks::with_property(Block::LOG, "axis", "z"));
+
+    let g = c.game.as_mut().unwrap();
+    g.allow_commands = true;
+    g.world.set_block(CELL, voxelcraft::world::gadgets::note(8, false));
+    g.attack_button(true);
+    g.act(true, 0.05);
+    g.attack_button(false);
+    assert_eq!(g.view.bar.take(), r#"selected "note" (8)"#);
+    assert_eq!(g.session.stats.get(voxelcraft::session::stats::Custom::PlayNoteblock), 0);
 }
 
 /// `sendChestLockedNotifications` and `setRespawnPosition` tell the player

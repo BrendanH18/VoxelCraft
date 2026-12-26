@@ -131,6 +131,8 @@ impl Game {
             self.creative.hits.replace(None);
             if !cat().tabs.get(self.creative.tab()).is_some_and(cv::Tab::shown) {
                 self.creative.tab = None;
+                self.creative.scroll = 0.;
+                self.creative.dragging = false;
             }
         }
     }
@@ -544,6 +546,46 @@ mod tests {
 
     fn layout() -> serde_json::Value {
         serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/creative_layout.json")).unwrap()
+    }
+
+    #[test]
+    fn a_frozen_game_updates_the_operator_tab_and_search_without_a_world_tick() {
+        use crate::app::server::tests::open_test_server;
+        use crate::item::Item;
+        use voxelcraft::rules::GameMode;
+
+        let (mut g, dir) = open_test_server("operator-frozen");
+        g.server = None;
+        g.tick_rate.set_frozen(true);
+        g.set_allow_commands(true);
+        g.set_mode(GameMode::Creative);
+        let op = cat().index("op_blocks").unwrap();
+        let search = cat().index("search").unwrap();
+        let listed = || cat().tabs[op].shown();
+        let finds_stick = |game: &Game| {
+            let results = game.creative_list();
+            (0..results.len()).any(|i| results.get(i).is_some_and(|stack| stack.item == Item::DEBUG_STICK))
+        };
+        g.settings.operator_items_tab = true;
+        g.session.operator = false;
+        g.tick();
+        assert!(!g.tick_rate.runs_normally());
+        assert!(g.session.operator && listed());
+        g.creative_select(search);
+        g.search.query = "debug".into();
+        assert!(finds_stick(&g));
+        g.settings.operator_items_tab = false;
+        g.tick();
+        assert!(!listed() && !finds_stick(&g));
+        g.settings.operator_items_tab = true;
+        g.tick();
+        g.creative_select(op);
+        assert_eq!(g.creative.tab(), op);
+        g.set_allow_commands(false);
+        assert!(!g.session.operator && !listed());
+        assert_eq!(g.creative.tab(), cat().default_tab());
+        drop(g);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

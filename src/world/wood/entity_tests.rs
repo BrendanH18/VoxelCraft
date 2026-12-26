@@ -358,6 +358,47 @@ fn shelves_take_and_give_one_stack_per_slot_and_spill_when_broken() {
 }
 
 #[test]
+fn shelf_placement_chains_only_when_on_place_runs_and_does_not_resample_power() {
+    use crate::world::redstone_order::flags;
+
+    let mut w = world();
+    let next = AT + IVec3::X;
+    let plain = shelf(Kind::Oak, Facing::South);
+    for p in [AT, next] {
+        w.set_block(p - IVec3::Y, r::REDSTONE_BLOCK);
+    }
+    let powered = w.placed_redstone_state(AT, plain);
+    assert!(shelves::shelf(powered).unwrap().powered);
+    assert!(w.set_block(AT, powered));
+    assert!(w.set_block_by_command(next, plain));
+    assert_eq!(w.get_block(next), Some(plain), "a command supplies its own power state");
+    assert!(w.event_sounds.is_empty());
+
+    w.trace_redstone(true);
+    assert!(w.place_by_command(next, powered, true));
+    assert_eq!(w.get_block(AT), Some(powered));
+    assert_eq!(w.get_block(next), Some(powered));
+    assert!(w.take_redstone_trace().is_empty());
+    assert!(w.place_by_command(next, Block::AIR, true));
+    // Jigsaw pieces use flags 18. Their known shape still allows onPlace.
+    assert!(w.edit_exact_flags(next, powered, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
+    assert_eq!(w.shelf_chain(AT), [AT, next]);
+    assert!(w.set_block_by_command(next, Block::AIR));
+    assert_eq!(w.get_block(AT), Some(powered), "ordinary removal disconnects the other end");
+}
+
+#[test]
+fn replica_shelves_keep_the_hosts_power_and_chain() {
+    let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
+    w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    let state = Shelf { kind: Kind::Oak, facing: Facing::South, powered: true, chain: Chain::Left, wet: false };
+    w.set_block(AT, state.block());
+    w.set_block(AT + IVec3::X, Block::STONE);
+    assert_eq!(w.get_block(AT), Some(state.block()));
+    assert!(w.event_sounds.is_empty());
+}
+
+#[test]
 fn powered_shelves_chain_up_to_three_and_swap_with_the_hotbar() {
     let mut w = world();
     let row: Vec<IVec3> = (0..4).map(|i| AT + IVec3::X * i).collect();

@@ -254,6 +254,26 @@ fn persistent_wardens_never_dig() {
 }
 
 #[test]
+fn no_ai_pauses_the_separate_brain_and_silent_does_not_stop_darkness() {
+    use crate::entity::flags::Flag;
+    let mut w = world();
+    let mut e = Entities::new(16);
+    let i = warden(&mut e, feet(10.5, 10.5));
+    let c = ctx(vec![Target::new(PlayerId(1), feet(15.5, 10.5), true)]);
+    e.mobs[i].flags.set(Flag::NoAi, true);
+    let dark = |events: &[EntityEvent]| {
+        events.iter().any(|ev| matches!(ev, EntityEvent::PlayerEffect { effect: Effect::Darkness, .. }))
+    };
+    assert!(!dark(&run(&mut e, &mut w, &c, 121)));
+    assert_eq!(e.mobs[i].warden.as_ref().unwrap().dig_cooldown, DIG_COOLDOWN);
+    e.mobs[i].flags.set(Flag::NoAi, false);
+    e.mobs[i].flags.set(Flag::Silent, true);
+    let events = run(&mut e, &mut w, &c, 121);
+    assert!(dark(&events));
+    assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Warden(_), .. })));
+}
+
+#[test]
 fn darkness_pulses_reach_survival_players_within_twenty() {
     let mut w = world();
     let mut e = Entities::new(16);

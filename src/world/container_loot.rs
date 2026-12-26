@@ -47,7 +47,7 @@ impl World {
         if self.has_container_loot(p) && !self.get_block(p).is_some_and(|b| super::crafter::owns(b.0)) {
             self.unpack_container_loot(p, None);
         }
-        self.chest(p)
+        self.chests.get(&p)
     }
 
     /// `unpackLootTable`: rolls the loot table the container at `p` still
@@ -65,7 +65,7 @@ impl World {
         let loot = self.take_container_loot(p)?;
         // At a generated bastion site the explicit table supersedes the
         // old first-open marker, even when automation got here first.
-        if self.generator.dimension == super::terrain::Dimension::Nether {
+        if self.generator.shape == super::terrain::Dimension::Nether {
             self.unpack_loot(p);
         }
         let size = super::chest::block_slots(block);

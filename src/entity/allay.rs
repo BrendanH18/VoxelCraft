@@ -194,6 +194,7 @@ impl Entities {
                 continue;
             }
             let (uid, eye) = (m.uid, m.pos + DVec3::Y * 0.36);
+            let silent = m.silent();
             let Some(s) = &mut m.allay else { continue };
             s.remainder += dt.max(0.);
             while s.remainder + 1e-9 >= 0.05 {
@@ -375,7 +376,7 @@ impl Entities {
                         }
                         s.cargo = (cargo.count > 1).then_some(Stack { count: cargo.count.saturating_sub(1), ..cargo });
                         s.pickup_ticks = 60;
-                        if s.ticks.is_multiple_of(7) && self.rng.chance(0.9) {
+                        if s.ticks.is_multiple_of(7) && self.rng.chance(0.9) && !silent {
                             events.push(EntityEvent::Sound { sound: super::MobSound::Allay(Sound::Throw), pos: m.pos });
                         }
                     }
@@ -415,7 +416,9 @@ impl Entities {
         let pos = m.pos;
         self.spawn(MobKind::Allay, pos);
         self.mobs.last_mut().unwrap().allay.as_mut().unwrap().duplication_ticks = 6000;
-        self.pending_sounds.push(EntityEvent::Sound { sound: super::MobSound::Allay(Sound::Duplicate), pos });
+        if !self.mobs[index].silent() {
+            self.allay_sound(pos, Sound::Duplicate);
+        }
         let shape = MobKind::Allay.shape();
         self.particles.push(crate::particles::about_body(crate::particles::Kind::Heart, pos, shape, 3, 0.5));
         true

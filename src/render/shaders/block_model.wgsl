@@ -1,5 +1,5 @@
-// Free-standing textured blocks (see src/render/block_model.rs): lit like
-// entities, with the terrain's light curve, face shading and fog.
+// Free-standing blocks and items (see src/render/block_model.rs).
+// The view supplies the block and model lighting for inline types.
 
 @group(1) @binding(0) var blocks: texture_2d_array<f32>;
 @group(1) @binding(1) var blocks_sampler: sampler;
@@ -48,6 +48,10 @@ fn block_grad(uv: vec2<f32>, layer_in: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec
 // layers from 16384 on (see `tex::BIG_BASE`).
 @group(1) @binding(10) var big: texture_2d_array<f32>;
 const BIG_BASE: u32 = 16384u;
+// BlockVertex::layer carries the texture in its low half. FaceLight
+// uses the next three bits (0 item, 1..6 baked direction, 7 model).
+const TEXTURE_MASK: u32 = 0xffffu;
+const DIFFUSE: u32 = 7u;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -98,7 +102,16 @@ fn vs_main(
     @location(3) light: vec3<f32>,
     @location(4) tint: vec4<f32>,
 ) -> VsOut {
-    return transform(pos, uv, layer, light, tint);
+    var out = transform(pos, uv, layer, light, tint);
+    if g.ambient.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        let face = (layer >> 16u) & 7u;
+        if face == DIFFUSE {
+            out.light.y = -1.0;
+        } else if face > 0u {
+            out.light.y = inline_face_shades()[face - 1u];
+        }
+    }
+    return out;
 }
 
 // The hand viewport reserves the upper half of reversed depth. Keep
@@ -145,7 +158,7 @@ struct Shaded {
 }
 
 fn model_texel(in: VsOut) -> vec4<f32> {
-    let layer = in.layer & ~GLINT_FLAG;
+    let layer = in.layer & TEXTURE_MASK;
     // The hands are drawn at the view's full size.
     let dx = dpdx(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
     let dy = dpdy(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
@@ -161,6 +174,13 @@ fn fs_shadow(in: VsOut) {
     if model_texel(in).a < 0.5 { discard; }
 }
 
+// The mask copy carries the owning entity's team RGB in light.
+@fragment
+fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
+    if model_texel(in).a < 0.5 { discard; }
+    return vec4<f32>(in.light, 1.0);
+}
+
 fn shade_fragment(in: VsOut) -> Shaded {
     let area_normal = cross(dpdx(in.rel), dpdy(in.rel));
     let length_sq = dot(area_normal, area_normal);
@@ -170,7 +190,8 @@ fn shade_fragment(in: VsOut) -> Shaded {
     }
     let normal = select(face_normal, -face_normal, dot(face_normal, -in.rel) < 0.0);
     let tex = model_texel(in);
-    let base = overlaid(tex.rgb * in.tint, in.light.y, in.overlay);
+    let shade = visible_shade(in.light.y, normal);
+    let base = overlaid(tex.rgb * in.tint, shade, in.overlay);
     // v1.0 R15b: the lightmap at the model's light (block.vsh's
     // `sample_lightmap`), converted once for the sRGB target, times the
     // face shade and the sun-facing tint.
@@ -178,9 +199,9 @@ fn shade_fragment(in: VsOut) -> Shaded {
     let block_level = in.light.z * 15.0;
     let sun = sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
                        select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
-    let lit = from_srgb(sample_lightmap(block_level, sky_level)) * in.light.y * sun_tint(block_level, sky_level, normal)
+    let lit = from_srgb(sample_lightmap(block_level, sky_level)) * shade * sun_tint(block_level, sky_level, normal)
         * sun;
-    var c = base * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
+    var c = base * select(lit, vec3<f32>(shade), g.shadows.w == PASS_PORTRAIT);
     var hue = vec3<f32>(1.0);
     if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
         hue = block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
@@ -194,7 +215,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
     if g.detail.y > 0.5 && g.shadows.w != PASS_PORTRAIT && in.hand == 0u {
         // Surface Detail: rain and highlights by the block's family (a
         // sign's wood, an item's none).
-        let layer = in.layer & ~GLINT_FLAG;
+        let layer = in.layer & TEXTURE_MASK;
         var family = MATTE;
         if layer >= BIG_BASE {
             family = WOODEN;
@@ -206,7 +227,7 @@ fn shade_fragment(in: VsOut) -> Shaded {
                           FAMILY_BODY[family].y, hue);
     }
     if g.stages.y > 0.5 {
-        c += emission(in.layer & ~GLINT_FLAG, base, in.light.z);
+        c += emission(in.layer & TEXTURE_MASK, base, in.light.z);
     }
     if (in.layer & GLINT_FLAG) != 0u {
         c = c + glint(in.uv);

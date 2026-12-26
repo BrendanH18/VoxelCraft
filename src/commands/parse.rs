@@ -13,7 +13,7 @@ use crate::agent::command::EffectChange;
 use crate::agent::item_argument;
 use crate::crafting::book::RecipeId;
 use crate::enchant::Enchantment;
-use crate::entity::custom::{Summoned, full_id};
+use crate::entity::custom::Summoned;
 use crate::inventory::Stack;
 use crate::particles::Kind as ParticleKind;
 use crate::rules::GameMode;
@@ -119,14 +119,24 @@ pub enum Step {
     Store(super::data::Store),
     /// v1.6 Track 2: `on <relation>`.
     On(crate::entity::relations::Relation),
-    /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
-    Summon(Option<Summoned>),
+    /// `summon <entity>` uses the same registry as the root command.
+    Summon(SummonType),
     /// v1.6 Track 2: `if|unless function <name>`.
     IfFunction(bool, super::function::FunctionRef),
 }
 
+/// The spawn path selected by an entity type. Lightning has its own
+/// constructor in `summon_at`, shared with the mod API.
+#[derive(Clone, Copy, Debug)]
+pub enum SummonType {
+    Mob(Option<Summoned>),
+    Cart(crate::entity::minecart::CartKind),
+    Object(crate::entity::objects::Object),
+    Display(crate::entity::display::Kind),
+}
+
 /// A particle type and its options.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Particle {
     Plain(ParticleKind),
     Block(BlockArg),
@@ -254,10 +264,13 @@ pub enum Cmd {
         strict: bool,
     },
     Spawnpoint(Selector, Position, Option<Rotation>),
+    SetWorldSpawn(Position, Option<Rotation>),
     /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
     Summon(Option<Summoned>, Position, Option<crate::nbt::Compound>),
     /// v1.14 Track 19: `/summon` of a minecart.
     SummonCart(crate::entity::minecart::CartKind, Position, Option<crate::nbt::Compound>),
+    SummonDisplay(crate::entity::display::Kind, Position, Option<crate::nbt::Compound>),
+    SummonObject(crate::entity::objects::Object, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -569,6 +582,11 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             }
             Ok(Cmd::SetBlock { pos, block, data, mode, strict })
         }
+        "setworldspawn" => {
+            let pos = if r.more()? { Position::parse(r, false, true)? } else { super::reader::HERE };
+            let turn = if r.more()? { Some(rotation(r)?) } else { None };
+            Ok(Cmd::SetWorldSpawn(pos, turn))
+        }
         "spawnpoint" => {
             let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
             let pos = if r.more()? { Position::parse(r, false, true)? } else { super::reader::HERE };
@@ -577,20 +595,14 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         }
         "summon" => {
             r.space()?;
-            let at = r.at;
-            let carts = super::carts::KINDS.iter().map(|(id, _)| (*id).into());
-            r.suggest(at, Summoned::ids().chain(["lightning_bolt".into()]).chain(carts));
-            let id = r.id()?;
-            let kind = Summoned::from_id(id);
-            let cart = super::carts::from_id(id).filter(|_| kind.is_none());
-            if kind.is_none() && cart.is_none() && id != "lightning_bolt" {
-                return r.error_at(at, format!("Can't find element '{}' of type 'minecraft:entity_type'", full_id(id)));
-            }
+            let kind = super::function::summonable(r)?;
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
             let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
-            Ok(match cart {
-                Some(cart) => Cmd::SummonCart(cart, pos, nbt),
-                None => Cmd::Summon(kind, pos, nbt),
+            Ok(match kind {
+                SummonType::Mob(mob) => Cmd::Summon(mob, pos, nbt),
+                SummonType::Cart(cart) => Cmd::SummonCart(cart, pos, nbt),
+                SummonType::Object(object) => Cmd::SummonObject(object, pos, nbt),
+                SummonType::Display(kind) => Cmd::SummonDisplay(kind, pos, nbt),
             })
         }
         "tag" => {
@@ -628,25 +640,20 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
 
 fn dimension(r: &mut Reader) -> Parse<Dimension> {
     let at = r.at;
-    r.suggest(at, ["overworld", "the_nether", "the_end"]);
-    Ok(match r.id()? {
-        "overworld" => Dimension::Overworld,
-        "the_nether" => Dimension::Nether,
-        "the_end" => Dimension::End,
-        other => {
-            let name = if other.contains(':') { other.to_string() } else { format!("minecraft:{other}") };
-            return r.error_at(at, format!("Unknown dimension '{name}'"));
-        }
-    })
+    if r.offers(at) {
+        let levels = crate::world::custom_dimension::all();
+        r.suggest(at, levels.iter().map(|d| crate::datapack::bare(d.id())));
+    }
+    let id = r.id()?;
+    match Dimension::from_id(id) {
+        Some(d) => Ok(d),
+        None => r.error_at(at, format!("Unknown dimension '{}'", crate::loot_data::full_id(id))),
+    }
 }
 
 /// `minecraft:overworld`.
 pub fn dimension_id(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "minecraft:overworld",
-        Dimension::Nether => "minecraft:the_nether",
-        Dimension::End => "minecraft:the_end",
-    }
+    d.id()
 }
 
 /// Java's items, then the mods' by their whole ids (v1.13 Track 8).
@@ -1341,6 +1348,7 @@ impl Cmd {
                 level >= PermissionLevel::Gamemasters && run.as_ref().is_none_or(|c| c.allowed(level))
             }
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::Spawnpoint(..) | Cmd::SetWorldSpawn(..) => level >= PermissionLevel::Gamemasters,
             Cmd::SetBlock { .. } | Cmd::Data(_) | Cmd::Clone { .. } => level >= PermissionLevel::Gamemasters,
             Cmd::Function(f) => f.allowed(level),
             // `/datapack create` needs `LEVEL_OWNERS`.

@@ -181,12 +181,28 @@ impl Entities {
         ctx: &Ctx,
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
+        self.update_with_targets(dt, world, ctx, difficulty, &mut std::iter::empty())
+    }
+
+    /// The world tick supplies additional targets from outside this list.
+    pub(super) fn update_with_targets<W: MobWorld + ?Sized>(
+        &mut self,
+        dt: f64,
+        world: &W,
+        ctx: &Ctx,
+        difficulty: crate::simulation::difficulty::Difficulty,
+        other_targets: &mut dyn Iterator<Item = holder::Uuid>,
+    ) -> Vec<EntityEvent> {
         self.snapshot_positions();
         // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
         self.refresh_mob_teams();
         self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
-            m.simulation_active = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
+            // Server AI and the level's goal passes stop together. A NoAI
+            // mob in a ticking chunk still gets its base tick below.
+            let ticking = !m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3());
+            m.simulation_active = ticking && !m.no_ai();
+            m.no_ai_tick = ticking && !m.simulation_active;
             if let Some(v) = &mut m.villager {
                 v.active = m.simulation_active;
             }
@@ -214,14 +230,18 @@ impl Entities {
         self.spawn_timer += dt.max(0.0);
         while self.spawn_timer >= 0.05 - 1e-9 {
             self.spawn_timer -= 0.05;
-            // Generation herds belong to chunk generation, which `doMobSpawning` doesn't gate.
-            if ctx.dimension == Dimension::Overworld && world.light_settled() {
-                self.populate_generation(world);
+            // A newly generated column is consumed even with spawn_mobs
+            // off. Changing the rule later mustn't repopulate it.
+            if spawning::generation_enabled(ctx.dimension) && world.light_settled() {
+                self.populate_generation(world, ctx.dimension);
             }
             if ctx.spawning {
                 self.natural_spawn(world, ctx, difficulty);
             }
             self.spawn_ticks = self.spawn_ticks.wrapping_add(1);
+        }
+        if self.spawner_blocks {
+            self.tick_cart_spawners(world, ctx);
         }
         if difficulty != crate::simulation::difficulty::Difficulty::Peaceful {
             if self.spawner_blocks {
@@ -236,6 +256,7 @@ impl Entities {
         self.populate_end_cities(world);
         self.trader_tick(dt as f32, world, ctx);
         self.tick_decor(world);
+        self.tick_displays();
         self.player_boxes.clear();
         self.player_boxes
             .extend(ctx.players.iter().filter(|t| t.alive && !t.spectator).map(|t| (t.id, t.shape.aabb(t.pos))));
@@ -254,6 +275,10 @@ impl Entities {
         self.raid_tick(dt, world, ctx, &mut events);
         self.happy_ghast_upkeep(dt, world, ctx);
         self.nautilus_upkeep(dt, world, ctx, &mut events);
+        // Lightning and the earlier passes can replace or remove a mob.
+        // Drop stale local numbers before checking for a missing Target.
+        self.refresh_mob_references();
+        self.forget_missing_bullet_targets(dt, world, other_targets);
         self.shulker_upkeep(dt, world, ctx, &mut events);
         self.trader_upkeep();
         // `Entity.hasMovedHorizontallyRecently`, from last update's positions.
@@ -332,10 +357,11 @@ impl Entities {
         }
         // v1.1 Track 2 (MOB-02a): what the mobs collide with as they move.
         let mut solids = self.mob_solids();
+        let mut removed = relations::RemovedMobs::default();
         let mut i = 0;
         while i < self.mobs.len() {
             let m = &mut self.mobs[i];
-            if !m.simulation_active
+            if !m.ticking()
                 // v1.14 Track 16: a debug world's mobs only die.
                 && !(m.exhibit && world.entity_ticking(m.pos.floor().as_ivec3()) && m.tick_exhibit(dt as f32))
             {
@@ -358,6 +384,7 @@ impl Entities {
                 || m.kind == MobKind::Wither
                 || m.ocelot.as_ref().is_some_and(|s| s.trusting || s.ticks <= 2400)
                 || m.persistent
+                || m.came_from_bucket()
                 // R12d: `Enderman.requiresCustomPersistence` while it carries a block.
                 || m.carried_block.is_some()
                 // v1.14 Track 5: `Mob.requiresCustomPersistence` on a lead.
@@ -388,11 +415,12 @@ impl Entities {
                 || m.dying.is_some_and(|t| t >= mob::DEATH_TIME)
                 || !resident
                     && (near.is_some_and(|d| d > far * far) || idle_out && self.rng.chance(dt as f32 * 20.0 / 800.0));
+            let m = &mut self.mobs[i];
             if near.is_some_and(|d| d < calm * calm) {
-                self.mobs[i].idle = 0.0;
+                m.idle = 0.0;
             }
-            if let Some(v) = &mut self.mobs[i].villager {
-                v.active = true;
+            if let Some(v) = &mut m.villager {
+                v.active = m.simulation_active;
             }
             let m = &self.mobs[i];
             if gone {
@@ -403,6 +431,7 @@ impl Entities {
                     self.particles.push(about_body(Kind::Poof, m.pos, m.shape(), 20, 0.0));
                 }
                 let dead = self.mobs.swap_remove(i);
+                removed.record(dead.uid, dead.uuid);
                 super::solid::mob_swap_removed(&mut solids, i, self.mobs.len());
                 // v1.0 final F8: a death message may still name it.
                 self.depart(&dead);
@@ -476,10 +505,11 @@ impl Entities {
                         let offset =
                             DVec3::new((n % 2) as f64 - 0.5, 0.5, (n / 2) as f64 - 0.5) * dead.size as f64 * 0.25;
                         let mut child = Mob::new(dead.kind, dead.pos + offset, self.rng.range(0.0, TAU));
+                        child.inherit_conversion(&dead);
+                        self.conversions.record(dead.uuid, child.uuid);
                         if dead.kind == MobKind::SulfurCube {
                             // `setUpSplitCube`: `setBaby(true)`.
                             child.set_sulfur_size(dead.size / 2);
-                            child.persistent = dead.persistent;
                         } else {
                             child.set_size(dead.size / 2);
                         }
@@ -510,7 +540,10 @@ impl Entities {
             self.mobs[i].local_difficulty = self.local_difficulty_at(self.mobs[i].pos);
             self.mobs[i].trader_night = (0.5..0.96).contains(&self.village_time);
             super::solid::fill_mob_solids(i, &mut self.mobs[i], &solids);
+            let old = (self.mobs[i].kind, self.mobs[i].uuid);
             self.mobs[i].update(dt, world, ctx, &mut self.rng, &mut events);
+            // Water and snow conversions and zombie villager cures run in Mob::update.
+            self.conversions.replaced(old, &self.mobs[i], &mut removed);
             self.refresh_mob_solid(i, &mut solids);
             if self.mobs[i].honey_sliding {
                 let pos = self.mobs[i].pos;
@@ -572,7 +605,9 @@ impl Entities {
             // v1.2 Track 7: a splash into water's bubbles and splashes.
             if let Some((movement, sound)) = self.mobs[i].splash.take() {
                 let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
-                events.push(EntityEvent::Sound { sound, pos });
+                if !self.mobs[i].silent() {
+                    events.push(EntityEvent::Sound { sound, pos });
+                }
                 let (min, max) = shape.aabb(pos);
                 let top = crate::player::fluid::splash_top(world, min, max, pos);
                 self.splash_particles(pos, shape.half_width * 2.0, movement, top);
@@ -588,6 +623,7 @@ impl Entities {
             }
             i += 1;
         }
+        removed.detach(self);
         self.resolve_breeding_in(world);
         self.illager_after(dt, world, ctx, &mut events);
         self.mobs_pick_up_loot(&mut events);
@@ -596,7 +632,7 @@ impl Entities {
         self.resolve_strikes(ctx, &mut events);
         self.separate(dt, ctx, &mut events);
         self.position_undead_riders();
-        self.nether_upkeep(ctx, &mut events);
+        let zombified = self.nether_upkeep(ctx, &mut events);
         self.dolphin_items();
         // `TurtleLayEggGoal` places its clutch (`setBlockAndUpdate`) in the
         // update that clears the turtle's eggs, so a save can't fall between.
@@ -633,10 +669,11 @@ impl Entities {
             }
         }
         for m in &mut self.mobs {
+            let silent = m.silent();
             if let Some(s) = &mut m.frog {
                 let sounds = std::mem::take(&mut s.sounds);
                 for sound in super::frog::FrogSound::ALL {
-                    if sounds & (1 << sound as u8) != 0 {
+                    if !silent && sounds & (1 << sound as u8) != 0 {
                         events.push(EntityEvent::Sound { sound: MobSound::FrogAction(sound), pos: m.pos });
                     }
                 }
@@ -667,19 +704,24 @@ impl Entities {
             fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
             // The End's crystals tick with the fight.
             fight.update_beside(dt, world, ctx, &mut self.rng, &mut self.crystals, &self.wild_dragons, &mut events);
-        } else if !self.crystals.is_empty() {
+        } else if !self.crystals.is_empty() || !self.standalone_gateways.list.is_empty() {
             self.crystal_time += dt;
             while self.crystal_time >= 0.05 - 1e-9 {
                 self.crystal_time -= 0.05;
                 self.crystals.tick(world, false, &mut events);
+                self.standalone_gateways.tick(world);
             }
         } else {
             self.crystal_time = 0.0;
         }
         // v1.14 Track 8: level event 2006 where a dragon's fireball burst.
         let fight = self.fight.iter_mut().flat_map(|f| &mut f.clouds);
-        for cell in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
+        for (cell, silent) in fight.chain(&mut self.wild_dragons.clouds).filter_map(|c| c.burst.take()) {
             self.particles.push(Request::event(cell, Event::DragonBreath, 0));
+            if !silent {
+                let pos = cell.as_dvec3() + DVec3::splat(0.5);
+                events.push(EntityEvent::Sound { sound: MobSound::DragonFireballExplode, pos });
+            }
         }
         self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
@@ -782,6 +824,9 @@ impl Entities {
                 _ => {}
             }
         }
+        // A piglin can loose a bolt in the tick it zombifies. Include
+        // the queued shot before any projectile checks for a hit.
+        zombified.detach(self);
         events.retain(|e| {
             !matches!(
                 e,
@@ -898,7 +943,7 @@ impl Entities {
                 keep
             });
             // Thrown things are removed when they hit (`Projectile.onHit`).
-            let mut gateways = self.fight.as_mut().map(|f| &mut f.gateway_entities);
+            let gateways = self.fight.as_mut().map_or(&mut self.standalone_gateways, |f| &mut f.gateway_entities);
             let pearl_tickets = &mut self.pearl_tickets;
             self.pearls.retain_mut(|p| {
                 // v1.0 final F11: a pearl ticks where its chunk is
@@ -910,12 +955,12 @@ impl Entities {
                 }
                 let from = tick.events.len();
                 sculk.flies("ender_pearl", Default::default());
-                let keep = p.update(&mut tick, gateways.as_deref_mut());
+                let keep = p.update(&mut tick, gateways);
                 if tick.events.len() > from {
                     super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
                 }
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
-                let source = sculk_events::Sculk::projectile_source(Some(p.owner), None);
+                let source = sculk_events::Sculk::projectile_source(p.owner, None);
                 if sculk.land_on_entities(tick.events, from, source) == 0 && !keep {
                     sculk.land(world, p.pos, p.vel, source);
                 }

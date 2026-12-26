@@ -183,7 +183,7 @@ pub struct Bastions {
     pub(super) everywhere: Option<super::nether_biome::NetherBiome>,
     cache: Mutex<FxHashMap<IVec2, Arc<Bastion>>>,
     /// Java only starts bastions in biomes tagged `has_structure/bastion_remnant`.
-    biomes: super::nether_biome::NetherBiomeSource,
+    pub(super) biomes: super::nether_biome::NetherBiomeSource,
 }
 impl Bastions {
     pub fn new(seed: u64) -> Self {
@@ -200,9 +200,27 @@ impl Bastions {
             biomes: super::nether_biome::NetherBiomeSource::new(seed),
         }
     }
-    /// Java tests the biome at the centre of the start chunk (`start` is its
-    /// corner + 2); basalt deltas reject the bastion and leave the region empty.
-    fn biome_allows(&self, start: IVec2) -> bool {
+    /// Basalt deltas reject the bastion. A custom source can change
+    /// within the start chunk, so test the actual jigsaw stub. Preserve
+    /// the old centre-of-chunk test in existing generators.
+    pub(super) fn biome_allows(&self, start: IVec2) -> bool {
+        if let Some(source) = self.biomes.source
+            && self.generation >= super::terrain::Generation::V3
+        {
+            if let Some(b) = source.terrain().fixed() {
+                return b.nether().expect("validated Nether biome").has_bastions();
+            }
+            let lib = if self.generation >= super::terrain::Generation::V6 {
+                catalogue::library()
+            } else {
+                super::jigsaw::bastions()
+            };
+            let region = start.div_euclid(IVec2::splat(REGION));
+            let seed = hash3(region.x, 0, region.y, self.seed ^ 0xBA5710);
+            let b = super::jigsaw::start_box(lib, templates::SETTINGS.start_pool, start, seed).expect("bastion start");
+            let c = (b.min + b.max) / 2;
+            return self.biomes.biome(c.x, c.z).has_bastions();
+        }
         self.everywhere.unwrap_or_else(|| self.biomes.biome(start.x + 6, start.y + 6)).has_bastions()
     }
     /// The chunk the bastion of `region` starts in, if it has one.

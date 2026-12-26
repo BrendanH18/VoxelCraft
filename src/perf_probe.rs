@@ -275,8 +275,8 @@ fn area(dimension: Dimension, x: i32, z: i32, r: i32) -> Vec<IVec3> {
 
 /// The chunks a dimension's digest covers: around spawn and a second area.
 fn generation_chunks(dimension: Dimension) -> Vec<IVec3> {
-    match dimension {
-        Dimension::Overworld => {
+    match dimension.shape() {
+        Dimension::Overworld | Dimension::Custom(_) => {
             let mut v = area(dimension, 0, 0, 2);
             v.extend(area(dimension, 10_400, -2_575, 1));
             v

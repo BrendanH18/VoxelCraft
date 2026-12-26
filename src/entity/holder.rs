@@ -21,6 +21,7 @@ use std::fmt;
 use rustc_hash::FxHashSet;
 
 use super::Entities;
+use super::passing::Passing;
 use super::targets::Key;
 
 /// The level file keys of the `items`, `orbs`, `decor` and `minecarts`
@@ -48,9 +49,37 @@ pub(super) fn saved(v: &serde_json::Value) -> Uuid {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Uuid(pub u128);
 
+/// A new UUID. It comes from the system and not from the game's random
+/// numbers, which a mod that listens must not disturb.
+pub(crate) fn new_uuid() -> Uuid {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let half = |salt: u64| {
+        let mut h = std::hash::RandomState::new().build_hasher();
+        h.write_u64(n);
+        h.write_u64(salt);
+        h.finish()
+    };
+    Uuid::random(half(1), half(2))
+}
+
 impl Uuid {
     pub fn is_some(self) -> bool {
         self.0 != 0
+    }
+
+    /// An optional entity reference in an existing save record. Older
+    /// records only have the simulation's numeric owner.
+    pub(super) fn write_reference(self, v: &mut serde_json::Value, key: &str) {
+        if self.is_some() {
+            v[key] = self.to_string().into();
+        }
+    }
+
+    pub(super) fn read_reference(v: &serde_json::Value, key: &str) -> Self {
+        v[key].as_str().and_then(Self::parse).unwrap_or_default()
     }
 
     /// `UUID.randomUUID`'s shape (version 4, the IETF variant) from two
@@ -119,12 +148,14 @@ impl Entities {
             Key::Orb(i) => self.orbs.get(i)?.uuid,
             Key::Cart(i) => self.minecarts.get(i)?.uuid,
             Key::Decor(i) => self.decor.get(i)?.uuid,
+            Key::Display(i) => self.displays.get(i)?.uuid,
             Key::Arrow(i) => self.arrows.get(i)?.uuid,
             Key::Trident(i) => self.tridents.get(i)?.uuid,
             Key::Tnt(i) => self.tnt.get(i)?.uuid,
             Key::Crystal(i) => self.crystals.list.get(i)?.uuid,
             Key::Dragon => self.fight.as_ref()?.dragon.as_ref()?.uuid,
-            Key::Passing(_) => return None,
+            Key::Passing(Passing::Dragon(i)) => self.wild_dragons.dragons.get(i)?.dragon.uuid,
+            Key::Passing(p) => self.object_fields(p)?.0.uuid,
         })
     }
 
@@ -135,12 +166,14 @@ impl Entities {
             Key::Orb(i) => &mut self.orbs.get_mut(i)?.uuid,
             Key::Cart(i) => &mut self.minecarts.get_mut(i)?.uuid,
             Key::Decor(i) => &mut self.decor.get_mut(i)?.uuid,
+            Key::Display(i) => &mut self.displays.get_mut(i)?.uuid,
             Key::Arrow(i) => &mut self.arrows.get_mut(i)?.uuid,
             Key::Trident(i) => &mut self.tridents.get_mut(i)?.uuid,
             Key::Tnt(i) => &mut self.tnt.get_mut(i)?.uuid,
             Key::Crystal(i) => &mut self.crystals.list.get_mut(i)?.uuid,
             Key::Dragon => &mut self.fight.as_mut()?.dragon.as_mut()?.uuid,
-            Key::Passing(_) => return None,
+            Key::Passing(Passing::Dragon(i)) => &mut self.wild_dragons.dragons.get_mut(i)?.dragon.uuid,
+            Key::Passing(p) => &mut self.object_fields_mut(p)?.0.uuid,
         })
     }
 
@@ -149,7 +182,7 @@ impl Entities {
         if !uuid.is_some() {
             return None;
         }
-        self.targets().find(|&k| self.target_uuid(k) == Some(uuid))
+        self.command_targets(0).find(|&k| self.target_uuid(k) == Some(uuid))
     }
 
     /// Adds the UUID of every entity this level keeps, loaded or stored in
@@ -162,6 +195,8 @@ impl Entities {
         let carts = self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts)).map(|e| e.uuid);
         let decor = self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor)).map(|e| e.uuid);
         out.extend(mobs.chain(items).chain(orbs).chain(carts).chain(decor).filter(|u| u.is_some()));
+        let displays = self.displays.iter().chain(stored.iter().flat_map(|c| &c.displays));
+        out.extend(displays.map(|e| e.uuid).filter(|u| u.is_some()));
         // v1.10 Track 6.
         let arrows = self.arrows.iter().chain(stored.iter().flat_map(|c| &c.arrows)).map(|e| e.uuid);
         let tridents = self.tridents.iter().chain(stored.iter().flat_map(|c| &c.tridents)).map(|e| e.uuid);
@@ -169,6 +204,21 @@ impl Entities {
         let crystals = self.crystals.list.iter().map(|c| c.uuid);
         let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).map(|d| d.uuid);
         out.extend(arrows.chain(tridents).chain(tnt).chain(crystals).chain(dragon).filter(|u| u.is_some()));
+        let live = self.object_targets(0).filter_map(|k| self.target_uuid(k));
+        out.extend(live.filter(|u| u.is_some()));
+        for chunk in stored {
+            let ids = chunk
+                .clouds
+                .iter()
+                .map(|c| c.identity.uuid)
+                .chain(chunk.thrown.iter().map(|c| c.identity.uuid))
+                .chain(chunk.fireballs.iter().map(|c| c.identity.uuid))
+                .chain(chunk.eyes.iter().map(|c| c.identity.uuid))
+                .chain(chunk.pearls.iter().map(|c| c.identity.uuid))
+                .chain(chunk.fangs.iter().map(|c| c.identity.uuid))
+                .chain(chunk.potions.iter().map(|c| c.identity.uuid));
+            out.extend(ids.filter(|u| u.is_some()));
+        }
     }
 
     /// The outline colours of entities on coloured teams, by UUID, for the

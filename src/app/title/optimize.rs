@@ -259,21 +259,20 @@ impl<H: TitleHost> Screen<H> for OptimizeWorld {
             return;
         }
         ui.rect(x0 - 1.0, y0 - 1.0, x1 - x0 + 2.0, y1 - y0 + 2.0, [0.0, 0.0, 0.0, 1.0]);
-        ui.text(x0, 40.0, &format!("Upgraded chunks: {}", p.converted()), grey);
-        ui.text(x0, 40.0 + LINE + 3.0, &format!("Skipped chunks: {}", p.skipped()), grey);
+        let (converted, skipped) = (p.converted(), p.skipped());
+        let done = converted + skipped;
+        ui.text(x0, 40.0, &format!("Upgraded chunks: {converted}"), grey);
+        ui.text(x0, 40.0 + LINE + 3.0, &format!("Skipped chunks: {skipped}"), grey);
         ui.text(x0, 40.0 + (LINE + 3.0) * 2.0, &format!("Total chunks: {total}"), grey);
         let mut at = 0.0;
-        for d in optimize::DIMENSIONS {
-            let length = (p.dimension_progress(d) * (x1 - x0)).floor();
-            ui.rect(x0 + at, y0, length, y1 - y0, style::argb(optimize::dimension_colour(d)));
-            at += length;
+        for (colour, count) in p.bar_ends(done) {
+            let end = (count * (x1 - x0) as usize / total) as f32;
+            if end > at {
+                ui.rect(x0 + at, y0, end - at, y1 - y0, style::argb(colour));
+                at = end;
+            }
         }
-        let done = p.converted() + p.skipped();
         centred(ui, y0 + 2.0 * LINE + 2.0, &format!("{done} / {total}"));
-        centred(
-            ui,
-            y0 + ((y1 - y0) / 2.0).floor() - (LINE / 2.0).floor(),
-            &format!("{}%", (p.total_progress() * 100.0).floor()),
-        );
+        centred(ui, y0 + ((y1 - y0) / 2.0).floor() - (LINE / 2.0).floor(), &format!("{}%", done * 100 / total));
     }
 }

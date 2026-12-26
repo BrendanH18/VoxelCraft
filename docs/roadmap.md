@@ -90,6 +90,13 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The owner accepted the 62
 known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
+**1.15 includes all three parts of [Worlds made by players](#v115-proposal).**
+[Try a workshop or a moonlit observatory](custom-dimensions.md)
+to explore a new level. The [combined checks](verification/2026-12-25-v1.15-integration.md#combined-results)
+cover input, travel, rendering and saves. [Checks during review](verification/2026-12-25-v1.15-integration.md#checks-during-pr-review)
+also cover silent goat jumps, the view through barriers and personal respawns.
+This build is unreleased. Owner play remains open.
+
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
 bundles [1.13's mods](#v113-plan-2026-12-22) with
@@ -172,7 +179,7 @@ the choice open. A [gap audit](verification/2026-12-22-gap-audit.md) that
 started from Java's own lists found everyday things missing that no row
 tracked, so the integrator put those first in the
 [v1.14 plan](#v114-plan-2026-12-22), and wrote down what would follow as a
-[v1.15 proposal](#v115-proposal). The owner hasn't reviewed either yet.
+[v1.15 proposal](#v115-proposal). Work on that proposal began December 24.
 
 **Next three months (owner request, 2026-12-21).** The
 [three milestones](#three-month-build) pick up the open work on the
@@ -915,6 +922,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) introduced protocol 21. The [three-month build](#three-month-build) uses LAN protocol 22. The owner asked for the release on 2026-12-22 and [1.12](delivery-records.md#published-updates) shipped on 2026-12-24 UTC |
 | v1.13 | Mods | Post-1.0 | Mod support (DEF-06): sandboxed WebAssembly mods with events, world, entity and player operations, commands, custom blocks, items and mobs, screens, HUD and keys, bundled data and resource packs, multiplayer checks, a Mods screen, a Rust SDK and example mods; and Java 26.4.1, in fifteen tracks. See the [v1.13 plan](#v113-plan-2026-12-22) | Implemented, unverified (2026-12-22): chosen by the integrator at the owner's request; the owner hasn't reviewed the [design](mods.md). All fifteen tracks merged and integrated, with two reviews ([record](verification/2026-12-22-v1.13-integration.md)); version 1.13.0, LAN protocol 23. Included in the [1.14 tag](delivery-records.md#114-release-preparation) |
 | v1.14 | Everyday Java, world types and textured mobs | Post-1.0 | What the [gap audit](verification/2026-12-22-gap-audit.md) found missing in ordinary play: torches on walls, leaves that stay, cactus, suffocation, the void, Java's bed rules, attribute tooltips, held-item poses, particles, screenshots and the F3 keys; World Type (Superflat, Large Biomes, Amplified, Single Biome, Debug Mode), Generate Structures and Bonus Chest; textures for the 45 mob kinds, the dragon and the boats that were still plain boxes, and for everything else that flies, rolls or stands, in twenty tracks. See the [v1.14 plan](#v114-plan-2026-12-22) | Implemented, unverified (2026-12-23): all twenty tracks merged and integrated ([record](verification/2026-12-23-v1.14-integration.md)); version 1.14.0, LAN protocol 24. Tagged [1.14](delivery-records.md#114-release-preparation) at `9ae5c4f8` on 2026-12-24 with v1.13. Publication and the owner's play remain separate |
+| v1.15 | Worlds made by players | Post-1.0 | [Custom dimensions](custom-dimensions.md) for packs and mods, [map-making tools](map-making.md), entities and independent levels for local controllers and CLI players. See the [plan](#v115-proposal). | Implemented, unverified. Version 1.15.0, LAN protocol 25. [Integration record](verification/2026-12-24-v1.15-integration.md) and [combined results](verification/2026-12-25-v1.15-integration.md#combined-results). DEF-03 and DEF-05 remain Partial. |
 
 Notes:
 
@@ -1128,7 +1136,9 @@ the audit on the owner's instruction, and the owner may move it.
 | Furnace minecart | v0.17 | FOO-04b | With rails and carts |
 | Spawn eggs | v0.18 | UX-03c | Creative inventory work |
 | Pottery sherds beyond the seven the ocean ruins give | v1.0 (trail ruins) and v1.4 | DEF-02 | Archaeology, finished by [v1.4 Track 4](verification/2026-12-03-v1.4-track-4-archaeology.md) |
-| Barrier, light, command, jigsaw, structure and test blocks, debug stick, knowledge book, petrified oak slab, air variants | None | — | Technical or creative-only, with no survival role |
+| Command blocks and their minecart | v1.5 | DEF-03 | [Command blocks](verification/2026-12-04-v1.5-track-4-command-blocks.md) |
+| Barrier, light, structure block, structure void, jigsaw and debug stick | v1.15 | DEF-03, UX-03c | [Map making](map-making.md) |
+| Test blocks, knowledge book, petrified oak slab, air variants | None | — | Technical or creative-only, with no survival role |
 
 Build-5000 wave 1 ([record](verification/2026-11-12-build-5000/wave-1.md))
 delivered part of this list early, and it ships in v0.14, Implemented,
@@ -4564,19 +4574,80 @@ generation, and everything in the proposal below.
 
 <a id="v115-proposal"></a>
 
-**v1.15 proposal: worlds made by players (2026-12-22, for the owner to
-approve).** Scouted together with v1.14 and not started
-([findings](verification/2026-12-22-v1.15-scouting.md)):
+### v1.15 plan · Worlds made by players
 
-- **Custom dimensions** from data packs and mods, on the game's own terrain
-  (FE-01): about 10,000 lines, starting with a foundation every other part
-  needs. Packs that bring their own noise, features or biomes would be refused
-  with a clear message.
-- **Map-making blocks**: barrier, light, structure block, structure void,
-  jigsaw and debug stick, the last of Java's blocks the game lacks apart from
-  the test blocks; `/summon` for everything, entity flags and display entities.
-- **Split-screen and agent players in their own dimension**: about 3,000
-  lines, most of it in the renderer.
+Work began on 2026-12-24, after the [scouting notes](verification/2026-12-22-v1.15-scouting.md)
+and v1.14's integration. All three parts are in the 1.15.0 build.
+See the [ID reservations](architecture.md#v115-id-reservations),
+[integration record](verification/2026-12-24-v1.15-integration.md)
+and [combined checks](verification/2026-12-25-v1.15-integration.md).
+
+- **Custom dimensions** use data packs and mods to make new levels on
+  VoxelCraft's own terrain (FE-01). The first integrated changes cover
+  opening a level on demand, generation, typed environment rules, saves,
+  `/execute in`, portals, personal and world spawns, maps and the LAN login.
+  [Mod commands](mods.md#running-commands) follow the world spawn into
+  custom levels, even when an earlier command in the same batch moved it.
+  A pack selection that adds dimensions with custom noise, features or
+  biomes fails with a diagnostic. Changes to level definitions take effect
+  when the world reopens. If both copies of a dimension's level file
+  are damaged, [recovery](saves.md#interrupted-and-damaged-saves) preserves
+  containers and entities stored in intact region records.
+  [End gateways](verification/2026-12-24-v1.15-gateways.md)
+  use known exits within their level. Only the built-in End creates
+  missing exits.
+- **Map making** brings barriers, lights, structure blocks and structure
+  voids, jigsaws, the [debug stick](map-making.md#edit-a-block-with-the-debug-stick),
+  `/summon` across entity types, entity flags and displays. [Mounts](verification/2026-12-24-v1.15-structure-mounts.md)
+  keep their owners, equipment and cargo through commands and template
+  placement. The five blocks, [jigsaw editor](verification/2026-12-24-v1.15-jigsaw.md)
+  and [display entities](verification/2026-12-24-v1.15-display-entities.md)
+  are integrated. Each Creative operator can use the
+  [Operator Utilities tab](verification/2026-12-24-v1.15-operator-seats.md)
+  on their own screen. Templates can carry [machine inventories](verification/2026-12-24-v1.15-structure-inventories.md),
+  [banner patterns, hive occupants and head profiles](verification/2026-12-24-v1.15-structure-block-data.md)
+  and entities. [Crafters, shelves and campfires](verification/2026-12-24-v1.15-structure-machines.md)
+  keep their saved state under strict placement. [Scheduled block ticks](verification/2026-12-25-v1.15-placement.md)
+  follow the source area of a clone. A strict paste can also leave a
+  block idle across a restart. A [retracting piston](verification/2026-12-25-v1.15-placement.md#what-supports-a-block-during-retraction)
+  keeps its stationary face for redstone, attachments and wall shapes.
+  [Jukeboxes and chiseled bookshelves](verification/2026-12-25-v1.15-jukebox.md)
+  keep the block properties and their contents separately. Saved
+  [structure block pulses](verification/2026-12-24-v1.15-structure-pulses.md)
+  can run after a reload. A pass admits up to eight pulses sharing a
+  64-chunk loading limit. Detect reads saved corners without starting
+  their redstone or entities. [Jigsaw placement](verification/2026-12-24-v1.15-jigsaw-projection.md)
+  processes blocks before projecting them onto terrain and checks the
+  destination chunks of rotated entities before placing any piece.
+  Commands cover all 161 summonable IDs in the
+  26.4.1 registry, including [objects and vehicles](verification/2026-12-24-v1.15-summon-objects.md)
+  and the [giant](verification/2026-12-24-v1.15-giant.md).
+  [Entity flags](verification/2026-12-24-v1.15-entity-flags.md) also apply
+  to [projectiles and short-lived objects](verification/2026-12-24-v1.15-object-flags.md).
+  [Mob conversions and buckets](verification/2026-12-24-v1.15-conversions.md)
+  keep the fields the new mob or item can carry. Each type supports a
+  subset of the reference NBT fields.
+  Projectiles keep the original owner's UUID through mob conversions,
+  portal travel and saves. A shulker bullet can still identify a
+  player in another loaded level. It forgets a missing target on its
+  first running tick.
+  `execute on origin` can follow that UUID into another loaded level.
+  A player named by UUID can claim a restricted drop on arrival, and
+  active projectiles and clouds find that player again after a join or reload.
+  [Mods](mods.md#entity) can find falling blocks, projectiles and clouds
+  and change them using the UUIDs command selectors return.
+  [Debug Mode](gameplay.md#debug-mode) now has a barrier floor and
+  shows the new states in the grid. The test blocks remain outside
+  this build.
+- **Independent controller and CLI players** can stay behind when the
+  host travels. Controls, menus, commands and sounds follow each player
+  into their own level. Each profile saves its last level. [Mounted parties](verification/2026-12-24-v1.15-guest-vehicles.md)
+  can also travel without the host. [Split screens](verification/2026-12-24-v1.15-split-views.md)
+  keep each player's place in the window through loading and credits.
+  The game streams each visible level once, even when several players
+  share it. The [workshop and observatory](verification/2026-12-25-v1.15-integration.md#player-input-travel-and-capture-timing)
+  exercise separate levels, saving and reconnecting two controllers
+  in reverse order.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

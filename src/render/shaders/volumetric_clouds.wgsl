@@ -169,8 +169,8 @@ fn cloud_light(view: vec3<f32>) -> Light {
         color = mix(color, glow.rgb * 1.1, 0.45 * glow.w);
         light.color = color * sun;
     } else {
-        light.dir = -g.sun.xyz;
-        let moon = clear * smoothstep(0.16, 0.30, -h) * mix(0.05, 1.0, moon_bright());
+        light.dir = g.moon.xyz;
+        let moon = clear * smoothstep(0.16, 0.30, g.moon.y) * mix(0.05, 1.0, moon_bright());
         light.color = vec3<f32>(0.075, 0.082, 0.095) * moon;
     }
     let mu = dot(view, light.dir);

@@ -40,7 +40,7 @@ pub(super) struct Bloom {
     bright: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    views: Vec<View>,
+    views: Vec<Option<View>>,
 }
 
 impl Bloom {
@@ -53,8 +53,8 @@ impl Bloom {
         }
     }
 
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) -> Option<&wgpu::TextureView> {
@@ -64,12 +64,8 @@ impl Bloom {
             size: stage.size,
             quality,
         };
-        if stage.slot >= self.views.len() {
-            self.views.push(make());
-        } else if self.views[stage.slot].size != stage.size || self.views[stage.slot].quality != quality {
-            self.views[stage.slot] = make();
-        }
-        let images = &self.views[stage.slot].images;
+        let fits = |v: &View| v.size == stage.size && v.quality == quality;
+        let images = &super::view_images(&mut self.views, stage.slot, fits, make).images;
         let mut step = |pipeline, from: &wgpu::TextureView, to, load| {
             let images = stage.kit.bind(from, from);
             let mut pass = stage.pass(encoder, Phase::Bloom, to, load);
@@ -148,16 +144,23 @@ mod tests {
             .collect()
     }
 
-    /// Every block bright enough to read by shines from at least one of its
+    /// Every visible block bright enough to read by shines from at least one of its
     /// layers, and nothing that gives no light is drawn with a lamp's.
     #[test]
     fn lamps_are_the_blocks_that_give_light() {
-        use crate::world::block::{Block, STATE_CAPACITY};
+        use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
         let lamps = lamps();
         assert!(lamps.len() > 30);
         let (mut dark, mut stray) = (Vec::new(), Vec::new());
         for block in (1..STATE_CAPACITY).map(|id| Block(id as u16)).filter(|b| b.canonical() == *b) {
             let tex = block.info().tex;
+            // The map maker's light illuminates neighbours without a
+            // surface of its own. Its marker must not become a lamp.
+            if block.is_light() {
+                assert_eq!(block.kind(), RenderKind::Undrawn);
+                assert!(tex.iter().all(|t| !lamps.contains(t)));
+                continue;
+            }
             // Candles have a model whose wick shines, not a face.
             let wick = block.name().ends_with("candle") && lamps.contains(&4108);
             if block.emission() >= 10 && !wick && !tex.iter().any(|t| lamps.contains(t)) {

@@ -83,7 +83,8 @@ impl World {
     }
     /// One attempt per random tick at 1/48 odds per Java 16×16 chunk.
     pub fn tick_precipitation(&mut self, random_tick_speed: u32) {
-        if !self.raining || !self.generator.dimension.has_sky() || self.rules.max_snow_accumulation_height == 0 {
+        if !self.raining || !self.generator.dimension.can_have_weather() || self.rules.max_snow_accumulation_height == 0
+        {
             return;
         }
         for c in self.weather_chunks() {
@@ -115,7 +116,7 @@ impl World {
     /// Heightmap-selected column. Java 26.3 excludes the snow block (every
     /// layer count) from blocks_motion_in_heightmap, including eight layers.
     pub fn accumulate_snow(&mut self, x: i32, z: i32) -> bool {
-        if !self.raining || !self.generator.dimension.has_sky() {
+        if !self.raining || !self.generator.dimension.can_have_weather() {
             return false;
         }
         let cap = self.rules.max_snow_accumulation_height.min(8);

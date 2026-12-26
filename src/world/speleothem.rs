@@ -310,7 +310,7 @@ impl World {
     /// (`isTooBright`), or `#melts_icicle_above` (magma) one or two below
     /// (`isAboveMeltingBlock`).
     pub(crate) fn icicle_would_melt(&mut self, p: IVec3) -> bool {
-        if self.generator.dimension == super::terrain::Dimension::Nether {
+        if self.generator.dimension.water_evaporates() {
             return true;
         }
         self.settle_light_at(p);

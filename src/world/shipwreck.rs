@@ -133,11 +133,11 @@ pub fn kind_at(g: &Generator, chunk: IVec2) -> Option<bool> {
 fn valid(g: &Generator, chunk: IVec2, beached: bool) -> bool {
     let (x, z) = (chunk.x * 16 + 8, chunk.y * 16 + 8);
     // `couldValidBiomeExistOnTopOfChunkCenter`.
-    if !allowed(beached, g.column(x, z).biome) {
+    if g.explicit_biomes().is_none() && !allowed(beached, g.column(x, z).biome) {
         return false;
     }
     let y = g.structure_column(x, z).top(!beached);
-    allowed(beached, g.biome_at(IVec3::new(x, y, z)))
+    allowed(beached, g.structure_biome(IVec3::new(x, y, z)))
 }
 
 /// The start of the wreck at `chunk`, if one generates there.

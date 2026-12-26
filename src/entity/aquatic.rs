@@ -20,6 +20,9 @@ pub mod variant;
 
 #[derive(Clone, Debug)]
 pub struct State {
+    /// `AbstractFish` and `Axolotl` remember being released even when
+    /// `PersistenceRequired` is false.
+    pub from_bucket: bool,
     /// An axolotl's colour. A fish saved before v1.14 has only this number;
     /// `salmon` and `tropical` say more since.
     pub variant: u8,
@@ -45,6 +48,10 @@ pub struct State {
     pub(crate) force_stroll: bool,
     pub(crate) stroll_to: Option<glam::IVec3>,
     prey: Option<(u32, DVec3)>,
+    /// `HAS_HUNTING_COOLDOWN` remaining brain ticks, saved in an axolotl
+    /// bucket as a long. MemorySlot removes an expired value on its next tick.
+    pub(super) hunting_cooldown: Option<i64>,
+    hunting_tick: f32,
     sense_timer: f32,
     pub(super) play_dead: f32,
     /// Seconds of air left (dolphins).
@@ -99,10 +106,13 @@ impl State {
 
     pub fn new() -> Self {
         Self {
+            from_bucket: false,
             attack_time: 0,
             force_stroll: false,
             stroll_to: None,
             prey: None,
+            hunting_cooldown: None,
+            hunting_tick: 0.0,
             sense_timer: 0.0,
             play_dead: 0.0,
             variant: 0,
@@ -537,22 +547,19 @@ impl Entities {
         let m = &self.mobs[i];
         let Some(item) = bucket_item(m.kind) else { return false };
         // v1.13 Track 3: the bucket would let out the base.
-        if m.custom().is_some() {
+        if !m.alive() || m.custom().is_some() {
             return false;
         }
-        let mut filled = Stack::new(item, 1);
-        filled.entity_data = m.frog.as_ref().map_or_else(|| variant::to_bucket(m), |s| s.bucket(m.health));
-        // `Bucketable.saveDefaultDataToBucketTag` copies `CUSTOM_NAME`.
-        filled.name = m.name;
         // R16b: `Bucketable.bucketMobPickup`'s `getPickupSound`, at the creature.
         let cue = match m.kind {
             MobKind::Axolotl => crate::event_cues::Cue::BucketFillAxolotl,
             MobKind::Tadpole => crate::event_cues::Cue::BucketFillTadpole,
             _ => crate::event_cues::Cue::BucketFillFish,
         };
-        let at = m.pos;
-        self.mobs.swap_remove(i);
-        self.play_cue_at(cue, at);
+        if !m.silent() {
+            self.play_cue_at(cue, m.pos);
+        }
+        let filled = self.take_bucketed(i, item);
         if !creative {
             inventory.slots[slot] = Some(filled);
         } else if inventory.add_stack(filled) > 0 {
@@ -561,19 +568,19 @@ impl Entities {
         true
     }
     /// Dispensers use the same bucket payload as players.
-    pub fn release_water_creature(&mut self, stack: Stack, pos: DVec3) -> bool {
+    pub fn release_water_creature(&mut self, mut stack: Stack, pos: DVec3) -> bool {
         let Some(kind) = bucket_kind(stack.item) else { return false };
+        stack.upgrade_bucket();
         self.spawn(kind, pos);
         let m = self.mobs.last_mut().unwrap();
-        m.persistent = true;
-        m.name = stack.name;
         if kind == MobKind::Tadpole {
             if let Some(health) = m.frog.as_mut().unwrap().from_bucket(stack.entity_data) {
                 m.health = health;
             }
-            return true;
+        } else {
+            variant::from_bucket(m, stack.entity_data);
         }
-        variant::from_bucket(m, stack.entity_data);
+        m.load_bucket_data(stack, &mut self.rng);
         true
     }
     pub(super) fn aquatic_sense<W: MobWorld + ?Sized>(&mut self, dt: f32, w: &W) {
@@ -582,10 +589,10 @@ impl Entities {
         }
         if self.nether_view.is_empty() {
             self.nether_view
-                .extend(self.mobs.iter().filter(|m| m.simulation_active && m.alive()).map(super::nether::Seen::from));
+                .extend(self.mobs.iter().filter(|m| m.ticking() && m.alive()).map(super::nether::Seen::from));
         }
         for m in &mut self.mobs {
-            if !w.entity_ticking(m.pos.floor().as_ivec3()) {
+            if m.no_ai() || !w.entity_ticking(m.pos.floor().as_ivec3()) {
                 continue;
             }
             let Some(a) = &mut m.aquatic else { continue };
@@ -598,6 +605,14 @@ impl Entities {
                     _ => None,
                 };
             }
+            if let Some(left) = a.hunting_cooldown
+                && left != i64::MAX
+            {
+                a.hunting_tick += dt * 20.;
+                let ticks = a.hunting_tick as i64;
+                a.hunting_tick -= ticks as f32;
+                a.hunting_cooldown = (left >= ticks).then_some(left.saturating_sub(ticks));
+            }
             // v1.2 Track 2b: a guardian's targets are its target selector's
             // (`Entities::hostile_upkeep`).
             a.sense_timer -= dt;
@@ -605,14 +620,16 @@ impl Entities {
                 continue;
             }
             a.sense_timer = 0.5;
-            a.prey = None;
             if m.kind == MobKind::Axolotl {
+                let fighting = a.prey.map(|(id, _)| id);
                 a.prey = self
                     .nether_view
                     .iter()
                     .filter(|v| {
-                        v.uid != m.uid
-                            && axolotl_prey(v.kind)
+                        a.play_dead <= 0.
+                            && fighting.is_none_or(|id| id == v.uid)
+                            && v.uid != m.uid
+                            && axolotl_prey(v.kind, a.hunting_cooldown.is_none())
                             // v1.12 Track 5: `AxolotlAttackablesSensor`'s
                             // `isEntityAttackable` (`isAlliedTo`).
                             && !(m.team.is_some() && v.team == m.team)
@@ -621,6 +638,11 @@ impl Entities {
                     })
                     .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)))
                     .map(|v| (v.uid, v.pos));
+                // `AxolotlAi.updateActivity` sets the memory on leaving FIGHT.
+                if fighting.is_some() && a.prey.is_none() {
+                    a.hunting_cooldown = Some(2400);
+                    a.hunting_tick = 0.;
+                }
             }
         }
     }
@@ -726,7 +748,9 @@ impl Entities {
         ctx: &Ctx,
         difficulty: Difficulty,
     ) {
-        if ctx.dimension != Dimension::Overworld {
+        // These residents belong to the generated pieces. Unlike an
+        // Overworld-only special spawner, they follow the terrain.
+        if ctx.dimension.shape() != Dimension::Overworld {
             return;
         }
         self.structure_timer -= dt;
@@ -842,14 +866,15 @@ fn cells_loaded<W: MobWorld + ?Sized>(w: &W, pos: DVec3, kind: MobKind) -> bool 
 /// What an axolotl goes for (`AxolotlAttackablesSensor`): its
 /// `#axolotl_hunt_targets` and `#axolotl_always_hostiles`, each a pack's
 /// change (v1.8 Track 2) or else the game's own list.
-fn axolotl_prey(kind: MobKind) -> bool {
+fn axolotl_prey(kind: MobKind, can_hunt: bool) -> bool {
     use crate::datapack::game_tags::{EntityTag, entity};
     let hunt = entity(EntityTag::AxolotlHuntTargets, kind).unwrap_or(matches!(
         kind,
         MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Squid | MobKind::GlowSquid
     ));
-    hunt || entity(EntityTag::AxolotlAlwaysHostiles, kind)
-        .unwrap_or(matches!(kind, MobKind::Guardian | MobKind::Drowned))
+    can_hunt && hunt
+        || entity(EntityTag::AxolotlAlwaysHostiles, kind)
+            .unwrap_or(matches!(kind, MobKind::Guardian | MobKind::Drowned))
 }
 
 #[cfg(test)]
@@ -933,6 +958,39 @@ mod tests {
     }
 
     // R16b: the pufferfish's puff and stings are `entity::pufferfish`'s.
+
+    #[test]
+    fn axolotl_bucket_carries_the_remaining_hunt_cooldown_until_the_brain_expires_it() {
+        use crate::commands::entity_nbt::stack_tag;
+        use crate::nbt::Tag;
+
+        let w = water();
+        let mut e = Entities::new(611);
+        e.spawn(MobKind::Axolotl, DVec3::ZERO);
+        e.spawn(MobKind::Cod, DVec3::X);
+        e.ensure_mob_ids();
+        e.aquatic_sense(0.05, &w);
+        assert!(e.mobs[0].hunts(e.mobs[1].uid));
+        e.mobs.pop();
+        e.nether_view.clear();
+        e.aquatic_sense(0.5, &w);
+        e.aquatic_sense(0.25, &w);
+        let bucket = e.take_bucketed(0, Item::AXOLOTL_BUCKET);
+        let tag = stack_tag(&bucket);
+        let data = tag.compound("components").unwrap().compound("minecraft:bucket_entity_data").unwrap();
+        assert_eq!(data.get("HuntingCooldown"), Some(&Tag::Long(2395)));
+        assert!(e.release_water_creature(bucket, DVec3::ZERO));
+        let mut loaded = Entities::new(612);
+        loaded.load_nether_mobs(&e.nether_mobs_to_string());
+        loaded.spawn(MobKind::Cod, DVec3::X);
+        loaded.ensure_mob_ids();
+        let fish = loaded.mobs[1].uid;
+        loaded.aquatic_sense(119.75, &w);
+        assert!(!loaded.mobs[0].hunts(fish));
+        assert!(axolotl_prey(MobKind::Guardian, false), "always-hostile targets ignore the cooldown");
+        loaded.aquatic_sense(0.5, &w);
+        assert!(loaded.mobs[0].hunts(fish));
+    }
 
     #[test]
     fn axolotls_hunt_fish_and_loose_fish_gather_a_school() {
@@ -1119,7 +1177,11 @@ mod tests {
         let mut e = Entities::new(1);
         e.spawn(MobKind::Axolotl, DVec3::new(2.5, 151.0, 0.5));
         e.mobs[0].aquatic.as_mut().unwrap().variant = 3;
-        e.mobs[0].health = 6.25;
+        e.mobs[0].health = 6.253;
+        e.mobs[0].age = -137;
+        e.mobs[0].baby = true;
+        e.mobs[0].age_locked = true;
+        e.mobs[0].flags.set(crate::entity::flags::Flag::Silent, true);
         let mut inv = Inventory::default();
         inv.slots[0] = Some(Stack::new(Item::WATER_BUCKET, 1));
         w.set_block(IVec3::new(1, 151, 0), Block::STONE);
@@ -1131,14 +1193,17 @@ mod tests {
         assert_eq!(crate::inventory::stack_from_str(&encoded), Some(inv.get(0)));
         assert!(e.release_water_creature(inv.get(0).unwrap(), DVec3::new(3.5, 151.0, 0.5)));
         let m = &e.mobs[0];
-        assert!(m.persistent);
-        assert_eq!(m.health, 6.25);
+        assert!(m.persistent && m.came_from_bucket() && m.silent());
+        assert_eq!(m.health, 6.253);
+        assert!(m.age_locked && m.is_baby());
+        assert_eq!(m.age, -137, "the exact age survives capture");
         assert_eq!(m.aquatic.as_ref().unwrap().variant, 3);
         let saved = e.nether_mobs_to_string();
         let mut restored = Entities::new(2);
         restored.load_nether_mobs(&saved);
         assert_eq!(restored.mobs[0].aquatic.as_ref().unwrap().variant, 3);
-        assert_eq!(restored.mobs[0].health, 6.25);
+        assert_eq!(restored.mobs[0].health, 6.253);
+        assert!(restored.mobs[0].came_from_bucket() && restored.mobs[0].silent());
     }
     #[test]
     fn guardian_beam_keeps_magic_damage_when_armor_reduces_the_physical_hit() {
@@ -1184,6 +1249,38 @@ mod tests {
         assert!(spawn_spot(&w, MobKind::Cod, 0, 0, 60, &mut r).is_some());
         assert!(spawn_spot(&w, MobKind::Guardian, 0, 0, 60, &mut r).is_none());
     }
+    #[test]
+    fn a_custom_swamp_hut_gets_its_residents_only_once() {
+        use crate::world::custom_dimension::Registry;
+        use crate::world::temples::Kind;
+        use crate::world::terrain::Generation;
+        let levels = Registry::from_text(
+            r#"{"marsh:huts":{"type":"overworld","generator":{"type":"noise","settings":"overworld",
+                "biome_source":{"type":"fixed","biome":"swamp"}}}}"#,
+        )
+        .unwrap();
+        let dimension = levels.custom()[0];
+        let g = Generator::with_generation(42, dimension, Generation::LATEST);
+        let at = g.temples.nearest(&g, Kind::SwampHut, glam::IVec2::ZERO, 4_096).unwrap();
+        let hut = g.temples.near(&g, at, 64).into_iter().find(|s| s.kind == Kind::SwampHut).unwrap();
+        let mut world = World::new_headless(Arc::new(g), Default::default(), 2);
+        for &(_, pos) in &hut.residents {
+            world.load_ground_now(pos, 2);
+        }
+        let mut context = ctx(at.as_dvec3());
+        context.dimension = dimension;
+        let mut e = Entities::new(42);
+        e.populate_structures(1., &world, &context, Difficulty::Normal);
+        assert_eq!(e.count(MobKind::Witch), 1);
+        assert_eq!(e.count(MobKind::Cat), 1);
+        e.mobs.retain(|m| m.kind != MobKind::Witch);
+        let mut saved = Entities::new(42);
+        saved.load_nether_mobs(&e.nether_mobs_to_string());
+        saved.populate_structures(1., &world, &context, Difficulty::Normal);
+        assert_eq!(saved.count(MobKind::Witch), 0);
+        assert_eq!(saved.count(MobKind::Cat), 1);
+    }
+
     #[test]
     fn persistent_structure_markers_prevent_resurrection_after_reload() {
         let mut e = Entities::new(1);

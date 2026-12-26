@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use glam::DVec3;
 
-use super::decor::{Decor, Kind};
+use super::decor::Decor;
 use super::{Entities, ItemEntity, XpOrb, tags};
 
 /// The level file keys, beside `items`, `orbs` and `decor`.
@@ -21,6 +21,12 @@ pub const KEYS: [&str; 3] = ["item_motion", "orb_motion", "decor_motion"];
 /// v1.4 Track 5: the command tags of `items`, `orbs`, `decor` and
 /// `minecarts`, one `;` entry per entity of the old key in the same order.
 pub const TAG_KEYS: [&str; 4] = ["item_tags", "orb_tags", "decor_tags", "minecart_tags"];
+
+/// Preserve the old tenths-of-a-second field where it is exact. An odd
+/// number of ticks needs a second decimal place (one tick is 0.05 s).
+pub(super) fn age_precision(seconds: f32) -> usize {
+    if (seconds * 10.).fract() == 0. { 1 } else { 2 }
+}
 
 fn entry(vel: DVec3, fall: f64) -> String {
     if vel == DVec3::ZERO && fall == 0.0 { String::new() } else { format!("{},{},{},{fall}", vel.x, vel.y, vel.z) }
@@ -55,13 +61,7 @@ impl Entities {
         let orbs = self.orbs.iter().chain(stored.iter().flat_map(|c| &c.orbs));
         put(props, KEYS[1], orbs.map(|o| entry(o.vel, o.fall_distance)));
         let decor = self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor));
-        put(
-            props,
-            KEYS[2],
-            decor.map(
-                |d| if d.kind == Kind::Stand { entry(DVec3::Y * d.vel_y, d.fall_distance) } else { String::new() },
-            ),
-        );
+        put(props, KEYS[2], decor.map(|d| if !d.is_hanging() { entry(d.vel, d.fall_distance) } else { String::new() }));
     }
 
     /// v1.4 Track 5: writes [`TAG_KEYS`] in the same orders, and the
@@ -115,10 +115,10 @@ impl Entities {
             let uuids = super::holder::read(props, super::holder::KEYS[2]);
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut d) = Decor::deserialize(s) {
-                    if d.kind == Kind::Stand
+                    if !d.is_hanging()
                         && let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref())
                     {
-                        (d.vel_y, d.fall_distance) = (vel.y, fall);
+                        (d.vel, d.fall_distance) = (vel, fall);
                     }
                     d.tags = tags.get(i).copied().unwrap_or_default();
                     d.uuid = uuids.get(i).copied().unwrap_or_default();
@@ -151,7 +151,7 @@ mod tests {
         e.orbs[0].vel = DVec3::new(0.0, -2.0, 0.5);
         e.orbs[0].fall_distance = 1.25;
         let mut stand = Decor::dispensed_stand(glam::IVec3::new(1, 90, 1), 0.0);
-        stand.vel_y = -0.75;
+        stand.vel.y = -0.75;
         stand.fall_distance = 6.0;
         e.decor.push(stand);
         let mut props = BTreeMap::new();
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!((loaded.items[0].vel, loaded.items[0].fall_distance), (DVec3::new(1.5, -4.0, 0.25), 3.5));
         assert_eq!((loaded.items[1].vel, loaded.items[1].fall_distance), (DVec3::ZERO, 0.0));
         assert_eq!((loaded.orbs[0].vel, loaded.orbs[0].fall_distance), (DVec3::new(0.0, -2.0, 0.5), 1.25));
-        assert_eq!((loaded.decor[0].vel_y, loaded.decor[0].fall_distance), (-0.75, 6.0));
+        assert_eq!((loaded.decor[0].vel.y, loaded.decor[0].fall_distance), (-0.75, 6.0));
         // The old keys are as an older build wrote them, and load at rest
         // without the motion keys.
         props.retain(|k, _| !KEYS.contains(&k.as_str()));
@@ -171,6 +171,6 @@ mod tests {
         old.load_props(&props);
         assert_eq!((old.items[0].vel, old.items[0].fall_distance), (DVec3::ZERO, 0.0));
         assert_eq!(old.orbs[0].vel, DVec3::ZERO);
-        assert_eq!((old.decor[0].vel_y, old.decor[0].fall_distance), (0.0, 0.0));
+        assert_eq!((old.decor[0].vel.y, old.decor[0].fall_distance), (0.0, 0.0));
     }
 }

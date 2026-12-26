@@ -1,29 +1,19 @@
 //! v1.0 final F11: the dimensions the host isn't in, run as Java 26.3 runs
 //! them ([verification record](../../docs/verification/2026-11-28-v1.0-final-f11-dimensions.md)).
 //!
-//! Java ticks every `ServerLevel` each server tick, in the order the levels
-//! were registered (the Overworld, the Nether, the End). A level nobody is
-//! in does only what its chunk tickets let it ([`voxelcraft::world::tickets`]):
-//! a `PORTAL` ticket for 300 ticks where something came through a portal,
-//! an `ENDER_PEARL` ticket around a flying pearl. Scheduled block and fluid
-//! ticks, random ticks and block events run in the chunks they reach; its
-//! entities and block entities run too, until `emptyTime` reaches 300 ticks
-//! after the last ticket that keeps the level active went. Nothing spawns
-//! (natural and custom spawning need a player nearby). Chunks no ticket
-//! reaches unload, their entities with them.
+//! Each server tick visits the Overworld, Nether and End in order, then
+//! open pack levels in registry order. A level with no players only loads
+//! what its chunk tickets reach ([`voxelcraft::world::tickets`]). Portal
+//! arrivals hold a ticket for 300 ticks, flying pearls hold their own.
+//! Entities and block entities stop after 300 empty ticks.
 //!
-//! Here the host's level is `self.world` and `self.mobs.entities`, as it
-//! always was. Every other dimension that has been loaded is a background
-//! [`Level`] with its own `World` (streaming only what its tickets reach,
-//! meshing nothing) and `Entities`. Each game tick, a background level is
-//! swapped into `self.world` and `self.mobs.entities` ([`Game::with_level`])
-//! and ticked by [`Game::tick_unattended`], the parts of the game's own tick
-//! that a level runs without players: `self.unattended` gates every use of
-//! the host and the other players, and the audio is suppressed so nothing
-//! it plays reaches anyone. Its particles and presentation queues are
-//! dropped. Then it is swapped back. Travelling to a background level
-//! swaps it in for good ([`Game::switch_dimension`]); the level left
-//! becomes a background level.
+//! The host uses `self.world` and `self.mobs.entities`. Every other open
+//! dimension is a [`Level`] with its own world, entities and players.
+//! [`Game::with_level`] swaps one into those fields so the same game code
+//! can handle commands, interactions and events. During that swap,
+//! `self.unattended` means the host is elsewhere. Guests, controller
+//! seats and agents in this level still act and hear its sounds. A host
+//! trip swaps the destination in permanently ([`Game::switch_dimension`]).
 
 use glam::{DVec3, IVec3};
 
@@ -46,8 +36,8 @@ pub(super) struct Level {
     pub entities: crate::entity::Entities,
     pub tickets: Tickets,
     pub empty: EmptyTime,
-    /// v1.10 Track 1: the LAN guests playing in this level, as Java's
-    /// `ServerLevel.players()`: swapped into `self.agents.players` with it.
+    /// This level's local and remote players, as in Java's
+    /// `ServerLevel.players()`. Swapped into `self.agents.players` with it.
     pub players: std::collections::BTreeMap<String, super::agents::Bot>,
     /// v1.10 Track 1: what this level's guests hear and see since their
     /// last snapshot (the host's level keeps its own in `self.audio.tap`,
@@ -55,6 +45,12 @@ pub(super) struct Level {
     pub tap: Option<Vec<crate::audio::Tapped>>,
     pub effects: Vec<(DVec3, serde_json::Value)>,
     pub horns: Vec<(crate::entity::PlayerId, DVec3)>,
+    particles: crate::particles::System,
+    sign_text: crate::render::signs::TextCache,
+    table_books: crate::entity::model::TableBooks,
+    weathering: crate::render::look::Weathering,
+    sky_memory: std::cell::Cell<super::look::SkyMemory>,
+    end_flash: super::split::LevelFlash,
 }
 
 impl Level {
@@ -67,6 +63,12 @@ impl Level {
     ) -> Self {
         Self {
             dimension,
+            particles: crate::particles::System::new(world.generator.seed),
+            sign_text: Default::default(),
+            table_books: Default::default(),
+            weathering: Default::default(),
+            sky_memory: Default::default(),
+            end_flash: Default::default(),
             world,
             entities,
             tickets,
@@ -82,16 +84,72 @@ impl Level {
     pub(super) fn attended(&self) -> bool {
         self.players.values().any(|b| b.active)
     }
+
+    /// Closing a level's last local view releases the renderer's copy of
+    /// its terrain and stops client animations until someone looks again.
+    pub(super) fn set_viewed(&mut self, viewed: bool) {
+        if !viewed && !self.world.is_background() {
+            self.particles.clear();
+            self.sign_text = Default::default();
+            self.table_books = Default::default();
+            self.weathering = Default::default();
+            self.sky_memory = Default::default();
+            self.end_flash = Default::default();
+        }
+        self.world.set_background(!viewed);
+    }
+}
+
+/// Inputs needed to open another level without borrowing any player, or
+/// the current world's mutable state. A command may need these while it
+/// already holds both.
+pub(super) struct Loader {
+    source: crate::world::LevelSource,
+    riders: Vec<(crate::entity::PlayerId, Dimension)>,
+    mods: voxelcraft::mods::Mods,
+    render_distance: i32,
+    simulation_distance: i32,
+    writable: bool,
+}
+
+impl Loader {
+    pub(super) fn new(game: &Game) -> Self {
+        Self {
+            source: game.world.level_source(),
+            riders: game.living_riders(),
+            mods: game.mods.server.clone(),
+            render_distance: game.settings.render_distance,
+            simulation_distance: game.settings.simulation_distance,
+            writable: game.writable_levels(),
+        }
+    }
+
+    pub(super) fn open(
+        &self,
+        root: &crate::world::storage::Storage,
+        overworld: &std::collections::BTreeMap<String, String>,
+        offline: &std::collections::BTreeMap<String, serde_json::Value>,
+        d: Dimension,
+    ) -> (Level, Option<String>) {
+        let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
+        let mut world = self.source.open(d, chunks, self.render_distance);
+        world.set_simulation_distance(self.simulation_distance);
+        world.set_background(true);
+        let regions = dimension::attach_regions(&mut world, root, d, &props, self.writable);
+        let mut entities = crate::entity::Entities::new(world.generator.seed);
+        let mut tickets = Tickets::default();
+        dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
+        dimension::reconcile_rides(&mut entities, d, &self.riders, offline, None);
+        let level = Level::new(d, world, entities, tickets, EmptyTime::default());
+        log::info!("the {} runs in the background", d.name());
+        (level, notice.into_iter().chain(regions).reduce(|a, b| format!("{a} {b}")))
+    }
 }
 
 /// `MinecraftServer.getAllLevels`' order: the Overworld, then the Nether,
-/// then the End.
-pub(super) fn order(d: Dimension) -> u8 {
-    match d {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
-    }
+/// then the End, followed by the packs' resource keys.
+pub(super) fn order(d: Dimension) -> (u8, &'static str, &'static str) {
+    d.level_order()
 }
 
 /// The dimensions to open as background levels, oldest need first: those
@@ -107,7 +165,7 @@ pub(super) fn waiting_levels(
     let wanted =
         arrivals.iter().map(|a| a.to).chain(owed_portals.then_some(Dimension::Nether)).chain(pearls.iter().copied());
     for d in wanted {
-        if !live.contains(&d) && !out.contains(&d) {
+        if !live.contains(&d) && !out.contains(&d) && Dimension::from_name(d.name()) == Some(d) {
             out.push(d);
         }
     }
@@ -120,6 +178,15 @@ pub(super) fn chunk_at(p: IVec3) -> glam::IVec2 {
 }
 
 impl Game {
+    pub(super) fn swap_presentation(&mut self, level: &mut Level) {
+        std::mem::swap(&mut self.particles, &mut level.particles);
+        std::mem::swap(&mut self.mobs.sign_text, &mut level.sign_text);
+        std::mem::swap(&mut self.mobs.table_books, &mut level.table_books);
+        std::mem::swap(&mut self.weathering, &mut level.weathering);
+        std::mem::swap(&mut self.sky_memory, &mut level.sky_memory);
+        std::mem::swap(&mut self.end_flash, &mut level.end_flash);
+    }
+
     /// Swaps `level` with the host's: world, entities, dimension, tickets
     /// and empty time. The game-wide maps and loot sequences stay with
     /// `self.world`. Its own inverse.
@@ -134,8 +201,10 @@ impl Game {
         // v1.10 Track 1: its players, and what they hear and see.
         std::mem::swap(&mut self.agents.players, &mut level.players);
         std::mem::swap(&mut self.audio.tap, &mut level.tap);
+        self.audio.set_level(self.dimension);
         std::mem::swap(&mut self.lan.effects, &mut level.effects);
         std::mem::swap(&mut self.lan.horns, &mut level.horns);
+        self.swap_presentation(level);
         // R13: each level's entities know their dimension (portal tags).
         self.mobs.entities.dimension = self.dimension;
         level.entities.dimension = level.dimension;
@@ -143,9 +212,8 @@ impl Game {
 
     /// Runs `f` with background level `i` swapped in as the current one,
     /// unattended: the host and the players in the host's level aren't
-    /// there. v1.10 Track 1: the LAN guests playing in it are
-    /// (`self.agents.players` is the level's), and they alone hear what it
-    /// plays; a level nobody is in plays nothing.
+    /// there. The level's own players hear it through their LAN tap or
+    /// local view. A level nobody is in plays nothing.
     pub(super) fn with_level<R>(&mut self, i: usize, f: impl FnOnce(&mut Self) -> R) -> R {
         let mut level = self.levels.remove(i);
         let attended = level.attended();
@@ -154,7 +222,6 @@ impl Game {
         let was = std::mem::replace(&mut self.unattended, true);
         let host_was = self.host_dimension.replace(host);
         let muted = self.audio.suppress(!attended);
-        let away = self.audio.away(true);
         // v1.10 Track 1: the players held aside keep their IDs reserved,
         // and those of them in the game are still online.
         self.agents.reserve_away(level.players.values().map(|b| (b.id, b.active)));
@@ -163,7 +230,6 @@ impl Game {
         self.across.held.push(level);
         let r = f(self);
         let mut level = self.across.held.pop().unwrap();
-        self.audio.away(away);
         self.audio.suppress(muted);
         self.host_dimension = host_was;
         self.unattended = was;
@@ -174,6 +240,9 @@ impl Game {
             // every level and player is back in place.
             self.apply_data_pack_reload();
             self.refresh_away_ids();
+            for notice in std::mem::take(&mut self.across.load_notices) {
+                self.report_load_damage(&notice);
+            }
         }
         r
     }
@@ -194,35 +263,30 @@ impl Game {
         self.lan.client.is_none()
     }
 
+    /// The server can open background levels before Game::server is
+    /// installed. Scripted runs stay read-only.
+    pub(super) fn writable_levels(&self) -> bool {
+        self.settings_path.is_some() || self.server.is_some() || self.world.writes_records()
+    }
+
     /// Loads dimension `d` from its save as a background level (nothing of
     /// it loads until a ticket asks). Returns its index.
     pub(super) fn open_level(&mut self, d: Dimension) -> usize {
         if let Some(i) = self.level_index(d) {
             return i;
         }
-        let (chunks, props, notice) = dimension::load_dimension(&self.storage, d, &self.overworld_props);
-        let seed = self.world.generator.seed;
-        let mut world =
-            World::new(std::sync::Arc::new(self.world.generator.sibling(d)), chunks, self.settings.render_distance);
-        world.set_simulation_distance(self.settings.simulation_distance);
-        world.set_background(true);
-        // A dedicated server has no desktop settings path. Its main world
-        // is already writable when startup opens levels with saved tickets,
-        // before Game::server is installed. Scripted runs stay read-only.
-        let writable = self.settings_path.is_some() || self.world.writes_records();
-        let region_notice = dimension::attach_regions(&mut world, &self.storage, d, &props, writable);
-        log::info!("the {} runs in the background", d.name());
-        self.levels.push(Level::new(
-            d,
-            world,
-            crate::entity::Entities::new(seed),
-            Tickets::default(),
-            EmptyTime::default(),
-        ));
-        let i = self.levels.len() - 1;
-        self.with_level(i, |g| g.restore_dimension(&props, false));
-        if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
-            self.report_load_damage(&notice);
+        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, &self.agents.offline, d))
+    }
+
+    pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
+        let i = self.levels.len();
+        self.levels.push(level);
+        if let Some(notice) = notice {
+            if self.unattended {
+                self.across.load_notices.push(notice);
+            } else {
+                self.report_load_damage(&notice);
+            }
         }
         i
     }
@@ -236,6 +300,7 @@ impl Game {
         if !self.runs_levels() {
             return;
         }
+        self.retarget_spawn_arrivals();
         let agents = &self.agents;
         let pearls = self.owned_pearls.waiting_in(|id| agents.online(id));
         let live: Vec<Dimension> =
@@ -259,7 +324,7 @@ impl Game {
         if !self.runs_levels() {
             return;
         }
-        for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+        for d in crate::world::custom_dimension::all() {
             if d == self.dimension {
                 continue;
             }
@@ -270,8 +335,17 @@ impl Game {
             let ticketed = match d {
                 Dimension::Overworld => keeps(&self.overworld_props),
                 _ => {
+                    if dimension::blocked_folder(&self.storage, d).is_some() {
+                        continue;
+                    }
                     let storage = dimension::storage_for(&self.storage, d);
-                    storage.exists() && storage.load_level().is_ok_and(|l| keeps(&l.props))
+                    storage.exists()
+                        && storage.load_level().or_else(|_| storage.load_level_old()).is_ok_and(|l| {
+                            if d == Dimension::Nether {
+                                self.unopened_nether_border = crate::world::border::WorldBorder::from_props(&l.props);
+                            }
+                            keeps(&l.props)
+                        })
                 }
             };
             if ticketed {
@@ -305,18 +379,26 @@ impl Game {
             return;
         }
         let here = order(self.dimension);
-        let mut i = 0;
-        while i < self.levels.len() {
-            if (order(self.levels[i].dimension) < here) == before {
-                self.with_level(i, |g| {
-                    g.tick_unattended();
-                    g.mod_level_tick();
-                });
-                let level = &mut self.levels[i];
-                self.mobs.entities.reports.adopt(&mut level.entities.reports);
-                self.world.reports.adopt(&mut level.world.reports);
-            }
-            i += 1;
+        // Opening a level from a command appends it. Walk the keys, not
+        // the order of first visits. A newly opened level whose turn has
+        // passed waits for the next tick. No indices survive a level tick.
+        let mut previous = None;
+        while let Some((key, i)) = self
+            .levels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (order(l.dimension), i))
+            .filter(|(key, _)| (*key < here) == before && previous.is_none_or(|p| *key > p))
+            .min()
+        {
+            previous = Some(key);
+            self.with_level(i, |g| {
+                g.tick_unattended();
+                g.mod_level_tick();
+            });
+            let level = &mut self.levels[i];
+            self.mobs.entities.reports.adopt(&mut level.entities.reports);
+            self.world.reports.adopt(&mut level.world.reports);
         }
     }
 
@@ -374,13 +456,13 @@ impl Game {
         }
     }
 
-    /// The guests' own input, moves, vitals and portals (`ServerPlayer.tick`).
+    /// This level's input, moves, vitals and portals (`ServerPlayer.tick`).
     fn tick_level_players(&mut self, dt: f64) {
-        self.drive_lan(dt);
-        self.tick_agents();
+        self.tick_other_players(dt);
         self.guest_border_damage();
         self.guest_portals();
         self.finish_guest_advancements();
+        self.ride_minecarts(Default::default());
     }
 
     /// One `ServerLevel.tick` of a background level, swapped in by
@@ -390,6 +472,7 @@ impl Game {
     fn tick_unattended(&mut self) {
         let dt = crate::simulation::TICK_SECONDS;
         let frozen = !self.tick_rate.runs_normally();
+        self.set_interaction_rules();
         if frozen {
             // New arrivals and forced chunks still need terrain. Do not
             // age the level's timed tickets until simulation resumes.
@@ -409,20 +492,34 @@ impl Game {
             .map(|b| (b.agent.session.player.pos, b.agent.session.mode == voxelcraft::rules::GameMode::Spectator))
             .collect();
         let attended = !guests.is_empty();
-        self.world.set_simulation_players_with_host(None, guests.iter().map(|g| g.0), guests.iter().map(|g| g.1));
+        self.world.set_simulation_players_with_host(
+            None,
+            guests.iter().map(|g| g.0),
+            std::iter::once(false).chain(guests.iter().map(|g| g.1)),
+        );
         // v1.10 Track 6 (PLY-03d): spectators under
         // `spectators_generate_chunks` false load no chunks.
-        let centers = self.agents.chunk_loading_positions(&self.gamerules);
-        self.world.set_player_centers(&centers);
-        self.world.update_background();
+        let viewed = !self.world.is_background();
+        if !viewed {
+            let centers = self.agents.chunk_loading_positions(&self.gamerules);
+            self.world.set_player_centers(&centers);
+            self.world.update_background();
+        }
         if attended {
             // What the guests' mobs spawn by and their clients are sent.
-            self.world.update_block_light();
+            if viewed && self.lan.host.is_none() {
+                self.world.settle_light_for_ticks();
+            } else {
+                self.world.update_block_light();
+            }
         }
         // v1.14 Track 4: its players pass their own night (`ServerLevel`'s
         // `SleepStatus`), in a frozen game too.
         if attended || self.straw_bed_waits() {
             self.update_sleep();
+        }
+        if viewed {
+            self.update_weathering(!frozen);
         }
         if frozen {
             if attended {
@@ -431,6 +528,9 @@ impl Game {
             // As the host's level: `entityManager.tick` runs all the same.
             self.mobs.entities.ensure_mob_ids();
             self.mobs.entities.sync_chunk_entities(&mut self.world);
+            if viewed {
+                self.tick_particles();
+            }
             return;
         }
         // `hasActiveTickets`, then `emptyTime`.
@@ -439,16 +539,10 @@ impl Game {
             self.tick_level_players(dt);
         }
         self.sync_owned_pearls();
-        self.world.set_tile_drops(self.gamerules.bool("block_drops"));
-        self.mobs.entities.entity_drops = self.gamerules.bool("entity_drops");
-        self.mobs.entities.block_drops = self.gamerules.bool("block_drops");
-        self.mobs.entities.tnt_explodes = self.gamerules.bool("tnt_explodes");
-        self.world.rules =
-            crate::world::WorldRules { difficulty: self.difficulty.id(), ..self.gamerules.world_rules() };
-        self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
+        self.world.raining = self.weather.is_raining() && self.dimension.can_have_weather();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
-        self.world.rain_level = if self.dimension.has_sky() { self.weather.rain_level() } else { 0.0 };
-        let ticks = (self.day_time.rem_euclid(1.) * 24000.).floor() as u32;
+        self.world.rain_level = if self.dimension.can_have_weather() { self.weather.rain_level() } else { 0.0 };
+        let ticks = self.environment_day_tick();
         let darken = crate::simulation::lighting::SpawnLight::for_dimension(
             self.dimension,
             ticks,
@@ -456,8 +550,7 @@ impl Game {
             self.weather.thunder_level(),
         )
         .sky_darken;
-        let sun_angle =
-            if self.dimension == Dimension::Overworld { crate::simulation::lighting::sun_angle(ticks) } else { 0.0 };
+        let sun_angle = self.dimension.visual_sun_angle(ticks);
         self.world.set_redstone_daylight(self.day_time, darken, sun_angle);
         // v1.10 Track 1: the guests here press plates and hold containers.
         let source = |s: &voxelcraft::session::PlayerSession| crate::world::vibration::EventSource {
@@ -475,12 +568,7 @@ impl Game {
             })
             .map(|b| (b.agent.session.player.pos, b.agent.session.player.collision_shape(), source(&b.agent.session)));
         self.world.redstone_contacts_from(pressing, &self.mobs.entities);
-        let open: Vec<IVec3> = self.open_chests().collect();
-        self.world.set_shulker_viewers(&open);
-        self.world.set_container_viewers(&open);
-        self.world.set_chest_viewers(open);
-        let vehicles: Vec<u32> = self.open_vehicles().collect();
-        self.mobs.entities.set_vehicle_viewers(vehicles);
+        self.update_container_viewers();
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
@@ -496,8 +584,9 @@ impl Game {
         let block_pushes = self.world.take_block_pushes();
         self.mobs.entities.apply_block_pushes(&block_pushes);
         self.mobs.entities.stalactite_hits(self.world.stalactite_hits());
-        // v1.0 second gap round R15: falling anvils hurt mobs as stalactites do.
-        self.mobs.entities.stalactite_hits(self.world.anvil_hits());
+        for (cause, hits) in self.world.landing_impacts() {
+            self.mobs.entities.falling_block_hits(hits, cause);
+        }
         if running {
             self.world.tick_dispensed_entities_with(&mut self.mobs.entities, &mut []);
             self.tick_trial();
@@ -548,7 +637,11 @@ impl Game {
             self.play_crafter_events();
             self.play_composter_events();
             self.play_brews_done();
-            self.forward_guest_particles();
+            if viewed {
+                self.tick_particles();
+            } else {
+                self.forward_guest_particles();
+            }
         }
         self.discard_presentation();
     }
@@ -572,7 +665,8 @@ impl Game {
         }
     }
 
-    /// What a level nobody is in would have shown or played: dropped.
+    /// Discard events already forwarded to guests. A level with local
+    /// views still owes its meshes to the next frame.
     fn discard_presentation(&mut self) {
         let w = &mut self.world;
         w.notes.clear();
@@ -596,7 +690,9 @@ impl Game {
         drop(w.take_pitched_cue_sounds());
         drop(w.take_break_sounds());
         drop(w.take_bone_meal_sounds());
-        w.clear_mesh_updates();
+        if w.is_background() {
+            w.clear_mesh_updates();
+        }
         self.mobs.entities.clear_pending_sounds();
     }
 
@@ -611,7 +707,13 @@ impl Game {
             (!self.session.vitals.is_dead() && self.session.mode != voxelcraft::rules::GameMode::Spectator)
                 .then(|| (self.session.player.pos, self.session.player.forward().as_dvec3()))
         } else {
-            self.agents.targets().find(|t| t.id == owner && t.alive && !t.spectator).map(|t| (t.pos, t.look))
+            self.bot_anywhere(owner)
+                .filter(|b| {
+                    b.active
+                        && !b.agent.session.vitals.is_dead()
+                        && b.agent.session.mode != voxelcraft::rules::GameMode::Spectator
+                })
+                .map(|b| (b.agent.session.player.pos, b.agent.session.player.forward().as_dvec3()))
         };
         if let Some((at, look)) = thrower {
             let spawn_mobs = self.gamerules.bool("spawn_mobs");
@@ -621,8 +723,7 @@ impl Game {
         if owner == crate::entity::PlayerId::HOST {
             self.pearl_trip = Some((self.dimension, pos));
         } else {
-            // v1.10 Track 1: a LAN guest goes there alone; split-screen and
-            // agent players share the host's level and stay.
+            // This player travels after the levels finish ticking.
             self.guest_pearls.push((owner, self.dimension, pos));
         }
     }
@@ -656,6 +757,16 @@ mod tests {
     use super::super::portal_travel::{PortalArrival, Route, arrivals_text, parse_arrivals};
     use super::*;
     use crate::world::portal::PortalTrip;
+
+    #[test]
+    fn missing_packs_keep_travellers_without_opening_a_level() {
+        let text = r#"[{"to":"demo:away/land","route":"at","pos":[1,2,3],"batch":[["items","[]"]]}]"#;
+        let arrivals = parse_arrivals(text);
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0].to.name(), "demo:away/land");
+        assert!(waiting_levels(&arrivals, false, &[], &[]).is_empty());
+        assert_eq!(parse_arrivals(&arrivals_text(&arrivals)), arrivals);
+    }
 
     /// v1.0 final F11: a save from before F11 with entities waiting for
     /// other dimensions (Track F2's `portal_arrivals`), portals owed to the

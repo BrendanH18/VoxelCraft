@@ -113,16 +113,30 @@ impl Game {
 
     /// Another player's level: a LAN guest has command access from Open to
     /// LAN, a CLI agent from `--agent-cheats`, and either only while the
-    /// world allows commands. On a dedicated server, its operator level.
+    /// world allows commands. Dedicated servers also check the operator list.
     pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
-        // v1.11 Track 2: on a dedicated server, the player's operator level
-        // (`MinecraftServer.getProfilePermissions`), not Open to LAN's rule.
+        // During poll_lan the peers are out of self.lan. The online
+        // profile still identifies a guest, even while changing levels.
+        if let Some((_, bot)) = self.online_bots().find(|(n, _)| *n == name) {
+            return self.connected_level(name, bot.lan_guest);
+        }
+        // An offline profile has no listener. For example, the console
+        // can change a server operator's level before they join.
+        self.profile_level(name, false)
+    }
+
+    /// The same permission for actions, operator items, and mod queries.
+    /// The caller already knows which connection owns this profile.
+    pub(super) fn connected_level(&self, name: &str, guest: bool) -> PermissionLevel {
+        if guest || self.pads.seated(name) { self.profile_level(name, guest) } else { self.cli_level(name) }
+    }
+
+    /// Also used while ticking a level with its players temporarily taken
+    /// out of the map, when looking up a LAN profile by name would fail.
+    pub(super) fn profile_level(&self, name: &str, guest: bool) -> PermissionLevel {
         if let Some(server) = &self.server {
             return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
         }
-        // During poll_lan the peers are out of self.lan. The online
-        // profile still identifies a guest, even while changing levels.
-        let guest = self.online_bots().any(|(n, bot)| n == name && bot.lan_guest);
         let access = if guest { self.lan.cheats } else { self.agents.cheats };
         PermissionLevel::guest(self.allow_commands, access)
     }
@@ -136,6 +150,7 @@ impl Game {
         }
         self.allow_commands = allow;
         self.enforce_default_mode();
+        self.sync_host_operator();
     }
 
     /// Sets the world's default game mode. World Options

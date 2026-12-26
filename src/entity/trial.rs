@@ -52,24 +52,39 @@ pub enum TrialOutcome {
 /// item for 60–119 ticks, then drops or fires it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemSpawner {
+    pub identity: super::objects::Identity,
+    pub portal_cooldown: u16,
     pub pos: DVec3,
-    pub item: Stack,
+    /// A command may create the spawner before filling it, or clear it.
+    pub item: Option<Stack>,
     pub age: u32,
     pub lifetime: u32,
 }
 
 impl ItemSpawner {
     pub fn save(&self) -> serde_json::Value {
-        serde_json::json!({"pos": self.pos.to_array(), "item": crate::world::trial::stack_json(&self.item), "age": self.age, "lifetime": self.lifetime})
+        let mut record = serde_json::json!({
+            "pos": self.pos.to_array(),
+            "age": self.age, "lifetime": self.lifetime, "identity": self.identity.save(),
+        });
+        if let Some(stack) = &self.item {
+            record["item"] = crate::world::trial::stack_json(stack);
+        }
+        if self.portal_cooldown > 0 {
+            record["portal_cooldown"] = self.portal_cooldown.into();
+        }
+        record
     }
     pub fn load(v: &serde_json::Value) -> Option<Self> {
         let p = v["pos"].as_array()?;
         let pos = DVec3::new(p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?);
         Some(Self {
             pos,
-            item: crate::world::trial::stack_from_json(&v["item"])?,
-            age: v["age"].as_u64().unwrap_or(0) as u32,
-            lifetime: v["lifetime"].as_u64().unwrap_or(60).clamp(1, 120) as u32,
+            identity: super::objects::Identity::load(&v["identity"]),
+            portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
+            item: v.get("item").and_then(crate::world::trial::stack_from_json),
+            age: v["age"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32,
+            lifetime: v["lifetime"].as_u64().unwrap_or(60).min(i32::MAX as u64) as u32,
         })
     }
 }
@@ -542,7 +557,14 @@ impl Entities {
         }
         let pos = spot.as_dvec3() + DVec3::new(0.5, 0.5, 0.5);
         let lifetime = 60 + self.rng.next_int(60);
-        self.item_spawners.push(ItemSpawner { pos, item, age: 0, lifetime });
+        self.item_spawners.push(ItemSpawner {
+            pos,
+            item: Some(item),
+            age: 0,
+            lifetime,
+            identity: Default::default(),
+            portal_cooldown: 0,
+        });
         self.cue(Cue::ItemSpawnerBegin, pos);
         d.cooldown_ends_at = now + ts::TICKS_BETWEEN_ITEM_SPAWNERS;
     }
@@ -557,6 +579,7 @@ impl Entities {
                 continue;
             }
             s.age += 1;
+            s.portal_cooldown = s.portal_cooldown.saturating_sub(1);
             // v1.14 Track 8: `tickClient`'s wisps, every five ticks.
             if s.age.is_multiple_of(5) {
                 self.particles.push(Request::Event { pos: s.pos, event: Event::OminousItem, data: 0 });
@@ -575,55 +598,22 @@ impl Entities {
         }
         for i in done.into_iter().rev() {
             let s = self.item_spawners.swap_remove(i);
+            // OminousItemSpawner.spawnItem only posts events when it
+            // actually creates a projectile or an item.
+            let Some(item) = s.item else { continue };
             self.cue(Cue::ItemSpawnerDrop, s.pos);
             self.particles.push(Request::event(s.pos.floor().as_ivec3(), Event::TrialSpawn, 1));
             // `OminousItemSpawner.spawnItem`: `entity_place` where it hangs;
             // a projectile also posts its own first-tick `projectile_shoot`.
             let none = crate::world::vibration::EventSource::NONE;
             self.sculk.post(s.pos, crate::world::vibration::GameEvent::EntityPlace, none, None);
-            let item = s.item.item;
-            let projectile = super::thrown::Kind::from_item(item).is_some()
-                || s.item.lingering_contents().is_some()
-                || matches!(
-                    item,
-                    crate::item::Item::ARROW
-                        | crate::item::Item::TIPPED_ARROW
-                        | crate::item::Item::SPECTRAL_ARROW
-                        | crate::item::Item::FIRE_CHARGE
-                );
-            if projectile {
-                self.sculk.shot(s.pos, none);
-            }
-            let down = DVec3::NEG_Y;
-            let item = s.item.item;
-            if let Some(kind) = super::thrown::Kind::from_item(item) {
-                let mut thrown =
-                    super::thrown::Thrown::launch(kind, PlayerId::HOST, s.pos, down, DVec3::ZERO, &mut self.rng);
-                thrown.owner = None;
-                self.thrown.push(thrown.of(&s.item));
-            } else if matches!(
-                item,
-                crate::item::Item::ARROW | crate::item::Item::TIPPED_ARROW | crate::item::Item::SPECTRAL_ARROW
-            ) {
-                let mut arrow = super::Arrow::dispensed(s.pos, down * 1.1 * 20.0);
-                arrow.potion = s.item.arrow_potion();
-                arrow.tipped = arrow.potion.is_some();
-                arrow.with_own(&s.item);
-                arrow.spectral = item == crate::item::Item::SPECTRAL_ARROW;
-                self.arrows.push(arrow);
-            } else if item == crate::item::Item::FIRE_CHARGE {
-                self.fireballs.push(super::fireball::Fireball::new(s.pos, down));
-            } else if let Some(potion) = s.item.lingering_contents() {
-                let mut thrown = super::potion::ThrownPotion::new(potion, None, s.pos, down * 10.0);
-                thrown.lingering = true;
-                self.potions.push(thrown.of(&s.item));
-            } else {
-                for _ in 0..s.item.count {
-                    let one = Stack { count: 1, ..s.item };
-                    let item =
-                        super::ItemEntity::new(one, s.pos, DVec3::ZERO, super::item::PICKUP_DELAY, &mut self.rng);
-                    self.items.push(item);
-                }
+            if !self.launch_ominous(item, s.pos) {
+                // `OminousItemSpawner.spawnItem` uses the entire stack in a
+                // single ItemEntity, with its ordinary initial toss and no
+                // pickup delay. The simulation stores blocks per second.
+                let mut side = || f64::from(self.rng.range(-2., 2.));
+                let motion = DVec3::new(side(), 4., side());
+                self.items.push(super::ItemEntity::new(item, s.pos, motion, 0., &mut self.rng));
             }
         }
     }

@@ -483,7 +483,11 @@ fn a_block_going_up_goes_on_up() {
         }
         w.set_block(AT + IVec3::Y * y, Block::WATER);
     }
-    flow(&mut w, 4);
+    for _ in 0..20 {
+        w.tick_block_ticks();
+        w.tick_fluids(0.05);
+    }
+    assert!(w.get_block(AT).is_some_and(crate::world::bubble::is_column));
     drop_from(&mut w, Block::GRAVEL, AT + IVec3::Y * 8);
     let rising = (0..200).any(|_| {
         w.tick_falling(0.05);
@@ -493,7 +497,7 @@ fn a_block_going_up_goes_on_up() {
     let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
     let mut again = world();
     again.load_falling_with_motion(&blocks, &motion);
-    let (a, b) = (w.falling[0], again.falling.first().expect("it is still there"));
+    let (a, b) = (&w.falling[0], again.falling.first().expect("it is still there"));
     assert_eq!((a.pos, a.motion()), (b.pos, b.motion()));
 }
 

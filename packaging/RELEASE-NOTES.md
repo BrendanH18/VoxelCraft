@@ -1,20 +1,17 @@
-VoxelCraft 1.14.0 brings **new kinds of world**: Superflat, Large Biomes,
-Amplified and Single Biome. Every mob is now drawn with detailed textures.
-Many everyday things work as in Minecraft Java Edition for the first time:
-torches on walls, screenshots, the F3 keys, tooltips that say what an item
-does, and dozens of new particles.
+VoxelCraft 1.15.0 lets you **add dimensions to your world**, build maps
+with structure blocks and turn a floating item into a switch. In split
+screen, one player can head to the Nether while another stays home.
 
-**Your worlds have new dangers.** Being buried in a block hurts players and
-mobs, cacti and campfires hurt animals, and you can sleep only at night or in
-a thunderstorm. Look at your farms after upgrading.
+**Back up your worlds and update everyone together.** Players and servers
+need the same game version. 1.15.0 uses protocol 25. From 0.10.0 or later,
+choose **Update and Restart** on the title screen. From 0.9.0 or earlier,
+install by hand.
 
-**Update the host and all players together.** 1.14.0 can't join a world or
-server running 1.13.0, or the other way round. Choose **Update and
-Restart** on the title screen in 0.10.0 or later. From 0.9.0 or earlier,
-install by hand. Back up your worlds before upgrading.
-
-If you're coming from 1.12.0, this also includes 1.13.0's
+If you're coming from 1.12.0, this also includes 1.14.0's world types,
+mob textures and survival changes, and 1.13.0's
 [mods](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/modding.md).
+Check older farms and pens. Since 1.14.0, animals can be hurt by cacti,
+campfires and being pushed into walls.
 From 1.11.0, it also includes 1.12.0's faster loading and Enhanced graphics.
 
 **Enhanced graphics needs more graphics power than 1.11.0 did.** Its
@@ -36,10 +33,62 @@ VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
 is not affiliated with or endorsed by Mojang Studios or Microsoft, and it
 contains no Minecraft code or assets.
 
-Choose your download:
+Choose the download for your computer.
 
-- **Windows 10/11 x64:** `VoxelCraft-1.14.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.14.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64** — `VoxelCraft-1.15.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+** — `VoxelCraft-1.15.0-macos-apple-silicon.dmg`
+
+## What's new in 1.15.0
+
+### Build a world with more than three dimensions
+
+Data packs and VoxelCraft mods can add up to 16 custom dimensions to a
+save. Pick the terrain, biomes, sky and sounds. Each level keeps its own
+builds, creatures and world border.
+
+Try the [blue workshop](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/custom-dimensions.md#try-the-blue-workshop)
+in a Creative world with commands enabled.
+
+1. Close the world and copy the
+   [workshop pack](https://github.com/BrendanH18/VoxelCraft/tree/main/examples/datapacks/workshop)
+   into its `datapacks` folder. Look for `datapacks/workshop/pack.mcmeta`.
+2. Reopen the world. Run `/function workshop:visit`, wait for the blue
+   floor to appear, then run `/function workshop:lens`.
+3. Face east and use the floating crystal. A star appears and the base
+   lights up. Use the star to turn the light off again.
+4. As the host, run `/dimension overworld` to go home. You can return
+   to the workshop with the same visit command.
+
+Keep a copy of the pack with the save. Removing it leaves the dimension's
+files on disk. Restore the pack and reopen the world to visit it again.
+
+### Make a map
+
+- In Creative with operator access, turn on **Operator Items Tab** in
+  **Controls**. The tab includes invisible barriers and lights at all
+  16 brightness levels. Hold a barrier to see nearby barriers.
+- **Structure blocks** save builds and place copies. Leave a structure
+  void where the copy should keep an existing block. Ordinary air in
+  the template clears that space. Use **jigsaws** to connect pieces
+  selected from a pool. The [lantern example](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/map-making.md#copy-a-lantern)
+  takes you through both editors.
+- With a **debug stick**, press Attack to pick a property and Use to
+  change it. Hold Sneak to cycle backwards.
+- Put labels, items or blocks on display. Add an interaction entity to
+  give players a target to click. `/summon` accepts every summonable type
+  in the Java 26.4.1 registry. The fields you can set vary by type.
+- **Debug Mode** has a barrier floor under the grid of block states.
+
+### Travel separately
+
+- Controller and command-line players can travel through portals while
+  the keyboard player stays behind. Each player returns to their saved
+  dimension when they reconnect. In split screen each view shows the
+  weather, sky and terrain at that player's location.
+- A controller player's first trip back from the End plays the credits
+  in their own panel. Press Start, A or B to skip them.
+- Guests riding together can take a vehicle through a portal. Dismount
+  first if the keyboard player shares the ride.
 
 ## What's new in 1.14.0 (if you're coming from 1.13.0)
 
@@ -1694,15 +1743,20 @@ and 26.4.1 changes. Here are some you may notice.
   latest terrain and structures, create a new world.
 - Every sound is VoxelCraft's own.
 - Some menus still use English when you select a resource pack language.
-  Data packs can't change world generation.
+- Custom dimensions use VoxelCraft's built-in terrain generators and
+  biomes. A pack selection that adds dimensions and defines its own
+  noise, features or biomes will fail to load.
+- Commands and templates support a subset of Java's NBT fields. Check
+  the [map-making guide](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/map-making.md)
+  before importing a build.
 - Click and hover actions on a written book page are saved, but the
   reader cannot activate them yet.
 - Enhanced's new effects were mostly checked on Linux. If something looks
   wrong or runs slowly on your Windows PC or Mac, turn that effect off or
   choose Classic, and please report it.
 - Mods made for Minecraft (Forge, Fabric, NeoForge, plugins) don't work.
-  A mod can't add a new shape or animation for a mob, a dimension or its
-  own terrain, and mods aren't downloaded or updated for you.
+  A mod can't add a new shape or animation for a mob. You install and
+  update mods yourself.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -1712,15 +1766,15 @@ and 26.4.1 changes. Here are some you may notice.
   release page instead.
 - A new version that installs but doesn't start is replaced by the old one
   automatically, on Windows and on a Mac.
-- Multiplayer connects to VoxelCraft worlds and servers only. LAN players
-  travel independently. Split-screen players share the host's dimension.
+- Multiplayer connects to VoxelCraft worlds and servers only. Independent
+  travel requires the game to keep the destination level loaded.
 
 ## Upgrading and saves
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
 
-1.14.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
+1.15.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
 terrain generator they were created with. For worlds from before 1.0.0,
 the first save moves terrain into region files and keeps the original
 `chunks.bin` as `chunks.bin_old`.
@@ -1733,9 +1787,10 @@ Versions before 1.0.0 also can't read region files. Versions before 1.13.0
 lose the blocks and items of mods, and the list of mods a world was played
 with. **Don't open a world of a new type in a version before 1.14.0.** It
 makes ordinary hills wherever you haven't built, and the world stays an
-ordinary one from then on.
+ordinary one from then on. Versions before 1.15.0 can't load custom
+dimensions or recognise the new map-making blocks.
 
-In worlds you already have:
+If you last played before 1.14.0, watch for these changes in older worlds.
 
 - An animal or villager that had grown into a wall steps out of it as the
   world loads. Pens and farms that push mobs into blocks now hurt them.

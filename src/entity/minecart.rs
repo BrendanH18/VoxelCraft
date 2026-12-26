@@ -6,6 +6,7 @@
 
 use glam::{DVec3, IVec3};
 
+use super::flags::Flag;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource, Shape};
@@ -15,6 +16,7 @@ use crate::world::rails::{self, RailKind};
 
 pub mod boat;
 pub mod look;
+pub mod spawner;
 
 /// Java's rideable minecart: 0.98 wide, 0.7 tall.
 pub const SHAPE: Shape = Shape::new(0.49, 0.7);
@@ -69,6 +71,7 @@ pub fn riding_offset(kind: super::MobKind) -> f64 {
     match kind {
         K::Allay | K::Vex => 0.04f32 as f64,
         K::Ghast | K::HappyGhast => 0.5,
+        K::Giant => -3.75,
         K::Phantom => -0.125,
         K::WitherSkeleton => -0.875,
         K::Evoker | K::Illusioner | K::Pillager | K::Vindicator => -0.6f32 as f64,
@@ -109,6 +112,8 @@ pub enum CartKind {
     /// v1.5 Track 4: Java's `MinecartCommandBlock`, which runs its command
     /// on a powered activator rail.
     CommandBlock,
+    /// A command-only cage, with the ordinary minecart as pick and drop.
+    Spawner,
 }
 
 impl CartKind {
@@ -133,6 +138,7 @@ impl CartKind {
             Self::Furnace => 42,
             // v1.5 Track 4.
             Self::CommandBlock => 43,
+            Self::Spawner => 44,
         }
     }
     pub fn seats(self) -> usize {
@@ -159,13 +165,14 @@ impl CartKind {
             40 | 41 => Self::Boat { wood: 10, chest: v == 41 },
             42 => Self::Furnace,
             43 => Self::CommandBlock,
+            44 => Self::Spawner,
             _ => return None,
         })
     }
 
     pub fn item(self) -> Item {
         match self {
-            Self::Rideable => Item::MINECART,
+            Self::Rideable | Self::Spawner => Item::MINECART,
             Self::Chest => Item::CHEST_MINECART,
             Self::Hopper => Item::HOPPER_MINECART,
             Self::Tnt => Item::TNT_MINECART,
@@ -211,6 +218,7 @@ impl CartKind {
 pub struct Minecart {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
@@ -239,6 +247,9 @@ pub struct Minecart {
     pub slots: [Option<Stack>; 27],
     /// TNT fuse in game ticks. `None` until an activator rail ignites it.
     pub fuse: Option<u16>,
+    /// Base strength and multiplier for the speed contribution to a TNT blast.
+    pub(crate) explosion_power: f32,
+    pub(crate) explosion_speed_factor: f32,
     /// Fire or lava just lit this TNT cart; the caller rolls Java's random fuse.
     pub ignited_by_fire: bool,
     /// Hopper cart on a powered activator rail.
@@ -311,6 +322,7 @@ pub struct Minecart {
     /// `activateMinecart` ran the command this tick: the command pass
     /// runs it ([`super::Entities::take_command_carts`]).
     pub command_due: bool,
+    pub cage: Option<Box<spawner::Cage>>,
 }
 
 impl Minecart {
@@ -340,6 +352,7 @@ impl Minecart {
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             tags: Default::default(),
+            map_data: Default::default(),
             uuid: Default::default(),
             portal_cooldown: 0,
             sky_light: 1.0,
@@ -361,6 +374,8 @@ impl Minecart {
             underwater_ticks: 0,
             slots: [None; 27],
             fuse: None,
+            explosion_power: 4.,
+            explosion_speed_factor: 1.,
             ignited_by_fire: false,
             disabled: false,
             activator: false,
@@ -389,6 +404,7 @@ impl Minecart {
             age: 0,
             last_activated: 0,
             command_due: false,
+            cage: (kind == CartKind::Spawner).then(Box::default),
         }
     }
 
@@ -490,6 +506,13 @@ impl Minecart {
     /// `VehicleEntity.hurtServer`: a hit for `damage` adds ten times it,
     /// and past 40 the vehicle breaks. Creative breaks it at once.
     pub fn hurt_by(&mut self, creative: bool, damage: f32) -> Option<Item> {
+        if !creative && self.map_data.has(Flag::Invulnerable) {
+            return None;
+        }
+        self.hurt_after_check(creative, damage)
+    }
+
+    fn hurt_after_check(&mut self, creative: bool, damage: f32) -> Option<Item> {
         // `BlockAttachedEntity.hurtServer`: any hit breaks a cushion.
         if creative || self.kind.cushion().is_some() {
             return Some(self.kind.item());
@@ -554,6 +577,7 @@ impl Minecart {
         }
         if self.kind == CartKind::Tnt
             && self.fuse.is_none()
+            && !self.map_data.has(Flag::Invulnerable)
             && physics::touches_block(world, self.pos, SHAPE, |b| b.is_fire() || b.is_lava())
         {
             // Java `MinecartTNT.destroy`: the fuse becomes `nextInt(20) + nextInt(20)`.
@@ -568,7 +592,9 @@ impl Minecart {
         // `isInWater` counts a waterlogged block's water too, so a cart on a
         // wet rail is in water.
         let in_water = physics::touches_block(world, self.pos, SHAPE, Block::holds_water);
-        self.vel.y -= if in_water { WATER_GRAVITY } else { GRAVITY };
+        if !self.map_data.has(Flag::NoGravity) {
+            self.vel.y -= if in_water { WATER_GRAVITY } else { GRAVITY };
+        }
         let on_rail = rail_cell(world, self.pos);
         if let Some((cell, block)) = on_rail {
             self.fall_distance = 0.0;
@@ -909,9 +935,8 @@ impl Minecart {
         }
     }
 
-    /// Comma-separated fields for the level file and LAN. A furnace cart
-    /// appends its fuel and push (`Fuel`, `PushX`, `PushZ`); every other
-    /// cart keeps the older fifteen fields.
+    /// Comma-separated fields for the level file and LAN. Type-specific
+    /// state follows the fifteen common fields.
     pub fn serialize(&self) -> String {
         self.serialize_with(true)
     }
@@ -920,10 +945,10 @@ impl Minecart {
     /// minecart's command and output (guests get those only in the edit
     /// screen's data), so a long command can't crowd the snapshot.
     pub fn serialize_for_lan(&self) -> String {
-        self.serialize_with(false)
+        self.map_data.for_guest(self.uuid, self.serialize_with(false))
     }
 
-    fn serialize_with(&self, command_block: bool) -> String {
+    fn serialize_with(&self, save: bool) -> String {
         let slots: Vec<_> = self.slots.iter().map(|s| stack_to_string(*s)).collect();
         let furnace = if self.kind == CartKind::Furnace {
             format!(",{},{},{}", self.fuel, self.push.x, self.push.z)
@@ -935,17 +960,28 @@ impl Minecart {
             _ => String::new(),
         };
         // R9: Java's `PortalCooldown`, a tagged last field while it runs.
-        let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        let cooldown = if save { super::portal_travel::cooldown_field(self.portal_cooldown) } else { String::new() };
         // v1.5 Track 4: a command block minecart's Java tags, as hex JSON.
-        let command = if command_block && self.kind == CartKind::CommandBlock {
+        let command = if save && self.kind == CartKind::CommandBlock {
             command_field(&self.command_block)
         } else {
             String::new()
         };
         // v1.14 Track 19: a guest is sent it beside the record.
-        let display = if command_block { self.display_field() } else { String::new() };
+        let display = if save { self.display_field() } else { String::new() };
+        let mut data = self.map_data;
+        if !save {
+            data.flags = if self.kind.is_minecart() { data.flags.with_local_sounds() } else { data.flags.visual() };
+        }
+        let flags = data.field();
+        let cage = self.cage.as_deref().map_or_else(String::new, |c| c.field());
+        let blast = if self.kind == CartKind::Tnt && (self.explosion_power != 4. || self.explosion_speed_factor != 1.) {
+            format!(",{},{}", self.explosion_power, self.explosion_speed_factor)
+        } else {
+            String::new()
+        };
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{display}{cooldown}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cage}{blast}{command}{display}{cooldown}{flags}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -966,6 +1002,8 @@ impl Minecart {
 
     pub fn deserialize(text: &str) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
+        let uuid = super::flags::MapData::take_outline(&mut fields);
+        let data = super::flags::MapData::take_field(&mut fields);
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
         let display = look::take_display_field(&mut fields);
         let command = take_command_field(&mut fields);
@@ -993,13 +1031,23 @@ impl Minecart {
         if !(-1..=u32::MAX as i64).contains(&second) {
             return None;
         }
-        // A furnace cart's fuel and push; older saves have none.
-        let mut leash = None;
-        let (fuel, push) = match parts.next() {
+        // The older records end here. Use each kind's defaults for missing fields.
+        let mut cart = Self::new(id, kind, pos);
+        match parts.next() {
+            Some(code) if kind == CartKind::Spawner => {
+                cart.cage = Some(Box::new(spawner::Cage::parse(code)?));
+            }
+            Some(power) if kind == CartKind::Tnt => {
+                cart.explosion_power = power.parse().ok()?;
+                cart.explosion_speed_factor = parts.next()?.parse().ok()?;
+                if !(0.0..=128.).contains(&cart.explosion_power) || !(0.0..=128.).contains(&cart.explosion_speed_factor)
+                {
+                    return None;
+                }
+            }
             // A boat's lead (v1.0 Track 6); older saves have none.
             Some(code) if kind.boat().is_some() => {
-                leash = Some(super::leash::leash_from_code(code)?);
-                (0, DVec3::ZERO)
+                cart.leash = Some(super::leash::leash_from_code(code)?);
             }
             Some(fuel) if kind == CartKind::Furnace => {
                 let fuel: u16 = fuel.parse().ok()?;
@@ -1007,23 +1055,22 @@ impl Minecart {
                 if fuel > MAX_FUEL || !push.is_finite() {
                     return None;
                 }
-                (fuel, push)
+                cart.fuel = fuel;
+                cart.push = push;
             }
             Some(_) => return None,
-            None => (0, DVec3::ZERO),
-        };
+            None => {}
+        }
         if parts.next().is_some() {
             return None;
         }
-        let mut cart = Self::new(id, kind, pos);
+        cart.map_data = data;
+        cart.uuid = uuid;
         cart.portal_cooldown = cooldown;
         if kind == CartKind::CommandBlock {
             cart.command_block = command.unwrap_or_default();
         }
         cart.load_display(display);
-        cart.leash = leash;
-        cart.fuel = fuel;
-        cart.push = push;
         cart.second_rider = (second >= 0).then_some(super::PlayerId(second as u32));
         cart.vel = vel;
         (cart.yaw, cart.previous_yaw) = (yaw, yaw);
@@ -1381,6 +1428,9 @@ impl super::Entities {
     /// times it to the vehicle's damage).
     pub fn hurt_cart_by(&mut self, eye: DVec3, dir: DVec3, reach: f64, creative: bool, damage: f32) -> bool {
         let Some(i) = self.cart_ray(eye, dir, reach) else { return false };
+        if !creative && self.minecarts[i].map_data.has(Flag::Invulnerable) {
+            return false;
+        }
         if !creative
             && self.minecarts[i].kind == CartKind::Tnt
             && self.minecarts[i].vel.with_y(0.0).length_squared() >= 0.01
@@ -1440,6 +1490,9 @@ impl super::Entities {
     ) {
         let Some(i) = self.minecarts.iter().position(|c| c.id == id) else { return };
         let cart = &mut self.minecarts[i];
+        if !creative && cart.map_data.has(Flag::Invulnerable) {
+            return;
+        }
         if cart.kind == CartKind::Tnt && burning && arrow {
             // `explode(source, projectile speed²)`: the blast grows with the arrow's speed.
             if self.tnt_explodes {
@@ -1447,12 +1500,17 @@ impl super::Entities {
             }
             return;
         }
-        let broken = if creative || cart.kind.cushion().is_some() {
-            true
-        } else {
-            cart.take_hit(damage);
-            cart.damage > 40.0 || cart.kind == CartKind::Tnt && burning
-        };
+        if self.damage_cart(i, damage, burning, creative) {
+            self.minecarts.swap_remove(i);
+            self.clear_cart(id);
+        }
+    }
+
+    /// Projectiles and commands both damage a vehicle. Release its contents
+    /// here and leave removal to the caller so command selectors stay valid.
+    pub(super) fn damage_cart(&mut self, i: usize, damage: f32, burning: bool, creative: bool) -> bool {
+        let cart = &mut self.minecarts[i];
+        let broken = cart.hurt_after_check(creative, damage).is_some() || cart.kind == CartKind::Tnt && burning;
         // `MinecartTNT.destroy`: a moving TNT cart, or one a burning
         // projectile broke, is primed with a fuse of `nextInt(20) +
         // nextInt(20)` instead of dropping.
@@ -1465,17 +1523,22 @@ impl super::Entities {
                 let fuse = self.rng.next_int(20) + self.rng.next_int(20);
                 self.minecarts[i].fuse = Some(fuse as u16);
             }
-            return;
+            return false;
         }
         if broken {
             let (item, pos) = (cart.kind.item(), cart.pos);
-            self.drop_cart(i, item, pos, !creative);
-            self.clear_cart(id);
+            self.release_cart(i, item, pos, !creative);
         }
+        broken
     }
 
     fn drop_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
-        let cart = self.minecarts.swap_remove(index);
+        self.release_cart(index, item, pos, drop_item);
+        self.minecarts.swap_remove(index);
+    }
+
+    fn release_cart(&mut self, index: usize, item: Item, pos: DVec3, drop_item: bool) {
+        let cart = &mut self.minecarts[index];
         // R4: `Cushion.dropItem` plays `CUSHION_BREAK` and shows its wool
         // breaking, whatever broke it and whether it drops.
         if let Some(colour) = cart.kind.cushion() {
@@ -1490,19 +1553,23 @@ impl super::Entities {
                 spread: size / 4.0,
                 speed: 0.05,
             });
-            let sound = super::MobSound::CushionBroken(colour);
-            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+            if !cart.map_data.has(Flag::Silent) {
+                let sound = super::MobSound::CushionBroken(colour);
+                self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
+            }
         }
         // `AbstractBoat.remove`: a destroyed boat drops its lead.
-        if cart.leash.is_some() && self.entity_drops {
-            self.scatter(Stack::new(Item::LEAD, 1), cart.pos);
+        let lead = cart.leash.take().map(|_| cart.pos);
+        let discard = cart.kind == CartKind::Tnt && cart.fuse.is_some();
+        let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
+        let contents = std::mem::take(&mut cart.slots);
+        if let Some(at) = lead.filter(|_| self.entity_drops) {
+            self.scatter(Stack::new(Item::LEAD, 1), at);
         }
-        if (cart.kind == CartKind::Tnt && cart.fuse.is_some()) || !self.entity_drops {
+        if discard || !self.entity_drops {
             return;
         }
-        // v1.5 Track 4: `MinecartCommandBlock.getDropItem` is a plain minecart.
-        let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
-        for stack in cart.slots.into_iter().flatten() {
+        for stack in contents.into_iter().flatten() {
             self.items.push(super::ItemEntity::new(stack, pos + DVec3::Y * 0.2, DVec3::ZERO, 0.5, &mut self.rng));
         }
         if drop_item {
@@ -1881,7 +1948,9 @@ impl super::Entities {
                 self.minecarts[i].fuse = Some(fuse as u16);
             }
             let cart = &self.minecarts[i];
-            if let Some(water) = cart.boat.stroke {
+            if let Some(water) = cart.boat.stroke
+                && !cart.map_data.has(Flag::Silent)
+            {
                 self.pending_sounds
                     .push(super::EntityEvent::Sound { sound: super::MobSound::BoatPaddle(water), pos: cart.pos });
             }
@@ -1893,7 +1962,9 @@ impl super::Entities {
                 if self.rng.next_int(100) == 0 {
                     let cart = &self.minecarts[i];
                     let (pos, rider) = (cart.pos, cart.rider);
-                    self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    if !cart.map_data.has(Flag::Silent) {
+                        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::BoatSplash, pos });
+                    }
                     // v1.0 R15b: with it, one `SPLASH` at (x + r, y + 0.7, z + r).
                     let at = pos + DVec3::new(f64::from(self.rng.next_f32()), 0.7, f64::from(self.rng.next_f32()));
                     self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(
@@ -2108,12 +2179,13 @@ impl super::Entities {
                 let ridden =
                     boat && (c.rider.is_some() || self.mobs.iter().any(|m| m.riding == Some(c.id) && m.alive()));
                 let top = super::water_splash::splash_top(&*world, c.pos, width, height);
-                splashes.push((c.pos, width, c.pos - c.previous_pos, top, ridden, c.rider));
+                let movement = if ridden { DVec3::ZERO } else { c.pos - c.previous_pos };
+                let volume =
+                    if c.map_data.has(Flag::Silent) { 0.0 } else { super::water_splash::splash_speed(movement, 0.2) };
+                splashes.push((c.pos, width, movement, top, volume, c.rider));
             }
         }
-        for (pos, width, movement, top, ridden, rider) in splashes {
-            let (movement, volume) =
-                if ridden { (DVec3::ZERO, 0.0) } else { (movement, super::water_splash::splash_speed(movement, 0.2)) };
+        for (pos, width, movement, top, volume, rider) in splashes {
             let mut sounds = Vec::new();
             self.water_splash(pos, width, movement, top, volume, false, &mut sounds);
             self.pending_sounds.extend(sounds);
@@ -2136,6 +2208,7 @@ impl super::Entities {
             // a vehicle (`VehicleEntity.hurtServer`).
             let (min, max) = self.minecarts[i].aabb();
             let pricked = !held
+                && !self.minecarts[i].map_data.has(Flag::Invulnerable)
                 && self.minecarts[i].kind.cushion().is_none()
                 && !void
                 && crate::world::hazards::touching(world, min, max).cactus;
@@ -2178,7 +2251,8 @@ impl super::Entities {
                 // and the blocks under them.
                 if cart.fuse == Some(0) && self.tnt_explodes {
                     let speed = cart.blast_speed.max(cart.vel.with_y(0.0).length()).min(5.0);
-                    let power = 4.0 + self.rng.next_f32() * 1.5 * speed as f32;
+                    let power =
+                        cart.explosion_power + cart.explosion_speed_factor * self.rng.next_f32() * 1.5 * speed as f32;
                     self.pending_sounds.push(super::EntityEvent::CartExplosion {
                         center: cart.pos,
                         power,
@@ -2195,6 +2269,10 @@ impl super::Entities {
         let mut i = 0;
         while i < self.minecarts.len() {
             let cart = &mut self.minecarts[i];
+            if cart.map_data.has(Flag::Invulnerable) {
+                i += 1;
+                continue;
+            }
             let in_reach = cart.pos.distance(center) <= f64::from(power) * 2.0;
             let exposure = if in_reach {
                 let (min, max) = cart.aabb();

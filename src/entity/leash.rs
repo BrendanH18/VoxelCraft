@@ -560,6 +560,7 @@ impl Entities {
     pub fn use_fence_knot_by(&mut self, player: PlayerId, at: DVec3, sneaking: bool, p: IVec3) -> bool {
         let knot = Holder::knot(p).center();
         let had_knot = self.has_fence_knot(p);
+        let silent = self.silent_knot(p);
         let mut tied = self.tie_boats_to_knot(player, p);
         for i in self.led_by(Leash::Player(player), knot) {
             if self.mobs[i].box_center().distance(knot) <= self.mobs[i].leash_distances().0 {
@@ -575,7 +576,9 @@ impl Entities {
         // (`LeashFenceKnotEntity.interact`).
         let source = EventSource::player(player, sneaking);
         if tied {
-            self.lead_sound(Cue::Tied, knot);
+            if !silent {
+                self.lead_sound(Cue::Tied, knot);
+            }
             self.sculk.post(p.as_dvec3() + DVec3::splat(0.5), GameEvent::BlockAttach, source, None);
         }
         if tied || sneaking || !had_knot {
@@ -596,7 +599,9 @@ impl Entities {
         }
         // R11: `LeashFenceKnotEntity.interact`'s `LEAD_TIED`.
         if taken {
-            self.lead_sound(Cue::Tied, knot);
+            if !silent {
+                self.lead_sound(Cue::Tied, knot);
+            }
             self.sculk.post(knot, GameEvent::BlockAttach, source, None);
         }
         taken
@@ -607,9 +612,14 @@ impl Entities {
         self.use_fence_knot_by(player, p.as_dvec3() + DVec3::splat(0.5), false, p)
     }
 
-    /// Whether a mob is tied to a knot on fence `p`.
+    fn silent_knot(&self, p: IVec3) -> bool {
+        self.knots.iter().any(|k| k.cell == p && k.identity.silent())
+    }
+
+    /// An explicit knot can exist even before a lead is attached.
     pub fn has_fence_knot(&self, p: IVec3) -> bool {
-        self.mobs.iter().any(|m| m.alive() && m.leash == Some(Leash::Fence(p)))
+        self.knots.iter().any(|k| k.cell == p)
+            || self.mobs.iter().any(|m| m.alive() && m.leash == Some(Leash::Fence(p)))
             || self.minecarts.iter().any(|c| c.leash == Some(Leash::Fence(p)))
     }
 
@@ -617,8 +627,9 @@ impl Entities {
     /// it stands (the knot itself drops nothing; its `dropItem` plays
     /// `LEAD_UNTIED`, R11).
     pub fn break_fence_knot(&mut self, p: IVec3) -> bool {
+        let silent = self.silent_knot(p);
         let broke = self.drop_knot_leads(p);
-        if broke {
+        if broke && !silent {
             self.lead_sound(Cue::Untied, Holder::knot(p).center());
         }
         broke
@@ -635,6 +646,8 @@ impl Entities {
     }
 
     fn drop_knot_leads(&mut self, p: IVec3) -> bool {
+        let before = self.knots.len();
+        self.knots.retain(|k| k.cell != p);
         let tied: Vec<usize> = (0..self.mobs.len()).filter(|&i| self.mobs[i].leash == Some(Leash::Fence(p))).collect();
         for &i in &tied {
             self.drop_leash(i, true);
@@ -645,7 +658,7 @@ impl Entities {
             self.drop_boat_leash(i, true);
         }
         self.knot_checks.remove(&p);
-        !tied.is_empty() || !boats.is_empty()
+        self.knots.len() != before || !tied.is_empty() || !boats.is_empty()
     }
 
     /// R11: `BlockAttachedEntity.tick` for each knot (a fence some lead is
@@ -665,6 +678,18 @@ impl Entities {
                 _ => None,
             }))
             .collect();
+        // A knot that loses its last lead is discarded. The leads draw
+        // their own shared knot while at least one is tied.
+        if !self.knots.is_empty() {
+            knots.sort_by_key(|p| (p.x, p.y, p.z));
+            self.knots.retain_mut(|k| {
+                let tied = knots.binary_search_by_key(&(k.cell.x, k.cell.y, k.cell.z), |p| (p.x, p.y, p.z)).is_ok();
+                let keep = tied || !k.tied;
+                k.tied = tied;
+                keep
+            });
+            knots.extend(self.knots.iter().map(|k| k.cell));
+        }
         knots.sort_by_key(|p| (p.x, p.y, p.z));
         knots.dedup();
         self.knot_checks.retain(|p, _| knots.contains(p));
@@ -813,6 +838,12 @@ impl Mob {
 }
 pub(super) fn save(m: &Mob) -> Value {
     let mut v = json!({"name":m.name.as_str(),"leash":save_leash(m.leash)});
+    m.flags.write(&mut v);
+    // Both mob save formats already keep the heading. For a stationary
+    // map prop the vertical rotation must survive the reload as well.
+    if m.no_ai() && m.head_pitch != 0.0 {
+        v["pitch"] = m.head_pitch.into();
+    }
     // v1.12 Track 6: a name tag's styles beside its words.
     if let Some(styled) = m.name.styled_json() {
         v["name_text"] = styled;
@@ -820,6 +851,9 @@ pub(super) fn save(m: &Mob) -> Value {
     // v1.4 Track 5: `Tags`, written only when it has any.
     if !m.tags.is_empty() {
         v["tags"] = json!(m.tags.serialize());
+    }
+    if let Some(data) = m.custom_data.as_deref() {
+        v["data"] = crate::nbt::Tag::Compound(data.clone()).to_snbt().into();
     }
     // v1.12 Track 6: a player riding a mob without a seat, by player ID
     // (vehicles save their riders).
@@ -894,7 +928,21 @@ pub(in crate::entity) fn leash_from_code(code: &str) -> Option<Leash> {
     }
 }
 pub(super) fn load(m: &mut Mob, v: &Value) {
+    m.flags = super::flags::Flags::read(v);
+    if let Some(pitch) = v["pitch"].as_f64() {
+        let limit = std::f64::consts::FRAC_PI_2;
+        m.head_pitch = pitch.clamp(-limit, limit) as f32;
+        // No earlier pose exists on load. A frozen mob may be drawn
+        // repeatedly before it takes a single simulation step.
+        m.previous_pose[2] = m.head_pitch;
+    }
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
+    if let Some(text) = v["data"].as_str()
+        && let Ok(crate::nbt::Tag::Compound(data)) = crate::nbt::parse(text)
+        && !data.is_empty()
+    {
+        m.custom_data = Some(data.into());
+    }
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =
         v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.unsaved()).map(Box::new);
@@ -907,10 +955,15 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.name = StackName::from_record(&v["name"], &v["name_text"]);
     m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
-    // A trader llama's and a chicken's own records say whether they stay.
-    if m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken) {
+    if implies_persistence(m) {
         m.persistent = true;
     }
+}
+
+/// Older records infer persistence from name tags and leashes. A trader
+/// llama's and a chicken's own records say whether the leash makes it stay.
+pub(super) fn implies_persistence(m: &Mob) -> bool {
+    m.name.as_str().is_some() || m.leash.is_some() && !matches!(m.kind, MobKind::TraderLlama | MobKind::Chicken)
 }
 
 mod boats;
@@ -952,6 +1005,27 @@ mod tests {
     }
     fn leads(e: &Entities) -> u8 {
         e.items.iter().filter(|i| i.stack.item == Item::LEAD).map(|i| i.stack.count).sum()
+    }
+
+    #[test]
+    fn a_silent_knot_still_ties_and_drops_a_lead() {
+        let mut e = Entities::new(1);
+        let post = IVec3::Y;
+        let owner = PlayerId(3);
+        e.spawn(MobKind::Cow, DVec3::new(2., 1., 0.));
+        e.use_animal(0, Some(Stack::new(Item::LEAD, 1)), owner);
+        e.pending_sounds.clear();
+        let mut knot = crate::entity::objects::Knot::new(post);
+        knot.identity.map_data.flags.set(crate::entity::flags::Flag::Silent, true);
+        knot.portal_cooldown = 3;
+        e.knots.push(knot);
+        assert!(e.use_fence_knot(owner, post));
+        e.tick_knots(&Flat(Grid::flat(0)));
+        assert_eq!(e.knots[0].portal_cooldown, 3);
+        assert_eq!(e.mobs[0].leash, Some(Leash::Fence(post)));
+        assert!(e.break_fence_knot(post));
+        assert!(e.knots.is_empty() && e.pending_sounds.is_empty());
+        assert_eq!(leads(&e), 1);
     }
 
     #[test]

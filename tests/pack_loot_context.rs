@@ -306,8 +306,8 @@ fn pack_fishing_tables_see_the_players_own_rod() {
 
 /// `copy_components`, `copy_custom_data` and `copy_state` in a pack's
 /// block table: the chest's custom name, its block entity's `CustomName`
-/// as custom data, and a hive's honey level. The custom data survives a
-/// save and reload.
+/// as custom data, a hive's honey level and a light's level and water.
+/// The custom data and copied block properties survive a save and reload.
 #[test]
 fn pack_block_tables_copy_from_the_block_entity_and_state() {
     let _held = lock();
@@ -328,6 +328,11 @@ fn pack_block_tables_copy_from_the_block_entity_and_state() {
                 "data/minecraft/loot_table/blocks/beehive.json",
                 r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:beehive",
                   "modifier":{"type":"minecraft:copy_state","block":"minecraft:beehive","properties":["honey_level"]}}]}]}"#,
+            ),
+            (
+                "data/minecraft/loot_table/blocks/light.json",
+                r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:light",
+                  "modifier":{"type":"minecraft:copy_state","block":"minecraft:light","properties":["level","waterlogged"]}}]}]}"#,
             ),
         ],
     );
@@ -360,6 +365,15 @@ fn pack_block_tables_copy_from_the_block_entity_and_state() {
     let dropped: Vec<Stack> = w.drops.iter().map(|(_, s)| *s).collect();
     assert_eq!(dropped.len(), 1, "{dropped:?}");
     assert_eq!(dropped[0].hive.map(|h| h.honey), Some(3));
+    // A pack can supply a table for a block with no built-in drops.
+    let light = voxelcraft::commands::blocks::with_property(Block::LIGHT, "level", "4").unwrap().with_water(true);
+    w.drops.clear();
+    w.spill_with_item(AT, light, None);
+    let dropped: Vec<Stack> = w.drops.iter().map(|(_, s)| *s).collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].apply_block_state(Block::LIGHT), light);
+    inv.slots[0] = Some(dropped[0]);
+    assert_eq!(Inventory::deserialize(&inv.serialize()).unwrap().slots[0], Some(dropped[0]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -442,7 +456,7 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
     assert!((reward.pos.y - (bea.player.eye().y - 0.3)).abs() < 1e-9);
     // Saved and read back with its owner; an older record has none.
     let text = reward.serialize();
-    assert!(text.contains(",own=2"), "{text}");
+    assert!(text.contains(",own=2"));
     let back = ItemEntity::deserialize(&text, &mut Rng::new(1)).unwrap();
     assert_eq!((back.owner, back.stack), (Some(PlayerId(2)), reward.stack));
     assert!(back.pos.distance(reward.pos) < 1e-3);

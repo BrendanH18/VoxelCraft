@@ -5,6 +5,10 @@
 ## Goals, status and planned changes
 
 - [Roadmap](roadmap.md): authoritative scope, dependencies and completion criteria.
+- [Worlds made by players](verification/2026-12-24-v1.15-integration.md)
+  tracks the v1.15 work on custom dimensions, map making, entities
+  and independent split-screen and CLI travel. The [combined results](verification/2026-12-25-v1.15-integration.md#combined-results)
+  include the latest rendering checks and the [upgrade from 1.14](verification/2026-12-25-v1.15-integration.md#bringing-a-114-world-into-115).
 - The [three-month build](roadmap.md#three-month-build) and its
   [integration record](verification/2026-12-21-three-month-build.md)
   cover pack recovery, released saves, multiplayer and gameplay changes
@@ -30,6 +34,10 @@ Neither a planned task nor a historical release report establishes verified pari
   the region files unloaded chunks live in, migration, unknown data, backups
   and recovering a damaged save.
 - [Gameplay](gameplay.md) and [survival items](survival-items.md).
+- [Custom dimensions](custom-dimensions.md) includes an example pack, a
+  data-only mod, travel commands and how to restore a missing level.
+- [Map making](map-making.md) shows how to mark out a room, save a
+  structure and place it in another level.
 - [Game rules](game-rules.md): every Java 26.3 rule with its type, default,
   legacy name and what VoxelCraft enforces.
 - [Colours](colors.md), [bastions](bastions.md) and [Nether biomes](nether-biomes.md).

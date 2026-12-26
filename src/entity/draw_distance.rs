@@ -123,7 +123,11 @@ impl DrawDistance {
     /// A mob of `kind` whose current box has half width `half_width` and
     /// height `height`, at `pos` (`rel` from the camera).
     pub fn mob(&self, kind: MobKind, pos: DVec3, rel: DVec3, half_width: f64, height: f64, radius: f32) -> bool {
-        if !self.tracked(pos, mob_tracking_chunks(kind)) || self.fogged(rel.as_vec3(), radius) {
+        // Distance and tracking refer to the feet, but the bounding sphere
+        // for fog is centred on the visible body. A giant's head may be
+        // inside close fog even when the whole floor is hidden.
+        let center = rel.as_vec3() + Vec3::Y * height as f32 * 0.5;
+        if !self.tracked(pos, mob_tracking_chunks(kind)) || self.fogged(center, radius) {
             return false;
         }
         // `Phantom.shouldRenderAtSqrDistance` always returns true.
@@ -199,7 +203,7 @@ pub fn java_tracking_chunks(id: &str) -> Option<u8> {
 /// Java 26.3's `clientTrackingRange` by entity id (with 26.4's frostbite since
 /// v1.9 Track 4), sorted by id. Read from
 /// `EntityTypes` in the pinned client jar (`CLIENT_SHA1` e877b6a0…).
-pub const TRACKING: [(&str, u8); 162] = [
+pub const TRACKING: [(&str, u8); 163] = [
     ("acacia_boat", 10),
     ("acacia_chest_boat", 10),
     ("allay", 8),
@@ -272,6 +276,7 @@ pub const TRACKING: [(&str, u8); 162] = [
     ("hopper_minecart", 8),
     ("horse", 10),
     ("husk", 8),
+    ("ice_ball", 4),
     ("illusioner", 8),
     ("interaction", 10),
     ("iron_golem", 10),
@@ -476,6 +481,16 @@ mod tests {
         // 64 blocks, spherical, for conduits.
         assert!(d.conduit(DVec3::new(40.0, 40.0, 0.0), DVec3::ZERO));
         assert!(!d.conduit(DVec3::new(46.0, 46.0, 0.0), DVec3::ZERO));
+    }
+
+    #[test]
+    fn a_giants_face_does_not_vanish_when_its_feet_are_beyond_the_fog() {
+        let d = DrawDistance::new(DVec3::Y * 11., 8, 2., 128.);
+        let visible = |height| d.mob(MobKind::Giant, DVec3::ZERO, -DVec3::Y * height, 1.8, 12., 7.8);
+        assert!(visible(11.));
+        assert!(visible(0.));
+        assert!(!visible(16.));
+        assert!(!visible(-4.));
     }
 
     #[test]

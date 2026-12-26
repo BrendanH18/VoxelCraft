@@ -65,7 +65,7 @@ impl Generator {
                         continue;
                     }
                     let roll = ((h >> 16) & 0xFFFF) as f32 / 65536.0;
-                    let biome = self.climate_biome(ox, oz);
+                    let biome = self.legacy_feature_biome(ox, oz);
                     let chance =
                         if kind == 0 { boulder_density(biome) } else { log_density(biome).map_or(0.0, |d| d.0) };
                     if roll >= chance {
@@ -75,6 +75,7 @@ impl Generator {
                         continue;
                     }
                     let col = self.terrain_column(ox, oz);
+                    let biome = self.biome_source.map_or(col.biome, |_| biome);
                     if col.height < SEA_LEVEL || col.height + 8 < base.y || col.height > base.y + CHUNK_SIZE_I {
                         continue;
                     }
@@ -91,15 +92,17 @@ impl Generator {
                     let put = &mut |p, b| Self::put(blocks, base, p, b);
                     if kind == 0 {
                         trees::mossy_boulder(ground, variant, put);
-                    } else if let Some((_, wood)) = log_density(col.biome) {
+                    } else if let Some((_, wood)) = log_density(biome) {
                         // A log lies on level ground only: every cell it covers
                         // shares the origin's height and is dry soil.
                         let along_x = (variant >> 3) & 1 == 0;
                         let step = if along_x { IVec3::X } else { IVec3::Z };
                         let len = 3 + (variant % 3) as i32;
                         let level = (0..len).all(|i| {
-                            let c = self.terrain_column(ox + step.x * i, oz + step.z * i);
-                            c.height == col.height && c.biome == col.biome
+                            let p = ground + step * i;
+                            let c = self.terrain_column(p.x, p.z);
+                            c.height == col.height
+                                && self.biome_source.map_or(c.biome, |s| s.block(self, p + IVec3::Y)) == biome
                         });
                         if level {
                             trees::fallen_log(ground, variant, wood, put);
@@ -149,7 +152,8 @@ impl Generator {
                     let h = |dx: usize, dz: usize| columns.cols[z + dz][x + dx].height;
                     [h(0, 1), h(2, 1), h(1, 0), h(1, 2)].into_iter().any(|n| n < SEA_LEVEL)
                 };
-                let plant = match col.biome {
+                let biome = self.biome_source.map_or(col.biome, |s| s.block(self, IVec3::new(wx, col.height + 1, wz)));
+                let plant = match biome {
                     Forest | BirchForest | OldGrowthBirchForest | DarkForest | WoodedBadlands
                         if grassy && patch(2, 3) && roll < 0.4 =>
                     {

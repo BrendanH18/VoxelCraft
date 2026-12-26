@@ -28,15 +28,13 @@
 //! turtles and axolotls walk with the ground movement in `physics_step`.
 use glam::DVec3;
 
-use super::{Mob, MobKind};
+use super::{Mob, MobKind, ground::fluid_falling_adjusted};
 use crate::entity::{MobWorld, Rng, path};
 use crate::physics::{self, BlockSource};
 use crate::world::block::Block;
 
 /// Seconds in one Java tick.
 pub(crate) const TICK: f64 = 0.05;
-/// `Attributes.GRAVITY`.
-const GRAVITY: f64 = 0.08;
 /// `MoveControl.MIN_SPEED_SQR`.
 const MIN_SPEED_SQR: f64 = 2.500_000_3e-7;
 
@@ -129,17 +127,6 @@ pub(crate) fn move_relative(dm: &mut DVec3, speed: f64, input: DVec3, yrot: f32)
     let (s, c) = yrot.to_radians().sin_cos();
     let (s, c) = (s as f64, c as f64);
     *dm += DVec3::new(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
-}
-
-/// `LivingEntity.getFluidFallingAdjustedMovement` with the default
-/// gravity, for a mob that isn't sprinting.
-pub(crate) fn fluid_falling(m: DVec3, falling: bool) -> DVec3 {
-    let y = if falling && (m.y - 0.005).abs() >= 0.003 && (m.y - GRAVITY / 16.0).abs() < 0.003 {
-        -0.003
-    } else {
-        m.y - GRAVITY / 16.0
-    };
-    DVec3::new(m.x, y, m.z)
 }
 
 /// `Mth.wrapDegrees`.
@@ -396,7 +383,7 @@ impl Mob {
         };
         move_relative(dm, speed, input, self.yrot());
         self.java_move(world, dm, self.step_height());
-        let y = dm.y - GRAVITY;
+        let y = dm.y - self.effective_gravity(*dm);
         *dm = DVec3::new(dm.x * f * 0.91, y * 0.98, dm.z * f * 0.91);
     }
 
@@ -409,21 +396,30 @@ impl Mob {
     /// gravity); then `jumpOutOfFluid`.
     pub(crate) fn travel_in_fluid<W: BlockSource + ?Sized>(&mut self, world: &W, dm: &mut DVec3, input: DVec3) {
         let falling = dm.y <= 0.0;
+        let gravity = self.effective_gravity(*dm);
         let old_y = self.pos.y;
         if self.touching_water(world) {
             let slow = self.water_slow_down();
             move_relative(dm, f64::from(0.02_f32), input, self.yrot());
             self.java_move(world, dm, self.step_height());
-            *dm = fluid_falling(DVec3::new(dm.x * slow, dm.y * f64::from(0.8_f32), dm.z * slow), falling);
+            *dm = fluid_falling_adjusted(
+                gravity,
+                falling,
+                DVec3::new(dm.x * slow, dm.y * f64::from(0.8_f32), dm.z * slow),
+            );
         } else {
             move_relative(dm, f64::from(0.02_f32), input, self.yrot());
             self.java_move(world, dm, self.step_height());
             if self.fluid_contact(world, false).lava_height <= self.fluid_jump_threshold() {
-                *dm = fluid_falling(DVec3::new(dm.x * 0.5, dm.y * f64::from(0.8_f32), dm.z * 0.5), falling);
+                *dm = fluid_falling_adjusted(
+                    gravity,
+                    falling,
+                    DVec3::new(dm.x * 0.5, dm.y * f64::from(0.8_f32), dm.z * 0.5),
+                );
             } else {
                 *dm *= 0.5;
             }
-            dm.y -= GRAVITY / 4.0;
+            dm.y -= gravity / 4.0;
         }
         self.jump_out_of_fluid(world, dm, old_y);
     }
@@ -762,7 +758,7 @@ impl Mob {
                 self.set_yrot(body + wrap_degrees(target - body) * 0.1);
             }
         } else {
-            *dm = DVec3::new(0.0, (dm.y - GRAVITY) * 0.98, 0.0);
+            *dm = DVec3::new(0.0, (dm.y - self.effective_gravity(*dm)) * 0.98, 0.0);
         }
         self.java_move(world, dm, 0.0);
     }

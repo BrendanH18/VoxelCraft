@@ -65,6 +65,18 @@ impl World {
 
     // ---- Shelves --------------------------------------------------------
 
+    pub(in crate::world) fn load_shelf(&mut self, p: IVec3, items: [Option<Stack>; 3]) {
+        self.wood.shelves.insert(p, items);
+        self.wood.version += 1;
+    }
+
+    /// ChiseledBookShelfBlockEntity.loadAdditional loads the books and
+    /// comparator memory. Only a slot interaction rewrites occupied bits.
+    pub(in crate::world) fn load_bookshelf(&mut self, p: IVec3, entity: super::entities::Bookshelf) {
+        self.wood.bookshelves.insert(p, entity);
+        self.wood.version += 1;
+    }
+
     /// A shelf that is powered and faces `facing` (Java's
     /// `isConnectableToThisBlock`).
     fn chainable(&self, p: IVec3, facing: super::super::block::Facing) -> Option<Shelf> {
@@ -102,50 +114,41 @@ impl World {
         }
     }
 
-    /// Java's `ShelfBlock.onPlace` (and `affectNeighborsAfterRemoval` for a
-    /// shelf that went), run on every change of a shelf state.
-    pub(in crate::world) fn shelf_changed(&mut self, p: IVec3, old: Block, new: Block) {
-        let (was, is) = (shelves::shelf(old), shelves::shelf(new));
-        match is {
-            Some(s) if s.powered => {
-                // `updateSelfAndNeighborsOnPoweringUp`, unless a neighbour's
-                // chaining caused this change.
-                let neighbour_update = s.chain.connected() || was.is_some_and(|o| o.powered && o.chain.connected());
-                if neighbour_update {
-                    return;
-                }
-                let mut part = Chain::Unconnected;
-                let left = p + s.left();
-                let right = p + s.right();
-                let left_len = self.chainable(left, s.facing).map_or(0, |_| self.shelf_chain(left).len());
-                let right_len = self.chainable(right, s.facing).map_or(0, |_| self.shelf_chain(right).len());
-                let mut length = 1;
-                if left_len > 0 && length + left_len <= MAX_CHAIN {
-                    part = part.connect_left();
-                    if let Some(n) = self.chainable(left, s.facing) {
-                        self.set_chain(left, n.chain.connect_right());
-                    }
-                    length += left_len;
-                }
-                if right_len > 0 && length + right_len <= MAX_CHAIN {
-                    part = part.connect_right();
-                    if let Some(n) = self.chainable(right, s.facing) {
-                        self.set_chain(right, n.chain.connect_left());
-                    }
-                }
-                self.set_chain(p, part);
+    /// `ShelfBlock.onPlace` uses the supplied power state. Only
+    /// `neighborChanged` samples the signal after placement.
+    pub(in crate::world) fn shelf_on_place(&mut self, p: IVec3, old: Block, s: Shelf) {
+        if !s.powered {
+            return self.shelf_unchain_neighbours(p, s);
+        }
+        // `updateSelfAndNeighborsOnPoweringUp`, unless a neighbour's
+        // chaining caused this change.
+        if s.chain.connected() || shelves::shelf(old).is_some_and(|o| o.powered && o.chain.connected()) {
+            return;
+        }
+        let mut part = Chain::Unconnected;
+        let left = p + s.left();
+        let right = p + s.right();
+        let left_len = self.chainable(left, s.facing).map_or(0, |_| self.shelf_chain(left).len());
+        let right_len = self.chainable(right, s.facing).map_or(0, |_| self.shelf_chain(right).len());
+        let mut length = 1;
+        if left_len > 0 && length + left_len <= MAX_CHAIN {
+            part = part.connect_left();
+            if let Some(n) = self.chainable(left, s.facing) {
+                self.set_chain(left, n.chain.connect_right());
             }
-            Some(s) => self.shelf_unchain_neighbours(p, s),
-            None => {
-                if let Some(o) = was {
-                    self.shelf_unchain_neighbours(p, o);
-                }
+            length += left_len;
+        }
+        if right_len > 0 && length + right_len <= MAX_CHAIN {
+            part = part.connect_right();
+            if let Some(n) = self.chainable(right, s.facing) {
+                self.set_chain(right, n.chain.connect_left());
             }
         }
+        self.set_chain(p, part);
     }
 
-    /// `updateNeighborsAfterPoweringDown`.
-    fn shelf_unchain_neighbours(&mut self, p: IVec3, s: Shelf) {
+    /// `updateNeighborsAfterPoweringDown` on power loss or removal.
+    pub(in crate::world) fn shelf_unchain_neighbours(&mut self, p: IVec3, s: Shelf) {
         if let Some(n) = self.chainable(p + s.left(), s.facing) {
             self.set_chain(p + s.left(), n.chain.disconnect_right());
         }
@@ -157,7 +160,7 @@ impl World {
     /// Java's `ShelfBlock.neighborChanged`: power follows the neighbours'
     /// signal; losing it unchains the shelf.
     pub(in crate::world) fn shelf_power(&mut self, p: IVec3) {
-        let Some(s) = self.get_block(p).and_then(shelves::shelf) else { return };
+        let Some(s) = self.get_block(p).and_then(shelves::shelf).filter(|_| !self.remote) else { return };
         let signal = self.redstone_power(p) > 0;
         if s.powered != signal {
             let chain = if signal { s.chain } else { Chain::Unconnected };
@@ -244,36 +247,23 @@ impl World {
         point: glam::DVec3,
         held: Option<Stack>,
     ) -> Option<(ShelfUse, Option<Stack>)> {
-        let b = self.get_block(p)?;
-        let (facing, slots) = bookshelf::shelf(b)?;
-        let slot = bookshelf::hit_slot(facing, p, face, point);
-        let holding_book = held.is_some_and(|s| bookshelf::is_book(s.item));
-        let mut out = None;
-        let used = match slot {
-            None => return None,
-            Some(slot) if holding_book && slots & (1 << slot) == 0 => {
-                let book = held?;
-                let entity = self.wood.bookshelves.entry(p).or_default();
-                entity.books[slot] = Some(Stack { count: 1, ..book });
-                entity.last_slot = Some(slot as u8);
-                self.edit(p, bookshelf::state(facing, slots | 1 << slot), false);
-                ShelfUse::BookIn { enchanted: book.item == crate::item::Item::ENCHANTED_BOOK }
-            }
-            // An empty slot under an empty hand (or a non-book) spends the use.
-            Some(slot) if slots & (1 << slot) == 0 => ShelfUse::Nothing,
-            Some(slot) => {
-                let entity = self.wood.bookshelves.entry(p).or_default();
-                let book = entity.books[slot].take();
-                entity.last_slot = Some(slot as u8);
-                self.edit(p, bookshelf::state(facing, slots & !(1 << slot)), false);
-                let enchanted = book.is_some_and(|b| b.item == crate::item::Item::ENCHANTED_BOOK);
-                out = book;
-                ShelfUse::BookOut { enchanted }
-            }
-        };
-        self.wood.version += 1;
-        self.container_changed(p);
-        Some((used, out))
+        let (facing, slots) = bookshelf::shelf(self.get_block(p)?)?;
+        let slot = bookshelf::hit_slot(facing, p, face, point)?;
+        // The clicked property chooses the action, even when a command
+        // supplied books that disagree with the block state.
+        if slots & (1 << slot) == 0 {
+            let Some(book) = held.filter(|s| bookshelf::is_book(s.item)) else {
+                return Some((ShelfUse::Nothing, None));
+            };
+            self.set_bookshelf_book(p, slot, Some(book));
+            let enchanted = book.item == crate::item::Item::ENCHANTED_BOOK;
+            Some((ShelfUse::BookIn { enchanted }, None))
+        } else {
+            let book = self.wood.bookshelf(p).and_then(|entity| entity.books[slot]);
+            self.set_bookshelf_book(p, slot, None);
+            let enchanted = book.is_some_and(|b| b.item == crate::item::Item::ENCHANTED_BOOK);
+            Some((ShelfUse::BookOut { enchanted }, book))
+        }
     }
 
     /// v0.17 Track C2: a hopper or dropper fills or empties shelf slot
@@ -287,19 +277,21 @@ impl World {
         self.container_changed(p);
     }
 
-    /// v0.17 Track C2: a hopper or dropper puts a book into, or takes one
-    /// out of, chiseled bookshelf slot `slot`. As Java's
-    /// `ChiseledBookShelfBlockEntity.updateState`, the slot becomes the last
-    /// one used and the block shows which slots hold books.
+    /// ChiseledBookShelfBlockEntity.updateState rebuilds every occupied
+    /// bit after a player, hopper or dropper changes a slot. removeItem
+    /// skips this step when there was no book to take.
     pub(in crate::world) fn set_bookshelf_book(&mut self, p: IVec3, slot: usize, stack: Option<Stack>) {
-        let Some((facing, slots)) = self.get_block(p).and_then(bookshelf::shelf) else { return };
+        let Some((facing, _)) = self.get_block(p).and_then(bookshelf::shelf) else { return };
         if slot >= 6 {
             return;
         }
         let entity = self.wood.bookshelves.entry(p).or_default();
+        if stack.is_none() && entity.books[slot].is_none() {
+            return;
+        }
         entity.books[slot] = stack.map(|s| Stack { count: 1, ..s });
         entity.last_slot = Some(slot as u8);
-        let slots = if stack.is_some() { slots | 1 << slot } else { slots & !(1 << slot) };
+        let slots = entity.books.iter().enumerate().fold(0, |mask, (i, book)| mask | u8::from(book.is_some()) << i);
         self.edit(p, bookshelf::state(facing, slots), false);
         self.wood.version += 1;
         self.container_changed(p);

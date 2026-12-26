@@ -24,6 +24,7 @@ use crate::inventory::Stack;
 use crate::item::ArmorPiece;
 use crate::render::ui::{Ui, WHITE};
 use voxelcraft::agent::Command;
+use voxelcraft::creative::{self as cv, Kind};
 
 /// Controller buttons as menu navigation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,7 +47,7 @@ pub(super) enum Tab {
     Inventory,
     Crafting,
     /// v0.18 Track 4: one of Java's creative tabs (an index into
-    /// `creative::catalogue`): the item tabs in Java's order, then Saved
+    /// the player's catalogue): the item tabs in Java's order, then Saved
     /// Hotbars. Search needs typing, so it stays with the mouse and keyboard.
     Palette(u8),
     Chest(IVec3),
@@ -87,6 +88,16 @@ fn choice_rows(tab: Tab, lists: Lists) -> usize {
 }
 
 impl Tab {
+    /// Only the tabs the controller can reach in this player's catalogue.
+    fn palette(self, catalogue: Option<&cv::Catalogue>) -> Option<&cv::Tab> {
+        let Tab::Palette(i) = self else { return None };
+        catalogue?.tabs.get(i as usize).filter(|t| t.shown() && matches!(t.kind, Kind::Category | Kind::Hotbar))
+    }
+
+    fn palette_len(self, lists: Lists) -> usize {
+        self.palette(lists.catalogue).map_or(0, |t| if t.kind == Kind::Hotbar { 9 * COLS } else { t.items.len() })
+    }
+
     /// The host container screen whose rules this tab follows.
     pub fn container(self) -> Container {
         match self {
@@ -228,19 +239,18 @@ pub(super) enum DeathButton {
     TitleScreen,
 }
 
-/// Lengths of the list tabs: craftable results, and palette items (zero
-/// outside creative, which hides that tab).
+/// List lengths and the acting player's Creative catalogue, if any.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Lists {
     pub crafts: usize,
-    pub palette: usize,
+    pub catalogue: Option<&'static cv::Catalogue>,
     pub container: usize,
     /// The stonecutter's recipes or the loom's patterns.
     pub choices: usize,
 }
 impl Default for Lists {
     fn default() -> Self {
-        Self { crafts: 0, palette: 0, container: 27, choices: 0 }
+        Self { crafts: 0, catalogue: None, container: 27, choices: 0 }
     }
 }
 
@@ -413,8 +423,8 @@ impl Menu {
                     Nav::Y => return Action::QuickMove(slot(*tab, *col, *row, lists)),
                     Nav::Lb | Nav::Rb => {
                         let mut cycle = vec![Tab::Inventory, Tab::Crafting];
-                        if lists.palette > 0 {
-                            cycle.extend(creative_tabs().into_iter().map(Tab::Palette));
+                        if let Some(c) = lists.catalogue {
+                            cycle.extend(creative_tabs(c));
                         }
                         // Containers keep their own screen.
                         if let Some(i) = cycle.iter().position(|t| t == tab) {
@@ -507,7 +517,7 @@ fn rows(tab: Tab, lists: Lists) -> usize {
         Tab::Trading(_) => 7,
         Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) | Tab::Mod(_) => container_rows(tab, lists) + 4,
         Tab::Crafting => lists.crafts.div_ceil(COLS),
-        Tab::Palette(_) => lists.palette.div_ceil(COLS),
+        Tab::Palette(_) => tab.palette_len(lists).div_ceil(COLS),
     }
 }
 
@@ -572,7 +582,7 @@ fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
             return (lists.choices - (row - 1) * COLS).min(COLS);
         }
         Tab::Crafting => lists.crafts,
-        Tab::Palette(_) => lists.palette,
+        Tab::Palette(_) => tab.palette_len(lists),
         _ => return COLS,
     };
     if row + 1 == list.div_ceil(COLS) && !list.is_multiple_of(COLS) { list % COLS } else { COLS }
@@ -640,30 +650,51 @@ fn slot(tab: Tab, col: usize, row: usize, lists: Lists) -> Slot {
 
 /// v0.18 Track 4: the creative tabs a controller pages through with LB/RB:
 /// Java's item tabs in its order, then Saved Hotbars.
-pub(super) fn creative_tabs() -> Vec<u8> {
-    use voxelcraft::creative::Kind;
-    let c = voxelcraft::creative::catalogue();
-    let of = |kind: Kind| c.shown().filter(move |&i| c.tabs[i].kind == kind).map(|i| i as u8);
-    of(Kind::Category).chain(of(Kind::Hotbar)).collect()
+fn creative_tabs(c: &cv::Catalogue) -> impl Iterator<Item = Tab> {
+    let of = move |kind: Kind| c.shown().filter(move |&i| c.tabs[i].kind == kind).map(|i| Tab::Palette(i as u8));
+    of(Kind::Category).chain(of(Kind::Hotbar))
 }
 
-/// What creative tab `tab` lists: its stacks, or the saved hotbars' 81
-/// cells (empty cells as `None`).
-fn palette(tab: u8, hotbars: &voxelcraft::creative::Hotbars) -> Vec<Option<Stack>> {
-    let c = voxelcraft::creative::catalogue();
-    match c.tabs.get(tab as usize) {
-        Some(t) if t.kind == voxelcraft::creative::Kind::Hotbar => hotbars.cells(),
-        _ => c.items(tab as usize).iter().copied().map(Some).collect(),
+/// Read a cell directly, keeping each stack's components (including a
+/// light's level). Only Saved Hotbars can have an empty cell.
+fn palette_cell(tab: &cv::Tab, hotbars: &cv::Hotbars, i: usize) -> Option<Option<Stack>> {
+    if tab.kind == Kind::Hotbar {
+        hotbars.rows.as_flattened().get(i).copied()
+    } else {
+        tab.items.get(i).copied().map(Some)
     }
 }
 
-/// Whether creative tab `tab` is Saved Hotbars.
-fn is_hotbar_tab(tab: Tab) -> bool {
-    matches!(tab, Tab::Palette(t) if voxelcraft::creative::catalogue().tabs.get(t as usize)
-        .is_some_and(|t| t.kind == voxelcraft::creative::Kind::Hotbar))
-}
-
 impl Game {
+    /// A seat shares the Controls option with the host, but has its own
+    /// mode and permissions. A view can ask from outside the seat's level.
+    pub(super) fn pad_catalogue(&self, name: &str) -> Option<&'static cv::Catalogue> {
+        let bot = self
+            .agents
+            .players
+            .get(name)
+            .filter(|bot| bot.active)
+            .or_else(|| self.online_bots().find_map(|(n, bot)| (n == name).then_some(bot)))?;
+        let mode = bot.agent.session.mode;
+        if !mode.is_creative() {
+            return None;
+        }
+        let operator =
+            self.settings.operator_items_tab && super::command_block_edit::game_master(self.player_level(name), mode);
+        Some(cv::catalogue_for(operator))
+    }
+
+    /// Like the host's Creative screen, leave a tab as soon as it is
+    /// hidden. Leaving Creative takes the player back to their inventory.
+    pub(super) fn visible_pad_menu(&self, name: &str, menu: Menu) -> Menu {
+        let Menu::Items { tab: tab @ Tab::Palette(_), .. } = menu else { return menu };
+        let catalogue = self.pad_catalogue(name);
+        if tab.palette(catalogue).is_some() {
+            return menu;
+        }
+        Menu::items(catalogue.map_or(Tab::Inventory, |c| Tab::Palette(c.default_tab() as u8)))
+    }
+
     /// v0.18 Track 5: the profile's recipe book, one entry per recipe it
     /// shows, with the result and whether it can be made now (empty for
     /// unknown names).
@@ -710,15 +741,17 @@ impl Game {
 
     /// List lengths for `name`'s screens.
     pub(super) fn pad_lists(&self, name: &str, tab: Tab) -> Lists {
-        let creative = self.agents.players.get(name).is_some_and(|b| b.agent.creative);
+        let crafts = if tab == Tab::Crafting { self.pad_crafts(name).len() } else { 0 };
+        self.pad_lists_with_crafts(name, tab, crafts)
+    }
+
+    fn pad_lists_with_crafts(&self, name: &str, tab: Tab, crafts: usize) -> Lists {
         Lists {
             choices: self.pad_choices(name, tab),
-            crafts: if tab == Tab::Crafting { self.pad_crafts(name).len() } else { 0 },
-            // Any count signals creative; a creative tab gives its length.
-            palette: match tab {
-                _ if !creative => 0,
-                Tab::Palette(t) => palette(t, &self.hotbars).len().max(1),
-                _ => 1,
+            crafts,
+            catalogue: match tab {
+                Tab::Inventory | Tab::Crafting | Tab::Palette(_) => self.pad_catalogue(name),
+                _ => None,
             },
             container: match tab {
                 Tab::Chest(p) => self.world.container_slots(p),
@@ -785,27 +818,24 @@ impl Game {
         };
         let slot = match slot {
             Slot::Ref(s) => s,
-            // v0.18 Track 4: on Saved Hotbars, Y loads the row under the
-            // cursor into this player's hotbar and X saves it there.
-            Slot::Palette(i) if is_hotbar_tab(tab) && (quick || right) => {
-                let Some(bot) = self.agents.players.get_mut(name) else { return false };
-                if quick {
-                    self.hotbars.load(i / COLS, &mut bot.agent.session.inventory);
-                } else {
-                    self.hotbars.store(i / COLS, &bot.agent.session.inventory);
-                    self.save_hotbars();
+            Slot::Palette(i) => {
+                let Some(t) = tab.palette(self.pad_catalogue(name)) else { return true };
+                let Some(stack) = palette_cell(t, &self.hotbars, i) else { return true };
+                // v0.18 Track 4: on Saved Hotbars, Y loads the row under
+                // the cursor into this player's hotbar and X saves it there.
+                if t.kind == Kind::Hotbar && (quick || right) {
+                    let Some(bot) = self.agents.players.get_mut(name) else { return false };
+                    if quick {
+                        self.hotbars.load(i / COLS, &mut bot.agent.session.inventory);
+                    } else {
+                        self.hotbars.store(i / COLS, &bot.agent.session.inventory);
+                        self.save_hotbars();
+                    }
+                    self.audio.ui_click();
+                    return true;
                 }
-                self.audio.ui_click();
-                return true;
+                stack.map_or(SlotRef::PaletteEmpty, SlotRef::Palette)
             }
-            Slot::Palette(i) => match tab {
-                Tab::Palette(t) => match palette(t, &self.hotbars).get(i) {
-                    Some(Some(stack)) => SlotRef::Palette(*stack),
-                    Some(None) => SlotRef::PaletteEmpty,
-                    None => return true,
-                },
-                _ => return true,
-            },
             // The name box opens on A ([`Menu::press`]); X and Y do nothing.
             Slot::AnvilName => return true,
             Slot::Recipe(i) => {
@@ -849,16 +879,11 @@ impl Game {
     /// v1.0 second gap round R5: the screen slot under a controller
     /// player's cursor, a palette cell as its stack (`None` for a recipe,
     /// the name box or anything else that isn't a slot).
-    pub(super) fn pad_slot_ref(&self, tab: Tab, slot: Slot) -> Option<SlotRef> {
+    pub(super) fn pad_slot_ref(&self, name: &str, tab: Tab, slot: Slot) -> Option<SlotRef> {
         match slot {
             Slot::Ref(s) => Some(s),
-            Slot::Palette(i) => match tab {
-                Tab::Palette(t) if !is_hotbar_tab(tab) => match palette(t, &self.hotbars).get(i)? {
-                    Some(stack) => Some(SlotRef::Palette(*stack)),
-                    None => Some(SlotRef::PaletteEmpty),
-                },
-                _ => None,
-            },
+            // Slot keys act on category items only, never on Saved Hotbars.
+            Slot::Palette(i) => tab.palette(self.pad_catalogue(name))?.items.get(i).copied().map(SlotRef::Palette),
             _ => None,
         }
     }
@@ -879,10 +904,7 @@ impl Game {
                 Tab::Mod(id) => bot.agent.session.mod_menu_as(id)?.stack(i),
                 _ => None,
             },
-            Slot::Palette(i) => match tab {
-                Tab::Palette(t) => palette(t, &self.hotbars).get(i).copied().flatten(),
-                _ => None,
-            },
+            Slot::Palette(i) => palette_cell(tab.palette(self.pad_catalogue(name))?, &self.hotbars, i)?,
             // v1.0 gap track 6c: the workstations' input slots, as the
             // controller screen draws them, so a bundle there can be picked.
             Slot::Ref(SlotRef::FurnaceInput | SlotRef::FurnaceFuel) => {
@@ -1061,6 +1083,7 @@ impl Game {
             z: bot.agent.session.player.pos.z,
             spawn_x: self.world_spawn.x as f64 + 0.5,
             spawn_z: self.world_spawn.z as f64 + 0.5,
+            spawn_dimension: self.world_spawn_dimension,
             dimension: self.dimension,
             lodestone: None,
             day_time: self.day_time as f32,
@@ -1103,18 +1126,8 @@ impl Game {
             Menu::Screens | Menu::Keys { .. } => return,
         };
         let crafts = if tab == Tab::Crafting { self.pad_crafts(name) } else { Vec::new() };
-        let items = if let Tab::Palette(t) = tab { palette(t, &self.hotbars) } else { Vec::new() };
-        let lists = Lists {
-            choices: self.pad_choices(name, tab),
-            crafts: crafts.len(),
-            palette: items.len(),
-            container: match tab {
-                Tab::Chest(p) => self.world.container_slots(p),
-                Tab::Vehicle(id) => self.mobs.entities.vehicle_slots(id).map_or(0, |s| s.len()),
-                Tab::Mod(id) => self.pad_mod_menu(name, id).map_or(0, |m| m.len()),
-                _ => 27,
-            },
-        };
+        let lists = self.pad_lists_with_crafts(name, tab, crafts.len());
+        let palette = tab.palette(lists.catalogue);
         let n = rows(tab, lists);
         let row = row.min(n.saturating_sub(1));
         let ([px, py, pw, ph], shown) = item_panel((sw, sh), tab, lists);
@@ -1122,7 +1135,7 @@ impl Game {
         let first = (row + 1).saturating_sub(shown / 2 + 1).min(n - shown);
         ui.rect(px, py, pw, ph, [0.12, 0.12, 0.14, 0.92]);
         style::outline(ui, [px - 1.0, py - 1.0, pw + 2.0, ph + 2.0], style::srgb(style::token::OUTLINE));
-        let creative = bot.agent.creative;
+        let creative = lists.catalogue.is_some();
         // v0.18 Track 5: the crafting tab is the recipe book, with its filter.
         let filter = {
             use voxelcraft::crafting::book::{self, BookType};
@@ -1135,12 +1148,12 @@ impl Game {
         let title = match tab {
             Tab::Inventory => "Inventory  (RB: recipe book)",
             Tab::Crafting => book_title.as_str(),
-            Tab::Palette(t) => {
-                let name = voxelcraft::creative::catalogue().tabs.get(t as usize).map_or("", |t| t.title.as_str());
-                tab_title = if is_hotbar_tab(tab) {
-                    format!("{name}  (Y: load row, X: save row)")
+            Tab::Palette(_) => {
+                let Some(t) = palette else { return };
+                tab_title = if t.kind == Kind::Hotbar {
+                    format!("{}  (Y: load row, X: save row)", t.title)
                 } else {
-                    format!("{name}  (LB/RB: tabs)")
+                    format!("{}  (LB/RB: tabs)", t.title)
                 };
                 &tab_title
             }
@@ -1290,7 +1303,7 @@ impl Game {
                     Slot::Ref(s) if super::workstations::is_workstation_slot(s) => self.pad_workstation_slot(name, s),
                     Slot::Ref(_) => None,
                     Slot::Recipe(i) => crafts.get(i).map(|&(_, result, _)| result),
-                    Slot::Palette(i) => items.get(i).copied().flatten(),
+                    Slot::Palette(i) => palette.and_then(|t| palette_cell(t, &self.hotbars, i)).flatten(),
                     Slot::AnvilName => {
                         // A name tag's shape marks the name box.
                         if let Some(layer) = crate::item::Item::NAME_TAG.icon_layer() {
@@ -1426,7 +1439,7 @@ impl Game {
 mod tests {
     use super::*;
 
-    const NONE: Lists = Lists { crafts: 0, palette: 0, container: 27, choices: 0 };
+    const NONE: Lists = Lists { crafts: 0, catalogue: None, container: 27, choices: 0 };
 
     /// v1.0 second gap round R15 (AUT-04c): the controller's book menu.
     #[test]
@@ -1529,7 +1542,7 @@ mod tests {
 
     #[test]
     fn list_tabs_follow_their_lengths_and_cycle() {
-        let lists = Lists { crafts: 11, palette: 0, container: 27, choices: 0 };
+        let lists = Lists { crafts: 11, ..NONE };
         let mut m = Menu::items(Tab::Inventory);
         m.press(Nav::Rb, lists);
         assert_eq!(m.slot(lists), Some(Slot::Recipe(0)));
@@ -1543,12 +1556,12 @@ mod tests {
         m.press(Nav::Rb, NONE);
         assert!(matches!(m, Menu::Items { tab: Tab::Inventory, .. }), "no palette in survival");
 
-        let creative = Lists { crafts: 0, palette: 30, container: 27, choices: 0 };
+        let creative = Lists { catalogue: Some(cv::catalogue()), ..NONE };
         m.press(Nav::Lb, creative);
         assert!(matches!(m, Menu::Items { tab: Tab::Palette(_), .. }), "LB wraps back to the creative tabs");
         m.press(Nav::Up, creative);
         m.press(Nav::Right, creative);
-        assert_eq!(m.slot(creative), Some(Slot::Palette(28)), "last row");
+        assert_eq!(m.slot(creative), Some(Slot::Palette(73)), "last row of Saved Hotbars");
     }
 
     #[test]

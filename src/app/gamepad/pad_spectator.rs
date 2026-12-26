@@ -65,7 +65,11 @@ impl Game {
     /// are no spectators.
     pub(in crate::app) fn pad_spectator_frame(&mut self, now: Instant) {
         for seat in &mut self.pads.seats {
-            let bot = self.agents.players.get(&seat.name);
+            let bot = self
+                .agents
+                .players
+                .get(&seat.name)
+                .or_else(|| self.levels.iter().find_map(|l| l.players.get(&seat.name)));
             if bot.is_some_and(|b| b.agent.session.mode == GameMode::Spectator) {
                 seat.spectator.tick(now);
             } else {

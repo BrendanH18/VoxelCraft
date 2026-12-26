@@ -79,11 +79,18 @@ impl Mob {
 
     pub(super) fn trader_can_use<W: MobWorld + ?Sized>(&mut self, w: &W, ctx: &Ctx, rng: &mut Rng, i: u8) -> bool {
         let Some(t) = self.trader.as_ref() else { return false };
+        let (dark, bright) = match ctx.dimension {
+            crate::world::terrain::Dimension::Custom(_) => (
+                ctx.dimension.is_dark_outside(ctx.spawn_light.sky_darken),
+                ctx.dimension.is_bright_outside(ctx.spawn_light.sky_darken),
+            ),
+            _ => (self.trader_night, !self.trader_night),
+        };
         match i {
             // `UseItemGoal`'s predicates: `isDarkOutside() && !isInvisible()`,
             // `isBrightOutside() && isInvisible()`.
-            DRINK_POTION => self.trader_night && !t.invisible && t.drink <= 0.0,
-            DRINK_MILK => !self.trader_night && t.invisible && t.drink <= 0.0,
+            DRINK_POTION => dark && !t.invisible && t.drink <= 0.0,
+            DRINK_MILK => bright && t.invisible && t.drink <= 0.0,
             // `TradeWithPlayerGoal.canUse`: alive, not in water, on the
             // ground, not hurt recently (`hurtTime > 0`), a trading player
             // within 4 blocks.
@@ -305,6 +312,39 @@ mod tests {
         );
         assert_eq!((entries[7].goal, entries[7].speed), (G::Panic, 0.5));
         assert_eq!((entries[8].goal, entries[8].speed), (G::Stroll, 0.35));
+    }
+
+    #[test]
+    fn custom_trader_drinks_only_when_the_level_is_bright_or_dark_outside() {
+        use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+        use serde_json::json;
+
+        let dimension = |name: &str, terrain: serde_json::Value| {
+            let stem = json!({"test:trader":{"type":name,"generator":terrain}});
+            Registry::from_text(&stem.to_string()).unwrap().custom()[0]
+        };
+        let mut c = ctx(vec![]);
+        let mut e = Entities::new(3);
+        let i = trader(&mut e, DVec3::new(0.5, 1.0, 0.5));
+        let m = &mut e.mobs[i];
+        let w = Grid::flat(1);
+        let mut rng = Rng::new(3);
+        c.dimension = dimension("overworld", WorldKind::Default.to_json());
+        c.spawn_light = SpawnLight::NIGHT;
+        assert!(!c.bright_for_goals());
+        assert!(m.trader_can_use(&w, &c, &mut rng, DRINK_POTION));
+        m.trader.as_mut().unwrap().invisible = true;
+        assert!(!m.trader_can_use(&w, &c, &mut rng, DRINK_MILK));
+        c.spawn_light = SpawnLight::DAY;
+        assert!(m.trader_can_use(&w, &c, &mut rng, DRINK_MILK));
+
+        c.dimension = dimension("the_end", json!({"type":"noise","settings":"end","biome_source":{"type":"the_end"}}));
+        assert!(!c.bright_for_goals());
+        assert!(!m.trader_can_use(&w, &c, &mut rng, DRINK_MILK));
+        m.trader.as_mut().unwrap().invisible = false;
+        m.trader_night = true;
+        c.spawn_light = SpawnLight::NIGHT;
+        assert!(!m.trader_can_use(&w, &c, &mut rng, DRINK_POTION));
     }
 
     /// The `UseItemGoal`s: after dark a visible trader drinks Invisibility

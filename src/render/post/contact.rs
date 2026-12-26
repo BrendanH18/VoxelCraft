@@ -69,8 +69,8 @@ impl Contact {
         Self { pipeline: None, none: kit.bind(&unused, &unused) }
     }
 
-    /// Drop the view-sized images and keep the pipelines. It has none.
-    pub fn release(&mut self) {}
+    /// Contact shadows have no per-view images.
+    pub fn release(&mut self, _closed: super::ClosedViews) {}
 
     /// `tint` is the view's tint map in group 1 (`tint::Tint::group`),
     /// while coloured shadows are on.

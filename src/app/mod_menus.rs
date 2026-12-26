@@ -121,8 +121,9 @@ impl Game {
         let (spot, name) = self.spot_of(player).ok_or(MenuError::NoPlayer)?;
         self.bot_anywhere(player).filter(|b| b.active).ok_or(MenuError::NoPlayer)?;
         Ok(match spot {
-            Spot::Here => self.pads.seated(name) || self.lan.peers.iter().any(|p| p.profile_name() == Some(name)),
-            Spot::Level(_) => self.lan.peers.iter().any(|p| p.profile_name() == Some(name)),
+            Spot::Here | Spot::Level(_) => {
+                self.pads.seated(name) || self.lan.peers.iter().any(|p| p.profile_name() == Some(name))
+            }
             // Between levels, or a level only the caller can reach.
             Spot::Held(_) | Spot::Trip(_) => false,
         })
@@ -148,8 +149,10 @@ impl Game {
         }
         let Some((spot, name)) = self.spot_of(player) else { return };
         let name = name.to_owned();
-        if spot == Spot::Here && self.pads.seated(&name) {
-            self.follow_pad_menu(&name);
+        if self.pads.seated(&name) {
+            if self.with_player_level(&name, |g| g.follow_pad_menu(&name)).is_none() {
+                self.settle_mod_menu(player);
+            }
         } else if !self.follow_guest_menu(spot, &name) {
             self.settle_mod_menu(player);
         }

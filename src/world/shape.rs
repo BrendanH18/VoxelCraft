@@ -192,7 +192,8 @@ const WALL_TEST_SIDE: Box16 = b([7, 0, 0], [9, 16, 9]);
 /// Java `Block.isExceptionForConnection`: blocks with sturdy faces that
 /// fences, panes and walls still don't join (leaves, pumpkins, melons).
 fn connection_exception(n: Block) -> bool {
-    n.is_leaves()
+    n.is_barrier()
+        || n.is_leaves()
         || matches!(n.base(), Block::PUMPKIN | Block::CARVED_PUMPKIN | Block::JACK_O_LANTERN | Block::MELON)
         // R4: and `#shulker_boxes`.
         || game_tags::block_or(BlockTag::ShulkerBoxes, n, || super::shulker_box::owns(n.0))
@@ -648,6 +649,12 @@ pub fn outline_with(block: Block, neighbour: impl Fn(Facing) -> Block, below: Bl
 }
 
 fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Block, above: Above) -> Boxes {
+    if block == Block::STRUCTURE_VOID {
+        return Boxes::from_box(b([5; 3], [11; 3]));
+    }
+    if block.is_light() {
+        return Boxes::new();
+    }
     // v1.13 Track 1: a mod's block. Its boxes come turned.
     if crate::mods::content::owns_state(block.0) {
         return crate::mods::content::outline(block);

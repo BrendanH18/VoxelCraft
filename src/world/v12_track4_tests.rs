@@ -172,7 +172,7 @@ fn a_falling_block_slides_down_honey() {
         f.from_y = 150.0;
         w.falling.push(f);
         w.tick_falling(0.05);
-        let f = w.falling[0];
+        let f = &w.falling[0];
         if honey {
             let slide = (0.05 + 0.08) * f64::from(0.98_f32) * 0.98 * 20.0;
             assert!((f.motion().y + slide).abs() < 1e-9, "{:?}", f.motion());

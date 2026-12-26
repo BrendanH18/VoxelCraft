@@ -14,17 +14,16 @@
 //! passengers with it (`teleportCrossDimension` teleports each, then they
 //! start riding again).
 //!
-//! Only the host's dimension runs here, so an entity bound for another
-//! dimension leaves this one as a batch of the level file's entity keys
-//! (the same form a chunk record stores) and waits with its trip until
-//! that dimension next loads; the game then makes the arrival Java made at
-//! the time of the trip (the other dimension hasn't changed meanwhile) and
-//! puts it in the level there. See `app::portal_travel`.
+//! Ordinary entities and the host's vehicle travel as a batch of the
+//! level file's entity keys. A party of guest players parks its vehicle
+//! at the entrance until the exit loads. Both use the same arrival code
+//! to allocate local IDs and reconnect passengers in the new level.
 
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
-use super::{Entities, MobKind, PlayerId, mounts::MOB_VEHICLE};
+use super::dragon::gateway::Gateways;
+use super::{Entities, Mob, MobKind, PlayerId, minecart::Minecart, mounts::MOB_VEHICLE};
 use crate::world::World;
 use crate::world::block::Block;
 use crate::world::portal::PortalKind;
@@ -32,6 +31,15 @@ use crate::world::region::Props;
 
 /// `Entity.getDimensionChangingDelay` for an entity no player rides.
 pub const ENTITY_PORTAL_COOLDOWN: u16 = 300;
+
+/// The vehicle determines the route and exit clearance, not its riders.
+#[derive(Clone, Copy, Debug)]
+pub struct Vehicle {
+    pub pos: DVec3,
+    pub vel: DVec3,
+    pub yaw: f32,
+    pub size: (f64, f64),
+}
 
 /// R9: a saved `PortalCooldown` (Java's `getIntOr("PortalCooldown", 0)`):
 /// none, in older saves, is 0.
@@ -152,20 +160,24 @@ pub fn step(
 
 /// v1.0 second gap round R8c: the End fight's dragon fireballs' portal steps
 /// (`AbstractHurtingProjectile.tick` calls `handlePortal`; a 1 × 1 box).
-/// The app holds the fight while gateways are checked, so they step here.
+/// These step separately from fireballs no fight owns.
 /// One that goes leaves as a `dragon_fireballs` batch and arrives as a
 /// fireball no fight owns; a refused Nether trip stays, on cooldown.
 pub fn fight_fireball_departures(
     world: &World,
     fireballs: &mut Vec<super::dragon::DragonFireball>,
     nether_allowed: bool,
-    open: &mut impl FnMut(IVec3) -> bool,
+    gateways: &mut Gateways,
 ) -> (Vec<Departure>, Vec<Refused>) {
     let (mut out, mut refused) = (Vec::new(), Vec::new());
     fireballs.retain_mut(|f| {
-        let Some((kind, entry)) = step(world, square(f.pos, 1.0), true, &mut f.portal_cooldown, open) else {
+        let mut open = |cell| gateways.try_trigger(cell);
+        let Some((kind, entry)) = step(world, square(f.pos, 1.0), true, &mut f.portal_cooldown, &mut open) else {
             return true;
         };
+        if kind == PortalKind::Gateway && !gateways.leads(world, entry) {
+            return true;
+        }
         if kind == PortalKind::Nether && !nether_allowed {
             refused.push(Refused { entry, pos: f.pos });
             return true;
@@ -224,13 +236,27 @@ fn square(pos: DVec3, size: f64) -> (DVec3, DVec3) {
     (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, size, r))
 }
 
+impl Minecart {
+    /// Rebuild the first frame's seat offsets after a portal turn. The
+    /// ordinary cart tick will position these passengers again as it moves.
+    pub(super) fn seat_after_portal(&mut self, mobs: &mut [Mob]) {
+        self.previous_yaw = self.yaw;
+        self.rail = None;
+        let players = usize::from(self.rider.is_some()) + usize::from(self.second_rider.is_some());
+        let aboard = players + mobs.iter().filter(|m| m.riding == Some(self.id)).count();
+        self.passengers = aboard.min(255) as u8;
+        for (i, m) in mobs.iter_mut().filter(|m| m.riding == Some(self.id)).enumerate() {
+            m.pos = self.mob_seat(players + i, m);
+            m.previous_pos = m.pos;
+        }
+    }
+}
+
 impl Entities {
     /// Whether a mob can use a portal (`canUsePortal(false)`).
-    fn mob_uses_portals(&self, i: usize) -> bool {
-        let m = &self.mobs[i];
+    fn mob_uses_portals(m: &Mob) -> bool {
         m.alive()
             && m.riding.is_none()
-            && m.player_riders().next().is_none()
             && !m.animal.as_ref().is_some_and(|a| a.perched.is_some())
             && !m.villager.as_ref().is_some_and(|v| v.sleeping)
             && !matches!(m.kind, MobKind::Wither)
@@ -241,19 +267,22 @@ impl Entities {
     /// that go leave the level (with their passengers) as [`Departure`]s;
     /// `nether_allowed` is the `allow_entering_nether_using_portals` rule
     /// for a trip from here, and a refused trip leaves the entity where it
-    /// is, on cooldown, and is listed as [`Refused`]. `open` is the End
-    /// gateway check. The player's vehicle is the player's to take.
+    /// is, on cooldown, and is listed as [`Refused`]. The player's vehicle
+    /// is the player's to take.
     pub fn portal_departures(
         &mut self,
         world: &World,
         nether_allowed: bool,
-        mut open: impl FnMut(IVec3) -> bool,
+        gateways: &mut Gateways,
     ) -> (Vec<Departure>, Vec<Refused>) {
+        let mut open = |cell| gateways.try_trigger(cell);
         let mut roots: Vec<(Root, PortalKind, IVec3)> = Vec::new();
         let ancestors = self.ridden_ancestors();
         for i in 0..self.mobs.len() {
-            let allowed = self.mob_uses_portals(i) && !ancestors.contains(&(MOB_VEHICLE | self.mobs[i].uid));
             let m = &mut self.mobs[i];
+            let allowed = Self::mob_uses_portals(m)
+                && m.player_riders().next().is_none()
+                && !ancestors.contains(&(MOB_VEHICLE | m.uid));
             let aabb = m.aabb();
             if let Some((kind, cell)) = step(world, aabb, allowed, &mut m.portal_cooldown, &mut open) {
                 roots.push((Root::Mob(i), kind, cell));
@@ -376,19 +405,21 @@ impl Entities {
                 roots.push((Root::Stand(i), kind, cell));
             }
         }
-        if roots.is_empty() {
-            return Default::default();
-        }
         let mut refused = Vec::new();
         roots.retain(|&(root, kind, entry)| {
+            if kind == PortalKind::Gateway {
+                return gateways.leads(world, entry);
+            }
             if kind == PortalKind::Nether && !nether_allowed {
                 refused.push(Refused { entry, pos: self.root_pos(root) });
                 return false;
             }
             true
         });
-        let departures = self.take_roots(roots);
-        (departures, refused)
+        if roots.is_empty() {
+            return (Vec::new(), refused);
+        }
+        (self.take_roots(roots), refused)
     }
 
     /// v1.2 Track 4 (GEN-04c): the shulker bullets whose move this tick
@@ -411,19 +442,18 @@ impl Entities {
         (self.take_roots(roots), refused)
     }
 
-    /// v1.2 Track 4 (GEN-04c): `EndGatewayBlock.entityInside` for an entity
-    /// that meets a gateway inside its own tick: the gateway at `cell` lets
-    /// it in unless it is cooling down, and starts cooling. Only the End's
-    /// gateways, which the fight keeps, do.
-    pub(super) fn gateway_lets_in(&mut self, cell: IVec3) -> bool {
-        self.dimension == crate::world::terrain::Dimension::End
-            && self.fight.as_mut().is_some_and(|f| {
-                if f.gateway_entities.cooling(cell) {
-                    return false;
-                }
-                f.gateway_entities.trigger(cell);
-                true
-            })
+    /// A level with a fight still keeps its links and cooldowns there.
+    pub fn gateways(&self) -> &Gateways {
+        self.fight.as_ref().map_or(&self.standalone_gateways, |f| &f.gateway_entities)
+    }
+
+    pub fn gateways_mut(&mut self) -> &mut Gateways {
+        self.fight.as_mut().map_or(&mut self.standalone_gateways, |f| &mut f.gateway_entities)
+    }
+
+    /// `EndGatewayBlock.entityInside` for players and shulker bullets.
+    pub fn gateway_lets_in(&mut self, cell: IVec3) -> bool {
+        self.gateways_mut().try_trigger(cell)
     }
 
     fn root_pos(&self, root: Root) -> DVec3 {
@@ -464,6 +494,10 @@ impl Entities {
 
     /// Takes each root (and the mobs riding it) out of the level as a batch.
     fn take_roots(&mut self, roots: Vec<(Root, PortalKind, IVec3)>) -> Vec<Departure> {
+        // An owner and its projectile can leave as separate batches, in
+        // either order. Capture their shared identity before draining.
+        self.capture_mob_references();
+        let mobs_before = self.mobs.len();
         let mut empty = std::collections::BTreeMap::new();
         Entities::new(0).save_props(&mut empty);
         let small = |pos: DVec3, r: f64| (pos - DVec3::new(r, 0.0, r), pos + DVec3::new(r, 2.0 * r, r));
@@ -553,7 +587,7 @@ impl Entities {
                 }
                 Root::Stand(i) => {
                     let e = &self.decor[i];
-                    (e.pos, DVec3::new(0.0, e.vel_y, 0.0), yaw_of_java(e.yaw), e.aabb(), None)
+                    (e.pos, e.vel, yaw_of_java(e.yaw), e.aabb(), None)
                 }
             };
             // `teleportCrossDimension`: the passengers go with their vehicle.
@@ -612,22 +646,14 @@ impl Entities {
             for j in riders {
                 scratch.mobs.extend(mobs[j].take());
             }
-            // `removeAfterChangingDimensions`: `Leashable.removeLeash`, which
-            // drops no lead.
-            for m in &mut scratch.mobs {
-                m.leash = None;
-                m.leash_pos = None;
-                // v1.0 second gap round R13: a villager's POI memories are
-                // `GlobalPos`es; those of this level keep its dimension.
-                if let Some(v) = &mut m.villager {
-                    v.tag_memories(self.dimension);
-                }
-            }
+            scratch.prepare_departing_mobs(self.dimension);
             let mut props = std::collections::BTreeMap::new();
             scratch.save_props(&mut props);
             // R8b: a pearl is saved with its owner, not the level; in the
             // batch it goes under the key a level file's pearls once took.
-            if !scratch.pearls.is_empty() {
+            if scratch.pearls.iter().any(|p| p.owner.is_some()) {
+                // The legacy batch below already carries every pearl.
+                props.remove("unowned_pearls");
                 let list = scratch.pearls.iter().map(super::pearl::Pearl::save).collect();
                 props.insert(
                     super::saved_projectiles::PEARLS_KEY.to_string(),
@@ -656,6 +682,9 @@ impl Entities {
         self.tnt = tnt.into_iter().flatten().collect();
         self.clouds = clouds.into_iter().flatten().collect();
         self.decor = decor.into_iter().flatten().collect();
+        if self.mobs.len() != mobs_before {
+            self.refresh_mob_references();
+        }
         out
     }
 
@@ -677,6 +706,79 @@ impl Entities {
     ) -> Option<u32> {
         let mut scratch = Entities::new(0);
         scratch.load_props(&batch.iter().cloned().collect());
+        self.arrive_entities(&mut scratch, pos, vel, turn, keep_riders)
+    }
+
+    fn prepare_departing_mobs(&mut self, from: crate::world::terrain::Dimension) {
+        for m in &mut self.mobs {
+            // `removeAfterChangingDimensions` removes a leash without a drop.
+            m.leash = None;
+            m.leash_pos = None;
+            // Saved anger can refer to a level-local mob ID. Reusing it
+            // after the crossing could pick an unrelated resident.
+            if m.kind == MobKind::Wolf {
+                m.set_wolf_angry_mob(None);
+            } else if m.kind == MobKind::Enderman && m.enderman_angry_mob().is_some() {
+                m.set_enderman_angry_mob(None);
+            }
+            if let Some(bee) = &mut m.bee {
+                bee.angry_mob = None;
+            }
+            // A villager's POI memories are GlobalPoses in the old level.
+            if let Some(v) = &mut m.villager {
+                v.tag_memories(from);
+            }
+        }
+    }
+
+    /// Move a parked party only once its destination is ready. The level
+    /// still owns the originals until this call, even across an autosave.
+    pub fn transfer_vehicle(
+        &mut self,
+        from: &mut Self,
+        owner: PlayerId,
+        pos: DVec3,
+        vel: DVec3,
+        turn: f32,
+    ) -> Option<u32> {
+        let parked = from.unpark(owner)?;
+        let mut scratch = Entities::new(0);
+        scratch.minecarts = parked.minecarts;
+        scratch.mobs = parked.mobs;
+        scratch.prepare_departing_mobs(from.dimension);
+        // Like take_roots/arrive, carry only saved mob state across levels.
+        // In particular the old path, attack goals and recent attacker IDs
+        // belong to the source. A direct /ride seat is tracked separately.
+        for m in &mut scratch.mobs {
+            if let Some(mut fresh) = super::nether::load_mob(&super::nether::save_mob(m)) {
+                fresh.player_passenger = m.player_passenger;
+                *m = fresh;
+            } else {
+                // Keep a live passenger even if its saved form is invalid.
+                m.goals = Default::default();
+                m.nav = Default::default();
+                m.hurt_by = None;
+            }
+        }
+        for c in &mut scratch.minecarts {
+            c.leash = None;
+            c.leash_pos = None;
+        }
+        self.arrive_entities(&mut scratch, pos, Some(vel), turn, true)
+    }
+
+    fn arrive_entities(
+        &mut self,
+        scratch: &mut Self,
+        pos: DVec3,
+        vel: Option<DVec3>,
+        turn: f32,
+        keep_riders: bool,
+    ) -> Option<u32> {
+        // A legacy batch may have only a numeric owner. Never let that
+        // number identify a resident of the destination.
+        scratch.rebind_travelling_mob_ids(self);
+        let owner_arriving = scratch.mobs.iter().any(|m| m.uuid.is_some());
         let root_pos = scratch
             .minecarts
             .first()
@@ -731,7 +833,10 @@ impl Entities {
             }
             m.uid = uid;
             m.pos += delta;
+            m.previous_pos = m.pos;
             m.yaw = (m.yaw + turn).rem_euclid(std::f32::consts::TAU);
+            m.body_yaw = (m.body_yaw + turn).rem_euclid(std::f32::consts::TAU);
+            m.previous_pose = m.pose_values();
             if let Some(v) = &mut m.villager {
                 // v1.0 second gap round R13: Java keeps the memories (of the
                 // other dimension); those of this one are local again.
@@ -760,6 +865,9 @@ impl Entities {
                     }
                 }
             }
+        }
+        for c in scratch.minecarts.iter_mut().filter(|c| c.occupied()) {
+            c.seat_after_portal(&mut scratch.mobs);
         }
         for e in &mut scratch.items {
             e.pos += delta;
@@ -829,12 +937,16 @@ impl Entities {
         for c in std::mem::take(&mut scratch.crystals.list) {
             let id = self.crystals.spawn(c.pos + delta, c.beam, c.show_bottom, c.invulnerable);
             if let Some(n) = self.crystals.get_mut(id) {
+                n.map_data = c.map_data;
+                n.tags = c.tags;
+                n.uuid = c.uuid;
                 n.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
             }
         }
         for e in &mut scratch.wild_dragons.fireballs {
             let v = vel.unwrap_or_else(|| turned(e.motion()));
             e.arrive(e.pos + delta, v, ENTITY_PORTAL_COOLDOWN);
+            e.bind_owner(self.fight.as_ref(), &self.wild_dragons.dragons);
         }
         self.wild_dragons.fireballs.append(&mut scratch.wild_dragons.fireballs);
         for e in &mut scratch.fireworks {
@@ -860,12 +972,13 @@ impl Entities {
         for e in &mut scratch.clouds {
             e.pos += delta;
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
+            e.forget_local_victims();
         }
         for e in &mut scratch.decor {
             e.pos += delta;
             e.previous_pos = e.pos;
             e.cell = e.pos.floor().as_ivec3();
-            e.vel_y = vel.map_or(e.vel_y, |v| v.y);
+            e.vel = vel.unwrap_or_else(|| turned(e.vel));
             e.yaw += turn.to_degrees();
             e.portal_cooldown = ENTITY_PORTAL_COOLDOWN;
         }
@@ -886,7 +999,45 @@ impl Entities {
         self.tridents.append(&mut scratch.tridents);
         self.thrown.append(&mut scratch.thrown);
         self.potions.append(&mut scratch.potions);
+        // An earlier batch may already be waiting for its owner here.
+        if owner_arriving {
+            self.refresh_mob_references();
+        }
         vehicle
+    }
+
+    /// A root cart, boat or living mount. Block-attached cushions and
+    /// vehicles which are themselves passengers cannot enter.
+    pub fn portal_vehicle(&self, id: u32) -> Option<Vehicle> {
+        if id & MOB_VEHICLE != 0 {
+            let m = self.mount(id).filter(|m| Self::mob_uses_portals(m))?;
+            Some(Vehicle { pos: m.pos, vel: m.vel, yaw: m.yaw, size: size(m.aabb()) })
+        } else {
+            let c = self.cart(id).filter(|c| c.kind.cushion().is_none())?;
+            Some(Vehicle { pos: c.pos, vel: c.vel, yaw: c.yaw, size: size(c.aabb()) })
+        }
+    }
+
+    /// In seat order, independent of player name or input device.
+    pub fn vehicle_riders(&self, id: u32) -> Vec<PlayerId> {
+        if let Some(m) = self.mount(id) {
+            m.player_riders().collect()
+        } else if let Some(c) = self.cart(id) {
+            [c.rider, c.second_rider].into_iter().flatten().collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The first passenger's delay applies on entry and on each further
+    /// contact with the portal. The ordinary entity step counts down once.
+    pub fn mark_ridden_portal(&mut self, id: u32, delay: u16) -> bool {
+        let cooldown = if id & MOB_VEHICLE != 0 {
+            self.mount_mut(id).map(|m| &mut m.portal_cooldown)
+        } else {
+            self.cart_mut(id).map(|c| &mut c.portal_cooldown)
+        };
+        cooldown.is_some_and(|ticks| std::mem::replace(ticks, delay) == 0)
     }
 
     /// The box of the vehicle `id` (a cart, boat or mount).
@@ -900,7 +1051,7 @@ impl Entities {
     }
 
     /// Include players on a passenger of this vehicle, e.g. a mob someone
-    /// attached with `/ride`. Only the host's vehicle travels with them.
+    /// attached with `/ride`. The host's trip accepts no other players.
     pub fn vehicle_has_other_riders(&self, id: u32, host: PlayerId) -> bool {
         if self.ridden_ancestors().contains(&id) {
             return true;
@@ -955,6 +1106,173 @@ mod tests {
     }
 
     #[test]
+    fn travelling_shots_follow_their_mobs_in_either_arrival_order() {
+        use crate::entity::objects::Object;
+        use crate::entity::relations::Reference;
+        use crate::entity::trident::Owner;
+
+        let at = DVec3::new(4.5, 65., 4.5);
+        let mut w = world();
+        let mut from = Entities::new(1);
+        from.spawn(MobKind::Cow, at);
+        from.spawn(MobKind::Pig, at);
+        from.ensure_mob_ids();
+        let (owner, target) = (from.mobs[0].uid, from.mobs[1].uid);
+        let mut origins = Vec::new();
+        let mut roots = Vec::new();
+        for (object, root) in [
+            (Object::Arrow { spectral: false }, Root::Arrow(0)),
+            (Object::Trident, Root::Trident(0)),
+            (Object::Thrown(crate::entity::thrown::Kind::Snowball), Root::Thrown(0)),
+            (Object::Potion { lingering: false }, Root::Potion(0)),
+            (Object::Fireball { large: true }, Root::Fireball(0)),
+            (Object::Skull, Root::Skull(0)),
+            (Object::Bullet, Root::Bullet(0)),
+            (Object::Rocket, Root::Rocket(0)),
+            (Object::Tnt, Root::Tnt(0)),
+            (Object::Item, Root::Item(0)),
+        ] {
+            let key = from.spawn_object(&mut w, object, at, Some(Stack::new(Item::DIAMOND, 1)), None).unwrap();
+            // Natural shots start with just the local uid.
+            let origin = Reference::Origin(key);
+            origin.set(&mut from, Default::default(), Some(Owner::Mob(owner)));
+            assert_eq!(origin.actor(&from), Some(Owner::Mob(owner)), "{object:?}");
+            origins.push(origin);
+            roots.push((root, PortalKind::Nether, IVec3::ZERO));
+        }
+        let aim = Reference::BulletTarget(0);
+        aim.set(&mut from, Default::default(), Some(Owner::Mob(target)));
+        for i in 0..2 {
+            roots.push((Root::Mob(i), PortalKind::Nether, IVec3::ZERO));
+        }
+        let gone = from.take_roots(roots);
+        let (shots, mobs) = gone.split_at(origins.len());
+        let reload = |e: &mut Entities| {
+            let mut props = std::collections::BTreeMap::new();
+            e.save_props(&mut props);
+            *e = Entities::new(3);
+            e.load_props(&props);
+        };
+        let blame = |e: &Entities| {
+            crate::entity::tnt::blast_cause(e.tnt[0].owner, |uid| e.mobs.iter().find(|m| m.uid == uid).map(|m| m.kind))
+                .0
+                .by
+        };
+        for owners_first in [false, true] {
+            let mut to = Entities::new(2);
+            to.spawn(MobKind::Sheep, at);
+            to.spawn(MobKind::Sheep, at);
+            to.ensure_mob_ids();
+            assert_eq!((to.mobs[0].uid, to.mobs[1].uid), (owner, target));
+            let arrive = |e: &mut Entities, batches: &[Departure]| {
+                for d in batches {
+                    e.arrive(&d.batch, at, None, 0., false);
+                }
+            };
+            if owners_first {
+                arrive(&mut to, mobs);
+            }
+            arrive(&mut to, shots);
+            reload(&mut to);
+            if !owners_first {
+                assert!(origins.iter().all(|r| r.actor(&to).is_none() && r.uuid(&to).is_some()));
+                assert_eq!(aim.actor(&to), None);
+                assert_eq!(blame(&to), None);
+                arrive(&mut to, mobs);
+            }
+            let cow = to.mobs.iter().find(|m| m.kind == MobKind::Cow).unwrap();
+            let pig = to.mobs.iter().find(|m| m.kind == MobKind::Pig).unwrap();
+            assert_ne!(cow.uid, owner);
+            assert_ne!(pig.uid, target);
+            assert!(cow.uuid.is_some() && pig.uuid.is_some());
+            for origin in &origins {
+                assert_eq!(origin.uuid(&to), cow.uuid);
+                assert_eq!(origin.actor(&to), Some(Owner::Mob(cow.uid)));
+            }
+            assert_eq!(blame(&to), Some(Owner::Mob(cow.uid)));
+            assert_eq!(aim.uuid(&to), pig.uuid);
+            assert_eq!(aim.actor(&to), Some(Owner::Mob(pig.uid)));
+        }
+    }
+
+    #[test]
+    fn a_travelling_mob_arrow_hits_a_resident_with_the_shooters_old_number() {
+        use crate::entity::{Arrow, Ctx, EntityEvent, projectile_tick::ProjectileTick};
+        use crate::physics::test_util::Grid;
+        use crate::world::terrain::Dimension;
+        let world = Grid::flat(0);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: vec![],
+            daylight: 1.,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Nether,
+        };
+        let feet = DVec3::new(0.5, 1., 0.5);
+        let victim = feet + DVec3::X * 4.;
+        let mut from = Entities::new(1);
+        from.spawn(MobKind::Piglin, feet);
+        from.ensure_mob_ids();
+        let uid = from.mobs[0].uid;
+        let mut arrow = Arrow::aimed(feet + DVec3::Y, victim + DVec3::Y, "was shot by a piglin", &mut from.rng);
+        arrow.shooter = Some(uid);
+        from.arrows.push(arrow);
+        let shots = from.take_roots(vec![(Root::Arrow(0), PortalKind::Nether, IVec3::ZERO)]);
+        let mobs = from.take_roots(vec![(Root::Mob(0), PortalKind::Nether, IVec3::ZERO)]);
+        for together in [false, true] {
+            let mut to = Entities::new(2);
+            to.spawn(MobKind::Cow, victim);
+            to.ensure_mob_ids();
+            assert_eq!(to.mobs[0].uid, uid);
+            to.arrive(&shots[0].batch, feet + DVec3::Y, Some(DVec3::X * 30.), 0., false);
+            if together {
+                to.arrive(&mobs[0].batch, feet, None, 0., false);
+            }
+            let mut events = Vec::new();
+            let mut arrow = to.arrows.pop().unwrap();
+            let boss = Default::default();
+            for _ in 0..6 {
+                let mut tick = ProjectileTick::at(&world, &ctx, &mut to.mobs, &boss, &mut to.rng, &mut events);
+                if !arrow.update(&mut tick, &[], None) {
+                    break;
+                }
+            }
+            let credit = events.iter().find_map(|ev| match ev {
+                EntityEvent::MobHit { target, attacker, .. } => Some((*target, *attacker)),
+                _ => None,
+            });
+            assert_eq!(credit, together.then(|| (uid, to.mobs[1].uid)));
+            to.resolve_mob_hits(&mut events);
+            assert!(to.mobs[0].health < MobKind::Cow.max_health());
+            if together {
+                assert_eq!(to.mobs[1].health, MobKind::Piglin.max_health());
+            }
+        }
+    }
+
+    #[test]
+    fn a_legacy_batch_with_only_a_shooter_number_cannot_claim_a_resident() {
+        use crate::entity::Arrow;
+        let at = DVec3::new(4.5, 65., 4.5);
+        let mut to = Entities::new(2);
+        to.spawn(MobKind::Sheep, at);
+        to.ensure_mob_ids();
+        let mut old = Entities::new(1);
+        old.arrows.push(Arrow::mob_shot(
+            at,
+            DVec3::X,
+            crate::simulation::damage::Cause::SKELETON_ARROW,
+            to.mobs[0].uid,
+        ));
+        let mut props = std::collections::BTreeMap::new();
+        old.save_props(&mut props);
+        to.arrive(&props.into_iter().collect(), at, None, 0., false);
+        assert_eq!(to.arrows[0].shooter, None);
+        assert!(!to.arrows[0].origin_uuid.is_some());
+    }
+
+    #[test]
     fn mobs_and_items_go_through_a_portal_on_the_next_tick_then_cool_down() {
         let mut w = world();
         let portal = IVec3::new(4, 65, 4);
@@ -964,23 +1282,23 @@ mod tests {
         e.drop_from_block(Stack::new(Item::DIAMOND, 1), portal);
         e.items[0].pos = DVec3::new(4.5, 65.0, 4.5);
         e.ensure_mob_ids();
-        let (gone, refused) = e.portal_departures(&w, false, |_| true);
+        let (gone, refused) = e.portal_departures(&w, false, &mut Gateways::default());
         assert!(gone.is_empty(), "the rule refuses the trip into the Nether");
         assert_eq!(refused.len(), 2);
         assert_eq!(e.mobs[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN, "set again as it is refused");
         // On cooldown, standing inside only restarts it.
-        let (gone, _) = e.portal_departures(&w, true, |_| true);
+        let (gone, _) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(gone.is_empty());
         assert_eq!(e.mobs[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN - 1);
         e.mobs[0].portal_cooldown = 0;
         e.items[0].portal_cooldown = 0;
-        let (gone, _) = e.portal_departures(&w, true, |_| true);
+        let (gone, _) = e.portal_departures(&w, true, &mut Gateways::default());
         assert_eq!(gone.len(), 2);
         assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
         assert!(e.mobs.is_empty() && e.items.is_empty());
         // The Wither, a mob riding and a sleeping villager never use portals.
         e.spawn(MobKind::Wither, DVec3::new(4.5, 65.0, 4.5));
-        assert!(!e.mob_uses_portals(0));
+        assert!(!Entities::mob_uses_portals(&e.mobs[0]));
     }
 
     /// R8b: pearls, fireballs, Wither skulls, shulker bullets, rockets,
@@ -1012,7 +1330,7 @@ mod tests {
         e.decor.push(super::super::decor::Decor::dispensed_stand(portal, 90.0));
         let frame = super::super::decor::Decor::structure_frame(portal, IVec3::X, Stack::new(Item::DIAMOND, 1));
         e.decor.push(frame);
-        let (mut gone, refused) = e.portal_departures(&w, true, |_| true);
+        let (mut gone, refused) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(refused.is_empty());
         assert_eq!(gone.len(), 8, "the bullet isn't the start of tick's: {gone:?}");
         assert_eq!(e.shulker_bullets.len(), 1);
@@ -1032,7 +1350,7 @@ mod tests {
             to.arrive(&d.batch, there, None, 0.0, false);
         }
         assert_eq!(to.pearls.len(), 1);
-        assert_eq!(to.pearls[0].owner, PlayerId::HOST, "a pearl keeps its owner");
+        assert_eq!(to.pearls[0].owner, Some(PlayerId::HOST), "a pearl keeps its owner");
         assert!(to.tnt[0].used_portal, "`PrimedTnt.teleport` sets `usedPortal`");
         let cooldowns = [
             to.pearls[0].portal_cooldown,
@@ -1090,7 +1408,7 @@ mod tests {
         e.wild_dragons.fireballs.push(ball);
         // Elsewhere, a crystal stays.
         e.crystals.place(DVec3::new(10.5, 66.0, 10.5));
-        let (gone, refused) = e.portal_departures(&w, true, |_| true);
+        let (gone, refused) = e.portal_departures(&w, true, &mut Gateways::default());
         assert!(refused.is_empty());
         assert_eq!(gone.len(), 2, "{gone:?}");
         assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
@@ -1098,12 +1416,12 @@ mod tests {
         assert!(e.wild_dragons.fireballs.is_empty());
         // The fight's fireballs step beside the gateways.
         let mut fight_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
-        let (more, kept) = fight_fireball_departures(&w, &mut fight_balls, true, &mut |_| true);
+        let (more, kept) = fight_fireball_departures(&w, &mut fight_balls, true, &mut Gateways::default());
         assert!(fight_balls.is_empty() && kept.is_empty());
         assert_eq!(more.len(), 1);
         // A refused Nether trip keeps it, on its cooldown.
         let mut refused_balls = vec![super::super::dragon::DragonFireball::new(at, DVec3::Z)];
-        let (none, kept) = fight_fireball_departures(&w, &mut refused_balls, false, &mut |_| true);
+        let (none, kept) = fight_fireball_departures(&w, &mut refused_balls, false, &mut Gateways::default());
         assert!(none.is_empty() && kept.len() == 1 && refused_balls.len() == 1);
         assert_eq!(refused_balls[0].portal_cooldown, ENTITY_PORTAL_COOLDOWN);
         let mut to = Entities::new(2);
@@ -1224,7 +1542,7 @@ mod tests {
         e.ensure_mob_ids();
         e.mobs[0].player_passenger = Some(PlayerId::HOST);
         let vehicle = e.mount_for_player(PlayerId::HOST).unwrap();
-        assert!(e.portal_departures(&w, true, |_| true).0.is_empty());
+        assert!(e.portal_departures(&w, true, &mut Gateways::default()).0.is_empty());
         // A host travelling with the vehicle receives its new level ID.
         let v = e.take_vehicle(vehicle).unwrap();
         let mut to = Entities::new(2);
@@ -1236,6 +1554,30 @@ mod tests {
         alone.arrive(&v.batch, pos, None, 0.0, false);
         assert_eq!(alone.mobs.len(), 1);
         assert_eq!(alone.mount_for_player(PlayerId::HOST), None);
+    }
+
+    #[test]
+    fn a_parked_crossing_keeps_seats_but_forgets_targets_from_the_old_level() {
+        use crate::entity::mob::goals::Foe;
+        let mut from = Entities::new(1);
+        let rider = PlayerId(7);
+        let boat = from.spawn_cart(super::super::minecart::CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+        from.cart_mut(boat).unwrap().rider = Some(rider);
+        from.spawn(MobKind::Wolf, DVec3::ZERO);
+        from.ensure_mob_ids();
+        let wolf = &mut from.mobs[0];
+        wolf.riding = Some(boat);
+        wolf.hurt_by = Some((Foe::Mob(2), 1));
+        wolf.set_wolf_angry_mob(Some(2));
+        wolf.provoked = 10.0;
+        assert!(from.park_riders(boat, &[rider]));
+        let mut to = Entities::new(2);
+        let id = to.transfer_vehicle(&mut from, rider, DVec3::Y, DVec3::ZERO, 0.0).unwrap();
+        assert_eq!(to.vehicle_riders(id), [rider]);
+        let wolf = &to.mobs[0];
+        assert_eq!(wolf.riding, Some(id));
+        assert!(wolf.hurt_by.is_none());
+        assert_eq!(wolf.wolf_angry_mob(), None);
     }
 
     #[test]

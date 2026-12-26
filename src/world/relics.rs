@@ -255,7 +255,7 @@ impl Relics {
     }
 
     pub fn source(&self, g: &Generator, c: IVec2) -> Arc<Vec<Relic>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return Arc::new(Vec::new());
         }
         self.cache.get(c, || Arc::new(self.relics(g, c)))
@@ -293,7 +293,7 @@ impl Relics {
     /// `archaeology/desert_well` and the seed `AppendLoot` draws from the
     /// rule processor's positional random.
     pub fn features(&self, g: &Generator, cpos: IVec3) -> Vec<(IVec3, super::fortress::Feature)> {
-        if g.generation < Generation::V10 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V10 || g.shape != Dimension::Overworld {
             return Vec::new();
         }
         let base = cpos * CHUNK_SIZE_I;

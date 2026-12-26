@@ -190,8 +190,10 @@ fn ominous_vaults_take_ominous_keys() {
 fn ominous_item_spawners_save_and_drop_their_item() {
     let mut e = Entities::new(10);
     e.item_spawners.push(ItemSpawner {
+        identity: Default::default(),
+        portal_cooldown: 0,
         pos: DVec3::new(8.5, 70.5, 8.5),
-        item: Stack::new(crate::item::Item::BREAD, 2),
+        item: Some(Stack::new(crate::item::Item::BREAD, 2)),
         age: 0,
         lifetime: 60,
     });
@@ -210,7 +212,10 @@ fn ominous_item_spawners_save_and_drop_their_item() {
         |want: Event| shown.iter().filter(|r| matches!(r, Request::Event { event, .. } if *event == want)).count();
     assert_eq!((count(Event::OminousItem), count(Event::TrialSpawn)), (12, 1));
     assert!(e.item_spawners.is_empty());
-    assert_eq!(e.items.iter().map(|i| i.stack.count as u32).sum::<u32>(), 2);
+    assert_eq!(e.items.len(), 1);
+    assert_eq!(e.items[0].stack.count, 2);
+    assert_eq!(e.items[0].pickup_delay, 0.);
+    assert_eq!(e.items[0].vel.y, 4.);
     let _ = &mut w;
 }
 

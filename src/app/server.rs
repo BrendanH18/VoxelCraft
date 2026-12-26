@@ -567,7 +567,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         return None;
     }
     let mods = super::mods::load(args, Some(&mods_dir));
-    let storage = Storage::new(config.dir.join(&level));
+    let storage = Storage::for_world(config.dir.join(&level));
     if let Some(e) = super::linked_world(storage.dir(), &level) {
         log::error!("{e}");
         return None;
@@ -587,7 +587,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     let existing = match super::read_level(&storage, false) {
         Ok(level) => level,
         Err(e) => {
-            log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
+            log::error!("Can't open the world \"{level}\": {}. Nothing was changed.", e.message());
             return None;
         }
     };
@@ -641,7 +641,7 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
         log::info!("Selecting global world spawn...");
     }
     let started = Instant::now();
-    let data = if args.safe_mode {
+    let mut data = if args.safe_mode {
         super::startup::WorldData::safe_mode(&storage, existing)
     } else {
         match super::startup::WorldData::open(&storage, existing, new.as_ref(), &mods) {
@@ -652,6 +652,10 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
             }
         }
     };
+    if let Err(e) = data.initialize(&storage, new.as_ref(), args, &mods) {
+        log::error!("{e}");
+        return None;
+    }
     // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
     // does (2–32); LAN guests also stop at `LAN_VIEW_MAX`.
     let mut settings = settings::Settings {
@@ -744,6 +748,12 @@ impl Game {
     /// one, and no background level is ticking.
     pub(super) fn host_here(&self) -> bool {
         self.has_host() && !self.unattended
+    }
+
+    /// Host body visible to the level. During the End credits the host's
+    /// own tick continues, but the player has already left the world.
+    pub(super) fn host_present(&self) -> bool {
+        self.host_here() && self.credits.is_none()
     }
 
     /// v1.11 Track 2: whether `/stop` has run.
@@ -886,7 +896,7 @@ impl Game {
 
     /// v1.11 Track 0: runs a command line as the server itself
     /// (`DedicatedServer.handleConsoleInputs`, `createCommandSourceStack`):
-    /// no entity, at the world spawn in the Overworld, named `Server`, with
+    /// no entity, at the world spawn in its own level, named `Server`, with
     /// the owner's permission level (4). Returns its feedback and errors.
     /// Java's server source always hears its own feedback
     /// (`MinecraftServer.acceptsSuccess`), whatever `send_command_feedback`
@@ -936,6 +946,8 @@ impl Game {
         self.log_level_saves();
         self.save_all();
         self.close_lan("Server closed");
+        voxelcraft::world::custom_dimension::Registry::default().install();
+        voxelcraft::datapack::active::reset();
         match self.save_error.take() {
             Some(e) => {
                 log::error!("The world couldn't be saved: {e}");
@@ -1894,6 +1906,15 @@ pub(super) mod tests {
     }
 
     pub(in crate::app) fn cli_request(game: &mut Game, command: &str) -> serde_json::Value {
+        start_cli_request(game, command)()
+    }
+
+    /// Submit over the real CLI socket, leaving the caller free to tick a
+    /// timed action or a cross-level respawn before reading the reply.
+    pub(in crate::app) fn start_cli_request(
+        game: &mut Game,
+        command: &str,
+    ) -> impl FnOnce() -> serde_json::Value + use<> {
         use std::io::{BufReader, Write};
         use voxelcraft::control::{Host, VERSION, read_response};
         let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
@@ -1908,8 +1929,10 @@ pub(super) mod tests {
         }
         game.agents.host = Some(host);
         game.poll_agents();
-        let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
-        serde_json::from_str(&line).unwrap()
+        move || {
+            let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
+            serde_json::from_str(&line).unwrap()
+        }
     }
 
     #[test]
@@ -2100,7 +2123,7 @@ pub(super) mod tests {
         assert!(!game.world.is_block_ticking(spawn));
         assert!(game.command_players().is_empty());
         assert!(game.named_players().is_empty());
-        assert_eq!(game.sleepers[0].counts(), (0, 0));
+        assert_eq!(game.sleepers[&game.dimension].counts(), (0, 0));
         let host_name = game.lan.profile.clone();
         assert_eq!(game.admit_guest(&host_name, None), Ok(()));
         // The console's commands: world ones run, the host's are refused.
@@ -2292,6 +2315,30 @@ pub(super) mod tests {
         check_guest_list(&mut game, &mut guests[0], "/list", &expected);
         drop(game);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_guests_hands_use_the_current_spawn_exemption_between_ticks() {
+        let (mut game, dir) = open_test_server("guest-hands-op");
+        let guest = join_player(&mut game, "Builder");
+        game.run_console_command("op Admin");
+        let spawn = game.world_spawn;
+        let check = |game: &mut Game, allowed: bool| {
+            game.agent_hands("Builder", &mut Default::default(), |h| {
+                assert_eq!(h.session.operator, allowed);
+                assert_eq!(h.session.spawn_protects(spawn), !allowed);
+            })
+            .unwrap();
+        };
+        check(&mut game, false);
+        game.run_console_command("op Builder");
+        check(&mut game, true);
+        game.run_console_command("deop Builder");
+        check(&mut game, false);
+
+        drop(guest);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// v1.11 Track 2: a guest's level is its `ops.json` level (none for

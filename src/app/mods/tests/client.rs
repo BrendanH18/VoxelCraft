@@ -313,6 +313,36 @@ fn pictures_of_packs_go_into_the_atlas_and_make_room() {
 }
 
 #[test]
+fn hud_player_information_follows_the_seat_across_levels() {
+    use crate::app::guest_travel::TripRoute;
+    use crate::world::terrain::Dimension;
+    let f = Folder::new("seat-levels");
+    let mut game = f.desktop(f.installed(), false);
+    game.session.player.pos = glam::DVec3::new(8.5, 64., 8.5);
+    game.world.load_ground_now(game.session.player.pos.floor().as_ivec3(), 0);
+    game.virtual_pad("play");
+    game.place_capture_pad(Dimension::Nether);
+    let i = game.level_index(Dimension::Nether).unwrap();
+    let check = |game: &Game| {
+        let seats = game.mod_scene().seats;
+        assert_eq!(seats.len(), 2);
+        assert_eq!(seats[0].player.level, Dimension::Overworld);
+        assert!(seats[0].player.place.as_ref().unwrap().biome.is_some());
+        assert_eq!(seats[1].player.level, Dimension::Nether);
+        assert!(seats[1].player.place.as_ref().unwrap().biome.is_none(), "only the host's column is loaded");
+    };
+    check(&game);
+    game.with_level(i, |g| {
+        check(g);
+        let pos = g.session.player.pos;
+        g.depart_player("Player2", Dimension::End, TripRoute::At { pos });
+    });
+    let seats = game.mod_scene().seats;
+    assert_eq!(seats[1].player.level, Dimension::End);
+    assert!(seats[1].player.place.is_none(), "a travelling player has no world to sample yet");
+}
+
+#[test]
 fn each_seat_has_its_own_hud_and_keys() {
     let f = Folder::new("seats");
     let rect = |color: &str| json!([{"type": "rect", "width": 5, "height": 5, "color": color}]);

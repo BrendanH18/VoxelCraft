@@ -13,6 +13,8 @@ use super::World;
 use super::block::{Block, Facing, Shaped, StateSet};
 use super::vibration::{EventSource, GameEvent};
 use super::{waterlog, yielding};
+use crate::inventory::components::{decode64, encode64};
+use crate::nbt::Tag;
 use crate::physics::{CollisionContext, EntityBox};
 
 /// `FallingBlockEntity.getDefaultGravity`, 0.04 a tick, in blocks per second
@@ -23,8 +25,15 @@ const AIR_DRAG: f64 = 0.98;
 /// The speed gravity and drag settle at: two blocks a tick.
 const TERMINAL_SPEED: f64 = 40.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct FallingBlock {
+    pub(crate) identity: crate::entity::objects::Identity,
+    /// A command's TileEntityData compound. Keep it out of ordinary sand's
+    /// record and share it with the copy that finishes an End portal tick.
+    pub(crate) block_data: Option<std::sync::Arc<Tag>>,
+    /// Overrides for a block created or configured by a command. Natural
+    /// falls keep their usual anvil and stalactite rules.
+    pub(crate) settings: Option<FallSettings>,
     pub block: Block,
     /// Minimum corner; x and z stay on the grid unless a piston pushed it.
     pub pos: DVec3,
@@ -51,7 +60,7 @@ pub struct FallingBlock {
     /// (`FallingBlockEntity.time`, counted at the start of each of its
     /// ticks), saved as Java's `Time` (the fifth number of its
     /// `falling_motion` entry, while it is above 0).
-    pub(super) time: u32,
+    pub(crate) time: u32,
     /// It touched a cobweb this tick, which slows its next move to a crawl
     /// (`Entity.stuckSpeedMultiplier`; not saved, as in Java).
     webbed: bool,
@@ -68,7 +77,67 @@ pub struct FallingBlock {
     pub(crate) watch: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FallSettings {
+    pub drop_item: bool,
+    pub cancel_drop: bool,
+    pub hurt_entities: bool,
+    pub amount: f32,
+    pub max: i32,
+}
+
 impl FallingBlock {
+    /// Map-maker appearance and the scoreboard holder for its outline.
+    pub fn look(&self) -> (crate::entity::flags::MapData, crate::entity::holder::Uuid) {
+        (self.identity.map_data, self.identity.uuid)
+    }
+
+    pub fn replica(&self) -> serde_json::Value {
+        let (p, q) = (self.pos, self.previous_pos);
+        self.identity.with_look(serde_json::json!([self.block.0, p.x, p.y, p.z, q.x, q.y, q.z]))
+    }
+
+    fn from_replica(row: &serde_json::Value) -> Option<Self> {
+        let n = |i: usize| row.get(i).and_then(serde_json::Value::as_f64);
+        let block = Block(u16::try_from(row.get(0)?.as_u64()?).ok()?);
+        if block.0 as usize >= super::block::STATE_CAPACITY {
+            return None;
+        }
+        let pos = DVec3::new(n(1)?, n(2)?, n(3)?);
+        let previous_pos = DVec3::new(n(4)?, n(5)?, n(6)?);
+        if !pos.is_finite() || !previous_pos.is_finite() {
+            return None;
+        }
+        Some(Self {
+            identity: crate::entity::objects::Identity::from_look(row),
+            previous_pos,
+            ..Self::new(block, pos, 0.0)
+        })
+    }
+
+    pub(crate) fn settings(&self) -> FallSettings {
+        self.settings.unwrap_or(FallSettings {
+            drop_item: true,
+            cancel_drop: super::archaeology::owns(self.block.0) || self.worn_out,
+            hurt_entities: self.block.is_anvil() || self.hurt > 0.,
+            amount: if self.block.is_anvil() { 2. } else { self.hurt },
+            max: 40,
+        })
+    }
+
+    pub(crate) fn set_position(&mut self, feet: DVec3) {
+        self.pos = feet - DVec3::new(0.5, 0., 0.5);
+        self.previous_pos = self.pos;
+        self.from_y = self.pos.y;
+        self.resting = false;
+    }
+
+    pub(crate) fn set_motion(&mut self, vel: DVec3) {
+        self.speed = -vel.y;
+        self.side = DVec3::new(vel.x, 0., vel.z);
+        self.resting = false;
+    }
+
     /// v1.8 Track 3: the cell it started falling from
     /// (`FallingBlockEntity.getStartPos`), which seeds a resource pack's
     /// random pick of its model.
@@ -78,6 +147,9 @@ impl FallingBlock {
 
     pub(super) fn new(block: Block, pos: DVec3, speed: f64) -> Self {
         FallingBlock {
+            identity: Default::default(),
+            block_data: None,
+            settings: None,
             block,
             pos,
             previous_pos: pos,
@@ -115,6 +187,35 @@ impl FallingBlock {
         let entry = format!("{},{},{},{},{}", block, self.pos.x, self.pos.y, self.pos.z, self.speed);
         // A stalactite's tip also keeps its damage and start height.
         let entry = if self.hurt > 0.0 { format!("{entry},{},{}", self.hurt, self.from_y) } else { entry };
+        let entry = if let Some(tag) = &self.block_data {
+            // SNBT itself can contain the fall list's separators.
+            format!("{entry},tile,{}", encode64(tag.to_snbt().as_bytes()))
+        } else {
+            entry
+        };
+        // Preserve the original format for ordinary falls. The last field
+        // can have commas (the separators of the tag set).
+        let mut entry =
+            if self.settings.is_some() || self.identity != Default::default() || self.speed.abs() > TERMINAL_SPEED {
+                let s = self.settings();
+                let uuid = self.identity.uuid;
+                format!(
+                    "{entry},cmd,{},{},{},{},{},{},{},{}",
+                    self.settings.is_some(),
+                    s.drop_item,
+                    s.cancel_drop,
+                    s.hurt_entities,
+                    s.amount,
+                    s.max,
+                    if uuid.is_some() { uuid.to_string() } else { String::new() },
+                    self.identity.tags.serialize()
+                )
+            } else {
+                entry
+            };
+        // '=' cannot occur in a tag. Split this suffix before the final
+        // comma-separated tag set or the encoded TileEntityData.
+        entry.push_str(&self.identity.map_data.field());
         let motion =
             if self.side == DVec3::ZERO && self.from_y == self.pos.y && self.portal_cooldown == 0 && self.time == 0 {
                 String::new()
@@ -132,6 +233,9 @@ impl FallingBlock {
     /// Reads one [`FallingBlock::entry`]; `None` for a malformed or
     /// impossible block. A malformed motion is ignored.
     pub fn parse(entry: &str, motion: &str) -> Option<FallingBlock> {
+        let (entry, map) = entry.rsplit_once(",map=").map_or((entry, None), |(base, s)| (base, Some(s)));
+        let (entry, settings) = entry.split_once(",cmd,").map_or((entry, None), |(base, s)| (base, Some(s)));
+        let (entry, data) = entry.split_once(",tile,").map_or((entry, None), |(base, s)| (base, Some(s)));
         let fields: Vec<_> = entry.split(',').collect();
         let (&[block, x, y, z, speed], tip) = fields.split_at_checked(5)? else {
             return None;
@@ -140,6 +244,34 @@ impl FallingBlock {
         let pos = DVec3::new(x.parse().ok()?, y.parse().ok()?, z.parse().ok()?);
         let speed: f64 = speed.parse().ok()?;
         let mut f = FallingBlock::new(block, pos, speed);
+        if let Some(map) = map {
+            f.identity.map_data = crate::entity::flags::MapData::decode(map);
+        }
+        if let Some(encoded) = data {
+            let text = String::from_utf8(decode64(encoded)?).ok()?;
+            let (data, end) = crate::nbt::parse_compound_prefix(&text).ok()?;
+            if end != text.len() {
+                return None;
+            }
+            f.block_data = Some(Tag::Compound(data).into());
+        }
+        if let Some(settings) = settings {
+            let mut fields = settings.splitn(8, ',');
+            let enabled: bool = fields.next()?.parse().ok()?;
+            let s = FallSettings {
+                drop_item: fields.next()?.parse().ok()?,
+                cancel_drop: fields.next()?.parse().ok()?,
+                hurt_entities: fields.next()?.parse().ok()?,
+                amount: fields.next()?.parse().ok()?,
+                max: fields.next()?.parse().ok()?,
+            };
+            if !s.amount.is_finite() {
+                return None;
+            }
+            f.settings = enabled.then_some(s);
+            f.identity.uuid = crate::entity::holder::Uuid::parse(fields.next()?).unwrap_or_default();
+            f.identity.tags = crate::entity::tags::Tags::deserialize(fields.next()?);
+        }
         if let &[hurt, from_y] = tip {
             (f.hurt, f.from_y) = (hurt.parse().ok()?, from_y.parse().ok()?);
         } else if !tip.is_empty() {
@@ -148,6 +280,7 @@ impl FallingBlock {
         // v1.13 Track 1: a mod's block falls on to its landing, whatever
         // the mod says of it now, or if it is missing.
         let valid = (block.has_gravity()
+            || f.settings.is_some() && block != Block::AIR
             || crate::mods::content::owns_state(block.0)
             || super::scaffolding::is_scaffolding(block)
             || super::speleothem::of(block).is_some())
@@ -156,7 +289,7 @@ impl FallingBlock {
             && f.hurt.is_finite()
             && f.from_y.is_finite()
             // A slime block or a bubble column sends one up.
-            && (-TERMINAL_SPEED..=TERMINAL_SPEED).contains(&speed);
+            && speed.abs() <= if settings.is_some() { 200.0 } else { TERMINAL_SPEED };
         if !valid {
             return None;
         }
@@ -330,6 +463,15 @@ impl World {
         self.stored_falling.values().map(Vec::len).sum()
     }
 
+    /// The scoreboard keeps a falling block's scores in an unloaded chunk, too.
+    pub fn falling_uuids(&self) -> impl Iterator<Item = crate::entity::holder::Uuid> + '_ {
+        self.falling
+            .iter()
+            .chain(self.stored_falling.values().flatten())
+            .map(|f| f.identity.uuid)
+            .filter(|u| u.is_some())
+    }
+
     pub fn load_falling(&mut self, text: &str) {
         self.load_falling_with_motion(text, "");
     }
@@ -367,6 +509,12 @@ impl World {
             .take(256)
             .map(|(block, pos, previous_pos)| FallingBlock { previous_pos, ..FallingBlock::new(block, pos, 0.0) })
             .collect();
+    }
+
+    /// A host sends draw data only. Older rows end after the two positions.
+    pub fn apply_falling_snapshot(&mut self, rows: &[serde_json::Value]) {
+        self.stored_falling.clear();
+        self.falling = rows.iter().take(256).filter_map(FallingBlock::from_replica).collect();
     }
 
     /// Reacts to the block at `p` changing: wakes fluids, drops the block
@@ -575,7 +723,9 @@ impl World {
         }
         // v1.2 Track 4 (GEN-04c): `time++` first.
         f.time = f.time.saturating_add(1);
-        f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+        if !f.identity.no_gravity() {
+            f.speed = (f.speed + GRAVITY * dt).min(TERMINAL_SPEED);
+        }
         let start = f.pos;
         // v1.0 final F9: off the grid, or moving sideways, it moves as
         // `FallingBlockEntity.tick`'s `move(SELF, deltaMovement)` does:
@@ -783,17 +933,25 @@ impl World {
         let fell = f.block;
         // `BrushableBlock` disables placement and drops after falling
         // (`cancelDrop`).
-        let mut cancelled = super::archaeology::owns(fell.0) || f.worn_out;
+        let settings = f.settings();
+        let mut cancelled = settings.cancel_drop || f.worn_out;
+        if f.settings.is_some() && settings.hurt_entities {
+            let distance = (self.fall_distance_on_landing(f) - 1.).ceil().max(0.) as f32;
+            let damage = (distance * settings.amount).floor().min(settings.max as f32);
+            if damage > 0.0 {
+                self.landing_hit(fell, p, damage);
+            }
+        }
         // `causeFallDamage`: an anvil that fell more than a block may land
         // one step more worn, or break. v1.0 second gap round R15: it hurts
         // the living entities in its box (2 a block past the first, at most
         // 40, as the `falling_anvil` damage type), and plays level event
         // 1031 as it lands (`AnvilBlock.onLand`) or 1029 as it breaks
         // (`onBrokenAfterFall`).
-        if fell.is_anvil() {
+        if fell.is_anvil() && settings.hurt_entities && settings.amount > 0. && settings.max > 0 {
             let roll = (self.roll() >> 40) as f32 / (1u64 << 24) as f32;
             let (damage, wear) = crate::enchant::falling_anvil_landing(fell, self.fall_distance_on_landing(f), roll);
-            if damage > 0.0 {
+            if damage > 0.0 && f.settings.is_none() {
                 self.anvil_hit(p, damage);
             }
             match wear {
@@ -810,13 +968,16 @@ impl World {
         }
         if cancelled {
             if fell.is_anvil() {
-                self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                if !f.identity.silent() {
+                    self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
+                }
             } else {
                 // v1.0 Track 9: `BrushableBlock.onBrokenAfterFall` breaks
                 // for all to see and hear, and posts `block_destroy`, at the
                 // falling block's centre.
                 let centre = f.pos + DVec3::new(0.5, FALLING_SHAPE.height / 2.0, 0.5);
-                self.destroy_effects(centre.floor().as_ivec3(), fell);
+                let cell = centre.floor().as_ivec3();
+                self.destroy_effects_with_sound(cell, fell, !f.identity.silent());
                 self.emit_game_event(centre, GameEvent::BlockDestroy, EventSource::NONE, None);
             }
             return true;
@@ -836,7 +997,7 @@ impl World {
             {
                 self.schedule_redstone(p, 1, 0);
             } else {
-                survives = super::scaffolding::distance(|q| self.get_block(q), p) != 7;
+                survives = super::scaffolding::distance(|q| self.support_block(q), p) != 7;
             }
         }
         // `wouldContinueFalling`: at rest on a ledge's edge or on a boat, with
@@ -846,16 +1007,19 @@ impl World {
             // Outside the build height nothing is placed, and it breaks too.
             let block = self.solidify_powder(p, f.block);
             if self.edit(p, block, true) {
-                if fell.is_anvil() {
+                if fell.is_anvil() && !f.identity.silent() {
                     self.env_cue(p, crate::env_cues::Cue::AnvilLand);
+                }
+                if let Some(data) = f.block_data.as_deref().and_then(Tag::as_compound) {
+                    crate::commands::block_nbt::load_fallen(self, p, data);
                 }
                 self.settle(p);
                 return true;
             }
         }
-        if self.rules.entity_drops {
+        if self.rules.entity_drops && settings.drop_item {
             // v1.14 Track 1: `callOnBrokenAfterFall`, with the item.
-            if fell.is_anvil() {
+            if fell.is_anvil() && !f.identity.silent() {
                 self.env_cue(p, crate::env_cues::Cue::AnvilDestroy);
             }
             self.drop_fallen(p, fell);
@@ -882,7 +1046,7 @@ impl World {
         if f.portal_cooldown == 0 && crate::entity::portal_travel::touched_portal(&*self, min, max).is_some() {
             return false;
         }
-        if !super::archaeology::owns(f.block.0) {
+        if f.settings().drop_item && !super::archaeology::owns(f.block.0) {
             self.drop_fallen(cell, f.block);
         }
         true
@@ -1019,6 +1183,23 @@ impl World {
         &self.falling
     }
 
+    pub(crate) fn summon_falling(&mut self, feet: DVec3, block: Block) -> usize {
+        let mut f = FallingBlock::new(block, feet - DVec3::new(0.5, 0., 0.5), 0.);
+        f.settings = Some(FallSettings { cancel_drop: false, amount: 0., ..f.settings() });
+        self.falling.push(f);
+        self.falling.len() - 1
+    }
+
+    pub(crate) fn falling_mut(&mut self, index: usize) -> Option<&mut FallingBlock> {
+        self.falling.get_mut(index)
+    }
+
+    pub(crate) fn remove_falling(&mut self, index: usize) {
+        if index < self.falling.len() {
+            self.falling.remove(index);
+        }
+    }
+
     /// v1.0 second gap round R8b: every falling block's portal step
     /// (`FallingBlockEntity.tick` calls `handlePortal`): `step` marks it
     /// or counts its cooldown down, and those that go leave the world.
@@ -1033,7 +1214,7 @@ impl World {
         let mut out = Vec::new();
         falling.retain_mut(|f| match step(self, f.aabb(), &mut f.portal_cooldown) {
             Some((kind, cell)) => {
-                out.push((kind, cell, *f));
+                out.push((kind, cell, f.clone()));
                 false
             }
             None => true,
@@ -1054,7 +1235,7 @@ impl World {
             return;
         }
         let p = (f.pos + DVec3::new(0.5, 0.0, 0.5)).floor().as_ivec3();
-        self.land_falling(&mut { *f }, p, false);
+        self.land_falling(&mut f.clone(), p, false);
     }
 
     /// v1.0 second gap round R8b: a falling block arrives through a portal
@@ -1099,7 +1280,7 @@ mod piston_tests {
         f.side = DVec3::new(2.5, 0.0, -1.0);
         f.from_y = O.y as f64 + 6.0;
         w.falling.push(FallingBlock::new(Block::GRAVEL, O.as_dvec3() + DVec3::X, 0.0));
-        w.falling.push(f);
+        w.falling.push(f.clone());
         let (blocks, motion) = (w.falling_to_string(), w.falling_motion_to_string());
         assert_eq!(blocks.split('|').count(), 3, "v1 and two plain entries");
         assert!(!blocks.contains(&format!("{}", O.y + 6)), "the old key's format is unchanged");
@@ -1131,7 +1312,7 @@ mod piston_tests {
         }
         // 0.98 wide from x + 2.01: two pushes of 0.5 put it 0.01 past the
         // stone's face, back on the grid one cell east.
-        let f = w.falling[0];
+        let f = &w.falling[0];
         assert!((f.pos.x - (O.x as f64 + 3.0)).abs() < 1e-9, "{:?}", f.pos);
         assert_eq!(f.pos.y, O.y as f64);
         assert!(w.set_block(O + IVec3::X * 3 - IVec3::Y * 2, Block::STONE));
@@ -1165,7 +1346,7 @@ mod piston_tests {
         for _ in 0..3 {
             w.tick_redstone();
         }
-        let f = w.falling[0];
+        let f = &w.falling[0];
         assert!((f.side.x - 20.0).abs() < 1e-9, "launched east: {:?}", f.side);
         for _ in 0..60 {
             w.tick_falling(0.05);
@@ -1198,7 +1379,7 @@ mod portal_tests {
         });
         assert_eq!(gone.len(), 1);
         assert!(w.falling.is_empty());
-        let (kind, entry, f) = gone[0];
+        let (kind, entry, f) = gone.into_iter().next().unwrap();
         assert_eq!((kind, entry), (PortalKind::Nether, cell));
         assert_eq!(f.motion(), DVec3::new(0.0, -12.0, 0.0));
         // Its batch entries read back as the same block.
@@ -1207,7 +1388,7 @@ mod portal_tests {
         assert_eq!((back.block, back.pos, back.from_y), (f.block, f.pos, f.from_y));
         let feet = DVec3::new(8.5, 150.0, 8.5);
         w.arrive_falling(back, feet, f.motion(), 300);
-        let a = w.falling[0];
+        let a = &w.falling[0];
         assert_eq!((a.pos, a.portal_cooldown), (DVec3::new(8.0, 150.0, 8.0), 300));
         assert!((a.from_y - (150.0 + 9.7)).abs() < 1e-9, "its fall so far goes with it: {}", a.from_y);
         assert_eq!(a.speed, 12.0);
@@ -1252,7 +1433,7 @@ mod portal_tests {
             crate::entity::portal_travel::step(world, aabb, true, cooldown, &mut |_| true)
         });
         assert_eq!(gone.len(), 1);
-        let (kind, _, f) = gone[0];
+        let (kind, _, f) = gone.into_iter().next().unwrap();
         assert_eq!(kind, PortalKind::End);
         w.drops.clear();
         w.finish_departed_falling(&f);

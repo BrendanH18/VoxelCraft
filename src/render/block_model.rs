@@ -1,8 +1,8 @@
 //! Free-standing textured blocks (falling sand and gravel, dropped items):
 //! cubes, two crossed planes for plants, or a flat item icon, built on the
-//! CPU each frame from the block texture array and drawn in one call. Lit
-//! like entities: an estimated sky light, the time of day and per-face
-//! shading.
+//! CPU each frame from the block texture array. Moving blocks take the
+//! shade of their baked face. Block entities and displayed models use
+//! the level's diffuse lights in inline dimension types.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec3};
@@ -14,6 +14,8 @@ use crate::world::shape;
 /// A block drawn outside the chunk meshes.
 #[derive(Clone, Copy, Debug)]
 pub struct BlockModel {
+    /// The owning entity's outline, including its team colour.
+    pub outline: Option<[u8; 3]>,
     /// World position of the minimum corner.
     pub min: DVec3,
     /// Edge length in blocks.
@@ -77,18 +79,27 @@ pub struct BlockModel {
 /// statue first) or its sprite (a compass or clock frame first), tinted as
 /// the stack is, with the glint and translucency of dropped items.
 pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
+    use voxelcraft::resource_pack::models::DisplayContext;
     let stack = h.stack;
     // v1.8 Track 3: a resource pack's model for the stack where it is held
     // (a block drawn as a block, a statue's pose, asks none).
     let _view = voxelcraft::resource_pack::models::enter(h.view);
     let packed = h.block.is_none()
         && voxelcraft::resource_pack::models::item_kind(&stack) != voxelcraft::resource_pack::models::Kind::Own;
+    let in_hand = h.view.entity != Some("item_display")
+        || matches!(
+            h.view.context,
+            DisplayContext::FirstPersonRightHand
+                | DisplayContext::FirstPersonLeftHand
+                | DisplayContext::ThirdPersonRightHand
+                | DisplayContext::ThirdPersonLeftHand
+        );
     let has_mesh = if h.block.is_some() {
         voxelcraft::content::item_models::has_mesh(stack.item)
             || voxelcraft::content::item_models::has_in_hand_mesh(stack.item)
     } else {
         voxelcraft::content::item_models::has_mesh_for(&stack)
-            || voxelcraft::content::item_models::has_in_hand_mesh_for(&stack)
+            || in_hand && voxelcraft::content::item_models::has_in_hand_mesh_for(&stack)
     };
     let mesh = has_mesh.then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand, h.view));
     let block = if mesh.is_some() { None } else { h.block.or_else(|| crate::item::model_block(&stack)) };
@@ -102,6 +113,7 @@ pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
     let tint =
         tint.or_else(|| crate::inventory::components::icon_tint(&stack)).map_or([255; 4], |[r, g, b]| [r, g, b, 255]);
     BlockModel {
+        outline: None,
         loose: None,
         min: DVec3::ZERO,
         size: 1.0,
@@ -154,12 +166,24 @@ pub fn placed_model(b: &crate::entity::model::PlacedBlock) -> BlockModel {
         translucent: b.block.item_translucent(),
         mesh: None,
         transform: Some(b.transform),
+        outline: None,
         // Java draws them with no place in the world (`BlockModelResolver`):
         // the first variant, in the colours of no biome.
         loose: Some(voxelcraft::resource_pack::models::Loose {
             seed: [0; 3],
             biome: TintKind::ALL.map(TintKind::reference),
         }),
+    }
+}
+
+/// The indices in both outline lists refer to held items followed by
+/// placed blocks. Leave each model's final pose and texture to `vertices`.
+pub(super) fn entity_models(models: &mut Vec<BlockModel>, mesh: &crate::entity::model::EntityMesh) {
+    models.clear();
+    models.extend(mesh.held_items().iter().map(held_model));
+    models.extend(mesh.placed_blocks().iter().map(placed_model));
+    for (index, rgb) in mesh.model_outlines().chain(mesh.outlined_models()) {
+        models[index].outline = Some(rgb);
     }
 }
 
@@ -173,6 +197,7 @@ pub const GLINT: u32 = 1 << 31;
 pub(super) struct ModelVertices {
     pub(super) opaque: Vec<BlockVertex>,
     pub(super) translucent: Vec<BlockVertex>,
+    outline: Vec<BlockVertex>,
 }
 
 #[repr(C)]
@@ -181,20 +206,45 @@ pub struct BlockVertex {
     /// Camera-relative position.
     pub(super) pos: [f32; 3],
     pub(super) uv: [f32; 2],
+    /// Texture in the low 16 bits, then [`FaceLight`] and [`GLINT`].
     pub(super) layer: u32,
-    /// x: sky light, y: face shade, z: torch light.
+    /// Sky light, face shade and torch light, or the outline's RGB.
     pub(super) light: [f32; 3],
     pub(super) tint: [u8; 4],
 }
 
-/// Face shading, ordered +X, -X, +Y, -Y, +Z, -Z (as in `chunk.wgsl`).
-const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
+/// Built-in and item shading, ordered +X, -X, +Y, -Y, +Z, -Z.
+pub(super) const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
 
-/// v1.3 Track 4 (BLD-01d): whether `layer` (with or without `GLINT`) is a
+/// Bits 16..18 above the texture address tell `block_model.wgsl` how to
+/// light this face in an inline dimension. Keep the original shade for
+/// built-in types and portraits. The glint bit is independent.
+#[derive(Clone, Copy)]
+pub(super) enum FaceLight {
+    Item,
+    /// Java's BlockModelLighter uses the baked shade direction, which
+    /// can differ from the normal of a tilted face.
+    Block(usize),
+    /// A block entity or a block displayed by an entity.
+    Diffuse,
+}
+
+impl FaceLight {
+    pub(super) fn layer(self, layer: u16) -> u32 {
+        let mode = match self {
+            Self::Item => 0,
+            Self::Block(face) => 1 + face.min(5) as u32,
+            Self::Diffuse => 7,
+        };
+        u32::from(layer) | (mode << 16)
+    }
+}
+
+/// v1.3 Track 4 (BLD-01d): whether `layer` (ignoring the vertex flags) is a
 /// banner-pattern mask layer, which carries smooth 8-bit alpha and blends in
 /// the translucent pass.
 fn is_pattern_layer(layer: u32) -> bool {
-    let raw = (layer & !GLINT) as u16;
+    let raw = layer as u16;
     (crate::world::workstations::PATTERN_TEX..crate::world::workstations::BOOK_TOP).contains(&raw)
 }
 
@@ -211,7 +261,7 @@ pub(super) fn order_hands(vertices: &mut [BlockVertex], forward: Vec3) {
 
 /// Classify triangles after the stack and any pack model have resolved.
 /// A mixed model can have a solid frame and a translucent centre. Keep
-/// pattern order and leave the glint bit out of the texture address.
+/// pattern order and leave the vertex flags out of the texture address.
 fn split_blends(
     opaque: &mut Vec<BlockVertex>,
     start: usize,
@@ -219,7 +269,7 @@ fn split_blends(
     masks: &super::hand::SpriteMasks,
     fallback: bool,
 ) {
-    let blends = |v: &BlockVertex| is_pattern_layer(v.layer) || masks.blends((v.layer & !GLINT) as u16, fallback);
+    let blends = |v: &BlockVertex| is_pattern_layer(v.layer) || masks.blends(v.layer as u16, fallback);
     if !opaque[start..].iter().step_by(3).any(blends) {
         return;
     }
@@ -247,10 +297,21 @@ pub(super) fn vertices(
     ticks: f64,
     masks: &mut super::hand::SpriteMasks,
 ) -> ModelVertices {
-    let mut all = ModelVertices { opaque: Vec::with_capacity(models.len() * 36), translucent: Vec::new() };
+    let mut all = ModelVertices { opaque: Vec::with_capacity(models.len() * 36), ..Default::default() };
     for m in models {
         let start = all.opaque.len();
         model_vertices(&mut all.opaque, m, camera, ticks, masks);
+        if let Some(rgb) = m.outline {
+            // Keep the actual pose, UVs and texture for alpha cutouts.
+            // Clear FaceLight so vs_main doesn't shade the green channel
+            // of the outline RGB stored in the light attribute.
+            let light = rgb.map(|c| f32::from(c) / 255.0);
+            all.outline.extend(all.opaque[start..].iter().map(|v| BlockVertex {
+                layer: v.layer & 0xffff,
+                light,
+                ..*v
+            }));
+        }
         if m.glint {
             all.opaque[start..].iter_mut().for_each(|v| v.layer |= GLINT);
         }
@@ -277,10 +338,11 @@ fn model_vertices(
             if m.block.is_fluid() {
                 return;
             }
-            // v1.14 Track 19: a state of the world's, then placed.
+            // Build at the local origin. The placement transform already
+            // includes the camera offset. A display has no world cell.
             let start = out.len();
-            let own = BlockModel { transform: None, min: camera, size: 1.0, yaw: 0.0, orient: None, ..*m };
-            model_vertices(out, &own, camera, ticks, masks);
+            let own = BlockModel { transform: None, min: DVec3::ZERO, size: 1.0, yaw: 0.0, orient: None, ..*m };
+            model_vertices(out, &own, DVec3::ZERO, ticks, masks);
             place_vertices(&mut out[start..], &t);
             return;
         }
@@ -299,18 +361,20 @@ fn model_vertices(
         for q in mesh.placed(context) {
             let q =
                 crate::world::colour_blocks::banner::Quad { corners: q.corners.map(turn), normal: turn(q.normal), ..q };
-            push_quad(out, m, anchor, q);
+            push_quad(out, m, anchor, q, FaceLight::Item);
         }
-        return;
-    }
-    if let Some(loose) = m.loose
-        && let Some(quads) = voxelcraft::resource_pack::models::loose_quads(m.block, &loose)
-    {
-        quad_vertices(out, m, &quads, (m.min - camera).as_vec3());
         return;
     }
     {
         let min = (m.min - camera).as_vec3();
+        if let Some(loose) = m.loose
+            && voxelcraft::resource_pack::models::visit_loose_quads(m.block, &loose, |q, face| {
+                push_quad(out, m, min, q, FaceLight::Block(face));
+            })
+            .is_some()
+        {
+            return;
+        }
         let s = m.size;
         if let Some(b) = crate::world::colour_blocks::banner::decode(m.block.0) {
             banner_vertices(out, m, b, min, ticks);
@@ -318,7 +382,8 @@ fn model_vertices(
         }
         // v1.0 second gap round R5: a decorated pot's sherd sides over the
         // chunk mesh's pot (`DecoratedPotRenderer`'s side sprites).
-        if let Some((facing, ..)) = crate::world::utilities::decorated_pot_of(m.block)
+        let pot = crate::world::utilities::decorated_pot_of(m.block);
+        if let Some((facing, ..)) = pot
             && let Some(voxelcraft::inventory::components::Payload::Pot(d)) = m.patterns.map(|p| p.get())
         {
             let mut quads = crate::world::utilities::pots::sherd_quads(facing, d);
@@ -332,17 +397,21 @@ fn model_vertices(
                     q.normal = turn(q.normal);
                 }
             }
-            quad_vertices(out, m, &quads, min);
+            for q in quads {
+                push_quad(out, m, min, q, FaceLight::Diffuse);
+            }
             return;
         }
         if let (Some(lid), Some(s)) = (m.lid, crate::world::shulker_box::decode(m.block)) {
-            crate::world::shulker_box::quads(s, lid, |q| push_quad(out, m, min, q));
+            crate::world::shulker_box::quads(s, lid, |q| push_quad(out, m, min, q, FaceLight::Diffuse));
             return;
         }
         // v0.18 Track 9: a chest in use, its lid at `lid` (`ChestRenderer`).
         if let (Some(lid), Some((facing, bounds))) = (m.lid, crate::world::lids::chest_model(m.block)) {
             let faces = m.block.info().tex;
-            crate::world::lids::chest_quads(facing, bounds, faces, lid, |q| push_quad(out, m, min, q));
+            crate::world::lids::chest_quads(facing, bounds, faces, lid, |q| {
+                push_quad(out, m, min, q, FaceLight::Diffuse)
+            });
             return;
         }
         // v0.16 Track C: placed heads (`SkullBlockRenderer`); a powered
@@ -353,13 +422,26 @@ fn model_vertices(
             && let Some(s) = crate::world::skulls::decode(m.block)
         {
             let anim = if s.powered { ticks as f32 } else { 0.0 };
-            quad_vertices(out, m, &crate::world::skulls::quads(s, anim), min);
+            for q in crate::world::skulls::quads(s, anim) {
+                push_quad(out, m, min, q, FaceLight::Diffuse);
+            }
             return;
         }
         // An item's front faces north, as Java's item models have it. v1.14
         // Track 1: a falling or pushed block keeps the way it faced and lay
         // (`PistonHeadRenderer.createMovingBlock`).
         let placed = m.loose.is_some() || m.lid.is_some();
+        // Chests and shulker boxes returned above. An open barrel and
+        // the stationary parts of a bell still use their block models.
+        let lighting = |face, swung: bool| {
+            if placed || (m.swing.is_some() && !swung) {
+                FaceLight::Block(face)
+            } else if swung || (pot.is_some() && m.size == 1.0) {
+                FaceLight::Diffuse
+            } else {
+                FaceLight::Item
+            }
+        };
         let tex = if placed { m.block } else { m.block.item_facing() }.info().tex;
         let (sin, cos) = m.yaw.sin_cos();
         // Unit-cube corner -> camera-relative position, turned about the centre.
@@ -389,6 +471,9 @@ fn model_vertices(
                     let turn = if placed { crate::mesh::placed_face_uvs } else { crate::mesh::item_face_uvs };
                     uvs = turn(m.block, face, lo, hi, uvs);
                 }
+                // Both planes of cross and tinted_cross have an upward
+                // shade_direction_override, independent of their UV axis.
+                let layer = lighting(if bx.is_some() { face } else { 2 }, swung).layer(layer);
                 for i in [0, 1, 2, 2, 3, 0] {
                     let c = corners[i];
                     let at = match swing {
@@ -398,7 +483,7 @@ fn model_vertices(
                     out.push(BlockVertex {
                         pos: place(at).to_array(),
                         uv: uvs[i],
-                        layer: layer as u32,
+                        layer,
                         light: [m.sky_light, shade, m.block_light],
                         tint: m.tint,
                     });
@@ -463,11 +548,12 @@ fn model_vertices(
             drop(quad);
             for f in faces {
                 let corners = f.corners.map(Vec3::from_array);
+                let layer = lighting(f.shade, false).layer(f.layer);
                 for i in [0, 1, 2, 2, 3, 0] {
                     out.push(BlockVertex {
                         pos: place(corners[i]).to_array(),
                         uv: f.uv[i],
-                        layer: u32::from(f.layer),
+                        layer,
                         light: [m.sky_light, FACE_SHADE[f.shade.min(5)], m.block_light],
                         tint: m.tint,
                     });
@@ -525,6 +611,7 @@ fn place_vertices(vertices: &mut [BlockVertex], t: &glam::Mat4) {
         let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
         for v in tri {
             v.pos = t.transform_point3(Vec3::from_array(v.pos)).to_array();
+            v.layer = FaceLight::Diffuse.layer(v.layer as u16);
             v.light[1] = shade;
         }
     }
@@ -628,30 +715,6 @@ pub fn extent_y(stack: &voxelcraft::inventory::Stack, block: Option<Block>, loca
         .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)))
 }
 
-/// Quads of a block-entity model, lit by its cell and shaded by how each
-/// face is turned.
-fn quad_vertices(
-    out: &mut Vec<BlockVertex>,
-    m: &BlockModel,
-    quads: &[crate::world::colour_blocks::banner::Quad],
-    min: Vec3,
-) {
-    for q in quads {
-        let n = q.normal;
-        let vertical = if n.y > 0.0 { FACE_SHADE[2] } else { FACE_SHADE[3] };
-        let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
-        for i in [0, 1, 2, 2, 3, 0] {
-            out.push(BlockVertex {
-                pos: (min + q.corners[i] * m.size).to_array(),
-                uv: q.uv[i],
-                layer: q.layer as u32,
-                light: [m.sky_light, shade, m.block_light],
-                tint: q.tint.unwrap_or(m.tint),
-            });
-        }
-    }
-}
-
 /// A banner's pole, bar and flag (`colour_blocks::banner::quads`), lit by
 /// its cell and shaded by how each face is turned.
 fn banner_vertices(
@@ -662,31 +725,39 @@ fn banner_vertices(
     ticks: f64,
 ) {
     use crate::world::colour_blocks::banner;
-    let cell = m.min.floor().as_ivec3();
+    // Only the block entity renderer animates the cloth. A block model
+    // uses BannerSpecialRenderer and BannerRenderer.submitSpecial.
+    let phase = if m.loose.is_none() && m.size == 1.0 { banner::phase(m.min.floor().as_ivec3(), ticks) } else { 0. };
     let layers = match m.patterns.map(|p| p.get()) {
         Some(voxelcraft::inventory::components::Payload::Banner(p)) => p.layers.as_slice(),
         _ => &[],
     };
-    for q in banner::quads(b, banner::phase(cell, ticks)).into_iter().chain(banner::pattern_quads(
-        b,
-        banner::phase(cell, ticks),
-        layers,
-    )) {
-        push_quad(out, m, min, q);
+    // Only a placed banner is full size. A partly uncovered archaeology
+    // reward can also draw the block here, at item scale.
+    let lighting = if m.size == 1.0 { FaceLight::Diffuse } else { FaceLight::Item };
+    for q in banner::quads(b, phase).into_iter().chain(banner::pattern_quads(b, phase, layers)) {
+        push_quad(out, m, min, q, lighting);
     }
 }
 
 /// One model quad, lit by its cell and shaded by how it is turned.
-fn push_quad(out: &mut Vec<BlockVertex>, m: &BlockModel, min: Vec3, q: crate::world::colour_blocks::banner::Quad) {
+fn push_quad(
+    out: &mut Vec<BlockVertex>,
+    m: &BlockModel,
+    min: Vec3,
+    q: crate::world::colour_blocks::banner::Quad,
+    lighting: FaceLight,
+) {
     // FACE_SHADE blended by the normal: up, down, then x and z sides.
     let n = q.normal;
     let vertical = if n.y > 0.0 { FACE_SHADE[2] } else { FACE_SHADE[3] };
     let shade = n.y * n.y * vertical + n.x * n.x * FACE_SHADE[0] + n.z * n.z * FACE_SHADE[4];
+    let layer = lighting.layer(q.layer);
     for i in [0, 1, 2, 2, 3, 0] {
         out.push(BlockVertex {
             pos: (min + q.corners[i] * m.size).to_array(),
             uv: q.uv[i],
-            layer: q.layer as u32,
+            layer,
             light: [m.sky_light, shade, m.block_light],
             tint: q.tint.unwrap_or(m.tint),
         });
@@ -710,6 +781,8 @@ impl super::pipelines::Retarget for BlockModelPass {
 }
 
 pub(super) struct BlockModelPass {
+    mask: wgpu::RenderPipeline,
+    outline: std::ops::Range<u32>,
     caster: wgpu::RenderPipeline,
     caster_runs: super::sun::Runs,
     pipelines: Pipelines,
@@ -744,6 +817,14 @@ impl BlockModelPass {
             attributes: &VERTEX_ATTRIBUTES,
         };
         let caster = super::sun::pipeline(device, layout, &shader, "vs_main", &vertices, true);
+        let mask = super::entity::EntityPass::mask_pipeline(
+            device,
+            layout,
+            &shader,
+            "model outlines",
+            "vs_main",
+            vertices.clone(),
+        );
         let layout = layout.clone();
         let pipeline = move |device: &wgpu::Device, format, label, entry_point, translucent: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -786,6 +867,8 @@ impl BlockModelPass {
         };
         let capacity = 36 * 16;
         Self {
+            mask,
+            outline: 0..0,
             pipelines: make(device, format),
             make: Box::new(make),
             caster_runs: Default::default(),
@@ -832,10 +915,11 @@ impl BlockModelPass {
         ticks: f64,
         sun: Option<&super::sun::Projection>,
     ) {
-        let ModelVertices { opaque: mut verts, mut translucent } =
+        let ModelVertices { opaque: mut verts, mut translucent, mut outline } =
             vertices(models, camera, ticks, &mut self.sprite_masks);
         // v1.0 gap track 6c: items in third-person and mob hands.
         let more = vertices(held, camera, ticks, &mut self.sprite_masks);
+        outline.extend(more.outline);
         verts.extend(more.opaque);
         translucent.extend(more.translucent);
         super::signs::vertices(signs, camera, &mut verts);
@@ -860,12 +944,27 @@ impl BlockModelPass {
         verts.extend(hand_translucent);
         self.world = 0..world;
         self.hands = [world..held, blended..verts.len() as u32];
+        let start = verts.len() as u32;
+        verts.extend(outline);
+        self.outline = start..verts.len() as u32;
         if verts.len() > self.capacity {
             self.capacity = verts.len().next_power_of_two();
             self.buffer = Self::create_buffer(device, self.capacity);
         }
         if !verts.is_empty() {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&verts));
+        }
+    }
+
+    pub(super) fn glowing(&self) -> bool {
+        !self.outline.is_empty()
+    }
+
+    pub(super) fn draw_mask(&self, pass: &mut super::submission::Pass<'_>) {
+        if self.glowing() {
+            pass.set_pipeline(&self.mask);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            pass.draw(self.outline.clone(), 0..1);
         }
     }
 
@@ -930,9 +1029,114 @@ impl BlockModelPass {
 mod tests {
     use super::*;
 
+    fn check_outline(v: &ModelVertices, rgb: [u8; 3]) {
+        assert!(!v.outline.is_empty());
+        assert_eq!(v.outline.len(), v.opaque.len() + v.translucent.len());
+        for (mask, shown) in v.outline.iter().zip(v.opaque.iter().chain(&v.translucent)) {
+            assert_eq!((mask.pos, mask.uv), (shown.pos, shown.uv));
+            assert_eq!(mask.layer, u32::from(shown.layer as u16));
+            assert_eq!(mask.light, rgb.map(|c| f32::from(c) / 255.));
+        }
+    }
+
+    #[test]
+    fn outline_rgb_survives_directional_and_diffuse_face_lighting() {
+        use crate::entity::model::{EntityMesh, Overlay, PlacedBlock};
+        let camera = DVec3::new(125., 61., -3.);
+        let rgb = [23, 107, 212];
+        let mut mesh = EntityMesh::default();
+        let mark = mesh.glow_start().in_color(rgb);
+        mesh.push_block(PlacedBlock {
+            block: Block::TNT,
+            transform: glam::Mat4::from_translation(Vec3::new(1., 0., -2.)),
+            sky_light: 0.5,
+            block_light: 0.25,
+            overlay: Overlay::White(1.),
+        });
+        mesh.glow_end(mark, true);
+        let mut models = Vec::new();
+        entity_models(&mut models, &mesh);
+        let placed = models[0];
+        let loose = BlockModel { transform: None, min: camera + DVec3::NEG_Z * 4., ..placed };
+        let mut masks = Default::default();
+        for m in [loose, placed] {
+            let v = vertices(&[m], camera, 11., &mut masks);
+            assert_eq!(v.opaque.len(), 36);
+            for (face, quad) in v.opaque.as_chunks::<6>().0.iter().enumerate() {
+                let mode = if m.transform.is_some() { 7 } else { 1 + face as u32 };
+                assert!(quad.iter().all(|v| v.layer >> 16 == mode));
+            }
+            check_outline(&v, rgb);
+        }
+    }
+
+    #[test]
+    fn display_entities_use_the_actual_model_and_sprite_alpha_in_the_outline() {
+        use crate::entity::display::{Body, Kind, Picture};
+        use crate::inventory::Stack;
+        use crate::world::{colour_blocks::banner, skulls, wood::signs};
+        use voxelcraft::resource_pack::models::DisplayContext;
+        let mut e = crate::entity::Entities::new(3);
+        let trident = Some(Stack::new(voxelcraft::weapons::TRIDENT, 1));
+        let head = |kind| skulls::encode(skulls::Skull { kind, mount: skulls::Mount::Floor(3), powered: true });
+        let camera = DVec3::new(15_000_000.5, 72., -5.);
+        for (kind, picture, color) in [
+            (Kind::Block, Picture::Block(Block(signs::FIRST)), 0x112233),
+            (Kind::Item, Picture::Item(trident, DisplayContext::Fixed), 0x445566),
+            (Kind::Item, Picture::Item(trident, DisplayContext::FirstPersonLeftHand), 0x778899),
+            (Kind::Block, Picture::Block(banner::standing(2, 3)), 0x123456),
+            (Kind::Block, Picture::Block(head(skulls::Kind::Piglin)), 0xabcdef),
+            (Kind::Block, Picture::Block(head(skulls::Kind::Dragon)), 0xfedcba),
+        ] {
+            e.spawn_display(kind, camera + DVec3::new(2., 0., -4.));
+            let entity = e.displays.last_mut().unwrap();
+            entity.glowing = true;
+            let Body::Display(d) = &mut entity.body else { panic!() };
+            d.glow_color_override = color;
+            d.picture = picture;
+            d.appearance.transformation.left = glam::Quat::from_rotation_x(0.3);
+        }
+        // Sample between ticks with the dragon jaw fully open.
+        let ticks = 22.5;
+        let mesh = e.mesh(&Default::default(), camera, Vec3::NEG_Z, 64., ticks as f32 / 20., 0.5);
+        let mut models = Vec::new();
+        entity_models(&mut models, mesh);
+        assert!(models[0].icon.is_some() && models[0].mesh.is_none());
+        assert!(models[1].icon.is_none() && models[1].mesh.is_some());
+        assert_eq!(models[2].block, Block(signs::FIRST));
+        let mut masks = super::super::hand::SpriteMasks::default();
+        assert_eq!(mesh.outlined_models().count(), 6);
+        for (index, rgb) in mesh.outlined_models() {
+            let model = models[index];
+            assert_eq!(model.outline, Some(rgb));
+            let v = vertices(&[model], camera, ticks, &mut masks);
+            check_outline(&v, rgb);
+            if signs::sign(model.block).is_some() {
+                assert!(v.outline.iter().all(|v| v.layer >= u32::from(crate::world::block::tex::BIG_BASE)));
+            } else if banner::decode(model.block.0).is_some() {
+                // Keep the same local transform. Neither crossing a cell
+                // nor advancing time should change a display's cloth.
+                let other = vertices(&[model], camera + DVec3::X, 0., &mut masks);
+                assert!(v.outline.iter().map(|v| v.pos).eq(other.outline.iter().map(|v| v.pos)));
+                let placed = BlockModel { loose: None, transform: None, min: DVec3::ZERO, ..model };
+                let first = vertices(&[placed], camera, 0., &mut masks);
+                let later = vertices(&[placed], camera, ticks, &mut masks);
+                assert!(later.outline.iter().zip(first.outline).any(|(a, b)| a.pos != b.pos));
+            } else if skulls::decode(model.block).is_some() {
+                let first = vertices(&[model], camera, 0., &mut masks);
+                assert!(v.outline.iter().zip(first.outline).any(|(a, b)| a.pos != b.pos), "still: {model:?}");
+            }
+        }
+        e.displays.iter_mut().for_each(|d| d.glowing = false);
+        entity_models(&mut models, e.mesh(&Default::default(), camera, Vec3::NEG_Z, 64., 2., 0.5));
+        assert_eq!(models.len(), 6);
+        assert!(vertices(&models, camera, 40., &mut masks).outline.is_empty());
+    }
+
     #[test]
     fn cubes_and_plants_get_their_triangles() {
         let at = |block| BlockModel {
+            outline: None,
             loose: None,
             patterns: None,
             lid: None,
@@ -954,6 +1158,14 @@ mod tests {
         let icon = BlockModel { icon: Some(crate::world::block::tex::ITEM_BASE), yaw: 1.0, ..at(Block::AIR) };
         let mut masks = super::super::hand::SpriteMasks::default();
         let v = vertices(&[at(Block::SAND), at(Block::POPPY), icon], DVec3::new(10.0, 64.0, 5.0), 0.0, &mut masks);
+        assert!(v.outline.is_empty());
+        let marked = BlockModel { outline: Some([0, 255, 0]), ..icon };
+        let mask = vertices(&[at(Block::SAND), marked], marked.min, 0.0, &mut masks).outline;
+        assert_eq!(mask.len(), v.opaque.len() - 48);
+        for (m, shown) in mask.iter().zip(&v.opaque[48..]) {
+            assert_eq!((m.pos, m.uv, m.layer), (shown.pos, shown.uv, shown.layer));
+            assert_eq!(m.light, [0., 1., 0.]);
+        }
         let v = v.opaque;
         // v1.0 gap track 6b: the icon is extruded, its two faces and edges.
         assert!(v.len() > 36 + 12 + 12, "{}", v.len());
@@ -1005,6 +1217,7 @@ mod tests {
     #[test]
     fn glinting_and_translucent_items_are_flagged_and_set_apart() {
         let item = |translucent, glint| BlockModel {
+            outline: None,
             loose: None,
             patterns: None,
             lid: None,
@@ -1026,8 +1239,46 @@ mod tests {
         let mut masks = super::super::hand::SpriteMasks::default();
         let v = vertices(&[item(false, true), item(true, false)], DVec3::ZERO, 0.0, &mut masks);
         assert_eq!((v.opaque.len(), v.translucent.len()), (36, 36));
-        assert!(v.opaque.iter().all(|v| v.layer & GLINT != 0));
-        assert!(v.translucent.iter().all(|v| v.layer & GLINT == 0));
+        assert!(v.opaque.iter().all(|v| v.layer & !0xffff == GLINT));
+        assert!(v.translucent.iter().all(|v| v.layer >> 16 == 0));
+        let rgb = [3, 7, 21];
+        let marked = BlockModel { outline: Some(rgb), ..item(true, true) };
+        let v = vertices(&[marked], DVec3::ZERO, 0., &mut masks);
+        assert_eq!((v.opaque.len(), v.translucent.len()), (0, 36));
+        assert!(v.translucent.iter().all(|v| v.layer & GLINT != 0));
+        check_outline(&v, rgb);
+    }
+
+    #[test]
+    fn the_same_block_can_be_moving_displayed_or_held() {
+        use crate::entity::model::Overlay;
+        let display = placed(Block::STONE, glam::Mat4::IDENTITY, Overlay::None);
+        let moving = BlockModel { transform: None, ..display };
+        let held = BlockModel { loose: None, ..display };
+        let chest = BlockModel { block: Block::CHEST, lid: Some(0.5), loose: None, ..moving };
+        let mut masks = super::super::hand::SpriteMasks::default();
+        let mut draw = |m| vertices(&[m], DVec3::ZERO, 0., &mut masks).opaque;
+        let faces = draw(moving);
+        assert_eq!(faces.len(), 36);
+        for (face, quad) in faces.as_chunks::<6>().0.iter().enumerate() {
+            let layer = u32::from(crate::world::block::tex::STONE) | ((face as u32 + 1) << 16);
+            assert!(quad.iter().all(|v| v.layer == layer && v.light[1] == FACE_SHADE[face]));
+        }
+        for m in [display, chest] {
+            let verts = draw(m);
+            assert!(!verts.is_empty() && verts.iter().all(|v| v.layer >> 16 == 7));
+        }
+        let item = draw(held);
+        assert_eq!(item.len(), 36);
+        assert!(item.iter().all(|v| v.layer == u32::from(crate::world::block::tex::STONE)));
+        let plant = draw(BlockModel { block: Block::POPPY, ..moving });
+        assert_eq!(plant.len(), 12);
+        assert!(plant.iter().all(|v| v.layer >> 16 == 3 && v.light[1] == 0.9));
+        let barrel = draw(BlockModel { block: Block::BARREL, ..chest });
+        assert!(!barrel.is_empty() && barrel.iter().all(|v| (1..=6).contains(&(v.layer >> 16))));
+        let bell = draw(BlockModel { block: Block::BELL, swing: Some([0.1, 0.]), transform: None, ..held });
+        assert!(bell.iter().any(|v| v.layer >> 16 == 7), "swinging body");
+        assert!(bell.iter().any(|v| (1..=6).contains(&(v.layer >> 16))), "stationary support");
     }
 
     /// v1.14 Track 1 (`PistonHeadRenderer.createMovingBlock`): a block a
@@ -1038,6 +1289,7 @@ mod tests {
         use crate::world::block::Facing;
         use voxelcraft::world::{slab_stair_states as ss, turned_blocks};
         let model = |block, moving: bool| BlockModel {
+            outline: None,
             loose: moving.then_some(voxelcraft::resource_pack::models::Loose { seed: [0; 3], biome: [0xFF_FFFF; 4] }),
             patterns: None,
             lid: None,
@@ -1065,7 +1317,7 @@ mod tests {
                 for d in 0..3 {
                     for (face, at) in [(d * 2, 1.0), (d * 2 + 1, 0.0)] {
                         if t.iter().all(|v| (v.pos[d] - at).abs() < 1e-6) {
-                            sides[face] = t[0].layer;
+                            sides[face] = u32::from(t[0].layer as u16);
                         }
                     }
                 }
@@ -1113,8 +1365,9 @@ mod tests {
                 block_light: 0.25,
             };
             super::super::signs::vertices(&[model], DVec3::ZERO, &mut stands);
-            let of = |v: &[BlockVertex]| v.iter().map(|v| (v.pos, v.uv, v.layer)).collect::<Vec<_>>();
+            let of = |v: &[BlockVertex]| v.iter().map(|v| (v.pos, v.uv, v.layer as u16)).collect::<Vec<_>>();
             assert!(!stands.is_empty() && of(&shown) == of(&stands), "{block:?}");
+            assert!(shown.iter().all(|v| v.layer >> 16 == 7), "on an entity the sign is a model");
             seen += 1;
         }
         assert_ne!(seen, 0);
@@ -1134,6 +1387,7 @@ mod tests {
         let mut masks = super::super::hand::SpriteMasks::default();
         for stack in [banner, shield] {
             let m = BlockModel {
+                outline: None,
                 loose: None,
                 min: DVec3::ZERO,
                 size: 1.0,
@@ -1161,6 +1415,7 @@ mod tests {
             assert!(!v.translucent.is_empty(), "pattern quads route to translucent pass");
             assert!(v.opaque.iter().all(|vert| !is_pattern_layer(vert.layer)));
             assert!(v.translucent.iter().all(|vert| is_pattern_layer(vert.layer)));
+            assert!(v.opaque.iter().chain(&v.translucent).all(|vert| vert.layer >> 16 == 0));
         }
     }
 
@@ -1197,6 +1452,7 @@ mod tests {
             println!("{what:>22}: {:7.1} us, {count} vertices", best * 1e6);
         }
         let dropped = |i: i32| BlockModel {
+            outline: None,
             loose: None,
             min: DVec3::new(f64::from(i % 25) - 12.0, 0.0, -6.0),
             size: 0.5,

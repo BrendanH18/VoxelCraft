@@ -1,31 +1,11 @@
 {
   "reference": "Minecraft Java Edition 26.3",
   "blocks": {
-    "barrier": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
     "cave_air": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
-    "jigsaw": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "light": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
     "petrified_oak_slab": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "structure_block": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "structure_void": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
@@ -43,35 +23,11 @@
     }
   },
   "items": {
-    "barrier": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "debug_stick": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "jigsaw": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
     "knowledge_book": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
-    "light": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
     "petrified_oak_slab": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "structure_block": {
-      "release": "none",
-      "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "structure_void": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },

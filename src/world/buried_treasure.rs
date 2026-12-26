@@ -34,7 +34,7 @@ impl BuriedTreasure {
     /// Whether a treasure starts in `chunk`.
     pub(super) fn valid(&self, g: &Generator, chunk: IVec2) -> bool {
         if g.generation < Generation::V3
-            || g.dimension != Dimension::Overworld
+            || g.shape != Dimension::Overworld
             || !g.allows(StructureSet::BuriedTreasures)
             || !self.candidate(chunk)
         {
@@ -43,7 +43,7 @@ impl BuriedTreasure {
         // onTopOfChunkCenter(OCEAN_FLOOR_WG): Java checks the biome at +8,+8.
         let p = chunk * 16 + IVec2::splat(8);
         let floor = g.column(p.x, p.y).height;
-        g.biome_at(IVec3::new(p.x, floor, p.y)).is_beach()
+        g.structure_biome(IVec3::new(p.x, floor, p.y)).is_beach()
     }
 
     /// Where a treasure map leads: the middle of the start's chunk (the

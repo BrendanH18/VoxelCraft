@@ -85,12 +85,26 @@ pub(in crate::entity) fn pick(
     own: Option<&spawning::List>,
     rng: &mut Rng,
 ) -> Option<Entry> {
-    let Some(own) = own else { return monster_spawns::pick(java, rng).map(Entry::Java) };
-    let ours = spawning::total(own);
+    if own.is_none() {
+        return monster_spawns::pick(java, rng).map(Entry::Java);
+    }
+    pick_with(java, own, |bound| rng.next_int(bound))
+}
+
+/// World generation has a separate random stream for choosing the herd.
+pub(in crate::entity) fn pick_with(
+    java: &'static [MonsterSpawn],
+    own: Option<&spawning::List>,
+    draw: impl FnOnce(u32) -> u32,
+) -> Option<Entry> {
+    let ours = own.map_or(0, |list| spawning::total(list));
     let theirs: u32 = java.iter().map(|e| e.weight).sum();
-    let mut roll = rng.next_int((ours + theirs).max(1));
+    if ours + theirs == 0 {
+        return None;
+    }
+    let mut roll = draw(ours + theirs);
     if roll >= theirs {
-        return spawning::at(own, roll - theirs).map(Entry::Custom);
+        return spawning::at(own?, roll - theirs).map(Entry::Custom);
     }
     java.iter()
         .find(|e| {
@@ -121,17 +135,12 @@ pub(in crate::entity) fn spot_ok<W: MobWorld + ?Sized>(
     }
     let light = |rng: &mut Rng| match (kind.category(), rules.dimension) {
         // `Monster.isDarkEnoughToSpawn` by the dimension's numbers.
-        (MobCategory::Monster, Dimension::Overworld) => {
-            monster_spawns::dark_enough(world, cell, rules.light.monster_darken, rng)
-        }
-        (MobCategory::Monster, Dimension::Nether) => world.block_light(cell) <= 7,
-        (MobCategory::Monster, Dimension::End) => {
-            world.block_light(cell) == 0
-                && world.sky_light_level(cell).is_some_and(|sky| u32::from(sky) <= rng.next_int(32))
+        (MobCategory::Monster, dimension) => {
+            monster_spawns::dark_enough(world, cell, dimension, rules.light.monster_darken, rng)
         }
         // `Animal.isBrightEnoughToSpawn`. The Nether and the End have no
         // daylight, and Java spawns no animal there that asks for it.
-        (_, Dimension::Overworld) => {
+        (_, Dimension::Overworld | Dimension::Custom(_)) => {
             world.sky_light_level(cell).is_some_and(|sky| sky.max(world.block_light(cell)) > 8)
         }
         _ => true,

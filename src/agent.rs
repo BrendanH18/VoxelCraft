@@ -16,7 +16,7 @@ use crate::simulation::{self, TICK_SECONDS};
 use crate::world::{World, block::Block};
 use command::CartographyAction;
 
-pub const HELP: &str = "observe [0..2] | catalog [query] (catalog tabs lists the creative tabs; catalog tab:<id> [query] one tab in Java's order) | hotbar save|load 1..9 (creative: the saved hotbars, as C/X + a number key) | players | look yaw pitch | move forward right ticks [jump sprint sneak] | wait ticks | mine ticks | eat (or drink, or hold a brush for 200 ticks) | draw [ticks] (hold use with a bow or crossbow: a bow shoots at that draw, a crossbow loads after 25 ticks; a charged crossbow fires at once) | sleep | place (throws a selected ender pearl, splash potion or eye of ender, puts the eye in a targeted End portal frame, or launches a firework rocket, which boosts a glide; a fresh jump in mid-air with elytra worn glides) | attack | select 1..9 | fly on/off | craft item | recipe id [max] (the recipe book's click on an unlocked recipe: fills the 2x2 grid, or an aimed crafting table's 3x3, from the inventory, one set or every set with max, and takes the results) | recipes [all|craftable] [query] (the unlocked recipes the book shows, craftable and new marked) | chest take/put slot (an aimed ender chest holds your own items) | bundle slot [stack] (take a stack out of the bundle in inventory slot 0..35, the front one or tooltip cell 0..11 as the wheel picks it) | crafter toggle 0..8 (turn an empty slot of an aimed crafter off or on; observe shows its slots, result and power) | sign x y z front|back [\"line\", ...] (write one side of a sign within reach) | furnace take/put input/fuel/output | enchanting 1..3 (an aimed enchanting table's offer for the held item) | anvil 1..9 (combine the held stack with that hotbar slot on an aimed anvil) | grindstone [1..9] (disenchant or combine held gear) | trade [1..10] (inspect or buy a targeted villager offer) | smithing (upgrade held diamond gear using a template and ingot) | stonecut item (cut the held stack at an aimed stonecutter) | loom pattern dye (weave onto the held banner at an aimed loom) | cartography copy|zoom|lock (the held map at an aimed cartography table) | book write [offhand] [\"page\", ...] | book sign [offhand] \"title\" [\"page\", ...] (the book and quill in the selected slot, or the off-hand) | lectern x y z page n|take | slot click N [right] | slot drag even|one|clone N... | slot collect N | slot swap N 1..9|offhand | slot throw N [all] | slot toss [one] (Java's inventory clicks on your own inventory screen, by Java slot: 0..35 hotbar first, 36..39 armour from the boots up, 40 off-hand; drag shares the held stack out, collect gathers matching items as a double click does) | slot menu click N [right] | slot menu shift N | slot menu drag even|one|clone N... | slot menu collect N | slot menu swap N 1..9|offhand | slot menu throw N [all] (the same clicks, and shift-click, on the screen of the aimed or ridden container: chests, barrels, shulker boxes, hoppers, dispensers, droppers, crafters, your ender chest, minecarts, furnaces and brewing stands, by Java menu slot: the container's slots first, then the main inventory and the hotbar) | drop | respawn | leave. Cheats: give [@s|@p] item [count], clear, kill, summon mob [x y z], gamemode mode [@s|@p], tp|teleport [@s] x y z, tp @s x y z yaw pitch|facing x y z|facing entity @s [eyes|feet], rotate @s yaw pitch|facing x y z|facing entity @s [eyes|feet] (Java degrees: yaw 0 south, 90 west; pitch -90 up; ~ is relative), spawnpoint [x y z], setblock x y z block, time set/add/query, weather clear/rain/thunder, xp|experience add/set/query, effect give/clear, enchant name [level], say message, defaultgamemode mode (cheats need the world's Allow Cheats). Cheats also take Java's target selectors (@a, @p, @r, @s, @e, @n with [type=, name=, distance=, x= y= z=, dx= dy= dz=, limit=, sort=, gamemode=, level=, tag=, ...]) or a player's name, and: execute ... run command, advancement grant|revoke, clone, damage, fill, particle, playsound, recipe give|take, tag, title, locate structure|biome <id>. Host console only: difficulty, gamerule, seed, setworldspawn, dimension overworld/nether/end.";
+pub const HELP: &str = "observe [0..2] | catalog [query] (catalog tabs lists the creative tabs; catalog tab:<id> [query] one tab in Java's order) | hotbar save|load 1..9 (creative: the saved hotbars, as C/X + a number key) | players | look yaw pitch | move forward right ticks [jump sprint sneak] | wait ticks | mine ticks | eat (or drink, or hold a brush for 200 ticks) | draw [ticks] (hold use with a bow or crossbow: a bow shoots at that draw, a crossbow loads after 25 ticks; a charged crossbow fires at once) | sleep | place (throws a selected ender pearl, splash potion or eye of ender, puts the eye in a targeted End portal frame, or launches a firework rocket, which boosts a glide; a fresh jump in mid-air with elytra worn glides) | attack | select 1..9 | fly on/off | craft item | recipe id [max] (the recipe book's click on an unlocked recipe: fills the 2x2 grid, or an aimed crafting table's 3x3, from the inventory, one set or every set with max, and takes the results) | recipes [all|craftable] [query] (the unlocked recipes the book shows, craftable and new marked) | chest take/put slot (an aimed ender chest holds your own items) | bundle slot [stack] (take a stack out of the bundle in inventory slot 0..35, the front one or tooltip cell 0..11 as the wheel picks it) | crafter toggle 0..8 (turn an empty slot of an aimed crafter off or on; observe shows its slots, result and power) | sign x y z front|back [\"line\", ...] (write one side of a sign within reach) | furnace take/put input/fuel/output | enchanting 1..3 (an aimed enchanting table's offer for the held item) | anvil 1..9 (combine the held stack with that hotbar slot on an aimed anvil) | grindstone [1..9] (disenchant or combine held gear) | trade [1..10] (inspect or buy a targeted villager offer) | smithing (upgrade held diamond gear using a template and ingot) | stonecut item (cut the held stack at an aimed stonecutter) | loom pattern dye (weave onto the held banner at an aimed loom) | cartography copy|zoom|lock (the held map at an aimed cartography table) | book write [offhand] [\"page\", ...] | book sign [offhand] \"title\" [\"page\", ...] (the book and quill in the selected slot, or the off-hand) | lectern x y z page n|take | slot click N [right] | slot drag even|one|clone N... | slot collect N | slot swap N 1..9|offhand | slot throw N [all] | slot toss [one] (Java's inventory clicks on your own inventory screen, by Java slot: 0..35 hotbar first, 36..39 armour from the boots up, 40 off-hand; drag shares the held stack out, collect gathers matching items as a double click does) | slot menu click N [right] | slot menu shift N | slot menu drag even|one|clone N... | slot menu collect N | slot menu swap N 1..9|offhand | slot menu throw N [all] (the same clicks, and shift-click, on the screen of the aimed or ridden container: chests, barrels, shulker boxes, hoppers, dispensers, droppers, crafters, your ender chest, minecarts, furnaces and brewing stands, by Java menu slot: the container's slots first, then the main inventory and the hotbar) | drop | respawn | leave. Cheats: give [@s|@p] item [count], clear, kill, summon mob [x y z], gamemode mode [@s|@p], tp|teleport [@s] x y z, tp @s x y z yaw pitch|facing x y z|facing entity @s [eyes|feet], rotate @s yaw pitch|facing x y z|facing entity @s [eyes|feet] (Java degrees: yaw 0 south, 90 west; pitch -90 up; ~ is relative), spawnpoint [x y z], setblock x y z block, time set/add/query, weather clear/rain/thunder, xp|experience add/set/query, effect give/clear, enchant name [level], say message, defaultgamemode mode (cheats need the world's Allow Cheats). Cheats also take Java's target selectors (@a, @p, @r, @s, @e, @n with [type=, name=, distance=, x= y= z=, dx= dy= dz=, limit=, sort=, gamemode=, level=, tag=, ...]) or a player's name, and: execute ... run command, advancement grant|revoke, clone, damage, fill, particle, playsound, recipe give|take, tag, title, locate structure|biome <id>. Agents with cheats: dimension overworld/nether/end/namespace:path. Host console only: difficulty, gamerule, seed, setworldspawn.";
 
 /// Something an agent did that players nearby should hear.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,6 +87,11 @@ pub struct Agent {
     /// The server resolves this after returning the profile to the player
     /// list, so selectors can find the agent itself as well as its peers.
     pub book_use: Option<crate::session::interact::Used>,
+    /// The CLI host supplies the authenticated profile name after placement.
+    pub placed_structure: Option<IVec3>,
+    /// The action bar line for this CLI command's reply, including a
+    /// timed `mine` command's last selection.
+    pub debug_stick_message: Option<String>,
     input: MoveInput,
     mining: bool,
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
@@ -131,6 +136,8 @@ impl Agent {
             swings: 0,
             events: Vec::new(),
             book_use: None,
+            placed_structure: None,
+            debug_stick_message: None,
             input: MoveInput::default(),
             mining: false,
             eating: false,
@@ -145,11 +152,17 @@ impl Agent {
     }
 
     pub fn target(&self, world: &World) -> Option<(IVec3, IVec3)> {
-        self.session.block_target(world)
+        self.session.block_target_with(world, self.selected)
     }
 
-    /// The shared bucket/bottle step, after entity interactions. `None` means
-    /// the held item is not a bucket or the targeted block's use comes first.
+    /// The CLI's direct block actions bypass a screen's opening click.
+    /// Observations can still report the target inside a protected spawn.
+    pub fn action_block(&self, world: &World, what: &str) -> Result<IVec3, String> {
+        let (pos, _) = self.target(world).ok_or_else(|| format!("no {what} within reach"))?;
+        self.session.check_spawn(pos)?;
+        Ok(pos)
+    }
+
     /// Changes abilities together so command, host and controller paths agree.
     pub fn set_mode(&mut self, mode: GameMode) {
         self.session.set_mode(mode);
@@ -187,7 +200,7 @@ impl Agent {
         if slot > 2 {
             return Err("furnace slot out of range".into());
         }
-        let (pos, _) = self.target(world).ok_or("no furnace within reach")?;
+        let pos = self.action_block(world, "furnace")?;
         self.unlock(world, pos)?;
         let f = world.furnace(pos).ok_or("target is not a furnace")?;
         let before_output = f.output.map_or(0, |s| s.count);
@@ -313,6 +326,9 @@ impl Agent {
         entities: &mut Entities,
         others: &[DVec3],
     ) -> Result<(), String> {
+        if self.remaining == 0 {
+            self.debug_stick_message = None;
+        }
         if self.session.vitals.is_dead() && !matches!(command, Command::Respawn | Command::Observe(_) | Command::Help) {
             return Err("player is dead; respawn first".into());
         }
@@ -342,6 +358,9 @@ impl Agent {
             )
         {
             return Err("spectators cannot interact".into());
+        }
+        if let Command::Sign(pos, ..) | Command::Lectern(pos, _) = &command {
+            self.session.check_spawn(*pos)?;
         }
         let resting = match &command {
             Command::Observe(_)
@@ -529,14 +548,12 @@ impl Agent {
             }
             Command::Rotate(turn) => command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
-                if world.generator.dimension != crate::world::terrain::Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
                 let pos = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
-                self.session.spawn_bed = None;
-                self.session.spawn_anchor = None;
-                self.session.spawn_point = Some(pos);
-                self.session.spawn_angle = command::spawn_angle(rotation, &self.session.player);
+                if !crate::session::spawnable(pos) {
+                    return Err("That position is out of this world!".into());
+                }
+                let angle = command::spawn_angle(rotation, &self.session.player);
+                self.session.set_spawn_point(world.generator.dimension, pos, angle);
             }
             Command::SetBlock(pos, block) => {
                 if !world.set_block_by_command(pos, block) {
@@ -557,6 +574,7 @@ impl Agent {
             }
             Command::Place
                 if self.session.inventory.get(self.selected).is_some_and(|s| s.equip_piece().is_some())
+                    && self.session.interaction_target_with(world, entities, self.selected).is_none()
                     && !self.session.block_takes_use(self.selected, world, self.session.player.sneaking) =>
             {
                 if !self.session.equip_held(self.selected, world, entities) {
@@ -595,10 +613,14 @@ impl Agent {
                     .into());
                 };
                 match done.used {
+                    Used::DebugStick { feedback, .. } => self.debug_stick_message = feedback.message(),
                     Used::OpenBook { .. } | Used::LecternBook { .. } | Used::Lectern { .. } => {
                         self.book_use = Some(done.used);
                     }
                     Used::Placed(crate::session::placement::Outcome::Placed { cell, block, .. }) => {
+                        if block.is_structure_block() {
+                            self.placed_structure = Some(cell);
+                        }
                         self.emit(Event::Placed(cell, block));
                     }
                     Used::Bucket(effect) => self.emit(Event::Bucket(effect)),
@@ -616,6 +638,12 @@ impl Agent {
                     Used::Locked { .. } => return Err("that container is locked".into()),
                     Used::Bed { .. } => return Err("use the sleep command for beds".into()),
                     Used::EditSign { .. } => return Err("signs are written with: sign x y z front|back [lines]".into()),
+                    Used::EditStructureBlock { cell } => {
+                        return Err(format!(
+                            "use data get block {} {} {} to inspect this structure block",
+                            cell.x, cell.y, cell.z
+                        ));
+                    }
                     Used::OpenVehicle(_) => return Err("that vehicle has storage; use chest take/put".into()),
                     Used::OpenMerchant(_) => return Err("use trade to see this villager's offers".into()),
                     Used::Utility { effect: crate::world::utilities::interact::Effect::EnderChest, .. } => {
@@ -629,7 +657,9 @@ impl Agent {
                 if !matches!(done.used, Used::PearlThrown { .. } | Used::PotionThrown { .. } | Used::Bucket(_)) {
                     self.cooldown = 0.22;
                 }
-                self.swings += 1;
+                if !matches!(done.used, Used::Interaction { response: false }) {
+                    self.swings += 1;
+                }
             }
             Command::Attack => {
                 if !self.session.mode.can_interact() {
@@ -650,6 +680,23 @@ impl Agent {
                     crate::weapons::mace::wind_burst_blocks(world, center);
                 }
                 match outcome {
+                    // An attack with a debug stick selects once if it
+                    // missed every entity. `mine` holds the same button.
+                    crate::session::combat::Outcome::Missed { .. }
+                        if self.session.mode.is_creative()
+                            && self
+                                .session
+                                .inventory
+                                .get(self.selected)
+                                .is_some_and(|s| s.item == Item::DEBUG_STICK) =>
+                    {
+                        self.session.cancel_mining();
+                        let result = self.session.tick_mining(self.selected, world, entities, &Default::default());
+                        self.session.cancel_mining();
+                        if let crate::session::mining::Outcome::DebugStick { feedback, .. } = result? {
+                            self.debug_stick_message = feedback.message();
+                        }
+                    }
                     crate::session::combat::Outcome::Missed { .. } => {
                         return Err("nothing to attack within reach".into());
                     }
@@ -711,7 +758,7 @@ impl Agent {
                     }
                     return Ok(());
                 }
-                let (pos, _) = self.target(world).ok_or("no chest within reach")?;
+                let pos = self.action_block(world, "chest")?;
                 // An ender chest holds each player's own inventory
                 // (`PlayerEnderChestContainer`); the table entry under an open
                 // one is the host's, not this player's.
@@ -787,8 +834,8 @@ impl Agent {
             Command::Cartography(action) => self.cartography(action, world)?,
             Command::Beacon(primary, secondary) => self.beacon(primary, secondary, world)?,
             Command::CrafterToggle(slot) => {
-                let pos = self.target(world).map(|(p, _)| p).filter(|&p| world.crafter(p).is_some());
-                let pos = pos.ok_or("no crafter within reach")?;
+                let pos = self.action_block(world, "crafter")?;
+                world.crafter(pos).ok_or("no crafter within reach")?;
                 if world.chest_slot(pos, slot).is_some() {
                     return Err("only an empty crafter slot can be turned off or on".into());
                 }
@@ -824,7 +871,7 @@ impl Agent {
                 }
                 // The game finds the place itself, by its own world spawn and
                 // game mode (`Game::respawn_from_screen`).
-                let personal = self.session.personal_spawn(world);
+                let personal = self.session.resolve_spawn(world, true);
                 let at = personal
                     .position
                     .unwrap_or_else(|| world.generator.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
@@ -879,7 +926,7 @@ impl Agent {
 
     /// The targeted block, when its base is `base`.
     fn targeted(&self, world: &World, base: Block, what: &str) -> Result<IVec3, String> {
-        let (pos, _) = self.target(world).ok_or_else(|| format!("no {what} within reach"))?;
+        let pos = self.action_block(world, what)?;
         if world.get_block(pos).is_none_or(|b| b.base() != base) {
             return Err(format!("target is not a {what}"));
         }
@@ -981,7 +1028,9 @@ impl Agent {
     }
 
     fn at_crafting_table(&self, world: &World) -> bool {
-        self.target(world).is_some_and(|(p, _)| world.get_block(p).is_some_and(|b| b.base() == Block::CRAFTING_TABLE))
+        self.target(world).is_some_and(|(p, _)| {
+            !self.session.spawn_protects(p) && world.get_block(p).is_some_and(|b| b.base() == Block::CRAFTING_TABLE)
+        })
     }
 
     /// The inventory after crafting `recipe` once, if the ingredients and
@@ -1398,6 +1447,10 @@ impl Agent {
         // The session owns Java's destroy delay; no adapter repeat cooldown applies.
         if self.remaining > 0 && self.mining {
             match self.session.tick_mining(self.selected, world, entities, rules) {
+                Ok(crate::session::mining::Outcome::DebugStick { feedback, .. }) => {
+                    self.swings += 1;
+                    self.debug_stick_message = feedback.message();
+                }
                 Ok(crate::session::mining::Outcome::Broken { cell, block, .. }) => {
                     self.swings += 1;
                     self.emit(Event::Broke(cell, block));
@@ -1409,10 +1462,12 @@ impl Agent {
         // v1.0 R2: `ServerPlayerGameMode.tick` runs every tick, held attack
         // or not, after the tick's mining action (controller seats and LAN
         // peers act through their hands before this tick).
-        if let Some(crate::session::mining::Outcome::Broken { cell, block, .. }) =
-            self.session.tick_server_destroy(self.selected, world, entities, rules)
-        {
-            self.emit(Event::Broke(cell, block));
+        match self.session.tick_server_destroy(self.selected, world, entities, rules) {
+            Some(crate::session::mining::Outcome::Broken { cell, block, .. }) => self.emit(Event::Broke(cell, block)),
+            Some(crate::session::mining::Outcome::DebugStick { feedback, .. }) => {
+                self.debug_stick_message = feedback.message();
+            }
+            _ => {}
         }
         self.draw(world, entities);
         self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
@@ -1445,7 +1500,7 @@ impl Agent {
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
         entities.take_tridents(id, feet, shape, creative, inventory);
-        for stack in entities.take_arrow_stacks(id, feet, inventory) {
+        for stack in entities.take_arrow_stacks(id, feet, creative, inventory) {
             let left = self.session.inventory.add_stack(stack);
             if left > 0 {
                 let mut stack = stack;
@@ -1593,6 +1648,9 @@ impl Agent {
     /// The targeted enchanting table and its offers for the held item.
     fn table_offers(&self, world: &World) -> Option<(IVec3, [crate::enchant::Offer; 3])> {
         let (pos, _) = self.target(world)?;
+        if self.session.spawn_protects(pos) {
+            return None;
+        }
         let held = self.session.inventory.get(self.selected)?;
         (world.get_block(pos) == Some(Block::ENCHANTING_TABLE) && crate::enchant::table_accepts(held)).then(|| {
             (pos, crate::enchant::offers(self.session.vitals.xp.seed, held, crate::enchant::bookshelves(world, pos)))
@@ -3026,6 +3084,13 @@ mod tests {
         let mut a = Agent::new(DVec3::new(1.5, 150.0, 1.5));
         a.inventory.slots[0] = Some(Stack::new(Item::DIAMOND, 5));
         a.vitals.xp.add_levels(1);
+        a.session.protected_spawn = Some((IVec3::new(4, 151, 1), 16));
+        let err =
+            a.execute(Command::parse("anvil name Shiny rocks").unwrap(), &mut world, &mut entities, &[]).unwrap_err();
+        assert_eq!(err, "4, 151, 1 is under spawn protection");
+        assert_eq!(a.vitals.xp.level, 1);
+        assert_eq!(a.inventory.get(0), Some(Stack::new(Item::DIAMOND, 5)));
+        a.session.protected_spawn = None;
         a.execute(Command::parse("anvil name Shiny rocks").unwrap(), &mut world, &mut entities, &[]).unwrap();
         let named = a.inventory.get(0).unwrap();
         assert_eq!(named.display_name(), "Shiny rocks");
@@ -3292,6 +3357,25 @@ mod tests {
         a.inventory.slots.fill(Some(Stack::new(Item::STICK, 64)));
         assert!(a.execute(Command::Chest(true, 0), &mut world, &mut entities, &[]).is_err());
         assert_eq!(world.chest(pos).unwrap().slots[0], Some(Stack::new(Item::DIAMOND, 1)));
+    }
+
+    #[test]
+    fn a_mob_inside_spawn_can_be_used_but_cannot_pass_a_click_to_the_wall() {
+        let mut world = world();
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::new(1.5, 150., 1.5));
+        let wall = IVec3::new(5, 151, 1);
+        assert!(world.set_block(wall, Block::LOG));
+        a.session.protected_spawn = Some((wall, 16));
+        entities.spawn(crate::entity::MobKind::Cow, DVec3::new(2.5, 150.5, 1.5));
+        assert_eq!(a.session.mob_target_with(&world, &entities, 0), Some(0));
+        a.inventory.add(Block::STONE, 1);
+        assert!(a.execute(Command::Place, &mut world, &mut entities, &[]).is_err());
+        assert_eq!(world.get_block(wall - IVec3::X), Some(Block::AIR));
+        assert_eq!(a.inventory.get(0).unwrap().count, 1);
+        a.inventory.slots[0] = Some(Stack::new(Item::BUCKET, 1));
+        a.execute(Command::Place, &mut world, &mut entities, &[]).unwrap();
+        assert_eq!(a.inventory.get(0).unwrap().item, Item::MILK_BUCKET);
     }
 
     #[test]

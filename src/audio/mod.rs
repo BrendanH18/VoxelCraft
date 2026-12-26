@@ -13,6 +13,7 @@
 //! to the mixer; the device callback never synthesizes. Walking onto a block
 //! asks for its sounds ahead of time ([`Audio::prefetch_block`]).
 
+mod ambience;
 pub mod block_sounds;
 mod breeze;
 pub mod building;
@@ -60,6 +61,7 @@ use glam::{DVec3, IVec3};
 use crate::player::{HALF_WIDTH, Player};
 use crate::world::World;
 use crate::world::block::Block;
+use crate::world::terrain::Dimension;
 use dsp::Rng;
 pub use export::{export_music, export_sounds};
 use mixer::{Command, Mixer};
@@ -94,8 +96,8 @@ pub(crate) struct Synth {
 }
 
 pub struct Audio {
-    /// While a LAN world has players, every played sound is copied here for them:
-    /// (sound, position or `None` for the host's own, gain, pitch range).
+    /// Sounds for LAN guests since the last snapshot. Client effects
+    /// derived from that snapshot play through [`Audio::local_only`].
     pub tap: Option<Vec<Tapped>>,
     tx: Option<Sender<Command>>,
     /// The bank the mixer plays from; lazy sounds fill in as they're used.
@@ -115,9 +117,8 @@ pub struct Audio {
     /// v1.0 final F11: a level nobody is in is ticking; nothing it plays
     /// reaches the player (or a LAN guest's tap, or the captions).
     suppressed: bool,
-    /// v1.10 Track 1: a level the host isn't in is ticking with LAN guests
-    /// in it: what it plays reaches their tap alone.
-    away: bool,
+    /// The source of new sounds, swapped with the level's LAN tap.
+    level: Dimension,
     volume: f32,
     rng: Rng,
     // Player-state tracking for footsteps, landings, jumps and water.
@@ -133,6 +134,7 @@ pub struct Audio {
     /// The block underfoot, whose step sound footsteps play.
     ground: Option<Block>,
     ambience_timer: f64,
+    dimension_ambience: [ambience::State; mixer::MAX_OTHERS + 1],
     /// Eyes of the listeners deep in caves, where drips play.
     caves: Vec<DVec3>,
     drip_timer: f64,
@@ -143,8 +145,10 @@ pub struct Audio {
     /// v1.0 second gap round R16: Notification Time, the captions' display
     /// time multiplier.
     notification_time: f64,
-    /// The listener's eye, where sounds with no position play.
-    listener: DVec3,
+    /// The host first, then the other views. Keep full precision here for
+    /// captions and instance selection. The device uses a compact copy.
+    listeners: [(Dimension, DVec3); mixer::MAX_OTHERS + 1],
+    listener_count: usize,
     /// When this `Audio` started: captions time their sounds from it.
     clock: Instant,
     /// R16b: `BubbleColumnAmbientSoundHandler.wasInBubbleColumn`, `None`
@@ -177,7 +181,7 @@ impl Audio {
             } else {
                 voxelcraft::event_cues::Cue::BubbleColumnUpwardsInside
             };
-            self.play_event(cue, None, None);
+            self.local_only(|audio| audio.play_event(cue, None, None));
         }
     }
 
@@ -187,11 +191,43 @@ impl Audio {
         std::mem::replace(&mut self.suppressed, on)
     }
 
-    /// v1.10 Track 1: while `on`, what is played goes to the LAN guests'
-    /// tap alone (a level the host isn't in is ticking). Returns the
-    /// previous setting.
-    pub fn away(&mut self, on: bool) -> bool {
-        std::mem::replace(&mut self.away, on)
+    /// Change the level emitting sounds without moving any ears.
+    pub fn set_level(&mut self, level: Dimension) {
+        self.level = level;
+    }
+
+    pub fn listens_to(&self, level: Dimension) -> bool {
+        self.listeners[..self.listener_count].iter().any(|(d, _)| *d == level)
+    }
+
+    /// Sync every local listener together, including before the next tick
+    /// after travel. Closed captions still belong to the host's view.
+    pub fn listen<'a>(&mut self, players: impl IntoIterator<Item = (Dimension, &'a Player)>) {
+        let mut ears = [mixer::Ear::default(); mixer::MAX_OTHERS + 1];
+        let host = self.listeners[0].0;
+        let mut changed = false;
+        let mut count = 0;
+        for (ear, (level, p)) in ears.iter_mut().zip(players) {
+            let eye = p.eye();
+            *ear = mixer::Ear { level, pos: eye.as_vec3().to_array(), yaw: p.yaw };
+            changed |= self.listeners[count].0 != level;
+            self.listeners[count] = (level, eye);
+            count += 1;
+        }
+        if self.listeners[0].0 != host {
+            self.subtitles.clear();
+            self.prev_pos = None;
+            self.bubble_column = None;
+        }
+        if changed || self.listener_count != count {
+            self.caves.clear();
+            self.ambience_timer = 0.0;
+        }
+        if count < self.listener_count {
+            self.dimension_ambience[count..self.listener_count].fill_with(Default::default);
+        }
+        self.listener_count = count;
+        self.send(Command::Listeners { count: count as u8, ears });
     }
 
     /// Starts the audio thread. `volume` is the master volume (0..1);
@@ -276,7 +312,7 @@ impl Audio {
             devices,
             muted,
             suppressed: false,
-            away: false,
+            level: Dimension::default(),
             volume,
             rng: Rng::new(seed),
             was_in_water: false,
@@ -285,13 +321,15 @@ impl Audio {
             steps: StepState::default(),
             ground: None,
             ambience_timer: 0.0,
+            dimension_ambience: Default::default(),
             caves: Vec::new(),
             drip_timer: 5.0,
             hit_timer: 0.0,
             show_subtitles: false,
             subtitles: Default::default(),
             notification_time: 1.0,
-            listener: DVec3::ZERO,
+            listeners: [(Dimension::default(), DVec3::ZERO); mixer::MAX_OTHERS + 1],
+            listener_count: 1,
             clock: Instant::now(),
             bubble_column: None,
             instances: Default::default(),
@@ -317,7 +355,8 @@ impl Audio {
     ) {
         let stack = Arc::new(stack);
         self.music.set_overrides(voxelcraft::music::pack::Overrides::new(Arc::clone(&stack), registry.clone()));
-        self.stop(None, None);
+        self.stop_instances();
+        self.stop_event(None, None, None);
         self.stop_records();
         self.records = Some(record::Records::new(stack, registry));
     }
@@ -330,7 +369,8 @@ impl Audio {
         let choice = records.choose(song, &mut self.rng);
         // v1.8 Track 4: a pack's subtitle for the record's event, heard as
         // far as the record (`forJukeboxSong`: volume 4).
-        if self.show_subtitles
+        if self.level == self.listeners[0].0
+            && self.show_subtitles
             && !self.muted
             && !matches!(choice, record::Choice::Silent)
             && let Some(key) = records.subtitle(song)
@@ -348,7 +388,7 @@ impl Audio {
             record::Choice::Silent => true,
             record::Choice::File(sound) => {
                 if !self.suppressed
-                    && !self.away
+                    && self.listens_to(self.level)
                     && let Some(tx) = &self.records_tx
                 {
                     // `forJukeboxSong`: volume 4, so heard 4 times the
@@ -356,7 +396,13 @@ impl Audio {
                     let range = 4.0 * sound.attenuation as f32;
                     let feed = records.start(sound);
                     let at = (pos.as_dvec3() + DVec3::splat(0.5)).as_vec3().to_array();
-                    let start = mixer::RecordCommand::Start { id: record::id(pos), feed, gain: 1.0, pos: at, range };
+                    let start = mixer::RecordCommand::Start {
+                        id: (self.level, record::id(pos)),
+                        feed,
+                        gain: 1.0,
+                        pos: at,
+                        range,
+                    };
                     if tx.try_send(start).is_err() {
                         log::warn!("the audio thread didn't take a record");
                     }
@@ -369,7 +415,7 @@ impl Audio {
     /// v1.7 Track 4: the record at `pos` stops (level event 1011).
     pub fn stop_record(&mut self, pos: IVec3) {
         if let Some(tx) = &self.records_tx {
-            let _ = tx.try_send(mixer::RecordCommand::Stop(record::id(pos)));
+            let _ = tx.try_send(mixer::RecordCommand::Stop((self.level, record::id(pos))));
         }
     }
 
@@ -429,6 +475,14 @@ impl Audio {
         self.play_in(sound.source(), sound, pos, gain, pitch);
     }
 
+    /// Each client produces these sounds itself. Keep the current level's
+    /// queued gameplay sounds intact, including when there is no local ear.
+    pub fn local_only(&mut self, play: impl FnOnce(&mut Self)) {
+        let tap = self.tap.take();
+        play(self);
+        self.tap = tap;
+    }
+
     /// v1.7: hands LAN guests a sound without playing it here: a record
     /// note under a record this game's resource packs replaced, which the
     /// guests, with their own packs, still hear.
@@ -465,18 +519,20 @@ impl Audio {
         {
             tap.push((sound, pos, gain, pitch, source));
         }
-        if self.away {
+        // Every attended level has its own LAN tap. Only levels with a
+        // local view also send their sounds to this computer's speakers.
+        if !self.listens_to(self.level) {
             return;
         }
-        if self.show_subtitles && !self.muted && gain > 0.0 {
+        if self.level == self.listeners[0].0 && self.show_subtitles && !self.muted && gain > 0.0 {
             let time = self.clock.elapsed().as_secs_f64();
             // v1.6 Track 4: a pack that registers the event anew gives its
             // own caption, or none.
             match self.pack.as_ref().and_then(|p| p.subtitle(sound)) {
-                None => self.subtitles.play(sound, pos.unwrap_or(self.listener), pos.is_none(), gain, time),
+                None => self.subtitles.play(sound, pos.unwrap_or(self.listeners[0].1), pos.is_none(), gain, time),
                 Some(Some(key)) => {
                     let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
-                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listener), pos.is_none(), gain, time)
+                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listeners[0].1), pos.is_none(), gain, time)
                 }
                 Some(None) => {}
             }
@@ -512,6 +568,7 @@ impl Audio {
                     let range = gain.max(1.0) * attenuation;
                     let pos = pos.map(|p| p.as_vec3().to_array());
                     self.send(Command::PlayPack {
+                        level: self.level,
                         buf,
                         generation,
                         gain,
@@ -526,7 +583,7 @@ impl Audio {
             }
         }
         let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { sound, variant, gain, pitch, source, pos, range, event: None };
+        let play = Command::Play { level: self.level, sound, variant, gain, pitch, source, pos, range, event: None };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {
             // First use: the audio thread renders it, then plays it.
             self.request(Synth { sound, play: Some(play) });
@@ -549,7 +606,7 @@ impl Audio {
     ) {
         let variant = self.rng.next_u32();
         let pos = pos.map(|p| p.as_vec3().to_array());
-        let play = Command::Play { sound, variant, gain, pitch, source, pos, range, event };
+        let play = Command::Play { level: self.level, sound, variant, gain, pitch, source, pos, range, event };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {
             self.request(Synth { sound, play: Some(play) });
         } else {
@@ -576,7 +633,8 @@ impl Audio {
         file.pitch *= pitch;
         let feed = records.start(file);
         let pos = pos.map(|p| p.as_vec3().to_array());
-        if tx.try_send(mixer::RecordCommand::Play { feed, gain, source, pos, range, event }).is_err() {
+        if tx.try_send(mixer::RecordCommand::Play { level: self.level, feed, gain, source, pos, range, event }).is_err()
+        {
             log::warn!("the audio thread didn't take a sound");
         }
     }
@@ -587,7 +645,8 @@ impl Audio {
     /// carries it farther and no louder, and the pitch stays within 0.5 to
     /// 2. An event neither the game nor a pack has is silent.
     pub fn play_named(&mut self, source: SoundSource, event: &str, pos: Option<DVec3>, volume: f32, pitch: f32) {
-        if self.suppressed || self.away || !volume.is_finite() || volume <= 0.0 || !pitch.is_finite() {
+        if self.suppressed || !self.listens_to(self.level) || !volume.is_finite() || volume <= 0.0 || !pitch.is_finite()
+        {
             return;
         }
         if pos.is_some_and(|p| !p.is_finite()) {
@@ -613,7 +672,7 @@ impl Audio {
             return;
         }
         let range = loudness.max(1.0) * distance;
-        if self.show_subtitles && !self.muted {
+        if self.level == self.listeners[0].0 && self.show_subtitles && !self.muted {
             let time = self.clock.elapsed().as_secs_f64();
             // A pack that registers the event anew gives its caption, or
             // none.
@@ -621,7 +680,7 @@ impl Audio {
                 Some(key) => (key.map(|k| voxelcraft::resource_pack::lang::text(k, k).into_owned()), None),
                 None => (None, own),
             };
-            self.subtitles.play_named(text, own, range, pos.unwrap_or(self.listener), pos.is_none(), time);
+            self.subtitles.play_named(text, own, range, pos.unwrap_or(self.listeners[0].1), pos.is_none(), time);
         }
         if self.muted || self.tx.is_none() {
             return;
@@ -638,7 +697,17 @@ impl Audio {
                 let generation = self.pack.as_ref().map_or(0, |s| s.generation);
                 let pos = pos.map(|p| p.as_vec3().to_array());
                 let (gain, pitch) = (loudness, pitch * p);
-                self.send(Command::PlayPack { buf, generation, gain, pitch, source, pos, range, event: tag });
+                self.send(Command::PlayPack {
+                    level: self.level,
+                    buf,
+                    generation,
+                    gain,
+                    pitch,
+                    source,
+                    pos,
+                    range,
+                    event: tag,
+                });
             }
             pack::Choice::Stream(file) => self.play_stream(file, source, pos, volume, pitch, tag),
         }
@@ -649,19 +718,22 @@ impl Audio {
         let event = voxelcraft::resource_pack::sounds::full(event);
         // Several of the game's sounds can stand for one event.
         if let Some(java) = event.strip_prefix("minecraft:") {
+            if let Some(sound) = ambience::fallback(java) {
+                self.stop(source, Some(sound));
+            }
             for sound in Sound::all().filter(|s| s.java_event().as_deref() == Some(java)) {
                 self.stop(source, Some(sound));
             }
         }
         if let Some(number) = self.pack.as_ref().and_then(|p| p.number(&event)) {
-            self.stop_event(source, Some(mixer::Event::Named(number)));
+            self.stop_event(Some(self.level), source, Some(mixer::Event::Named(number)));
         }
     }
 
-    fn stop_event(&mut self, source: Option<SoundSource>, event: Option<mixer::Event>) {
-        self.send(Command::Stop { source, sound: event });
+    fn stop_event(&mut self, level: Option<Dimension>, source: Option<SoundSource>, event: Option<mixer::Event>) {
+        self.send(Command::Stop { level, source, sound: event });
         if let Some(tx) = &self.records_tx {
-            let _ = tx.try_send(mixer::RecordCommand::StopPlayed { source, event });
+            let _ = tx.try_send(mixer::RecordCommand::StopPlayed { level, source, event });
         }
     }
 
@@ -831,8 +903,23 @@ impl Audio {
     /// Fades out the world's ambience and lifts underwater muffling (back
     /// to the title screen).
     pub fn leave_world(&mut self) {
+        // The title screen reuses this mixer. The next save may open
+        // at identical coordinates and with the same level key.
+        self.stop_event(None, None, None);
+        self.level = Dimension::default();
+        self.listeners.fill((self.level, DVec3::ZERO));
+        self.listener_count = 1;
+        self.send(Command::Listeners { count: 1, ears: [mixer::Ear::default(); mixer::MAX_OTHERS + 1] });
+        self.prev_pos = None;
+        self.steps = StepState::default();
+        self.bubble_column = None;
+        self.caves.clear();
+        self.ambience_timer = 0.0;
+        self.suppressed = false;
+        self.tap = None;
         self.subtitles.clear();
         self.music.set_context(Context::default());
+        self.dimension_ambience = Default::default();
         self.muffle = 0.0;
         self.send(Command::Muffle(0.0));
         self.send(Command::Ambience { wind: 0.0, cave: 0.0, rain: 0.0 });
@@ -843,15 +930,18 @@ impl Audio {
 
     /// v1.7 Track 6: `/stopsound` on this computer ([`Command::Stop`]).
     pub fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
-        self.instances.silence(source, sound);
-        self.stop_event(source, sound.map(Into::into));
+        self.instances.silence(self.level, source, sound);
+        self.stop_event(Some(self.level), source, sound.map(Into::into));
     }
 
     /// v1.8 Track 6: `/stopsound` on the music stream: the playing track
     /// ends at once, if it is `event`'s (a Java id without `minecraft:`)
     /// or for any with `None`, and the music waits as after a track ends.
     pub fn stop_music(&self, event: Option<&str>) {
-        self.music.stop(event);
+        // A stop addressed to another level leaves the host's stream alone.
+        if self.level == self.listeners[0].0 {
+            self.music.stop(event);
+        }
     }
 
     pub fn ui_click(&mut self) {
@@ -885,31 +975,24 @@ impl Audio {
         }
     }
 
-    /// Update once per frame even while the simulation is paused. The host
-    /// chooses the shared stream; underwater music requires an ocean biome.
+    /// The primary player's biome and dimension choose the shared stream.
     pub fn update_music(&self, player: &Player, world: &World, creative: bool, dragon: bool, credits: bool) {
-        let column = world.generator.column(player.pos.x.floor() as i32, player.pos.z.floor() as i32);
-        self.music.set_context(Context {
+        use crate::world::terrain::Biome;
+        let at = player.eye().floor().as_ivec3();
+        let biome = Biome::from_name(world.biome_name_at(at)).unwrap_or_else(|| world.biome_at(at));
+        let context = Context {
             title: false,
             credits,
             dimension: world.generator.dimension,
             creative,
             underwater: player.head_in_water(world),
-            biome: column.biome,
-            nether: world
-                .generator
-                .nether_biome_at(player.pos.floor().as_ivec3())
+            biome,
+            nether: biome
+                .nether()
                 .map_or(voxelcraft::music::Situation::NetherWastes, voxelcraft::music::Situation::nether),
             dragon,
-        });
-        // v1.0 final Track F4: `Minecraft.getMusicVolume`, the camera's
-        // `EnvironmentAttributes.MUSIC_VOLUME` (26.3: 0 in the pale garden,
-        // `OverworldBiomes.darkForest(.., true)`, 1 elsewhere), which
-        // `MusicManager.fadePlaying` fades the current track towards.
-        // Nothing else (a playing jukebox included) changes it.
-        let pale = world.generator.dimension == crate::world::terrain::Dimension::Overworld
-            && column.biome == crate::world::terrain::Biome::PaleGarden;
-        self.music.set_gain(if pale { 0.0 } else { 1.0 });
+        };
+        self.music.set_context(context);
     }
 
     /// Toggles mute; returns whether sound is now muted.
@@ -958,32 +1041,37 @@ impl Audio {
             state.next_step = state.move_dist.floor() + 1.0;
             let ground = if climbing && supporting == Block::AIR { world.get_block(feet) } else { Some(supporting) };
             let Some(ground) = ground else { return };
+            // Every screen derives footsteps from player positions and
+            // the block underfoot. Keep sending strokes: replicas have
+            // neither fluid contact nor the velocity for their volume.
             if player.in_water {
                 stroke(self);
-                self.muffled_step(ground, at);
-            } else {
+                self.local_only(|audio| audio.muffled_step(ground, at));
+                return;
+            }
+            self.local_only(|audio| {
                 // `getPrimaryStepSoundBlockPos`: a block above the one walked
                 // on in `#inside_step_sound_blocks` or
                 // `#combination_step_sound_blocks` steps instead.
                 let above = world.get_block(below + IVec3::Y).unwrap_or(Block::AIR);
                 let step = voxelcraft::entity::mob_steps::player_step(ground, above);
-                self.block_sound(step.primary, BlockCue::Step, at, 1.0, SoundSource::Players);
+                audio.block_sound(step.primary, BlockCue::Step, at, 1.0, SoundSource::Players);
                 if step.muffled_ground {
-                    self.muffled_step(ground, at);
+                    audio.muffled_step(ground, at);
                 }
                 // `shouldPlayAmethystStepSound`: at most once a second on
                 // `#crystal_sound_blocks`, louder the longer it goes on.
-                let now = self.clock.elapsed().as_secs_f64();
+                let now = audio.clock.elapsed().as_secs_f64();
                 if step.crystal && now >= state.crystal_at + 1.0 {
                     let ticks = ((now - state.crystal_at) * 20.0).min(1.0e6);
                     state.crystal = (state.crystal * 0.997f32.powf(ticks as f32) + 0.07).min(1.0);
-                    let pitch = 0.5 + state.crystal * self.uniform() * 1.2;
+                    let pitch = 0.5 + state.crystal * audio.uniform() * 1.2;
                     let volume = 0.1 + state.crystal * 1.2;
                     let cue = voxelcraft::event_cues::Cue::AmethystChime;
-                    self.play_event_with(cue, at, Some(SoundSource::Players), volume, pitch);
+                    audio.play_event_with(cue, at, Some(SoundSource::Players), volume, pitch);
                     state.crystal_at = now;
                 }
-            }
+            });
         } else if player.in_water {
             state.next_step = state.move_dist.floor() + 1.0;
             stroke(self);
@@ -1033,31 +1121,19 @@ impl Audio {
     /// Per-frame update from the player's state: listener position,
     /// footsteps, jumps, landings, water entry, underwater muffling and
     /// ambience. `rain` is how hard it's raining where the player stands
-    /// (0..1). `others` are the split-screen players and the rain at each:
-    /// sounds near any of them are heard as if by the nearest ear (beyond the
-    /// first few are ignored), and they share the speakers' ambience and
-    /// muffling.
-    pub fn update(&mut self, player: &Player, world: &World, rain: f32, others: &[(&Player, f32)], dt: f64) {
+    /// (0..1). Each split-screen player supplies their world and local rain.
+    /// Each voice uses the loudest ear in its level. The speakers share
+    /// ambience and muffling.
+    pub fn update(&mut self, player: &Player, world: &World, rain: f32, others: &[(&Player, &World, f32)], dt: f64) {
+        let listeners = || std::iter::once((player, world, rain)).chain(others.iter().copied());
+        self.listen(listeners().map(|(p, w, _)| (w.generator.dimension, p)));
+        self.level = world.generator.dimension;
         if self.tx.is_none() {
             return;
         }
-        let eye = player.eye();
-        self.listener = eye;
-        let pos = eye.as_vec3().to_array();
-        self.send(Command::Listener { pos, yaw: player.yaw });
-        let mut ears = [[0.0; 4]; mixer::MAX_OTHERS];
-        for (o, (p, _)) in ears.iter_mut().zip(others) {
-            let e = p.eye().as_vec3();
-            *o = [e.x, e.y, e.z, p.yaw];
-        }
-        let count = others.len().min(mixer::MAX_OTHERS) as u8;
-        self.send(Command::Others { count, ears });
-        self.instances.set_others(others.iter().map(|(p, _)| p.eye()));
-
-        let listeners = || std::iter::once((player, rain)).chain(others.iter().copied());
         // Fully muffled only when everyone is underwater, so one diver
         // doesn't deafen the others.
-        let wet = listeners().filter(|(p, _)| p.head_in_water(world)).count();
+        let wet = listeners().filter(|&(p, world, _)| p.head_in_water(world)).count();
         let muffle = wet as f32 / (1 + others.len()) as f32;
         if muffle != self.muffle {
             self.muffle = muffle;
@@ -1108,11 +1184,14 @@ impl Audio {
             self.ambience_timer = 0.5;
             self.caves.clear();
             let (mut wind, mut cave, mut rain) = (0.0f32, 0.0f32, 0.0f32);
-            for (p, rain_here) in listeners() {
+            let mut caption_rain = 0.0f32;
+            for (p, world, rain_here) in listeners() {
                 let eye = p.eye();
                 let underwater = p.head_in_water(world);
                 let (w, c, covered) = ambience(eye, world);
-                if c > 0.5 {
+                // Positional drips, like captions, still come from the
+                // host's level. A shared loop uses each view's own world.
+                if c > 0.5 && world.generator.dimension == self.level {
                     self.caves.push(eye);
                 }
                 wind = wind.max(if underwater { w * 0.3 } else { w });
@@ -1128,13 +1207,16 @@ impl Audio {
                         1.0
                     };
                 rain = rain.max(r);
+                if world.generator.dimension == self.level {
+                    caption_rain = caption_rain.max(r);
+                }
             }
             self.send(Command::Ambience { wind, cave, rain });
             // Java's rain plays `weather.rain` again and again around the
             // player; the loop here refreshes its caption instead.
-            if rain > 0.05 && self.show_subtitles && !self.muted {
+            if caption_rain > 0.05 && self.show_subtitles && !self.muted {
                 let time = self.clock.elapsed().as_secs_f64();
-                self.subtitles.play(Sound::Rain, self.listener, true, rain, time);
+                self.subtitles.play(Sound::Rain, self.listeners[0].1, true, caption_rain, time);
             }
         }
         if !self.caves.is_empty() {
@@ -1147,7 +1229,7 @@ impl Audio {
                     self.rng.range(1.0, 5.0) as f64,
                     self.rng.range(-8.0, 8.0) as f64,
                 );
-                self.play(Sound::Drip, Some(eye + off), 0.7, (0.85, 1.15));
+                self.local_only(|audio| audio.play(Sound::Drip, Some(eye + off), 0.7, (0.85, 1.15)));
             }
         }
     }
@@ -1167,15 +1249,22 @@ fn ground_block(player: &Player, world: &World) -> Option<Block> {
 /// Wind and cave ambience levels (0..1) at the listener, and whether
 /// something overhead shelters it.
 fn ambience(eye: DVec3, world: &World) -> (f32, f32, bool) {
-    // The Nether is one huge cave.
-    if world.generator.dimension == crate::world::terrain::Dimension::End {
+    // Inline types choose their ambient sounds explicitly, including
+    // silence. Shelter still changes the sound of the rain.
+    let d = world.generator.dimension;
+    if d == crate::world::terrain::Dimension::End {
         return (0.0, 0.0, false);
     }
-    if world.generator.dimension == crate::world::terrain::Dimension::Nether {
+    if d == crate::world::terrain::Dimension::Nether {
         return (0.0, 1.0, true);
     }
     let p = eye.floor().as_ivec3();
     let covered = (1..=32).any(|dy| world.get_block(p + IVec3::Y * dy).is_some_and(|b| b.is_opaque()));
+    // Named Nether levels already have their biome loops. A named End
+    // type can still have weather outside the End, so keep its shelter.
+    if d.visuals().inline || d.skybox() != crate::world::terrain::Dimension::Overworld {
+        return (0.0, 0.0, covered);
+    }
     let surface = world.generator.column(p.x, p.z).height;
     let depth = (surface - p.y) as f32;
     let cave = if covered { ((depth - 4.0) / 12.0).clamp(0.0, 1.0) } else { 0.0 };

@@ -259,32 +259,22 @@ tickets ([record](verification/2026-11-28-v1.0-final-f11-dimensions.md)).
 `ENDER_PEARL`, and a loading-only ticket for work waiting on ground) and
 its `emptyTime`. `World::set_tickets` makes their simulation levels part
 of the world's activity (`is_entity_ticking`, `is_block_ticking`) and
-their loading levels part of what streams. `World::set_background(true)`
-takes the host's view out of the world: nothing outside the tickets
-loads or stays loaded, nothing is meshed, and `World::update_background`
-streams it without a host position. `simulation::tick_unattended_world_rules`
-is the world part of a tick with no players.
+their loading levels part of what streams. A background world has no
+host camera. In an empty level only tickets keep chunks loaded.
+`simulation::tick_unattended_world_rules` runs the world part of its tick.
 
-The game keeps the host's level where it always was (`Game::world`,
-`Game::mobs.entities`) and every other dimension that has been loaded as
-a background `app::levels::Level` with its own `World`, `Entities`,
-tickets and empty time. The choice was between factoring a level tick out
-of `Game::tick` and swapping each background level into those fields
-around a player-free tick; the swap was taken because the entity events
-(explosions, mob griefing, villagers' doors and farms, the dragon, pearls,
-portal departures) are handled by `Game` methods that read and write
-`self.world` and `self.mobs.entities`, and a swap runs exactly the code the
-host's level runs. `Game::with_level` swaps a level in (the game-wide maps
-and loot sequences stay put), sets `Game::unattended` and suppresses the
-audio; `Game::tick_unattended` runs the level's tick; every use of the host
-or the other players in that path is gated on `unattended` (nobody is
-targeted, hurt by blasts, given beacon or conduit power, or seated; no
-natural spawning). Levels tick in Java's order around the host's: those
-before it, the host's own tick, those after it. Travelling to a loaded
-background level swaps it in for good; the level left becomes a
-background level. Saving writes every level's records and level file.
-A LAN client runs no background levels (the host's world is its world);
-guests stay in the host's dimension.
+The host's level lives in `Game::world` and `Game::mobs.entities`.
+Each other open [level](../src/app/levels.rs) owns its own world,
+entities, players, tickets and empty timer. `Game::with_level` swaps
+the selected level into those fields so the same code can handle
+explosions, mob griefing, villagers, portals and other events everywhere.
+The map store and loot sequences belong to the whole game and stay put.
+
+`Game::unattended` means the host is elsewhere. A level can still have
+controller, CLI or LAN players. They interact, ride vehicles and receive
+events there. A host trip makes the swap permanent, leaving the old
+level running in the background. Saving covers all open levels. A LAN
+client only runs the level occupied by its player.
 
 v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
 `Game::with_level` keeps the level it holds aside in `Game::across`
@@ -296,7 +286,60 @@ another level wait in `Across::deferred` until the top level, where
 every level is in place and every guest is among the peers. Levels the
 host isn't in read the host's position only through `Game::host_here`.
 The game time and `/schedule` go forward once a tick in the Overworld's
-tick (`ServerLevel.tickTime`), whichever level the host is in.
+tick (`ServerLevel.tickTime`). The host's level does that work if the
+Overworld hasn't opened yet.
+
+### Pack levels and independent players (v1.15)
+
+A [dimension definition](custom-dimensions.md) answers three questions.
+
+- Which level owns this position? Use the exact `Dimension` for player
+  locations, tickets, maps, commands, save paths and packets. A host and
+  an agent can edit the same coordinates in two different worlds.
+- Which terrain makes this column? A sibling generator keeps the seed,
+  generation version and root options. Its own `terrain_options` and
+  `Dimension::shape()` select the land and biome source.
+- What happens here? Read the dimension type's rules. For example a
+  portal scales coordinates between types and then clamps them against
+  the **destination** level's border. Only the built-in Overworld gets
+  its special spawners.
+
+The [catalog](../src/world/custom_dimension/mod.rs) validates the whole
+selection before opening a world. A running world has at most 16 extra
+levels and 60,000 bytes of resolved definitions. Changing these requires
+reopening the world. The immutable handles used in memory belong to
+the process. Files and packets use names for custom levels. Separate
+storage for references to a missing pack lets a map or compass outlive
+that pack without making the level available to a command. The title
+screen can validate a proposed selection without allocating handles.
+
+[Level loading](../src/app/levels.rs) and [the command
+adapter](../src/app/server_commands.rs) use the same loader. A command
+can open a level while the server already borrows the live ones. The
+adapter holds newly opened levels in stable slots until the command
+returns, then moves them into the game. Tickets and players determine
+which columns load. Ticks and selectors visit the three built-in levels
+first, then resource keys ordered by path and namespace. A level opened
+after its turn waits until the next tick.
+
+Sibling worlds share [one worker pool](../src/workers.rs). Each level
+owns its generator and result queue. A queued job carries a weak
+reference, so closing a level discards pending work without closing
+the queues of its siblings. A save waits for each background level's
+region writes before replacing the level file. Any failure reaches the
+game's save error even when the host's own level saved successfully.
+
+[Player travel](../src/app/guest_travel.rs) moves a player and their
+session from the source into a pending trip, then into the destination
+when the ground is ready. Commands, controller input and CLI observations
+look up the player's level first. During travel, world interactions wait.
+For a [mounted party](../src/app/guest_travel/vehicles.rs), the source
+holds the vehicle, passengers and cargo until the destination is ready.
+Saving while they wait records the party together at the entrance.
+[Sound listeners](../src/app/sound_instances.rs) pair each local view
+with the level that owns it. A network guest gets events from that
+level's queue. The player can leave the host's view and continue to
+hear the world they occupy.
 
 ## Code layout
 
@@ -2203,6 +2246,28 @@ Used (2026-12-23, the [track records](roadmap.md#v114-plan-2026-12-22)):
 - Entity shader materials 12 (see-through layers) and 13 (name tags).
 - No item ID. The Nether's and the End's biomes and The Void joined the end of
   `Biome`, which saves store by name.
+
+## v1.15 ID reservations
+
+The [player-made worlds work](roadmap.md#v115-proposal) starts from
+`41ace746`. The following ranges follow the IDs actually used by v1.14.
+The three high test shapes at 32765–32767 and the mod ranges stay separate.
+
+| Block states | Items | Texture layers | LAN tags | Use |
+| --- | --- | --- | --- | --- |
+| 32704–32705 | — | 5705–5736 shared by these five blocks | — | Barrier, dry and wet |
+| 32706–32737 | — | — | — | Light, 16 levels dry then wet |
+| 32738 | — | — | — | Structure void |
+| 32739–32742 | — | — | 40 | Structure block, Save, Load, Corner and Data |
+| 32743–32754 | — | — | 41 | Jigsaw, twelve orientations |
+| — | 2296 | 5737 reserved, unused | — | [Debug stick](verification/2026-12-24-v1.15-debug-stick.md), using the stick sprite |
+| — | — | — | 43 | Custom dimension definitions |
+
+Protocol 25 covers the new packets and entity data together. Entity shader
+materials 14–17 are reserved for display entities. The command-only giant
+uses mob index 89, appended after Frostbite in `MobKind::ALL`. Custom dimension IDs
+are namespaced strings in saves. The built-in dimensions keep their names,
+folders and numeric codes.
 
 ## Assessment branch ID reservations
 

@@ -52,6 +52,7 @@ mod in_bed;
 mod item_review;
 mod item_scene;
 mod items;
+mod jigsaw_edit;
 mod keys;
 mod lan;
 mod levels;
@@ -106,6 +107,7 @@ mod spectator;
 mod split;
 mod startup;
 mod statistics;
+mod structure_block_edit;
 // v1.12 Track 2.
 mod suggestions;
 mod tab_list;
@@ -229,6 +231,17 @@ pub(crate) enum Container {
     Mod(u32),
 }
 
+/// Steps in a scripted screenshot. A redraw can happen without a tick,
+/// and a tick can change a block after the frame has streamed its meshes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScreenshotState {
+    Setup,
+    Pressed(u64),
+    Settling,
+    Ready,
+    Requested,
+}
+
 struct Game {
     /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
     loading: Option<loading::Overlay>,
@@ -275,13 +288,8 @@ struct Game {
     /// v1.14 Track 7: what the host's view keeps between ticks, the nausea
     /// and portal warp (Distortion Effects) and the messages among it.
     view: view::View,
-    /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
-    /// bar's world darkening.
-    lightmap_clock: voxelcraft::atmosphere::LightmapClock,
-    /// v1.0 R15b: the End's flashes (`EndFlashState`).
-    end_flash: voxelcraft::atmosphere::EndFlash,
-    /// R16c: ticks until the last End flash's sound (`playDelayed(…, 30)`).
-    end_flash_sound: Option<u8>,
+    /// The current level's End sky flashes and their delayed sound.
+    end_flash: split::LevelFlash,
     /// Shift / Ctrl state (shift-click, Ctrl+Q, sneak-placing).
     modifiers: winit::keyboard::ModifiersState,
     mouse_grabbed: bool,
@@ -293,8 +301,6 @@ struct Game {
     hardcore: bool,
     /// v1.0 R2: the host's health hearts (`Hud`'s blink and tick count).
     hearts: hearts::Hearts,
-    /// v1.0 R2: each agent's hearts, for the split-screen views.
-    seat_hearts: std::collections::HashMap<String, hearts::Hearts>,
     /// Java's `DifficultyLocked`: the Options screen's lock was used.
     difficulty_locked: bool,
     /// v1.0 R17d: Java's `allowCommands` (`level.dat`): whether the
@@ -345,9 +351,6 @@ struct Game {
     clock: crate::simulation::FixedClock,
     previous_eye: DVec3,
     rendered_eye: DVec3,
-    /// Each split-screen view's atmosphere state (v0.18 Track 8): the
-    /// biome blend Java's fog reads, its rain fog and water vision.
-    atmosphere_views: std::cell::RefCell<Vec<split::ViewAtmosphere>>,
     /// Fraction of the day: 0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight.
     day_time: f64,
     /// Completed daylight cycles for `/time query day`.
@@ -370,8 +373,12 @@ struct Game {
     /// v1.0 second gap round R8b: ticks into the elder guardian's curse
     /// before the host's eyes (`ElderGuardianParticle`), while it shows.
     elder_curse: Option<u32>,
-    /// Shared Overworld spawn changed by `/setworldspawn`.
+    /// Shared spawn changed by `/setworldspawn`. A missing level falls back
+    /// to the Overworld without overwriting the saved pack key.
     world_spawn: glam::IVec3,
+    world_spawn_dimension: Dimension,
+    missing_world_spawn_dimension: Option<Box<str>>,
+    world_spawn_angle: [f32; 2],
     weather: weather::Weather,
     /// Surface Detail's wet ground and settled snow, eased toward the weather.
     weathering: crate::render::look::Weathering,
@@ -410,7 +417,7 @@ struct Game {
     /// v1.0 gap track 6: `--item-review`'s contact sheets in progress.
     item_review: Option<item_review::ItemReview>,
     panorama_face: Option<usize>,
-    screenshot_state: u32,
+    screenshot_state: ScreenshotState,
     /// When `--screenshot` first found streaming settled (see [`SCREENSHOT_FLUID_WAIT`]).
     screenshot_settled: Option<Instant>,
     open_trading: bool,
@@ -435,8 +442,8 @@ struct Game {
     brush_scene: Vec<(IVec3, IVec3, u8)>,
     /// R8b: `--gateway-age`, applied once the screenshot's world settles.
     gateway_age: Option<u64>,
-    /// `--turn`: degrees per second, and the yaw of the captured frame.
-    turn: Option<(f32, Option<f32>)>,
+    /// `--turn`: camera turn in degrees per second into the captured frame.
+    turn: Option<f32>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -471,7 +478,7 @@ struct Game {
     dropped: Vec<std::path::PathBuf>,
     /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
     /// (the game's tune stays silent there).
-    pack_records: Vec<glam::IVec3>,
+    pack_records: Vec<(Dimension, glam::IVec3)>,
     /// v1.8 Track 4 (DEF-05): Java's `SystemToast` over the game (a pack
     /// copy failure from the pause menu's Resource Packs screen).
     system_toast: Option<gui::SystemToast>,
@@ -500,6 +507,9 @@ struct Game {
     /// The overworld's furnaces, chests and items while the player is in
     /// the Nether (saved in the root level file).
     overworld_props: std::collections::BTreeMap<String, String>,
+    /// Read once along with saved tickets. A loaded level's live border
+    /// always takes precedence, even during a background tick.
+    unopened_nether_border: crate::world::border::WorldBorder,
     /// Travelling: where the player goes once the ground there has loaded.
     arrival: Option<dimension::Arrival>,
     /// v1.0 gap Track 8b: the server's Nether portal countdown (Java's
@@ -591,9 +601,8 @@ struct Game {
     /// v1.12 Track 1: every level's players as one server's
     /// ([`across_levels`]).
     across: across_levels::Across,
-    /// v1.14 Track 4: each dimension's sleepers (`ServerLevel.sleepStatus`),
-    /// in [`levels::order`].
-    sleepers: [voxelcraft::simulation::sleep::SleepStatus; 3],
+    /// Each dimension's sleepers (`ServerLevel.sleepStatus`).
+    sleepers: std::collections::HashMap<Dimension, voxelcraft::simulation::sleep::SleepStatus>,
     /// v1.14 Track 7: "Saving world" while the world saves.
     saving: saving::Indicator,
     /// `--show`'s list, and the frames it has run for.
@@ -723,6 +732,7 @@ impl App {
         let mut game = Game::start(shell, &self.args, &self.saves_dir, "lan-client", None, startup::WorldData::guest());
         game.lan.client = Some(connection);
         game.lan.profile = profile;
+        game.session.profile_uuid = voxelcraft::waypoints::player_uuid(&game.lan.profile);
         game.arrival = None;
         game.placed = true;
         game.world =
@@ -780,17 +790,28 @@ fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
 
 /// Use the exact level we checked. A second read could fail after the
 /// check and turn a damaged save into a new world.
-fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, String> {
+fn read_level(storage: &Storage, replacing: bool) -> Result<Option<LevelInfo>, startup::OpenFailure> {
+    use startup::OpenFailure::{Access, Level};
+    let stage = storage.dir().join(startup::STAGING);
+    if crate::world::storage::is_link(&stage) {
+        return Err(Access(format!("The replacement folder {} is a link.", stage.display())));
+    }
+    if stage.join(crate::world::storage::LEVEL_FILE).try_exists().map_err(|e| Access(e.to_string()))? {
+        return Err(Access(format!(
+            "A previous replacement stopped before finishing. Back up this folder and recover the files in {} before opening the world.",
+            stage.display()
+        )));
+    }
     if replacing {
         return Ok(None);
     }
     if storage.has_chunks_without_level() {
-        return Err("its level file is missing".into());
+        return Err(Level("its level file is missing".into()));
     }
     if !storage.exists() {
         return Ok(None);
     }
-    storage.load_level().map(Some).map_err(|e| format!("its level file is unreadable ({e})"))
+    storage.load_level().map(Some).map_err(|e| Level(format!("its level file is unreadable ({e})")))
 }
 
 /// v1.11 Track 0: the window's renderer, which a dedicated server
@@ -1438,6 +1459,7 @@ impl Game {
     fn into_shell(self) -> Shell {
         let shell = self.release_world();
         voxelcraft::datapack::active::reset();
+        crate::world::custom_dimension::Registry::default().install();
         shell
     }
 
@@ -2066,42 +2088,33 @@ impl Game {
             return;
         }
         let keep_inventory = self.gamerules.bool("keep_inventory");
-        // A Nether respawn anchor: wait for its chunk, then stand beside it.
-        if let Some(anchor) = self.session.spawn_anchor {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            if self.dimension == Dimension::Nether {
-                self.arrival = Some(dimension::Arrival::Anchor(anchor));
-            } else {
-                self.switch_dimension(Dimension::Nether, dimension::Arrival::Anchor(anchor));
+        // An ordinary local respawn loads the bed immediately. Anchors and
+        // changes of level wait for the arrival, as does a death in transit.
+        let here = self.session.player.pos;
+        if self.arrival.is_none()
+            && self.session.spawn_anchor.is_none()
+            && self.session.respawn_dimension(self.world_spawn_dimension) == self.dimension
+        {
+            if let Some((at, yaw, missing)) = self.respawn_point_of(&lan::PlayerRef::Host) {
+                if missing {
+                    self.show_popup(dimension::NO_RESPAWN_BLOCK);
+                }
+                self.session.respawn(at, yaw, keep_inventory);
+                self.grab_after_respawn();
+                return;
             }
-            self.grab_after_respawn();
-            return;
+            // The missing block was forgotten. Go on to the global spawn.
+            self.show_popup(dimension::NO_RESPAWN_BLOCK);
         }
-        if self.dimension != Dimension::Overworld {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            self.switch_dimension(Dimension::Overworld, dimension::Arrival::Respawn);
-            self.grab_after_respawn();
-            return;
-        }
-        // Still arriving (a death while travelling): the world isn't in, so
-        // the bed can't be checked yet. Respawn here and let the arrival
-        // wait for the bed's chunk, replacing any portal arrival.
-        if self.arrival.is_some() {
-            let here = self.session.player.pos;
-            self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
-            self.arrival = Some(dimension::Arrival::Respawn);
-            self.grab_after_respawn();
-            return;
-        }
-        let (at, yaw) = self.respawn_point();
-        self.session.respawn(at, yaw, keep_inventory);
+        let (to, arrival) = self.respawn_trip(true);
+        self.session.respawn(here, voxelcraft::session::DEFAULT_SPAWN_YAW, keep_inventory);
+        self.switch_dimension(to, arrival);
         self.grab_after_respawn();
     }
 
     fn set_mode(&mut self, mode: GameMode) {
         self.session.set_mode(mode);
+        self.sync_host_operator();
         self.body.actions.reset();
         self.session.cancel_consumption();
         self.show_popup(&format!("{} mode", capitalize(mode.name())));
@@ -2356,7 +2369,7 @@ impl Game {
     fn ride_minecarts(&mut self, input: crate::player::MoveInput) {
         // v1.11 Track 0: a dedicated server has no host riding or pushing,
         // and a host a desktop save left seated rides nothing there.
-        let host = self.has_host();
+        let host = self.host_here();
         for m in &mut self.mobs.entities.mobs {
             if let Some(s) = &mut m.mount
                 && let Some(id) = s.rider
@@ -2508,35 +2521,37 @@ impl Game {
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
         // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
         // pack's choice instead, until its jukebox stops.
-        // v1.10 Track 1: a level the host isn't in (one its LAN guests play
-        // in) leaves the host's record streams alone; its guests get the
-        // notes through the level's own tap.
+        // A pack stream belongs to the jukebox in this particular level.
+        // Guests still get the notes through their level's own LAN tap.
         let host_here = !self.unattended;
-        for (pos, song) in self.world.records_started.iter().filter(|_| host_here) {
+        let here = self.dimension;
+        let viewed = self.audio.listens_to(here);
+        for (pos, song) in self.world.records_started.iter().filter(|_| viewed) {
             let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
-            self.pack_records.retain(|p| p != pos);
+            self.pack_records.retain(|&key| key != (here, *pos));
             if self.audio.start_record(*pos, id) {
-                self.pack_records.push(*pos);
+                self.pack_records.push((here, *pos));
             }
         }
         let world = &self.world;
         let audio = &mut self.audio;
-        if host_here {
-            self.pack_records.retain(|&p| {
-                let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
-                if !playing {
-                    audio.stop_record(p);
-                }
-                playing
-            });
-        }
+        self.pack_records.retain(|&(level, p)| {
+            if !audio.listens_to(level) {
+                return false;
+            }
+            if level != here || world.jukebox(p).is_some_and(|j| j.playing.is_some()) {
+                return true;
+            }
+            audio.stop_record(p);
+            false
+        });
         for note in std::mem::take(&mut self.world.records) {
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
             // A record the packs replaced plays its stream here; LAN guests
             // still get the notes the tap feeds them.
-            if host_here && self.pack_records.contains(&note.pos) {
+            if self.pack_records.contains(&(here, note.pos)) {
                 self.audio.tap_only(sound, at, note.gain, (hz, hz));
             } else {
                 self.audio.play(sound, at, note.gain, (hz, hz));
@@ -2651,6 +2666,13 @@ impl Game {
             }
             Used::Lectern { cell } => self.open_lectern(cell),
             Used::EditCommandBlock { cell } => self.open_command_target(command_block_edit::Edited::Block(cell)),
+            Used::EditStructureBlock { cell } => self.open_structure_block(cell),
+            Used::Placed(voxelcraft::session::placement::Outcome::Placed { cell, block, .. })
+                if block.is_structure_block() =>
+            {
+                self.world.structure_author(cell, &self.lan.profile);
+            }
+            Used::EditJigsaw { cell } => self.open_jigsaw(cell),
             Used::EditCommandCart(id) => self.open_command_target(command_block_edit::Edited::Cart(id)),
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
@@ -2836,6 +2858,9 @@ impl Game {
         // Seated once the ground it stands on is in place.
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
+            if let Some(d) = self.split.capture_dimension.take() {
+                self.place_capture_pad(d);
+            }
         }
         if !self.scripted_commands.is_empty() {
             for line in std::mem::take(&mut self.scripted_commands) {
@@ -2879,23 +2904,37 @@ impl Game {
                     self.open_sign_editor(p, true);
                 }
                 // v1.5 Track 4: a command block opens its edit screen.
+                Some(b) if b.is_jigsaw() => self.open_jigsaw(p),
                 Some(b) if voxelcraft::world::command_block::owns(b.0) => {
                     self.open_command_target(command_block_edit::Edited::Block(p));
                 }
+                Some(b) if b.is_structure_block() => self.open_structure_block(p),
                 _ => log::warn!("--open-block {p}: no container there"),
             }
         }
     }
 
+    /// Only the frame before the capture looks back by one frame's turn.
+    /// Keep the player's real aim throughout scripted clicks and item use.
+    fn capture_look(&self, look: glam::Vec3, elapsed: Duration) -> glam::Vec3 {
+        if self.screenshot_state == ScreenshotState::Ready
+            && let Some(rate) = self.turn
+        {
+            return glam::Mat3::from_rotation_y((rate * elapsed.as_secs_f32()).to_radians()) * look;
+        }
+        look
+    }
+
     /// Drives `--screenshot`: once streaming settles, capture a frame and
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
+        use ScreenshotState::*;
         let Some(path) = self.screenshot.clone() else { return false };
         // R8c: `--gateway-age` holds the gateways' age from the settled world
         // until the capture: a spawn beam lasts 200 ticks, fewer than a
         // software renderer's frames can take, so a one-off setting had
         // passed before the frame was drawn (R8b's missing capture).
-        if self.screenshot_state >= 1
+        if self.screenshot_state != Setup
             && let Some(age) = self.gateway_age
             && let Some(fight) = &mut self.mobs.entities.fight
         {
@@ -2903,7 +2942,9 @@ impl Game {
                 (g.age, g.cooldown) = (age, 0);
             }
         }
-        let settled = self.world.loaded_chunks() > 0 && self.world.pending_jobs() == 0;
+        // Setup has its own bounded wait for flowing fluids. After the
+        // input tick, wait for its edits to reach the mesher as well.
+        let settled = if self.screenshot_state == Setup { self.views_streamed() } else { self.views_settled() };
         if self.open_trading
             && self.placed
             && self.mobs.waited()
@@ -2926,18 +2967,20 @@ impl Game {
             self.open_trading = false;
         }
         match self.screenshot_state {
-            0 if settled && !self.placed => {
+            Setup if settled && !self.placed => {
                 self.apply_placements();
                 false
             }
             // Paused captures cannot drain simulation work queued by
             // --place (fluid wakeups, falling blocks). Wait only for jobs.
-            0 if settled
-                && (self.menu.is_open()
-                    || self.console.open
-                    || self.world.is_idle()
-                    || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed() >= SCREENSHOT_FLUID_WAIT)
-                && self.mobs.waited() =>
+            Setup
+                if settled
+                    && (self.menu.is_open()
+                        || self.console.open
+                        || self.world.is_idle()
+                        || self.screenshot_settled.get_or_insert_with(Instant::now).elapsed()
+                            >= SCREENSHOT_FLUID_WAIT)
+                    && self.mobs.waited() =>
             {
                 if let Some(age) = self.gateway_age {
                     log::info!(
@@ -2969,20 +3012,39 @@ impl Game {
                     }
                     log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
-                // `--turn`: the frame before the capture looks back by about
-                // one frame's turn, and the capture turns into the pose.
-                if let Some((rate, from)) = &mut self.turn {
-                    let yaw = self.session.player.yaw;
-                    *from = Some(yaw);
-                    self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
+                self.screenshot_state = if self.scripted_keys.is_empty() {
+                    Ready
+                } else {
+                    self.press_scripted_keys();
+                    Pressed(self.client_ticks)
+                };
+                false
+            }
+            Setup => false,
+            // An interaction may run an advancement reward in the next
+            // tick. A key that opened a pause screen gets no such tick.
+            Pressed(before) => {
+                if self.client_ticks != before || self.simulation_paused() {
+                    self.screenshot_state = Settling;
                 }
-                self.press_scripted_keys();
-                self.screenshot_state = 1;
+                false
+            }
+            // Streaming precedes the tick. Give all the visible levels
+            // a streaming pass to pick up its edits, then await their jobs.
+            Settling => {
+                if settled {
+                    self.screenshot_state = Ready;
+                }
+                false
+            }
+            // A seat can switch levels even on the last redraw.
+            Ready if !settled => {
+                self.screenshot_state = Settling;
                 false
             }
             // v0.18 Track 7: `--panorama`: the six faces first, one per frame.
             // Each face is drawn and captured on the frame after it is set.
-            1 if let Some(dir) = self.panorama_out.clone() => {
+            Ready if let Some(dir) = self.panorama_out.clone() => {
                 if self.panorama_face.is_some() && !self.renderer.capture_saved() {
                     return false;
                 }
@@ -3006,25 +3068,21 @@ impl Game {
             }
             // v1.0 gap track 6: `--item-review`: one item a frame, then the
             // screenshot.
-            1 if self.item_review.is_some() => {
+            Ready if self.item_review.is_some() => {
                 if let Err(reason) = self.step_item_review() {
                     self.renderer.fail_capture(reason);
                 }
                 false
             }
             // `--world-icon` waits for the icon before the screenshot.
-            1 if self.world_icon.as_ref().is_some_and(|i| !i.done()) && self.screenshot.is_some() => false,
+            Ready if self.world_icon.as_ref().is_some_and(|i| !i.done()) => false,
             // Settled for one frame (uploads applied); capture on the next.
-            1 => {
-                if let Some((_, Some(yaw))) = self.turn {
-                    self.session.player.yaw = yaw;
-                }
+            Ready => {
                 self.renderer.request_capture(path);
-                self.screenshot_state = 2;
+                self.screenshot_state = Requested;
                 false
             }
-            2 => self.renderer.capture_saved(),
-            _ => false,
+            Requested => self.renderer.capture_saved(),
         }
     }
 
@@ -3187,27 +3245,50 @@ impl Game {
         self.with_hands(|hands| hands.server_destroy());
     }
 
+    /// Covers are computed before borrowing the viewer mutably, using
+    /// only people currently standing in this level.
+    fn interaction_cover(
+        &self,
+        viewer: &voxelcraft::session::PlayerSession,
+        slot: usize,
+    ) -> Option<voxelcraft::spectating::PlayerCover> {
+        if self.mobs.entities.displays.is_empty() && !viewer.holds_debug_stick(slot) {
+            return None;
+        }
+        let host = self.host_present().then_some(&self.session);
+        let others = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        self.mobs.entities.interaction_cover(viewer, host.into_iter().chain(others))
+    }
+
     /// Runs `f` on the acting player's hands and resolves what it requests.
     fn with_hands<R>(&mut self, f: impl FnOnce(&mut hands::Actor) -> R) -> R {
+        // Hand input can run before this tick's general operator sync.
+        self.session.operator = if self.lan.client.is_some() {
+            self.lan.operator
+        } else {
+            self.host_level() >= voxelcraft::agent::PermissionLevel::Gamemasters
+        };
         let sneaking = self.sneak_building();
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
-        let mut actor = hands::Actor {
-            session: &mut self.session,
-            body: &mut self.body,
-            hand: &mut self.hand,
-            world: &mut self.world,
-            entities: &mut self.mobs.entities,
-            audio: &mut self.audio,
-            gamerules: &self.gamerules,
-            sneaking,
-            sprinting,
-            others: &others,
-            requests: Vec::new(),
-            protected_spawn: None,
-        };
-        let result = f(&mut actor);
-        let requests = std::mem::take(&mut actor.requests);
+        let cover = self.interaction_cover(&self.session, self.body.actions.selected);
+        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+            let mut actor = hands::Actor {
+                session: &mut self.session,
+                body: &mut self.body,
+                hand: &mut self.hand,
+                world: &mut self.world,
+                entities,
+                audio: &mut self.audio,
+                gamerules: &self.gamerules,
+                sneaking,
+                sprinting,
+                others: &others,
+                requests: Vec::new(),
+            };
+            let result = f(&mut actor);
+            (result, actor.requests)
+        });
         if self.session.has_sign_click() {
             self.run_sign_click(None, false);
         }
@@ -3219,6 +3300,7 @@ impl Game {
                 hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
+                hands::Request::ActionBar(text) => self.view.bar.show(voxelcraft::text::Text::plain(text)),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);
@@ -3231,14 +3313,27 @@ impl Game {
         result
     }
 
+    fn simulation_paused(&self) -> bool {
+        use ScreenshotState::{Ready, Requested, Settling};
+        let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
+        // Hold a private scene still while its final edits are meshed.
+        // Otherwise flowing water or a repeated use can dirty it again
+        // every frame. A traveller still needs ticks to finish arriving.
+        let hold = matches!(self.screenshot_state, Settling | Ready | Requested)
+            && self.arrival.is_none()
+            && self.player_trips.is_empty();
+        pauses_simulation(self.menu.pauses() || hold, shared)
+    }
+
     /// What the window shows, for how soon it needs its next frame.
     fn scene(&self) -> pacing::Scene {
-        let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
         // Scripted runs (captures, benchmarks) draw as fast as they can.
-        if self.settings_path.is_none() || !pauses_simulation(self.menu.pauses(), shared) {
+        if self.settings_path.is_none() || !self.simulation_paused() {
             return pacing::Scene::Live;
         }
-        pacing::Scene::Paused { busy: self.pads.connected() || self.menu_moves || self.world.pending_jobs() > 0 }
+        let loading = self.world.pending_jobs() > 0
+            || self.levels.iter().any(|l| !l.world.is_background() && l.world.pending_jobs() > 0);
+        pacing::Scene::Paused { busy: self.pads.connected() || self.menu_moves || loading }
     }
 
     /// Poll streaming, run due fixed gameplay ticks and render interpolated positions.
@@ -3258,10 +3353,7 @@ impl Game {
         // not the sign editor, a lectern's book or the console (Java's
         // `ChatScreen`). Track 8e: nor the End credits (`WinScreen` with
         // its poem), during which the player has left the level.
-        let paused = pauses_simulation(
-            self.menu.pauses(),
-            self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some(),
-        );
+        let paused = self.simulation_paused();
         // R18: the pause screen pauses the sound instances.
         self.audio.pause_instances(paused);
         self.respawn_if_due();
@@ -3321,30 +3413,7 @@ impl Game {
                 self.previous_eye = self.session.player.eye();
             }
         }
-        let viewers: Vec<DVec3> = self.followed().map(|(_, b)| b.agent.session.player.pos).collect();
-        self.world.set_viewers(&viewers);
-        // Streaming spends at most this much of a frame on light; the rest
-        // is resolved before the frame's first tick, below.
-        self.world.set_stream_light_budget(Some(STREAM_LIGHT_BUDGET));
-        // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
-        // a new world or dimension).
-        self.world.set_biome_blend(self.settings.biome_blend);
-        // Round 2 of Enhanced graphics: fluids' flow for Water Detail, and
-        // Classic's quads without it.
-        self.world.set_fluid_detail(
-            self.settings.enhanced_graphics
-                && self.renderer.effects_supported
-                && self.settings.effects.water != crate::render::Quality::Off,
-        );
-        // v1.7 Track 4: and when the packs' colour maps changed.
-        self.world.sync_pack_tints();
-        // v1.10 Track 6 (PLY-03d): spectators under
-        // `spectators_generate_chunks` false load no chunks (a LAN guest's
-        // replica has its own rules, so only the host's world reads it).
-        let host_loads = self.lan.client.is_some() || self.gamerules.generates_chunks(self.session.mode);
-        self.world.set_spectator_view(!host_loads);
-        let agents = self.agents.chunk_loading_positions(&self.gamerules);
-        self.world.update_players(self.session.player.pos, &agents);
+        self.stream_viewed_levels();
         if self.lan.client.is_none()
             && !self.placed
             && self.screenshot.is_none()
@@ -3395,19 +3464,11 @@ impl Game {
         }
         if paused {
             self.previous_eye = self.session.player.eye();
-            self.mobs.entities.snapshot_positions();
-            self.world.snapshot_falling_positions();
+            self.for_viewed_levels(|game| {
+                game.mobs.entities.snapshot_positions();
+                game.world.snapshot_falling_positions();
+            });
         }
-        let rain_here = weather::rain_at(&self.world, &self.weather, self.session.player.pos);
-        // `followed()`, spelled out so `audio` can be borrowed mutably.
-        let others: Vec<_> = (self.split.follow.iter())
-            .filter_map(|name| self.agents.players.get(name))
-            .filter(|b| b.active)
-            .take(split::MAX_VIEWS - 1)
-            .map(|b| {
-                (&b.agent.session.player, weather::rain_at(&self.world, &self.weather, b.agent.session.player.pos))
-            })
-            .collect();
         let dragon_music =
             self.mobs.entities.fight.as_ref().is_some_and(|f| f.boss_bar(self.session.player.pos).is_some());
         self.audio.update_music(
@@ -3417,9 +3478,8 @@ impl Game {
             dragon_music,
             self.credits.is_some(),
         );
-        self.audio.update(&self.session.player, &self.world, rain_here, &others, dt);
-        self.agent_sounds();
         let alpha = if paused { 1.0 } else { self.clock.alpha() };
+        self.update_audio(dt, alpha, paused);
         self.mobs.entities.frozen = !self.tick_rate.runs_normally();
         let eye = self.view_eye(alpha);
         self.rendered_eye = eye;
@@ -3432,7 +3492,10 @@ impl Game {
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
                 Some((lift, forward)) => (eye + lift, forward),
-                None => self.camera.view_at(&self.world, eye, self.view_look(&self.session, alpha as f32), distance),
+                None => {
+                    let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
+                    self.camera.view_at(&self.world, eye, look, distance)
+                }
             };
         self.show_scripted();
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14
@@ -3452,14 +3515,8 @@ impl Game {
         );
         // v1.8 Track 3: what a pack's item model properties read this frame.
         self.feed_item_scene();
-        self.animate_hands(dt as f32, alpha, paused);
         self.saving.advance(dt as f32);
-        for (pos, mesh) in self.world.drain_mesh_updates() {
-            match mesh {
-                Some(mesh) => self.renderer.upload_mesh(pos, mesh),
-                None => self.renderer.remove_mesh(pos),
-            }
-        }
+        self.sync_viewed_meshes();
         // Scripted runs (screenshots, benchmarks) have no options path and never autosave.
         if self.settings_path.is_some() && now - self.last_save > AUTOSAVE_EVERY {
             // A death the save's settling caused respawns at the next
@@ -3469,69 +3526,30 @@ impl Game {
         self.poll_region_storage();
 
         // --- Render ---------------------------------------------------------
-        // v0.18 Track 8: the sky, fog and clouds are Java 26.3's environment
-        // attributes (`voxelcraft::atmosphere`); `sky_state` keeps the sun's
-        // direction. Both other dimensions set `visual/sky_light_factor` to 0,
-        // so their terrain is lit by block light and the dimension's ambient
-        // light term only (see `Dimension::ambient_light`).
-        let mut sky = sky_state(self.day_time);
-        let nether = !self.dimension.has_sky();
-        if nether {
-            sky.daylight = self.dimension.visual_sky_light_factor();
-        }
-        let scene = split::Scene {
-            sky,
-            rain: if nether { 0.0 } else { self.weather.strength },
-            time: self.animation_time.unwrap_or_else(|| (now - self.started).as_secs_f32()),
-            alpha,
-            now,
-            ticks: (dt * 20.0) as f32,
-        };
-        let atmosphere =
-            self.atmosphere(&scene, 0, camera, forward, &self.session.vitals, self.session.mode == GameMode::Spectator);
+        let scene = self.view_scene(now, alpha, (dt * 20.0) as f32);
+        let atmosphere = self.atmosphere(&scene, &self.view, camera, forward, &self.session);
         let fog_end = atmosphere.end();
         // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
         self.update_skins();
         let through = self.hide_seen_through();
         let dial = self.dial_of(&self.session.player);
-        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
-            .agents
-            .players
-            .iter()
-            .filter(|(_, b)| b.active && b.agent.session.vitals.visible())
-            .filter(|(_, b)| spectator::shows_to(&b.agent.session, self.session.mode))
-            .map(|(name, b)| {
-                let pose =
-                    dial.at(b.agent.session.player.yaw, b.agent.session.player.pos.x, b.agent.session.player.pos.z);
-                (
-                    &b.agent.session.player,
-                    b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    crate::entity::model::PlayerAppearance {
-                        // v1.6 Track 5: the outline in the team's colour.
-                        outline: Some(self.scoreboard.outline_rgb(name)),
-                        ghost: b.agent.session.mode == GameMode::Spectator,
-                        ..b.dress(Self::stamp_look(
-                            pose,
-                            b.hand.appearance(
-                                &b.agent.session.vitals,
-                                alpha,
-                                b.agent.session.inventory.armor,
-                                b.agent.session.inventory.get(b.agent.selected),
-                                b.agent.session.inventory.offhand,
-                            ),
-                        ))
-                    },
-                    // v1.5 Track 2: as the host's team sees theirs.
-                    self.name_tag(&self.lan.profile, name),
-                )
-            })
-            .collect();
+        let others = self.other_avatars(None, &self.session, &self.agents, dial, alpha);
         benchmark::mark(&mut self.benchmark, 2);
         let draw = atmosphere
             .draw_distance(self.session.player.pos, self.world.render_distance())
             .scaled(self.settings.entity_distance);
         // v1.6 Track 5: mobs' outlines in their teams' colours.
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
+        let players = self.agents.players.values().filter(|b| b.active).map(|b| &b.agent.session);
+        self.mobs.entities.set_display_dial(dial);
+        self.mobs.entities.set_name_view(
+            &self.world,
+            &self.session,
+            self.body.actions.selected,
+            players,
+            self.show_hud,
+            self.settings.background_opacity(0.25),
+        );
         let viewports = self.viewports();
         // Use the same projection for pre-pose visibility and the final draw,
         // including panorama faces and camera distortions.
@@ -3558,7 +3576,7 @@ impl Game {
             alpha: alpha as f32,
         }));
         let caster_light =
-            scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
+            scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sun());
         let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
         // v1.14 Track 19: what flies takes the light of its place, and a
         // hook hangs from its rod.
@@ -3645,7 +3663,7 @@ impl Game {
         }
         self.renderer.set_entities(verts, caster_light);
         benchmark::mark(&mut self.benchmark, 3);
-        self.renderer.set_particles(&self.particles.pool, &self.world, camera, alpha);
+        self.renderer.set_particles(&self.particles.pool, &self.world, camera, alpha, self.session.id);
         weather::sheets(
             &self.world,
             camera,
@@ -3679,6 +3697,7 @@ impl Game {
             (self.bare_view_ui(), None, None)
         };
         let mut params = FrameParams {
+            viewer: self.session.id,
             mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
             flat: self.world.generator.is_flat(),
             camera,
@@ -3699,11 +3718,7 @@ impl Game {
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),
             cloud_color: [0.0; 4],
-            daylight: if self.dimension.has_sky() {
-                atmosphere.sky_light.0
-            } else {
-                scene.sky.daylight + self.end_flash_light(alpha as f32)
-            },
+            daylight: atmosphere.sky_light.0 + self.end_flash_light(self.session.player.pos, alpha as f32),
             zenith_color: [0.0; 3],
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
@@ -3734,7 +3749,7 @@ impl Game {
                 .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
-                let mut models = self.block_models(frozen, camera, &draw, through);
+                let mut models = self.block_models(frozen, camera, dial, &draw, through);
                 crate::render::signs::shelf_items(&self.world, camera, &mut models);
                 crate::render::campfires::cooking_items(&self.world, camera, &mut models);
                 crate::render::brushable::emerging_items(&self.world, camera, crate::render::signs::RANGE, &mut models);
@@ -3791,7 +3806,7 @@ impl Game {
                 alpha as f32,
                 self.settings.darkness_effect_scale,
             ),
-            lightmap: self.lightmap_inputs(alpha as f32),
+            lightmap: self.lightmap_inputs(&self.view, alpha as f32),
             ui,
             portrait,
             // v0.18 Track 2: a menu over the world blurs what is under it.
@@ -3937,6 +3952,7 @@ impl Game {
         &self,
         alpha: f64,
         camera: glam::DVec3,
+        dial: crate::item::Dial,
         view: &voxelcraft::entity::draw_distance::DrawDistance,
         through: Option<Key>,
     ) -> Vec<crate::render::BlockModel> {
@@ -3960,6 +3976,10 @@ impl Game {
             .enumerate()
             .filter(|&(i, _)| through != Some(Key::Passing(Passing::Falling(i))))
             .map(|(_, f)| crate::render::BlockModel {
+                outline: {
+                    let (data, uuid) = f.look();
+                    self.model_outline(data, uuid)
+                },
                 loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,
@@ -3982,6 +4002,7 @@ impl Game {
                 |(_, t)| {
                     let (overlay, s) = t.drawn(alpha as f32);
                     crate::render::BlockModel {
+                        outline: self.model_outline(t.map_data, t.uuid),
                         loose: loose(t.pos.floor().as_ivec3(), t.pos),
                         patterns: None,
                         lid: None,
@@ -3989,7 +4010,7 @@ impl Game {
                         min: t.previous_pos.lerp(t.pos, alpha)
                             - glam::DVec3::new(s as f64 / 2.0, (s as f64 - 1.0) / 2.0, s as f64 / 2.0),
                         size: s,
-                        block: Block::TNT,
+                        block: t.block,
                         sky_light: crate::entity::sky_light(&self.world, t.pos + glam::DVec3::Y * 0.5),
                         block_light: self.torch_light(t.pos + glam::DVec3::Y * 0.5),
                         yaw: 0.0,
@@ -4004,6 +4025,7 @@ impl Game {
                 },
             ))
             .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+                outline: None,
                 loose: loose(cell, min),
                 patterns: None,
                 lid: None,
@@ -4022,22 +4044,24 @@ impl Game {
                 mesh: None,
                 transform: None,
             }))
-            .chain(self.item_models(alpha, camera, through))
+            .chain(self.item_models(alpha, camera, dial, through))
             .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
             .chain(self.pot_wobble_models(alpha))
-            .chain(self.decor_models(camera, view, through))
+            .chain(self.decor_models(camera, dial, view, through))
             .collect()
     }
 }
+
+type Avatar<'a> = (&'a Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>);
 
 /// Adds player models (feet at the given interpolated positions) within
 /// fog range of `camera`.
 fn push_avatars(
     world: &World,
-    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)],
+    players: &[Avatar<'_>],
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
@@ -4153,6 +4177,9 @@ pub(crate) fn shadow_casters(
 mod standing_tests;
 
 #[cfg(test)]
+mod dimension_respawn_tests;
+
+#[cfg(test)]
 mod pause_tests {
     use super::*;
     use crate::simulation::FixedClock;
@@ -4234,7 +4261,8 @@ mod pause_tests {
 
     #[test]
     fn unreadable_levels_are_not_opened() {
-        let unreadable_level = |storage: &Storage, replacing| read_level(storage, replacing).err();
+        let unreadable_level =
+            |storage: &Storage, replacing| read_level(storage, replacing).err().map(|e| e.message().to_owned());
         let dir = std::env::temp_dir().join(format!("voxelcraft-unreadable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

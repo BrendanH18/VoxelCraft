@@ -63,13 +63,19 @@ pub fn holder(b: Block) -> Option<Holder> {
 /// lighting, a head turning or powering.
 fn same_block_entity(old: Block, new: Block) -> bool {
     match (holder(old), holder(new)) {
+        // Floor and wall heads share an item (and thus a base), but are
+        // separate blocks. Facing, rotation and power are only properties.
+        (Some(Holder::Skull), Some(Holder::Skull)) => {
+            super::skulls::decode(old).zip(super::skulls::decode(new)).is_some_and(|(a, b)| {
+                a.kind == b.kind && std::mem::discriminant(&a.mount) == std::mem::discriminant(&b.mount)
+            })
+        }
         (Some(a), Some(b)) if a == b => {
             old.base() == new.base()
                 || super::copper::same_chest(old, new)
                 || (super::furnace::is_furnace(old)
                     && super::furnace::is_furnace(new)
                     && super::furnace::FurnaceKind::of(old) == super::furnace::FurnaceKind::of(new))
-                || super::skulls::decode(old).zip(super::skulls::decode(new)).is_some_and(|(a, b)| a.kind == b.kind)
         }
         _ => false,
     }
@@ -135,11 +141,12 @@ impl World {
     }
 
     /// v1.8 Track 1: [`World::custom_name`], or the name a block entity
-    /// just removed at `p` left for the drop that follows.
+    /// just removed at `p` left for the drop that follows. A live holder
+    /// can be unnamed, as when a template swaps floor and wall heads.
     pub(crate) fn custom_name_kept(&self, p: IVec3) -> Option<&'static str> {
         match self.kept.removed.get(&p) {
-            Some((_, k)) => k.name.as_str(),
-            None => self.custom_name(p),
+            Some((_, k)) if self.get_block(p).and_then(holder).is_none() => k.name.as_str(),
+            _ => self.custom_name(p),
         }
     }
 

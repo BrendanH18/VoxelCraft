@@ -161,6 +161,14 @@ fn a_dedicated_guest_places_and_reads_a_lectern_via_the_authority() {
         assert!(Instant::now() < deadline, "no lectern reply");
         std::thread::sleep(Duration::from_millis(5));
     }
+    // Recheck spawn protection between ticks. The server can promote
+    // Alex after the last tick but before the page packet.
+    game.world_spawn = pos;
+    game.server.as_mut().unwrap().config.spawn_protection = 16;
+    game.run_console_command("op Admin");
+    game.tick_agents();
+    assert!(game.agents.players["Alex"].agent.session.spawn_protects(pos));
+    game.run_console_command("op Alex");
     // Turn a page, then take the very same frozen book back into the
     // inventory. Neither request reopens the menu.
     for (action, count) in [("page 1", 3), ("take", 0)] {

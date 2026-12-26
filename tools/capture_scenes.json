@@ -21056,6 +21056,191 @@
    ]
   },
   {
+   "name": "split-lava",
+   "group": "split-levels",
+   "description": "Same pose in two levels. Rain and a bamboo shore on the left, lava and cave fog in the Nether on the right. Each player has a hand, a crosshair and a hotbar.",
+   "pose": [-25.5, 71, -26.5, 90, -32],
+   "size": [1280, 720],
+   "weather": "rain",
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": [
+    "--pad-player",
+    "play",
+    "--pad-dimension",
+    "nether",
+    "--split-layout",
+    "side",
+    "--allow-commands",
+    "--command",
+    "/tick freeze"
+   ]
+  },
+  {
+   "name": "split-moonrise",
+   "group": "split-levels",
+   "description": "The host looks across the Overworld coast by day. In High Meadow's observatory, Player2 sees the fixed moon through the copper ring.",
+   "pose": [-25.5, 71, -26.5, 50, -20],
+   "size": [1280, 720],
+   "render_distance": 4,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": [
+    "--mods-dir",
+    "examples/mods",
+    "--pad-player",
+    "play",
+    "--pad-dimension",
+    "high_meadow:observatory",
+    "--split-layout",
+    "side",
+    "--allow-commands",
+    "--command",
+    "/execute in high_meadow:observatory positioned 1.5 64 8.5 summon marker run function high_meadow:build",
+    "--command",
+    "/execute as Player2 run function high_meadow:visit"
+   ]
+  },
+  {
+   "name": "split-workshop",
+   "group": "split-levels",
+   "description": "A click lights the data pack's workshop on the left. Player2 sees the moon through the High Meadow mod's observatory ring on the right.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [-1.25, 64, 0, 11.25, 1],
+   "time": 0.51,
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 4,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "args": [
+    "--mods-dir",
+    "examples/mods",
+    "--pad-player",
+    "play",
+    "--pad-dimension",
+    "high_meadow:observatory",
+    "--split-layout",
+    "side",
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:lens",
+    "--command",
+    "/execute in high_meadow:observatory positioned 1.5 64 8.5 summon marker run function high_meadow:build",
+    "--command",
+    "/execute as Player2 run function high_meadow:visit",
+    "--press",
+    "mouse.right"
+   ]
+  },
+  {
+   "name": "moonrise-ring",
+   "group": "pack-levels",
+   "description": "The High Meadow mod's observatory. The fixed moon should be framed by the copper ring even at noon in the Overworld.",
+   "dimension": "high_meadow:observatory",
+   "pose": [1.5, 64, 8.5, 0, 19.43],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--mods-dir",
+    "examples/mods",
+    "--allow-commands",
+    "--command",
+    "/function high_meadow:build"
+   ]
+  },
+  {
+   "name": "display-gallery",
+   "group": "map-displays",
+   "description": "A lit state, a glowing item and a rotated block over a stone floor. The text faces the camera. A marker and interaction box share the central pedestal.",
+   "pose": [0.5, 151.2, 10.5, 90, -2],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 8, 9, 150, 21, "smooth_stone"],
+    [-9, 151, 20, 9, 158, 20, "deepslate"],
+    [-3, 151, 16, -3, 151, 16, "stone"],
+    [0, 151, 16, 0, 151, 16, "stone"],
+    [3, 151, 16, 3, 151, 16, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/summon text_display 0.5 154.3 16.5 {text:{text:'The workshop',color:'gold',bold:true},billboard:'center',shadow:true,background:0,brightness:{sky:15,block:15},transformation:[2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,1f]}",
+    "--command",
+    "/summon block_display 3.0 152 16.0 {block_state:{id:'minecraft:furnace',properties:{facing:'north',lit:'true'}}}",
+    "--command",
+    "/summon item_display 0.5 152.8 16.5 {item:{id:'minecraft:diamond'},billboard:'vertical',Glowing:true,glow_color_override:4849663,shadow_radius:0.5f,brightness:{sky:15,block:15},transformation:[1.5f,0f,0f,0f,0f,1.5f,0f,0f,0f,0f,1.5f,0f,0f,0f,0f,1f]}",
+    "--command",
+    "/summon block_display -2.5 152.8 16.5 {block_state:'minecraft:oak_log',shadow_radius:0.75f,transformation:{translation:[0f,-0.707107f,-0.5f],scale:[1f,1f,1f],left_rotation:{angle:0.7853982f,axis:[0f,0f,1f]},right_rotation:[0f,0f,0f,1f]}}",
+    "--command",
+    "/summon text_display 3.5 153.35 16.5 {text:'Furnace',billboard:'center',shadow:true}",
+    "--command",
+    "/summon text_display 0.5 153.6 16.5 {text:{text:'Diamond',color:'aqua'},billboard:'center',shadow:true}",
+    "--command",
+    "/summon text_display -2.5 153.65 16.5 {text:'Oak',billboard:'center',shadow:true}",
+    "--command",
+    "/summon marker 0.5 152 16.5 {data:{room:'workshop'}}",
+    "--command",
+    "/summon interaction 0.5 152 16.5 {width:1.5f,height:1.5f,response:true}"
+   ]
+  },
+  {
+   "name": "display-text-depth",
+   "group": "map-displays",
+   "description": "Wrapped text with three alignments and different plates. Behind the centre wall a see-through line should show and the ordinary line below it should be hidden.",
+   "pose": [0.5, 151, 10.5, 90, 0],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 8, 9, 150, 21, "smooth_stone"],
+    [-9, 151, 19, 9, 158, 19, "deepslate"],
+    [0, 151, 14, 0, 152, 14, "stone"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/summon text_display 2.6 153.2 15.5 {text:{text:'Left aligned on stone',color:'yellow',bold:true},billboard:'center',alignment:'left',line_width:84,shadow:true,background:-1071101360}",
+    "--command",
+    "/summon text_display 0.5 153.2 15.5 {text:{text:'Centred on stone',color:'aqua',italic:true},billboard:'center',alignment:'center',line_width:61,default_background:true}",
+    "--command",
+    "/summon text_display -1.6 153.2 15.5 {text:{text:'Right aligned on stone',color:'green',underlined:true},billboard:'center',alignment:'right',line_width:82,shadow:true,background:0,text_opacity:-48b}",
+    "--command",
+    "/summon text_display 0.5 152.1 15.5 {text:'Visible',billboard:'center',see_through:true,shadow:true}",
+    "--command",
+    "/summon text_display 0.5 151.6 15.5 {text:'Hidden',billboard:'center',see_through:false}"
+   ]
+  },
+  {
+   "name": "summon-objects",
+   "group": "standing",
+   "description": "v1.15 command-created entities on grass. The spawner cart, two posed armor stands, an equipped mannequin and a red cushion use /summon and the ordinary entity renderer.",
+   "pose": [0.5, 151.6, 12.15, 90, -16],
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 2,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "fill": [
+    [-9, 150, 10, 10, 150, 25, "grass"]
+   ],
+   "args": [
+    "--allow-commands",
+    "--command", "/summon spawner_minecart 4.5 151 16.5 {Delay:800s,SpawnData:{entity:{id:'minecraft:pig'}}}",
+    "--command", "/summon armor_stand 2.5 151 16.5 {ShowArms:1b,Rotation:[180f,0f],Pose:{RightArm:[-70f,0f,20f],Head:[5f,15f,0f]},equipment:{head:{id:'minecraft:iron_helmet'},mainhand:{id:'minecraft:diamond_sword'}}}",
+    "--command", "/summon mannequin 0.5 151 16.5 {Rotation:[145f,0f],description:'Scout',equipment:{chest:{id:'minecraft:diamond_chestplate'},mainhand:{id:'minecraft:iron_pickaxe'},offhand:{id:'minecraft:torch'}}}",
+    "--command", "/summon armor_stand -1.5 151 16.5 {Small:1b,NoBasePlate:1b,ShowArms:1b,Rotation:[175f,0f],Pose:{LeftArm:[-100f,5f,5f]},equipment:{head:{id:'minecraft:golden_helmet'},offhand:{id:'minecraft:apple'}}}",
+    "--command", "/summon cushion -3.5 151 16.5 {color:'red'}"
+   ]
+  },
+  {
    "name": "standing-carts",
    "group": "standing",
    "description": "v1.14 Track 19: minecarts on Java 26.4.1's model; in front from the left: with a burning furnace, a chest, a furnace, TNT, a hopper, plain, and with a command block; behind from the left: on a bend, one showing the glowstone a command gave it, one with a chest going up away from the camera, a plain one on a slope and one rocking on an activator rail",
@@ -23072,6 +23257,98 @@
     "/summon minecart -1.5 151 14.5",
     "--command",
     "/summon minecart -3.5 151 14.5 {DisplayState:\"minecraft:lava\",DisplayOffset:6}"
+   ]
+  },
+  {
+   "name": "workshop-save",
+   "group": "workshop-editors",
+   "description": "A right click on the source structure block opens Save with the name and 3 × 6 × 3 size of the lantern.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, 2.5, 0, -20],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--allow-commands", "--command", "/function workshop:lantern", "--press", "mouse.right"]
+  },
+  {
+   "name": "workshop-load",
+   "group": "workshop-editors",
+   "description": "The destination structure block opens in Load mode with the name of the lantern and the controls for turning its copy.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [0.5, 64, 9.5, 0, -20],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": ["--allow-commands", "--command", "/function workshop:lantern", "--press", "mouse.right"]
+  },
+  {
+   "name": "workshop-connector",
+   "group": "workshop-editors",
+   "description": "Opening the jigsaw at the top of the lantern shows the vertical joint, connector name and copper block to place.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [2.5, 68, 4.5, 0, 0],
+   "size": [1280, 720],
+   "gui_scale": 3,
+   "hud": false,
+   "render_distance": 2,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:connector",
+    "--press",
+    "mouse.right"
+   ]
+  },
+  {
+   "name": "workshop-crystal",
+   "group": "workshop",
+   "description": "The workshop pack's amethyst switch on its copper pedestal, with the sample lantern beyond it.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [-1.25, 64, 0, 11.25, 1],
+   "time": 0.51,
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:lens"
+   ]
+  },
+  {
+   "name": "workshop-lit",
+   "group": "workshop",
+   "description": "Right-clicking the amethyst switch triggers an advancement. Its reward changes the shard to a glowing star and the copper to a froglight.",
+   "datapacks": ["workshop"],
+   "dimension": "workshop:rooms/blue_floor",
+   "pose": [-1.25, 64, 0, 11.25, 1],
+   "time": 0.51,
+   "size": [1280, 720],
+   "hud": false,
+   "render_distance": 3,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false"],
+   "args": [
+    "--allow-commands",
+    "--command",
+    "/function workshop:lantern",
+    "--command",
+    "/function workshop:lens",
+    "--press",
+    "mouse.right"
    ]
   }
  ]

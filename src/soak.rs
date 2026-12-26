@@ -178,11 +178,7 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 fn storage_for(root: &Path, dim: Dimension) -> Storage {
-    match dim {
-        Dimension::Overworld => Storage::new(root),
-        Dimension::Nether => Storage::new(root.join("nether")),
-        Dimension::End => Storage::new(root.join("end")),
-    }
+    Storage::for_dimension(root, dim)
 }
 
 /// The saved properties of one dimension (`Game::dimension_props`).
@@ -209,8 +205,14 @@ fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, Strin
     props.insert("conduits".to_string(), world.conduits_to_string());
     props.insert("potent_sulfur".to_string(), world.potent_sulfur_to_string());
     props.insert("crafters".to_string(), world.crafters_to_string());
+    if world.has_jigsaws() {
+        props.insert("jigsaws".to_string(), world.jigsaws_to_string());
+    }
     if world.has_command_blocks() {
         props.insert("command_blocks".to_string(), world.command_blocks_to_string());
+    }
+    if world.has_structure_blocks() {
+        props.insert("structure_blocks".into(), world.structure_blocks_to_string());
     }
     entities.save_props(&mut props);
     if let Some(fight) = &entities.fight {
@@ -234,8 +236,9 @@ fn attach_regions(
     dim: Dimension,
     props: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let dir = storage_for(root, dim).dir().join(crate::world::region::REGION_DIR);
-    let (store, damage) = crate::world::region::RegionStore::open(&dir, true).map_err(|e| format!("regions: {e}"))?;
+    let storage = storage_for(root, dim);
+    let (store, damage) =
+        crate::world::region::RegionStore::open_for(&storage, true).map_err(|e| format!("regions: {e}"))?;
     if let Some(d) = damage.first() {
         return Err(d.notice(dim.name()));
     }
@@ -311,6 +314,12 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     if let Some(v) = get("command_blocks") {
         world.load_command_blocks(v);
     }
+    if let Some(v) = get("structure_blocks") {
+        world.load_structure_blocks(v);
+    }
+    if let Some(v) = get("jigsaws") {
+        world.load_jigsaws(v);
+    }
     if let Some(v) = get("potent_sulfur") {
         world.load_potent_sulfur(v);
     }
@@ -318,6 +327,7 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
         world.load_fluid_ticks(v);
     }
     entities.recover_ids(world);
+    entities.fight = world.generator.end().map(|end| crate::entity::dragon::Fight::load(end, get("dragon")));
     entities.load_props(props);
     if let Some(v) = get("stored_index") {
         entities.load_stored_index(v);
@@ -325,7 +335,6 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     if let Some(v) = get("entity_ids") {
         entities.load_entity_ids(v);
     }
-    entities.fight = world.generator.end().map(|end| crate::entity::dragon::Fight::load(end, get("dragon")));
     if let Some(fight) = &mut entities.fight {
         fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
     }
@@ -763,7 +772,9 @@ impl Soak {
             self.entities.apply_piston_pushes(w);
         }
         self.entities.stalactite_hits(w.stalactite_hits());
-        self.entities.stalactite_hits(w.anvil_hits());
+        for (cause, hits) in w.landing_impacts() {
+            self.entities.falling_block_hits(hits, cause);
+        }
         w.tick_automation_entities(&mut self.entities);
         let time = w.maps.game_ticks;
         w.tick_beacons(time);
@@ -982,7 +993,7 @@ pub fn run(options: &Options, mut on_sample: impl FnMut(&Sample)) -> Result<Summ
                 let at = match dim {
                     Dimension::Nether => DVec3::new(0.5, 70.0, 0.5),
                     Dimension::End => DVec3::new(100.5, 50.0, 0.5),
-                    Dimension::Overworld => s.base.map_or(DVec3::ZERO, |b| b.as_dvec3()),
+                    Dimension::Overworld | Dimension::Custom(_) => s.base.map_or(DVec3::ZERO, |b| b.as_dvec3()),
                 };
                 s.reopen(dim, at)?;
             }

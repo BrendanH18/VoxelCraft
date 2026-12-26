@@ -21,7 +21,8 @@ Each world is a folder `saves/<name>` in the player data folder:
 | `region/r.<x>.<z>.vxr` | The overworld's chunk records, one file per region of 16 x 16 columns (see [region files](#region-files)), from 1.0 |
 | `chunks.bin` | Before 1.0: the overworld chunks the player changed, run-length encoded. 1.0 reads it and moves its chunks into the region files at the first save |
 | `chunks.bin_old` | The `chunks.bin` that first save moved into region files, kept unchanged, from 1.0 |
-| `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for each other dimension |
+| `nether/`, `end/` | The same `level.txt`, `level.txt_old`, `region/` and (before 1.0) `chunks.bin` for the other built-in levels |
+| `dimensions/<namespace>/<path>/` | A [custom dimension](custom-dimensions.md) has its own `level.txt`, `level.txt_old` and `region/`. The pack or mod supplies the definition each time the world opens. Keep a copy with your backup. |
 | `mods/<id>.json` | What a [mod](mods.md) stored in this world, one file for each mod that did (v1.13); `level.txt`'s `mods` lists the mods it was last saved with and the [ones that are away](#a-worlds-mods) |
 | `icon.png` | The world's picture in Select World |
 | `session.lock` | Held while a game has the world open (Java's `session.lock`) |
@@ -113,6 +114,14 @@ claims of villagers, and the heart-bound creakings, stored in records),
 `save_generation` (1.0 review fixes, 2026-11-26). Redstone and hopper
 scheduling (`redstone`, `automation`) stay in the level file whole: they
 run on a world-wide clock.
+
+In 1.15, an optional `i,x,y,z,state` entry in the existing `redstone`
+v2 value records a block that [strict placement](verification/2026-12-25-v1.15-placement.md)
+left deliberately idle. A powered observer, powered lightning rod, level
+seven composter, sniffer egg, frogspawn, frosted ice or fire would otherwise
+start a timer as the chunk loads. The entry applies only to that exact
+state. Replacing it or scheduling a real tick clears the entry. Older
+saves without these entries keep the repair for missing ticks.
 
 **Save generations.** Each level file save is numbered (`save_generation`,
 one more each save), and every record the game writes, and the header of
@@ -326,6 +335,10 @@ are saved with the stack, in the game's part of its `custom_data`: the
 key `voxelcraft`, then `components`, a JSON object with Java's ids and
 values, and `!minecraft:food` for one that is taken away.
 
+- A [debug stick](map-making.md#edit-a-block-with-the-debug-stick)
+  remembers a property name for each block ID in `debug_stick_state`.
+  A light item stores a selected brightness in `block_state`. The
+  normal stack codec carries both through containers and player saves.
 - A stack without them is written byte for byte as before
   ([test](../tests/save_bytes.rs)).
 - Versions before 1.14 leave that part of `custom_data` out. There the stack
@@ -506,9 +519,26 @@ states:
 If opening stops at a data-pack error, the world data itself may still
 be intact. Use **Back**, repair or move the named pack and open the
 world again. Before using **Safe Mode**, [back up the entire save](#backups).
-Safe Mode starts with the built-in data. Saving then can lose progress
-that depends on a missing pack. See [playing with packs](gameplay.md#resource-and-data-packs)
+Safe Mode starts with the built-in data. Saving and quitting keeps the
+world's previous pack order and disabled list. A successful `/reload`
+looks for repaired packs in that order. A successful pack selection
+command changes the selection. Saving in Safe Mode can still lose
+progress that depends on a missing pack. See [playing with packs](gameplay.md#resource-and-data-packs)
 or [dedicated server recovery](lan.md#dedicated-server).
+
+On a new world the desktop game and dedicated server write the seed,
+generation settings and pack selection before any dimension can put
+terrain on disk. This first `level.txt` has `initial_level=1`. If the game
+stops before its first regular save, reopening uses the same seed and
+finishes setting up the starting area. The next regular save removes
+the marker. A scripted capture doesn't create this record.
+
+The explicit `--new` option replaces old terrain, including pack levels
+and the old recovery copy. Back up the world first. The game stages the
+replacement in `.replacing/` and restores old files if a move fails. If
+it stops mid-replacement and leaves `.replacing/level.txt`, it refuses
+to open a mix of both worlds. Keep a copy of the whole folder, including
+`.replacing/`, and restore the last complete backup.
 
 A save writes the region records as [above](#region-files) (before 1.0,
 `chunks.bin` to `chunks.bin.tmp`, renamed into place), then writes
@@ -526,14 +556,14 @@ as a fresh world.
 | It stopped after `chunks.bin` was replaced but before the level file | The chunks are the newer save's, the player and containers the previous one's |
 | It stopped between the two level-file renames, or `level.txt` was lost | `level.txt` is missing and `level.txt_old` holds the previous save: the recovery screen below |
 | `level.txt` is cut off, empty or can't be parsed | Select World marks the world "Failed to load world summary" and its button becomes **Attempt to Recover**; `--world` opens the same screen |
-| Both level files are gone but `chunks.bin` is there | Listed as unreadable and refused, never opened as a new world over the chunks; restore from the backups folder |
+| Both root level files are gone but saved terrain or another dimension's level file remains | Select World lists the world as unreadable, even if the only surviving chunks belong to a disabled pack. Restore from the backups folder. |
 | `chunks.bin` is cut off, or a chunk record is malformed | Every intact chunk loads; the rest regenerate, as Java's `ChunkMap` regenerates a chunk it fails to read. The damaged file is first copied to `chunks.bin.damaged-<secs>`, and chat says how many chunks were kept, with a pointer on the action bar |
 | A region file is cut off (its table, or records past its end) | Opening the dimension finds it: every chunk whose record is whole loads, the rest regenerate, the file is first copied to `r.<x>.<z>.vxr.damaged-<secs>`, and chat says how many of the file's chunks were kept. The next write to the file repairs its table |
 | A region record is damaged (its checksum, length or contents don't read) | Found when the chunk loads: that chunk regenerates, the file is copied aside once, and chat says so |
 | A region file can't be opened, or is from a newer version | It is moved aside to `r.<x>.<z>.vxr.damaged-<secs>`, its chunks regenerate, chat says so, and the dimension's other region files load. If the region folder itself can't be read, or can't even be checked for, saving that dimension is refused ("Could not save the world") rather than writing a `chunks.bin` the next launch would mistake for an unfinished migration |
 | The game stopped while records were being written | Each record is written into free sectors before its table entry points at it, so a chunk reads as its last record or its one before; the level file is only written after the records queued before it, all of them written |
 | The game stopped after records were written but before the next level file | Mobs and carts the level file holds that were also stored in a newer record come back once, from the record ([save generations](#region-files)). Dropped items and orbs have no id and can come back twice |
-| The Nether's or End's `level.txt` is damaged | Its `level.txt_old` is used and the damaged file is kept as `level.txt.damaged-<secs>`; without a kept copy the dimension's containers and entities are lost, and chat says so |
+| A Nether, End or pack level's `level.txt` is damaged | The game keeps the damaged file as `level.txt.damaged-<secs>` and tries `level.txt_old`. If neither file works, chat reports the loss. Intact region records still supply the containers and entities they hold. Anything stored only in the level files is lost, including container and entity data in a legacy `chunks.bin` world. |
 
 **The recovery screen** is Java's `RecoverWorldDataScreen`: "Failed to load
 world", the folder, and for the level file and its kept copy when each was
@@ -589,6 +619,7 @@ Bug** button is left out.
 | Check | Where it runs |
 | --- | --- |
 | Start, build and save a world, quit by closing the window, reopen and quit again, on Linux | `tools/save_fixtures/cycle-current.sh` on Boat (Linux has no release package, so this is the `ci` source build) |
+| Install the two ZIP examples, save two players in different levels, back up the world and rejoin in reverse order | [Custom level save cycle](verification/2026-12-25-v1.15-integration.md#installable-examples-and-a-new-desktop-session) on Boat and [the same trip in a 1.14 world](verification/2026-12-25-v1.15-integration.md#bringing-a-114-world-into-115). Each backup is compared with the save. |
 | The same cycle for every tagged release v0.8.0–v0.18 | `tools/save_fixtures/run-tag.sh` on Boat, once per tag; its results are the fixtures |
 | A world built and saved in the Nether and the End by v0.18 (v1.0 R17) | `tools/save_fixtures/make-dimension-fixture.sh v0.18` on Boat (after `build-tag.sh v0.18`); its result is `tests/fixtures/saves/dimensions-v0.18`, checked by `tests/save_dimensions.rs` |
 | Windows install, reinstall, the updater's install and rollback, and uninstall keeping a save | CI's Windows installer job ([releases](releases.md#manual-validation-before-publishing)) |
@@ -679,3 +710,10 @@ when a save it waited for is on disk; `collect.py` reads both, and counts
 the records in the first run's region files itself. That trimming step
 applies to the optional live-run check. The published release fixtures
 above keep complete region files.
+
+For the [live check](../tools/save_fixtures/cycle-current.sh), the first
+launch uses `--still-mobs` to keep the four spawned mobs near their
+starting positions while the agent fills the chest. The
+[compatibility test](../tests/save_compat.rs) looks for each within 24
+blocks of its start. Mobs move as usual on reopening and in runs of
+tagged releases.

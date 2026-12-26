@@ -12,7 +12,9 @@ mod beams_and_wolves;
 mod custom_mobs;
 mod flying;
 
-pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
+// A host and two guests can exhaust a Windows test thread's stack.
+// Box each game at creation so helpers never return several games by value.
+pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Box<Game> {
     let address = host.lan.host.as_ref().unwrap().address;
     let args = crate::parse_args_from([
         "--join".into(),
@@ -36,7 +38,8 @@ pub(super) fn join(dir: &Path, host: &mut Game, name: &str) -> Game {
         loading: None,
         mods: Default::default(),
     };
-    let mut guest = Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest());
+    let mut guest =
+        Box::new(Game::start(shell, &args, dir, "lan-client", None, crate::app::startup::WorldData::guest()));
     guest.lan.client = Some(Connection::connect(address, name).unwrap());
     guest.lan.offline_render_distance = Some(2);
     guest.arrival = None;
@@ -84,14 +87,14 @@ fn mesh(game: &mut Game, eye: DVec3) -> &model::EntityMesh {
     game.mobs.entities.mesh(&game.world.maps, eye, Vec3::X, 100.0, 0.0, 0.5)
 }
 
-pub(super) fn open(dir: &Path) -> Game {
+pub(super) fn open(dir: &Path) -> Box<Game> {
     let mut config = server::tests::test_config(dir);
     config.view_distance = 2;
     config.simulation_distance = 2;
-    server::tests::start_test_server_with(config)
+    Box::new(server::tests::start_test_server_with(config))
 }
 
-pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {
+pub(super) fn pair(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-servers")
         .join(format!("lan-appearance-{test}-{}", std::process::id()));
@@ -99,6 +102,65 @@ pub(super) fn pair(test: &str) -> (PathBuf, Game, Game) {
     let mut host = open(&dir);
     let guest = join(&dir, &mut host, "Alex");
     (dir, host, guest)
+}
+
+/// Loads the server's chunks round its player, and leaves only the mobs by
+/// `eye`: new chunks bring herds of their own.
+fn load(host: &mut Game, eye: DVec3) {
+    let centers = host.agents.chunk_loading_positions(&host.gamerules);
+    host.world.set_player_centers(&centers);
+    let until = Instant::now() + Duration::from_secs(60);
+    while host.world.get_block(eye.floor().as_ivec3()).is_none() {
+        host.world.update_background();
+        assert!(Instant::now() < until, "waiting for the chunk");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    host.mobs.entities.sync_chunk_entities(&mut host.world);
+    host.mobs.entities.mobs.retain(|m| m.pos.distance(eye) < 9.0);
+}
+
+#[test]
+fn summoned_giant_reaches_a_guest_and_survives_a_restart() {
+    use crate::entity::equipment::Slot;
+    let (dir, mut host, mut guest) = pair("giant");
+    let eye = DVec3::new(0.5, 100.0, 0.5);
+    host.agents.players.get_mut("Alex").unwrap().agent.session.player.pos = eye;
+    load(&mut host, eye);
+    host.mobs.entities.mobs.clear();
+    host.run_console_command(concat!(
+        "summon giant 5.5 100 0.5 {Health:74f,PersistenceRequired:1b,Rotation:[45f,0f],",
+        r#"CustomName:"Atlas",Tags:["guard"],equipment:{mainhand:{id:"minecraft:bow"},offhand:{id:"minecraft:apple"}}}"#,
+    ));
+    host.mobs.entities.ensure_mob_ids();
+    let check = |game: &mut Game| {
+        let m = &game.mobs.entities.mobs[0];
+        assert_eq!((m.kind, m.health, m.shown_name()), (MobKind::Giant, 74.0, "Atlas".into()));
+        assert_eq!(m.pos, DVec3::new(5.5, 100.0, 0.5));
+        // The LAN snapshot rounds angles to a thousandth of a radian.
+        assert_eq!(r3(m.yaw.into()), r3(135_f64.to_radians()));
+        assert_eq!((m.shape().half_width, m.shape().height), (1.8, 12.0));
+        assert_eq!(m.equipment.get(Slot::MainHand).unwrap().item, Item::BOW);
+        assert_eq!(m.equipment.get(Slot::OffHand).unwrap().item, Item::APPLE);
+        let picture = mesh(game, eye);
+        assert!(picture.skinned().len() >= 6);
+        assert_eq!(picture.held_items().iter().map(|h| h.stack.item).collect::<Vec<_>>(), [Item::BOW, Item::APPLE]);
+    };
+    check(&mut host);
+    send(&mut host, &mut guest);
+    check(&mut guest);
+
+    assert!(host.stop_server());
+    drop((guest, host));
+    let mut host = open(&dir);
+    let mut guest = join(&dir, &mut host, "Alex");
+    load(&mut host, eye);
+    check(&mut host);
+    let m = &host.mobs.entities.mobs[0];
+    assert!(m.persistent && m.tags.has("guard"));
+    send(&mut host, &mut guest);
+    check(&mut guest);
+    drop((guest, host));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

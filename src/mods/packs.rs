@@ -82,6 +82,11 @@ impl Opened {
     }
 }
 
+/// Inspect names in the current package without inflating the data files.
+pub(crate) fn has_data_path(m: &Arc<Mod>, mut matches: impl FnMut(&str) -> bool) -> bool {
+    Opened::new(m).package().files("data/").any(|(path, _)| matches(path))
+}
+
 /// The name of the mod a data pack problem names something of, so the player
 /// isn't sent looking through the world's own packs.
 pub fn blame<'a>(mods: &'a [Arc<Mod>], problem: &str) -> Option<&'a str> {

@@ -444,10 +444,7 @@ impl TrialChambers {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Chamber>> {
-        if g.generation < Generation::V3
-            || g.dimension != Dimension::Overworld
-            || !g.allows(StructureSet::TrialChambers)
-        {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || !g.allows(StructureSet::TrialChambers) {
             return None;
         }
         self.cache.get(region, || self.chamber(g, region))
@@ -456,10 +453,7 @@ impl TrialChambers {
     /// The chunk the chambers of placement region `region` start in, if they
     /// generate there, without laying them out.
     pub(super) fn start_in(&self, g: &Generator, region: IVec2) -> Option<IVec2> {
-        if g.generation < Generation::V3
-            || g.dimension != Dimension::Overworld
-            || !g.allows(StructureSet::TrialChambers)
-        {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || !g.allows(StructureSet::TrialChambers) {
             return None;
         }
         let start = self.start_chunk(region);
@@ -467,7 +461,7 @@ impl TrialChambers {
         let lib = if g.generation >= Generation::V4 { catalogue::library() } else { jigsaw::trial_chambers() };
         let start_box = jigsaw::start_box(lib, START_POOL, start * 16, seed)?;
         let centre = (start_box.min + start_box.max) / 2;
-        allowed(g.biome_at(centre.with_y(start_y))).then_some(start)
+        allowed(g.structure_biome(centre.with_y(start_y))).then_some(start)
     }
 
     /// The seed of the layout started at column `at`, and `start_height`:
@@ -497,7 +491,7 @@ impl TrialChambers {
         pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
-            allowed(g.biome_at(at)).then(|| {
+            allowed(g.structure_biome(at)).then(|| {
                 let extent = pieces.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b));
                 Arc::new(Chamber { at, pieces, aliases, seed, v4, extent, marked: OnceLock::new() })
             })
@@ -527,7 +521,7 @@ impl TrialChambers {
         base: IVec3,
         mut f: impl FnMut(&jigsaw::Library, &[Placed]),
     ) {
-        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V7 || g.shape != Dimension::Overworld {
             return;
         }
         let min = IVec2::new(base.x, base.z) - IVec2::splat(13);
@@ -537,7 +531,7 @@ impl TrialChambers {
     }
 
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || base.y > 0 {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || base.y > 0 {
             return;
         }
         let min = IVec2::new(base.x, base.z);
@@ -564,7 +558,7 @@ impl TrialChambers {
     /// Spawners, vaults and loot containers in the chunk at `cpos`.
     pub fn features(&self, g: &Generator, cpos: IVec3) -> Vec<(IVec3, Feature)> {
         let mut out = Vec::new();
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return out;
         }
         let base = cpos * CHUNK_SIZE_I;
@@ -608,7 +602,7 @@ impl TrialChambers {
 
     /// Whether `p` lies inside a generated chamber piece.
     pub fn holds(&self, g: &Generator, p: IVec3) -> bool {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || p.y > 64 {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || p.y > 64 {
             return false;
         }
         let c = IVec2::new(p.x, p.z);
@@ -616,7 +610,7 @@ impl TrialChambers {
     }
 
     pub fn nearest(&self, g: &Generator, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return None;
         }
         super::structure::nearest_in_regions(SPACING, origin, max_blocks, |r| self.get(g, r).map(|s| s.at))

@@ -35,6 +35,8 @@ pub(super) enum Request {
     /// v1.11 Track 2: an overlay (action bar) message, in red: Java's
     /// `sendSpawnProtectionMessage`.
     Overlay(String),
+    /// A literal action bar message for this player alone.
+    ActionBar(String),
     /// A screen, bed, vehicle store or merchant to open for this player.
     Open(Used),
     /// Damage from something consumed (a harming potion), as magic.
@@ -70,9 +72,6 @@ pub(super) struct Actor<'a> {
     /// Other players' positions, which block placement.
     pub others: &'a [DVec3],
     pub requests: Vec<Request>,
-    /// v1.11 Track 2: a dedicated server's spawn protection for this
-    /// player (the spawn and radius), from [`Game::spawn_protection_for`].
-    pub protected_spawn: Option<(glam::IVec3, u32)>,
 }
 
 impl Actor<'_> {
@@ -89,9 +88,13 @@ impl Actor<'_> {
     /// (`isUnderSpawnProtection`); with `tell`, Java's overlay message
     /// (`build.spawn_protection`).
     fn spawn_protected(&mut self, tell: bool) -> bool {
-        let Some((spawn, radius)) = self.protected_spawn else { return false };
-        let Some((cell, _)) = self.session.block_target(self.world) else { return false };
-        if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
+        if self.session.protected_spawn.is_none() {
+            return false;
+        }
+        let Some((cell, _)) = self.session.block_target_with(self.world, self.body.actions.selected) else {
+            return false;
+        };
+        if !self.session.spawn_protects(cell) {
             return false;
         }
         if tell {
@@ -149,7 +152,11 @@ impl Actor<'_> {
             // protection: no hit, no mining.
             self.session.cancel_mining();
         } else {
-            if let Some((p, _)) = self.session.block_target(self.world) {
+            // Creative debug selection goes straight to canDestroyBlock.
+            // In particular, selecting a note block doesn't play it.
+            if !(self.session.mode.is_creative() && self.held() == Some(Item::DEBUG_STICK))
+                && let Some((p, _)) = self.session.block_target_with(self.world, self.body.actions.selected)
+            {
                 // `NoteBlock.attack`: the striking player is the event source.
                 let source =
                     crate::world::vibration::EventSource::player(self.session.id, self.session.player.sneaking);
@@ -163,7 +170,7 @@ impl Actor<'_> {
 
     /// Melee through the shared session transaction. Returns whether something was hit.
     fn attack(&mut self) -> bool {
-        use voxelcraft::session::combat::{Outcome, Target as Hit};
+        use voxelcraft::session::combat::Outcome;
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
         let result = self.session.attack_in(slot, self.world, self.entities, self.sprinting);
@@ -189,11 +196,13 @@ impl Actor<'_> {
             return true;
         }
         // A spear never starts mining (`Minecraft.continueAttack` skips piercing weapons).
-        if spear {
+        if spear
+            || self.session.interaction_pick(self.world, self.entities, slot)
+                == voxelcraft::session::interact::InteractionPick::Blocked
+        {
             return true;
         }
-        let Ok(Outcome::Hit { target, at, tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result
-        else {
+        let Ok(Outcome::Hit { tool_broken, sprint_cancelled, smash, sweep_box, strength, .. }) = result else {
             return false;
         };
         if let Some(target_box) = sweep_box {
@@ -211,13 +220,6 @@ impl Actor<'_> {
         }
         if sprint_cancelled {
             self.requests.push(Request::StopSprint);
-        }
-        // v1.0 second gap round R3: the attack's own sounds (`Player.attack`:
-        // knockback, strong, weak, crit, sweep or no damage) come from the
-        // shared session with the entity sounds, for every player; the
-        // target's hurt cry is its own. Only a decoration's feedback is here.
-        if let Hit::Decor(Some(effect)) = target {
-            super::utilities::decor_feedback(self.audio, at, effect);
         }
         if let Some(item) = tool_broken {
             self.tool_broke(item);
@@ -244,7 +246,10 @@ impl Actor<'_> {
             self.body.action_cooldown = ACTION_REPEAT;
             return;
         }
-        if pressed && !self.equip_held() && !self.start_draw() {
+        if pressed
+            && (self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some()
+                || !self.equip_held() && !self.start_draw())
+        {
             self.hand.swing();
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
             // block isn't used or built on. The client's `useItem` follows,
@@ -387,13 +392,21 @@ impl Actor<'_> {
     pub fn server_destroy(&mut self) {
         use voxelcraft::session::mining::Outcome;
         let slot = self.body.actions.selected;
-        if let Some(Outcome::Broken { cell, block, tool_broken, .. }) =
-            self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules)
-        {
-            self.audio.block_break(block, cell);
-            if let Some(item) = tool_broken {
-                self.tool_broke(item);
+        match self.session.tick_server_destroy(slot, self.world, self.entities, self.gamerules) {
+            Some(Outcome::Broken { cell, block, tool_broken, .. }) => {
+                self.audio.block_break(block, cell);
+                if let Some(item) = tool_broken {
+                    self.tool_broke(item);
+                }
             }
+            Some(Outcome::DebugStick { feedback, .. }) => self.debug_feedback(feedback),
+            _ => {}
+        }
+    }
+
+    fn debug_feedback(&mut self, feedback: voxelcraft::session::debug_stick::Feedback) {
+        if let Some(message) = feedback.message() {
+            self.requests.push(Request::ActionBar(message));
         }
     }
 
@@ -407,8 +420,9 @@ impl Actor<'_> {
             return;
         }
         let slot = self.body.actions.selected;
-        match self.session.tick_mining(slot, self.world, self.entities, self.gamerules) {
+        match self.session.tick_mining_with_sneak(slot, self.world, self.entities, self.gamerules, self.sneaking) {
             Ok(Outcome::Hit { cell, block, .. }) => self.audio.block_hit(block, cell, dt),
+            Ok(Outcome::DebugStick { feedback, .. }) => self.debug_feedback(feedback),
             Ok(Outcome::Broken { cell, block, tool_broken, .. }) => {
                 self.audio.block_break(block, cell);
                 if let Some(item) = tool_broken {
@@ -448,7 +462,10 @@ impl Actor<'_> {
             !self.body.main_used || self.session.consuming() || self.session.consumption_duration(slot).is_ok();
         // v1.14 Track 6: as the stack's own `consumable` has it, or the item.
         let meal = if off_allowed { self.session.meal_in_hands(slot) } else { None };
-        let targeted = self.session.block_target(self.world).and_then(|(pos, _)| self.world.get_block(pos));
+        let targeted = self
+            .session
+            .block_target_with(self.world, self.body.actions.selected)
+            .and_then(|(pos, _)| self.world.get_block(pos));
         // Right-clicking a composter fills it instead, as in Java. A statue
         // consumes block use before food or drink, except when sneaking.
         // Looking at a statue during an existing bite does not interrupt it.
@@ -459,8 +476,17 @@ impl Actor<'_> {
         let statue_use = !self.session.consuming()
             && !self.sneaking
             && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
-        let using =
-            acting && self.body.right_held && !statue_use && !mudding && meal.is_some_and(|m| m.drink || !composting);
+        let interaction = acting
+            && self.body.right_held
+            && meal.is_some()
+            && !self.session.consuming()
+            && self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some();
+        let using = acting
+            && self.body.right_held
+            && !interaction
+            && !statue_use
+            && !mudding
+            && meal.is_some_and(|m| m.drink || !composting);
         if !using {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;
@@ -556,7 +582,8 @@ impl Actor<'_> {
     /// item when it doesn't take the click.
     fn guarded_use(&mut self, tell: bool) -> bool {
         let mob = if self.session.mode.can_interact() {
-            self.session.mob_target(self.world, self.entities).is_some()
+            self.session.mob_target_with(self.world, self.entities, self.body.actions.selected).is_some()
+                || self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some()
         } else {
             let nobody = std::iter::empty::<((), &PlayerSession)>();
             voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()
@@ -575,6 +602,9 @@ impl Actor<'_> {
         let off = self.session.inventory.offhand.map(|s| s.item);
         let before = (self.session.inventory.get(slot), self.session.inventory.offhand);
         let Ok(Some(done)) = self.session.use_held(slot, self.world, self.entities, &ctx) else { return false };
+        if matches!(done.used, Used::Interaction { response: false }) {
+            self.hand.take_back_swing();
+        }
         if done.off_hand && off.is_some_and(once_per_click) {
             self.body.used_once = true;
         }
@@ -603,6 +633,7 @@ impl Actor<'_> {
         let sat_on_cushion = matches!(done.used, Used::Mounted(id) if cushion(id));
         let audio = &mut *self.audio;
         match done.used {
+            Used::DebugStick { feedback, .. } => self.debug_feedback(feedback),
             Used::LootPending => {
                 let text = voxelcraft::resource_pack::lang::text(
                     "container.spectatorCantOpen",
@@ -616,7 +647,9 @@ impl Actor<'_> {
             | Used::Bed { .. }
             | Used::EditSign { .. }
             | Used::Lectern { .. }
+            | Used::EditJigsaw { .. }
             | Used::EditCommandBlock { .. }
+            | Used::EditStructureBlock { .. }
             | Used::EditCommandCart(_)
             | Used::OpenBook { .. }
             | Used::LecternBook { .. }
@@ -816,7 +849,11 @@ impl Actor<'_> {
                 super::utilities::feedback(audio, cell, effect);
                 self.requests.push(Request::Open(done.used));
             }
-            Used::Decor { at, effect } => super::utilities::decor_feedback(audio, at, effect),
+            // Existing decorations send their own sounds through the entity
+            // update, which knows whether the interacted entity is Silent.
+            Used::Decor { at, effect: effect @ crate::entity::decor::Effect::Placed(_) } => {
+                super::utilities::decor_feedback(audio, at, effect);
+            }
             // `EndCrystalItem` plays no sound (only `ENTITY_PLACE`).
             Used::CrystalPlaced { .. } => {}
             Used::Placed(placement) => {
@@ -824,6 +861,9 @@ impl Actor<'_> {
                 match placement {
                     Outcome::Placed { cell, block, kind, .. } => {
                         audio.block_place(if kind == Kind::Bed { Block::WOOL } else { block }, cell);
+                        if block.is_structure_block() {
+                            self.requests.push(Request::Open(done.used));
+                        }
                         // `SignBlock.setPlacedBy`: the placer edits the front.
                         if crate::world::wood::signs::sign(block).is_some() {
                             self.requests.push(Request::Open(Used::EditSign { cell, front: true }));

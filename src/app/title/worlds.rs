@@ -39,6 +39,7 @@ pub(in crate::app) struct Summary {
     /// v1.13 Track 9: the mods it was last saved with, and those it has
     /// been without since.
     pub mods: Vec<WorldMod>,
+    pub packs: voxelcraft::datapack::DataPackConfig,
     /// v1.14 Track 0: its type and structures, and whether it was made with
     /// a bonus chest, which Re-Create carries over. A world whose options
     /// can't be read, for the reason here, neither opens nor re-creates.
@@ -51,6 +52,18 @@ pub(in crate::app) struct Summary {
 }
 
 impl Summary {
+    pub fn has_dimensions(&self, saves: &Path, mods: &voxelcraft::mods::Installed) -> bool {
+        let world = saves.join(&self.dir);
+        if crate::app::linked_world(&world, &self.dir).is_some() {
+            return false;
+        }
+        super::data_packs::has_dimensions(
+            Some(world.join(voxelcraft::datapack::DATAPACK_DIR)),
+            &self.packs,
+            mods.mods(),
+        )
+    }
+
     /// Saved by a newer VoxelCraft than this one (Java's downgrade).
     pub fn newer(&self) -> Option<Version> {
         newer_than_this(self.version.as_deref())
@@ -101,7 +114,7 @@ pub(in crate::app) fn newer_than_this(saved: Option<&str>) -> Option<Version> {
 pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
     crate::data::validate_world_name(dir).ok()?;
     let path = saves_dir.join(dir);
-    let storage = Storage::new(&path);
+    let storage = Storage::for_world(&path);
     // Java lists a folder with a level file or the copy a save kept of it;
     // saved chunks with neither are listed too, as unreadable, so they
     // can't be opened as a new world over them (v1.0 Track 1).
@@ -126,6 +139,7 @@ pub(in crate::app) fn summary(saves_dir: &Path, dir: &str) -> Option<Summary> {
         legacy: prop("terrain").and_then(|v| v.parse::<u8>().ok()).is_none_or(|v| v < 2),
         played,
         version: prop(VERSION_KEY),
+        packs: prop("datapacks").map(|s| voxelcraft::datapack::DataPackConfig::deserialize(&s)).unwrap_or_default(),
         mods: prop(WORLD_KEY).map(|m| read_world_record(&m)).unwrap_or_default(),
         options: level
             .as_ref()

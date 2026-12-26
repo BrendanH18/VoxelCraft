@@ -241,20 +241,25 @@ fn harming_finishes_the_inventory_exchange_before_the_existing_cli_death_route()
 #[test]
 fn personal_respawn_uses_each_players_point_and_forgets_only_their_broken_bed() {
     let mut w = world();
+    let level = w.generator.dimension;
     let mut host = session(Item::APPLE);
     host.id = PlayerId::HOST;
-    host.spawn_point = Some(IVec3::new(2, 145, 2));
+    host.set_spawn_point(level, IVec3::new(2, 145, 2), [0.; 2]);
     let mut cli = Agent::new(host.player.pos);
     cli.session = session(Item::APPLE);
-    cli.spawn_point = Some(IVec3::new(8, 145, 8));
-    cli.spawn_bed = Some(IVec3::new(10, 145, 10));
-    let result = cli.session.personal_spawn(&w);
-    assert!(result.missing_bed);
-    assert_eq!(result.position, Some(DVec3::new(8.5, 145., 8.5)));
+    cli.set_spawn_point(level, IVec3::new(8, 145, 8), [0.; 2]);
     cli.vitals.damage(100., "test", false);
     cli.execute(Command::Respawn, &mut w, &mut Entities::new(7), &[]).unwrap();
-    assert_eq!(cli.player.pos, result.position.unwrap());
-    assert_eq!(host.personal_spawn(&w).position, Some(DVec3::new(2.5, 145., 2.5)));
+    assert_eq!(cli.player.pos, DVec3::new(8.5, 145.1, 8.5));
+
+    // Using a bed replaces the command point. Breaking it cannot bring that point back.
+    cli.set_spawn_bed(level, IVec3::new(10, 145, 10));
+    assert_eq!(cli.spawn_point, None);
+    let result = cli.session.personal_spawn(&w);
+    assert!(result.missing_bed);
+    assert_eq!(result.position, None);
+    assert_eq!(cli.spawn_bed, None);
+    assert_eq!(host.personal_spawn(&w).position, Some(DVec3::new(2.5, 145.1, 2.5)));
     assert_eq!(host.spawn_point, Some(IVec3::new(2, 145, 2)));
 }
 #[test]

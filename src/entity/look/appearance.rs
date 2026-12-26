@@ -148,6 +148,7 @@ impl Mob {
     }
 
     pub(super) fn write_appearance(&self, v: &mut Value) {
+        self.flags.with_local_sounds().write(v);
         if self.attack_anim > 0.0 {
             v["attack"] = json!(self.attack_anim);
         }
@@ -262,6 +263,7 @@ impl Mob {
     }
 
     pub(super) fn apply_appearance(&mut self, v: &Value) {
+        self.flags = crate::entity::flags::Flags::read(v);
         self.attack_anim = fraction(&v["attack"]);
         self.swing.anim = fraction(&v["swing"]);
         self.charged = v["charged"] == true;

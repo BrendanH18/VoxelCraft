@@ -616,7 +616,7 @@ fn modify(region: &mut Region, entry: &Placed, m: Mod, p: IVec3, rng: &mut Rng, 
         Mod::Height(h) => out.push(IVec3::new(p.x, h.sample(rng), p.z)),
         Mod::MotionBlocking => out.push(IVec3::new(p.x, region.motion_blocking(p.x, p.z), p.z)),
         Mod::Biome => {
-            if placed::in_biome(entry, region.probe.biome(p.x, p.z)) {
+            if placed::in_biome(entry, region.probe.ordered_biome(p)) {
                 out.push(p);
             }
         }

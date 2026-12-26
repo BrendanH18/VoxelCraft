@@ -14,7 +14,7 @@ pub(super) fn aerial_haze(p: &super::FrameParams) -> f32 {
     if !p.enhanced_graphics
         || !p.improved_fog
         || p.medium != voxelcraft::atmosphere::Medium::Air
-        || p.dimension != Dimension::Overworld
+        || p.dimension.skybox() != Dimension::Overworld
         || p.fog_end <= p.fog_render[1]
         || p.fog_render[1] <= 0.0
     {
@@ -100,7 +100,11 @@ impl Columns {
 
 impl Renderer {
     pub fn terrain_coverage(&self, rd: i32, eye: DVec3, dimension: Dimension) -> Coverage {
-        self.columns.measure(rd, eye, dimension)
+        // Atmosphere is computed before draw_view selects the level.
+        std::iter::once(&self.terrain)
+            .chain(&self.other_terrain)
+            .find(|t| t.dimension == dimension)
+            .map_or_else(|| Columns::default().measure(rd, eye, dimension), |t| t.columns.measure(rd, eye, dimension))
     }
 }
 

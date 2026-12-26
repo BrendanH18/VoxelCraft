@@ -28,6 +28,12 @@ fn every_mob_and_vehicle_has_its_place() {
     assert!(e.mobs.iter().all(|m| m.exhibit && m.persistent && m.name.as_str().is_some()));
     let name = |kind| e.mobs.iter().find(|m| m.kind == kind).unwrap().shown_name();
     assert_eq!((name(MobKind::Cow), name(MobKind::ZombifiedPiglin)), ("Cow".into(), "Zombified Piglin".into()));
+    let mut giants = e.mobs.iter().filter(|m| m.kind == MobKind::Giant);
+    let giant = giants.next().unwrap();
+    assert_eq!(giant.pos, DVec3::new(-40.0, 70.0, -80.0));
+    assert_eq!(giant.shown_name(), "Giant");
+    assert_eq!((giant.body_yaw, giant.head_yaw), (portal_travel::yaw_of_java(0.0), 0.0));
+    assert!(!giant.baby && giants.next().is_none());
 }
 
 /// A mob's coat, by kind, and what it wears and holds.
@@ -209,16 +215,32 @@ fn time_does_nothing_to_them() {
     assert_eq!(state(&e), before);
 }
 
-/// Hanging entities, projectiles, displays and markers, what is over in a
+#[test]
+fn debug_map_entities_are_named_invulnerable_and_start_empty() {
+    let mut e = Entities::new(1);
+    e.place_debug_grid();
+    assert_eq!(e.displays.len(), 5);
+    for (id, pos) in debug_world::entity_grid() {
+        let Some(kind) = crate::entity::display::Kind::from_id(id) else { continue };
+        let d = e.displays.iter().find(|d| d.kind() == kind).unwrap();
+        assert_eq!(d.pos, pos);
+        assert_eq!(d.rotation, [0.; 2]);
+        assert_eq!(d.tag(false).boolean("Invulnerable"), Some(true));
+        assert_eq!(d.name.as_ref().unwrap().as_str().to_lowercase().replace(' ', "_"), id);
+        assert!(!d.name_visible());
+    }
+}
+
+/// Hanging entities, projectiles, what is over in a
 /// moment, and what the game hasn't got.
 #[rustfmt::skip]
-const LEFT_OUT: [&str; 42] = [
-    "area_effect_cloud", "arrow", "block_display", "breeze_wind_charge", "dragon_fireball", "egg",
+const LEFT_OUT: [&str; 36] = [
+    "area_effect_cloud", "arrow", "breeze_wind_charge", "dragon_fireball", "egg",
     "ender_dragon", "ender_pearl", "evoker_fangs", "experience_bottle", "experience_orb",
-    "eye_of_ender", "falling_block", "fireball", "firework_rocket", "giant", "glow_item_frame",
-    "ice_ball", "interaction", "item", "item_display", "item_frame", "leash_knot", "lightning_bolt",
-    "llama_spit", "mannequin", "marker", "ominous_item_spawner", "painting", "splash_potion",
+    "eye_of_ender", "falling_block", "fireball", "firework_rocket", "glow_item_frame",
+    "ice_ball", "item", "item_frame", "leash_knot", "lightning_bolt",
+    "llama_spit", "mannequin", "ominous_item_spawner", "painting", "splash_potion",
     "lingering_potion", "shulker_bullet", "small_fireball", "snowball", "spawner_minecart",
-    "spectral_arrow", "text_display", "trident", "wind_charge", "wither_skull", "player",
+    "spectral_arrow", "trident", "wind_charge", "wither_skull", "player",
     "fishing_bobber",
 ];

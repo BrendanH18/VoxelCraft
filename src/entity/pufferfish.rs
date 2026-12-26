@@ -97,14 +97,15 @@ impl Entities {
         mobs.extend(
             self.decor
                 .iter()
-                .filter(|d| d.kind == super::decor::Kind::Stand)
+                .filter(|d| !d.is_hanging() && !d.settings().marker)
                 .map(|d| (u32::MAX, super::decor::STAND_SHAPE.aabb(d.pos))),
         );
         for i in 0..self.mobs.len() {
             let m = &mut self.mobs[i];
-            if m.kind != MobKind::Pufferfish || !m.alive() {
+            if m.kind != MobKind::Pufferfish || !m.alive() || m.no_ai() {
                 continue;
             }
+            let silent = m.silent();
             let (uid, pos) = (m.uid, m.pos);
             for _ in 0..ticks {
                 let Some(a) = m.aquatic.as_mut() else { break };
@@ -146,7 +147,7 @@ impl Entities {
                 }
                 let puff = a.puff;
                 let height = shape(puff).height;
-                if let Some(cue) = cue {
+                if let Some(cue) = cue.filter(|_| !silent) {
                     events.push(EntityEvent::Sound { sound: MobSound::Event(cue), pos: pos + DVec3::Y * height * 0.5 });
                 }
                 if puff == 0 {
@@ -186,6 +187,7 @@ impl Entities {
         let Some(fish) = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Pufferfish) else { return };
         let puff = fish.aquatic.as_ref().map_or(0, |a| a.puff);
         let at = fish.pos + DVec3::Y * shape(puff).height * 0.5;
+        let silent = fish.silent();
         if puff == 0 {
             return;
         }
@@ -193,7 +195,9 @@ impl Entities {
         if m.kind.accepts_potion_effect(crate::simulation::effects::Effect::Poison) {
             m.effects.add(crate::simulation::effects::Effect::Poison, 0, 60 * u32::from(puff));
         }
-        events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::PufferFishSting), pos: at });
+        if !silent {
+            events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::PufferFishSting), pos: at });
+        }
     }
 }
 

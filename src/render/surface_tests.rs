@@ -5,8 +5,11 @@ use super::*;
 use voxelcraft::resource_pack::textures::{Image, Override, Target};
 use winit::{dpi::PhysicalSize, event_loop::EventLoop, platform::x11::EventLoopBuilderExtX11};
 
+mod outlines;
+
 pub(super) fn scene() -> FrameParams {
     FrameParams {
+        viewer: crate::entity::PlayerId::HOST,
         mob_counts: [0; 2],
         flat: false,
         camera: DVec3::new(16., 16., 20.),
@@ -56,6 +59,301 @@ pub(super) fn scene() -> FrameParams {
         ui_under_blur: 0,
         spectator_effect: None,
     }
+}
+
+/// Flat land underneath a sky chosen separately from the generator.
+pub(super) fn custom_sky(skybox: &str, moon: f32, phase: &str) -> FrameParams {
+    custom_frame(
+        skybox,
+        "default",
+        serde_json::json!({
+            "visual/sky_color":"#102030", "visual/fog_color":"#102030",
+            "visual/sun_angle":180, "visual/moon_angle":moon,"visual/moon_phase":phase,
+            "visual/star_brightness":0
+        }),
+    )
+}
+
+fn custom_frame(skybox: &str, cardinal: &str, attributes: serde_json::Value) -> FrameParams {
+    use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+    use serde_json::json;
+    use voxelcraft::atmosphere::{celestials, linear};
+    let level = json!({"look:sky":{
+        "type":{
+            "min_y":-64,"height":384,"logical_height":384,
+            "has_ceiling":false,"has_skylight":true,"has_ender_dragon_fight":false,
+            "coordinate_scale":1,"ambient_light":0,"infiniburn":"#minecraft:infiniburn_overworld",
+            "monster_spawn_light_level":7,"monster_spawn_block_light_limit":0,
+            "skybox":skybox,"cardinal_light":cardinal,"attributes":attributes
+        },
+        "generator":WorldKind::Flat(Default::default()).to_json()
+    }});
+    let d = Registry::from_text(&level.to_string()).unwrap().custom()[0];
+    let mut p = scene();
+    let sky = celestials(d, 6000, 0, Default::default());
+    p.flat = true;
+    p.dimension = d;
+    p.lightmap.celestials = Some(sky);
+    p.sun_dir = Vec3::from_array(sky.sun);
+    p.forward = Vec3::new(1.0, 1.0, 0.0).normalize();
+    p.zenith_color = linear(d.visuals().sky_color);
+    p.fog_color = linear(d.visuals().fog_color);
+    p.sky_color = p.fog_color.map(f64::from);
+    p.effects = Effects::all(Quality::Off);
+    p.enhanced_graphics = false;
+    p
+}
+
+/// Only the moon or the skybox changes between these views. In particular
+/// the stationary sun never points at the camera, even through midnight.
+fn custom_sky_pixels(r: &mut Renderer) {
+    for detailed in [false, true] {
+        let mut center = |skybox, moon, phase| {
+            let mut p = custom_sky(skybox, moon, phase);
+            p.enhanced_graphics = detailed;
+            p.effects.sky = detailed;
+            pixel(&capture(r, &p), 192, 96, 54)
+        };
+        let full = center("overworld", 315.0, "full_moon");
+        let shifted = center("overworld", 45.0, "full_moon");
+        let new = center("overworld", 315.0, "new_moon");
+        let none = center("none", 315.0, "full_moon");
+        let end = center("end", 315.0, "full_moon");
+        for dark in [shifted, new, none, end] {
+            assert!(full[2].saturating_sub(dark[2]) > 60, "detailed={detailed} full={full:?} dark={dark:?}");
+        }
+
+        let mut below = custom_sky("overworld", 225.0, "full_moon");
+        below.forward = Vec3::new(1.0, -1.0, 0.0).normalize();
+        below.enhanced_graphics = detailed;
+        below.effects.sky = detailed;
+        below.sky_occluder = None;
+        let visible = pixel(&capture(r, &below), 192, 96, 54);
+        below.sky_occluder = Some([0.0, -5.0]);
+        let hidden = pixel(&capture(r, &below), 192, 96, 54);
+        assert!(visible[2].saturating_sub(hidden[2]) > 60, "detailed={detailed} visible={visible:?} hidden={hidden:?}");
+    }
+}
+
+/// A stone ceiling with no sky light. Only the selected light and the
+/// shade on its downward-facing side can affect the centre sample.
+fn ceiling(light: u8) -> MeshData {
+    let mut mesh = MeshData::default();
+    mesh.quads.push([
+        8 | 19 << 6 | 5 << 12 | 3 << 18 | 15 << 21 | 15 << 26,
+        u32::from(tex::STONE) | 0xff00,
+        u32::from_le_bytes([light << 4; 4]),
+        0,
+    ]);
+    mesh.face_quads[OPAQUE][group(OPAQUE, 3)] = 1;
+    mesh
+}
+
+fn custom_light_pixels(r: &mut Renderer) {
+    use serde_json::json;
+    let sample = |r: &mut Renderer, cardinal, attributes, vision, light| {
+        let mut p = custom_frame("none", cardinal, attributes);
+        p.forward = Vec3::new(0., 0.52, -1.).normalize();
+        p.night_vision = vision;
+        // Each inline definition has its own terrain store.
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, ceiling(light));
+        pixel(&capture(r, &p), 192, 96, 54)
+    };
+    let white = json!({"visual/ambient_light_color":"#ffffff"});
+    let default = sample(r, "default", white.clone(), 0.0, 0);
+    let nether = sample(r, "nether", white, 0.0, 0);
+    assert!(nether[0].saturating_sub(default[0]) > 5, "default={default:?} nether={nether:?}");
+    let red = sample(r, "default", json!({"visual/ambient_light_color":"#ff0000"}), 0.0, 0);
+    let green = sample(r, "default", json!({"visual/night_vision_color":"#00ff00"}), 1.0, 0);
+    let blue = sample(r, "default", json!({"visual/block_light_tint":"#0000ff"}), 0.0, 7);
+    for (channel, pixel) in [red, green, blue].into_iter().enumerate() {
+        for c in 0..3 {
+            if c != channel {
+                assert!(pixel[channel].saturating_sub(pixel[c]) > 5, "channel={channel} pixel={pixel:?}");
+            }
+        }
+    }
+    r.clear_world();
+}
+
+/// One white underside, four views. Only the two inline types take the
+/// selected level light. Even in the Nether the built-in look stays put.
+fn custom_model_light_pixels(r: &mut Renderer) {
+    use crate::entity::{Mob, MobKind, model};
+    use crate::world::{block::Block, terrain::Dimension};
+    use model::skins;
+    use voxelcraft::atmosphere::encode;
+
+    let white =
+        |target, [w, h]: [usize; 2]| Override::still(target, String::new(), Image { w, h, px: vec![[255; 4]; w * h] });
+    r.set_pack_textures(
+        &[
+            white(Target::Layer(tex::STONE), [16, 16]),
+            white(Target::Layer(tex::POPPY), [16, 16]),
+            white(Target::Entity(skins::COW), skins::size(skins::COW)),
+        ],
+        0,
+    );
+    let frame = |cardinal| custom_frame("none", cardinal, serde_json::json!({"visual/ambient_light_color":"#ffffff"}));
+    let mut views = [frame("default"), frame("nether"), scene(), scene()];
+    views[3].dimension = Dimension::Nether;
+    let forward = Vec3::new(0., 0.8, -1.).normalize();
+    let camera = views[0].camera;
+    for p in &mut views {
+        p.enhanced_graphics = false;
+        p.effects = Effects::all(Quality::Off);
+        p.forward = forward;
+    }
+    let check = |r: &mut Renderer, views: &[FrameParams; 4], name: &str, shades: [f32; 4]| {
+        let rects = Viewport::split(r.size(), 4, false);
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for (p, &vp) in views.iter().zip(&rects) {
+            r.draw_view(&mut frame, p, vp, None);
+        }
+        r.end_frame(frame);
+        let (width, _, rgba) = r.take_readback().unwrap();
+        for (i, (vp, shade)) in rects.iter().zip(shades).enumerate() {
+            let x = vp.x + vp.width / 2;
+            let y = vp.y + vp.height / 2;
+            let got = pixel(&rgba, width as usize, x as usize, y as usize);
+            let want = (encode([shade; 3])[0] * 255.).round() as u8;
+            assert!(got[..3].iter().all(|c| c.abs_diff(want) <= 2), "{name} view {i}: {got:?}, expected {want}");
+        }
+    };
+    let at = Vec3::new(-0.5, 2., -3.);
+    let display = block_model::placed_model(&model::PlacedBlock {
+        block: Block::STONE,
+        transform: Mat4::from_translation(at),
+        sky_light: 1.,
+        block_light: 1.,
+        overlay: model::Overlay::None,
+    });
+    let moving = BlockModel { transform: None, min: camera + at.as_dvec3(), ..display };
+    let item = BlockModel { loose: None, ..display };
+    let cardinal = [0.5, 0.9, 0.55, 0.55];
+    let diffuse = [0.4, 0.4 + 0.6 / 1.53f32.sqrt(), 0.55, 0.55];
+    for p in &views {
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, ceiling(15));
+    }
+    check(r, &views, "terrain", cardinal);
+    r.clear_world();
+    for (name, model, shades) in
+        [("moving", moving, cardinal), ("display", display, diffuse), ("item", item, [0.55; 4])]
+    {
+        for p in &mut views {
+            p.block_models = vec![model];
+        }
+        check(r, &views, name, shades);
+    }
+    // +Z tilted halfway toward +Y. Both diffuse lights reach the face
+    // in default, only the first reaches it in nether. Cardinal samples
+    // alone cannot tell which of the two lights changed slope.
+    let tilt = Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_4);
+    let turn = tilt * Mat4::from_translation(Vec3::new(-0.5, -0.5, -3.));
+    for p in &mut views {
+        p.forward = tilt.transform_vector3(Vec3::NEG_Z);
+        p.block_models = vec![BlockModel { transform: Some(turn), ..display }];
+    }
+    check(r, &views, "tilted display", [1., 0.4 + 0.6 * 0.3 / 3.06f32.sqrt(), 0.84, 0.84]);
+    let plant = BlockModel { block: Block::POPPY, min: DVec3::new(16., 16., 17.), ..moving };
+    for p in &mut views {
+        p.forward = Vec3::new(0.5, 0.5, -2.5).normalize();
+        p.block_models = vec![plant];
+    }
+    let up = [1., 0.9, 0.9, 0.9];
+    check(r, &views, "moving plant", up);
+    for p in &mut views {
+        p.block_models.clear();
+    }
+    for p in &views {
+        let mut cross = MeshData::default();
+        for face in [6, 7] {
+            cross.quads.push([16 | 16 << 6 | 17 << 12 | face << 18, u32::from(tex::POPPY) | 0xff00, u32::MAX, 0]);
+        }
+        cross.face_quads[CROSS][group(CROSS, 0)] = 2;
+        r.select_terrain(p.dimension);
+        r.upload_mesh(IVec3::ZERO, cross);
+    }
+    check(r, &views, "planted", up);
+    r.clear_world();
+    // A face that looks south but asks for each of the six shades in
+    // turn. Recomputing the nearest axis would lose that override.
+    let corners = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0.5, 0.5, 0.], [-0.5, 0.5, 0.]];
+    for p in &mut views {
+        p.forward = Vec3::NEG_Z;
+        p.signs.push(signs::SignModel {
+            cell: camera.as_ivec3() - IVec3::Z * 3,
+            faces: vec![voxelcraft::mesh::JavaItemFace {
+                corners,
+                normal: [0., 0., 1.],
+                layer: tex::STONE,
+                uv: [[0.; 2]; 4],
+                shade: 3,
+            }],
+            sky_light: 1.,
+            block_light: 1.,
+        });
+    }
+    for (face, expected) in [
+        [0.6, 0.6, 0.8, 0.8],
+        [0.6, 0.6, 0.8, 0.8],
+        [1., 0.9, 1., 1.],
+        cardinal,
+        [0.8, 0.8, 0.68, 0.68],
+        [0.8, 0.8, 0.68, 0.68],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for p in &mut views {
+            p.signs[0].faces[0].shade = face;
+        }
+        check(r, &views, "sign", expected);
+    }
+    for p in &mut views {
+        p.signs.clear();
+    }
+    // The same south-facing picture with different materials. A sprite
+    // can use the camera's up vector even on the blended path.
+    const BLENDED: u8 = 12;
+    let south = 0.4 + 0.6 * 0.7 / 1.53f32.sqrt();
+    for (name, torch, shades) in [
+        ("ink", [255, 0, 0, 0], [1.; 4]),
+        ("plain", [255, 0, 0, 1], [south, south, 1., 1.]),
+        ("shaded blend", [255, BLENDED, 0, 1], [south, south, 1., 1.]),
+        ("wind", [255, BLENDED, 3, 0], [1.; 4]),
+        ("orb", [255, BLENDED, 0, 255], [1., diffuse[1], 1., 1.]),
+        ("camera up", [255, skins::SKIN_MATERIAL, 0, 255], [1., diffuse[1], 1., 1.]),
+    ] {
+        let mut mesh = model::EntityMesh::default();
+        let blended = torch[1] == BLENDED;
+        let verts: &mut Vec<_> = if blended { mesh.translucent_mut() } else { &mut mesh };
+        verts.extend([0, 1, 2, 2, 3, 0].map(|i| model::EntityVertex {
+            pos: [corners[i][0], corners[i][1], -3.],
+            uv: skins::ORIGINS[usize::from(skins::COW)].map(|c| f32::from(c) + 1.),
+            color: [255, 255, 255, if blended { 255 } else { 0 }],
+            light: [255, 255, 0, 0],
+            torch,
+        }));
+        r.set_entities(&mesh, None);
+        check(r, &views, name, shades);
+    }
+    for p in &mut views {
+        p.forward = forward;
+    }
+    let mut cow = Mob::new(MobKind::Cow, camera + DVec3::new(0., 1.25, -2.5), 0.);
+    cow.block_light = 1.;
+    for (name, mut mesh) in [("instanced", model::EntityMesh::default()), ("flat", model::EntityMesh::flat())] {
+        model::build(std::slice::from_ref(&cow), camera, forward, 64., 1., &mut mesh);
+        assert_eq!(mesh.skinned().is_empty(), name == "flat");
+        r.set_entities(&mesh, None);
+        check(r, &views, name, diffuse);
+    }
+    r.set_pack_textures(&[], 0);
+    r.clear_world();
 }
 
 #[test]
@@ -526,13 +824,13 @@ fn multiple_bindings(r: &mut Renderer) {
     };
     r.upload_mesh(IVec3::ZERO, mesh());
     let reference = capture(r, &p);
-    assert_eq!(r.meshes.len(), 1);
+    assert_eq!(r.terrain.meshes.len(), 1);
     assert_eq!(r.stats.blend_copy_bytes, 0);
     r.clear_world();
-    assert_eq!(r.arena.capacity_bytes(), 0);
-    r.arena.limit_for_test(17);
+    assert_eq!(r.terrain.arena.capacity_bytes(), 0);
+    r.terrain.arena.limit_for_test(17);
     r.upload_mesh(IVec3::ZERO, mesh());
-    assert_eq!(r.meshes.len(), 3);
+    assert_eq!(r.terrain.meshes.len(), 3);
     assert_eq!(capture(r, &p), reference);
     assert_eq!((r.stats.meshes, r.stats.visible, r.stats.sorted_faces), (1, 1, 31));
     assert_eq!(r.stats.gpu_used_bytes, (32 + 6) * arena::QUAD_BYTES);
@@ -561,12 +859,12 @@ fn multiple_bindings(r: &mut Renderer) {
     r.upload_mesh(IVec3::ZERO, glass());
     let plain = capture(r, &p);
     assert_ne!(pixel(&plain, 192, 96, 54), pixel(&reference, 192, 96, 54));
-    assert_eq!(r.meshes.len(), 1);
+    assert_eq!(r.terrain.meshes.len(), 1);
     assert_eq!(r.stats.gpu_used_bytes, 2 * arena::QUAD_BYTES);
     r.upload_mesh(IVec3::ZERO, mesh());
     r.upload_mesh(IVec3::ZERO, MeshData::default());
-    assert!(r.meshes.is_empty());
-    assert_eq!(r.arena.used_bytes(), 0);
+    assert!(r.terrain.meshes.is_empty());
+    assert_eq!(r.terrain.arena.used_bytes(), 0);
 }
 
 /// A full-screen wall just ahead of the near plane must not obscure
@@ -724,6 +1022,26 @@ fn equipped_portrait(r: &mut Renderer) {
     assert_eq!(r.stats.portrait_hits, 0);
     // One pass, two draws (the player and the translucent item).
     assert_eq!(r.stats.per_view[0].count(Phase::Portrait), 2);
+    // Force a fresh portrait in each dimension. The two level lighting
+    // presets leave both the inventory model and first-person hand alone.
+    let [default, nether] = ["default", "nether"].map(|cardinal| {
+        let mut view = custom_frame("none", cardinal, serde_json::json!({"visual/ambient_light_color":"#ffffff"}));
+        view.forward = Vec3::NEG_Z;
+        view.ui = p.ui.clone();
+        view.portrait = p.portrait;
+        r.portrait = None;
+        let portrait = capture(r, &view);
+        assert_eq!(r.stats.per_view[0].count(Phase::Portrait), 2);
+        view.hand = Some(hand::Hand {
+            item: Some(Item::from_block(Block::STONE)),
+            block: Some(Block::STONE),
+            ..Default::default()
+        });
+        let both = capture(r, &view);
+        assert!(both != portrait, "expected a held block");
+        both
+    });
+    assert!(default == nether, "level lighting changed the hand or portrait");
 }
 
 /// Rotate a dark square against the sky to produce a staircase. The
@@ -868,6 +1186,262 @@ fn independent_views(r: &mut Renderer) {
     r.clear_world();
 }
 
+/// Identical cameras and section keys, different geometry and skies. The
+/// second eye must not clear the first one's shadows or water history.
+fn independent_levels(r: &mut Renderer) {
+    use Dimension::{Nether, Overworld};
+    r.clear_world();
+    let views = Viewport::split(r.size(), 2, false);
+    let draw = |r: &mut Renderer, eyes: &[(Dimension, usize)]| {
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for &(dimension, i) in eyes {
+            let mut p = scene();
+            p.dimension = dimension;
+            p.camera.z = 16.9;
+            r.draw_view(&mut frame, &p, views[i], None);
+        }
+        r.end_frame(frame);
+        r.take_readback().unwrap().2
+    };
+    let rect = |i: usize| {
+        let v = views[i];
+        let stride = 4 * v.width as usize;
+        stride * v.y as usize..stride * (v.y + v.height) as usize
+    };
+    // Start with each reference in isolation. A stone face takes the
+    // glass's place in the second world.
+    r.upload_mesh(IVec3::ZERO, glass());
+    let top = draw(r, &[(Overworld, 0)]);
+    let first_revision = r.terrain.meshes[0].revision;
+    let used = r.terrain.arena.used_bytes();
+    let stone = || {
+        let mut m = glass();
+        m.quads[1][1] = u32::from(tex::STONE) | 0xff00;
+        m.face_quads[TRANSLUCENT][group(TRANSLUCENT, 4)] = 0;
+        m.face_quads[OPAQUE][group(OPAQUE, 4)] = 2;
+        m
+    };
+    r.select_terrain(Nether);
+    r.upload_mesh(IVec3::ZERO, stone());
+    assert_ne!(r.terrain.meshes[0].revision, first_revision);
+    assert_eq!(r.gpu_memory().chunk_arena.0, used + r.terrain.arena.used_bytes());
+    for y in Nether.chunk_rows().filter(|&y| y != 0) {
+        r.upload_mesh(IVec3::Y * y, MeshData::default());
+    }
+    let bottom = draw(r, &[(Nether, 1)]);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Nether).complete, 1);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Overworld).complete, 0);
+    let both = [(Overworld, 0), (Nether, 1)];
+    for _ in 0..2 {
+        let split = draw(r, &both);
+        assert!(split[rect(0)] == top[rect(0)]);
+        assert!(split[rect(1)] == bottom[rect(1)]);
+        assert_eq!(r.stats.sorted_faces, 1);
+        assert!(r.water.remembers_view(0));
+    }
+    assert_eq!(r.stats.shadow_hits, usize::from(r.sun_supported));
+    assert_eq!(r.stats.shadow_refreshes, 0);
+    assert_eq!(r.stats.blend_cache_hits, 2);
+    // Interleaved seats can be submitted one level at a time. Every
+    // rectangle, covering column count and shadow cache keeps its slot.
+    let three = Viewport::split(r.size(), 3, false);
+    let grouped = |r: &mut Renderer, order: [usize; 3]| {
+        r.request_readback();
+        let mut frame = r.begin_frame().unwrap();
+        for slot in order {
+            let mut p = scene();
+            p.dimension = if slot == 1 { Nether } else { Overworld };
+            p.camera.z = 16.9;
+            p.effects.ambient_occlusion = Quality::Medium;
+            p.effects.bloom = Quality::Medium;
+            p.coverage = r.terrain_coverage(2, p.camera, p.dimension);
+            r.draw_view_at(&mut frame, slot, &p, three[slot], None);
+        }
+        r.end_frame(frame);
+        r.take_readback().unwrap().2
+    };
+    // Start with empty images, as when a second local eye joins the
+    // host's level while the intervening slot is elsewhere or in transit.
+    if let Some(post) = &mut r.post {
+        post.release();
+    }
+    let by_level = grouped(r, [0, 2, 1]);
+    assert!(by_level == grouped(r, [0, 1, 2]));
+    assert_eq!(r.stats.coverage.map(|c| c.complete), [0, 1, 0, 0]);
+    assert_eq!(r.stats.shadow_hits, 2 * usize::from(r.sun_supported));
+    assert_eq!(r.stats.meshes, 2);
+    // Change one world, then take its last view away. No stale face
+    // and no redundant uploads for the one that stays.
+    r.select_terrain(Nether);
+    r.remove_mesh(IVec3::ZERO);
+    assert_eq!(r.terrain_coverage(2, scene().camera, Nether).complete, 0);
+    let changed = draw(r, &both);
+    assert!(changed[rect(0)] == top[rect(0)]);
+    assert!(changed[rect(1)] != bottom[rect(1)]);
+    assert_eq!(r.stats.shadow_hits, usize::from(r.sun_supported));
+    r.retain_terrain(Overworld, &[]);
+    assert!(r.other_terrain.is_empty());
+    assert_eq!(r.gpu_memory().chunk_arena.0, used);
+    r.request_readback();
+    let mut frame = r.begin_frame().unwrap();
+    let mut p = scene();
+    p.camera.z = 16.9;
+    r.draw_view(&mut frame, &p, views[0], None);
+    let (w, h) = (views[1].width as f32, views[1].height as f32);
+    let mut panel = ui::Ui::with_scale(w, h, 1.);
+    panel.rect(0., 0., w, h, ui::WHITE);
+    r.draw_panel(&mut frame, 1, views[1], &panel.verts);
+    r.end_frame(frame);
+    let panel = r.take_readback().unwrap().2;
+    assert!(panel[rect(0)] == top[rect(0)]);
+    assert!(panel[rect(1)].iter().all(|&b| b == 255));
+    assert_eq!(r.stats.views, 2);
+    // An empty host view should release the sun binding even if the
+    // previous view drew shadows and the light is still above the horizon.
+    r.remove_mesh(IVec3::ZERO);
+    let _ = capture(r, &p);
+    let unshadowed = r.views.world.group.clone();
+    r.views.set_sun(&r.device, None, None);
+    assert_eq!(r.views.world.group, unshadowed);
+    r.clear_world();
+}
+
+/// Keep the same rectangles so a resize cannot hide a stale history or
+/// force a surviving view to replace its targets.
+fn view_lifetimes(r: &mut Renderer) {
+    r.clear_world();
+    let rects = Viewport::split(r.size(), 3, false);
+    let mut p = scene();
+    p.edge_smoothing = true;
+    p.effects.depth_of_field = Quality::Medium;
+    p.effects.lens_flare = true;
+    p.clouds = Some(clouds::CloudParams {
+        mode: voxelcraft::atmosphere::Clouds::Fancy,
+        range: 8,
+        ticks: 0.0,
+        height: voxelcraft::atmosphere::CLOUD_HEIGHT,
+    });
+    let draw = |r: &mut Renderer, slots: &[(usize, Option<&FrameParams>)]| {
+        let mut frame = r.begin_frame().unwrap();
+        for &(slot, params) in slots {
+            if let Some(params) = params {
+                r.draw_view_at(&mut frame, slot, params, rects[slot], None);
+            } else {
+                r.draw_panel(&mut frame, slot, rects[slot], &[]);
+            }
+        }
+        r.end_frame(frame);
+    };
+    let targets = |r: &Renderer, slot| {
+        let color = r.post.as_ref().unwrap().target(slot);
+        let edges = r.edges.as_ref().unwrap().target(slot);
+        assert_eq!(color.is_some(), edges.is_some());
+        assert_eq!(color.is_some(), r.lights.remembers_view(slot));
+        color.cloned().zip(edges.cloned())
+    };
+    let live = Some(&p);
+    draw(r, &[(0, live), (2, live), (1, live)]);
+    let host = targets(r, 0).unwrap();
+    let last = targets(r, 2).unwrap();
+    assert!(targets(r, 1).is_some());
+    draw(r, &[(0, live), (2, live), (1, None)]);
+    assert!(targets(r, 1).is_none());
+    assert_eq!(targets(r, 2).unwrap(), last);
+    let mut temporal = scene();
+    temporal.effects.temporal = Quality::Medium;
+    draw(r, &[(0, live), (1, Some(&temporal))]);
+    assert!(targets(r, 2).is_none());
+    assert!(r.post.as_ref().unwrap().target(1).is_some());
+    assert!(r.edges.as_ref().unwrap().target(1).is_none());
+    assert_eq!(targets(r, 0).unwrap(), host);
+    draw(r, &[(0, live)]);
+    assert!(targets(r, 1).is_none());
+    assert_eq!(targets(r, 0).unwrap(), host);
+    assert!(r.clouds.volume.is_some());
+    r.clear_world();
+    assert!(targets(r, 0).is_none());
+    assert!(r.clouds.volume.is_none());
+    // Releasing the scene copies also unbinds them. Unbinding a second
+    // time must leave the fallback group alone.
+    let fallback = r.views.scene.clone();
+    r.views.set_scene(&r.device, None);
+    assert_eq!(r.views.scene, fallback);
+
+    // The temporary sky uses a world slot. The title panorama does not.
+    assert!(r.render(&p));
+    assert!(targets(r, 0).is_some());
+    r.set_panorama(&panorama::Faces { size: 1, levels: vec![vec![255; 6 * 4]] });
+    assert!(r.render_title(panorama::View { spin: 0.0, blur: 0 }, &[]));
+    assert_eq!(r.stats.views, 1);
+    assert!(targets(r, 0).is_none());
+}
+
+fn temporal_world_cuts(r: &mut Renderer) {
+    r.clear_world();
+    // The very next frame can be another save with the same custom
+    // definition, or a replacement LAN world with the same camera.
+    let custom = custom_sky("overworld", 315.0, "full_moon").dimension;
+    let mut p = scene();
+    p.effects = Effects::all(Quality::Off);
+    p.effects.temporal = Quality::Medium;
+    p.sun_shadows = Quality::Off;
+    p.render_scale = 0.75;
+    p.view_effect = Mat4::from_rotation_z(0.31);
+    for level in [Dimension::Overworld, custom] {
+        p.dimension = level;
+        r.select_terrain(level);
+        r.upload_mesh(IVec3::ZERO, glass());
+        let fresh = capture(r, &p);
+        assert!(capture(r, &p) != fresh, "the second sample must contribute");
+        // A split-screen slot can be reused after a middle player
+        // leaves, even without a viewport, dimension or camera change.
+        p.viewer = crate::entity::PlayerId(p.viewer.0 + 1);
+        assert!(capture(r, &p) == fresh, "the previous player's history reached its successor");
+        assert!(capture(r, &p) != fresh, "the same player's next sample still contributes");
+        r.clear_world();
+        r.select_terrain(level);
+        r.upload_mesh(IVec3::ZERO, glass());
+        assert!(capture(r, &p) == fresh, "the old {level:?} history survived a world reset");
+        // Travel at the same coordinates can reuse the images. The
+        // frame on return must still be a first sample.
+        let target = r.post.as_ref().unwrap().target(0).unwrap().clone();
+        p.dimension = Dimension::Nether;
+        let _ = capture(r, &p);
+        p.dimension = level;
+        assert!(capture(r, &p) == fresh, "the Nether's history reached {level:?}");
+        assert_eq!(r.post.as_ref().unwrap().target(0), Some(&target));
+        r.clear_world();
+    }
+
+    // Both levels use the Overworld sky. Exposure cannot distinguish
+    // them from the sky code or camera coordinates. It must start fresh
+    // even when turned off on the first frame after the switch.
+    let sample = |r: &mut Renderer, level, light, adapt| {
+        let mut p = scene();
+        p.dimension = level;
+        p.time = 10.0; // A zero clock always resets the camera shaders.
+        p.zenith_color = [light; 3];
+        p.fog_color = [light; 3];
+        p.sky_color = [f64::from(light); 3];
+        p.effects = Effects::all(Quality::Off);
+        p.effects.eye_adaptation = adapt;
+        p.sun_shadows = Quality::Off;
+        capture(r, &p)
+    };
+    let fresh = sample(r, custom, 0.005, true);
+    for level in [custom, Dimension::Overworld] {
+        r.clear_world();
+        let _ = sample(r, level, 0.5, true);
+        let dark = sample(r, custom, 0.005, true);
+        assert_eq!(dark == fresh, level != custom, "exposure from {level:?}");
+    }
+    let _ = sample(r, Dimension::Overworld, 0.5, true);
+    let _ = sample(r, custom, 0.005, false);
+    assert!(sample(r, custom, 0.005, true) == fresh, "exposure missed the cut while disabled");
+    r.clear_world();
+}
+
 fn restore_and_split(r: &mut Renderer) {
     let mut p = scene();
     let mut ui = ui::Ui::with_scale(192., 108., 1.);
@@ -883,7 +1457,7 @@ fn restore_and_split(r: &mut Renderer) {
     assert!(!r.render(&p));
     assert!(r.skipped_frames > 0);
     assert_eq!(r.queue.take_bytes(), (0, 0));
-    assert_eq!(r.arena.take_traffic(), (0, 0));
+    assert_eq!(r.terrain.arena.take_traffic(), (0, 0));
     assert_eq!(capture(r, &p).len(), 192 * 108 * 4);
     // X11 acknowledges the request before a window manager has necessarily
     // applied it. Query the server until we can lay out the new view.
@@ -1108,12 +1682,21 @@ fn window_and_reduced_device() {
             assert_eq!(Some(r.device.limits().max_texture_array_layers), limit);
         }
         eprintln!(
-            "Testing {} layers, shadows {}, UI {:?}, timer {}",
+            "Testing {} layers, shadows {}, effects {}, UI {:?}, timer {}",
             r.device.limits().max_texture_array_layers,
             r.sun_supported,
+            r.effects_supported,
             r.ui_format,
             r.gpu_timestamps()
         );
+        if r.effects_supported {
+            view_lifetimes(&mut r);
+            temporal_world_cuts(&mut r);
+        }
+        custom_sky_pixels(&mut r);
+        custom_light_pixels(&mut r);
+        custom_model_light_pixels(&mut r);
+        outlines::check(&mut r);
         profiles(&mut r, seam as u16);
         sparse_pages(&mut r);
         world_edges(&mut r);
@@ -1127,6 +1710,7 @@ fn window_and_reduced_device() {
         spectator_views(&mut r);
         player_shots(&mut r);
         independent_views(&mut r);
+        independent_levels(&mut r);
         shrink_during_recovery(&mut r);
     }
 }

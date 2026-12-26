@@ -128,8 +128,9 @@ impl World {
     /// `BlockBehaviour.updateNeighbourShapes` for a change that skips the
     /// rest of the edit path (fire ageing): observers facing `p` see it.
     pub(super) fn notify_observers(&mut self, p: IVec3) {
+        let Some(state) = self.get_block(p) else { return };
         for d in super::redstone_order::UPDATE_SHAPE_ORDER {
-            self.neighbor_shape_changed(p + d, -d);
+            self.neighbor_shape_changed(p + d, -d, state);
         }
     }
 
@@ -611,7 +612,7 @@ impl World {
 
     /// `HopperBlockEntity.inventoryFull`: every slot holds a full stack.
     fn hopper_full(&self, p: IVec3) -> bool {
-        self.chest(p).is_some_and(|c| c.slots[..5].iter().all(|s| s.is_some_and(|s| s.count >= s.max())))
+        self.chests.get(&p).is_some_and(|c| c.slots[..5].iter().all(|s| s.is_some_and(|s| s.count >= s.max())))
     }
 
     /// `suckInItems`: a full-cube block above stops item collection unless
@@ -980,7 +981,7 @@ impl World {
     /// it made: the nine slots and the queues it hands work to.
     fn dispense_watch(&self, p: IVec3) -> ([Option<Stack>; 9], usize, usize, usize) {
         let mut slots = [None; 9];
-        if let Some(c) = self.chest(p) {
+        if let Some(c) = self.chests.get(&p) {
             slots.copy_from_slice(&c.slots[..9]);
         }
         (slots, self.automation.output.len(), self.automation.deferred.len(), self.primed_tnt.len())
@@ -1033,7 +1034,7 @@ impl World {
             }
         } else if dropper {
             return;
-        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots) || self.primed_tnt.len() > primed {
+        } else if self.chests.get(&p).is_some_and(|c| c.slots[..9] != slots) || self.primed_tnt.len() > primed {
             self.dispense_smoke(p, facing);
             Cue::DispenserDispense
         } else {
@@ -1142,9 +1143,7 @@ impl World {
         }
         for (p, stack) in std::mem::take(&mut self.automation.creatures) {
             let at = p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-            if !entities.release_sulfur_cube(stack, at) {
-                entities.release_water_creature(stack, at);
-            }
+            entities.release_mob_bucket(self, stack, at);
         }
         let mut rings = std::mem::take(&mut self.bell_rings);
         for &pos in &rings {
@@ -1378,7 +1377,7 @@ impl World {
             let slot = slot as usize;
             if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: true, .. }))
                 || self.has_container_loot(p)
-                || self.chest_slot(p, slot) != Some(stack)
+                || self.block_chest_slot(p, slot) != Some(stack)
             {
                 continue;
             }
@@ -1852,11 +1851,32 @@ mod tests {
         assert_eq!(e.count(crate::entity::MobKind::Axolotl), 1);
         assert_eq!(e.mobs[0].health, 6.25);
         assert_eq!(e.mobs[0].aquatic.as_ref().unwrap().variant, 3);
-        assert!(e.mobs[0].persistent);
+        // Older packed buckets have no explicit PersistenceRequired flag.
+        assert!(e.mobs[0].came_from_bucket() && !e.mobs[0].persistent);
         assert_eq!(w.chest(P).unwrap().slots[0].unwrap().item, Item::BUCKET);
         w.tick_automation_entities(&mut e);
         assert_eq!(e.mobs.len(), 1);
     }
+
+    #[test]
+    fn a_pending_tadpole_bucket_keeps_its_components_across_a_dispenser_save() {
+        let mut w = world();
+        put(&mut w, P, r::dispenser(2, false));
+        let bucket = crate::agent::item_argument::parse(
+            "tadpole_bucket[custom_name='Pond, Lily',bucket_entity_data={Age:24001,Silent:true,Glowing:true}]",
+        )
+        .unwrap();
+        w.chest_mut(P).unwrap().slots[0] = Some(bucket);
+        put(&mut w, P - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 5);
+        w.load_automation(&w.automation_to_string());
+        let mut e = crate::entity::Entities::new(1);
+        w.tick_automation_entities(&mut e);
+        assert_eq!(e.count(crate::entity::MobKind::Frog), 1);
+        assert_eq!(e.mobs[0].name, bucket.name);
+        assert!(e.mobs[0].silent() && !e.mobs[0].glowing());
+    }
+
     #[test]
     fn dispensers_place_and_collect_source_buckets_shoot_arrows_and_light_fire() {
         let mut w = world();

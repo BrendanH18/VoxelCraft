@@ -50,6 +50,7 @@ pub struct ThrownPotion {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// v1.0 second gap round R12e: `Projectile.leftOwner`: the potion has
     /// left its thrower's box (grown by its motion and a block), and
     /// `canHitEntity` lets it hit the thrower from then on. Saved as
@@ -81,7 +82,7 @@ impl ThrownPotion {
 
     /// v1.14 Track 19: the stack it is drawn as (`getItem`). A guest knows
     /// only the colour of contents of their own, on a splash potion.
-    pub(super) fn shown(&self) -> crate::inventory::Stack {
+    pub(crate) fn shown(&self) -> crate::inventory::Stack {
         use crate::inventory::Stack;
         use crate::item::Item;
         match (self.own, self.lingering) {
@@ -128,6 +129,9 @@ impl ThrownPotion {
         if self.left_owner {
             v["left_owner"] = true.into();
         }
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
         super::brew::save(self.own, &mut v);
         v
     }
@@ -142,6 +146,7 @@ impl ThrownPotion {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             potion: Potion::from_id(v["potion"].as_str()?)?,
             own: super::brew::saved(v),
@@ -170,6 +175,7 @@ impl ThrownPotion {
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(potion: Potion, pos: DVec3, previous_pos: DVec3) -> Self {
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             potion,
             own: None,
@@ -187,6 +193,7 @@ impl ThrownPotion {
 
     pub fn new(potion: Potion, owner: Option<PlayerId>, pos: DVec3, vel: DVec3) -> Self {
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             potion,
             own: None,
@@ -215,7 +222,9 @@ impl ThrownPotion {
         self.age += dt as f32;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         self.vel *= if water { 0.8f64 } else { 0.99 }.powf(dt * 20.0);
-        self.vel.y -= GRAVITY * dt;
+        if !self.identity.no_gravity() {
+            self.vel.y -= GRAVITY * dt;
+        }
         let delta = self.vel * dt;
         super::projectile::tick_fire(&mut self.fire, world, self.pos, self.pos + delta, 0.125, 0.25);
         // v1.0 R15b (ENV-01a): `Projectile`'s bubble column pushes.
@@ -345,6 +354,7 @@ impl ThrownPotion {
             pos: self.pos,
             colour: self.colour(),
             instant: super::brew::instant(self.own, self.potion),
+            silent: self.identity.silent(),
         });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`

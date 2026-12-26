@@ -72,7 +72,7 @@ impl Game {
             let side = if server { "server-side entity" } else { "client-side entity" };
             return Some((command, side));
         }
-        let (at, _) = self.session.block_target(&self.world)?;
+        let (at, _) = self.target()?;
         let block = self.world.get_block(at)?;
         let beside = |d| self.world.get_block(at + d).unwrap_or(Block::AIR);
         let mut state = state_text(&block_id(block), &voxelcraft::commands::blocks::properties_at(block, &beside));

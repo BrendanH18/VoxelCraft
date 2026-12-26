@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn wide_labels_active_beams_and_scaled_wings_extend_the_body_bounds() {
-        use crate::entity::{Mob, MobKind, model};
+        use crate::entity::{Mob, MobKind, flags::Flag, model};
         let visible = pose_filter(-Vec3::Z, Mat4::IDENTITY, 0.2, Viewport::full((160, 160)), None);
         let view = model::MobView { forward: -Vec3::Z, visible: Some(&visible), light: None };
         let mut mesh = model::EntityMesh::default();
@@ -395,10 +395,15 @@ mod tests {
             model::build(std::slice::from_ref(m), DVec3::ZERO, view, 80., 1., &mut mesh)
         };
         let mut chicken = Mob::new(MobKind::Chicken, DVec3::new(6., -0.75, -7.), 0.);
+        // The chicken is off the crosshair. Only a visible label can
+        // extend its bounds into the camera.
+        chicken.flags.set(Flag::CustomNameVisible, true);
         chicken.name = crate::inventory::StackName::new("Hen").unwrap();
         assert_eq!(draw(&chicken), 0);
         chicken.name = crate::inventory::StackName::new(&"W".repeat(144)).unwrap();
         assert_eq!(draw(&chicken), 1);
+        chicken.flags.set(Flag::CustomNameVisible, false);
+        assert_eq!(draw(&chicken), 0);
 
         let pos = DVec3::new(14., 0., -7.);
         let mut guardian = Mob::new(MobKind::Guardian, pos, 0.);

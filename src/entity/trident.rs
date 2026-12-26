@@ -36,7 +36,7 @@ impl Pickup {
     fn id(self) -> u8 {
         self as u8
     }
-    fn from_id(id: u64) -> Self {
+    pub(crate) fn from_id(id: u64) -> Self {
         match id {
             1 => Self::Allowed,
             2 => Self::CreativeOnly,
@@ -60,15 +60,16 @@ pub struct Trident {
     /// `deltaMovement`, blocks per tick.
     pub vel: DVec3,
     pub owner: Option<Owner>,
+    pub(super) origin_uuid: super::holder::Uuid,
     pub pickup: Pickup,
     pub in_ground: bool,
     in_ground_time: u32,
-    life: u32,
+    pub(crate) life: u32,
     /// v1.0 gap Track 8c: a scripted scene's trident ([`Trident::stuck`]),
     /// which never despawns. Not saved.
     pinned: bool,
     pub shake: u8,
-    dealt_damage: bool,
+    pub(crate) dealt_damage: bool,
     /// Returning with Loyalty: flies through blocks toward its owner.
     pub no_physics: bool,
     /// `clientSideReturnTridentTickCount` (the return sound plays once).
@@ -105,11 +106,12 @@ pub struct Trident {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
     /// `LeftOwner`), written only once set.
-    pub(super) left_owner: bool,
+    pub(crate) left_owner: bool,
 }
 
 /// Something a trident's tick asks the entity update to do afterwards.
@@ -122,17 +124,19 @@ pub(super) enum Effect {
 }
 
 impl Trident {
-    fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
+    pub(crate) fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
         Self {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,
             previous_pos: pos,
             vel,
             owner,
+            origin_uuid: Default::default(),
             pickup,
             in_ground: false,
             in_ground_time: 0,
@@ -267,7 +271,7 @@ impl Trident {
                     let to = eye - self.pos;
                     self.pos.y += to.y * 0.015 * f64::from(loyalty);
                     self.vel = self.vel * 0.95 + to.normalize_or_zero() * (0.05 * f64::from(loyalty));
-                    if self.returning == 0 {
+                    if self.returning == 0 && !self.map_data.has(super::flags::Flag::Silent) {
                         events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentReturn), pos: self.pos });
                     }
                     self.returning += 1;
@@ -355,7 +359,7 @@ impl Trident {
         if !in_water {
             self.vel *= tr::AIR_DRAG;
         }
-        if physics && !self.in_ground {
+        if physics && !self.in_ground && !self.map_data.has(super::flags::Flag::NoGravity) {
             self.vel.y -= tr::GRAVITY;
         }
         // `Entity.baseTick` (in flight only) burns the fire down.
@@ -541,7 +545,8 @@ impl Trident {
                     return;
                 }
                 mob.expect_hit("trident", self.owner);
-                let hurt = if super::projectile::refuses_arrow(mob, damage) {
+                let cause = super::projectile::arrow_cause(owner_player, tick.ctx);
+                let hurt = if super::projectile::refuses_arrow(mob, damage, cause) {
                     false
                 } else {
                     let before = mob.health;
@@ -565,7 +570,8 @@ impl Trident {
                             weapon: None,
                         });
                     }
-                    let killed = mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
+                    let killed =
+                        mob.damage_projectile_from(damage, &[crate::knockback::Push::projectile(motion)], rng, cause);
                     let hurt = killed || mob.health < before;
                     if hurt {
                         events.push(EntityEvent::MobShot {
@@ -619,7 +625,8 @@ impl Trident {
             // happens, it bounces back below (`projectileReceivesSideEffectsOnHit`).
             // Channeling never strikes: the End has no thunder.
             Hit::Boss(hit) => {
-                let blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some()).of("trident");
+                let mut blow = super::dragon::Blow::arrow(tr::BASE_DAMAGE, owner_player.is_some()).of("trident");
+                blow.creative = super::projectile::arrow_cause(owner_player, tick.ctx).creative_player;
                 // v1.0 gap Track 8b: a perched dragon's scales set it alight
                 // for a second (`igniteForSeconds(1)`: it's an `AbstractArrow`).
                 if boss.scorches(hit, blow) {
@@ -634,7 +641,9 @@ impl Trident {
         }
         // `projectileReceivesSideEffectsOnHit`: the hit sound and a reversed
         // bounce (`deflect(REVERSE, .., (0.02, 0.2, 0.02))`), turned about.
-        events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHit), pos: self.pos });
+        if !self.map_data.has(super::flags::Flag::Silent) {
+            events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHit), pos: self.pos });
+        }
         self.vel *= DVec3::new(-0.01, -0.1, -0.01);
         self.turn_back(rng);
     }
@@ -690,7 +699,9 @@ impl Trident {
         let sign = DVec3::select(self.vel.cmpeq(DVec3::ZERO), DVec3::ZERO, sign);
         self.pos -= sign * f64::from(0.05f32);
         self.vel = DVec3::ZERO;
-        events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHitGround), pos: self.pos });
+        if !self.map_data.has(super::flags::Flag::Silent) {
+            events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentHitGround), pos: self.pos });
+        }
         self.in_ground = true;
         self.shake = tr::SHAKE_TICKS;
     }
@@ -749,6 +760,7 @@ impl Trident {
             "returning": self.returning,
             "in_block": self.last_block.map(|b| b.0),
             "dir": self.dir.to_array(),
+            "rot": self.rot,
             "fire": self.fire,
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
@@ -762,6 +774,8 @@ impl Trident {
             v["uuid"] = self.uuid.to_string().into();
         }
         // v1.12 Track 6: Java's `Tags`, once it has any.
+        self.map_data.write(&mut v);
+        self.origin_uuid.write_reference(&mut v, "origin_uuid");
         if !self.tags.is_empty() {
             v["tags"] = self.tags.serialize().into();
         }
@@ -794,11 +808,17 @@ impl Trident {
         self.rot.map_or_else(|| super::projectile::rotation_of(self.vel).0, |r| r.0)
     }
 
+    pub(super) fn set_rotation(&mut self, [yaw, pitch]: [f64; 2]) {
+        let rot = (yaw as f32, pitch as f32);
+        self.rot = Some(rot);
+        self.dir = super::projectile::pointing(rot);
+        self.previous_dir = Vec3::ZERO;
+    }
+
     pub fn load(v: &Value) -> Option<Self> {
+        // The projectile type is independent of a command-supplied pickup
+        // stack (`AbstractArrow.item` and slot 0).
         let stack = crate::inventory::stack_from_str(v["item"].as_str()?).flatten()?;
-        if stack.item != crate::weapons::TRIDENT {
-            return None;
-        }
         let vec = |key: &str| -> Option<DVec3> {
             let a = v[key].as_array()?;
             let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
@@ -829,11 +849,14 @@ impl Trident {
         if let Some(d) = vec("dir") {
             t.dir = d.normalize_or(DVec3::X).as_vec3();
         }
+        t.rot = super::projectile::saved_rotation(&v["rot"]);
         t.fire = small("fire", u64::from(u16::MAX)) as u16;
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
         t.uuid = super::holder::saved(v);
+        t.origin_uuid = super::holder::Uuid::read_reference(v, "origin_uuid");
         t.tags = super::tags::saved(v);
+        t.map_data = super::flags::MapData::read(v);
         Some(t)
     }
 

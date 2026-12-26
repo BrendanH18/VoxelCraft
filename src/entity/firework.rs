@@ -86,14 +86,15 @@ pub struct Rocket {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// v1.14 Track 19: the stack launched, where it is more than a rocket
     /// with these `fireworks` ([`super::brew::kept`]).
-    pub(super) own: Option<Stack>,
+    pub(crate) own: Option<Stack>,
 }
 
 impl Rocket {
     /// v1.14 Track 19: the stack it is drawn as (`getItem`).
-    pub(super) fn shown(&self) -> Stack {
+    pub(crate) fn shown(&self) -> Stack {
         self.own.unwrap_or_else(|| Self::plain(self.fireworks))
     }
 
@@ -116,6 +117,7 @@ impl Rocket {
             "owner": owner_json(super::projectile::owner_of(self.owner, self.shooter)),
             "shot_at_angle": self.shot_at_angle,
             "fire": self.fire,
+            "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
         }))
     }
@@ -140,6 +142,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: s::mob_of(owner),
             fire: s::read_fire(v),
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             own: super::brew::kept(&stack, Self::plain(fireworks)),
         })
@@ -169,6 +172,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: super::brew::kept(stack, Self::plain(fireworks)),
         }
@@ -214,6 +218,7 @@ impl Rocket {
             horizontal_collision: false,
             shooter: None,
             fire: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             own: None,
         }
@@ -402,7 +407,7 @@ impl Entities {
                     self.sculk.tell_hit(r.pos, block, entity_hit.flatten(), source);
                 }
             }
-            if r.life == 0 {
+            if r.life == 0 && !r.identity.silent() {
                 events.push(EntityEvent::Sound { sound: MobSound::Flight(Cue::Launch), pos: r.pos });
             }
             r.life += 1;
@@ -452,12 +457,14 @@ impl Entities {
         }
         // `FireworkParticles.Starter`: its blast (large for three stars or a
         // large ball), its sparks, and a twinkle once the last star is done.
-        let large = stars >= 3 || explosions.iter().any(|e| e.shape == fw::Shape::LargeBall);
-        let blast = if large { Cue::LargeBlast } else { Cue::Blast };
-        events.push(EntityEvent::Sound { sound: MobSound::Flight(blast), pos: r.pos });
         self.particles.push(crate::particles::Request::Firework { pos: r.pos, vel: r.vel, fireworks: r.fireworks });
-        if explosions.iter().any(|e| e.twinkle) && self.firework_twinkles.len() < 64 {
-            self.firework_twinkles.push((r.pos, starter_lifetime(explosions) + 1));
+        if !r.identity.silent() {
+            let large = stars >= 3 || explosions.iter().any(|e| e.shape == fw::Shape::LargeBall);
+            let blast = if large { Cue::LargeBlast } else { Cue::Blast };
+            events.push(EntityEvent::Sound { sound: MobSound::Flight(blast), pos: r.pos });
+            if explosions.iter().any(|e| e.twinkle) && self.firework_twinkles.len() < 64 {
+                self.firework_twinkles.push((r.pos, starter_lifetime(explosions) + 1));
+            }
         }
         if let Some(holder) = r.attached {
             let full = BASE_DAMAGE + stars as f32 * DAMAGE_PER_STAR;
@@ -525,7 +532,7 @@ impl Entities {
     }
 
     /// Rockets near `at` for a LAN client: position and previous position.
-    pub fn fireworks_near(&self, at: DVec3, radius: f64) -> Vec<Vec<f64>> {
+    pub fn fireworks_near(&self, at: DVec3, radius: f64) -> Vec<serde_json::Value> {
         self.fireworks
             .iter()
             .filter(|r| r.attached.is_none() && r.pos.distance_squared(at) < radius * radius)
@@ -538,7 +545,7 @@ impl Entities {
                 if looks != 0 {
                     v.push(f64::from(looks));
                 }
-                v
+                r.identity.with_look(v.into())
             })
             .collect()
     }
@@ -548,15 +555,19 @@ impl Entities {
         self.fireworks.clear();
         let Some(list) = list.as_array() else { return };
         for v in list.iter().take(256) {
-            let Some(a) = v.as_array() else { continue };
-            let n: Vec<f64> = a.iter().filter_map(serde_json::Value::as_f64).collect();
-            if (6..=7).contains(&n.len()) && n.iter().all(|x| x.is_finite()) {
-                let mut r = Rocket::replica(DVec3::new(n[0], n[1], n[2]), DVec3::new(n[3], n[4], n[5]));
-                let looks = n.get(6).map_or(0, |&l| l as u8);
-                r.fire = u16::from(looks & 1);
-                r.shot_at_angle = looks & 2 != 0;
-                self.fireworks.push(r);
-            }
+            let Some((pos, prev)) = super::replica::unpair(v) else { continue };
+            let Some(a) = v.as_array().filter(|a| (6..=8).contains(&a.len())) else { continue };
+            let a = if a.last().is_some_and(serde_json::Value::is_object) { &a[..a.len() - 1] } else { &a[..] };
+            let looks = match &a[6..] {
+                [] => 0,
+                [bits] if bits.is_number() => bits.as_f64().unwrap_or_default() as u8,
+                _ => continue,
+            };
+            let mut r = Rocket::replica(pos, prev);
+            r.identity = super::objects::Identity::from_look(v);
+            r.fire = u16::from(looks & 1);
+            r.shot_at_angle = looks & 2 != 0;
+            self.fireworks.push(r);
         }
     }
 }

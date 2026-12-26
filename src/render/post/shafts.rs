@@ -61,8 +61,8 @@ impl Shafts {
         Self { pipelines: None, none: kit.bind(&unused, &unused), unused, views: Vec::new() }
     }
 
-    pub fn release(&mut self) {
-        self.views.clear();
+    pub fn release(&mut self, closed: super::ClosedViews) {
+        closed.release(&mut self.views);
     }
 
     pub fn draw(&mut self, encoder: &mut Recording, stage: &Stage<'_>) {

@@ -287,15 +287,19 @@ impl EntityView {
     /// supplies full entity NBT. A simulation roll retains the common
     /// fields in its entity view without copying inventories every tick.
     pub(crate) fn text_data(&self, env: &dyn super::Env) -> Compound {
+        env.entity_nbt(self).unwrap_or_else(|| self.snapshot_data())
+    }
+
+    pub(super) fn snapshot_data(&self) -> Compound {
         use crate::nbt::Tag;
-        if let Some(data) = env.entity_nbt(self) {
-            return data;
-        }
         let mut data = Compound::new();
         data.put("Pos", Tag::doubles(self.pos.to_array()));
         data.put("Motion", Tag::doubles((self.velocity / 20.0).to_array()));
         data.put("Rotation", Tag::List(self.rotation.map(|a| Tag::Float(a as f32)).to_vec()));
         data.put("OnGround", Tag::bool(self.flags.on_ground));
+        if let Some(mob) = self.mob_flags {
+            crate::commands::entity_nbt::write_mob_flags(&mut data, mob);
+        }
         if !self.tags.is_empty() {
             data.put("Tags", Tag::List(self.tags.iter().cloned().map(Tag::String).collect()));
         }

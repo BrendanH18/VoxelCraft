@@ -137,7 +137,11 @@ pub fn build_wild(wild: &Wild, crystals: &Crystals, through: Option<Key>, scene:
         // `EndPodiumFeature.getLocation` of a dragon with no fight.
         dragon(&w.dragon, IVec3::ZERO, crystals, camera, time, alpha, out);
     }
-    build_dragon_fireballs(&wild.fireballs, camera, scene.sight.forward, alpha, out);
+    out.objects(
+        &wild.fireballs,
+        |b| &b.identity,
+        |batch, out| build_dragon_fireballs(batch, camera, scene.sight.forward, alpha, out),
+    );
 }
 
 /// One dragon and the beam of the crystal healing it. `podium` is the exit
@@ -149,7 +153,17 @@ fn dragon(d: &Dragon, podium: IVec3, crystals: &Crystals, camera: DVec3, time: f
         // the crystal's glass hangs.
         healing_beam(c, pos, camera, (time * 20.0, alpha), ([230, 0, 0, 0], 0), out);
     }
-    build_dragon(out, &flight(d, podium, alpha as f32), (pos - camera).as_vec3(), (230, 0));
+    let invisible = d.map_data.has(super::flags::Flag::Invisible);
+    let glowing = d.map_data.has(super::flags::Flag::Glowing);
+    if !invisible || glowing {
+        let mark = out.glow_start().in_color(out.outline_of(d.uuid));
+        build_dragon(out, &flight(d, podium, alpha as f32), (pos - camera).as_vec3(), (230, 0));
+        if invisible {
+            out.glow_only(mark);
+        } else {
+            out.glow_end(mark, glowing);
+        }
+    }
 }
 
 /// `EnderDragonRenderer.extractRenderState`.

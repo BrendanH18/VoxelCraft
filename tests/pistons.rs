@@ -219,6 +219,307 @@ fn destroyable_blocks_in_the_path_break_and_drop() {
     assert!(!w.drops.is_empty(), "the cobweb dropped");
 }
 
+/// Slime drags the block at `q` sideways. No other moving block takes
+/// its place. PistonBaseBlock writes air with flags 82, then sends its shapes.
+fn side_push(block: Block) -> (World, IVec3) {
+    let mut w = world();
+    let q = O + IVec3::X + IVec3::Y;
+    put(&mut w, O, r::piston(EAST, false, false));
+    put(&mut w, O + IVec3::X, SLIME_BLOCK);
+    if block != Block::AIR {
+        put(&mut w, q, block);
+    }
+    (w, q)
+}
+
+fn start_side_push(w: &mut World, q: IVec3) {
+    put(w, O - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(w, 1);
+    assert_eq!(w.get_block(q), Some(Block::AIR));
+    assert_eq!(w.get_block(q + IVec3::X), Some(r::MOVING));
+}
+
+#[test]
+fn vacated_support_puts_out_fire_immediately() {
+    let (mut w, q) = side_push(Block::STONE);
+    put(&mut w, q + IVec3::Y, Block::FIRE);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::FIRE));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::AIR));
+}
+
+#[test]
+fn vacated_support_wakes_scaffolding_on_the_next_tick() {
+    use voxelcraft::world::scaffolding;
+
+    let (mut w, q) = side_push(Block::STONE);
+    let supported = scaffolding::state(0, false, false);
+    put(&mut w, q + IVec3::Y, supported);
+    ticks(&mut w, 2); // Let the placement tick run while supported.
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(supported));
+    ticks(&mut w, 1);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(Block::AIR));
+}
+
+#[test]
+fn retracting_base_keeps_supporting_scaffolding() {
+    use voxelcraft::world::scaffolding;
+
+    let down = 5;
+    for sticky in [false, true] {
+        let mut w = world();
+        let supported = scaffolding::state(0, false, false);
+        put(&mut w, O, r::piston(down, sticky, false));
+        put(&mut w, O + IVec3::Y, supported);
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 5);
+        assert_eq!(w.get_block(O), Some(r::piston(down, sticky, true)));
+        assert_eq!(w.get_block(O + IVec3::Y), Some(supported));
+        w.drops.clear();
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for tick in 1..=5 {
+            w.tick_redstone();
+            if tick == 1 {
+                assert_eq!(w.get_block(O), Some(r::MOVING));
+                // A second shape change must also see the base during the move.
+                put(&mut w, O + IVec3::Y + IVec3::X, Block::STONE);
+            }
+            assert_eq!(w.get_block(O + IVec3::Y), Some(supported), "sticky={sticky} tick={tick}");
+            assert!(w.drops.is_empty());
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(down, sticky, false)));
+    }
+}
+
+#[test]
+fn retracting_base_only_keeps_fire_on_a_sturdy_top() {
+    let down = 5;
+    for facing in [down, EAST] {
+        let mut w = world();
+        put(&mut w, O, r::piston(facing, false, false));
+        let top = O + IVec3::Y;
+        assert!(w.ignite(top));
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        assert_eq!(w.get_block(O), Some(r::piston(facing, false, true)));
+        let expected = if facing == down { Block::FIRE } else { Block::AIR };
+        assert_eq!(w.get_block(top), Some(expected));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for _ in 0..4 {
+            w.tick_redstone();
+            assert_eq!(w.get_block(top), Some(expected));
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(facing, false, false)));
+    }
+}
+
+#[test]
+fn retracting_base_does_not_pulse_a_wall_observer() {
+    use voxelcraft::world::wall_states;
+
+    for sticky in [false, true] {
+        let mut w = world();
+        let wall = O - IVec3::X;
+        let eye = wall - IVec3::Y;
+        put(&mut w, O, r::piston(EAST, sticky, false));
+        put(&mut w, wall - IVec3::X, Block::STONE);
+        put(&mut w, wall, Block::COBBLESTONE_WALL);
+        put(&mut w, eye, r::observer(UP, false));
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 6);
+        assert_eq!(w.get_block(O), Some(r::piston(EAST, sticky, true)));
+        assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        for tick in 1..=7 {
+            w.tick_redstone();
+            if tick == 1 {
+                assert_eq!(w.get_block(O), Some(r::MOVING));
+                // Force the wall to check both ends again before the head lands.
+                put(&mut w, wall - IVec3::X, Block::OBSIDIAN);
+            }
+            assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false), "sticky={sticky} tick={tick}");
+            assert_eq!(w.get_block(eye), Some(r::observer(UP, false)), "sticky={sticky} tick={tick}");
+        }
+        assert_eq!(w.get_block(O), Some(r::piston(EAST, sticky, false)));
+    }
+}
+
+#[test]
+fn retracting_base_keeps_the_back_connection_solid_and_targetable() {
+    for block in [Block::COBBLESTONE_WALL, Block::OAK_FENCE, Block::GLASS_PANE, Block::IRON_BARS] {
+        for facing in 0..4 {
+            let mut w = world();
+            let front = r::direction(facing);
+            let back = O - front;
+            let power = O + IVec3::Y;
+            put(&mut w, O, r::piston(facing, false, false));
+            put(&mut w, back - front, Block::STONE);
+            put(&mut w, back, block);
+            put(&mut w, power, r::REDSTONE_BLOCK);
+            ticks(&mut w, 4);
+            assert_eq!(w.get_block(O), Some(r::piston(facing, false, true)));
+            // Aim at the arm one eighth of a block from the piston, clear of the post.
+            let eye = back.as_dvec3() + DVec3::new(0.5, 2.5, 0.5) + front.as_dvec3() * 0.375;
+            let sample = |world: &World| {
+                (
+                    physics::ray_collision(world, back, eye, DVec3::NEG_Y),
+                    world.raycast_hit(eye, DVec3::NEG_Y, 3.0),
+                    world.outline(back),
+                )
+            };
+            let expected = sample(&w);
+            assert!(expected.0.is_some());
+            assert_eq!(expected.1.map(|h| h.cell), Some(back));
+            put(&mut w, power, Block::AIR);
+            for tick in 1..=4 {
+                w.tick_redstone();
+                if tick == 1 {
+                    assert_eq!(w.get_block(O), Some(r::MOVING));
+                }
+                assert_eq!(sample(&w), expected, "{block:?} facing={facing} tick={tick}");
+            }
+            assert_eq!(w.get_block(O), Some(r::piston(facing, false, false)));
+        }
+    }
+}
+
+#[test]
+fn retracting_base_keeps_the_back_face_when_a_second_support_is_removed() {
+    use voxelcraft::world::{block::Facing, cave_blocks as cave, vines};
+
+    let east = vines::bit(Facing::East);
+    let mut cases = vec![(vines::vine(east | vines::UP).unwrap(), vines::vine(east).unwrap())];
+    for kind in [cave::Multiface::GlowLichen, cave::Multiface::SculkVein, cave::Multiface::ResinClump] {
+        let mask = |dir| 1 << cave::DIRS.iter().position(|&d| d == dir).unwrap();
+        let attached = |mask| cave::multiface(kind, mask, false);
+        cases.push((attached(mask(IVec3::X) | mask(IVec3::Y)), attached(mask(IVec3::X))));
+    }
+    for (both, side) in cases {
+        let mut w = world();
+        let back = O - IVec3::X;
+        put(&mut w, O, r::piston(EAST, false, false));
+        put(&mut w, back + IVec3::Y, Block::STONE);
+        put(&mut w, back, both);
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        assert_eq!(w.get_block(back), Some(both));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        ticks(&mut w, 1);
+        assert_eq!(w.get_block(O), Some(r::MOVING));
+        put(&mut w, back + IVec3::Y, Block::AIR);
+        assert_eq!(w.get_block(back), Some(side), "{both:?}");
+        ticks(&mut w, 3);
+        assert_eq!(w.get_block(back), Some(side));
+        put(&mut w, O, Block::AIR);
+        assert_eq!(w.get_block(back), Some(Block::AIR));
+    }
+}
+
+#[test]
+fn vacated_stairs_straighten_a_corner() {
+    use voxelcraft::world::{block::Facing, slab_stair_states as steps};
+
+    let stairs = |f| steps::with_facing(Block::STONE_STAIRS, f).unwrap();
+    let (mut w, q) = side_push(Block::AIR);
+    let corner = q + IVec3::Z;
+    put(&mut w, corner, stairs(Facing::South));
+    put(&mut w, q, stairs(Facing::East));
+    let shape = |w: &World| w.get_block(corner).and_then(steps::stairs).unwrap().shape;
+    assert_eq!(shape(&w), steps::StairShape::OuterLeft);
+    start_side_push(&mut w, q);
+    assert_eq!(shape(&w), steps::StairShape::Straight);
+}
+
+#[test]
+fn vacated_stone_restores_the_adjacent_wall_post() {
+    use voxelcraft::world::wall_states;
+
+    let (mut w, q) = side_push(Block::STONE);
+    let wall = q + IVec3::Z;
+    put(&mut w, wall + IVec3::Z, Block::STONE);
+    put(&mut w, wall, Block::COBBLESTONE_WALL);
+    assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(false));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(wall).and_then(wall_states::up), Some(true));
+}
+
+#[test]
+fn vacated_magma_stops_the_geyser_above_it() {
+    use voxelcraft::world::gen5_blocks::{Potent, potent};
+
+    let (mut w, q) = side_push(Block::MAGMA);
+    put(&mut w, q + IVec3::Y, potent(Potent::Dry));
+    put(&mut w, q + IVec3::Y * 2, Block::WATER);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(potent(Potent::Dormant)));
+    start_side_push(&mut w, q);
+    assert_eq!(w.get_block(q + IVec3::Y), Some(potent(Potent::Wet)));
+}
+
+#[test]
+fn coral_losing_water_to_a_piston_has_a_death_tick() {
+    use voxelcraft::world::overworld_blocks::coral;
+
+    let live = coral(2, 0, false).with_water(false);
+    for vacated in [false, true] {
+        let (mut w, q) = if vacated {
+            side_push(Block::STONE_STAIRS.with_water(true))
+        } else {
+            let mut w = world();
+            put(&mut w, O, r::piston(EAST, false, false));
+            put(&mut w, O + IVec3::X, Block::WATER);
+            (w, O + IVec3::X)
+        };
+        let fan = q + IVec3::Z;
+        // Slime would drag a stone support away and break the fan
+        // immediately. Isolate the loss of water from loss of support.
+        put(&mut w, fan - IVec3::Y, Block::OBSIDIAN);
+        put(&mut w, fan, live);
+        assert!(w.get_block(q).unwrap().holds_water());
+        put(&mut w, O - IVec3::X, r::REDSTONE_BLOCK);
+        ticks(&mut w, 59);
+        assert_eq!(w.get_block(fan - IVec3::Y), Some(Block::OBSIDIAN));
+        assert_eq!(w.get_block(q), Some(if vacated { Block::AIR } else { r::piston_head(EAST, false) }));
+        assert_eq!(w.get_block(fan), Some(live), "vacated={vacated}");
+        ticks(&mut w, 42);
+        assert_eq!(w.get_block(fan), Some(coral(2, 0, true)), "vacated={vacated}");
+    }
+}
+
+#[test]
+fn vacated_log_cuts_off_leaves() {
+    use voxelcraft::world::growth_states::{Leaf, leaf};
+
+    let (mut w, q) = side_push(Block::LOG);
+    put(&mut w, q + IVec3::Y, Block::LEAVES);
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Y).and_then(leaf), Some(Leaf::Natural));
+    start_side_push(&mut w, q);
+    ticks(&mut w, 2);
+    assert_eq!(w.get_block(q + IVec3::X), Some(Block::LOG));
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Y).and_then(leaf), Some(Leaf::CutOff));
+}
+
+#[test]
+fn a_leaf_destroyed_in_a_pistons_path_cuts_off_the_far_leaves() {
+    use voxelcraft::world::growth_states::{Leaf, leaf};
+
+    let mut w = world();
+    let q = O + IVec3::X;
+    put(&mut w, O, r::piston(EAST, false, false));
+    put(&mut w, q - IVec3::Z, Block::LOG);
+    put(&mut w, q, Block::LEAVES);
+    put(&mut w, q + IVec3::Z, Block::LEAVES);
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Z).and_then(leaf), Some(Leaf::Natural));
+    put(&mut w, O - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 1);
+    assert_eq!(w.get_block(q), Some(r::MOVING));
+    w.finish_leaves();
+    assert_eq!(w.get_block(q + IVec3::Z).and_then(leaf), Some(Leaf::CutOff));
+}
+
 /// A standing body for traces: a player-sized box with no gravity of its
 /// own, so only pistons move it.
 struct Body {

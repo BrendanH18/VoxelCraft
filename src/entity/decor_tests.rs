@@ -416,7 +416,7 @@ fn framed_maps_draw_their_image_at_javas_scale_and_turn() {
     let red_rgb = &rgba(red)[..3];
     let tile = |d: &Decor, maps: &MapStorage| {
         let mut mesh = EntityMesh::flat();
-        build(std::slice::from_ref(d), maps, DVec3::ZERO, &256.0.into(), 1.0, &mut mesh);
+        build(std::slice::from_ref(d), maps, DVec3::ZERO, Vec3::Z, &256.0.into(), 1.0, &mut mesh);
         let verts: Vec<_> = mesh.expanded().into_iter().filter(|v| v.color[..3] == *red_rgb).collect();
         let lo = verts.iter().fold(Vec3::splat(f32::MAX), |a, v| a.min(Vec3::from_array(v.pos)));
         let hi = verts.iter().fold(Vec3::splat(f32::MIN), |a, v| a.max(Vec3::from_array(v.pos)));
@@ -458,7 +458,7 @@ fn a_framed_item_is_culled_with_its_frame() {
         // Render distance 8 (16 Java chunks): only the tracking range cuts.
         let view = DrawDistance::new(player, 8, 1.0e6, 1.0e6);
         let mut mesh = crate::entity::model::EntityMesh::default();
-        build(&e.decor, &maps, player, &view, 1.0, &mut mesh);
+        build(&e.decor, &maps, player, Vec3::Z, &view, 1.0, &mut mesh);
         let frame = !mesh.expanded().is_empty();
         let items = framed_items(&e.decor, None, player, &view).count();
         assert_eq!((frame, items), (shown, usize::from(shown)), "{far} blocks away");
@@ -599,7 +599,7 @@ fn a_pumpkin_or_skull_on_an_armor_stand_sits_on_its_head() {
         stand.armor[ArmorPiece::Helmet as usize] = Some(Stack::new(item, 1));
         let feet = Vec3::new(3.0, -1.0, 7.0);
         let mut mesh = EntityMesh::default();
-        crate::entity::model::decorations::armor_stand(feet, 90.0, 9.0, &stand.armor, ([255; 4], 0), &mut mesh);
+        crate::entity::model::decorations::armor_stand(feet, &stand, 9.0, ([255; 4], 0), &mut mesh);
         let [worn] = mesh.held_items() else { panic!("one worn model, not {}", mesh.held_items().len()) };
         let at = |x, y, z| (worn.transform.transform_point3(Vec3::new(x, y, z)) - feet) * 16.0;
         let (a, b) = (at(0.0, 0.0, 0.0), at(1.0, top, 1.0));
@@ -619,7 +619,7 @@ fn a_stand_shows_the_material_a_stacks_own_equippable_names() {
         let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
         stand.armor[ArmorPiece::Chestplate as usize] = stack;
         let mut mesh = EntityMesh::flat();
-        crate::entity::model::decorations::armor_stand(Vec3::ZERO, 0.0, 9.0, &stand.armor, ([255; 4], 0), &mut mesh);
+        crate::entity::model::decorations::armor_stand(Vec3::ZERO, &stand, 9.0, ([255; 4], 0), &mut mesh);
         assert!(mesh.held_items().is_empty());
         mesh.iter().map(|v| (v.pos.map(f32::to_bits), v.color)).collect::<Vec<_>>()
     };

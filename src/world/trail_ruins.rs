@@ -176,7 +176,7 @@ impl TrailRuins {
     }
 
     pub fn get(&self, g: &Generator, region: IVec2) -> Option<Arc<Ruin>> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
             return None;
         }
         self.cache.get(region, || self.ruin(g, region))
@@ -185,13 +185,13 @@ impl TrailRuins {
     /// The chunk the ruin of placement region `region` starts in, if one
     /// generates there, without laying it out.
     pub(super) fn start_in(&self, g: &Generator, region: IVec2) -> Option<IVec2> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld || !g.allows(StructureSet::TrailRuins) {
             return None;
         }
         let start = self.start_chunk(region);
         let start_box = jigsaw::start_box(jigsaw::trail_ruins(), START_POOL, start * 16, self.layout_seed(start * 16))?;
         let centre = (start_box.min + start_box.max) / 2;
-        allowed(g.surface_biome(centre.x, centre.z)).then_some(start)
+        allowed(g.projected_biome(centre.x, centre.z, -15)).then_some(start)
     }
 
     fn layout_seed(&self, at: IVec2) -> u64 {
@@ -215,7 +215,7 @@ impl TrailRuins {
         pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
-            allowed(g.surface_biome(at.x, at.z)).then(|| {
+            allowed(g.projected_biome(at.x, at.z, -15)).then(|| {
                 // Generations 3 to 5 keep their plain gravel, so their
                 // chunks stay identical (the golden hashes); suspicious
                 // gravel comes with generation 6 (v1.0 integration).
@@ -234,7 +234,7 @@ impl TrailRuins {
     /// and the density column ring (generation 7; `trail_ruins` has
     /// `terrain_adaptation: bury`).
     pub(in crate::world) fn terrain_pieces(&self, g: &Generator, base: IVec3, mut f: impl FnMut(&[Placed])) {
-        if g.generation < Generation::V7 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V7 || g.shape != Dimension::Overworld {
             return;
         }
         let reach = REACH + 13;
@@ -283,7 +283,7 @@ impl TrailRuins {
     /// v1.0 Track 5: the suspicious gravel in the chunk at `cpos` (32-block
     /// chunks), for its block entities' loot tables and seeds.
     pub fn features(&self, g: &Generator, cpos: IVec3) -> Vec<(IVec3, super::fortress::Feature)> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return Vec::new();
         }
         let base = cpos * CHUNK_SIZE_I;
@@ -310,7 +310,7 @@ impl TrailRuins {
     }
 
     pub fn nearest(&self, g: &Generator, origin: IVec2, max_blocks: i32) -> Option<IVec3> {
-        if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
+        if g.generation < Generation::V3 || g.shape != Dimension::Overworld {
             return None;
         }
         super::structure::nearest_in_regions(SPACING, origin, max_blocks, |r| self.get(g, r).map(|s| s.at))

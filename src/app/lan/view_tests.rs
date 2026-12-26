@@ -71,6 +71,154 @@ fn what_a_guest_had_before_it_joined_doesnt_arrive_again() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A live guest must see both setting and clearing the flags, including
+/// the UUID that joins a non-mob outline to its scoreboard team.
+#[test]
+fn a_guest_sees_entity_flags_change_on_the_host() {
+    use voxelcraft::entity::{
+        MobKind,
+        flags::Flag,
+        minecart::{CartKind, Minecart},
+    };
+    let (dir, mut host, mut guest) = pair("map-flags");
+    let at = session(&mut host).player.pos + DVec3::X * 4.;
+    let e = &mut host.mobs.entities;
+    e.mobs.clear();
+    e.items.clear();
+    e.minecarts.clear();
+    e.spawn(MobKind::Pig, at);
+    e.ensure_mob_ids();
+    e.scatter(Stack::new(Item::DIAMOND, 1), at + DVec3::X);
+    e.minecarts.push(Minecart::new(1, CartKind::Rideable, at + DVec3::Z));
+    for line in [
+        "data merge entity @e[type=pig,limit=1] {NoAI:true,Invisible:true,Silent:true,Glowing:true}",
+        r#"data merge entity @e[type=item,limit=1] {NoGravity:true,CustomName:"Loot",CustomNameVisible:true}"#,
+        "data merge entity @e[type=minecart,limit=1] {Glowing:true}",
+        "team add guides",
+        "team modify guides color aqua",
+        "team join guides @e[type=minecart]",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    let pig = &e.mobs[0];
+    assert!(!pig.no_ai() && pig.invisible() && pig.silent() && pig.glowing());
+    let item = e.items[0].map_data;
+    assert!(!item.has(Flag::NoGravity) && item.has(Flag::CustomNameVisible));
+    assert_eq!(item.name.as_str(), Some("Loot"));
+    let cart = &e.minecarts[0];
+    assert!(cart.map_data.has(Flag::Glowing) && cart.uuid.is_some());
+    assert_eq!(cart.uuid, host.mobs.entities.minecarts[0].uuid);
+    assert_eq!(guest.scoreboard.outline_rgb(&cart.uuid.to_string()), [85, 255, 255]);
+    for line in [
+        "data merge entity @e[type=pig,limit=1] {NoAI:false,Invisible:false,Silent:false,Glowing:false}",
+        "data remove entity @e[type=minecart,limit=1] Glowing",
+        "data remove entity @e[type=item,limit=1] CustomName",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    assert!(e.mobs[0].flags.is_empty());
+    assert!(!e.minecarts[0].map_data.has(Flag::Glowing));
+    assert_eq!(e.items[0].map_data.name.as_str(), None);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Inspect the wire record before any guest decoder can hide a private field.
+#[test]
+fn the_host_keeps_the_thrower_and_pickup_owner_out_of_item_packets() {
+    let (dir, mut host, mut guest) = pair("drop-owners");
+    let at = session(&mut host).player.pos + DVec3::X * 3.;
+    host.mobs.entities.items.clear();
+    host.run_console_command(&format!(
+        "summon item {} {} {} {{Item:{{id:'minecraft:diamond'}},Thrower:[I;1,2,3,4],Owner:[I;5,6,7,8],PickupDelay:20s,PortalCooldown:17,Invulnerable:1b,Silent:1b}}",
+        at.x, at.y, at.z
+    ));
+    let save = host.mobs.entities.items[0].serialize();
+    assert!(save.contains(",origin_uuid="));
+    assert!(save.contains(",pickup_uuid="));
+    host.send_lan_state();
+    let until = Instant::now() + Duration::from_secs(20);
+    let row = 'wait: loop {
+        host.poll_lan();
+        for packet in guest.lan.client.as_mut().unwrap().poll().unwrap() {
+            if let Packet::State(snapshot) = packet {
+                break 'wait snapshot;
+            }
+        }
+        assert!(Instant::now() < until, "waiting for the item snapshot");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let items = row["items"].as_str().unwrap();
+    assert_eq!(items.split(',').count(), 5, "fields in the guest item packet");
+    guest.receive_lan_state(&row);
+    let item = guest.mobs.entities.items[0];
+    assert_eq!(item.stack, Stack::new(Item::DIAMOND, 1));
+    assert!(item.map_data.flags.is_empty() && item.owner.is_none() && item.thrower.is_none());
+    assert!(host.mobs.entities.items[0].serialize() == save, "sending changed the host's item record");
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
+    use voxelcraft::entity::{draw_distance::DrawDistance, flags::Flag};
+    let (dir, mut host, mut guest) = pair("object-flags");
+    let viewer = session(&mut host).player.pos;
+    let at = viewer + DVec3::new(3., 2., 0.);
+    load_land(&mut host, at.floor().as_ivec3());
+    for (id, name) in [("falling_block", "Float"), ("snowball", "Snow"), ("area_effect_cloud", "Mist")] {
+        host.run_console_command(&format!(
+            "summon {id} {} {} {} {{CustomName:'{name}',CustomNameVisible:1b,Glowing:1b,NoGravity:1b,HasVisualFire:1b,Tags:[guide]}}",
+            at.x, at.y, at.z
+        ));
+    }
+    for line in ["team add guides", "team modify guides color aqua", "team join guides @e[tag=guide]"] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let e = &guest.mobs.entities;
+    let fall = guest.world.falling_blocks()[0].look();
+    let ball = e.thrown[0].identity;
+    assert_eq!(fall.0.name.as_str(), Some("Float"));
+    assert_eq!(ball.map_data.name.as_str(), Some("Snow"));
+    assert_eq!(e.clouds[0].identity.map_data.name.as_str(), Some("Mist"));
+    for (map, uuid) in [fall, (ball.map_data, ball.uuid)] {
+        assert!(!map.has(Flag::NoGravity) && map.has(Flag::CustomNameVisible) && map.has(Flag::HasVisualFire));
+        assert!(map.has(Flag::Glowing) && uuid.is_some());
+        assert_eq!(guest.scoreboard.outline_rgb(&uuid.to_string()), [85, 255, 255]);
+    }
+    let models =
+        guest.block_models(1., viewer, guest.dial_of(&guest.session.player), &DrawDistance::fog_only(64.), None);
+    assert!(models.iter().any(|b| b.block == Block::SAND && b.outline == Some([85, 255, 255])));
+    for line in [
+        "execute as @e[tag=guide] run data remove entity @s CustomName",
+        "execute as @e[tag=guide] run data remove entity @s Glowing",
+    ] {
+        host.run_console_command(line);
+    }
+    for _ in 0..25 {
+        send(&mut host, &mut guest);
+    }
+    let ball = guest.mobs.entities.thrown[0].identity;
+    for (data, uuid) in [guest.world.falling_blocks()[0].look(), (ball.map_data, ball.uuid)] {
+        assert_eq!(data.name.as_str(), None);
+        assert!(!data.has(Flag::Glowing) && !uuid.is_some());
+        assert!(!data.has(Flag::NoGravity));
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Minecraft.startUseItem`: the hand that raises a shield doesn't swing,
 /// whichever it is; a block the main hand places does.
 #[test]
@@ -147,6 +295,54 @@ fn a_guest_near_a_jukebox_sees_what_it_plays() {
 
 fn give(text: &str) -> Option<Stack> {
     Some(voxelcraft::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}")))
+}
+
+#[test]
+fn debug_stick_guest_selection_and_feedback_come_from_the_host() {
+    let (dir, mut host, mut guest) = pair("debug-stick");
+    settle(&mut host, &mut guest);
+    host.run_console_command("op Alex");
+    let feet = IVec3::new(40, 200, 8);
+    let cell = feet + IVec3::new(2, 1, 0);
+    let s = session(&mut host);
+    s.set_mode(voxelcraft::rules::GameMode::Creative);
+    s.player.pos = feet.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+    s.inventory = Default::default();
+    s.inventory.slots[0] = give("debug_stick");
+    load_land(&mut host, feet);
+    host.world.set_block(feet - IVec3::Y, Block::STONE);
+    host.world.set_block(cell, Block::LOG);
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    (guest.session.player.yaw, guest.session.player.pitch) = (0.0, 0.0);
+    let click = |host: &mut Game, guest: &mut Game, attack| {
+        for pressed in [true, false] {
+            if attack {
+                guest.attack_button(pressed);
+            } else {
+                guest.use_button(pressed);
+            }
+            settle(host, guest);
+            host.drive_lan(0.05);
+            settle(host, guest);
+        }
+        // LAN uses the existing per-peer title channel for a literal
+        // action bar. Clear it to distinguish silence on the next click.
+        std::mem::take(&mut guest.titles.action_bar).to_string()
+    };
+    assert_eq!(click(&mut host, &mut guest, true), r#"selected "axis" (y)"#);
+    assert_eq!(guest.session.inventory.get(0), give("debug_stick[debug_stick_state={oak_log:axis}]"));
+    assert_eq!(click(&mut host, &mut guest, false), r#""axis" to z"#);
+    let edited = voxelcraft::commands::blocks::with_property(Block::LOG, "axis", "z").unwrap();
+    assert_eq!(host.world.get_block(cell), Some(edited));
+    assert_eq!(guest.world.get_block(cell), Some(edited));
+    assert!(host.titles.action_bar.as_str().is_empty());
+    host.run_console_command("deop Alex");
+    assert_eq!(click(&mut host, &mut guest, false), "");
+    assert_eq!(host.world.get_block(cell), Some(edited));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// `ItemStack.getUseAnimation` of what the guest holds, by the stack's own

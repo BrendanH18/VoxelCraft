@@ -49,6 +49,9 @@ fn expect(entry: &Value) -> Expect {
     let id = entry["item"].as_str().unwrap();
     let Some(item) = java_registry::item(id, &english(id)) else { return Expect::Missing };
     let c = &entry["components"];
+    if let Some(props) = c.get("block_state") {
+        return Expect::Stack(Stack::new(item, 1).with_own("block_state", Some(props)).unwrap());
+    }
     if let Some(p) = c["potion_contents"]["potion"].as_str() {
         let Some(p) = Potion::from_id(p) else { return Expect::Missing };
         return Expect::Stack(match id {
@@ -377,22 +380,52 @@ fn creative_costs_are_reported() {
 
 /// v1.6 Track 6: the Operator Utilities items no other tab or search
 /// offers are the ones a LAN host refuses a non-operator guest's picks of:
-/// the three command blocks and the command block minecart (the tab's
-/// other items aren't registered).
+/// command blocks, the command block minecart and the map-making stacks.
 #[test]
 fn operator_only_stacks_are_the_operator_tabs_own() {
     let id = |name: &str| java_registry::item(name, &english(name)).unwrap();
-    for name in ["command_block", "chain_command_block", "repeating_command_block", "command_block_minecart"] {
+    for name in [
+        "command_block",
+        "chain_command_block",
+        "repeating_command_block",
+        "command_block_minecart",
+        "structure_void",
+        "structure_block",
+        "jigsaw",
+        "barrier",
+        "light",
+        "debug_stick",
+    ] {
         assert!(creative::operator_only(&Stack::new(id(name), 1)), "{name}");
     }
-    for name in ["stone", "minecart", "spawner", "structure_void"] {
+    for name in ["stone", "minecart", "spawner"] {
         if let Some(item) = java_registry::item(name, &english(name)) {
             assert!(!creative::operator_only(&Stack::new(item, 1)), "{name}");
         }
     }
     let op = creative::operator_catalogue();
     let only = op.tabs.iter().flat_map(|t| t.items.iter()).filter(|s| creative::operator_only(s)).count();
-    assert_eq!(only, 4);
+    let tab = op.items(op.index("op_blocks").unwrap());
+    let fx = tabs_fixture();
+    let java = fx["tabs"].as_array().unwrap().iter().find(|t| t["id"] == "op_blocks").unwrap();
+    let mut expected = Vec::new();
+    for entry in java["operator"]["display"].as_array().unwrap() {
+        if let Expect::Stack(stack) | Expect::Merged(stack) = expect(entry)
+            && !expected.contains(&stack)
+        {
+            expected.push(stack);
+        }
+    }
+    assert_eq!(tab, expected);
+    assert_eq!(only, tab.iter().filter(|s| creative::operator_only(s)).count());
+    let light = id("light");
+    let lights: Vec<_> = tab.iter().filter(|s| s.item == light).collect();
+    assert_eq!(lights.len(), 16);
+    for (stack, level) in lights.into_iter().zip((0..=15).rev()) {
+        assert_eq!(stack.apply_block_state(voxelcraft::world::block::Block::LIGHT).light_level(), Some(level));
+        assert!(op.search.contains(stack));
+        assert!(creative::operator_only(stack));
+    }
 }
 
 /// v1.10 Track 2 (UX-03c): the search tab finds stacks as Java 26.4's

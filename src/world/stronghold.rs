@@ -776,7 +776,7 @@ pub trait RingBiomes {
 
 impl RingBiomes for super::terrain::Generator {
     fn stronghold_biased(&self, x: i32, z: i32) -> bool {
-        BIASED_TO.contains(&self.biome_at(IVec3::new(x, 0, z)).name())
+        BIASED_TO.contains(&self.structure_biome(IVec3::new(x, 0, z)).name())
     }
 
     fn biased_everywhere(&self) -> Option<bool> {
@@ -784,7 +784,7 @@ impl RingBiomes for super::terrain::Generator {
     }
 
     fn allowed(&self) -> bool {
-        self.dimension == super::terrain::Dimension::Overworld && self.allows(StructureSet::Strongholds)
+        self.shape == super::terrain::Dimension::Overworld && self.allows(StructureSet::Strongholds)
     }
 
     fn depths(&self) -> (i32, i32) {

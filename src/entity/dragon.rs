@@ -152,6 +152,8 @@ pub struct Dragon {
     /// v1.12 Track 6: its command tags (`/tag`), saved in the fight's
     /// `;tags` section.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
+    pub(super) portal_cooldown: u16,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -269,6 +271,8 @@ fn boxes_meet(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
 /// A dragon fireball (Java's `DragonFireball`): speeds up like a blaze's and
 /// bursts into a lingering cloud of breath.
 pub struct DragonFireball {
+    pub identity: super::objects::Identity,
+    pub acceleration: f64,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -302,9 +306,9 @@ pub struct BreathCloud {
     /// `victims`: each player (by id) and mob (`1 << 32 | uid`) dosed, and
     /// the tick it may be dosed again (v1.0 second gap round R12b).
     victims: Vec<(u64, u32)>,
-    /// v1.14 Track 8: the block the fireball that left it burst in, until
-    /// that is shown.
-    pub(super) burst: Option<IVec3>,
+    /// Level event 2006, once at the impact cell. The source can mute
+    /// the sound without suppressing the burst or the cloud.
+    pub(super) burst: Option<(IVec3, bool)>,
 }
 
 /// `AreaEffectCloud.waitTime`'s default, which neither of the dragon's
@@ -387,9 +391,7 @@ pub struct Fight {
     gateways: usize,
     /// Indices into `gateway_order` waiting for their chunk to load.
     unbuilt: Vec<usize>,
-    /// Gateway pairs that lead to each other.
-    links: Vec<(IVec3, IVec3)>,
-    /// v1.0 gap Track 4: the gateways' block entities (age and cooldown).
+    /// Gateway links and block entities (age and cooldown).
     pub gateway_entities: gateway::Gateways,
     /// The `mobGriefing` game rule is off (the dragon breaks nothing and
     /// every block in its way slows it); set each tick by the entities.
@@ -464,7 +466,6 @@ impl Fight {
             gateway_order: [IVec3::ZERO; 20],
             gateways: 0,
             unbuilt: Vec::new(),
-            links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
             recent_mob_hurt: Vec::new(),
@@ -495,7 +496,7 @@ impl Fight {
     pub fn new(end: &EndGen) -> Self {
         let mut fight = Self::empty(end);
         fight.dragon = Some(fight.new_dragon(SPAWN));
-        fight.legacy_crystals = Some((1 << 10) - 1);
+        fight.legacy_crystals = Some(u32::from(end.initial_pillar_mask()));
         fight
     }
 
@@ -547,7 +548,6 @@ impl Fight {
             gateway_order: end.gateways(),
             gateways: 0,
             unbuilt: Vec::new(),
-            links: Vec::new(),
             gateway_entities: Default::default(),
             griefing_off: false,
             recent_mob_hurt: Vec::new(),
@@ -591,22 +591,12 @@ impl Fight {
                 .collect();
             Some((stage, time, at))
         });
-        fight.links = sections
-            .iter()
-            .filter_map(|link| {
-                let n: Vec<i32> = link.split(' ').filter_map(|v| v.parse().ok()).collect();
-                let [a, b, c, d, e, f] = n[..] else { return None };
-                Some((IVec3::new(a, b, c), IVec3::new(d, e, f)))
-            })
-            .collect();
-        for s in &sections {
-            fight.gateway_entities.load_section(s);
-        }
+        fight.gateway_entities.load_sections(sections.iter().copied());
         // Saves from before gateways kept their age: the gateways kills
         // opened and the exits built for them, at Java's missing `Age`, 0.
         let opened: Vec<IVec3> =
             (0..fight.gateways).filter(|i| !fight.unbuilt.contains(i)).map(|i| fight.gateway_order[i]).collect();
-        for p in opened.into_iter().chain(fight.links.iter().flat_map(|&(a, b)| [a, b])) {
+        for p in opened {
             fight.gateway_entities.known(p);
         }
         fight.previously_killed = previously == "1";
@@ -636,6 +626,12 @@ impl Fight {
         }
         // v1.10 Track 6: the dragon's score holder UUID.
         if let Some(d) = fight.dragon.as_mut() {
+            d.portal_cooldown = sections.iter().find_map(|s| s.strip_prefix("pc=")?.parse().ok()).unwrap_or_default();
+            d.map_data = sections
+                .iter()
+                .find_map(|s| s.strip_prefix("map="))
+                .map(super::flags::MapData::decode)
+                .unwrap_or_default();
             d.uuid = sections
                 .iter()
                 .find_map(|s| s.strip_prefix("uuid ").and_then(super::holder::Uuid::parse))
@@ -671,9 +667,6 @@ impl Fight {
         let unbuilt: u32 = self.unbuilt.iter().map(|i| 1 << i).sum();
         let mask = self.legacy_crystals.map_or("-".to_string(), |m| m.to_string());
         let mut out = format!("{state},{},{health},{mask},{},{unbuilt}", self.previously_killed as u8, self.gateways);
-        for (a, b) in &self.links {
-            out += &format!(";{} {} {} {} {} {}", a.x, a.y, a.z, b.x, b.y, b.z);
-        }
         out += &self.gateway_entities.serialize();
         if self.respawn_check {
             out += ";check_respawn";
@@ -692,6 +685,14 @@ impl Fight {
         // older builds skip the section).
         if let Some(d) = self.dragon.as_ref().filter(|d| !d.tags.is_empty()) {
             out += &format!(";tags {}", d.tags.serialize());
+        }
+        if let Some(d) = &self.dragon {
+            if let Some(field) = d.map_data.field().strip_prefix(',') {
+                out += &format!(";{field}");
+            }
+            if d.portal_cooldown > 0 {
+                out += &format!(";pc={}", d.portal_cooldown);
+            }
         }
         let saved = self.respawn.as_ref().map(|r| {
             let at: Vec<DVec3> = r.crystals.iter().filter_map(|&id| crystals.get(id)).map(|c| c.pos).collect();
@@ -718,24 +719,12 @@ impl Fight {
 
     /// Where the gateway at `cell` leads, once someone has used it.
     pub fn gateway_exit(&self, cell: IVec3) -> Option<IVec3> {
-        self.links.iter().find_map(|&(a, b)| {
-            if a == cell {
-                Some(b)
-            } else if b == cell {
-                Some(a)
-            } else {
-                None
-            }
-        })
+        self.gateway_entities.exit(cell)
     }
 
     /// Joins two gateways (an entrance and the exit built for it).
     pub fn link_gateways(&mut self, a: IVec3, b: IVec3) {
-        if self.gateway_exit(a).is_none() {
-            self.links.push((a, b));
-        }
-        // The exit built for a gateway is a new block entity.
-        self.gateway_entities.placed(b);
+        self.gateway_entities.link(a, b);
     }
 
     /// How far into the next tick the fight is, for drawing.
@@ -947,7 +936,7 @@ impl Fight {
         };
         if dragon.healer == Some(d.id) {
             dragon.healer = None;
-            dragon.hurt_by(Part::Head, 10.0, true);
+            dragon.hurt_by(Part::Head, 10.0, !dragon.map_data.has(super::flags::Flag::Invulnerable));
         }
         // `DragonHoldingPatternPhase.onCrystalDestroyed`: only a player the
         // dragon `canAttack` (not in creative or spectator, not dead).
@@ -1285,11 +1274,13 @@ fn phase_from_code(code: u64) -> Phase {
 /// What a LAN client needs to draw one dragon.
 fn dragon_replica_json(d: &Dragon) -> serde_json::Value {
     let v3 = |p: DVec3| [p.x, p.y, p.z];
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "pos": v3(d.pos), "prev": v3(d.previous_pos), "yaw": d.yaw, "prev_yaw": d.previous_yaw,
         "health": d.health, "phase": phase_code(d.phase), "flap": d.flap, "prev_flap": d.previous_flap,
         "hurt": d.hurt, "death": d.death_ticks, "healer": d.healer,
-    })
+    });
+    d.map_data.write_look(d.uuid, &mut v);
+    v
 }
 
 fn replica_v3(a: &serde_json::Value) -> Option<DVec3> {
@@ -1311,6 +1302,8 @@ fn new_dragon_replica(d: &serde_json::Value) -> Dragon {
 /// has no position.
 fn apply_dragon_replica(dragon: &mut Dragon, d: &serde_json::Value) -> bool {
     let Some(pos) = replica_v3(&d["pos"]) else { return false };
+    dragon.map_data = super::flags::MapData::read(d);
+    dragon.uuid = super::holder::saved(d);
     dragon.pos = pos;
     dragon.previous_pos = replica_v3(&d["prev"]).unwrap_or(pos);
     dragon.yaw = d["yaw"].as_f64().unwrap_or(0.0) as f32;
@@ -1338,6 +1331,8 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                 .filter_map(|f| {
                     let pos = replica_v3(&f[0])?;
                     Some(DragonFireball {
+                        identity: super::objects::Identity::from_look(f),
+                        acceleration: 0.1,
                         pos,
                         previous_pos: replica_v3(&f[1]).unwrap_or(pos),
                         vel: DVec3::ZERO,
@@ -1661,7 +1656,7 @@ impl Targets<'_> {
         match hit {
             Hit::Crystal(id) => {
                 let other = blow.blame.map_or(CrystalBlow::Other, CrystalBlow::Mob);
-                let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: false });
+                let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: blow.creative });
                 self.crystals.hit(id, blow)
             }
             Hit::Dragon(_) | Hit::Wild(..) => {
@@ -1690,6 +1685,7 @@ fn part_damage(part: Part, damage: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blow {
     pub damage: f32,
+    pub creative: bool,
     /// `source.getEntity() instanceof Player`: only a player's hits (and
     /// explosions) take health; anyone else's land and do nothing.
     pub player: bool,
@@ -1716,7 +1712,17 @@ pub struct Blow {
 
 impl Blow {
     const fn new(damage: f32, player: bool, cause: &'static str) -> Self {
-        Self { damage, player, explosion: false, perch_proof: false, fire: false, blame: None, by: None, cause }
+        Self {
+            damage,
+            player,
+            creative: false,
+            explosion: false,
+            perch_proof: false,
+            fire: false,
+            blame: None,
+            by: None,
+            cause,
+        }
     }
 
     /// The same blow with damage type `cause`.
@@ -1889,10 +1895,21 @@ fn nearest_player(ctx: &Ctx, at: DVec3) -> Option<Target> {
 }
 
 impl Dragon {
+    /// Persist the shooter with its fireballs, including shots upgraded
+    /// from an older level's numeric owner.
+    fn shooter_uuid(&mut self) -> super::holder::Uuid {
+        if !self.uuid.is_some() {
+            self.uuid = super::holder::new_uuid();
+        }
+        self.uuid
+    }
+
     fn new(pos: DVec3) -> Self {
         let mut d = Self {
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
+            portal_cooldown: 0,
             pos,
             previous_pos: pos,
             vel: DVec3::ZERO,
@@ -2006,7 +2023,7 @@ impl Dragon {
         self.vel += dir * ((1.0 - d) * exposure * f64::from(knockback));
     }
 
-    fn set_phase(&mut self, phase: Phase) {
+    pub(crate) fn set_phase(&mut self, phase: Phase) {
         if self.phase == Phase::Dying || self.phase == phase {
             return;
         }
@@ -2049,7 +2066,14 @@ impl Dragon {
     /// not whether it took health: only a player's hits and explosions do.
     /// Nothing lands on a dying dragon or through its fire immunity.
     pub(super) fn hurt(&mut self, part: Part, blow: Blow) -> bool {
-        if blow.fire || self.phase == Phase::Dying || self.health <= 0.0 {
+        use crate::simulation::damage::{DamageTag, DamageType};
+        if self.map_data.has(super::flags::Flag::Invulnerable)
+            && !blow.creative
+            && !DamageType::from_id(blow.cause).is_some_and(|kind| kind.is(DamageTag::BypassesInvulnerability))
+            || blow.fire
+            || self.phase == Phase::Dying
+            || self.health <= 0.0
+        {
             return false;
         }
         let damage = if blow.perch_proof && self.phase.deflects_arrows() { 0.0 } else { blow.damage };
@@ -2144,7 +2168,9 @@ impl Dragon {
     /// v1.2 Track 7: `hurtServer` plays it as the hit lands, so the update
     /// that made the hit sounds it ([`super::Entities::dragon_cries`]).
     pub(super) fn take_cry(&mut self, events: &mut Vec<EntityEvent>) {
-        if let Some((cue, pitch)) = self.cry.take() {
+        if let Some((cue, pitch)) = self.cry.take()
+            && !self.map_data.has(super::flags::Flag::Silent)
+        {
             let sound = MobSound::EventWith(cue, 5000, (pitch * 1000.0) as u16);
             events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
@@ -2161,13 +2187,17 @@ impl Dragon {
         crystals: &Crystals,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
+        self.portal_cooldown = self.portal_cooldown.saturating_sub(1);
         // R16c: a hit's cry since the last update (a player's blow between
         // ticks), at `getSoundVolume`'s 5.
         self.take_cry(events);
         // `processFlappingMovement` first (`isFlapping`): a flap sounds as
         // the last tick's wing beat took its cosine up through -0.3,
         // perched or not.
-        if self.previous_flap.cos_turns() <= -0.3 && self.flap.cos_turns() >= -0.3 {
+        if !self.map_data.has(super::flags::Flag::Silent)
+            && self.previous_flap.cos_turns() <= -0.3
+            && self.flap.cos_turns() >= -0.3
+        {
             events.push(EntityEvent::Sound { sound: MobSound::DragonFlap, pos: self.pos });
         }
         self.previous_pos = self.pos;
@@ -2191,19 +2221,24 @@ impl Dragon {
                 let pitch = self.voice_pitch();
                 let sound =
                     MobSound::EventWith(crate::event_cues::Cue::EnderDragonAmbient, 5000, (pitch * 1000.0) as u16);
-                events.push(EntityEvent::Sound { sound, pos: self.pos });
+                if !self.map_data.has(super::flags::Flag::Silent) {
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
+                }
             }
         }
         // `isDeadOrDying`: `tickDeath` runs and `aiStep` does nothing else.
         if self.health <= 0.0 {
             return self.tick_death(arena, events);
         }
+        self.heal(crystals);
+        if self.map_data.has(super::flags::Flag::NoAi) {
+            self.flap = 0.5;
+            return true;
+        }
         self.phase_ticks += 1;
         // `EnderDragon.aiStep` from here, in its order: `checkCrystals`,
         // the wing beat, the yaw wrapped and recorded with the height, the
         // phase, the flight, the parts, then `checkWalls`.
-        self.heal(crystals);
-
         // Wing beats: slower the faster it flies, quicker while climbing,
         // half as quick in a wall (`inWall`), a steady 0.1 perched.
         let flap = 0.2 / (self.vel.with_y(0.0).length() as f32 * 10.0 + 1.0) * 2f64.powf(self.vel.y) as f32;
@@ -2220,7 +2255,9 @@ impl Dragon {
         if !self.phase.sitting() {
             if self.growl == 0 {
                 self.growl = 200 + (rng.next_f32() * 200.0) as u32;
-                events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
+                if !self.map_data.has(super::flags::Flag::Silent) {
+                    events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
+                }
             } else {
                 self.growl -= 1;
             }
@@ -2232,7 +2269,7 @@ impl Dragon {
         self.think(arena, world, ctx, events);
         // `DragonSittingAttackingPhase.doClientTick`: the roar is a growl
         // every tick of the phase.
-        if self.phase == Phase::SittingAttacking {
+        if self.phase == Phase::SittingAttacking && !self.map_data.has(super::flags::Flag::Silent) {
             events.push(EntityEvent::Sound { sound: MobSound::DragonRoar, pos: self.pos });
         }
         self.fly();
@@ -2326,8 +2363,12 @@ impl Dragon {
                         // with its top.
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
-                        arena.fireballs.push(DragonFireball::new(from, dir).owned_by(arena.body));
-                        events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
+                        let mut ball = DragonFireball::new(from, dir).owned_by(arena.body);
+                        ball.identity.origin_uuid = self.shooter_uuid();
+                        arena.fireballs.push(ball);
+                        if !self.map_data.has(super::flags::Flag::Silent) {
+                            events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
+                        }
                         self.set_phase(Phase::HoldingPattern);
                     }
                 } else {
@@ -2386,7 +2427,9 @@ impl Dragon {
                     }
                     at.y = at.y.floor() + 1.0;
                     arena.clouds.push(BreathCloud::new(at, 5.0, 0.0, 200, 3.0));
-                    events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: at });
+                    if !self.map_data.has(super::flags::Flag::Silent) {
+                        events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: at });
+                    }
                 }
             }
             // `DragonSittingScanningPhase`: a player within 20 (and 10
@@ -2709,7 +2752,7 @@ impl Dragon {
     }
 
     /// Java's part offsets, from the yaw and recent heights.
-    fn place_parts(&mut self) {
+    pub(super) fn place_parts(&mut self) {
         let r = self.yaw.to_radians();
         let (s, c) = (r.sin() as f64, r.cos() as f64);
         let tilt = ((self.latency(5).1 - self.latency(10).1) * 10.0).to_radians();
@@ -2888,12 +2931,10 @@ fn transparent(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonTransparent, b) {
         return v || b == Block::AIR;
     }
-    b == Block::AIR || b.base() == Block::FIRE || b == crate::world::nether_biome_blocks::SOUL_FIRE
+    b == Block::AIR || b.base() == Block::FIRE || b == crate::world::nether_biome_blocks::SOUL_FIRE || b.is_light()
 }
 
-/// Java 26.3's `#dragon_immune` (of its blocks the game has; barriers,
-/// structure, jigsaw and test blocks aren't registered; command blocks are
-/// since v1.5).
+/// The registered blocks in Java's `#dragon_immune`.
 fn immune(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonImmune, b) {
         return v;
@@ -2910,12 +2951,15 @@ fn immune(b: Block) -> bool {
         || b == Block::IRON_BARS
         || crate::world::utilities::anchor_charges(b).is_some()
         || b == crate::world::jukebox::REINFORCED_DEEPSLATE
-        || crate::world::command_block::owns(b.0)
+        || b.is_game_master_block()
+        || b.is_barrier()
 }
 
 impl DragonFireball {
     pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
         Self {
+            identity: Default::default(),
+            acceleration: 0.1,
             pos: from,
             previous_pos: from,
             vel: dir * 0.1,
@@ -2930,6 +2974,19 @@ impl DragonFireball {
     /// v1.9 Track 6: the same fireball shot by the dragon whose body is `body`.
     pub(in crate::entity) fn owned_by(self, body: Hit) -> Self {
         Self { owner: Some(body), ..self }
+    }
+
+    /// The fight slot and wild dragon ids, like mob uids, only name
+    /// entities in one level. Recheck the UUID on reload, arrival or NBT edit.
+    pub(super) fn bind_owner(&mut self, fight: Option<&Fight>, dragons: &[WildDragon]) {
+        let id = self.identity.origin_uuid;
+        self.owner = if !id.is_some() {
+            None
+        } else if fight.and_then(|f| f.dragon.as_ref()).is_some_and(|d| d.uuid == id) {
+            Some(Hit::Dragon(Part::Body))
+        } else {
+            dragons.iter().find(|d| d.dragon.uuid == id).map(|d| Hit::Wild(d.id, Part::Body))
+        };
     }
 
     /// Whether `hit` is a part of the dragon that shot it.
@@ -2958,6 +3015,11 @@ impl DragonFireball {
     /// v1.0 second gap round R8c: its motion in blocks a tick.
     pub fn motion(&self) -> DVec3 {
         self.vel
+    }
+
+    pub(super) fn set_motion(&mut self, motion: DVec3) {
+        self.vel = motion;
+        self.dir = motion.normalize_or_zero();
     }
 
     /// v1.0 second gap round R8c: moved to `pos` with motion `vel` (blocks
@@ -2998,11 +3060,43 @@ impl DragonFireball {
             self.age,
             self.portal_cooldown,
             self.left_owner,
-            owner
+            owner,
+            self.identity.save(),
+            self.acceleration
         ])
     }
 
-    /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
+    /// Wild ids are allocated afresh when loading a level. As in Java
+    /// 26.4.1's `Projectile.readAdditionalSaveData`, the UUID identifies
+    /// the owner even if its dragon is absent.
+    /// Upgrade a legacy number once, while its dragon is still present.
+    /// A portal batch carries no dragons, so a foreign number is dropped.
+    pub(super) fn load_in_level(
+        v: &serde_json::Value,
+        fight: Option<&mut Fight>,
+        dragons: &mut [WildDragon],
+    ) -> Option<Self> {
+        let mut f = Self::load(v)?;
+        if f.identity.origin_uuid.is_some() {
+            f.bind_owner(fight.as_deref(), dragons);
+        } else if let Some(owner) = f.owner {
+            let shooter = match owner {
+                Hit::Dragon(_) => fight.and_then(|fight| fight.dragon.as_mut()),
+                Hit::Wild(id, _) => dragons.iter_mut().find(|w| w.id == id).map(|w| &mut w.dragon),
+                Hit::Crystal(_) => None,
+            };
+            if let Some(d) = shooter {
+                f.identity.origin_uuid = d.shooter_uuid();
+            } else {
+                f.owner = None;
+            }
+        }
+        Some(f)
+    }
+
+    /// Decode a row without assuming its level. Only rows predating UUID
+    /// references can supply a numeric owner. Even a malformed reference
+    /// must not silently fall back to a different dragon.
     pub fn load(v: &serde_json::Value) -> Option<Self> {
         let a = v.as_array()?;
         let n = |i: usize| a.get(i).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
@@ -3012,11 +3106,15 @@ impl DragonFireball {
         f.age = n(9)?.clamp(0.0, 600.0) as u32;
         f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
         f.left_owner = a.get(11).and_then(serde_json::Value::as_bool).unwrap_or(false);
-        f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
-            Some(0) => Some(Hit::Dragon(Part::Body)),
-            Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
-            None => None,
-        };
+        f.identity = super::objects::Identity::load(&v[13]);
+        f.acceleration = n(14).unwrap_or(0.1).clamp(-10., 10.);
+        if v[13].get("origin_uuid").is_none() {
+            f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
+                Some(0) => Some(Hit::Dragon(Part::Body)),
+                Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
+                None => None,
+            };
+        }
         Some(f)
     }
 
@@ -3048,7 +3146,7 @@ impl DragonFireball {
         if !self.left_owner {
             self.left_owner = self.outside_owner(boss);
         }
-        self.vel = (self.vel + self.dir * 0.1) * 0.95;
+        self.vel = (self.vel + self.dir * self.acceleration) * 0.95;
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;
@@ -3067,7 +3165,7 @@ impl DragonFireball {
                     .filter(|p| p.distance_squared(self.pos) < 16.0)
                     .min_by(|a, b| a.distance_squared(self.pos).total_cmp(&b.distance_squared(self.pos)));
                 let at = near.unwrap_or(self.pos);
-                let burst = Some(self.pos.floor().as_ivec3());
+                let burst = Some((self.pos.floor().as_ivec3(), self.identity.silent()));
                 clouds.push(BreathCloud { burst, ..BreathCloud::new(at, 3.0, 4.0 / 600.0, 600, 6.0) });
                 return false;
             }
@@ -3341,6 +3439,16 @@ mod tests {
         let mut crystals = Crystals::default();
         fight.spawn_pillar_crystals(&mut crystals);
         (fight, crystals)
+    }
+
+    #[test]
+    fn entity_selectors_exclude_a_fight_dragon_at_zero_health() {
+        use crate::entity::{Entities, targets::Key};
+        let mut entities = Entities::new(7);
+        entities.fight = Some(Fight::new(&EndGen::new(7)));
+        assert!(entities.target_alive(Key::Dragon));
+        assert!(entities.kill_target(Key::Dragon));
+        assert!(!entities.target_alive(Key::Dragon));
     }
 
     #[test]

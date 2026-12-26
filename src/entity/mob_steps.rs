@@ -608,6 +608,7 @@ pub(crate) fn monster_splash(kind: MobKind) -> bool {
             | K::Warden
             | K::Wither
             | K::Frostbite
+            | K::Giant
     )
 }
 
@@ -646,6 +647,7 @@ fn monster_swim(kind: MobKind) -> bool {
             | K::Illusioner
             | K::Wither
             | K::Frostbite
+            | K::Giant
     )
 }
 

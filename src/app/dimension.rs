@@ -8,6 +8,7 @@
 //! furnaces, chests and items; `nether/level.txt` holds the Nether's.
 
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -15,11 +16,13 @@ use glam::{DVec3, IVec3};
 use crate::audio::sounds::{PortalCue, Sound};
 use crate::world::World;
 use crate::world::block::Block;
-use crate::world::portal::{BORDER, PortalKind, PortalTrip};
+use crate::world::border::WorldBorder;
+use crate::world::portal::{PortalKind, PortalTrip};
 use crate::world::storage::{self, SavedChunks, Storage};
 use crate::world::terrain::Dimension;
 
 use super::Game;
+use super::portal_travel::GatewayKind;
 
 /// `Player.getDimensionChangingDelay`: 10 ticks, in seconds.
 const PORTAL_COOLDOWN: f64 = 10.0 / 20.0;
@@ -83,7 +86,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 71] = [
+pub(super) const DIMENSION_KEYS: [&str; 77] = [
     // v1.14: `saved_projectiles::KEYS`, bullets and dragon fireballs. Until
     // then those in the Overworld's loaded chunks were gone at a restart.
     "arrows",
@@ -93,6 +96,8 @@ pub(super) const DIMENSION_KEYS: [&str; 71] = [
     "fireballs",
     "primed_tnt",
     "ender_eyes",
+    "unowned_pearls",
+    "evoker_fangs",
     "shulker_bullets",
     "dragon_fireballs",
     // v1.13 Track 6: `holder::KEYS`, `CRYSTAL_KEY` and `CRYSTAL_TAGS_KEY`.
@@ -121,11 +126,13 @@ pub(super) const DIMENSION_KEYS: [&str; 71] = [
     "spawners",
     "brewing",
     "dragon",
+    "end_gateways",
     "villagers",
     "redstone",
     "automation",
     "minecarts",
     "decor",
+    "displays",
     "nether_mobs",
     "falling",
     "wood",
@@ -164,8 +171,10 @@ pub(super) const DIMENSION_KEYS: [&str; 71] = [
     "save_generation",
     // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
     "legacy_walls",
+    "jigsaws",
     // v1.5 Track 4: command blocks the level file still keeps.
     "command_blocks",
+    "structure_blocks",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
     // v1.7 Track 5: the level's world border, its forced chunks and the
@@ -180,6 +189,7 @@ pub(super) const DIMENSION_KEYS: [&str; 71] = [
 ];
 /// How far around the arrival point to look for an existing portal.
 const SEARCH_RADIUS: i32 = 16;
+pub(super) const NO_RESPAWN_BLOCK: &str = "You have no home bed or charged respawn anchor, or it was obstructed";
 
 /// Java's `EntityDimensions` of a collision shape: width and height, as
 /// floats.
@@ -197,23 +207,17 @@ pub(super) enum Arrival {
     /// v0.16 Track G: the portal the search found, out of the loaded area:
     /// wait for it to load, then step in.
     PortalAt(IVec3, PortalTrip),
-    /// Back from the dead: the bed or world spawn.
+    /// The shared spawn, including the fallback from an unusable block.
     Respawn,
-    /// Back from the dead to the Nether respawn anchor at this cell.
-    Anchor(IVec3),
-    /// The same out of the End, alive: it keeps its charge.
-    AnchorAlive(IVec3),
+    /// The player's own bed, anchor or forced spawn. A living player
+    /// returning from the End keeps both the charge and the saved point.
+    Personal { death: bool },
     /// Into the End, on the obsidian platform, with `vel`: the motion the
     /// player entered the portal with, turned to face west
     /// ([`crate::world::portal::end_arrival_motion`], v1.0 gap Track 4c).
     EndSpawn { vel: DVec3 },
-    /// Through an End gateway at `from` to the one at `exit`, which is
-    /// built (after the `EndIslandFeature` island at `island`, if any) and
-    /// linked back if it's new. The traveller keeps `vel` (Java's
-    /// `Relative.DELTA`). An `exact` exit (a generation 7 return gateway's,
-    /// `end_gateway_return`) is a spot, not a gateway: the traveller
-    /// arrives at its bottom centre and nothing is built.
-    Gateway { exit: IVec3, from: IVec3, island: Option<IVec3>, link: bool, vel: DVec3, exact: bool },
+    /// A same-level gateway keeps the traveller's motion (`Relative.DELTA`).
+    Gateway { exit: IVec3, kind: GatewayKind, vel: DVec3 },
     /// v1.0 final Track F2: riding out of the End through its exit portal:
     /// the vehicle's arrival, the world spawn's top
     /// (`Entity.adjustSpawnLocation`), keeping `vel`, with the player aboard.
@@ -237,11 +241,15 @@ fn same_block(b: Block, block: Block) -> bool {
 /// (`PortalForcer.findClosestPortalPosition`: 16 blocks into the Nether,
 /// 128 out of it). Only a player who turned spectator on the count's last
 /// tick asks.
-pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) -> bool {
-    use crate::world::region::{REGION_DIR, RegionStore};
+fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3, border: &WorldBorder) -> bool {
+    use crate::world::region::RegionStore;
+    if blocked_folder(root, to).is_some() {
+        return false;
+    }
     let storage = storage_for(root, to);
-    let chunks = storage.load_chunks().unwrap_or_default();
-    let store = RegionStore::open(storage.dir().join(REGION_DIR), false).ok().map(|(store, _)| store);
+    let chunks =
+        if to.builtin_code().is_some() { storage.load_chunks().unwrap_or_default() } else { Default::default() };
+    let store = RegionStore::open_for(&storage, false).ok().map(|(store, _)| store);
     // A record with blocks is newer than `chunks.bin` (`World::attach_regions`).
     let section = |c: IVec3| {
         let record = store.as_ref().and_then(|s| s.read(c)).and_then(|r| r.blocks);
@@ -251,16 +259,17 @@ pub(super) fn saved_portal_near(root: &Storage, to: Dimension, target: IVec3) ->
         Dimension::Nether => crate::world::portal::NETHER_PORTAL_RADIUS,
         _ => crate::world::portal::OVERWORLD_PORTAL_RADIUS,
     };
-    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y()).is_some()
+    crate::world::portal::find_portal_in(section, target, radius, to.min_y(), to.max_y(), border).is_some()
 }
 
 /// Where a dimension's save lives inside the world folder.
 pub(super) fn storage_for(root: &Storage, dim: Dimension) -> Storage {
-    match dim {
-        Dimension::Overworld => Storage::new(root.dir()),
-        Dimension::Nether => Storage::new(root.dir().join("nether")),
-        Dimension::End => Storage::new(root.dir().join("end")),
-    }
+    Storage::for_dimension(root.dir(), dim)
+}
+
+pub(super) fn blocked_folder(root: &Storage, dim: Dimension) -> Option<String> {
+    (matches!(dim, Dimension::Custom(_)) && storage::custom_dimension_dir(root.dir(), dim.name()).is_none())
+        .then(|| format!("Can't safely open the save folder for dimension {}.", dim.name()))
 }
 
 /// A dimension's saved chunks and properties. The overworld's properties
@@ -275,12 +284,21 @@ pub(super) fn load_dimension(
     dim: Dimension,
     overworld_props: &BTreeMap<String, String>,
 ) -> (SavedChunks, BTreeMap<String, String>, Option<String>) {
+    if let Some(error) = blocked_folder(root, dim) {
+        return (Default::default(), Default::default(), Some(error));
+    }
     let storage = storage_for(root, dim);
-    if !storage.exists() && !storage.has_chunks_without_level() {
+    // Custom levels have always used region files. Never treat a stray
+    // chunks.bin there as a legacy save to recover, migrate or retire.
+    let legacy = dim.builtin_code().is_some();
+    // A first visit can evict chunks before the first level save. Those
+    // region records are self-contained and attach_regions will read them.
+    // Only chunks.bin depends on a missing level file for its contents.
+    if !storage.exists() && (!legacy || !storage.dir().join(storage::CHUNKS_FILE).is_file()) {
         return Default::default();
     }
     let mut notices = Vec::new();
-    let chunks = match storage.load_chunks_recovering() {
+    let chunks = match if legacy { storage.load_chunks_recovering() } else { Ok((Default::default(), None)) } {
         Ok((chunks, None)) => chunks,
         Ok((chunks, Some(damage))) => {
             let kept = damage.kept_as.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -305,7 +323,7 @@ pub(super) fn load_dimension(
     };
     let props = match dim {
         Dimension::Overworld => overworld_props.clone(),
-        Dimension::Nether | Dimension::End => match storage.load_level() {
+        Dimension::Nether | Dimension::End | Dimension::Custom(_) => match storage.load_level() {
             Ok(level) => level.props,
             Err(e) => {
                 log::error!("failed to load the {} level file: {e}", dim.name());
@@ -322,10 +340,12 @@ pub(super) fn load_dimension(
                         level.props
                     }
                     Err(_) => {
-                        notices.push(format!(
-                            "The {}'s level file couldn't be read ({e}): its containers and entities are lost.{kept}",
-                            dim.name()
-                        ));
+                        let lost = if legacy && storage.dir().join(storage::CHUNKS_FILE).is_file() {
+                            "its containers and entities are lost"
+                        } else {
+                            "only containers and entities saved in region records can be recovered"
+                        };
+                        notices.push(format!("The {}'s level file couldn't be read ({e}): {lost}.{kept}", dim.name()));
                         Default::default()
                     }
                 }
@@ -337,8 +357,10 @@ pub(super) fn load_dimension(
 
 /// v1.0 Track 3b: opens the dimension's region storage and attaches it to
 /// `world`, which then keeps its unloaded chunks there. `props` are the
-/// dimension's level file properties; without `region_chunks` they are from
-/// before region storage and hold every chunk's state. If such a world also
+/// dimension's level file properties. A pre-region level file holds every
+/// chunk's state. A missing or unreadable file has no such state to override
+/// intact records. Custom dimensions have always used region storage.
+/// If a legacy world also
 /// has region files beside its `chunks.bin`, a session crashed before its
 /// first save wrote them: they are moved aside as `region.unsaved-<secs>`,
 /// and the world opens as that save left it. `writable` is false for
@@ -352,17 +374,27 @@ pub(super) fn attach_regions(
     writable: bool,
 ) -> Option<String> {
     use crate::world::region::{REGION_DIR, RegionStore};
+    if let Some(error) = blocked_folder(root, dim) {
+        return Some(error);
+    }
     let storage = storage_for(root, dim);
     let dir = storage.dir().join(REGION_DIR);
-    let owned = props.get(crate::world::REGION_KEY).map(|t| World::parse_region_chunks(t));
-    if writable && owned.is_none() && storage.dir().join(crate::world::storage::CHUNKS_FILE).is_file() && dir.is_dir() {
+    let legacy_chunks = dim.builtin_code().is_some() && storage.dir().join(storage::CHUNKS_FILE).is_file();
+    // keep_damaged preserves the unreadable file at its original path.
+    // Existence alone cannot tell us whether the level supplied any data.
+    let records_only = dim.builtin_code().is_none() || (!legacy_chunks && (props.is_empty() || !storage.exists()));
+    let owned = props
+        .get(crate::world::REGION_KEY)
+        .map(|t| World::parse_region_chunks(t))
+        .or_else(|| records_only.then(Default::default));
+    if writable && owned.is_none() && legacy_chunks && dir.is_dir() {
         let to = storage.dir().join(format!("{REGION_DIR}.unsaved-{}", storage::unix_secs()));
         log::warn!("moving region files no level file names aside to {}", to.display());
         if let Err(e) = std::fs::rename(&dir, &to) {
             log::error!("couldn't move {} aside: {e}", dir.display());
         }
     }
-    match RegionStore::open(&dir, writable) {
+    match RegionStore::open_for(&storage, writable) {
         Ok((store, damage)) => {
             // v1.0 Track 1b: a stable line for the save cycle's collection
             // (`tools/save_fixtures/collect.py`), with the records the
@@ -388,53 +420,214 @@ pub(super) fn dimension_props(props: &BTreeMap<String, String>) -> BTreeMap<Stri
     props.iter().filter(|(k, _)| DIMENSION_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// Read level-local state. A command can open an unattended level while
+/// the command server borrows the players. Reconnect any saved riders once
+/// the new level has joined the game's list.
+pub(super) fn restore_contents(
+    world: &mut World,
+    entities: &mut crate::entity::Entities,
+    tickets: &mut voxelcraft::world::tickets::Tickets,
+    props: &BTreeMap<String, String>,
+    mods: &voxelcraft::mods::Mods,
+) {
+    entities.dimension = world.generator.dimension;
+    world.mods = mods.clone();
+    entities.mods = mods.clone();
+    *tickets = props
+        .get(super::levels::TICKETS_KEY)
+        .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
+    // v1.7 Track 5: an old world's level has the default border.
+    world.load_level_extras(props);
+    if let Some(r) = props.get("redstone") {
+        world.load_redstone(r);
+    }
+    if let Some(a) = props.get("automation") {
+        world.load_automation(a);
+    }
+    if let Some(f) = props.get("falling") {
+        world.load_falling_with_motion(f, props.get("falling_motion").map_or("", String::as_str));
+    }
+    if let Some(b) = props.get("brewing") {
+        world.load_brewing_stands(b);
+    }
+    if let Some(f) = props.get("furnaces") {
+        world.load_furnaces(f);
+    }
+    if let Some(c) = props.get("chests") {
+        world.load_chests(c);
+    }
+    if let Some(l) = props.get("looted_chests") {
+        world.load_looted(l);
+    }
+    if let Some(a) = props.get("archaeology") {
+        world.load_archaeology(a);
+    }
+    if let Some(j) = props.get("jukeboxes") {
+        world.load_jukeboxes(j);
+    }
+    if let Some(h) = props.get("beehives") {
+        world.load_beehives(h);
+    }
+    if let Some(s) = props.get("creaking_hearts") {
+        world.load_creaking_hearts(s);
+    }
+    if let Some(s) = props.get("sculk") {
+        world.load_sculk(s);
+    }
+    if let Some(s) = props.get("copper_golem_statues") {
+        world.load_copper_golem_statues(s);
+    }
+    if let Some(s) = props.get("kept") {
+        world.load_kept(s);
+    }
+    if let Some(s) = props.get("trial") {
+        world.load_trial(s);
+    }
+    if let Some(w) = props.get("wood") {
+        world.load_wood(w);
+    }
+    if let Some(s) = props.get("spawners") {
+        world.load_spawners(s);
+    }
+    if let Some(u) = props.get("utilities") {
+        world.load_utilities(u);
+    }
+    if let Some(w) = props.get("workstations") {
+        world.load_workstations(w);
+    }
+    if let Some(b) = props.get("beacons") {
+        world.load_beacons(b);
+    }
+    if let Some(c) = props.get("conduits") {
+        world.load_conduits(c);
+    }
+    if let Some(c) = props.get("crafters") {
+        world.load_crafters(c);
+    }
+    if let Some(c) = props.get("command_blocks") {
+        world.load_command_blocks(c);
+    }
+    if let Some(c) = props.get("jigsaws") {
+        world.load_jigsaws(c);
+    }
+    if let Some(c) = props.get("structure_blocks") {
+        world.load_structure_blocks(c);
+    }
+    if let Some(g) = props.get("potent_sulfur") {
+        world.load_potent_sulfur(g);
+    }
+    if let Some(w) = props.get("legacy_walls") {
+        world.load_legacy_walls(w);
+    }
+    // R18: older saves have none: every chunk starts at 0.
+    if let Some(t) = props.get(crate::world::INHABITED_KEY) {
+        world.load_inhabited(t);
+    }
+    if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
+        world.load_fluid_ticks(f);
+    }
+    // Entities in chunks that haven't streamed in yet move to per-chunk
+    // storage on the first tick; ridden vehicles stay with their riders.
+    // Ids saved after the level file in region records are reserved
+    // first (see `Entities::recover_ids`).
+    entities.recover_ids(world);
+    // The fight's dragon must be present when fireballs resolve their
+    // owner UUIDs. Its pillar crystals still wait for the saved entity list.
+    entities.fight = world
+        .generator
+        .end()
+        .filter(|_| world.generator.dimension.has_ender_dragon_fight())
+        .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
+    entities.load_props(props);
+    entities.sample_cushion_lights(world);
+    if let Some(t) = props.get("stored_index") {
+        entities.load_stored_index(t);
+    }
+    if let Some(t) = props.get("entity_ids") {
+        entities.load_entity_ids(t);
+    }
+    // v0.16 Track G: older saves kept the pillar crystals in the fight.
+    if let Some(fight) = &mut entities.fight {
+        fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
+    }
+    // A pack may enable or disable its fight between visits. Keep the
+    // gateway sections in either case, without starting a fight for them.
+    let gateways = props.get("end_gateways").or_else(|| props.get("dragon").filter(|_| entities.fight.is_none()));
+    if let Some(saved) = gateways {
+        entities.gateways_mut().load_sections(saved.split(';'));
+    }
+}
+
+/// The save belongs to the vehicle's level. Park offline riders and
+/// detach obsolete seats before a command can select or edit a vehicle.
+/// Only an actual host login may restore a host seat.
+pub(super) fn reconcile_rides(
+    entities: &mut crate::entity::Entities,
+    d: Dimension,
+    profiles: &[(crate::entity::PlayerId, Dimension)],
+    offline: &BTreeMap<String, serde_json::Value>,
+    mut host: Option<&mut Option<u32>>,
+) {
+    use crate::entity::PlayerId;
+    let seats = entities.saved_player_seats();
+    if seats.is_empty() {
+        return;
+    }
+    let mut returning: std::collections::BTreeSet<_> = offline
+        .values()
+        .filter(|p| p["dimension"] == d.name() && p["health"].as_f64().unwrap_or(20.0) > 0.0)
+        .filter_map(super::agents::profile_id)
+        .chain(profiles.iter().filter_map(|&(id, at)| (at == d).then_some(id)))
+        .collect();
+    let mut guests = Vec::new();
+    for (player, vehicle) in seats {
+        if player == PlayerId::HOST
+            && let Some(seat) = host.take()
+        {
+            *seat = Some(vehicle);
+        } else if returning.remove(&player) {
+            guests.push((player, vehicle));
+        } else {
+            entities.leave_vehicle(player, vehicle);
+        }
+    }
+    // An obsolete second seat must not make a sole rider look like
+    // one of two returning players, regardless of the boarding order.
+    for (player, vehicle) in guests {
+        entities.park_vehicle(player, vehicle);
+    }
+}
+
 impl Game {
-    /// The save belongs to the vehicle's level. Only a living player
-    /// saved in this level can still own a seat. In particular, travelling
-    /// back to a previously unloaded level is not a host login.
-    fn restore_rides(&mut self, resume_host: bool) {
-        use crate::entity::PlayerId;
-        let seats = self.mobs.entities.saved_player_seats();
-        if seats.is_empty() {
-            return;
-        }
-        let d = self.dimension;
-        let mut returning: std::collections::BTreeSet<_> = self
-            .agents
-            .offline
+    /// A returning guest may have left the offline list while opening
+    /// this level. Inactive controller profiles stay in memory.
+    pub(super) fn living_riders(&self) -> Vec<(crate::entity::PlayerId, Dimension)> {
+        let host = self.host_dimension_now();
+        self.agents
+            .players
             .values()
-            .filter(|p| p["dimension"] == d.name() && p["health"].as_f64().unwrap_or(20.0) > 0.0)
-            .filter_map(super::agents::profile_id)
-            .collect();
-        // A returning guest may already have left the offline list while
-        // opening this level. Inactive controller profiles stay in memory.
-        for (_, b) in self.all_profiles() {
-            if !b.agent.session.vitals.is_dead()
-                && !b.follows_host
-                && b.dimension.unwrap_or(self.host_dimension_now()) == d
-            {
-                returning.insert(b.id);
-            }
-        }
-        let mut guests = Vec::new();
-        for (player, vehicle) in seats {
-            if player == PlayerId::HOST
-                && resume_host
-                && !self.session.vitals.is_dead()
-                && self.session.player.vehicle.is_none()
-            {
-                self.session.player.vehicle = Some(vehicle);
-            } else if returning.remove(&player) {
-                guests.push((player, vehicle));
-            } else {
-                self.mobs.entities.leave_vehicle(player, vehicle);
-            }
-        }
-        // An obsolete second seat must not make a sole rider look like
-        // one of two returning players, regardless of the boarding order.
-        for (player, vehicle) in guests {
-            self.mobs.entities.park_vehicle(player, vehicle);
-        }
+            .chain(self.levels.iter().chain(&self.across.held).flat_map(|l| l.players.values()))
+            .chain(self.player_trips.iter().map(|trip| &trip.bot))
+            .filter(|b| !b.agent.session.vitals.is_dead() && !b.follows_host)
+            .map(|b| {
+                // A pending vehicle is still saved in its source level.
+                // A stale destination seat must not claim the same rider.
+                let at = self.parked_ride_origin(b.id).map_or_else(|| b.dimension.unwrap_or(host), |(from, _)| from);
+                (b.id, at)
+            })
+            .collect()
+    }
+
+    pub(super) fn restore_rides(&mut self, resume_host: bool) {
+        let riders = self.living_riders();
+        let resume = resume_host && !self.session.vitals.is_dead() && self.session.player.vehicle.is_none();
+        reconcile_rides(
+            &mut self.mobs.entities,
+            self.dimension,
+            &riders,
+            &self.agents.offline,
+            resume.then_some(&mut self.session.player.vehicle),
+        );
     }
 
     /// Tells the player what a damaged save lost (v1.0 Track 1): the whole
@@ -476,9 +669,15 @@ impl Game {
         props.insert("conduits".to_string(), self.world.conduits_to_string());
         props.insert("potent_sulfur".to_string(), self.world.potent_sulfur_to_string());
         props.insert("crafters".to_string(), self.world.crafters_to_string());
+        if self.world.has_jigsaws() {
+            props.insert("jigsaws".to_string(), self.world.jigsaws_to_string());
+        }
         // v1.5 Track 4: only once a command block stands in the level.
         if self.world.has_command_blocks() {
             props.insert("command_blocks".to_string(), self.world.command_blocks_to_string());
+        }
+        if self.world.has_structure_blocks() {
+            props.insert("structure_blocks".into(), self.world.structure_blocks_to_string());
         }
         // v1.0 final F9: only while some legacy wall waits, so other
         // worlds' level files don't change.
@@ -498,6 +697,8 @@ impl Game {
         }
         if let Some(fight) = &self.mobs.entities.fight {
             props.insert("dragon".to_string(), fight.serialize(&self.mobs.entities.crystals));
+        } else if !self.mobs.entities.gateways().list.is_empty() {
+            props.insert("end_gateways".to_string(), self.mobs.entities.gateways().serialize());
         }
         // v1.0 final F11: `TicketStorage`'s persistent tickets, only when
         // there are some.
@@ -513,120 +714,8 @@ impl Game {
 
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
-        self.mobs.entities.dimension = self.dimension;
-        self.world.mods = self.mods.server.clone();
-        self.mobs.entities.mods = self.mods.server.clone();
-        self.tickets = props
-            .get(super::levels::TICKETS_KEY)
-            .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
-        // v1.7 Track 5: an old world's level has the default border.
-        self.world.load_level_extras(props);
-        if let Some(r) = props.get("redstone") {
-            self.world.load_redstone(r);
-        }
-        if let Some(a) = props.get("automation") {
-            self.world.load_automation(a);
-        }
-        if let Some(f) = props.get("falling") {
-            self.world.load_falling_with_motion(f, props.get("falling_motion").map_or("", String::as_str));
-        }
-        if let Some(b) = props.get("brewing") {
-            self.world.load_brewing_stands(b);
-        }
-        if let Some(f) = props.get("furnaces") {
-            self.world.load_furnaces(f);
-        }
-        if let Some(c) = props.get("chests") {
-            self.world.load_chests(c);
-        }
-        if let Some(l) = props.get("looted_chests") {
-            self.world.load_looted(l);
-        }
-        if let Some(a) = props.get("archaeology") {
-            self.world.load_archaeology(a);
-        }
-        if let Some(j) = props.get("jukeboxes") {
-            self.world.load_jukeboxes(j);
-        }
-        if let Some(h) = props.get("beehives") {
-            self.world.load_beehives(h);
-        }
-        if let Some(s) = props.get("creaking_hearts") {
-            self.world.load_creaking_hearts(s);
-        }
-        if let Some(s) = props.get("sculk") {
-            self.world.load_sculk(s);
-        }
-        if let Some(s) = props.get("copper_golem_statues") {
-            self.world.load_copper_golem_statues(s);
-        }
-        if let Some(s) = props.get("kept") {
-            self.world.load_kept(s);
-        }
-        if let Some(s) = props.get("trial") {
-            self.world.load_trial(s);
-        }
-        if let Some(w) = props.get("wood") {
-            self.world.load_wood(w);
-        }
-        if let Some(s) = props.get("spawners") {
-            self.world.load_spawners(s);
-        }
-        if let Some(u) = props.get("utilities") {
-            self.world.load_utilities(u);
-        }
-        if let Some(w) = props.get("workstations") {
-            self.world.load_workstations(w);
-        }
-        if let Some(b) = props.get("beacons") {
-            self.world.load_beacons(b);
-        }
-        if let Some(c) = props.get("conduits") {
-            self.world.load_conduits(c);
-        }
-        if let Some(c) = props.get("crafters") {
-            self.world.load_crafters(c);
-        }
-        if let Some(c) = props.get("command_blocks") {
-            self.world.load_command_blocks(c);
-        }
-        if let Some(g) = props.get("potent_sulfur") {
-            self.world.load_potent_sulfur(g);
-        }
-        if let Some(w) = props.get("legacy_walls") {
-            self.world.load_legacy_walls(w);
-        }
-        // R18: older saves have none: every chunk starts at 0.
-        if let Some(t) = props.get(crate::world::INHABITED_KEY) {
-            self.world.load_inhabited(t);
-        }
-        if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
-            self.world.load_fluid_ticks(f);
-        }
-        // Entities in chunks that haven't streamed in yet move to per-chunk
-        // storage on the first tick; ridden vehicles stay with their riders.
-        // Ids saved after the level file in region records are reserved
-        // first (see `Entities::recover_ids`).
-        self.mobs.entities.recover_ids(&mut self.world);
-        self.mobs.entities.load_props(props);
-        self.mobs.entities.sample_cushion_lights(&self.world);
-        if let Some(t) = props.get("stored_index") {
-            self.mobs.entities.load_stored_index(t);
-        }
-        if let Some(t) = props.get("entity_ids") {
-            self.mobs.entities.load_entity_ids(t);
-        }
+        restore_contents(&mut self.world, &mut self.mobs.entities, &mut self.tickets, props, &self.mods.server);
         self.restore_rides(resume_host);
-        self.mobs.entities.fight = self
-            .world
-            .generator
-            .end()
-            .map(|end| crate::entity::dragon::Fight::load(end, props.get("dragon").map(String::as_str)));
-        // v0.16 Track G: older saves kept the pillar crystals in the fight.
-        let entities = &mut self.mobs.entities;
-        if let Some(fight) = &mut entities.fight {
-            fight.restore_crystals(&mut entities.crystals, props.contains_key("end_crystals"));
-        }
     }
 
     /// Saves this dimension and swaps in `to`, with the player waiting at
@@ -634,6 +723,15 @@ impl Game {
     /// save failed: the current dimension stays loaded and the portal locks
     /// until the player steps out.
     pub(super) fn switch_dimension(&mut self, to: Dimension, arrival: Arrival) -> bool {
+        // The End exit or a respawn can lead to this very level. Reopening
+        // it would leave a second copy of the level running in the background.
+        if to == self.dimension
+            && matches!(arrival, Arrival::Respawn | Arrival::Personal { .. } | Arrival::SpawnTop { .. })
+        {
+            self.arrival = Some(arrival);
+            self.portal = Default::default();
+            return true;
+        }
         let keep = self.keeps_levels();
         // Finish before the old level is serialized, including overflow,
         // a lent ender chest and the other end of each ride. A vehicle
@@ -646,7 +744,7 @@ impl Game {
             }
             self.session.end_level_actions(&mut self.mobs.entities);
             for (name, bot) in &mut self.agents.players {
-                if bot.active && !(keep && bot.lan_guest) {
+                if bot.active && !keep {
                     bot.agent.leave_level(&mut self.mobs.entities);
                     if bot.lan_guest {
                         self.lan.forget_menu(name);
@@ -675,6 +773,10 @@ impl Game {
                 self.settle_crystal_hits();
             }
             self.overworld_props = self.dimension_props();
+        } else if self.dimension == Dimension::Nether && !keep {
+            // A legacy world drops the level. Keep the new border for the
+            // return portal, just as we do when opening a save.
+            self.unopened_nether_border = self.world.border.clone();
         }
         // v1.0 final F11: the level left stays loaded and runs in the
         // background, as Java's does; one already running there becomes
@@ -682,13 +784,14 @@ impl Game {
         // world, or one whose region files couldn't open) the level left
         // goes, as before.
         let from = self.dimension;
-        if let Some(i) = self.level_index(to) {
+        let promoted = self.level_index(to);
+        if let Some(i) = promoted {
             log::info!("travelling to the {}, which runs in the background", to.name());
             let mut level = self.levels.remove(i);
             self.swap_level(&mut level);
-            // v1.10 Track 1: the LAN guests stay in the level left.
+            // The other players stay in the level left.
             self.part_players(&mut level.players, from, to, keep);
-            level.world.set_background(true);
+            level.set_viewed(self.split.views_level(&level.players));
             self.world.set_background(false);
             self.world.set_render_distance(self.settings.render_distance);
             self.world.set_simulation_distance(self.settings.simulation_distance);
@@ -701,20 +804,18 @@ impl Game {
             log::info!("travelling to the {} ({} modified chunks)", to.name(), chunks.len());
             let loot_sequences = std::mem::take(&mut self.world.loot_sequences);
             let maps = std::mem::take(&mut self.world.maps);
-            let generator = Arc::new(self.world.generator.sibling(to));
-            let mut left =
-                std::mem::replace(&mut self.world, World::new(generator, chunks, self.settings.render_distance));
+            let other = self.world.level_source().open(to, chunks, self.settings.render_distance);
+            let left = std::mem::replace(&mut self.world, other);
             self.world.maps = maps;
             self.world.loot_sequences = loot_sequences;
             self.world.set_simulation_distance(self.settings.simulation_distance);
             let region_notice =
                 attach_regions(&mut self.world, &self.storage, to, &props, self.settings_path.is_some());
             let entities = std::mem::replace(&mut self.mobs.entities, crate::entity::Entities::new(seed));
-            // v1.10 Track 1: the LAN guests stay in the level left.
+            // The other players stay in the level left.
             let mut staying = std::mem::take(&mut self.agents.players);
             self.part_players(&mut staying, from, to, keep);
             if keep {
-                left.set_background(true);
                 let mut level = super::levels::Level::new(
                     from,
                     left,
@@ -723,6 +824,8 @@ impl Game {
                     std::mem::take(&mut self.empty_time),
                 );
                 level.players = staying;
+                self.swap_presentation(&mut level);
+                level.set_viewed(self.split.views_level(&level.players));
                 std::mem::swap(&mut level.tap, &mut self.audio.tap);
                 std::mem::swap(&mut level.effects, &mut self.lan.effects);
                 std::mem::swap(&mut level.horns, &mut self.lan.horns);
@@ -733,15 +836,34 @@ impl Game {
                 self.owned_pearls.leave_level(&mut { entities }, from);
             }
             self.dimension = to;
+            self.audio.set_level(to);
             self.restore_dimension(&props, false);
             if let Some(notice) = notice.into_iter().chain(region_notice).reduce(|a, b| format!("{a} {b}")) {
                 self.report_load_damage(&notice);
             }
         }
+        self.sync_listeners();
         if let Some(renderer) = self.renderer.get_mut() {
-            renderer.clear_world();
+            // A controller may already be looking at the destination or
+            // a third level even if the level we left lacks region storage.
+            // sync_viewed_meshes retires just the stores no longer in use.
+            if keep || promoted.is_some() || self.levels.iter().any(|l| !l.world.is_background()) {
+                renderer.leave_dimension();
+            } else {
+                renderer.clear_world();
+            }
         }
-        self.particles.clear();
+        // Both swap_level and swap_presentation already put the right
+        // effects in place. Only a fresh load can still have the old ones.
+        if !keep && promoted.is_none() {
+            self.particles.clear();
+            self.mobs.sign_text = Default::default();
+            self.mobs.table_books = Default::default();
+            self.weathering = Default::default();
+            self.sky_memory = Default::default();
+            self.end_flash = Default::default();
+        }
+        self.view.lightmap = Default::default();
         // v1.10 Track 1: the guests left behind are in a background level
         // now; their IDs stay reserved.
         self.refresh_away_ids();
@@ -766,15 +888,38 @@ impl Game {
         true
     }
 
+    /// Scale before clamping. The destination may be running, held aside
+    /// while a background level ticks, or waiting for its first visit.
+    pub(super) fn portal_target(&self, to: Dimension, pos: DVec3) -> IVec3 {
+        let scale = self.dimension.coordinate_scale() / to.coordinate_scale();
+        let p = DVec3::new(pos.x * scale, pos.y, pos.z * scale);
+        if to == self.dimension {
+            return self.world.border.clamp_to_block(p);
+        }
+        if let Some(level) = self.levels.iter().chain(&self.across.held).find(|l| l.dimension == to) {
+            return level.world.border.clamp_to_block(p);
+        }
+        self.unopened_portal_border(to).clamp_to_block(p)
+    }
+
+    /// Nether portals only lead to one of these two level keys, even
+    /// when the portal itself was built in a custom dimension.
+    fn unopened_portal_border(&self, to: Dimension) -> WorldBorder {
+        match to {
+            Dimension::Overworld => WorldBorder::from_props(&self.overworld_props),
+            Dimension::Nether => self.unopened_nether_border.clone(),
+            _ => WorldBorder::default(),
+        }
+    }
+
     /// `NetherPortalBlock.getPortalDestination`'s trip to `to` from where the
     /// player stands: the scaled position at the traveller's own height,
     /// clamped to the world border; a new portal follows the one entered,
     /// and the traveller arrives where they stood in it
     /// (`getRelativePortalPosition`), keeping their motion.
     fn portal_trip(&self, to: Dimension) -> PortalTrip {
-        let scale = if to == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
         let player = &self.session.player;
-        let target = BORDER.clamp(DVec3::new(player.pos.x * scale, player.pos.y, player.pos.z * scale));
+        let target = self.portal_target(to, player.pos);
         let (width, height) = java_size(player.collision_shape());
         let mut trip = PortalTrip::without_portal(target);
         if let Some(cell) = self.touched(Block::NETHER_PORTAL) {
@@ -816,7 +961,7 @@ impl Game {
                 };
                 level.world.find_portal(target, radius).is_some()
             }
-            None => saved_portal_near(&self.storage, to, target),
+            None => saved_portal_near(&self.storage, to, target, &self.unopened_portal_border(to)),
         }
     }
 
@@ -825,15 +970,9 @@ impl Game {
     /// vehicle's position, size and motion and the portal cell it was
     /// marked inside.
     fn host_trip(&self, to: Dimension) -> PortalTrip {
-        let vehicle = self.session.player.vehicle.and_then(|id| {
-            let (min, max) = self.mobs.entities.vehicle_aabb(id)?;
-            let vel = self.mobs.entities.vehicle_vel(id)?;
-            Some((min, max, vel))
-        });
-        let Some((min, max, vel)) = vehicle else { return self.portal_trip(to) };
-        let pos = DVec3::new((min.x + max.x) / 2.0, min.y, (min.z + max.z) / 2.0);
-        let size = (f64::from((max.x - min.x) as f32), f64::from((max.y - min.y) as f32));
-        self.nether_trip(to, self.portal.entry(), pos, vel, size)
+        let vehicle = self.session.player.vehicle.and_then(|id| self.mobs.entities.portal_vehicle(id));
+        let Some(v) = vehicle else { return self.portal_trip(to) };
+        self.nether_trip(to, self.portal.entry(), v.pos, v.vel, v.size)
     }
 
     /// v1.0 final Track F2: [`Game::switch_dimension`] taking the host's
@@ -940,46 +1079,32 @@ impl Game {
         if self.lan.client.is_none() && self.resolve_portal_arrivals(true) {
             return true;
         }
-        let target = match arrival {
-            Arrival::Portal(trip) => trip.target,
-            Arrival::PortalAt(p, _) => p,
-            Arrival::EndSpawn { .. } => crate::world::end::SPAWN,
-            Arrival::Gateway { exit, .. } => exit,
-            Arrival::SpawnTop { .. } => self.world_spawn,
-            Arrival::Pearl { pos } | Arrival::Command { pos } => pos.floor().as_ivec3(),
-            // Load where `respawn_point` will put the player: the bed (checked
-            // once its chunk is in), else the set spawn point or the world
-            // spawn, whose search loads what else it comes to.
-            Arrival::Respawn => self.session.spawn_bed.or(self.session.spawn_point).unwrap_or(self.world_spawn),
-            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => anchor,
-        };
-        let r = match arrival {
-            Arrival::Portal(..) => SEARCH_RADIUS,
-            Arrival::PortalAt(..) => 2,
-            // v1.0 R2: a bed's stand-up search looks up to two blocks round
-            // its head, which Java loads as it goes (v1.1 Track 1: the rule
-            // agents' respawns share, `PlayerSession::respawn_ground`).
-            Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
-            Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } | Arrival::Command { .. } => 0,
-            Arrival::Anchor(_) | Arrival::AnchorAlive(_) => 1,
-            Arrival::EndSpawn { .. } => 2,
+        let (target, r) = match arrival {
+            Arrival::Portal(trip) => (trip.target, SEARCH_RADIUS),
+            Arrival::PortalAt(p, _) => (p, 2),
+            Arrival::EndSpawn { .. } => (crate::world::end::SPAWN, 2),
             // Room for the gateway's arrival search and a new island.
-            Arrival::Gateway { island: None, .. } => 6,
-            Arrival::Gateway { island: Some(_), .. } => 16,
+            Arrival::Gateway { exit, kind, .. } => (exit, kind.radius()),
+            Arrival::SpawnTop { .. } | Arrival::Respawn => {
+                if self.dimension != self.world_spawn_dimension {
+                    return self.redirect_respawn(self.world_spawn_dimension, arrival);
+                }
+                (self.world_spawn, 0)
+            }
+            Arrival::Pearl { pos } | Arrival::Command { pos } => (pos.floor().as_ivec3(), 0),
+            Arrival::Personal { death } => {
+                let Some(ground) = self.session.respawn_ground(self.dimension) else {
+                    // A command changed the destination while it loaded.
+                    let (to, next) = self.respawn_trip(death);
+                    return self.redirect_respawn(to, next);
+                };
+                ground
+            }
         };
         if !self.world.ground_loaded(target, r) {
             self.session.player.pos = target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
             self.session.player.vel = DVec3::ZERO;
             return true;
-        }
-        // The bed's chunk is in, so `respawn_point` can now check the bed. If
-        // it's gone, the bed is forgotten and the fallback spot may be in an
-        // unloaded chunk: keep waiting, now targeting that spot.
-        if matches!(arrival, Arrival::Respawn) && self.session.spawn_bed.is_some() {
-            self.respawn_point();
-            if self.session.spawn_bed.is_none() {
-                return true;
-            }
         }
         // The motion a quarter-turned Nether portal exit leaves the player.
         let mut turned_vel = None;
@@ -1082,53 +1207,24 @@ impl Game {
                 pos
             }
             Arrival::Respawn => {
-                let (at, yaw) = self.respawn_point();
-                self.session.player.yaw = yaw;
-                self.session.player.pitch = 0.0;
+                (self.session.player.yaw, self.session.player.pitch) = self.world_spawn_rotation();
+                self.world_spawn_point(self.session.mode)
+            }
+            Arrival::Personal { death } => {
+                let own = self.session.resolve_spawn(&mut self.world, death);
+                let Some(at) = own.position else {
+                    self.show_popup(NO_RESPAWN_BLOCK);
+                    return self.redirect_respawn(self.world_spawn_dimension, Arrival::Respawn);
+                };
+                self.session.player.yaw = own.yaw;
+                self.session.player.pitch = self.session.take_respawn_pitch();
                 at
             }
-            Arrival::Anchor(anchor) | Arrival::AnchorAlive(anchor) => match self.at_anchor(arrival, anchor) {
-                Some((at, yaw)) => {
-                    self.session.player.yaw = yaw;
-                    self.session.player.pitch = 0.0;
-                    at
-                }
-                // Gone, out of charge or boxed in: the world spawn instead.
-                None => {
-                    // Only a respawn forgets it (`copyRespawnPosition`).
-                    if arrival == Arrival::Anchor(anchor) {
-                        self.session.spawn_anchor = None;
-                    }
-                    self.show_popup("You have no home bed or charged respawn anchor, or it was obstructed");
-                    if self.switch_dimension(Dimension::Overworld, Arrival::Respawn) {
-                        return true;
-                    }
-                    // The save failed and says so: the player stays here
-                    // rather than retrying it every frame.
-                    self.arrival = None;
-                    return false;
-                }
-            },
-            Arrival::Gateway { exit, exact: true, .. } => {
-                // An end gateway teleports silently in Java (R16).
-                self.portal_cooldown = PORTAL_COOLDOWN;
-                exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
-            }
-            Arrival::Gateway { exit, from, island, link, .. } => {
-                if let Some(origin) = island {
-                    self.world.build_end_island(origin);
-                }
-                if self.world.get_block(exit) != Some(Block::END_GATEWAY) {
-                    self.world.build_gateway(exit);
-                }
-                if link && let Some(fight) = &mut self.mobs.entities.fight {
-                    fight.link_gateways(from, exit);
-                    fight.link_gateways(exit, from);
-                }
+            Arrival::Gateway { exit, kind, .. } => {
                 // An end gateway teleports silently in Java (R16).
                 // `handlePortal` sets the cooldown as it teleports.
                 self.portal_cooldown = PORTAL_COOLDOWN;
-                self.world.gateway_arrival(exit)
+                self.finish_gateway(exit, kind)
             }
         };
         self.relocate_agents();
@@ -1167,6 +1263,7 @@ impl Game {
         self.session.player.flying = self.session.player.flying && self.session.mode.can_fly();
         self.session.vitals.arrive_at(self.session.player.pos.y);
         self.arrival = None;
+        self.sync_listeners();
         if let Some(at) = ticket_at {
             self.place_portal_ticket(at);
         } else if ticket_here {
@@ -1207,22 +1304,12 @@ impl Game {
     /// Takes the player through the End gateway at `cell`: to its known
     /// exit, or out to the outer islands the first time.
     pub(super) fn enter_gateway(&mut self, cell: IVec3) {
-        let Some(fight) = &self.mobs.entities.fight else { return };
+        let Some((exit, kind)) = self.gateway_destination(cell) else { return };
         // `EndGatewayBlock.getPortalDestination`: players keep their motion
         // and facing (`Relative.DELTA`, `ROTATION`).
         let vel = self.session.player.vel;
-        let arrival = match (fight.gateway_exit(cell), self.world.return_gateway_exit(cell)) {
-            (Some(exit), _) => Arrival::Gateway { exit, from: cell, island: None, link: false, vel, exact: false },
-            // A return gateway's exact exit (`getPortalPosition` with
-            // `exactTeleport`).
-            (None, Some(exit)) => Arrival::Gateway { exit, from: cell, island: None, link: false, vel, exact: true },
-            (None, None) => {
-                let Some(found) = self.world.find_gateway_exit(cell) else { return };
-                Arrival::Gateway { exit: found.exit, from: cell, island: found.island, link: true, vel, exact: false }
-            }
-        };
         // Entering an end gateway plays nothing in Java (R16).
-        self.arrival = Some(arrival);
+        self.arrival = Some(Arrival::Gateway { exit, kind, vel });
         self.session.player.vel = DVec3::ZERO;
         self.session.vitals.reset_fall();
     }
@@ -1254,20 +1341,17 @@ impl Game {
         // already begun runs down as it does outside. (A rider never gets
         // here: the tick moves only a player on foot.)
         let touches = self.session.mode.uses_portals() && !self.session.vitals.is_dead();
-        if self.dimension == Dimension::End
-            && touches
+        if touches
+            && self.session.sleeping.is_none()
             && let Some(cell) = self.touched(Block::END_GATEWAY)
         {
             // `EndGatewayBlock.entityInside`: a gateway cooling down does
             // nothing; otherwise it starts its cooldown (and beam) and marks
             // the player inside it (`setAsInsidePortal`), and the next
             // tick's `handlePortal` takes them through (v1.0 gap Track 8c).
-            let Some(fight) = &mut self.mobs.entities.fight else { return };
-            if fight.gateway_entities.cooling(cell) {
-                return;
+            if self.mobs.entities.gateway_lets_in(cell) {
+                self.inside_portal(PortalKind::Gateway, cell);
             }
-            fight.gateway_entities.trigger(cell);
-            self.inside_portal(PortalKind::Gateway, cell);
             return;
         }
         // Java's End portal block spans 6..12 sixteenths: coming up from
@@ -1362,25 +1446,17 @@ impl Game {
             // `EndGatewayBlock.getPortalDestination`: nothing if the
             // gateway at the entry has gone.
             PortalKind::Gateway => {
-                if self.dimension == Dimension::End && self.world.get_block(entry) == Some(Block::END_GATEWAY) {
-                    // v1.0 final Track F2: the host's vehicle goes too, out
-                    // of the level until the exit has loaded.
-                    if let Some(id) = self.session.player.vehicle
-                        && self.lan.client.is_none()
-                    {
-                        self.carried_vehicle = self.mobs.entities.take_vehicle(id);
-                        if let Some(v) = &mut self.carried_vehicle {
-                            self.session.player.vel = v.vel;
-                            self.session.player.vehicle = None;
-                        }
-                    }
-                    self.enter_gateway(entry);
-                    if self.arrival.is_none()
-                        && let Some(v) = self.carried_vehicle.take()
-                    {
-                        self.session.player.vehicle =
-                            self.mobs.entities.arrive(&v.batch, v.pos, Some(v.vel), 0.0, true);
-                    }
+                self.enter_gateway(entry);
+                // Only take the vehicle out of the level once there is
+                // somewhere for it to go. It carries its own motion through.
+                if let Some(Arrival::Gateway { vel, .. }) = &mut self.arrival
+                    && let Some(id) = self.session.player.vehicle
+                    && self.lan.client.is_none()
+                    && let Some(vehicle) = self.mobs.entities.take_vehicle(id)
+                {
+                    *vel = vehicle.vel;
+                    self.session.player.vehicle = None;
+                    self.carried_vehicle = Some(vehicle);
                 }
             }
         }
@@ -1397,7 +1473,7 @@ impl Game {
         let riding = self.session.player.vehicle.and_then(|id| self.mobs.entities.vehicle_vel(id));
         let (to, arrival) = match (self.dimension, riding) {
             (Dimension::End, Some(_)) if !self.credits_seen => return,
-            (Dimension::End, Some(vel)) => (Dimension::Overworld, Arrival::SpawnTop { vel }),
+            (Dimension::End, Some(vel)) => (self.world_spawn_dimension, Arrival::SpawnTop { vel }),
             (Dimension::End, None) => self.home_trip(),
             _ => {
                 let p = &self.session.player;
@@ -1412,18 +1488,22 @@ impl Game {
     /// `findRespawnPositionAndUseSpawnBlock` for a host who leaves the End
     /// alive: the level of its respawn point, and how it arrives there.
     pub(super) fn home_trip(&self) -> (Dimension, Arrival) {
-        match self.session.spawn_anchor {
-            Some(anchor) => (Dimension::Nether, Arrival::AnchorAlive(anchor)),
-            None => (Dimension::Overworld, Arrival::Respawn),
+        self.respawn_trip(false)
+    }
+
+    pub(super) fn respawn_trip(&self, death: bool) -> (Dimension, Arrival) {
+        match self.session.personal_spawn_dimension() {
+            Some(d) => (d, Arrival::Personal { death }),
+            None => (self.world_spawn_dimension, Arrival::Respawn),
         }
     }
 
-    /// Where the host stands up beside its respawn anchor.
-    fn at_anchor(&mut self, arrival: Arrival, anchor: IVec3) -> Option<(DVec3, f32)> {
-        match arrival {
-            Arrival::AnchorAlive(_) => self.world.anchor_respawn(anchor),
-            _ => self.world.use_anchor_respawn(anchor),
+    /// A failed save already reported the error. Don't try it every frame.
+    fn redirect_respawn(&mut self, to: Dimension, arrival: Arrival) -> bool {
+        if !self.switch_dimension(to, arrival) {
+            self.arrival = None;
         }
+        self.arrival.is_some()
     }
 
     /// v1.0 final Track F2: whether the host's vehicle can go through a
@@ -1431,9 +1511,15 @@ impl Game {
     fn vehicle_travels(&self) -> bool {
         let Some(id) = self.session.player.vehicle else { return false };
         self.lan.client.is_none()
-            && self.mobs.entities.vehicle_aabb(id).is_some()
-            && !self.mobs.entities.mount(id).is_some_and(|m| m.riding.is_some())
+            && self.mobs.entities.portal_vehicle(id).is_some()
             && !self.mobs.entities.vehicle_has_other_riders(id, crate::entity::PlayerId::HOST)
+    }
+
+    /// Only the vehicle's collision box enters a portal. A passenger can
+    /// be above the portal slab or an entire block outside the opening.
+    pub(super) fn vehicle_contact(&self, id: u32) -> Option<(PortalKind, IVec3)> {
+        let (min, max) = self.mobs.entities.vehicle_aabb(id)?;
+        crate::entity::portal_travel::touched_portal(&self.world, min, max)
     }
 
     /// v1.0 final Track F2: the portal the host's vehicle is inside after
@@ -1452,14 +1538,8 @@ impl Game {
             return;
         }
         let Some(id) = self.session.player.vehicle else { return };
-        let Some((min, max)) = self.mobs.entities.vehicle_aabb(id) else { return };
-        match crate::entity::portal_travel::touched_portal(&self.world, min, max) {
-            Some((PortalKind::Gateway, cell)) if self.dimension == Dimension::End => {
-                let Some(fight) = &mut self.mobs.entities.fight else { return };
-                if fight.gateway_entities.cooling(cell) {
-                    return;
-                }
-                fight.gateway_entities.trigger(cell);
+        match self.vehicle_contact(id) {
+            Some((PortalKind::Gateway, cell)) if self.mobs.entities.gateway_lets_in(cell) => {
                 self.inside_portal(PortalKind::Gateway, cell);
             }
             Some((PortalKind::End, cell)) if !self.portal_locked => self.inside_portal(PortalKind::End, cell),
@@ -1507,17 +1587,13 @@ impl Game {
         true
     }
 
-    /// Beds explode in both the Nether and the End.
-    pub(super) fn bed_explodes(&mut self, pos: IVec3) -> bool {
-        if self.dimension.has_sky() {
-            return false;
-        }
-        // `straw_bed_rule` here is `destroy_on_use`: it falls apart instead.
+    /// `destroy_on_use` explodes a regular bed but only breaks a straw bed.
+    pub(super) fn destroy_bed_on_use(&mut self, pos: IVec3) {
         if super::bed::is_straw(self.world.get_block(pos)) {
             if let Some((_, head, _)) = self.straw_bed_halves(pos) {
                 self.destroy_straw_bed(head);
             }
-            return true;
+            return;
         }
         let half = self.world.get_block(pos).unwrap_or(Block::AIR);
         self.world.set_block(pos, Block::AIR);
@@ -1528,7 +1604,6 @@ impl Game {
             voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT,
             false,
         );
-        true
     }
 }
 
@@ -1577,6 +1652,41 @@ mod tests {
         for key in props.keys() {
             assert!(DIMENSION_KEYS.contains(&key.as_str()), "{key} would be dropped on reload");
         }
+    }
+
+    #[test]
+    fn a_reloaded_fight_only_protects_its_own_fireballs() {
+        use serde_json::json;
+
+        let boss = "00000001-0000-0002-0000-000300000004";
+        let missing = "00000001-0000-0002-0000-000300000005";
+        // Three shots at the boss's body. The owner column (0 for the
+        // fight) can be missing or stale. The last shot has already left
+        // its shooter, so it must burst even with the right UUID.
+        let shots = json!([
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, false, null, {"origin_uuid": boss}],
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, false, 0, {"origin_uuid": missing}],
+            [0, 129, 0, 0, 0, 0, 0, 0, 0, 1, 0, true, 0, {"origin_uuid": boss}]
+        ]);
+        let props =
+            [("dragon".into(), format!("1,0,200,-,0,0;uuid {boss}")), ("dragon_fireballs".into(), shots.to_string())]
+                .into_iter()
+                .collect();
+        let mut world = World::new_remote(Arc::new(Generator::for_dimension(5, Dimension::End)), 2);
+        let mut entities = crate::entity::Entities::new(5);
+        restore_contents(&mut world, &mut entities, &mut Default::default(), &props, &voxelcraft::mods::Mods::none());
+        let ctx = crate::entity::Ctx {
+            players: Vec::new(),
+            daylight: 0.,
+            spawn_light: voxelcraft::simulation::lighting::SpawnLight::NIGHT,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::End,
+        };
+        entities.update(0.05, &world, &ctx);
+        let balls = &entities.wild_dragons.fireballs;
+        assert_eq!(balls.len(), 1);
+        assert_eq!(balls[0].save()[13]["origin_uuid"], boss);
     }
 
     /// Review fix S3: keys written only when there is something to write
@@ -1735,21 +1845,30 @@ mod tests {
         };
         // The portal block is at (42, 70, 44).
         let near = IVec3::new(40, 70, 40);
-        assert!(!saved_portal_near(&root, Dimension::Nether, near), "no save, no portal");
+        assert!(!saved_portal_near(&root, Dimension::Nether, near, &WorldBorder::default()), "no save, no portal");
         let nether = storage_for(&root, Dimension::Nether);
         let level = LevelInfo { seed: 9, player: None, props: BTreeMap::new() };
         nether.save(&level, &[(IVec3::new(1, 2, 1), with_portal(AXIS_Z))]).unwrap();
-        assert!(saved_portal_near(&root, Dimension::Nether, near));
-        assert!(!saved_portal_near(&root, Dimension::Nether, near + IVec3::new(20, 0, 0)), "16 into the Nether");
-        assert!(!saved_portal_near(&root, Dimension::Overworld, near), "each dimension its own");
+        assert!(saved_portal_near(&root, Dimension::Nether, near, &WorldBorder::default()));
+        assert!(
+            !saved_portal_near(&root, Dimension::Nether, near + IVec3::new(20, 0, 0), &WorldBorder::default()),
+            "16 into the Nether"
+        );
+        assert!(
+            !saved_portal_near(&root, Dimension::Overworld, near, &WorldBorder::default()),
+            "each dimension its own"
+        );
         {
             let (store, _) = RegionStore::open(dir.join(REGION_DIR), true).unwrap();
             let record = ChunkRecord { blocks: Some(with_portal(AXIS_X)), ..Default::default() };
             store.queue([(IVec3::new(1, 2, 1), Patch::replace(record))]);
             store.flush().unwrap();
         }
-        assert!(saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(120, 0, 0)), "128 out of it");
-        assert!(!saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(140, 0, 0)));
+        assert!(
+            saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(120, 0, 0), &WorldBorder::default()),
+            "128 out of it"
+        );
+        assert!(!saved_portal_near(&root, Dimension::Overworld, near + IVec3::new(140, 0, 0), &WorldBorder::default()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1816,3 +1935,6 @@ mod tests {
 
 #[cfg(test)]
 mod reload_tests;
+
+#[cfg(test)]
+mod custom_tests;

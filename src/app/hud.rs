@@ -164,7 +164,7 @@ impl Game {
 
         if let Some(t) = self.credits {
             self.toasts_frame(None);
-            self.credits_ui(&mut ui, t);
+            super::credits::panel(&mut ui, t, "Press Escape to skip");
             return (ui.verts, None, None);
         }
         // v1.0 gap track 6: `--item-review` labels its tiles and nothing else.
@@ -646,6 +646,7 @@ impl Game {
             z: player.pos.z,
             spawn_x: self.world_spawn.x as f64 + 0.5,
             spawn_z: self.world_spawn.z as f64 + 0.5,
+            spawn_dimension: self.world_spawn_dimension,
             dimension: self.dimension,
             lodestone: None,
             day_time: self.day_time as f32,

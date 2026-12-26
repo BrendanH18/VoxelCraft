@@ -1,6 +1,10 @@
 //! World startup and restoration; the application only coordinates screens.
 use super::*;
 
+mod initial;
+pub(super) use initial::STAGING;
+use initial::initial_rules;
+
 #[derive(Debug)]
 pub(super) enum OpenFailure {
     Access(String),
@@ -56,7 +60,7 @@ impl WorldData {
         if let Some(e) = linked_world(&path, world_dir) {
             return Err(OpenFailure::Access(e));
         }
-        let storage = Storage::new(path);
+        let storage = Storage::for_world(path);
         // One process per save. Scripted captures and benchmarks can share
         // a read-only world with the game.
         let lock = match storage.lock() {
@@ -73,13 +77,16 @@ impl WorldData {
                 )));
             }
         };
-        let replacing = new.is_some() || app.args.new_world || app.args.join.is_some();
-        let existing = read_level(&storage, replacing).map_err(OpenFailure::Level)?;
+        let replacing = app.args.new_world || app.args.join.is_some();
+        let existing = read_level(&storage, replacing)?;
+        if new.is_some() && existing.is_some() {
+            return Err(OpenFailure::Access(format!("A world named \"{world_dir}\" already exists.")));
+        }
         // v1.14 Track 0: before anything is written.
         super::world_options::starting(existing.as_ref(), new, &app.args)
             .map_err(|e| OpenFailure::Access(format!("Can't open \"{world_dir}\": {e}")))?;
         let can_recover = existing.is_some();
-        let data = if app.args.join.is_some() {
+        let mut data = if app.args.join.is_some() {
             Self::guest()
         } else if safe_mode {
             if !can_recover {
@@ -89,6 +96,20 @@ impl WorldData {
         } else {
             Self::open(&storage, existing, new, mods).map_err(|error| OpenFailure::Packs { error, can_recover })?
         };
+        if app.args.join.is_none() && app.args.server.is_none() {
+            for (option, name) in [("--dimension", &app.args.dimension), ("--pad-dimension", &app.args.pad_dimension)] {
+                if let Some(name) = name
+                    && data.data_packs.dimensions.named(name).is_none()
+                {
+                    return Err(OpenFailure::Access(format!(
+                        "{option}: {name} isn't defined by the packs enabled in \"{world_dir}\"."
+                    )));
+                }
+            }
+            if !scripted {
+                data.initialize(&storage, new, &app.args, mods).map_err(OpenFailure::Access)?;
+            }
+        }
         Ok((data, lock))
     }
 
@@ -106,9 +127,17 @@ impl WorldData {
 
     pub(super) fn safe_mode(storage: &Storage, existing: Option<LevelInfo>) -> Self {
         log::warn!("Safe Mode: loading only the vanilla data pack");
-        let data_packs = voxelcraft::datapack::PackManager::safe_mode(storage.dir());
+        let data_packs =
+            voxelcraft::datapack::PackManager::recover(storage.dir(), Self::saved_packs(existing.as_ref()));
         let loot = Arc::new(voxelcraft::loot_data::Registries::from_packs(data_packs.packs()));
         Self { existing, data_packs, loot, dialogs: voxelcraft::dialog::Registry::builtin(), safe_mode: true }
+    }
+
+    fn saved_packs(existing: Option<&LevelInfo>) -> voxelcraft::datapack::DataPackConfig {
+        existing
+            .and_then(|level| level.props.get("datapacks"))
+            .map(|text| voxelcraft::datapack::DataPackConfig::deserialize(text))
+            .unwrap_or_default()
     }
 
     pub(super) fn open(
@@ -131,13 +160,13 @@ impl WorldData {
         let (data_packs, loot, dialogs) = if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {
             copy_new_packs(&choice.dir, &storage.dir().join(DATAPACK_DIR), || load(&choice.config))?
         } else {
-            let saved = existing
-                .as_ref()
-                .and_then(|level| level.props.get("datapacks"))
-                .map(|text| DataPackConfig::deserialize(text))
-                .unwrap_or_default();
-            load(&saved)?
+            load(&Self::saved_packs(existing.as_ref()))?
         };
+        for d in data_packs.dimensions.custom() {
+            if crate::world::storage::custom_dimension_dir(storage.dir(), d.name()).is_none() {
+                return Err(format!("Can't safely open the save folder for dimension {}.", d.name()));
+            }
+        }
         Ok(Self { existing, data_packs, loot, dialogs, safe_mode: false })
     }
 }
@@ -157,53 +186,45 @@ impl Game {
             shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
-        let storage = Storage::new(saves_dir.join(world_dir));
+        let storage = Storage::for_world(saves_dir.join(world_dir));
         let WorldData { existing, data_packs, loot, dialogs, safe_mode } = data;
-        // `--new` replaces the save, so the old world's Nether must not carry
-        // over into the new one. Scripted runs never write saves.
-        if args.join.is_none() && args.new_world && settings_path.is_some() {
-            for dimension in [Dimension::Nether, Dimension::End] {
-                let nether = dimension::storage_for(&storage, dimension);
-                if nether.exists()
-                    && let Err(e) = std::fs::remove_dir_all(nether.dir())
-                {
-                    log::error!("failed to remove the old dimension save {}: {e}", nether.dir().display());
-                }
-            }
-            // v1.0 Track 3b: the old world's overworld records too.
-            let regions = storage.dir().join(crate::world::region::REGION_DIR);
-            if regions.is_dir()
-                && let Err(e) = std::fs::remove_dir_all(&regions)
-            {
-                log::error!("failed to remove the old region files {}: {e}", regions.display());
-            }
-            // v1.13 Track 0: and what its mods stored.
-            let stored = storage.dir().join(voxelcraft::mods::storage::DIR);
-            if stored.is_dir()
-                && let Err(e) = std::fs::remove_dir_all(&stored)
-            {
-                log::error!("failed to remove the old mod data {}: {e}", stored.display());
-            }
-        }
-        let seed =
-            existing.as_ref().map(|l| l.seed).or(new.as_ref().and_then(|n| n.seed)).or(args.seed).unwrap_or_else(
-                || {
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_nanos() as u64)
-                        .unwrap_or(1)
-                },
-            );
+        let seed = existing.as_ref().map_or_else(|| initial::new_seed(new.as_ref(), args), |level| level.seed);
+        let first_start = existing.as_ref().is_none_or(|level| level.props.contains_key(initial::INITIAL));
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
+        // Guests receive their host's registry during the handshake.
+        if args.join.is_none() {
+            data_packs.dimensions.install();
+        }
         data_packs.install();
+        use voxelcraft::session::SpawnDimension;
+        let (world_spawn_dimension, missing_world_spawn_dimension) =
+            match root_props.get("world_spawn_dimension").and_then(|name| SpawnDimension::from_save(name)) {
+                Some(SpawnDimension::Known(d)) => (d, None),
+                Some(SpawnDimension::Missing(name)) => (Dimension::Overworld, Some(name)),
+                None => (Dimension::Overworld, None),
+            };
         // v1.11 Track 0: a dedicated server's main level is always the
         // Overworld; the host's saved level doesn't apply (it has no host).
-        let saved_dimension = root_props
-            .get("dimension")
-            .and_then(|d| Dimension::from_name(d))
-            .filter(|_| args.server.is_none())
-            .unwrap_or_default();
-        let dimension = args.dimension.filter(|_| args.server.is_none()).unwrap_or(saved_dimension);
+        let saved_player = existing.as_ref().and_then(|l| l.player).filter(|_| args.server.is_none());
+        let saved_dimension = if args.server.is_some() || args.join.is_some() {
+            Dimension::Overworld
+        } else if saved_player.is_none() {
+            world_spawn_dimension
+        } else {
+            // A removed pack level keeps the saved player coordinates
+            // and uses the world's current default level at this login.
+            match root_props.get("dimension").and_then(|name| SpawnDimension::from_save(name)) {
+                Some(SpawnDimension::Known(d)) => d,
+                Some(SpawnDimension::Missing(_)) => world_spawn_dimension,
+                None => Dimension::Overworld,
+            }
+        };
+        let dimension = args
+            .dimension
+            .as_deref()
+            .filter(|_| args.server.is_none() && args.join.is_none())
+            .and_then(|name| data_packs.dimensions.named(name))
+            .unwrap_or(saved_dimension);
         let overworld_props = dimension::dimension_props(&root_props);
         let (saved, dimension_props, load_notice) = if existing.is_some() {
             dimension::load_dimension(&storage, dimension, &overworld_props)
@@ -253,17 +274,11 @@ impl Game {
                 .unwrap_or_default()
         };
         // A world made on the create screen starts with its More tab's rules.
-        let mut gamerules = starting_rules(root_props.get("gamerules").map(String::as_str), args);
-        if existing.is_none()
-            && let Some(new) = &new
-        {
-            gamerules = (*new.rules).clone();
-            for (name, value) in &args.gamerules {
-                if let Err(e) = gamerules.set(name, value) {
-                    log::warn!("--gamerule {name}={value}: {e}");
-                }
-            }
-        }
+        let gamerules = if first_start && new.is_some() {
+            initial_rules(new.as_ref(), args)
+        } else {
+            starting_rules(root_props.get("gamerules").map(String::as_str), args)
+        };
         let inventory = existing
             .as_ref()
             .and_then(|l| l.props.get("inventory"))
@@ -374,19 +389,23 @@ impl Game {
         let mut player = Player::new(overworld.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
         // v1.11 Track 0: a dedicated server ignores the saved host player
         // (Java's reads level.dat's `Player` only for a single-player owner).
-        if let Some((pos, yaw, pitch)) = existing.as_ref().and_then(|l| l.player).filter(|_| args.server.is_none()) {
+        if let Some((pos, yaw, pitch)) = saved_player {
             player.pos = pos;
             player.yaw = yaw;
             player.pitch = pitch;
         }
-        // `--dimension` into the other world: arrive by portal, as if the
-        // player had walked through one where they stood.
+        // A custom level has no portal of its own. Start there like a
+        // command teleport rather than placing a Nether portal in it.
         let arrival = (dimension != saved_dimension && args.pose.is_none()).then(|| {
+            if matches!(dimension, Dimension::Custom(_)) {
+                return dimension::Arrival::Command { pos: player.pos };
+            }
             if dimension == Dimension::End {
                 return dimension::Arrival::EndSpawn { vel: DVec3::ZERO };
             }
-            let scale = if dimension == Dimension::Nether { 1.0 / 8.0 } else { 8.0 };
-            let p = (player.pos * DVec3::new(scale, 0.0, scale)).floor().as_ivec3();
+            let scale = saved_dimension.coordinate_scale() / dimension.coordinate_scale();
+            let border = crate::world::border::WorldBorder::from_props(&dimension_props);
+            let p = border.clamp_to_block(player.pos * DVec3::new(scale, 0.0, scale));
             dimension::Arrival::Portal(crate::world::portal::PortalTrip::without_portal(
                 p.with_y(if dimension == Dimension::Nether { 64 } else { 100 }),
             ))
@@ -440,15 +459,14 @@ impl Game {
             vitals,
             mode,
         );
-        session.spawn_bed = existing.as_ref().and_then(|l| l.props.get("bed")).and_then(|t| {
-            let v: Vec<i32> = t.split(',').filter_map(|s| s.parse().ok()).collect();
-            (v.len() == 3).then(|| glam::IVec3::new(v[0], v[1], v[2]))
-        });
-        session.spawn_point = existing.as_ref().and_then(|l| l.props.get("spawn_point")).and_then(|text| {
-            let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-            (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-        });
-        session.restore_spawn_angle(existing.as_ref().and_then(|l| l.props.get("spawn_angle")).map(String::as_str));
+        let spawn_cell = |key: &str| {
+            let mut xyz = root_props.get(key)?.split(',');
+            let p = IVec3::new(xyz.next()?.parse().ok()?, xyz.next()?.parse().ok()?, xyz.next()?.parse().ok()?);
+            (xyz.next().is_none() && voxelcraft::session::spawnable(p)).then_some(p)
+        };
+        session.spawn_bed = spawn_cell("bed");
+        session.spawn_point = spawn_cell("spawn_point");
+        session.restore_spawn_angle(root_props.get("spawn_angle").map(String::as_str));
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("last_death")) {
             session.load_last_death(text);
         }
@@ -487,10 +505,8 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("recipe_book")) {
             session.recipe_book = crate::crafting::book::RecipeBook::deserialize(text);
         }
-        session.spawn_anchor = existing.as_ref().and_then(|l| l.props.get("spawn_anchor")).and_then(|text| {
-            let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-            (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-        });
+        session.spawn_anchor = spawn_cell("spawn_anchor");
+        session.restore_spawn_dimension(root_props.get("spawn_dimension").map(String::as_str));
         session.ender = existing
             .as_ref()
             .and_then(|l| l.props.get("ender_chest"))
@@ -506,6 +522,7 @@ impl Game {
             split: split::Split {
                 follow: args.split_screen.clone(),
                 side_by_side: args.split_side,
+                capture_dimension: args.pad_dimension.as_deref().and_then(|name| data_packs.dimensions.named(name)),
                 ..Default::default()
             },
             // Screenshot runs never read controllers.
@@ -536,16 +553,13 @@ impl Game {
             frame_limit: Default::default(),
             menu_moves: false,
             view: Default::default(),
-            lightmap_clock: Default::default(),
             end_flash: Default::default(),
-            end_flash_sound: None,
             modifiers: Default::default(),
             mouse_grabbed: false,
             jump_pressed: false,
             difficulty,
             hardcore,
             hearts: Default::default(),
-            seat_hearts: Default::default(),
             difficulty_locked: root_props.get("difficulty_locked").is_some_and(|v| v == "true"),
             allow_commands,
             default_mode,
@@ -577,7 +591,6 @@ impl Game {
             clock: Default::default(),
             previous_eye,
             rendered_eye: previous_eye,
-            atmosphere_views: Default::default(),
             day_time: args
                 .time
                 .or_else(|| existing.as_ref().and_then(|l| l.props.get("time")).and_then(|t| t.parse().ok()))
@@ -591,13 +604,12 @@ impl Game {
             credits: None,
             owned_pearls: Default::default(),
             elder_curse: None,
-            world_spawn: root_props
-                .get("world_spawn")
-                .and_then(|text| {
-                    let n: Vec<i32> = text.split(',').filter_map(|value| value.parse().ok()).collect();
-                    (n.len() == 3).then(|| IVec3::new(n[0], n[1], n[2]))
-                })
-                .unwrap_or_else(|| overworld.find_spawn()),
+            world_spawn_dimension,
+            missing_world_spawn_dimension,
+            world_spawn_angle: voxelcraft::session::parse_spawn_angle(
+                root_props.get("world_spawn_angle").map(String::as_str),
+            ),
+            world_spawn: spawn_cell("world_spawn").unwrap_or_else(|| overworld.find_spawn()),
             weather: starting_weather(
                 seed,
                 existing.as_ref().and_then(|l| l.props.get("weather")).map(String::as_str),
@@ -629,7 +641,7 @@ impl Game {
             panorama_out: args.panorama.clone(),
             item_review: args.item_review.clone().map(|dir| item_review::ItemReview::new(dir, &args.item_review_range)),
             panorama_face: None,
-            screenshot_state: 0,
+            screenshot_state: ScreenshotState::Setup,
             screenshot_settled: None,
             open_trading: args.open_trading,
             open_book: args.open_book,
@@ -644,7 +656,7 @@ impl Game {
             decor_scene: args.decor.clone(),
             brush_scene: args.brush.clone(),
             gateway_age: args.gateway_age,
-            turn: args.turn.map(|rate| (rate, None)),
+            turn: args.turn,
             projectile_scene: args.projectiles.clone(),
             open_block: args.open_block,
             drop: args.drop.clone(),
@@ -687,6 +699,7 @@ impl Game {
             updates,
             packs,
             dimension,
+            unopened_nether_border: Default::default(),
             overworld_props: if dimension != Dimension::Overworld { overworld_props } else { Default::default() },
             arrival,
             portal: Default::default(),
@@ -787,6 +800,7 @@ impl Game {
                 stack.map_id = game.world.maps.create(data, crate::item::Item::FILLED_MAP).map_id;
             }
         }
+        game.sync_listeners();
         game.restore_dimension(&dimension_props, args.server.is_none() && args.join.is_none());
         game.load_owned_pearls(&root_props);
         // v1.0 final F11: the other dimensions whose tickets are still
@@ -836,6 +850,7 @@ impl Game {
         } else {
             args.profile.clone().unwrap_or_else(|| lan::local_profile(saves_dir))
         };
+        game.session.profile_uuid = voxelcraft::waypoints::player_uuid(&game.lan.profile);
         if let Some(address) = args.host_lan
             && let Err(e) = game.open_lan(address)
         {
@@ -847,15 +862,15 @@ impl Game {
         }
         // A LAN guest gets the host's world for this one.
         if args.join.is_none() {
-            if existing.is_none() && game.dimension == Dimension::Overworld {
+            if first_start && game.dimension == Dimension::Overworld {
                 game.world_spawn = game.world.initial_spawn(game.world_spawn);
             }
             game.settle_bonus_chest();
-            game.set_up_debug_world(existing.is_none());
+            game.set_up_debug_world(first_start);
             // A saved host, one set down with `--pose` and one on a trip
             // have their place.
             let placed = args.server.is_some() || args.pose.is_some() || game.arrival.is_some();
-            if !placed && game.dimension == Dimension::Overworld && existing.is_none_or(|l| l.player.is_none()) {
+            if !placed && game.dimension == game.world_spawn_dimension && saved_player.is_none() {
                 game.stand_new_host(args.screenshot.is_some() || args.bench_render || args.benchmark_scene.is_some());
             }
         }
@@ -880,12 +895,16 @@ fn starting_hardcore(
 /// already checked each name and value).
 fn starting_rules(saved: Option<&str>, args: &Args) -> GameRules {
     let mut rules = saved.map_or_else(GameRules::default, GameRules::deserialize);
+    apply_rules(&mut rules, args);
+    rules
+}
+
+fn apply_rules(rules: &mut GameRules, args: &Args) {
     for (name, value) in &args.gamerules {
         if let Err(e) = rules.set(name, value) {
             log::warn!("--gamerule {name}={value}: {e}");
         }
     }
-    rules
 }
 
 /// The saved weather, or `--weather`'s at full strength from the start.
@@ -1097,6 +1116,21 @@ mod tests {
         // At 1280x720 a requested 4 is capped at what fits, as in the options.
         assert_eq!(crate::render::ui::Ui::gui_scale(1280.0, 720.0, 4), 3.0);
         assert!(crate::parse_args_from(["--gui-scale".to_string(), "huge".to_string()]).is_err());
+    }
+
+    #[test]
+    fn a_scripted_split_destination_needs_a_capture_and_a_seat() {
+        let mut capture = args(&["--pad-dimension", "end", "--screenshot", "unused.png", "--pad-player", "play"]);
+        assert_eq!(capture.pad_dimension.as_deref(), Some("end"));
+        capture.clear_one_shot();
+        assert!(capture.pad_dimension.is_none() && capture.pad_player.is_none());
+        for flags in [
+            &["--pad-dimension", "end", "--screenshot", "x.png"][..],
+            &["--pad-dimension", "nether", "--pad-player", "play"],
+            &["--pad-dimension", "bogus", "--pad-player", "play", "--screenshot", "x.png"],
+        ] {
+            assert!(crate::parse_args_from(flags.iter().map(|s| s.to_string())).is_err());
+        }
     }
 
     #[test]

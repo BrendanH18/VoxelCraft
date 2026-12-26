@@ -71,7 +71,7 @@ pub struct State {
     /// `SNIFFER_SNIFFING_TARGET`.
     pub target: Option<IVec3>,
     /// `SNIFFER_EXPLORED_POSITIONS` (saved).
-    pub explored: Vec<(u8, IVec3)>,
+    pub explored: Vec<(Dimension, IVec3)>,
     /// The gift of this dig has dropped (`DATA_DROP_SEED_AT_TICK` passed).
     pub dropped: bool,
     /// R11d: `SNIFFER_DIGGING` and `SNIFFER_HAPPY` (not saved, as in Java).
@@ -113,7 +113,7 @@ fn pos(v: &Value) -> Option<IVec3> {
 impl State {
     pub fn save(&self) -> Value {
         json!({"pose":self.pose,"elapsed":self.elapsed,"duration":self.duration,"cooldown":self.cooldown,
-            "target":self.target.map(|p|p.to_array()),"explored":self.explored.iter().map(|(d,p)|json!([d,p.to_array()])).collect::<Vec<_>>(),"dropped":self.dropped})
+            "target":self.target.map(|p|p.to_array()),"explored":self.explored.iter().map(|(d,p)|json!([d.builtin_code().map_or_else(|| Value::from(d.name()), Value::from),p.to_array()])).collect::<Vec<_>>(),"dropped":self.dropped})
     }
     /// R11d: Java saves only the brain's `SNIFF_COOLDOWN` and
     /// `SNIFFER_EXPLORED_POSITIONS`; the state (`DATA_STATE`), the sniffing
@@ -126,7 +126,13 @@ impl State {
             .into_iter()
             .flatten()
             .take(21)
-            .filter_map(|v| Some((v[0].as_u64()?.min(2) as u8, pos(&v[1])?)))
+            .filter_map(|v| {
+                let d = match v[0].as_str() {
+                    Some(id) => crate::world::custom_dimension::saved_reference(id)?,
+                    None => *Dimension::BUILTINS.get(usize::try_from(v[0].as_u64()?).ok()?)?,
+                };
+                Some((d, pos(&v[1])?))
+            })
             .collect();
     }
     /// `Sniffer.transitionTo`: the state and its cue.
@@ -202,16 +208,9 @@ pub fn diggable(b: Block) -> bool {
             | o::PALE_MOSS_BLOCK
     )
 }
-fn dimension(d: Dimension) -> u8 {
-    match d {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
-    }
-}
 /// `Sniffer.canDig(pos)` short of its path: the dig tag, and not
 /// explored in this dimension.
-fn valid(w: &World, s: &State, p: IVec3, d: u8) -> bool {
+fn valid(w: &World, s: &State, p: IVec3, d: Dimension) -> bool {
     w.get_block(p).is_some_and(diggable) && !s.explored.contains(&(d, p))
 }
 /// `Sniffer.getHeadBlock`: 2.25 blocks ahead (`getForward`), 0.2 up.
@@ -240,7 +239,7 @@ pub(super) fn can_sniff(m: &Mob, ctx: &Ctx) -> bool {
 /// `Sniffer.canDig()`: not panicking, tempted, a baby or in water, on the
 /// ground and not riding, with the block below its head diggable,
 /// unexplored and reachable (`createPath(pos, 1).canReach()`).
-fn can_dig(w: &World, m: &Mob, s: &State, ctx: &Ctx, d: u8) -> bool {
+fn can_dig(w: &World, m: &Mob, s: &State, ctx: &Ctx, d: Dimension) -> bool {
     if m.ai == super::mob::Ai::Panic || tempted(m, ctx) || m.baby || m.in_water || !m.on_ground || m.riding.is_some() {
         return false;
     }
@@ -322,14 +321,16 @@ impl Entities {
                 m.baby = true;
             }
         }
-        let d = dimension(ctx.dimension);
+        let d = ctx.dimension;
         for i in 0..self.mobs.len() {
             if self.mobs[i].sniffer.is_none()
                 || !self.mobs[i].alive()
+                || self.mobs[i].no_ai()
                 || !w.entity_ticking(self.mobs[i].pos.floor().as_ivec3())
             {
                 continue;
             }
+            let start = self.pending_sounds.len();
             let mut s = self.mobs[i].sniffer.take().unwrap();
             s.carry += dt.clamp(0.0, 0.25) * 20.;
             let ticks = s.carry.floor() as u16;
@@ -518,6 +519,7 @@ impl Entities {
                 self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Sniffer(cue), pos: m.pos });
             }
             m.sniffer = Some(s);
+            m.filter_sounds(&mut self.pending_sounds, start);
         }
     }
 }

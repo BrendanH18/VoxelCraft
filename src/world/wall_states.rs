@@ -170,6 +170,12 @@ pub fn reshaped(block: Block, at: impl Fn(IVec3) -> Block) -> Block {
 }
 
 impl World {
+    /// The base of a retracting piston can still meet the wall. Keep the
+    /// real type for shulker boxes, which never connect, even when open.
+    pub(crate) fn wall_by_neighbours(&self, p: IVec3, block: Block) -> Block {
+        reshaped(block, |d| self.block_with_piston_base(p + d).unwrap_or(Block::AIR))
+    }
+
     /// v1.0 final F7: walls saved before VoxelCraft stored `UP` (v0.8 and
     /// older, whose ids all load as UP=true, and any chunk an older build
     /// kept in `chunks.bin`) get the post Java's `WallBlock.updateShape`
@@ -319,10 +325,10 @@ impl World {
             }
             self.legacy_walls.remove(&p);
             let Some(wall) = self.get_block(p).filter(|&b| up(b).is_some()) else { continue };
-            let next = reshaped(wall, |d| self.get_block(p + d).unwrap_or(Block::AIR));
+            let next = self.wall_by_neighbours(p, wall);
             if next != wall {
                 let flags = super::redstone_order::flags::UPDATE_ALL;
-                self.edit_exact_inner(p, next, false, true, flags);
+                self.edit_exact_inner(p, next, false, super::WallUpdates::Start, flags);
             }
         }
     }
@@ -349,11 +355,17 @@ impl World {
             let mut n = p + d;
             while self.contains_y(n.y) {
                 let Some(wall) = self.get_block(n).filter(|&b| up(b).is_some()) else { break };
-                let next = reshaped(wall, |d| self.get_block(n + d).unwrap_or(Block::AIR));
+                let next = self.wall_by_neighbours(n, wall);
                 if next == wall {
                     break;
                 }
-                self.edit_exact_inner(n, next, sync, false, super::redstone_order::flags::UPDATE_ALL);
+                self.edit_exact_inner(
+                    n,
+                    next,
+                    sync,
+                    super::WallUpdates::InProgress,
+                    super::redstone_order::flags::UPDATE_ALL,
+                );
                 n -= IVec3::Y;
             }
         }

@@ -228,6 +228,9 @@ pub struct Thrown {
     pub owner: Option<PlayerId>,
     /// The mob that threw it (`uid`); it never hits its own thrower.
     pub shooter: Option<u32>,
+    /// `Projectile.lastDeflectedBy` is separate from the owner. A
+    /// breeze turns the projectile around without taking credit.
+    deflector: Option<u32>,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     pub(crate) vel: DVec3,
@@ -247,12 +250,13 @@ pub struct Thrown {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
     /// v1.14 Track 19: the stack thrown, where it is more than its kind's
     /// item ([`super::brew::kept`]). Saved as `item`, only then.
-    pub(super) own: Option<crate::inventory::Stack>,
+    pub(crate) own: Option<crate::inventory::Stack>,
     /// v1.14 Track 19: a llama's spit's `(yRot, xRot)` a tick ago and now:
     /// it turns after its fall a fifth of the way a tick
     /// (`Projectile.updateRotation`). Not saved; sent to guests.
@@ -302,6 +306,8 @@ impl Thrown {
         self.vel = look.normalize_or(DVec3::X) * 20.0;
         self.owner = Some(by);
         self.shooter = None;
+        self.deflector = None;
+        self.identity.origin_uuid = Default::default();
         self.origin = self.pos;
         self.age = 0.0;
     }
@@ -321,6 +327,9 @@ impl Thrown {
             // R9: Java's `PortalCooldown`.
             "portal_cooldown": self.portal_cooldown,
         });
+        if self.identity != Default::default() {
+            v["identity"] = self.identity.save();
+        }
         super::brew::save(self.own, &mut v);
         v
     }
@@ -336,6 +345,7 @@ impl Thrown {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
         Some(Self {
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             watch: super::targets::next_watch(),
             kind: Kind::from_id(v["kind"].as_u64()?)?,
@@ -346,6 +356,7 @@ impl Thrown {
             vel: s::read_v3(&v["motion"]).unwrap_or(DVec3::ZERO),
             age: s::read_f32(v, "age", 0.0).clamp(0.0, MAX_FLIGHT),
             origin: s::read_v3(&v["origin"]).unwrap_or(pos),
+            deflector: None,
             spat_on: [None; 4],
             fire: s::read_fire(v),
             own: super::brew::saved(v),
@@ -355,17 +366,23 @@ impl Thrown {
 
     /// A LAN client's copy: drawn only, never simulated.
     pub(super) fn replica(kind: Kind, pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, ..Self::stationary(kind, pos) }
+    }
+
+    pub(super) fn stationary(kind: Kind, pos: DVec3) -> Self {
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,
             owner: None,
             shooter: None,
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -381,6 +398,7 @@ impl Thrown {
         let mut wobble = || rng.range(-0.0172, 0.0172) as f64 * 10.0 * 0.5;
         let dir = aim.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble()) * 0.1;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind: Kind::LlamaSpit,
@@ -391,6 +409,7 @@ impl Thrown {
             vel: dir.normalize() * SPEED,
             age: 0.0,
             origin: from,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -410,6 +429,7 @@ impl Thrown {
         let d = dir.normalize_or(DVec3::X);
         let aim = d + DVec3::new(gauss(), gauss(), gauss()) * 0.0075 * inaccuracy;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind: Kind::BreezeWindCharge,
@@ -420,6 +440,7 @@ impl Thrown {
             vel: aim * super::wind::BREEZE_SPEED,
             age: 0.0,
             origin: from,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -436,6 +457,7 @@ impl Thrown {
             let vel = shot_movement(heading, BOTTLE_POWER, BOTTLE_UNCERTAINTY, rng) * 20.0 + carry;
             let pos = eye - DVec3::Y * 0.1;
             return Self {
+                identity: Default::default(),
                 portal_cooldown: 0,
                 watch: super::targets::next_watch(),
                 kind,
@@ -446,6 +468,7 @@ impl Thrown {
                 vel,
                 age: 0.0,
                 origin: pos,
+                deflector: None,
                 spat_on: [None; 4],
                 fire: 0,
                 own: None,
@@ -456,6 +479,7 @@ impl Thrown {
         let aim = dir.normalize_or(DVec3::X) + DVec3::new(wobble(), wobble(), wobble());
         let pos = eye - DVec3::Y * 0.1;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,
@@ -466,6 +490,7 @@ impl Thrown {
             vel: aim.normalize() * SPEED + carry,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -478,6 +503,7 @@ impl Thrown {
     pub fn dispensed(kind: Kind, pos: DVec3, step: DVec3, power: f64, uncertainty: f64, rng: &mut Rng) -> Self {
         let vel = shot_movement(step, power, uncertainty, rng) * 20.0;
         Self {
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             kind,
@@ -488,6 +514,7 @@ impl Thrown {
             vel,
             age: 0.0,
             origin: pos,
+            deflector: None,
             spat_on: [None; 4],
             fire: 0,
             own: None,
@@ -521,18 +548,19 @@ impl Thrown {
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         let was = self.vel;
+        let gravity = if self.identity.no_gravity() { 0.0 } else { self.kind.gravity() * 400.0 * dt };
         if self.kind.is_wind() {
             // `AbstractHurtingProjectile` with no acceleration and inertia
             // 1: straight on. Above the build limit it bursts
             // ([`Self::too_high`]).
         } else if self.kind == Kind::ExperienceBottle {
             // `ThrowableProjectile.tick`: `applyGravity`, then `applyInertia`.
-            self.vel.y -= self.kind.gravity() * 400.0 * dt;
+            self.vel.y -= gravity;
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
         } else {
             self.vel *= if water { 0.8f64 } else { 0.99 }.powf(ticks);
             // Java: thrown items fall 0.03 blocks/tick², llama spit 0.06.
-            self.vel.y -= self.kind.gravity() * 400.0 * dt;
+            self.vel.y -= gravity;
         }
         if self.kind == Kind::LlamaSpit {
             self.turn_after(was);
@@ -745,12 +773,14 @@ impl Thrown {
                 let m = &mobs[i];
                 let (min, max) = m.aabb();
                 let source = self.owner.is_none()
+                    && !self.identity.origin_uuid.is_some()
                     && self.age < 0.25
                     && self.origin.cmpge(min).all()
                     && self.origin.cmple(max).all();
                 if m.alive()
                     && !source
                     && Some(m.uid) != self.shooter
+                    && Some(m.uid) != self.deflector
                     && !(self.kind == Kind::LlamaSpit && self.spat_on(m.uid))
                     && next.cmpge(min).all()
                     && next.cmple(max).all()
@@ -834,7 +864,7 @@ impl Thrown {
                         let round = super::projectile::reverse_turn(rng);
                         turn.iter_mut().for_each(|t| t.0 += round);
                     }
-                    self.shooter = Some(mob.uid);
+                    self.deflector = Some(mob.uid);
                     self.origin = self.pos;
                     super::breeze::deflect_sound(mob.kind, mob.pos, events);
                     return true;
@@ -958,11 +988,12 @@ impl Thrown {
     }
 
     fn burst(&self, pos: DVec3, events: &mut Vec<EntityEvent>) {
-        let burst = if self.kind == Kind::BreezeWindCharge {
+        let mut burst = if self.kind == Kind::BreezeWindCharge {
             super::wind::WindBurst::breeze(pos)
         } else {
             super::wind::WindBurst::charge(pos, self.owner)
         };
+        burst.silent = self.identity.silent();
         events.push(EntityEvent::WindBurst(burst));
     }
 
@@ -970,7 +1001,12 @@ impl Thrown {
     /// the bottle's colour) and 1053 (the splash sound), then the
     /// experience as orbs thrown along `toward`.
     fn bottle_burst(&self, pos: DVec3, toward: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
-        events.push(EntityEvent::PotionSplashed { pos, colour: BOTTLE_COLOUR, instant: false });
+        events.push(EntityEvent::PotionSplashed {
+            pos,
+            colour: BOTTLE_COLOUR,
+            instant: false,
+            silent: self.identity.silent(),
+        });
         events.push(EntityEvent::ExperienceBurst { pos, toward, points: bottle_experience(rng) });
     }
 
@@ -1004,7 +1040,7 @@ impl Thrown {
         }
         // v1.9 Track 3: `IceBall.getHitSound` where it hit
         // (`ThrowableBallProjectile.onHit`; a snowball has none).
-        if self.kind == Kind::IceBall {
+        if self.kind == Kind::IceBall && !self.identity.silent() {
             events
                 .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::IceBallBreak), pos });
         }
@@ -1193,6 +1229,7 @@ mod tests {
             }
         }
         assert!(t.vel.x < 0.0, "the snowball turned back");
+        assert_eq!((t.owner, t.shooter, t.deflector), (Some(PlayerId::HOST), None, Some(breeze.uid)));
         assert!(events.iter().any(|e| matches!(e, EntityEvent::Sound { .. })));
         let mut w = Thrown::launch(
             Kind::WindCharge,

@@ -100,7 +100,7 @@ impl EditWorld {
         if name.trim().is_empty() {
             return Step::Stay;
         }
-        let storage = Storage::new(host.saves_dir().join(&self.dir));
+        let storage = Storage::for_world(host.saves_dir().join(&self.dir));
         // Hold the world's session lock while level.txt changes, so a window
         // that opens the world meanwhile can't save over the rename.
         let renamed = storage.lock().and_then(|_lock| storage.set_props(&[("name", &name)]));

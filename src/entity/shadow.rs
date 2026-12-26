@@ -67,7 +67,9 @@ pub fn brightness(level: u8, ambient: f32) -> f32 {
 impl Ground for crate::world::World {
     fn receiver(&self, p: IVec3) -> Option<f32> {
         let below = self.block(p - IVec3::Y)?;
-        if below.kind() == RenderKind::Invisible || below == crate::world::redstone_blocks::MOVING {
+        if matches!(below.kind(), RenderKind::Invisible | RenderKind::Undrawn)
+            || below == crate::world::redstone_blocks::MOVING
+        {
             return None;
         }
         // Inside an opaque block the light is 0 (or the piece is hidden in
@@ -112,6 +114,7 @@ pub fn base_radius(kind: MobKind) -> f32 {
         ElderGuardian => 1.2,
         Ghast => 1.5,
         HappyGhast => 2.0,
+        Giant => 3.0,
     }
 }
 
@@ -189,9 +192,7 @@ pub fn player(pos: DVec3) -> Caster {
 /// drawn and not invisible.
 pub fn mob_casters(mobs: &[Mob], camera: DVec3, alpha: f64, out: &mut Vec<Caster>) {
     for m in mobs {
-        if m.trader.as_ref().is_some_and(|t| t.invisible)
-            || m.effects.has(crate::simulation::effects::Effect::Invisibility)
-        {
+        if m.trader.as_ref().is_some_and(|t| t.invisible) || m.invisible() {
             continue;
         }
         let pos = m.previous_pos.lerp(m.pos, alpha);

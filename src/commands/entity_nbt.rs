@@ -1,4 +1,4 @@
-//! v1.5 Track 3: entities, players and item stacks as Java 26.3's NBT, for
+//! Entities, players and item stacks as Java NBT for
 //! `/data`, `/execute store`, `/execute if data`, `/summon` and the `nbt=`
 //! selector option.
 //!
@@ -6,24 +6,28 @@
 //! `Entity.saveWithoutId` writes, and `SelectedItem` for a player, for the
 //! state the game keeps. The keys, by entity:
 //!
-//! - every entity: `Pos`, `Motion`, `Rotation` and, where it can hold them,
-//!   `Tags`;
-//! - mobs, dropped items and orbs, besides: `OnGround`, `Invulnerable`,
-//!   `PortalCooldown`;
+//! - every entity: `Pos`, `Motion`, `Rotation`, `Tags` and the `UUID` when
+//!   assigned;
+//! - command targets: `Invulnerable`, `Silent`, `NoGravity`, `Glowing`,
+//!   `HasVisualFire`, `CustomName`, `CustomNameVisible`, `PortalCooldown`,
+//!   plus mob, frame and stand flags (see [`flags`]);
 //! - mobs (`LivingEntity`, `Mob`): `Health`, `HurtTime`, `DeathTime`,
 //!   `AbsorptionAmount`, `active_effects`, `equipment`, `FallFlying`,
-//!   `CanPickUpLoot`, `PersistenceRequired`, `LeftHanded`, `CustomName`;
+//!   `CanPickUpLoot`, `PersistenceRequired`, `LeftHanded`, `NoAI`, `Invisible`;
 //!   `Age`, `ForcedAge` and `AgeLocked` for animals and villagers; `IsBaby`
 //!   for zombies and piglins; `Sheared` and `Color` for sheep; `powered`,
 //!   `Fuse`, `ExplosionRadius` and `ignited` for creepers; `Size` for slimes
 //!   and magma cubes; `variant` for wolves and frogs; `type` for salmon;
 //!   `Variant` for tropical fish and axolotls; `PuffState`,
 //!   `DarkTicksRemaining` and `has_egg` for pufferfish, glow squids and
-//!   turtles;
-//! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
+//!   turtles. [Mounts](mounts) have their own attributes, taming, coats,
+//!   chests and cargo, with saddle and body gear in `equipment` as usual;
+//! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`, `Owner` and `Thrower`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
-//! - minecarts: `OnGround`, `PortalCooldown`, and `DisplayState` and
-//!   `DisplayOffset` where a command set them ([`super::carts`]);
+//! - minecarts: display and moving block state ([`super::carts`]);
+//! - other vehicles, projectiles, effects, falling blocks, decorations
+//!   and the dragon have their own fields in [`super::objects`];
+//! - map-making entities: [`crate::entity::display`];
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
 //!   `SelectedItem`, `EnderItems`, `XpLevel`, `XpP`, `XpTotal`, `XpSeed`,
 //!   `Score`, `foodLevel`, `foodSaturationLevel`, `foodExhaustionLevel`,
@@ -31,11 +35,17 @@
 //!
 //! [`Server::set_entity_data`] is `Entity.load` for the keys that map onto
 //! the game's state: everything above but players (Java refuses them) and
-//! the read-only `HurtTime`, `DeathTime`, `FallFlying`, `LeftHanded`,
-//! `Invulnerable` and `PortalCooldown`. Only keys whose value changed are
-//! applied, and a key that went missing takes Java's default where Java's
+//! the read-only `HurtTime`, `DeathTime` and `FallFlying`. Only changed keys
+//! are applied, and a key that went missing takes Java's default where Java's
 //! `load` gives one (`Pos` and `Motion` zero, no tags, no name, no
 //! equipment, full health).
+
+mod mounts;
+
+mod flags;
+mod occupant;
+
+pub(crate) use flags::write_mob_flags;
 
 use glam::DVec3;
 
@@ -60,7 +70,12 @@ pub(crate) fn ageable(kind: MobKind) -> bool {
                 | MobKind::GlowSquid
                 | MobKind::Dolphin
                 | MobKind::Hoglin
+                | MobKind::SulfurCube
                 | MobKind::Strider
+                | MobKind::Mule
+                | MobKind::SkeletonHorse
+                | MobKind::ZombieHorse
+                | MobKind::HappyGhast
         )
 }
 
@@ -121,7 +136,10 @@ pub fn stack_tag(stack: &Stack) -> Compound {
 pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
     let id = tag.string("id")?;
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    let item = crate::java_registry::item(path, "").or_else(|| crate::item::Item::from_name(path))?;
+    // Use the same name as the reverse lookup in advanced_tooltip::java_id.
+    // For example, a smoker's minecraft:beef is registered as "raw beef".
+    let english = crate::java_registry::registry_names()["items"][path].as_str().unwrap_or_default();
+    let item = crate::java_registry::item(path, english)?;
     let count = tag.int("count").unwrap_or(1);
     if count < 1 {
         return None;
@@ -169,7 +187,7 @@ pub fn stack_from_tag_over(_old: Option<&Stack>, tag: &Compound) -> Option<Stack
 
 /// Slots as `Inventory` and `EnderItems` list them: each stack with its
 /// `Slot`.
-fn slots_tag(slots: impl Iterator<Item = (usize, Option<Stack>)>) -> Tag {
+pub(super) fn slots_tag(slots: impl Iterator<Item = (usize, Option<Stack>)>) -> Tag {
     Tag::List(
         slots
             .filter_map(|(i, s)| {
@@ -226,9 +244,9 @@ fn yaw_pitch(rotation: [f64; 2]) -> Tag {
 }
 
 /// `Entity.load`'s motion: components over 10 blocks a tick become 0.
-fn motion_of(data: &Compound) -> DVec3 {
+pub(super) fn motion_of(data: &Compound) -> DVec3 {
     let m = data.vec3("Motion").unwrap_or_default();
-    DVec3::from_array(m.map(|v| if v.abs() > 10.0 { 0.0 } else { v }))
+    DVec3::from_array(m.map(|v| if !v.is_finite() || v.abs() > 10.0 { 0.0 } else { v }))
 }
 
 /// `Entity.load`'s position: 0 when missing, `y` clamped.
@@ -247,19 +265,10 @@ fn game_type(mode: GameMode) -> i32 {
     }
 }
 
-/// The most health a mob can have now.
-fn max_health(m: &Mob) -> f32 {
-    if m.custom_def().is_some() {
-        return m.max_health();
-    }
-    if m.kind.is_cube() {
-        f32::from(m.size).powi(2)
-    } else {
-        m.mount.as_ref().map_or(m.kind.max_health(), |s| s.max_health)
-    }
-}
-
 fn mob_tag(m: &Mob, out: &mut Compound) {
+    if let Some(data) = m.custom_data.as_deref() {
+        out.put("data", Tag::Compound(data.clone()));
+    }
     out.put("Health", Tag::Float(m.health));
     out.put("HurtTime", Tag::Short((m.hurt * 20.0).round() as i16));
     out.put("DeathTime", Tag::Short(m.dying.map_or(0, |s| (s * 20.0) as i16)));
@@ -277,17 +286,12 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
     out.put("FallFlying", Tag::bool(false));
     out.put("CanPickUpLoot", Tag::bool(m.can_pick_up_loot));
     out.put("PersistenceRequired", Tag::bool(m.persistent));
-    out.put("LeftHanded", Tag::bool(false));
-    // v1.12 Track 6: a component, with the name's styles.
-    if let Some(name) = m.name.text() {
-        out.put("CustomName", crate::text::to_tag(&name));
-    }
     if ageable(m.kind) {
         out.put("Age", Tag::Int(m.age));
         out.put("ForcedAge", Tag::Int(m.forced_age));
         out.put("AgeLocked", Tag::bool(m.age_locked));
     }
-    if m.kind.is_zombie() || matches!(m.kind, MobKind::Piglin | MobKind::Zoglin) {
+    if m.kind.is_zombie() || matches!(m.kind, MobKind::Piglin | MobKind::ZombifiedPiglin | MobKind::Zoglin) {
         out.put("IsBaby", Tag::bool(m.baby));
     }
     match m.kind {
@@ -307,6 +311,9 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         }
         k if k.is_cube() => {
             out.put("Size", Tag::Int(i32::from(m.size) - 1));
+            if let Some(s) = &m.sulfur_cube {
+                out.put("from_bucket", Tag::bool(s.from_bucket));
+            }
         }
         // v1.5 integration: `Wolf.addAdditionalSaveData`'s coat.
         MobKind::Wolf => {
@@ -318,20 +325,29 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
 }
 
 /// Whether `key` changed between the two (missing on both counts as the same).
-fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
+pub(super) fn changed(old: &Compound, new: &Compound, key: &str) -> bool {
     old.get(key) != new.get(key)
 }
 
 fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
-    if changed(old, new, "Health") {
-        let max = max_health(m);
-        m.health = new.number("Health").map_or(max, |h| h as f32).clamp(0.0, max);
+    if changed(old, new, "data") {
+        m.custom_data = new.compound("data").filter(|c| !c.is_empty()).cloned().map(Into::into);
+    }
+    // AbstractCubeMob loads its size before LivingEntity reads health.
+    // Changing the size alone keeps current health up to the new maximum.
+    let resize = m.kind.is_cube() && changed(old, new, "Size");
+    if resize {
+        m.size = new.int("Size").unwrap_or(0).wrapping_add(1).clamp(1, 127) as u8;
     }
     if changed(old, new, "active_effects") {
         m.effects.clear();
         for active in new.list("active_effects").unwrap_or_default().iter().filter_map(effect_from_tag) {
             m.effects.add_instance(active);
         }
+    }
+    if resize || changed(old, new, "Health") || changed(old, new, "active_effects") {
+        let max = m.max_health();
+        m.health = new.number("Health").map_or(max, |h| h as f32).clamp(0.0, max);
     }
     // After the effects, which bound it.
     if changed(old, new, "AbsorptionAmount") || changed(old, new, "active_effects") {
@@ -352,17 +368,13 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if changed(old, new, "PersistenceRequired") {
         m.persistent = new.boolean("PersistenceRequired").unwrap_or(false);
     }
-    if changed(old, new, "CustomName") {
-        // v1.12 Track 6: `ComponentSerialization.CODEC`, styles kept.
-        m.name = new
-            .get("CustomName")
-            .and_then(crate::text::from_tag)
-            .and_then(|t| StackName::styled(&t))
-            .unwrap_or_default();
-    }
     if ageable(m.kind) {
         if changed(old, new, "Age") {
             m.age = new.int("Age").unwrap_or(0);
+            // Mount menus, riders and buckets check this before the next age tick.
+            if m.mount.is_some() || matches!(m.kind, MobKind::SulfurCube | MobKind::Axolotl) {
+                m.baby = m.age < 0;
+            }
         }
         if changed(old, new, "ForcedAge") {
             m.forced_age = new.int("ForcedAge").unwrap_or(0);
@@ -373,6 +385,11 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     }
     if changed(old, new, "IsBaby") && old.contains("IsBaby") {
         m.baby = new.boolean("IsBaby").unwrap_or(false);
+    }
+    if let Some(s) = &mut m.sulfur_cube
+        && changed(old, new, "from_bucket")
+    {
+        s.from_bucket = new.boolean("from_bucket").unwrap_or(false);
     }
     match m.kind {
         MobKind::Sheep => {
@@ -400,11 +417,6 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
                 a.chicken_jockey = new.boolean("IsChickenJockey").unwrap_or(false);
             }
         }
-        // `Slime.readAdditionalSaveData`: `setSize(Size + 1, false)`, the
-        // health kept.
-        k if k.is_cube() && changed(old, new, "Size") => {
-            m.size = new.int("Size").unwrap_or(0).wrapping_add(1).clamp(1, 127) as u8;
-        }
         // An unknown coat keeps the wolf's, as Java's registry lookup does.
         MobKind::Wolf if changed(old, new, "variant") => {
             if let Some(v) = new.string("variant").and_then(crate::content::wolf_variant::WolfVariant::from_name) {
@@ -427,8 +439,7 @@ impl Server<'_> {
             crate::spectating::Seen::Player(id) => {
                 Target::Player(self.players.iter().position(|p| p.session.id == id)?)
             }
-            // Nothing is kept of what is gone in moments.
-            crate::spectating::Seen::TooFar | crate::spectating::Seen::Entity(Key::Passing(_)) => return None,
+            crate::spectating::Seen::TooFar => return None,
             crate::spectating::Seen::Entity(key) => {
                 Target::Entity(self.levels.iter().position(|l| l.dimension == dimension)?, key)
             }
@@ -445,22 +456,23 @@ impl Server<'_> {
             Target::Player(i) => self.player_data(i, &mut out),
             Target::Entity(l, key) => {
                 let entities = &*self.levels[l].entities;
-                let common = |out: &mut Compound, vel: DVec3, on_ground: bool, portal: u16| {
+                flags::write(&self.levels[l], key, &mut out);
+                let common = |out: &mut Compound, vel: DVec3, on_ground: bool| {
                     out.put("Motion", Tag::doubles((vel / 20.0).to_array()));
                     out.put("Rotation", yaw_pitch(at.rotation));
                     out.put("OnGround", Tag::bool(on_ground));
-                    out.put("Invulnerable", Tag::bool(false));
-                    out.put("PortalCooldown", Tag::Int(i32::from(portal)));
                 };
                 match key {
+                    Key::Display(i) => return entities.displays[i].tag(false),
                     Key::Mob(i) => {
                         let m = &entities.mobs[i];
-                        common(&mut out, m.vel, m.on_ground, m.portal_cooldown);
+                        common(&mut out, m.vel, m.on_ground);
                         mob_tag(m, &mut out);
+                        mounts::write(m, &mut out, self.levels[l].world.maps.game_ticks, &self.players);
                     }
                     Key::Item(i) => {
                         let e = &entities.items[i];
-                        common(&mut out, e.vel, false, e.portal_cooldown);
+                        common(&mut out, e.vel, false);
                         out.put("Health", Tag::Short(e.health as i16));
                         out.put("Age", Tag::Short((e.age * 20.0).round() as i16));
                         let delay =
@@ -470,7 +482,7 @@ impl Server<'_> {
                     }
                     Key::Orb(i) => {
                         let e = &entities.orbs[i];
-                        common(&mut out, e.vel, false, e.portal_cooldown);
+                        common(&mut out, e.vel, false);
                         out.put("Health", Tag::Short(e.health as i16));
                         out.put("Age", Tag::Short((e.age * 20.0).round() as i16));
                         out.put("Value", Tag::Short(e.value.min(32767) as i16));
@@ -478,19 +490,22 @@ impl Server<'_> {
                     }
                     Key::Cart(i) => {
                         let e = &entities.minecarts[i];
-                        common(&mut out, e.vel * 20.0, e.on_ground, e.portal_cooldown);
+                        common(&mut out, e.vel * 20.0, e.on_ground);
                         super::carts::cart_tag(e, &mut out);
+                        super::objects::vehicle_tag(e, &mut out);
                     }
                     _ => {
-                        out.put("Motion", Tag::doubles([0.0; 3]));
-                        out.put("Rotation", yaw_pitch(at.rotation));
+                        let vel = entities.target_velocity(key).unwrap_or_default();
+                        common(&mut out, vel * 20., false);
+                        super::objects::object_tag(&self.levels[l], key, &mut out);
                     }
                 }
-                if let Some(tags) = entities.target_tags(key).and_then(tags_tag) {
+                if let Some(tags) = tags_tag(self.tags(t)) {
                     out.put("Tags", tags);
                 }
             }
         }
+        self.write_references(t, &mut out);
         out
     }
 
@@ -561,16 +576,33 @@ impl Server<'_> {
     /// `Entity.load` with `new`, the entity's data having been `old`.
     pub(super) fn set_entity_data(&mut self, t: Target, old: &Compound, new: &Compound) -> Result<(), String> {
         let Target::Entity(l, key) = t else { return Err("Unable to modify player data".into()) };
-        let entities = &mut *self.levels[l].entities;
+        if let Key::Display(i) = key {
+            self.apply_display(l, i, new, false);
+            return Ok(());
+        }
+        if let Key::Cart(i) = key {
+            super::carts::apply_cage(&mut self.levels[l].entities.minecarts[i], new)?;
+        }
+        let falling_state = if matches!(key, Key::Passing(crate::entity::passing::Passing::Falling(_)))
+            && (changed(old, new, "BlockState") || changed(old, new, "TileEntityData"))
+        {
+            Some(super::objects::falling_state(new)?)
+        } else {
+            None
+        };
+        self.apply_references(l, key, old, new);
+        flags::apply(&mut self.levels[l], key, old, new);
         if changed(old, new, "Tags") {
             let words = new.list("Tags").unwrap_or_default().iter().filter_map(|w| match w {
                 Tag::String(s) => Some(s.as_str()),
                 _ => None,
             });
-            if let Some(tags) = entities.target_tags_mut(key) {
+            if let Some(tags) = self.tags_mut(t) {
                 *tags = crate::entity::tags::Tags::of(words);
             }
         }
+        let level = &mut self.levels[l];
+        let entities = &mut *level.entities;
         if changed(old, new, "Rotation") {
             let [yaw, pitch] = new.vec2("Rotation").unwrap_or_default();
             let yaw = if yaw.is_finite() { yaw } else { 0.0 };
@@ -591,7 +623,14 @@ impl Server<'_> {
                 if changed(old, new, "OnGround") {
                     m.on_ground = new.boolean("OnGround").unwrap_or(false);
                 }
+                mounts::apply(m, old, new, level.world.maps.game_ticks, &self.players);
                 apply_mob(m, old, new);
+                if m.kind == MobKind::Tadpole && changed(old, new, "Age") && entities.grow_ready_tadpole(i, level.world)
+                {
+                    // The next command in this batch can select the frog.
+                    let board = self.scoreboard.as_deref_mut().unwrap_or(&mut self.own_board);
+                    entities.apply_conversion_scores(board);
+                }
             }
             Key::Item(i) => {
                 let e = &mut entities.items[i];
@@ -602,10 +641,10 @@ impl Server<'_> {
                     e.vel = v;
                 }
                 if changed(old, new, "Health") {
-                    e.health = new.int("Health").unwrap_or(5);
+                    e.health = i32::from(new.get("Health").and_then(Tag::as_i16).unwrap_or(5));
                 }
                 if changed(old, new, "Age") {
-                    e.age = new.int("Age").unwrap_or(0) as i16 as f32 / 20.0;
+                    e.age = f32::from(new.get("Age").and_then(Tag::as_i16).unwrap_or(0)) / 20.0;
                 }
                 if changed(old, new, "PickupDelay") {
                     let ticks = new.int("PickupDelay").unwrap_or(0) as i16;
@@ -626,33 +665,47 @@ impl Server<'_> {
                     e.vel = v;
                 }
                 if changed(old, new, "Health") {
-                    e.health = new.int("Health").unwrap_or(5);
+                    e.health = i32::from(new.get("Health").and_then(Tag::as_i16).unwrap_or(5));
                 }
                 if changed(old, new, "Age") {
-                    e.age = new.int("Age").unwrap_or(0) as i16 as f32 / 20.0;
+                    e.age = f32::from(new.get("Age").and_then(Tag::as_i16).unwrap_or(0)) / 20.0;
                 }
                 if changed(old, new, "Value") {
-                    e.value = new.int("Value").unwrap_or(0).max(0) as u32;
+                    e.value = new.get("Value").and_then(Tag::as_i16).unwrap_or(0).max(0) as u32;
                 }
                 if changed(old, new, "Count") {
                     e.count = new.int("Count").unwrap_or(1).max(1) as u32;
                 }
             }
             Key::Cart(i) => {
+                super::carts::apply_cart(&mut entities.minecarts[i], old, new);
+                super::objects::apply_vehicle(&mut entities.minecarts[i], old, new);
+                if let Some(p) = pos {
+                    entities.move_target(key, p, None);
+                }
                 if let Some(v) = motion {
                     entities.minecarts[i].vel = v / 20.0;
                 }
-                if changed(old, new, "DisplayState") || changed(old, new, "DisplayOffset") {
-                    super::carts::apply_cart(&mut entities.minecarts[i], new);
-                }
-                if let Some(p) = pos {
-                    entities.move_target(key, p, None);
+            }
+            Key::Passing(crate::entity::passing::Passing::Falling(i)) => {
+                if let Some(f) = self.levels[l].world.falling_mut(i) {
+                    if let Some(p) = pos {
+                        f.set_position(p);
+                    }
+                    if let Some(v) = motion {
+                        f.set_motion(v);
+                    }
+                    super::objects::apply_falling(f, old, new, falling_state);
                 }
             }
             _ => {
                 if let Some(p) = pos {
                     entities.move_target(key, p, None);
                 }
+                if let Some(v) = motion {
+                    entities.set_target_velocity(key, v / 20.);
+                }
+                super::objects::apply_object(entities, key, old, new);
             }
         }
         Ok(())
@@ -664,12 +717,62 @@ mod tests {
     use super::*;
     use crate::item::{Item, Tier, ToolKind};
 
+    #[test]
+    fn bucket_origins_age_keys_and_custom_data_round_trip_through_mob_commands() {
+        for kind in [MobKind::Cod, MobKind::Tadpole, MobKind::Axolotl, MobKind::SulfurCube] {
+            let mut m = Mob::new(kind, DVec3::ZERO, 0.);
+            let sulfur = kind == MobKind::SulfurCube;
+            if sulfur {
+                m.set_sulfur_size(2);
+            }
+            let origin = if sulfur { "from_bucket" } else { "FromBucket" };
+            let mut old = Compound::new();
+            mob_tag(&m, &mut old);
+            assert_eq!(old.boolean(origin), Some(kind == MobKind::Tadpole));
+            let mut new = old.clone();
+            new.put(origin, Tag::bool(true));
+            new.put("Age", Tag::Int(-21));
+            new.put("AgeLocked", Tag::bool(true));
+            new.put("data", crate::nbt::parse("{counter:99L}").unwrap());
+            if sulfur {
+                new.put("Health", Tag::Float(6.75));
+            }
+            apply_mob(&mut m, &old, &new);
+            let mut saved = Compound::new();
+            mob_tag(&m, &mut saved);
+            assert_eq!(saved.boolean(origin), Some(true));
+            assert_eq!(saved.get("data"), new.get("data"));
+            assert_eq!(saved.int("Age"), (kind != MobKind::Cod).then_some(-21));
+            assert_eq!(saved.boolean("AgeLocked"), (kind != MobKind::Cod).then_some(true));
+            if sulfur {
+                assert!(m.baby && m.health == 6.75);
+            }
+            apply_mob(&mut m, &saved, &old);
+            assert_eq!(m.came_from_bucket(), kind == MobKind::Tadpole);
+            assert!(m.custom_data.is_none());
+        }
+    }
+
     /// An amplifier over 127 saves as a negative byte and reads back whole.
     #[test]
     fn high_amplifiers_read_back() {
         let active = Active::new(Effect::Speed, 200, 600);
         let Some(Tag::List(list)) = effects_tag(std::iter::once(&active)) else { panic!() };
         assert_eq!(effect_from_tag(&list[0]).unwrap().amplifier, 200);
+    }
+
+    #[test]
+    fn block_state_stack_values_round_trip_as_strings() {
+        for text in [
+            r#"light[block_state={level:"3"}]"#,
+            r#"light[!block_state]"#,
+            r#"jigsaw[block_state={orientation:"down_east",other:"unrecognised"}]"#,
+            r#"barrier[block_state={waterlogged:"true"}]"#,
+        ] {
+            let stack = crate::agent::item_argument::parse(text).unwrap();
+            let tag = stack_tag(&stack);
+            assert_eq!(stack_from_tag(&tag), Some(stack), "{text}: {tag:?}");
+        }
     }
 
     #[test]

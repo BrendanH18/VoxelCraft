@@ -43,6 +43,9 @@ pub(super) struct Clicks {
     passed: Option<(u64, bool, Item)>,
     /// The off-hand's item is in the main hand for its use.
     pub off: bool,
+    /// The current use missed an occluding interaction. Don't pick
+    /// the block behind it again during this item's use.
+    pub missed: bool,
 }
 
 /// What an attack is about to hit.
@@ -143,10 +146,14 @@ impl PlayerSession {
 /// Clicks with the use button.
 impl PlayerSession {
     /// The entity under the crosshair within reach, in front of the block.
-    fn entity_in_sight(&self, world: &World, entities: &Entities) -> Option<Key> {
+    fn entity_in_sight(&self, slot: usize, world: &World, entities: &Entities) -> Option<Key> {
+        if let Some(i) = self.interaction_target_with(world, entities, slot) {
+            return Some(Key::Display(i));
+        }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let along = |(min, max): (DVec3, DVec3)| crate::physics::ray_aabb(eye, dir, min, max);
-        let block = self.block_target(world).and_then(|(b, _)| along((b.as_dvec3(), b.as_dvec3() + DVec3::ONE)));
+        let block =
+            self.block_target_with(world, slot).and_then(|(b, _)| along((b.as_dvec3(), b.as_dvec3() + DVec3::ONE)));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
         let mob = entities.raycast(eye, dir, reach).map(|(i, t)| (Key::Mob(i), t));
         let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
@@ -175,11 +182,14 @@ impl PlayerSession {
             && self.sleeping.is_none()
             && !self.player.hands_busy
             && slot < HOTBAR_SLOTS;
-        if !able || !(on_entity || on_block) {
+        if !able
+            || !(on_entity || on_block)
+            || self.interaction_pick(world, entities, slot) == super::interact::InteractionPick::Blocked
+        {
             return false;
         }
         entities.rider_pick = self.player.vehicle;
-        let entity = self.entity_in_sight(world, entities);
+        let entity = self.entity_in_sight(slot, world, entities);
         entities.rider_pick = None;
         // The hand that holds something: a click is one event, whichever
         // hand answers it in the end.
@@ -200,8 +210,9 @@ impl PlayerSession {
             fields["pos"] = place_json(at.pos);
             Event::EntityUsed
         } else {
-            let target =
-                self.block_target(world).filter(|&(p, _)| on_block && !spare_block && world.border.contains_block(p));
+            let target = self
+                .block_target_with(world, slot)
+                .filter(|&(p, _)| on_block && !spare_block && world.border.contains_block(p));
             let Some((cell, normal)) = target else { return false };
             let Some(block) = world.get_block(cell) else { return false };
             fields["block"] = block_json(block);
@@ -297,7 +308,7 @@ impl PlayerSession {
             return if self.use_is_refused() { Err(REFUSED) } else { Ok(None) };
         }
         let Some(stack) = stack else { return Ok(None) };
-        let on = self.block_target(world).map(|(p, _)| p);
+        let on = self.block_target_with(world, slot).map(|(p, _)| p);
         if self.refuses_item(Some(stack), self.clicks.off, on) {
             return Err(REFUSED);
         }

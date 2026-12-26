@@ -17,6 +17,7 @@ use crate::agent::command::EffectChange;
 use crate::entity::attributes::{Attributes, Def, Holder};
 use crate::entity::custom::Summoned;
 use crate::entity::item::ItemEntity;
+use crate::entity::passing::Passing;
 use crate::entity::relations::{Related, Relation};
 use crate::entity::tags::Tags;
 use crate::entity::targets::Key;
@@ -180,14 +181,10 @@ impl Server<'_> {
         rotation: Option<[f64; 2]>,
     ) -> Result<Option<Target>, String> {
         self.quietly(|s| {
-            let before = s.levels[level].entities.mobs.len();
-            let new = match s.summon_at(level, pos, mob, data) {
-                Ok((_, new)) => new,
-                Err(e) => {
-                    s.levels[level].entities.mobs.truncate(before);
-                    return Err(e);
-                }
-            };
+            // A failed UUID check can still have brought back the
+            // original owner from disk. It belongs to the level.
+            let (_, target) = s.summon_at(level, pos, mob, data)?;
+            let new = matches!(target, Target::Entity(_, Key::Mob(_))).then_some(target);
             s.levels[level].entities.ensure_mob_ids();
             if let (Some(t), Some(rotation)) = (new, rotation) {
                 s.rotate(t, rotation);
@@ -229,6 +226,9 @@ impl Server<'_> {
     pub(crate) fn mod_velocity(&self, t: Target) -> Option<DVec3> {
         match t {
             Target::Player(i) => Some(self.players[i].session.player.vel / 20.0),
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                Some(self.levels[l].world.falling_blocks().get(i)?.motion() / 20.0)
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_velocity(k),
         }
     }
@@ -246,13 +246,18 @@ impl Server<'_> {
                 }
                 true
             }
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                let Some(block) = self.levels[l].world.falling_mut(i) else { return false };
+                block.set_motion(vel * 20.0);
+                true
+            }
             Target::Entity(l, k) => self.levels[l].entities.set_target_velocity(k, vel),
         }
     }
 
     /// `/damage`: whether it took any.
     pub(crate) fn mod_hurt(&mut self, t: Target, amount: f32, kind: DamageType, by: Option<Target>) -> bool {
-        let by = by.and_then(|by| self.mod_owner(by));
+        let by = by.and_then(|by| self.damage_owner(by, self.dimension_of(t)));
         self.quietly(|s| s.hurt(t, amount, run::cause(kind, by)))
     }
 
@@ -275,14 +280,25 @@ impl Server<'_> {
         2 * seen * limits::SCAN_FUEL + (lines * limits::EXPLODE_LINE_FUEL as f64) as u64
     }
 
-    /// Who a target is as the one behind a hit or a blast.
-    pub(crate) fn mod_owner(&mut self, by: Target) -> Option<Owner> {
+    /// Resolve an attacker for a hit or blast in the affected level.
+    /// Player IDs span the server, but each level numbers its own mobs.
+    pub(crate) fn damage_owner(&mut self, by: Target, level: Dimension) -> Option<Owner> {
         match by {
             Target::Player(i) => Some(Owner::Player(self.players[i].session.id)),
-            Target::Entity(l, k) => {
-                self.levels[l].entities.ensure_mob_ids();
-                self.levels[l].entities.target_mob(k).map(|m| Owner::Mob(m.uid))
+            Target::Entity(l, Key::Mob(i)) => {
+                let entities = &mut *self.levels[l].entities;
+                if entities.mobs.get(i)?.uid == 0 {
+                    entities.ensure_mob_ids();
+                }
+                let uid = entities.mobs[i].uid;
+                let destination = self.level_of(level)?;
+                if destination == l {
+                    return Some(Owner::Mob(uid));
+                }
+                let attacker = self.levels[l].entities.attacker(uid)?;
+                self.levels[destination].entities.remote_attacker(attacker).map(Owner::Mob)
             }
+            Target::Entity(..) => None,
         }
     }
 
@@ -378,6 +394,7 @@ impl Server<'_> {
             .filter_map(|r| match r {
                 Related::Entity(k) => Some(Target::Entity(l, k)),
                 Related::Player(id) => self.players.iter().position(|p| p.session.id == id).map(Target::Player),
+                Related::Profile(_) => None, // An interaction takes no passengers.
             })
             .filter(|t| self.exists(*t))
             .collect()
@@ -401,6 +418,9 @@ impl Server<'_> {
     pub(crate) fn mod_can_be_hit(&self, t: Target) -> bool {
         match t {
             Target::Player(i) => self.alive(t) && self.players[i].session.mode != crate::rules::GameMode::Spectator,
+            Target::Entity(l, Key::Display(i)) => {
+                self.levels[l].entities.displays.get(i).is_some_and(|e| e.interaction().is_some())
+            }
             Target::Entity(_, k) => {
                 self.alive(t) && matches!(k, Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Crystal(_) | Key::Dragon)
             }

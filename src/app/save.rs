@@ -53,6 +53,7 @@ impl Game {
         self.saving.begin();
         self.before_mod_save();
         self.settle_crystal_hits();
+        self.settle_conversion_scores();
         let mut props = std::collections::BTreeMap::new();
         let mods = self.save_mods(&mut props);
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
@@ -77,7 +78,7 @@ impl Game {
             props.insert(MOD_MENUS_KEY.into(), kept);
         }
         // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
-        props.insert("datapacks".into(), self.data_packs.config().serialize());
+        props.insert("datapacks".into(), self.data_packs.config_for_save().serialize());
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());
@@ -94,6 +95,15 @@ impl Game {
             "world_spawn".to_string(),
             format!("{},{},{}", self.world_spawn.x, self.world_spawn.y, self.world_spawn.z),
         );
+        if let Some(name) = self.missing_world_spawn_dimension.as_deref() {
+            props.insert("world_spawn_dimension".into(), name.into());
+        } else if self.world_spawn_dimension != Dimension::Overworld {
+            props.insert("world_spawn_dimension".into(), self.world_spawn_dimension.name().into());
+        }
+        if self.world_spawn_angle != [0.0; 2] {
+            let [yaw, pitch] = self.world_spawn_angle;
+            props.insert("world_spawn_angle".into(), format!("{yaw},{pitch}"));
+        }
         props.insert("name".to_string(), self.world_name.clone());
         props.insert("terrain".to_string(), self.terrain_version.to_string());
         // Save what's held or on the crafting grid as if the screen closed.
@@ -148,6 +158,9 @@ impl Game {
         }
         if let Some(b) = self.session.spawn_bed {
             props.insert("bed".to_string(), format!("{},{},{}", b.x, b.y, b.z));
+        }
+        if let Some(level) = self.session.saved_spawn_dimension() {
+            props.insert("spawn_dimension".into(), level.into());
         }
         // v1.0 R2: the angle stored with the spawn (an additive key).
         props.insert("spawn_angle".to_string(), self.session.spawn_angle_to_string());
@@ -206,6 +219,13 @@ impl Game {
         // v1.11 integration: a background level's failed write stays
         // reported though the level swapped in saves.
         let background_saved = self.save_background_levels(seed);
+        if let Some(error) = dimension::blocked_folder(&self.storage, self.dimension) {
+            log::error!("save failed: {error}");
+            self.show_popup(&format!("Could not save the world: {error}"));
+            self.save_error = Some(error);
+            self.last_save = Instant::now();
+            return;
+        }
         if self.world.writes_records() {
             self.save_regions(seed, props, mods, wait, background_saved);
             self.saving.follow(&self.world);
@@ -217,7 +237,7 @@ impl Game {
         // and a level file without `region_chunks`, and the next launch
         // would move the region files aside as unsaved: refuse instead.
         let regions = dimension::storage_for(&self.storage, self.dimension).dir().join(REGION_DIR);
-        if may_hold_regions(&regions) {
+        if matches!(self.dimension, Dimension::Custom(_)) || may_hold_regions(&regions) {
             let e = "this dimension's region files couldn't be opened, so nothing was written over them";
             log::error!("save failed: {e} ({})", regions.display());
             self.show_popup(&format!("Could not save the world: {e}"));
@@ -237,7 +257,7 @@ impl Game {
                 let player = self.host_place();
                 self.storage.save(&LevelInfo { seed, player, props }, &chunks)
             }
-            Dimension::Nether | Dimension::End => {
+            Dimension::Nether | Dimension::End | Dimension::Custom(_) => {
                 let nether = LevelInfo { seed, player: None, props: self.dimension_props() };
                 dimension::storage_for(&self.storage, self.dimension).save(&nether, &chunks).and_then(|()| {
                     props.extend(self.overworld_props.clone());
@@ -296,6 +316,7 @@ pub(super) const HOST_KEYS: &[&str] = &[
     PEARLS_KEY,
     "credits_seen",
     "bed",
+    "spawn_dimension",
     "spawn_angle",
     "ender_chest",
     "spawn_anchor",
@@ -338,13 +359,14 @@ impl Game {
         let records = self.world.save_records(stored);
         let player = self.host_place();
         let dimension = dimension::storage_for(&self.storage, self.dimension);
-        let root = Storage::new(self.storage.dir());
+        let legacy = self.dimension.builtin_code().is_some();
+        let root = self.storage.clone();
         let (own, player_level) = match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());
                 (LevelInfo { seed, player, props }, None)
             }
-            Dimension::Nether | Dimension::End => {
+            Dimension::Nether | Dimension::End | Dimension::Custom(_) => {
                 let own = LevelInfo { seed, player: None, props: self.dimension_props() };
                 props.extend(self.overworld_props.clone());
                 (own, Some(LevelInfo { seed, player, props }))
@@ -359,7 +381,9 @@ impl Game {
             if let Some(level) = player_level {
                 root.save_level(&level)?;
             }
-            dimension.retire_chunks_file()?;
+            if legacy {
+                dimension.retire_chunks_file()?;
+            }
             mods
         });
         let result = if wait { self.world.flush_regions() } else { Ok(()) };
@@ -395,9 +419,22 @@ impl Game {
     /// only what their tickets reach. Whether every one was written.
     fn save_background_levels(&mut self, seed: u64) -> bool {
         let mut saved = true;
+        let writable = self.writable_levels();
         for i in 0..self.levels.len() {
             let result = self.with_level(i, |g| {
+                if let Some(error) = dimension::blocked_folder(&g.storage, g.dimension) {
+                    return Err(std::io::Error::other(error));
+                }
                 if !g.world.writes_records() {
+                    // Background levels have no legacy chunks.bin fallback.
+                    // Even a failure to create the very first region folder
+                    // would lose edits, tickets and border changes.
+                    if writable {
+                        return Err(std::io::Error::other(format!(
+                            "the region files for {} couldn't be opened, so its changes were not saved",
+                            g.dimension.name()
+                        )));
+                    }
                     return Ok(None);
                 }
                 let stored = g.mobs.entities.take_stored_batches(&mut g.world);
@@ -408,11 +445,15 @@ impl Game {
                     return g.world.flush_regions().map(|()| Some(props));
                 }
                 let dimension = dimension::storage_for(&g.storage, g.dimension);
+                let legacy = g.dimension.builtin_code().is_some();
                 let own = LevelInfo { seed, player: None, props };
                 if let Some(store) = g.world.regions() {
                     store.after_writes(move || {
                         dimension.save_level(&own)?;
-                        dimension.retire_chunks_file()
+                        if legacy {
+                            dimension.retire_chunks_file()?;
+                        }
+                        Ok(())
                     });
                 }
                 g.world.flush_regions().map(|()| None)
@@ -480,6 +521,102 @@ mod release_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn conversion_scores_settle_before_commands_and_before_saving_between_ticks() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use voxelcraft::entity::{MobKind, targets::Key};
+        use voxelcraft::inventory::Stack;
+        use voxelcraft::item::Item;
+        use voxelcraft::scoreboard::Criterion;
+
+        let (mut game, dir) = open_test_server("conversion-scores");
+        let other = game.open_level(super::Dimension::Nether);
+        let spawn = game.world_spawn;
+        game.world.load_ground_now(spawn, 0);
+        let e = &mut game.mobs.entities;
+        let at = spawn.as_dvec3();
+        let i = e.mobs.len();
+        e.spawn(MobKind::Mooshroom, at);
+        e.mobs[i].tags.add("orchard");
+        let old = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.add_team("farm");
+        game.scoreboard.add_objective("points", Criterion::Dummy, "Points");
+        game.scoreboard.join(&old, "farm");
+        game.scoreboard.set(&old, "points", 17, None);
+        assert!(e.use_mooshroom(i, Item::SHEARS).is_some());
+        let cow = e.mobs[i].uuid.to_string();
+        // A second level can run a command while the level containing
+        // the replacement is held aside, before another scoreboard tick.
+        game.with_level(other, |g| {
+            g.run_console_command(
+                "execute in overworld run scoreboard players set @e[type=cow,team=farm,tag=orchard] points 3",
+            );
+        });
+        assert_eq!(game.scoreboard.score(&cow, "points").unwrap().value, 3);
+        assert!(game.scoreboard.team_of(&old).is_none() && game.scoreboard.score(&old, "points").is_none());
+
+        // A replacement during /data must also settle inside the command.
+        let e = &mut game.mobs.entities;
+        let i = e.mobs.len();
+        e.spawn(MobKind::Tadpole, at);
+        e.mobs[i].tags.add("pond");
+        let tadpole = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.join(&tadpole, "farm");
+        game.scoreboard.set(&tadpole, "points", 11, None);
+        game.run_console_command(
+            "data merge entity @e[type=tadpole,tag=pond,limit=1] {Age:24000,AgeLocked:1b,NoAI:1b,Silent:1b,Glowing:1b}",
+        );
+        let frog = &game.mobs.entities.mobs[i];
+        assert_eq!(frog.kind, MobKind::Frog);
+        assert!(frog.tags.has("pond") && frog.no_ai() && frog.silent() && !frog.glowing());
+        assert_eq!(game.scoreboard.team_of(&frog.uuid.to_string()).unwrap().name, "farm");
+        assert!(game.scoreboard.score(&tadpole, "points").is_none() && game.scoreboard.team_of(&tadpole).is_none());
+
+        // A capture with no command or tick before shutdown.
+        let e = &mut game.mobs.entities;
+        let i = e.mobs.len();
+        e.spawn(MobKind::SulfurCube, at);
+        let cube = e.give_uuid(Key::Mob(i)).unwrap().to_string();
+        game.scoreboard.join(&cube, "farm");
+        game.scoreboard.set(&cube, "points", 12, None);
+        assert!(e.use_sulfur_cube(i, Some(Stack::new(Item::BUCKET, 1))).is_some());
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        assert!(game.scoreboard.team_of(&cube).is_none() && game.scoreboard.score(&cube, "points").is_none());
+        assert_eq!(game.scoreboard.team_of(&cow).unwrap().name, "farm");
+        assert_eq!(game.scoreboard.score(&cow, "points").unwrap().value, 3);
+        // A dedicated server with no players need not have opened the
+        // spawn column's entity record yet.
+        game.world.load_ground_now(spawn, 0);
+        game.mobs.entities.sync_chunk_entities(&mut game.world);
+        assert!(game.mobs.entities.mobs.iter().any(|m| m.uuid.to_string() == cow && m.tags.has("orchard")));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_background_level_without_a_region_store_cannot_report_a_clean_save() {
+        use super::Dimension;
+        let (mut game, dir) = crate::app::server::tests::open_test_server("background-without-store");
+        let d = Dimension::Nether;
+        let i = game.open_level(d);
+        let level = &mut game.levels[i];
+        // Simulate a failure to create the region directory on a first visit,
+        // independent of whether the test user has elevated permissions.
+        level.world = game.world.level_source().open(d, Default::default(), 2);
+        level.world.set_background(true);
+        level.world.border.set_size(100.0);
+        let region = super::dimension::storage_for(&game.storage, d).dir().join(super::REGION_DIR);
+        if region.is_dir() {
+            std::fs::remove_dir_all(&region).unwrap();
+        }
+        game.save();
+        assert!(game.save_error.as_deref().is_some_and(|e| e.contains(d.name())), "{:?}", game.save_error);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// R15d (ENV-05): the End's clock goes through the level file as the
     /// save writes it and the load reads it, and the End's flashes after
     /// the reload are those the clock would have shown without one; a

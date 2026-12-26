@@ -382,7 +382,7 @@ impl Entities {
         }
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
-            if !m.can_pick_up_loot || !m.alive() || !m.simulation_active {
+            if !m.can_pick_up_loot || !m.alive() || !m.ticking() {
                 continue;
             }
             let (min, max) = m.aabb();
@@ -422,7 +422,8 @@ impl Entities {
                 m.persistent = true;
                 // v1.0 second gap round R3: `onEquipItem` plays the piece's
                 // equip sound in the mob's category (`Monster`: hostile).
-                if !matches!(slot, Slot::MainHand | Slot::OffHand)
+                if !m.silent()
+                    && !matches!(slot, Slot::MainHand | Slot::OffHand)
                     && let Some(cue) = crate::combat_cues::Cue::equip(taken.item)
                 {
                     let (pos, hostile) = (m.pos, m.kind.is_hostile());

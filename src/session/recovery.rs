@@ -59,7 +59,7 @@ impl PlayerSession {
         let parts: Vec<&str> = text.split(',').collect();
         if let [x, y, z, d] = parts[..]
             && let (Ok(x), Ok(y), Ok(z), Some(d)) =
-                (x.parse(), y.parse(), z.parse(), crate::world::terrain::Dimension::from_name(d))
+                (x.parse(), y.parse(), z.parse(), crate::world::custom_dimension::saved_reference(d))
         {
             self.last_death = Some((glam::IVec3::new(x, y, z), d));
             self.death_recorded = self.vitals.is_dead();

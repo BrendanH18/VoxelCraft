@@ -633,7 +633,8 @@ pub(super) fn full_block(b: Block) -> bool {
 fn impermeable(b: Block) -> bool {
     use crate::datapack::game_tags::{BlockTag, block_or};
     block_or(BlockTag::Impermeable, b, || {
-        b.base() == Block::GLASS
+        b.is_barrier()
+            || b.base() == Block::GLASS
             || b.base() == crate::world::stone_blocks::TINTED_GLASS
             || b.stained_glass_color().is_some()
     })

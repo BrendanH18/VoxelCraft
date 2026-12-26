@@ -11,6 +11,8 @@ use crate::checksum::crc32;
 
 /// `NbtAccounter.uncompressedQuota`: 100 MiB.
 pub const MOST_BYTES: usize = 104_857_600;
+/// Limit both the structure file and its inflated payload.
+pub(crate) const STRUCTURE_BYTES: usize = 16 * 1024 * 1024;
 /// `NbtAccounter.DEFAULT_MAX_DEPTH`.
 const MOST_DEPTH: usize = 512;
 
@@ -21,7 +23,38 @@ pub fn read(bytes: &[u8]) -> Result<Compound, String> {
 
 /// `NbtIo.read`: the root is a named compound (its name is ignored).
 pub fn read_uncompressed(bytes: &[u8]) -> Result<Compound, String> {
-    let mut r = Bytes { data: bytes, at: 0 };
+    read_root(bytes, usize::MAX, MOST_DEPTH, usize::MAX)
+}
+
+/// A structure can be requested repeatedly by redstone. Limit allocations
+/// as well as bytes (a list can hold millions of tiny tags, and very wide
+/// compounds are expensive to build). Leave the general reader unchanged.
+pub(crate) fn read_structure(bytes: &[u8]) -> Result<Compound, String> {
+    read_template(bytes, STRUCTURE_BYTES, 1_500_000)
+}
+
+/// Packs can supply larger templates for `/place template` than can
+/// be captured by a structure block. Bound tags as well as input bytes.
+pub(crate) fn read_pack_template(bytes: &[u8]) -> Result<Compound, String> {
+    read_template(bytes, 64 * 1024 * 1024, 3_000_000)
+}
+
+fn read_template(bytes: &[u8], limit: usize, tags: usize) -> Result<Compound, String> {
+    if bytes.len() > limit {
+        return Err(format!("Template exceeds {limit} bytes"));
+    }
+    let raw;
+    let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+        raw = inflate_gzip(bytes, limit)?;
+        &raw[..]
+    } else {
+        bytes
+    };
+    read_root(bytes, tags, 64, 1024)
+}
+
+fn read_root(bytes: &[u8], tags: usize, depth: usize, fields: usize) -> Result<Compound, String> {
+    let mut r = Bytes { data: bytes, at: 0, tags, depth, fields };
     if r.u8()? != 10 {
         return Err("Root tag must be a named compound tag".into());
     }
@@ -58,6 +91,10 @@ pub fn gzip(raw: &[u8]) -> Vec<u8> {
 
 /// One gzip member (RFC 1952): its header, raw deflate data and trailer.
 pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_gzip(bytes, MOST_BYTES)
+}
+
+fn inflate_gzip(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let bad = || "Not in GZIP format".to_string();
     if bytes.len() < 18 || bytes[..3] != [0x1f, 0x8b, 8] {
         return Err(bad());
@@ -77,7 +114,7 @@ pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
         at += 2;
     }
     let body = bytes.get(at..bytes.len() - 8).ok_or_else(bad)?;
-    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(body, MOST_BYTES)
+    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(body, limit)
         .map_err(|e| format!("Corrupt GZIP data: {:?}", e.status))?;
     let trailer = &bytes[bytes.len() - 8..];
     let crc = u32::from_le_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
@@ -91,6 +128,9 @@ pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
 struct Bytes<'a> {
     data: &'a [u8],
     at: usize,
+    tags: usize,
+    depth: usize,
+    fields: usize,
 }
 
 impl Bytes<'_> {
@@ -141,8 +181,9 @@ impl Bytes<'_> {
     }
 
     fn payload(&mut self, kind: u8, depth: usize) -> Result<Tag, String> {
-        if depth > MOST_DEPTH {
-            return Err("Tried to read NBT tag with too high complexity, depth > 512".into());
+        self.tags = self.tags.checked_sub(1).ok_or("Too many NBT tags")?;
+        if depth > self.depth {
+            return Err(format!("Tried to read NBT tag with too high complexity, depth > {}", self.depth));
         }
         Ok(match kind {
             1 => Tag::Byte(self.u8()? as i8),
@@ -174,6 +215,9 @@ impl Bytes<'_> {
                     let kind = self.u8()?;
                     if kind == 0 {
                         break;
+                    }
+                    if c.len() >= self.fields {
+                        return Err("Too many compound fields".into());
                     }
                     let name = self.string()?;
                     let value = self.payload(kind, depth + 1)?;
@@ -284,6 +328,32 @@ fn put_payload(out: &mut Vec<u8>, tag: &Tag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn structure_block_nbt_checks_inflated_size_depth_width_and_tag_count() {
+        let mut root = Compound::new();
+        let mut tag = Tag::Int(0);
+        for _ in 0..64 {
+            tag = Tag::List(vec![tag]);
+        }
+        root.put("nested", tag);
+        let deep = write_uncompressed(&root);
+        assert!(read(&deep).is_ok());
+        assert!(read_structure(&deep).is_err());
+        root = Compound::new();
+        for i in 0..=1024 {
+            root.put(i.to_string(), Tag::Byte(1));
+        }
+        let wide = write_compressed(&root);
+        assert!(read(&wide).is_ok());
+        assert!(read_structure(&wide).is_err());
+        let raw = write_uncompressed(&root);
+        assert!(read_root(&raw, 1025, 64, usize::MAX).is_err());
+        let mut huge = write_uncompressed(&Compound::new());
+        huge.resize(STRUCTURE_BYTES + 1, 0);
+        assert!(read_structure(&huge).is_err());
+        assert!(read_structure(&gzip(&huge)).is_err());
+    }
 
     #[test]
     fn a_compound_survives_gzip_and_back() {

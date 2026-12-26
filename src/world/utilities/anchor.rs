@@ -1,4 +1,4 @@
-//! Respawn anchors as a Nether respawn point (`RespawnAnchorBlock`,
+//! Respawn anchors as a personal respawn point (`RespawnAnchorBlock`,
 //! `ServerPlayer.findRespawnAndUseSpawnBlock`): respawning at a charged
 //! anchor uses a charge and stands the player beside it.
 
@@ -6,7 +6,7 @@ use glam::{DVec3, IVec3};
 
 use super::{anchor_charges, respawn_anchor};
 use crate::physics::BlockSource;
-use crate::world::{World, dismount, terrain::Dimension};
+use crate::world::{World, dismount};
 
 /// `RespawnAnchorBlock.RESPAWN_HORIZONTAL_OFFSETS`, in Java's order.
 const AROUND: [IVec3; 8] = [
@@ -38,7 +38,7 @@ pub fn stand_up(world: &impl BlockSource, anchor: IVec3) -> Option<DVec3> {
 }
 
 impl World {
-    /// Respawning at the anchor at `anchor`: a charged anchor in the Nether
+    /// Respawning at the anchor at `anchor`: a charged anchor in a level
     /// (`RespawnAnchorBlock.canSetSpawn`) with room beside it loses a charge,
     /// and the player stands there facing it. `None` sends them to the
     /// world spawn instead.
@@ -52,7 +52,7 @@ impl World {
     /// The same without using a charge, as a player who leaves the End alive
     /// goes there (`findRespawnPositionAndUseSpawnBlock(false, ..)`).
     pub fn anchor_respawn(&self, anchor: IVec3) -> Option<(DVec3, f32)> {
-        if self.generator.dimension != Dimension::Nether {
+        if !self.generator.dimension.respawn_anchor_works() {
             return None;
         }
         self.get_block(anchor).and_then(anchor_charges).filter(|&c| c > 0)?;

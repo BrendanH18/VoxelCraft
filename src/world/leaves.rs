@@ -222,23 +222,27 @@ pub fn natural_distance(beside: &dyn Fn(IVec3) -> Block) -> u8 {
 }
 
 impl World {
+    /// Record the previous route to a log before a temporary air or
+    /// barrier cell hides it. Distance checks wait for the final layout.
+    pub(super) fn track_lost_leaf_support(&mut self, p: IVec3, old: Block, new: Block) {
+        if prevents_decay(old) && !prevents_decay(new) {
+            self.leaves.push(p, Change::LogGone);
+        } else if is_leaf(old) && !is_leaf(new) && !prevents_decay(new) && leaf(old) != Some(Leaf::CutOff) {
+            self.leaves.push(p, Change::LeafGone);
+        }
+    }
+
     /// Notes the change at `p` if a leaf's way to a log may lead through it.
     pub(super) fn track_leaves(&mut self, p: IVec3, old: Block, new: Block) {
         if old == new || self.leaves.marking {
             return;
         }
-        let (was_leaf, is_leaf) = (is_leaf(old), is_leaf(new));
-        let (was_log, is_log) = (prevents_decay(old), prevents_decay(new));
-        if was_log && !is_log {
-            self.leaves.push(p, Change::LogGone);
-        } else if was_leaf && !is_leaf && !is_log && leaf(old) != Some(Leaf::CutOff) {
-            self.leaves.push(p, Change::LeafGone);
-        }
-        if is_leaf && leaf(new) == Some(Leaf::CutOff) {
+        self.track_lost_leaf_support(p, old, new);
+        if is_leaf(new) && leaf(new) == Some(Leaf::CutOff) {
             self.leaves.push(p, Change::Placed);
-        } else if is_leaf && self.leaves.growing {
+        } else if is_leaf(new) && self.leaves.growing {
             self.leaves.push(p, Change::Grown);
-        } else if (is_log && !was_log || is_leaf && !was_leaf)
+        } else if (prevents_decay(new) && !prevents_decay(old) || is_leaf(new) && !is_leaf(old))
             && SIDES.iter().any(|&d| self.get_block(p + d).and_then(leaf) == Some(Leaf::CutOff))
         {
             self.leaves.push(p, Change::Placed);

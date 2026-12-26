@@ -15,6 +15,7 @@ use super::rig::{Rig, java_quat};
 use super::skins::standing::Face;
 use super::*;
 use crate::entity::armor::Worn;
+use crate::entity::decor::{Settings, settings::REST};
 use crate::entity::player_model::{self, Limb};
 use crate::item::ArmorPiece;
 use crate::world::block::tex;
@@ -324,41 +325,78 @@ struct Posed {
     turned: [Quat; 4],
 }
 
-static STAND: LazyLock<Posed> = LazyLock::new(|| {
+static STAND: LazyLock<Posed> = LazyLock::new(|| posed(&Settings::default()));
+
+fn posed(settings: &Settings) -> Posed {
     let mut r = Rig::new(stand::BONES);
-    for (bone, pose) in stand::POSES {
+    for (bone, pose) in settings.joints.into_iter().enumerate() {
         r.rot[bone] = stand::turn(pose);
     }
+    // The two side posts and the lower crosspiece turn with the torso.
+    let torso = r.rot[1];
+    r.rot[6..9].fill(torso);
     let turned = [stand::RIGHT_ARM, stand::LEFT_ARM, stand::RIGHT_LEG, stand::LEFT_LEG].map(|b| java_quat(r.rot[b]));
-    // `ArmorStandModel.setupAnim`: a stand shows no arms of its own unless
-    // its `ShowArms` data says so, though a chestplate's sleeves hang where
-    // they would be.
-    for hidden in [stand::PLATE, stand::RIGHT_ARM, stand::LEFT_ARM] {
-        r.shown[hidden] = false;
+    r.shown[stand::PLATE] = false;
+    for arm in [stand::RIGHT_ARM, stand::LEFT_ARM] {
+        r.shown[arm] = settings.show_arms;
     }
     let body = Still::new(&r, skins::ARMOR_STAND, Mat4::IDENTITY);
     r.shown = std::array::from_fn(|bone| bone == stand::PLATE);
     Posed { body, plate: Still::new(&r, skins::ARMOR_STAND, Mat4::IDENTITY), turned }
-});
+}
 
-/// `ArmorStandRenderer`: a stand with its feet at `rel`, facing `yaw`
-/// (Java's degrees), `since` ticks after it was last hit.
+/// `ArmorStandRenderer`: a stand with its feet at `rel`, `since` ticks
+/// after it was last hit.
 pub(in crate::entity) fn armor_stand(
     rel: Vec3,
-    yaw: f32,
+    stand: &crate::entity::decor::Decor,
     since: f32,
-    armor: &[Option<crate::inventory::Stack>; 4],
     light: Light,
     out: &mut EntityMesh,
 ) {
+    use crate::entity::flags::Flag;
+    let (flags, yaw, armor) = (stand.map_data.flags, stand.yaw, &stand.armor);
     // `setupRotations`: a hit rocks it three degrees over five ticks.
     let rocked = if since < 5.0 { (since / 1.5 * PI).sin() * 3.0 } else { 0.0 };
     let rot = Quat::from_rotation_y((rocked - yaw).to_radians());
-    let at = |rot| Mat4::from_scale_rotation_translation(Vec3::splat(1.0 / 16.0), rot, rel);
-    STAND.body.push(out, at(rot), light);
-    // The plate lies square to the world.
-    let square = Quat::from_rotation_y(rocked.to_radians());
-    STAND.plate.push(out, at(square), light);
+    let settings = stand.settings();
+    let uuid = stand.uuid;
+    let scale = if settings.small { 0.5 } else { 1.0 };
+    let at = |rot| Mat4::from_scale_rotation_translation(Vec3::splat(scale / 16.0), rot, rel);
+    let custom = (settings.show_arms || settings.joints != REST).then(|| posed(settings));
+    let stand = custom.as_ref().unwrap_or(&STAND);
+    if !flags.has(Flag::Invisible) || flags.has(Flag::Glowing) {
+        let mark = out.glow_start().in_color(out.outline_of(uuid));
+        stand.body.push(out, at(rot), light);
+        if !settings.no_plate {
+            // The plate lies square to the world.
+            let square = Quat::from_rotation_y(rocked.to_radians());
+            stand.plate.push(out, at(square), light);
+        }
+        if flags.has(Flag::Invisible) {
+            out.glow_only(mark);
+        }
+    }
+    let mut limbs = dressed(stand.turned);
+    for (limb, degrees) in limbs.iter_mut().zip(settings.joints).take(2) {
+        limb.rot = java_quat(stand::turn(degrees));
+    }
+    let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
+    for (i, hand) in settings.hands.iter().enumerate() {
+        use crate::resource_pack::models::{DisplayContext, Holder, View};
+        let Some(stack) = *hand else { continue };
+        let left = i == 1;
+        let arm = limbs[2 + i];
+        let mut at = player_model::third_person_hand(arm.pivot, arm.rot, rel, rot, scale, false);
+        if left {
+            at *= Mat4::from_translation(Vec3::new(-2.0 / 16.0, 0., 0.));
+        }
+        let view = View::new(DisplayContext::hand(false, left), Holder::Living).of("armor_stand");
+        let _view = crate::resource_pack::models::enter(view);
+        let mut held = player_model::held_item(stack, at, lit, None, None, None, view);
+        held.transform = at * player_model::hand_display(&crate::content::item_display::held(&stack), left);
+        out.push_held(held);
+    }
     if armor.iter().all(Option::is_none) {
         return;
     }
@@ -366,9 +404,8 @@ pub(in crate::entity) fn armor_stand(
     let head = armor[ArmorPiece::Helmet as usize];
     let custom = worn_head::worn_item(head);
     if let Some(worn) = custom {
-        let lit = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
         let t = worn_head::Transforms::DEFAULT;
-        worn_head::draw(out, Vec3::new(0.0, 23.0, 0.0), Quat::IDENTITY, worn, rel, rot, 1.0, lit, t);
+        worn_head::draw(out, limbs[0].pivot, limbs[0].rot, worn, rel, rot, scale, lit, t);
     }
     // As on a player: a stack's own `equippable` names the material, and
     // one that names none shows nothing.
@@ -377,9 +414,9 @@ pub(in crate::entity) fn armor_stand(
         let covered = piece == ArmorPiece::Helmet && custom.is_some();
         worn[piece as usize] = stack.as_ref().filter(|_| !covered).and_then(|s| Worn::on(s, piece));
     }
-    player_model::draw_armor(out, &dressed(STAND.turned), &worn, rel, rot, 1.0, light);
+    player_model::draw_armor(out, &limbs, &worn, rel, rot, scale, light);
     // `WingsLayer`, folded.
     if armor[ArmorPiece::Chestplate as usize].is_some_and(|s| s.item == crate::content::elytra::ELYTRA) {
-        player_model::draw_wings(out, crate::player::ELYTRA_REST, 24.0, 1.0, rel, rot, light);
+        player_model::draw_wings(out, crate::player::ELYTRA_REST, 24.0, scale, rel, rot, light);
     }
 }

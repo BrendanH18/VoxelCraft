@@ -172,6 +172,32 @@ fn a_missing_level_file_beside_saved_chunks_is_not_an_empty_folder() {
 }
 
 #[test]
+fn a_seed_is_required_even_if_only_another_dimensions_records_survived() {
+    for folder in ["nether", "end", "dimensions/example/rooms/blue"] {
+        let dir = temp("other-dimension");
+        let storage = Storage::new(&dir);
+        let other = dir.join(folder);
+        let regions = other.join("region");
+        std::fs::create_dir_all(&regions).unwrap();
+        assert!(!storage.has_chunks_without_level(), "empty folders in {folder}");
+        let chunk = regions.join("r.0.0.vxr");
+        std::fs::write(&chunk, b"saved data").unwrap();
+        assert!(storage.has_chunks_without_level(), "unclaimed terrain in {folder}");
+        std::fs::remove_file(&chunk).unwrap();
+        for file in [LEVEL_FILE, LEVEL_OLD] {
+            std::fs::write(other.join(file), b"seed=77\n").unwrap();
+            assert!(storage.has_chunks_without_level(), "{folder}/{file}");
+            std::fs::remove_file(other.join(file)).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    let dir = temp("unreadable-region");
+    std::fs::write(dir.join("region"), b"not a directory").unwrap();
+    assert!(Storage::new(&dir).has_chunks_without_level(), "inspection error");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn overlapping_region_entries_are_repaired_without_rewriting_the_surviving_chunks() {
     use voxelcraft::world::region::{ChunkRecord, Patch, RegionStore, SECTOR, slot_of};
     let dir = temp("overlap");

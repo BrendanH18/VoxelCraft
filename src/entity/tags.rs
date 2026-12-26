@@ -11,9 +11,14 @@ use std::sync::{Mutex, OnceLock};
 /// `Entity.MAX_ENTITY_TAG_COUNT`.
 pub const MAX: usize = 1024;
 
+/// The length lives with the interned set. A single pointer on each
+/// entity leaves room for its map flags and name in the same space.
+#[derive(Debug, PartialEq)]
+struct Set(Box<[&'static str]>);
+
 /// A set of tags, in order.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct Tags(Option<&'static [&'static str]>);
+pub struct Tags(Option<&'static Set>);
 
 /// `StringArgumentType.word`'s characters, which keep a tag apart from the
 /// separators of the saved lists.
@@ -25,7 +30,7 @@ pub fn valid(word: &str) -> bool {
 struct Interned {
     words: HashSet<&'static str>,
     /// By the words with commas between.
-    sets: HashMap<String, &'static [&'static str]>,
+    sets: HashMap<String, &'static Set>,
 }
 
 impl Tags {
@@ -42,7 +47,7 @@ impl Tags {
             return Self(Some(set));
         }
         // Each word's place in the set, and at worst the word itself.
-        crate::interned::keep(2 * key.len() + 16 * words.len());
+        crate::interned::keep(2 * key.len() + 16 * words.len() + size_of::<Set>());
         let set: Vec<&'static str> = words
             .into_iter()
             .map(|w| match table.words.get(w) {
@@ -54,17 +59,21 @@ impl Tags {
                 }
             })
             .collect();
-        let set: &'static [&'static str] = Box::leak(set.into_boxed_slice());
+        let set: &'static Set = Box::leak(Box::new(Set(set.into_boxed_slice())));
         table.sets.insert(key, set);
         Self(Some(set))
     }
 
+    fn words(self) -> &'static [&'static str] {
+        self.0.map_or(&[], |set| &set.0)
+    }
+
     pub fn iter(self) -> impl Iterator<Item = &'static str> {
-        self.0.unwrap_or_default().iter().copied()
+        self.words().iter().copied()
     }
 
     pub fn len(self) -> usize {
-        self.0.map_or(0, <[_]>::len)
+        self.words().len()
     }
 
     pub fn is_empty(self) -> bool {
@@ -72,7 +81,7 @@ impl Tags {
     }
 
     pub fn has(self, tag: &str) -> bool {
-        self.0.is_some_and(|set| set.binary_search_by(|t| (*t).cmp(tag)).is_ok())
+        self.words().binary_search_by(|t| (*t).cmp(tag)).is_ok()
     }
 
     /// `Entity.addTag`: whether the tag was new and there was room.
@@ -104,7 +113,7 @@ impl Tags {
 
     /// The saved form: the words with commas between.
     pub fn serialize(self) -> String {
-        self.0.unwrap_or_default().join(",")
+        self.words().join(",")
     }
 
     /// Reads [`Tags::serialize`], dropping malformed words.

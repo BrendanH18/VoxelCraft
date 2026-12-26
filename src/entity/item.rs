@@ -5,7 +5,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{MobWorld, Rng};
+use super::{MobWorld, PlayerId, Rng, holder::Uuid, trident::Owner};
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::physics::{self, Shape};
 
@@ -21,10 +21,31 @@ pub(crate) const SHAPE: Shape = Shape::new(0.125, 0.25);
 /// Matching stacks closer than this merge.
 const MERGE_DIST: f64 = 0.75;
 
+/// A numeric ID suffices for older saves and advancement rewards. An
+/// explicit NBT Owner needs the profile of the player touching the item.
+#[derive(Clone, Copy)]
+pub struct Picker {
+    pub(super) id: PlayerId,
+    profile: Uuid,
+}
+
+impl From<PlayerId> for Picker {
+    fn from(id: PlayerId) -> Self {
+        Self { id, profile: Uuid::default() }
+    }
+}
+
+impl From<&crate::session::PlayerSession> for Picker {
+    fn from(session: &crate::session::PlayerSession) -> Self {
+        Self { id: session.id, profile: session.profile_uuid }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemEntity {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
@@ -54,14 +75,18 @@ pub struct ItemEntity {
     /// radians.
     pub yaw: f32,
     /// v1.4: Java's `thrower`: the player who dropped it, or the allay that
-    /// gave it. Not saved.
+    /// gave it.
     pub thrower: Option<super::trident::Owner>,
+    pub(super) origin_uuid: Uuid,
     /// v1.8 Track 1: Java's `ItemEntity.target` (saved as `Owner`): the
     /// only player who may pick it up, as an advancement reward that didn't
     /// fit its player's inventory is (`AdvancementRewards.grant`). Items
     /// only merge with items of the same owner. Saved as a keyed `,own=`
     /// field.
     pub owner: Option<super::PlayerId>,
+    /// A UUID set through item NBT still restricts pickup when it doesn't
+    /// identify a known player. It is independent of the thrower.
+    pub(crate) pickup_uuid: Uuid,
 }
 
 /// R9: a random yaw for a new item or orb (Java draws it from the entity's
@@ -80,11 +105,15 @@ const OWNER_KEY: &str = "own=";
 /// Health of a fresh dropped item (`ItemEntity.health`).
 pub const HEALTH: i32 = 5;
 
+/// `ItemEntity.INFINITE_LIFETIME`, in the seconds used by the simulation.
+const FOREVER: f32 = i16::MIN as f32 / 20.;
+
 impl ItemEntity {
     /// Create a fresh dropped stack with pickup delay in seconds and coincident interpolation positions.
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
         Self {
             tags: Default::default(),
+            map_data: Default::default(),
             uuid: Default::default(),
             portal_cooldown: 0,
             stack,
@@ -98,7 +127,9 @@ impl ItemEntity {
             fall_distance: 0.0,
             yaw: 0.0,
             thrower: None,
+            origin_uuid: Uuid::default(),
             owner: None,
+            pickup_uuid: Uuid::default(),
         }
         .with_random_yaw()
     }
@@ -127,6 +158,15 @@ impl ItemEntity {
     /// points, truncated); returns false once it is gone. The caller asks
     /// first whether the stack is hurt by it at all (`ItemStack::hurt_by`).
     pub fn hurt(&mut self, amount: f32) -> bool {
+        if self.map_data.has(super::flags::Flag::Invulnerable) {
+            return true;
+        }
+        self.hurt_after_check(amount)
+    }
+
+    /// The command path already checked the damage source, including
+    /// bypass damage and attacks by Creative players.
+    pub(super) fn hurt_after_check(&mut self, amount: f32) -> bool {
         self.health = (self.health as f32 - amount) as i32;
         self.health > 0
     }
@@ -143,12 +183,15 @@ impl ItemEntity {
     /// ghasts), as `Entity.collide`'s entity colliders.
     pub fn update_among<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, solids: &[physics::EntityBox]) -> bool {
         let dtf = dt as f32;
-        self.age += dtf;
+        if self.age != FOREVER {
+            self.age += dtf;
+        }
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
         // v1.14 Track 3: `Entity.checkBelowWorld` discards it.
         if self.age >= LIFETIME
             || physics::below_world(world, self.pos)
-            || (self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
+            || (!self.map_data.has(super::flags::Flag::Invulnerable)
+                && self.stack.hurt_by(crate::simulation::damage::DamageType::InFire)
                 && physics::touches_block(world, self.pos, SHAPE, |b| b.is_lava() || b.is_fire()))
         {
             return false;
@@ -165,7 +208,9 @@ impl ItemEntity {
             self.vel.x *= drag;
             self.vel.z *= drag;
         } else {
-            self.vel.y -= GRAVITY * dt;
+            if !self.map_data.has(super::flags::Flag::NoGravity) {
+                self.vel.y -= GRAVITY * dt;
+            }
             // Air drag: Minecraft's 0.98 per tick.
             self.vel *= 0.98f64.powf(dt * 20.0);
         }
@@ -234,28 +279,70 @@ impl ItemEntity {
         min.cmplt(pmax).all() && max.cmpgt(pmin).all()
     }
 
+    pub(super) fn allows_pickup(&self, player: Option<Picker>) -> bool {
+        // ItemEntity.playerTouch compares the UUID itself, even before the
+        // first entity tick after a join, chunk load or dimension change.
+        if self.pickup_uuid.is_some() {
+            return player.is_some_and(|p| p.profile == self.pickup_uuid);
+        }
+        self.owner.is_none_or(|id| player.is_some_and(|p| p.id == id))
+    }
+
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt
     /// (older builds read the first five fields). R9: then `,health,yaw`
     /// (Java's `Rotation`, degrees), then `,pc=<ticks>` while its portal
     /// cooldown runs. v1.8 Track 1: `,own=<player>` before that for an
-    /// item only one player may pick up ([`ItemEntity::owner`]).
+    /// item only one player may pick up ([`ItemEntity::owner`]). The optional
+    /// pickup delay in ticks and the thrower precede the owner and cooldown.
     pub fn serialize(&self) -> String {
-        let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let delay = if self.pickup_delay > 0. {
+            format!(",delay={}", (self.pickup_delay * 20.).round() as i16)
+        } else {
+            String::new()
+        };
+        let by = match self.thrower {
+            Some(Owner::Player(id)) => format!(",by=p{}", id.0),
+            Some(Owner::Mob(id)) => format!(",by=m{id}"),
+            None => String::new(),
+        };
         let owner = self.owner.map_or(String::new(), |o| format!(",{OWNER_KEY}{}", o.0));
+        let mut references = String::new();
+        for (key, id) in [("origin_uuid", self.origin_uuid), ("pickup_uuid", self.pickup_uuid)] {
+            if id.is_some() {
+                use std::fmt::Write;
+                let _ = write!(references, ",{key}={id}");
+            }
+        }
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        let flags = self.map_data.field();
+        format!("{}{tail}{references}{delay}{by}{owner}{cooldown}{flags}", self.appearance())
+    }
+
+    // The original five fields describe the rotating stack. Keep server
+    // IDs, ownership, health and pickup rules in level records alone.
+    fn appearance(&self) -> String {
+        let p = self.pos;
         format!(
-            "{:.3},{:.3},{:.3},{:.1},{}{tail}{owner}{cooldown}",
+            "{:.3},{:.3},{:.3},{:.*},{}",
             p.x,
             p.y,
             p.z,
+            super::saved_motion::age_precision(self.age),
             self.age,
             stack_to_string(Some(self.stack))
         )
     }
 
+    pub fn serialize_for_lan(&self) -> String {
+        let data = self.map_data.visual();
+        data.for_guest(self.uuid, self.appearance() + &data.field())
+    }
+
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
+        let uuid = super::flags::MapData::take_outline(&mut fields);
+        let data = super::flags::MapData::take_field(&mut fields);
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
         let owner = match fields.last().and_then(|f| f.strip_prefix(OWNER_KEY)) {
             Some(id) => {
@@ -265,17 +352,47 @@ impl ItemEntity {
             }
             None => None,
         };
+        let thrower = if let Some(by) = fields.last().and_then(|f| f.strip_prefix("by=")) {
+            let owner = match by.as_bytes().first()? {
+                b'p' => Owner::Player(super::PlayerId(by[1..].parse().ok()?)),
+                b'm' => Owner::Mob(by[1..].parse().ok()?),
+                _ => return None,
+            };
+            fields.pop();
+            Some(owner)
+        } else {
+            None
+        };
+        let delay = if let Some(ticks) = fields.last().and_then(|f| f.strip_prefix("delay=")) {
+            let ticks: i16 = ticks.parse().ok()?;
+            fields.pop();
+            if ticks == i16::MAX { f32::INFINITY } else { f32::from(ticks) / 20. }
+        } else {
+            0.
+        };
+        let mut reference = |key: &str| {
+            let id = Uuid::parse(fields.last()?.strip_prefix(key)?);
+            fields.pop();
+            id
+        };
+        let pickup_uuid = reference("pickup_uuid=").unwrap_or_default();
+        let origin_uuid = reference("origin_uuid=").unwrap_or_default();
         let mut f = fields.into_iter();
         let mut num = || f.next()?.parse::<f64>().ok();
         let pos = DVec3::new(num()?, num()?, num()?);
         let age = num()? as f32;
         let stack = stack_from_str(f.next()?)??;
-        let mut item = Self::new(stack, pos, DVec3::ZERO, 0.0, rng);
+        let mut item = Self::new(stack, pos, DVec3::ZERO, delay, rng);
+        item.map_data = data;
+        item.uuid = uuid;
         item.age = age;
         item.portal_cooldown = cooldown;
         item.owner = owner;
+        item.thrower = thrower;
+        item.pickup_uuid = pickup_uuid;
+        item.origin_uuid = origin_uuid;
         if let Some(health) = f.next() {
-            item.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
+            item.health = i32::from(health.parse::<i16>().ok()?);
         }
         // Older records have no yaw: the fresh random one stands.
         if let Some(yaw) = f.next() {
@@ -313,7 +430,12 @@ pub(super) fn merge_active(items: &mut Vec<ItemEntity>, active: impl Fn(DVec3) -
                 continue;
             }
             // `ItemEntity.tryToMerge`: only with the same `target`.
-            let fits = a.owner == b.owner
+            let fits = a.pickup_uuid == b.pickup_uuid
+                && (a.pickup_uuid.is_some() || a.owner == b.owner)
+                && a.age != FOREVER
+                && b.age != FOREVER
+                && a.pickup_delay.is_finite()
+                && b.pickup_delay.is_finite()
                 && a.stack.stacks_with(&b.stack)
                 && a.stack.count as u16 + b.stack.count as u16 <= a.stack.max() as u16;
             if fits && a.pos.distance_squared(b.pos) < MERGE_DIST * MERGE_DIST {

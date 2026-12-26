@@ -574,6 +574,9 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     }
 
     var face_shade = array<f32, 8>(0.8, 0.8, 1.0, 0.55, 0.68, 0.68, 0.9, 0.9);
+    if g.ambient.w > 0.5 {
+        face_shade = inline_face_shades();
+    }
     var ao_curve = array<f32, 4>(0.42, 0.62, 0.82, 1.0);
     // v1.2 Track 9: Java's darkest corner (all four cells at 0.2), word 3.
     if ((w3 >> (28u + c)) & 1u) == 1u {
@@ -935,7 +938,7 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
         color = mix(color, reflection, fresnel * access);
         if g.environment.x < 0.5 {
             let moon = g.sun.y < 0.0;
-            let dir = select(g.sun.xyz, -g.sun.xyz, moon);
+            let dir = select(g.sun.xyz, g.moon.xyz, moon);
             let glint = pow(max(dot(reflected, dir), 0.0), 180.0);
             let glow = select(vec3<f32>(1.0, 0.82, 0.55), vec3<f32>(0.5, 0.65, 1.0), moon);
             color += glow * glint * access * sky_reach * (1.0 - g.params.w) * 0.7;

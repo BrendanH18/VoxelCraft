@@ -34,16 +34,12 @@ fn band_at(noise: &Perlin, p: IVec3) -> Option<Block> {
 }
 
 impl Generator {
-    /// Whether the cell at height `y` of column `(x, z)` of this chunk lies in
-    /// the sulfur caves.
-    fn sulfur_cell(&self, columns: &ChunkColumns, x: usize, y: i32, z: usize) -> bool {
-        let c = columns.at(x, z);
-        self.cave_biome_in(&c.climate, c.height, y) == Some(Biome::SulfurCaves)
-    }
-
     /// Whether any column of this chunk can hold sulfur caves (the climate
     /// test alone, before depths).
     fn any_sulfur_column(&self, columns: &ChunkColumns) -> bool {
+        if let Some(biomes) = self.explicit_biomes() {
+            return biomes.contains(&Biome::SulfurCaves);
+        }
         (0..CHUNK_SIZE).any(|z| {
             (0..CHUNK_SIZE).any(|x| {
                 let c = columns.at(x, z);
@@ -65,11 +61,8 @@ impl Generator {
                     if !matches!(blocks[i], Block::STONE | Block::DEEPSLATE) {
                         continue;
                     }
-                    let wy = base.y + y as i32;
-                    if !self.sulfur_cell(columns, x, wy, z) {
-                        continue;
-                    }
-                    if let Some(band) = band_at(&noise, base + IVec3::new(x as i32, y as i32, z as i32)) {
+                    let p = base + IVec3::new(x as i32, y as i32, z as i32);
+                    if let Some(band) = self.sulfur_band(&noise, columns.at(x, z), p) {
                         blocks[i] = band;
                     }
                 }
@@ -85,7 +78,7 @@ impl Generator {
     /// R7c: [`Generator::sulfur_bands`] at one block of stone or deepslate
     /// in column `col`: what generation 7's features see of the strata.
     pub(super) fn sulfur_band(&self, noise: &Perlin, col: &super::Column, p: IVec3) -> Option<Block> {
-        if self.cave_biome_in(&col.climate, col.height, p.y) != Some(Biome::SulfurCaves) {
+        if self.column_biome_at(col, p) != Biome::SulfurCaves {
             return None;
         }
         band_at(noise, p)
@@ -104,13 +97,17 @@ impl Generator {
             ^ (base.z as u64).wrapping_mul(0x1656_67B1_9E37_79F9);
         let mut int = |n: u64| splitmix64(&mut rng) % n;
         let solid = |b: Block| b.is_opaque();
+        let sulfur_cell = |x, y, z| {
+            let p = base + IVec3::new(x as i32, y as i32, z as i32);
+            self.column_biome_at(columns.at(x, z), p) == Biome::SulfurCaves
+        };
         // Pools first (Java's lakes step comes before underground decoration).
         for _ in 0..3 {
             let (x, z) = (1 + int(14) as usize, 1 + int(14) as usize);
             let y = 1 + int(14) as usize;
             // Generation 7 places Java's lake-shaped `sulfur_pool` instead
             // (`java_placed`, R7b); the draws stay so the spikes don't move.
-            if !self.sulfur_cell(columns, x, base.y + y as i32, z) || self.generation >= Generation::V7 {
+            if self.generation >= Generation::V7 || !sulfur_cell(x, y, z) {
                 continue;
             }
             self.sulfur_pool(blocks, x, y, z);
@@ -120,7 +117,7 @@ impl Generator {
         let attempts = 24 + int(24);
         for _ in 0..attempts {
             let (x, y, z) = (int(16) as usize, int(16) as usize, int(16) as usize);
-            if blocks[index(x, y, z)] != Block::AIR || !self.sulfur_cell(columns, x, base.y + y as i32, z) {
+            if blocks[index(x, y, z)] != Block::AIR || !sulfur_cell(x, y, z) {
                 continue;
             }
             let down = int(2) == 1;

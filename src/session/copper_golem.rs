@@ -27,7 +27,7 @@ impl PlayerSession {
         entities: &mut Entities,
         broken: &mut Option<Item>,
     ) -> Option<Used> {
-        let i = self.mob_target(world, entities)?;
+        let i = self.mob_target_with(world, entities, slot)?;
         let m = &mut entities.mobs[i];
         if !m.alive() {
             return None;

@@ -41,7 +41,15 @@ pub fn bare(id: &str) -> &str {
 #[derive(Debug)]
 pub struct PackManager {
     pub repository: Repository,
+    /// World-start registry. Changing data packs in play takes effect for
+    /// these files only on the next open.
+    pub dimensions: crate::world::custom_dimension::Registry,
+    /// Shared across this world's levels, dropped with the pack selection.
+    pub(crate) templates: crate::commands::template::Templates,
     config: DataPackConfig,
+    /// A temporary vanilla-only recovery session must not silently replace
+    /// the choice that determines which terrain will generate next time.
+    recovery: Option<DataPackConfig>,
     packs: Arc<DataPacks>,
     /// A checked selection shares its parsed loot with the game and
     /// command contexts. Inspection-only loads have no checked copy.
@@ -65,7 +73,10 @@ impl PackManager {
         repository.reload();
         Self {
             repository,
+            dimensions: Default::default(),
+            templates: Default::default(),
             config: DataPackConfig::default(),
+            recovery: None,
             packs: Arc::new(DataPacks::vanilla()),
             checked_loot: None,
             pending: None,
@@ -89,7 +100,16 @@ impl PackManager {
             log::warn!("{w}");
         }
         let packs = Arc::new(load(&repository));
-        Self { repository, config, packs, checked_loot: None, pending: None }
+        Self {
+            repository,
+            config,
+            recovery: None,
+            packs,
+            templates: Default::default(),
+            dimensions: Default::default(),
+            checked_loot: None,
+            pending: None,
+        }
     }
 
     /// Makes these packs the running game's data.
@@ -97,9 +117,14 @@ impl PackManager {
         active::install_checked(self.packs.clone(), self.checked_loot.clone());
     }
 
-    /// The `DataPacks` the world saves.
+    /// The effective selection of this session.
     pub fn config(&self) -> &DataPackConfig {
         &self.config
+    }
+
+    /// The selection for the next normal open, including its priority order.
+    pub fn config_for_save(&self) -> &DataPackConfig {
+        self.recovery.as_ref().unwrap_or(&self.config)
     }
 
     pub fn packs(&self) -> &Arc<DataPacks> {
@@ -149,7 +174,7 @@ impl CreateError {
 }
 
 /// `FileUtil.isValidPathSegment`: `[-._a-z0-9]+`, not `.` or `..`.
-fn valid_segment(id: &str) -> bool {
+pub(crate) fn valid_segment(id: &str) -> bool {
     id != "."
         && id != ".."
         && !id.is_empty()
@@ -158,7 +183,7 @@ fn valid_segment(id: &str) -> bool {
 
 /// `FileUtil.isPathPartPortable`: not ending in `.` nor one of Windows'
 /// reserved names (`RESERVED_WINDOWS_FILENAMES`).
-fn portable(id: &str) -> bool {
+pub(crate) fn portable(id: &str) -> bool {
     if id.ends_with('.') {
         return false;
     }

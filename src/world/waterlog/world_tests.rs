@@ -60,6 +60,42 @@ fn buckets_fill_and_drain_waterloggable_blocks_and_lava_does_neither() {
 }
 
 #[test]
+fn a_bucket_or_a_new_water_source_douses_a_burning_campfire_once() {
+    use crate::particles::{Event, Request};
+    use crate::world::utilities::{CAMPFIRE, SOUL_CAMPFIRE, campfire_of};
+    use crate::world::vibration::GameEvent;
+
+    for fire in [CAMPFIRE, SOUL_CAMPFIRE] {
+        for use_bucket in [true, false] {
+            let mut w = world();
+            w.set_block(P, fire);
+            assert!(w.campfire_place_food(P, Item::POTATO));
+            w.set_entity_listeners(true);
+            if use_bucket {
+                assert_eq!(
+                    bucket::empty_at(&mut w, P, Block::WATER, None),
+                    Some(Effect::Poured { at: P, fluid: Block::WATER })
+                );
+                assert!(!w.fill_waterlogged(P));
+            } else {
+                w.set_block(P + IVec3::X, Block::WATER);
+                w.set_block(P - IVec3::X, Block::WATER);
+                water_ticks(&mut w, 6);
+            }
+            let c = w.get_block(P).and_then(campfire_of).unwrap();
+            assert!(c.wet && !c.lit);
+            assert_eq!(w.campfire_slots(P).unwrap().items[0].unwrap().item, Item::POTATO);
+            assert_eq!(w.event_sounds, [(P, "entity.generic.extinguish_fire")]);
+            assert_eq!(w.take_entity_game_events().iter().filter(|e| e.event == GameEvent::BlockChange).count(), 1);
+            assert_eq!(
+                w.particles.drain().filter(|r| matches!(r, Request::Event { event: Event::CampfireDowse, .. })).count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn water_crosses_only_the_faces_a_shape_leaves_open() {
     // Stairs with their front (low step) south: Java facing north, so the
     // back and the bottom are whole faces and the front and top are not.
@@ -117,6 +153,22 @@ fn two_sources_waterlog_a_block_and_flowing_water_never_does() {
     w.set_block(P - IVec3::X, Block::WATER);
     water_ticks(&mut w, 6);
     assert_eq!(w.get_block(P), Some(Block::OAK_FENCE));
+}
+
+#[test]
+fn lights_allow_source_conversion_and_barriers_seal_all_six_faces() {
+    for b in [Block::BARRIER, Block(32710)] {
+        let mut w = world();
+        w.set_block(P, b);
+        for dir in [IVec3::X, IVec3::Y, IVec3::Z, -IVec3::X, -IVec3::Y, -IVec3::Z] {
+            let get = |at| Some(if at == P { b } else { Block::AIR });
+            assert_eq!(flow_passes(get, P, dir), b.is_light());
+        }
+        w.set_block(P + IVec3::X, Block::WATER);
+        w.set_block(P - IVec3::X, Block::WATER);
+        water_ticks(&mut w, 6);
+        assert_eq!(w.get_block(P), Some(b.with_water(b.is_light())));
+    }
 }
 
 #[test]

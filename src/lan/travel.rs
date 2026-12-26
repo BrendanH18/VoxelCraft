@@ -1,7 +1,8 @@
 //! v1.10 Track 1: each LAN player in a level of their own, as Java's
 //! `ServerPlayer`s are. The rules the desktop host and the headless harness
 //! share: a player's own portal count and cooldown, where a portal takes
-//! them, the level their respawn is in, and the level a saved profile names.
+//! them and the level a saved profile names. Respawns use the player's
+//! [`crate::session::PlayerSession::respawn_dimension`].
 //! See `docs/verification/2026-12-10-v1.10-track-1-per-player-dimensions.md`.
 
 use glam::IVec3;
@@ -72,11 +73,11 @@ impl PlayerPortal {
     }
 }
 
-/// The level a portal of `kind` takes a player to from `from`:
+/// Portal destination for the default spawn and no personal point.
 /// `NetherPortalBlock.getPortalDestination` (the Nether from anywhere but
-/// the Nether, R9), `EndPortalBlock.getPortalDestination` (out of the End
-/// to the Overworld respawn, else into the End); `None` for an End
-/// gateway, which keeps the player in the End.
+/// the Nether, R9), `EndPortalBlock.getPortalDestination` (into the End
+/// or back home). The game uses `PlayerSession::respawn_dimension` for a
+/// player's actual home. An End gateway keeps its level.
 pub fn destination(kind: PortalKind, from: Dimension) -> Option<Dimension> {
     match kind {
         PortalKind::Nether => Some(from.other()),
@@ -86,19 +87,10 @@ pub fn destination(kind: PortalKind, from: Dimension) -> Option<Dimension> {
     }
 }
 
-/// The level a saved profile is in ([`DIMENSION_KEY`]); `default` (the
-/// host's) when it names none or one this game doesn't know. As Java's
-/// `PlayerList.placeNewPlayer`, which puts a player whose level is gone in
-/// the Overworld, a profile is never lost to a bad name.
+/// The LAN harness uses its default level for a saved profile that names
+/// no level or one it doesn't know ([`DIMENSION_KEY`]).
 pub fn profile_dimension(profile: &serde_json::Value, default: Dimension) -> Dimension {
     profile[DIMENSION_KEY].as_str().and_then(Dimension::from_name).unwrap_or(default)
-}
-
-/// `ServerPlayer.findRespawnPositionAndUseSpawnBlock`'s level: a respawn
-/// anchor is in the Nether; a bed, a set spawn point and the world spawn
-/// are in the Overworld.
-pub fn respawn_dimension(anchor: bool) -> Dimension {
-    if anchor { Dimension::Nether } else { Dimension::Overworld }
 }
 
 #[cfg(test)]
@@ -161,8 +153,6 @@ mod tests {
         assert_eq!(destination(PortalKind::End, Overworld), Some(End));
         assert_eq!(destination(PortalKind::End, End), Some(Overworld));
         assert_eq!(destination(PortalKind::Gateway, End), None);
-        assert_eq!(respawn_dimension(true), Nether);
-        assert_eq!(respawn_dimension(false), Overworld);
     }
 
     #[test]

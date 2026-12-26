@@ -18,6 +18,9 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::terrain::{Dimension, Generator};
 
+#[path = "nbt_data/entity_flags.rs"]
+mod entity_flags;
+
 const FEET: DVec3 = DVec3::new(8.5, 150.0, 8.5);
 
 /// A host "Ada" and a guest "Bo", in an empty sky, with the world's

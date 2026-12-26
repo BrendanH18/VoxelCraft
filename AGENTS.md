@@ -142,6 +142,9 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
   untracked files git would pick up.
 - Delegate only when requested. Give each implementation agent an isolated
   worktree, explicit scope and reserved IDs; delegated agents do not delegate further.
+- For the v1.15 build (owner, 2026-12-24), run Codex subagents in persistent
+  mode and have Gemini 4 Neon review the work as it progresses. Use Claude
+  Opus for reviews while Neon is unavailable.
 - There is no fixed cap on parallel agents (owner, 2026-11-21, confirmed
   2026-11-25): what overloads the Pi is local compute, not the number of
   agents, and the Boat rule above covers that. Size

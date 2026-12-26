@@ -10,9 +10,10 @@ use serde_json::Value;
 use voxelcraft::{
     agent::{Agent, Command},
     crafting::Grid,
-    entity::Entities,
+    entity::{Entities, PlayerId},
     inventory::Stack,
     item::Item,
+    session::PlayerSession,
     world::{
         World,
         block::{Block, Facing},
@@ -335,12 +336,15 @@ fn a_rising_edge_crafts_four_ticks_later_and_crafting_lasts_six_ticks() {
 fn a_crafter_placed_powered_is_triggered_and_crafts_after_the_delay() {
     let mut w = world();
     w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
-    let look = Vec3::new(-0.95, 0.0, 0.1);
-    let placed = crafter::placed(crafter::CRAFTER, look, Facing::West, w.redstone_power(P) > 0).unwrap();
-    assert!(crafter::decode(placed).unwrap().triggered);
-    w.set_block(P, placed);
+    let mut player = PlayerSession::new(PlayerId::HOST, P.as_dvec3() + DVec3::new(3.5, -1.0, 0.5));
+    player.player.yaw = std::f32::consts::PI;
+    player.inventory.slots[0] = Some(Stack::new(Item::from_block(crafter::CRAFTER), 1));
+    player.place_held(0, &mut w, &[]).unwrap();
+    assert!(w.get_block(P).and_then(crafter::decode).unwrap().triggered);
     fill(&mut w, P, &[(0, planks(1)), (3, planks(1))]);
-    ticks(&mut w, crafter::CRAFTING_TICK_DELAY as usize);
+    ticks(&mut w, crafter::CRAFTING_TICK_DELAY as usize - 1);
+    assert_eq!(w.chest_slot(P, 0), planks(1));
+    ticks(&mut w, 1);
     assert_eq!(w.chest_slot(P, 0), None, "`setPlacedBy` scheduled the craft");
     assert_eq!(ejected(&mut w), vec![Stack::new(Item::STICK, 4)]);
 }

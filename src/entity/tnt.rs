@@ -7,6 +7,7 @@ use super::EntityEvent;
 use super::trident::Owner;
 use crate::physics::{self, BlockSource, Shape};
 use crate::simulation::damage::{Cause, DamageType};
+use crate::world::block::Block;
 
 /// Seconds from lighting TNT to the blast (Minecraft's 80 ticks).
 pub const FUSE: f32 = 4.0;
@@ -23,12 +24,15 @@ pub struct PrimedTnt {
     pub(crate) vel: DVec3,
     /// Seconds left before it blows.
     pub fuse: f32,
-    power: f32,
+    pub(crate) power: f32,
+    /// `PrimedTnt.block_state`, independent of the explosion's strength.
+    pub block: Block,
     /// v1.0 gap Track 8e: who lit it (`PrimedTnt.owner`): the player with
     /// flint and steel or a fire charge, a burning projectile's owner, or
     /// whoever was behind the blast that set it off; nobody for fire,
     /// redstone and dispensers. Saved as Java's `owner`.
     pub owner: Option<Owner>,
+    pub(super) origin_uuid: super::holder::Uuid,
     /// v1.0 final F9: `Entity.fallDistance`, for powder snow; v1.0 round 2
     /// R1: saved (`fall_distance`).
     fall_distance: f64,
@@ -43,6 +47,7 @@ pub struct PrimedTnt {
     pub uuid: super::holder::Uuid,
     /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
     pub tags: super::tags::Tags,
+    pub map_data: super::flags::MapData,
     /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
@@ -61,11 +66,14 @@ impl PrimedTnt {
             vel: DVec3::ZERO,
             fuse,
             power: POWER,
+            block: Block::TNT,
             owner: None,
+            origin_uuid: Default::default(),
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -80,11 +88,14 @@ impl PrimedTnt {
             vel,
             fuse,
             power: POWER,
+            block: Block::TNT,
             owner: None,
+            origin_uuid: Default::default(),
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
             tags: Default::default(),
+            map_data: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -95,11 +106,12 @@ impl PrimedTnt {
     /// `explosion_power` and `owner`).
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "fuse": self.fuse,
             "power": self.power,
+            "block": crate::mods::content::saved::block_text(self.block),
             "owner": owner_json(self.owner),
             "fall_distance": self.fall_distance,
             "portal_cooldown": self.portal_cooldown,
@@ -107,7 +119,10 @@ impl PrimedTnt {
             "uuid": super::holder::save(self.uuid),
             // v1.12 Track 6: Java's `Tags`, once it has any.
             "tags": super::tags::save(self.tags),
-        })
+        });
+        self.map_data.write(&mut v);
+        self.origin_uuid.write_reference(&mut v, "origin_uuid");
+        v
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -120,11 +135,14 @@ impl PrimedTnt {
             fuse: s::read_f32(v, "fuse", FUSE).clamp(0.0, 3276.7),
             // `Mth.clamp(explosion_power, 0, 128)`.
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
+            block: v["block"].as_str().and_then(crate::mods::content::saved::block_from_text).unwrap_or(Block::TNT),
             owner: s::read_owner(&v["owner"]),
+            origin_uuid: super::holder::Uuid::read_reference(v, "origin_uuid"),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
             tags: super::tags::saved(v),
+            map_data: super::flags::MapData::read(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
             honey_sliding: false,
@@ -150,15 +168,18 @@ impl PrimedTnt {
             if explodes {
                 let (cause, credit_player) = blast_cause(self.owner, alive);
                 let center = self.pos + DVec3::Y * SHAPE.height / 2.0;
+                let silent = self.map_data.has(super::flags::Flag::Silent);
                 events.push(if self.used_portal {
-                    EntityEvent::PortalTntExplosion { center, power: self.power, cause, credit_player }
+                    EntityEvent::PortalTntExplosion { center, power: self.power, cause, credit_player, silent }
                 } else {
-                    EntityEvent::Explosion { center, power: self.power, cause, credit_player }
+                    EntityEvent::Explosion { center, power: self.power, cause, credit_player, silent }
                 });
             }
             return false;
         }
-        self.vel.y -= GRAVITY * dt;
+        if !self.map_data.has(super::flags::Flag::NoGravity) {
+            self.vel.y -= GRAVITY * dt;
+        }
         let mut delta = self.vel * dt;
         // v1.0 round 2 R1: cobwebs and powder snow (`makeStuckInBlock`).
         let (min, max) = SHAPE.aabb(self.pos);

@@ -33,6 +33,9 @@ fn pool(base: Block, height: i32) -> World {
 
 fn run(w: &mut World, ticks: usize) {
     for _ in 0..ticks {
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
         w.tick_fluids(0.25);
     }
 }
@@ -62,7 +65,12 @@ fn soul_sand_and_magma_start_columns_through_every_water_source_above() {
     for (base, column) in [(Block::SOUL_SAND, UP), (Block::MAGMA, DOWN)] {
         let mut w = pool(base, 5);
         w.edit(P + IVec3::Y * 6, Block::flowing_water(3), false);
-        run(&mut w, 2);
+        run(&mut w, 3);
+        for _ in 0..4 {
+            w.tick_redstone();
+        }
+        assert_eq!(w.get_block(P + IVec3::Y), Some(Block::WATER), "the column takes 20 block ticks");
+        w.tick_redstone();
         for y in 1..=5 {
             assert_eq!(w.get_block(P + IVec3::Y * y), Some(column), "{base:?} y+{y}");
         }
@@ -81,13 +89,42 @@ fn water_that_is_not_a_source_over_the_base_makes_no_column() {
 }
 
 #[test]
+fn water_checks_its_base_on_notifications_and_skips_non_sources_at_tick_time() {
+    let p = P + IVec3::Y;
+    let mut w = pool(Block::STONE, 1);
+    w.place_by_command(P, Block::SOUL_SAND, true);
+    run(&mut w, 5);
+    assert_eq!(w.get_block(p), Some(Block::WATER));
+    // A shape update from the side alone doesn't run LiquidBlock.neighborChanged.
+    w.place_by_command(p + IVec3::X, Block::STONE, false);
+    run(&mut w, 5);
+    assert_eq!(w.get_block(p), Some(Block::WATER));
+    w.edit(p + IVec3::X, Block::DIRT, false);
+    run(&mut w, 4);
+    assert_eq!(w.get_block(p), Some(UP));
+    // A shape update from below suffices even with no notification.
+    let mut w = pool(Block::STONE, 1);
+    w.place_by_command(P, Block::MAGMA, false);
+    run(&mut w, 4);
+    assert_eq!(w.get_block(p), Some(DOWN));
+    let mut w = pool(Block::SOUL_SAND, 1);
+    w.place_by_command(p, Block::flowing_water(2), true);
+    run(&mut w, 5);
+    assert_eq!(w.get_block(p), Some(Block::flowing_water(2)));
+}
+
+#[test]
 fn a_column_follows_its_base_and_the_water_above() {
     let mut w = pool(Block::SOUL_SAND, 3);
-    run(&mut w, 2);
+    run(&mut w, 4);
     assert_eq!(w.get_block(P + IVec3::Y * 3), Some(UP));
     // New water on top joins the column.
     w.edit(P + IVec3::Y * 4, Block::WATER, false);
-    run(&mut w, 2);
+    for _ in 0..4 {
+        w.tick_redstone();
+    }
+    assert_eq!(w.get_block(P + IVec3::Y * 4), Some(Block::WATER));
+    w.tick_redstone();
     assert_eq!(w.get_block(P + IVec3::Y * 4), Some(UP));
     // Swapping the base reverses it for the whole column.
     w.edit(P, Block::MAGMA, false);
@@ -110,7 +147,7 @@ fn a_column_follows_its_base_and_the_water_above() {
 #[test]
 fn buckets_take_a_column_cell_as_water_and_the_rest_reverts() {
     let mut w = pool(Block::SOUL_SAND, 3);
-    run(&mut w, 2);
+    run(&mut w, 4);
     let taken = crate::survival_items::bucket::pick_up(&mut w, P + IVec3::Y).unwrap();
     assert_eq!(taken, (Item::WATER_BUCKET, Block::WATER));
     assert_eq!(w.get_block(P + IVec3::Y), Some(Block::AIR));
@@ -121,7 +158,7 @@ fn buckets_take_a_column_cell_as_water_and_the_rest_reverts() {
 #[test]
 fn flow_treats_a_column_cell_as_a_source() {
     let mut w = pool(Block::SOUL_SAND, 1);
-    run(&mut w, 2);
+    run(&mut w, 4);
     assert_eq!(w.get_block(P + IVec3::Y), Some(UP));
     let beside = P + IVec3::Y + IVec3::X;
     // A floor on every side: with a drop at one, none would go to the others.
@@ -137,7 +174,7 @@ fn flow_treats_a_column_cell_as_a_source() {
 #[test]
 fn lava_hardens_beside_a_column_like_any_water() {
     let mut w = pool(Block::SOUL_SAND, 1);
-    run(&mut w, 2);
+    run(&mut w, 4);
     w.edit(P + IVec3::Y + IVec3::X, Block::LAVA, false);
     w.wake_fluids(P + IVec3::Y + IVec3::X);
     run(&mut w, 8);
@@ -147,7 +184,7 @@ fn lava_hardens_beside_a_column_like_any_water() {
 #[test]
 fn a_block_set_over_a_column_leaves_no_water() {
     let mut w = pool(Block::SOUL_SAND, 2);
-    run(&mut w, 2);
+    run(&mut w, 4);
     w.set_block(P + IVec3::Y, Block::STONE);
     assert_eq!(w.get_block(P + IVec3::Y), Some(Block::STONE));
     // A waterloggable block keeps the column's water (`waterlog::carried`).
@@ -247,7 +284,7 @@ fn columns_save_and_reload() {
     let mut w = pool(Block::SOUL_SAND, 2);
     w.edit(P + IVec3::X * 2, Block::MAGMA, false);
     w.edit(P + IVec3::X * 2 + IVec3::Y, Block::WATER, false);
-    run(&mut w, 2);
+    run(&mut w, 4);
     let dir = std::env::temp_dir().join(format!("voxelcraft-bubble-{}", std::process::id()));
     let store = crate::world::storage::Storage::new(&dir);
     let cpos = chunk_of(P);

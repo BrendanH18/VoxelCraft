@@ -1,9 +1,10 @@
 //! v1.14: what the milestone's tracks need of each other over LAN, with a
 //! guest's windowless game joined to its host over a socket.
 
-use super::appearance_tests::{join, pair, send, settle};
+use super::appearance_tests::{join, pair, pump, send, settle};
 use super::*;
-use crate::app::guest_travel::Place;
+use crate::app::guest_travel::{Place, TripRoute};
+use crate::audio::{BlockCue, Sound, block_sounds, named_tests::Ear};
 use crate::entity::model::PlayerPose;
 use crate::entity::{Mob, PlayerId};
 use crate::item::{Item, Tier, ToolKind};
@@ -17,11 +18,171 @@ use voxelcraft::simulation::damage::Cause;
 const GUEST: &str = "Alex";
 
 /// A host that plays, as on the desktop, and Alex, its guest.
-fn desktop(test: &str) -> (PathBuf, Game, Game) {
+fn desktop(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     let (dir, mut host, guest) = pair(&format!("seam-{test}"));
     host.server = None;
     host.lan.profile = "Host".into();
     (dir, host, guest)
+}
+
+/// Each guest hears the other from the moving replica, even in a level
+/// where the host has no view. Joining them adds the host's own footsteps.
+#[test]
+fn a_guest_hears_each_other_players_step_once() {
+    use crate::app::dimension::Arrival;
+    use voxelcraft::agent::Event;
+    use voxelcraft::event_cues::Cue;
+
+    let (dir, mut host, mut alex) = desktop("steps");
+    let mut bo = join(&dir, &mut host, "Bo");
+    let i = host.open_level(Dimension::End);
+    host.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+    let at = DVec3::new(8.5, 64., 8.5);
+    for (name, pos) in [(GUEST, at), ("Bo", at + 4. * DVec3::X)] {
+        host.depart_player(name, Dimension::End, TripRoute::At { pos });
+    }
+    host.resolve_player_trips();
+    assert!(host.levels[i].world.is_background());
+    for bot in host.levels[i].players.values_mut() {
+        let p = &mut bot.agent.session.player;
+        (p.on_ground, p.flying, bot.drawn_feet) = (true, false, p.pos);
+    }
+    let send_both = |host: &mut Game, alex: &mut Game, bo: &mut Game| {
+        send(host, alex);
+        pump(host, bo, |g| g.lan.ready && g.day_time == alex.day_time);
+    };
+    send_both(&mut host, &mut alex, &mut bo);
+    let (a, b) = (Ear::new(&mut alex.audio, None), Ear::new(&mut bo.audio, None));
+    let step = block_sounds::play(Block::STONE, BlockCue::Step).unwrap().0;
+    for bot in host.levels[i].players.values_mut() {
+        bot.agent.session.player.pos.z += 1.;
+        bot.agent.swings += 1;
+    }
+    host.levels[i].players.get_mut("Bo").unwrap().agent.events.push(Event::Chew);
+    host.update_audio(0.05, 1., false);
+    let walker = &host.levels[i].players["Bo"];
+    assert!(walker.agent.events.is_empty());
+    assert_eq!(walker.seen_swings, walker.agent.swings);
+    send_both(&mut host, &mut alex, &mut bo);
+    for (guest, ear, other) in [(&mut alex, &a, "Bo"), (&mut bo, &b, GUEST)] {
+        guest.update_audio(0.05, 1., false);
+        let heard = ear.heard();
+        let feet = guest.agents.players[other].agent.session.player.pos.as_vec3().to_array();
+        let steps = heard.iter().filter(|s| s.sound == Some(step)).map(|s| s.pos).collect::<Vec<_>>();
+        assert_eq!(steps, [Some(feet)], "{other}'s step");
+        assert_eq!(heard.iter().filter(|s| s.sound == Some(Sound::Event(Cue::GenericEat))).count(), 1);
+    }
+
+    let ear = Ear::new(&mut host.audio, None);
+    assert!(host.switch_dimension(Dimension::End, Arrival::Command { pos: at }));
+    host.session.player.pos = at + 8. * DVec3::X;
+    host.session.player.on_ground = true;
+    host.session.player.flying = false;
+    host.update_audio(0.05, 1., false);
+    send(&mut host, &mut alex);
+    alex.update_audio(0.05, 1., false);
+    a.heard();
+    host.session.player.pos.z += 1.;
+    host.update_audio(0.05, 1., false);
+    send(&mut host, &mut alex);
+    alex.update_audio(0.05, 1., false);
+    for output in [ear, a] {
+        assert_eq!(output.heard().iter().filter(|s| s.sound == Some(step)).count(), 1, "the host's step");
+    }
+    drop((host, alex, bo));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The same End has a local view and a network guest. The guest uses its
+/// own clock and particle requests for sound, and rolls its own ambience.
+#[test]
+fn a_guest_hears_the_end_flash_and_honey_slide_once() {
+    use crate::particles::{BlockSound, Request};
+    use voxelcraft::event_cues::Cue;
+
+    let (dir, mut host, mut guest) = desktop("flash");
+    let i = host.open_level(Dimension::End);
+    host.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+    let pos = DVec3::new(8.5, 64., 8.5);
+    host.depart_player(GUEST, Dimension::End, TripRoute::At { pos });
+    host.resolve_player_trips();
+    host.session.player.pos = pos + DVec3::X * 5.;
+    host.virtual_pad("play");
+    host.place_capture_pad(Dimension::End);
+    host.sync_listeners();
+    let mut flash = voxelcraft::atmosphere::EndFlash::default();
+    host.end_clock = (600..1200)
+        .find(|&t| {
+            flash.tick(t);
+            flash.started()
+        })
+        .unwrap();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.end_clock, host.end_clock);
+    let local = Ear::new(&mut host.audio, None);
+    let remote = Ear::new(&mut guest.audio, None);
+    for _ in 0..30 {
+        host.tick_views();
+        guest.tick_lightmap_clock();
+    }
+    host.with_level(i, |g| {
+        g.world.particles.push(Request::Honey { pos, count: 2, sound: true });
+        g.particles.portal_sounds.push(pos);
+        g.particles.drip_sounds.push((pos, false, 0.5));
+        g.particles.bubble_sounds.push((pos, false));
+        g.particles.gas_sounds.push(pos);
+        g.particles.block_sounds.push(BlockSound {
+            pos,
+            cue: Cue::BeehiveDrip,
+            volume: 0.7,
+            pitch: 1.,
+            at_listener: false,
+        });
+        g.tick_particles();
+    });
+    send(&mut host, &mut guest);
+    for (output, ambient) in [(local, 1), (remote, 0)] {
+        let heard = output.heard();
+        let count = |sound| heard.iter().filter(|s| s.sound == Some(sound)).count();
+        assert_eq!(count(Sound::Event(Cue::WeatherEndFlash)), 1, "{heard:?}");
+        assert_eq!(count(Sound::HoneySlide), 1, "{heard:?}");
+        for sound in [
+            Sound::Event(Cue::BeehiveDrip),
+            Sound::Portal(crate::audio::sounds::PortalCue::Ambient),
+            Sound::DripstoneDrip(false),
+            Sound::Environment(voxelcraft::env_cues::Cue::BubbleUpwardsAmbient),
+            Sound::Geyser(crate::world::potent_sulfur::Cue::NoxiousGas),
+        ] {
+            assert_eq!(count(sound), ambient, "{sound:?} in {heard:?}");
+        }
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Only the player entering a bubble column hears its inside sound.
+#[test]
+fn a_guest_hears_no_echo_of_the_hosts_bubble_column() {
+    let (dir, mut host, mut guest) = desktop("bubble-entry");
+    above(&mut host, &mut [&mut guest]);
+    host.tick();
+    send(&mut host, &mut guest);
+    let local = Ear::new(&mut host.audio, None);
+    let remote = Ear::new(&mut guest.audio, None);
+    let cell = AT.floor().as_ivec3();
+    host.world.set_block(cell - IVec3::Y, Block::SOUL_SAND);
+    host.world.set_block(cell, crate::world::bubble::UP);
+    host.tick();
+    send(&mut host, &mut guest);
+    for (output, expected) in [(local, 1), (remote, 0)] {
+        let heard = output.heard();
+        let inside = heard
+            .iter()
+            .filter(|s| s.sound.and_then(Sound::java_event).as_deref() == Some("block.bubble_column.upwards_inside"));
+        assert_eq!(inside.count(), expected, "{heard:?}");
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A guest sees its host as it sees any other player: sprinting, crouched,

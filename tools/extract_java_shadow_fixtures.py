@@ -113,10 +113,17 @@ def instructions(block):
 
 
 def analyse(block, owner):
-    """Float values reaching each constructor call, shadow fields stored, and
+    r"""Float values reaching each constructor call, shadow fields stored, and
     the descriptor of the call to a renderer constructor.
 
-    Values are ("const", float) or ("param", slot)."""
+    Values are constants, float parameters, or products of those values.
+
+    >>> block = " 0: ldc #1 // float 0.5f\n 1: fload_2\n 2: fmul\n"
+    >>> block += ' 3: invokespecial #2 // Method Base."<init>":(F)V'
+    >>> calls, _ = analyse(block, "GiantMobRenderer")
+    >>> Renderers.value(calls[0][2][0], {2: 6.0})
+    3.0
+    """
     pending, calls, puts = [], [], []
     for op, arg in instructions(block):
         if op.startswith("fconst_"):
@@ -126,6 +133,10 @@ def analyse(block, owner):
         elif op.startswith("fload"):
             slot = int(op.split("_")[1]) if "_" in op else int(arg)
             pending.append(("param", slot))
+        elif op == "fmul":
+            # GiantMobRenderer forwards 0.5F * scale as the shadow radius.
+            right, left = pending.pop(), pending.pop()
+            pending.append(("product", (left, right)))
         elif op.startswith("invoke") and INVOKE.search(arg):
             m = INVOKE.search(arg)
             target, name, desc, ret = m[1] or owner, m[2].strip('"'), m[3], m[4]
@@ -227,6 +238,8 @@ class Renderers:
             return x
         if kind == "param" and x in args:
             return args[x]
+        if kind == "product":
+            return f32(Renderers.value(x[0], args) * Renderers.value(x[1], args))
         raise ValueError(f"unresolved shadow value {v}")
 
     def chain(self, name):

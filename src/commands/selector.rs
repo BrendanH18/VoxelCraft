@@ -105,7 +105,8 @@ const OPTIONS: [&str; 21] = [
 /// `@s`: what most commands act on when no target is typed.
 pub fn itself() -> Selector {
     let mut s = Selector::bare();
-    (s.limit, s.current, s.alive, s.entities) = (1, true, true, true);
+    // Match explicit @s, including the source during its death animation.
+    (s.limit, s.current, s.entities) = (1, true, true);
     s
 }
 
@@ -495,20 +496,19 @@ impl Selector {
         if let Some(name) = &self.name {
             // v1.6 Track 5: a UUID finds the entity that has it
             // (`ServerLevel.getEntity(UUID)` over every level). v1.12
-            // Track 1: a player in a level is one of its entities, by its
-            // offline UUID (`UUIDUtil.createOfflinePlayerUUID`).
+            // Track 1: a player in a level is one of its entities, by the
+            // profile UUID that entity NBT and references use.
             if self.uuid {
                 *spent += server.look;
                 let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
                 let found = uuid.and_then(|u| {
-                    let mut levels = server.levels.iter().enumerate();
+                    let mut levels = server.levels_in_order();
                     levels.find_map(|(l, level)| {
                         let player = (0..server.players.len()).find(|&i| {
                             server.in_level(Target::Player(i), level.dimension)
-                                && crate::entity::holder::Uuid::parse(&super::offline_uuid(&server.players[i].name))
-                                    == Some(u)
+                                && server.players[i].session.profile_uuid == u
                         });
-                        player.map(Target::Player).or_else(|| level.entities.find_uuid(u).map(|k| Target::Entity(l, k)))
+                        player.map(Target::Player).or_else(|| server.find_live_uuid(l, u).map(|k| Target::Entity(l, k)))
                     })
                 });
                 return found.into_iter().collect();
@@ -545,8 +545,8 @@ impl Selector {
                 .collect()
         };
         if self.entities {
-            for level in 0..server.levels.len() {
-                let dimension = server.levels[level].dimension;
+            for (level, current) in server.levels_in_order() {
+                let dimension = current.dimension;
                 if found.len() >= enough || (self.here && dimension != source.dimension) {
                     continue;
                 }
@@ -554,10 +554,11 @@ impl Selector {
                 let left = enough - found.len();
                 let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, dimension));
                 found.extend(players.filter(|&t| self.matches(server, source, t, origin)).take(left));
-                let entities = &*server.levels[level].entities;
+                let entities = &*current.entities;
                 let left = enough - found.len();
-                *spent += entities.targets().count() as u64;
-                let fits = entities.targets().map(|k| Target::Entity(level, k));
+                let falling = server.levels[level].world.falling_blocks().len();
+                *spent += entities.command_targets(falling).count() as u64;
+                let fits = entities.command_targets(falling).map(|k| Target::Entity(level, k));
                 found.extend(fits.filter(|&t| server.exists(t) && self.matches(server, source, t, origin)).take(left));
             }
         }

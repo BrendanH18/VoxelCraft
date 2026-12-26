@@ -293,11 +293,47 @@ fn things_are_lit_where_they_are() {
     let mut mesh = EntityMesh::default();
     let maps = crate::world::maps::MapStorage::default();
     let view = crate::entity::draw_distance::DrawDistance::from(128.0);
-    crate::entity::decor::build(&e.decor[2..3], &maps, lit + DVec3::Z * 4.0, &view, 1.0, &mut mesh);
+    crate::entity::decor::build(&e.decor[2..3], &maps, lit + DVec3::Z * 4.0, Vec3::NEG_Z, &view, 1.0, &mut mesh);
     let mut lights = mesh.iter().map(|v| v.torch[0]).collect::<Vec<_>>();
     lights.sort_unstable();
     lights.dedup();
     assert!(lights.len() >= 3, "{lights:?}");
+}
+
+#[test]
+fn command_stands_draw_their_pose_and_mannequins_draw_the_avatar_and_both_stacks() {
+    use crate::entity::decor::{self, Kind};
+    use crate::inventory::Stack;
+    use crate::item::Item;
+    let draw = |d: &Decor| {
+        let mut mesh = EntityMesh::default();
+        let maps = crate::world::maps::MapStorage::default();
+        let view = crate::entity::draw_distance::DrawDistance::from(128.);
+        decor::build(std::slice::from_ref(d), &maps, d.pos + DVec3::Z * 4., Vec3::NEG_Z, &view, 1., &mut mesh);
+        mesh
+    };
+    let mut stand = Decor::new(Kind::Stand, IVec3::ZERO, IVec3::Y);
+    let options = stand.settings_mut();
+    options.show_arms = true;
+    options.small = true;
+    options.no_plate = true;
+    options.hands[0] = Some(Stack::new(Item::STICK, 1));
+    let start = draw(&stand);
+    assert_eq!(start.skinned().len(), 9, "two arms added, one plate removed");
+    assert!(start.skinned().iter().all(|b| b.net[..3] != [12., 1., 12.]));
+    let hand = start.held_items()[0].transform;
+    stand.settings_mut().joints[2] = [-90., 0., 0.];
+    let turned = draw(&stand);
+    assert_ne!(turned.held_items()[0].transform, hand);
+    let mut avatar = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    avatar.settings_mut().hands = [Some(Stack::new(Item::BREAD, 1)), Some(Stack::new(Item::STICK, 1))];
+    let body = draw(&avatar);
+    assert!(!body.is_empty());
+    assert_eq!(body.held_items().len(), 2);
+    avatar.settings_mut().left_handed = true;
+    let left = draw(&avatar);
+    assert_ne!(body.held_items()[0].transform, left.held_items()[0].transform);
+    assert!(left.held_items().iter().all(|i| i.transform.is_finite()));
 }
 
 /// `ItemFrameRenderer`: the block model's faces that show, the board from
@@ -368,7 +404,9 @@ fn a_stand_is_java_s_and_wears_what_it_is_given() {
     use crate::item::{ArmorMaterial, ArmorPiece, Item};
     let draw = |yaw: f32, since: f32, armor: [Option<Stack>; 4]| {
         let mut out = EntityMesh::default();
-        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), yaw, since, &armor, ([255, 0, 0, 0], 0), &mut out);
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, yaw);
+        stand.armor = armor;
+        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), &stand, since, ([255, 0, 0, 0], 0), &mut out);
         out
     };
     let bare = draw(30.0, 9.0, [None; 4]);
@@ -563,7 +601,9 @@ fn a_stand_s_arms_are_hidden() {
     use crate::item::{ArmorMaterial, ArmorPiece, Item};
     let draw = |armor: [Option<Stack>; 4]| {
         let mut out = EntityMesh::default();
-        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), 0.0, 9.0, &armor, ([255, 0, 0, 0], 0), &mut out);
+        let mut stand = Decor::dispensed_stand(IVec3::ZERO, 0.0);
+        stand.armor = armor;
+        decorations::armor_stand(Vec3::new(0.0, 0.0, -3.0), &stand, 9.0, ([255, 0, 0, 0], 0), &mut out);
         out
     };
     let bare = draw([None; 4]);

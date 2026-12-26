@@ -1,6 +1,6 @@
-//! Nether biomes: Java 1.21's multi-noise biome source for the Nether.
+//! Nether biomes: the existing preset and custom dimension sources.
 //!
-//! Java's Nether noise router samples two climate values per 4-block
+//! VoxelCraft's preset samples two climate values per 4-block
 //! "quart" column (Nether biomes have no vertical variation since 1.18):
 //! temperature and vegetation, each a `NormalNoise` at a quarter of the
 //! block scale, domain-warped by the `offset` shift noise. The biome is
@@ -12,11 +12,14 @@
 //! and `MultiNoiseBiomeSourceParameterList.Preset.NETHER`. The gradient noise
 //! is the same Improved Perlin noise, so climate values have Java's scale and
 //! spread; the permutation tables come from our own seed hashing, so worlds
-//! are not copies of Java seeds.
+//! are not copies of Java seeds. Explicit 26.4.1 parameter lists use
+//! that release's Nether noise layout (see [`NetherBiomeSource::set_source`]).
 
 use glam::{IVec2, IVec3};
 
+use super::end_islands::Gradient;
 use super::noise::{Perlin, hash3};
+use crate::enchant::JavaRandom;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum NetherBiome {
@@ -231,6 +234,41 @@ impl NormalNoise {
     }
 }
 
+/// One 26.4.1 Nether climate field. LegacyFbmInitializer still draws
+/// octave zero, then skips five unused octaves on the way to -6 and -7.
+/// Two such pairs, in ascending frequency order, form one NormalNoise.
+struct NetherField([Gradient; 4]);
+
+impl NetherField {
+    fn new(seed: u64) -> Self {
+        let mut rng = JavaRandom::new(seed as i64);
+        let mut pair = || {
+            let _ = Gradient::new(&mut rng, 256.);
+            for _ in 0..5 * 262 {
+                rng.next_int();
+            }
+            let high = Gradient::new(&mut rng, 256.);
+            [Gradient::new(&mut rng, 256.), high]
+        };
+        let [a, b] = pair();
+        let [c, d] = pair();
+        Self([a, b, c, d])
+    }
+
+    fn sample(&self, x: f64, z: f64) -> f32 {
+        // NormalNoise.createParity(-7, 1, 1) normalizes with octave span 1.
+        const SCALE: f32 = (0.5_f64 / 3.0 / (0.1 * 1.5)) as f32;
+        const F: f64 = NormalNoise::INPUT_FACTOR;
+        let factors = [1. / 128., 1. / 64., F / 128., F / 64.];
+        let mut out = 0.;
+        for (i, f) in factors.into_iter().enumerate() {
+            let weight = if i % 2 == 0 { 2. / 3. } else { 1. / 3. };
+            out += (weight * SCALE) * self.0[i].horizontal(x * f, z * f);
+        }
+        out
+    }
+}
+
 /// Entries in [`NetherBiomeSource::quart_memo`]'s per-thread memo: 64 × 64
 /// quarts, a 256-block square of labels.
 const QUART_MEMO: usize = 4096;
@@ -252,6 +290,8 @@ impl QuartLabel {
 /// per generator (or per structure set that filters on biomes).
 pub struct NetherBiomeSource {
     seed: u64,
+    pub(super) source: Option<super::terrain::CustomBiomes>,
+    fields: Option<Box<[NetherField; 2]>>,
     temperature: NormalNoise,
     vegetation: NormalNoise,
     shift: NormalNoise,
@@ -259,10 +299,22 @@ pub struct NetherBiomeSource {
 }
 
 impl NetherBiomeSource {
+    /// NoiseData and NoiseRouterData.nether in 26.4.1: two octaves
+    /// starting at -7 for each field, no coordinate shift. The named preset keeps
+    /// its previous fields, including their shifts, in every generation.
+    pub(super) fn set_source(&mut self, source: super::terrain::CustomBiomes) {
+        self.source = Some(source);
+        if source.terrain().multi_noise() {
+            self.fields = Some(Box::new([NetherField::new(self.seed), NetherField::new(self.seed.wrapping_add(1))]));
+        }
+    }
+
     pub fn new(seed: u64) -> Self {
         let s = |salt: u64| seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x4E42_494F_4D45;
         Self {
             seed,
+            source: None,
+            fields: None,
             // NoiseData: temperature (-10; 1.5, 0, 1, 0, 0, 0),
             // vegetation (-8; 1, 1, 0, 0, 0, 0), offset (-3; 1, 1, 1, 0).
             temperature: NormalNoise::new(s(1), -10, &[1.5, 0.0, 1.0, 0.0, 0.0, 0.0]),
@@ -277,15 +329,29 @@ impl NetherBiomeSource {
     /// offset noise at (x/4, 0, z/4) and `shift_b` at (z/4, x/4, 0), each × 4.
     pub fn climate(&self, x: i32, z: i32) -> (f32, f32) {
         let (qx, qz) = (x as f64 * 0.25, z as f64 * 0.25);
+        if let Some(fields) = &self.fields {
+            return (fields[0].sample(qx, qz), fields[1].sample(qx, qz));
+        }
         let sx = self.shift.sample(qx, 0.0, qz) * 4.0;
         let sz = self.shift.sample(qz, qx, 0.0) * 4.0;
         let (px, pz) = (qx + sx, qz + sz);
         (self.temperature.sample(px, 0.0, pz) as f32, self.vegetation.sample(px, 0.0, pz) as f32)
     }
 
+    /// The Nether router supplies temperature and humidity only.
+    pub(super) fn source_biome(&self, qx: i32, qz: i32, source: super::terrain::CustomBiomes) -> super::biome::Biome {
+        source.sample(IVec3::new(qx, 0, qz), || {
+            let (t, h) = self.climate(qx << 2, qz << 2);
+            [t, h, 0., 0., 0., 0.]
+        })
+    }
+
     /// The biome of quart column `(qx, qz)` (4×4 blocks), sampled at its
     /// corner block like Java's `Climate.Sampler`.
     pub fn quart(&self, qx: i32, qz: i32) -> NetherBiome {
+        if let Some(source) = self.source {
+            return self.source_biome(qx, qz, source).nether().expect("validated Nether biome");
+        }
         let (t, h) = self.climate(qx << 2, qz << 2);
         NetherBiome::select(t, h)
     }
@@ -307,6 +373,15 @@ impl NetherBiomeSource {
     /// (2026-11-30 performance work: generation 7's surface rules ask this
     /// of every block, and each label costs four noise samples).
     pub fn zoomed(&self, x: i32, y: i32, z: i32) -> NetherBiome {
+        // The preset-only memo is keyed by seed. Explicit sources have
+        // their own level-aware memo shared with gameplay queries.
+        if let Some(source) = self.source {
+            if let Some(fixed) = source.terrain().fixed() {
+                return fixed.nether().expect("validated Nether biome");
+            }
+            let q = source.zoomed_quart(IVec3::new(x, y, z));
+            return self.quart(q.x, q.z);
+        }
         let (qx, qz) = ((x - 2) >> 2, (z - 2) >> 2);
         let around = [
             self.quart_memo(qx, qz),
@@ -355,6 +430,9 @@ impl NetherBiomeSource {
     /// Nearest column of `target`, searching rings of 32-block steps like
     /// Java's `/locate biome` horizontal step. The result keeps `origin.y`.
     pub fn nearest(&self, origin: IVec3, target: NetherBiome, max_blocks: i32) -> Option<IVec3> {
+        if self.source.is_some_and(|s| !s.terrain().possible().iter().any(|b| b.nether() == Some(target))) {
+            return None;
+        }
         let at = |p: IVec2| (self.biome(p.x, p.y) == target).then_some(IVec3::new(p.x, origin.y, p.y));
         let o = IVec2::new(origin.x, origin.z);
         if let Some(p) = at(o) {

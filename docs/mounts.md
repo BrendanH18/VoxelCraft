@@ -1,8 +1,8 @@
 # Boats and riding
 
 Craft a boat with five matching planks in a U (no shovel). Oak, spruce,
-birch, jungle, acacia, dark oak, mangrove, cherry and pale oak boats are
-available; bamboo makes a raft. Craft a chest variant with a boat and chest.
+birch, jungle, acacia, dark oak, mangrove, cherry, pale oak and poplar boats
+are available. Bamboo makes a raft. Craft a chest variant with a boat and chest.
 
 Use the item against water or an empty space over a surface. Use the boat
 to sit; movement keys paddle and sneak dismounts. Ordinary boats have two
@@ -48,11 +48,37 @@ Reference rules: [boats](https://minecraft.wiki/w/Boat),
 [chest boats](https://minecraft.wiki/w/Boat_with_Chest),
 [horses](https://minecraft.wiki/w/Horse), [striders](https://minecraft.wiki/w/Strider).
 
+## Summoning vehicles
+
+With commands enabled, summon a chest boat or raft with cargo in any of
+its 27 slots. Slots start at zero. This raft has three loaves in the last
+slot.
+
+```text
+/summon bamboo_chest_raft ~ ~ ~ {Items:[{Slot:26b,id:'minecraft:bread',count:3}]}
+```
+
+To use a poplar chest boat, change `bamboo_chest_raft` to
+`poplar_chest_boat`. You can also edit the cargo with `/item replace`.
+
+All seven minecarts support `/summon`. A spawner minecart looks for places
+to spawn its mob around the cart's current position. Put this one on a
+rail near a player with room for pigs to appear.
+
+```text
+/summon spawner_minecart ~ ~ ~ {SpawnData:{entity:{id:'minecraft:pig'}},Delay:20s,SpawnCount:1s}
+```
+
+The delay counts game ticks. The `s` marks a short integer in NBT.
+The cart needs a mob in `SpawnData` before it can spawn anything.
+See the [v1.15 summon record](verification/2026-12-24-v1.15-summon-objects.md)
+for supported fields and limitations.
+
 ## Animal mounts
 
 Use a saddle on an adult pig or strider, then use it to sit. Hold a carrot
 on a stick for pigs or warped fungus on a stick for striders; use starts a
-smooth boost lasting 7–49 seconds. Boosts use seven durability on a carrot
+smooth boost lasting 7–35 seconds. Boosts use seven durability on a carrot
 stick and one on a fungus stick. Striders retain their lava walking and
 shivering slowdown. Sneak dismounts onto a nearby clear position away from lava.
 
@@ -80,6 +106,17 @@ your inventory while riding to manage equipment/storage. The first slot is
 a saddle; only horses accept armor in the second slot. Donkey/mule storage
 starts in the third slot. Keyboard and controller menus enforce these rules;
 CLI `chest take/put <slot>` accesses targeted or ridden vehicle storage.
+
+With commands enabled, you can summon a tamed donkey carrying seven diamonds.
+
+```text
+/summon donkey ~ ~ ~ {Tame:1b,ChestedHorse:1b,Items:[{Slot:0b,id:'minecraft:diamond',count:7}]}
+```
+
+In `/summon` and `/data`, `Items` counts cargo from zero. Donkeys and mules
+use slots 0–14. A llama has three slots per point of `Strength`. Saddles and
+body gear go in `equipment`. [Structures saved with entities](verification/2026-12-24-v1.15-structure-mounts.md)
+keep the chest, its contents, taming and owner.
 
 Horse coats have seven colours and five marking patterns. Each has Java's
 random health (15–30), speed (0.1125–0.3375 attribute), and jump (0.4–1.0)

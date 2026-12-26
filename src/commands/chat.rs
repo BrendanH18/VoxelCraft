@@ -178,10 +178,9 @@ impl Server<'_> {
         let name = self.name(t);
         let text = match t {
             Target::Player(_) => return player_display(self.board(), &name),
-            Target::Entity(level, crate::entity::targets::Key::Mob(index)) => {
-                self.levels[level].entities.mobs.get(index).and_then(|m| m.name.text())
+            Target::Entity(level, key) => {
+                self.levels[level].target_map_data(key).and_then(|(data, _)| data.name.text())
             }
-            _ => None,
         }
         .unwrap_or_else(|| Text::plain(name.as_str()));
         entity_display(Some(self.board()), &self.type_of(t), self.holder_name(t).as_deref(), text)

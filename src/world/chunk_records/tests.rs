@@ -81,6 +81,104 @@ fn an_unloading_chunk_takes_what_it_owns_to_its_record_and_gets_it_back() {
 }
 
 #[test]
+fn restoring_an_unrelated_hive_neither_erases_nor_replays_a_pending_explosion() {
+    use crate::entity::{Ctx, Entities, PlayerId, bee::Occupant};
+    use crate::simulation::lighting::SpawnLight;
+    use crate::world::{bees::HIVE, terrain::Dimension};
+
+    let dir = temp("hive-anger");
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.load_test_column(IVec2::ZERO, GROUND);
+    w.load_test_column(IVec2::X, GROUND);
+    let p = IVec3::new(8, GROUND + 1, 5);
+    let far = p + 32 * IVec3::X;
+    w.set_block(far, HIVE);
+    assert!(w.bee_enter(far, Occupant::natural(15)));
+    w.unload_test_column(IVec2::X);
+    w.flush_regions().unwrap();
+
+    w.set_block(p, HIVE);
+    assert!(w.bee_enter(p, Occupant::natural(0)));
+    w.detonate(&[p], 4.0, true, true, false);
+    let pending = w.beehives_to_string();
+    w.load_test_column(IVec2::X, GROUND);
+    assert_eq!(w.beehive(far).unwrap().bees[0], Some(Occupant::natural(15)));
+    w.unload_test_column(IVec2::X);
+    w.flush_regions().unwrap();
+    assert_eq!(w.beehives_to_string(), pending);
+
+    let mut entities = Entities::new(31);
+    let (lo, hi) = crate::physics::Shape::new(0.3, 1.8).aabb(p.as_dvec3() + 2.0 * glam::DVec3::Z);
+    entities.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
+    let ctx = Ctx {
+        players: vec![],
+        spawn_light: SpawnLight::DAY,
+        daylight: 1.,
+        spawning: false,
+        raining: false,
+        dimension: Dimension::Overworld,
+    };
+    w.tick_beehives(&mut entities, 0.05, &ctx);
+    assert_eq!(entities.mobs.len(), 1);
+    assert_eq!(entities.mobs[0].bee_target_player(), Some(PlayerId::HOST));
+
+    // The far chunk was written while anger was pending in the near one.
+    entities.spawn(MobKind::Bee, p.as_dvec3());
+    w.load_test_column(IVec2::X, GROUND);
+    w.tick_beehives(&mut entities, 0.05, &ctx);
+    assert_eq!(entities.mobs.len(), 2);
+    assert_eq!(entities.mobs[1].bee_target_player(), None);
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn legacy_hive_records_append_local_events_in_order_and_ignore_foreign_anger() {
+    use crate::entity::bee::Occupant;
+
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let p = IVec3::new(8, GROUND + 1, 5);
+    let far = p + IVec3::X * 32;
+    let near = serde_json::json!({"released": [[p.to_array(), Occupant::natural(3).save()]]});
+    w.load_beehives(&near.to_string());
+    w.hive_hit_by_explosion(p);
+    let pending = w.beehives_to_string();
+
+    let bee = Occupant::natural(7);
+    let text = serde_json::json!({
+        "released": [[far.to_array(), bee.save()]],
+        "angered": [[0, p.to_array()], [0, far.to_array()], [1, far.to_array()]],
+    });
+    let record = ChunkRecord { state: vec![("beehives".into(), text.to_string())], ..Default::default() };
+    w.restore_record(chunk_of(far), record);
+    let merged: serde_json::Value = serde_json::from_str(&w.beehives_to_string()).unwrap();
+    assert_eq!(merged["angered"], serde_json::json!([[1, p.to_array()], [1, far.to_array()], [2, far.to_array()]]));
+
+    let mut saved = w.take_chunk_state(&|pos| pos == chunk_of(far), &|_| false);
+    assert_eq!(w.beehives_to_string(), pending);
+    let chunk = saved.remove(&chunk_of(far)).unwrap();
+    let (_, hive_text) = chunk.state.iter().find(|(k, _)| k == "beehives").unwrap();
+    let data: serde_json::Value = serde_json::from_str(hive_text).unwrap();
+    assert_eq!(data["released"], serde_json::json!([[far.to_array(), bee.save()]]));
+    assert_eq!(data["angered"], serde_json::json!([[0, far.to_array()], [1, far.to_array()]]));
+}
+
+#[test]
+fn a_blast_that_released_no_bees_still_belongs_to_its_chunk() {
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let p = IVec3::new(8, GROUND + 1, 5);
+    let empty = w.beehives_to_string();
+    w.hive_hit_by_explosion(p);
+    let pending = w.beehives_to_string();
+    let pos = chunk_of(p);
+    let mut saved = w.take_chunk_state(&|c| c == pos, &|_| false);
+    assert_eq!(w.beehives_to_string(), empty);
+    let record = ChunkRecord { state: saved.remove(&pos).unwrap().state, ..Default::default() };
+    w.restore_record(pos, record);
+    assert_eq!(w.beehives_to_string(), pending);
+}
+
+#[test]
 fn a_chunk_the_level_file_holds_ignores_its_records_older_state() {
     let dir = temp("owned");
     let mut w = world(&dir, Some(FxHashSet::default()));
@@ -295,4 +393,57 @@ fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
     assert_eq!(command(&w, p), None, "no block stands there");
     assert!(w.set_block(p, IMPULSE));
     assert_eq!(command(&w, p).as_deref(), Some(""));
+}
+
+#[test]
+fn jigsaw_records_restore_the_latest_placement_and_forget_removed_data() {
+    use crate::world::jigsaw_block::{Entity, Joint};
+    let dir = temp("jigsaw");
+    let p = IVec3::new(40, GROUND + 2, 5);
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.load_test_column(IVec2::X, GROUND);
+    assert!(w.set_block(p, Block::JIGSAW));
+    let old = Entity { name: "demo:old".into(), ..Entity::default() };
+    assert!(w.set_jigsaw(p, old.clone()));
+    let edited = p + IVec3::X;
+    assert!(w.set_block(edited, Block::JIGSAW));
+    assert!(w.set_jigsaw(edited, old.clone()));
+    w.save_records(Vec::new());
+    let (level, generation) = (w.jigsaws_to_string(), w.save_generation());
+    let owned = World::parse_region_chunks(&w.region_chunks_to_string());
+    w.set_block(p, Block::AIR);
+    assert!(w.jigsaw_block(p).is_none());
+    assert!(!w.set_jigsaw(p, old));
+    w.set_block(p, Block::JIGSAW);
+    assert_eq!(w.jigsaw_block(p), Some(&Entity::default()));
+    let current = Entity {
+        name: "demo:door".into(),
+        pool: "demo:rooms".into(),
+        target: "demo:entrance".into(),
+        final_state: "minecraft:oak_log[axis=x]".into(),
+        joint: Joint::Aligned,
+        selection_priority: -1,
+        placement_priority: 17,
+    };
+    assert!(w.set_jigsaw(p, current.clone()));
+    assert!(w.set_jigsaw(edited, current.clone()));
+    w.unload_test_column(IVec2::X);
+    assert!(!w.has_jigsaws());
+    w.flush_regions().unwrap();
+    drop(w);
+
+    // A crash before the level save must not resurrect the previous settings.
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    w.attach_regions(store, Some(owned), generation, true);
+    w.load_jigsaws(&level);
+    w.load_test_column(IVec2::X, GROUND);
+    assert_eq!(w.jigsaw_block(p), Some(&current));
+    assert_eq!(w.jigsaw_block(edited), Some(&current));
+    w.unload_test_column(IVec2::X);
+    w.flush_regions().unwrap();
+    w.load_test_column(IVec2::X, GROUND);
+    assert_eq!(w.jigsaw_block(p), Some(&current));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
 }

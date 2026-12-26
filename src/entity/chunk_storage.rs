@@ -44,9 +44,12 @@ pub(super) struct ChunkEntities {
     pub(super) potions: Vec<potion::ThrownPotion>,
     pub(super) thrown: Vec<thrown::Thrown>,
     pub(super) eyes: Vec<eye::EnderEye>,
+    pub(super) pearls: Vec<super::pearl::Pearl>,
+    pub(super) fangs: Vec<super::illager::Fang>,
     pub(super) fireballs: Vec<fireball::Fireball>,
     pub(super) tnt: Vec<tnt::PrimedTnt>,
     pub(super) decor: Vec<decor::Decor>,
+    pub(super) displays: Vec<super::display::DisplayEntity>,
     pub(super) tridents: Vec<super::trident::Trident>,
 }
 
@@ -61,9 +64,12 @@ impl ChunkEntities {
             + self.potions.len()
             + self.thrown.len()
             + self.eyes.len()
+            + self.pearls.len()
+            + self.fangs.len()
             + self.fireballs.len()
             + self.tnt.len()
             + self.decor.len()
+            + self.displays.len()
             + self.tridents.len()
     }
 }
@@ -126,15 +132,6 @@ fn count_away(map: &mut FxHashMap<Away, u32>, m: &Mob, add: bool) {
                 map.remove(&c);
             }
         }
-    }
-}
-
-/// R13b: the stored index's number for a dimension.
-fn dimension_code(d: Dimension) -> u8 {
-    match d {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
     }
 }
 
@@ -337,12 +334,13 @@ impl EntityStorage {
 /// v1.0 round 2 R1: the projectiles and primed TNT
 /// ([`super::saved_projectiles::KEYS`]) too, as Java's `EntityStorage`
 /// writes every saved entity of the chunk.
-pub const RECORD_KEYS: [&str; 26] = [
+pub const RECORD_KEYS: [&str; 29] = [
     "potion_clouds",
     "items",
     "orbs",
     "minecarts",
     "decor",
+    "displays",
     "villagers",
     "nether_mobs",
     "tridents",
@@ -368,6 +366,8 @@ pub const RECORD_KEYS: [&str; 26] = [
     "orb_uuids",
     "decor_uuids",
     "minecart_uuids",
+    "unowned_pearls",
+    "evoker_fangs",
 ];
 
 /// The claims `village_upkeep` counts for a villager.
@@ -413,13 +413,15 @@ impl Entities {
         // Normally done before the level file loaded (`recover_ids`).
         self.recover_ids(world);
         self.drop_superseded();
-        for (_, batches) in world.take_entity_records() {
-            self.restore_batches(batches);
-        }
-        for chunk in world.take_entity_loads() {
-            self.restore_chunk(chunk);
-        }
+        let restored = self.restore_loaded_chunks(world);
+        // The projectile and its owner may be heading for different
+        // region records. Capture their UUID while both are still here.
+        self.capture_mob_references();
+        let mobs = self.mobs.len();
         self.store_unloaded(world);
+        if restored || self.mobs.len() != mobs {
+            self.refresh_mob_references();
+        }
         // v1.0 Track 3b: with region storage, stored entities go on to their
         // chunk's record (Java's `EntityStorage.storeEntities`).
         if world.writes_records() {
@@ -429,6 +431,34 @@ impl Entities {
             world.store_entities(batches);
         }
         self.tell_mods(true);
+    }
+
+    /// Make entities from a synchronously opened chunk visible to the
+    /// next selector and to UUID checks. The current command batch can
+    /// hold indices into any live list, so only append here. The ordinary
+    /// sync pass handles unloads and recovery outside the batch.
+    pub(crate) fn load_command_entities(&mut self, world: &mut World) {
+        if world.has_entity_loads() {
+            self.tell_mods(false);
+            if self.restore_loaded_chunks(world) {
+                self.refresh_mob_references();
+            }
+            self.tell_mods(true);
+        }
+    }
+
+    fn restore_loaded_chunks(&mut self, world: &mut World) -> bool {
+        let mut restored = false;
+        for (_, batches) in world.take_entity_records() {
+            restored |= !batches.is_empty();
+            self.restore_batches(batches);
+        }
+        let stored = self.storage.len;
+        for chunk in world.take_entity_loads() {
+            self.restore_chunk(chunk);
+        }
+        restored |= self.storage.len != stored;
+        restored
     }
 
     /// Reads the mob uids and cart ids saved in the region records written
@@ -545,11 +575,14 @@ impl Entities {
             scratch.minecarts = ce.minecarts;
             scratch.clouds = ce.clouds;
             scratch.decor = ce.decor;
+            scratch.displays = ce.displays;
             scratch.tridents = ce.tridents;
             scratch.arrows = ce.arrows;
             scratch.potions = ce.potions;
             scratch.thrown = ce.thrown;
             scratch.eyes = ce.eyes;
+            scratch.pearls = ce.pearls;
+            scratch.fangs = ce.fangs;
             scratch.fireballs = ce.fireballs;
             scratch.tnt = ce.tnt;
             let mut props = std::collections::BTreeMap::new();
@@ -564,11 +597,14 @@ impl Entities {
             scratch.minecarts.clear();
             scratch.clouds.clear();
             scratch.decor.clear();
+            scratch.displays.clear();
             scratch.tridents.clear();
             scratch.arrows.clear();
             scratch.potions.clear();
             scratch.thrown.clear();
             scratch.eyes.clear();
+            scratch.pearls.clear();
+            scratch.fangs.clear();
             scratch.fireballs.clear();
             scratch.tnt.clear();
             if !batch.is_empty() {
@@ -605,11 +641,14 @@ impl Entities {
             self.minecarts.append(&mut scratch.minecarts);
             self.clouds.append(&mut scratch.clouds);
             self.decor.append(&mut scratch.decor);
+            self.displays.append(&mut scratch.displays);
             self.tridents.append(&mut scratch.tridents);
             self.arrows.append(&mut scratch.arrows);
             self.potions.append(&mut scratch.potions);
             self.thrown.append(&mut scratch.thrown);
             self.eyes.append(&mut scratch.eyes);
+            self.pearls.append(&mut scratch.pearls);
+            self.fangs.append(&mut scratch.fangs);
             self.fireballs.append(&mut scratch.fireballs);
             self.tnt.append(&mut scratch.tnt);
             self.fireworks.append(&mut scratch.fireworks);
@@ -632,7 +671,8 @@ impl Entities {
         // R13b: "A" entries are tickets in other dimensions: the dimension,
         // the kind, the POI (older games skip them).
         for ((d, c), n) in &self.storage.disk.away {
-            claims.push(format!("A{},{},{}x{n}", dimension_code(*d), c.kind, pos(&c.pos)));
+            let code = d.builtin_code().map_or_else(|| d.name().to_owned(), |i| i.to_string());
+            claims.push(format!("A{code},{},{}x{n}", c.kind, pos(&c.pos)));
         }
         let mut uids: Vec<u32> = self.storage.disk_creakings.iter().copied().collect();
         uids.sort_unstable();
@@ -651,20 +691,28 @@ impl Entities {
                 }
                 continue;
             }
-            let Some((at, n)) = rest.split_once('x') else { continue };
-            let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
+            // A resource key such as example:box may itself contain x.
+            let Some((at, n)) = rest.rsplit_once('x') else { continue };
             if kind == "A" {
-                let (&[d, k, x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
-                let d = match d {
-                    0 => Dimension::Overworld,
-                    1 => Dimension::Nether,
-                    2 => Dimension::End,
-                    _ => continue,
+                let Some((id, fields)) = at.split_once(',') else { continue };
+                let d = match id {
+                    "0" => Dimension::Overworld,
+                    "1" => Dimension::Nether,
+                    "2" => Dimension::End,
+                    _ => {
+                        let Some(d) = crate::world::custom_dimension::saved_reference(id) else { continue };
+                        d
+                    }
                 };
+                let Ok(fields) = fields.split(',').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>() else {
+                    continue;
+                };
+                let (&[k, x, y, z], Ok(n)) = (&fields[..], n.parse::<u32>()) else { continue };
                 let claim = super::villager_poi::AwayClaim { kind: k.clamp(0, 2) as u8, pos: IVec3::new(x, y, z) };
                 *self.storage.disk.away.entry((d, claim)).or_default() += n.min(64);
                 continue;
             }
+            let c: Vec<i32> = at.split(',').filter_map(|v| v.parse().ok()).collect();
             let (&[x, y, z], Ok(n)) = (&c[..], n.parse::<u32>()) else { continue };
             let p = Some(IVec3::new(x, y, z));
             for _ in 0..n.min(64) {
@@ -724,9 +772,12 @@ impl Entities {
         self.clouds.extend(c.clouds);
         self.thrown.extend(c.thrown);
         self.eyes.extend(c.eyes);
+        self.pearls.extend(c.pearls);
+        self.fangs.extend(c.fangs);
         self.fireballs.extend(c.fireballs);
         self.tnt.extend(c.tnt);
         self.decor.extend(c.decor);
+        self.displays.extend(c.displays);
         self.tridents.extend(c.tridents);
     }
 
@@ -805,9 +856,17 @@ impl Entities {
         unload(&mut self.potions, |e| away(e.pos), |chunk, e| storage.entry(chunk).potions.push(e));
         unload(&mut self.thrown, |e| away(e.pos), |chunk, e| storage.entry(chunk).thrown.push(e));
         unload(&mut self.eyes, |e| away(e.pos), |chunk, e| storage.entry(chunk).eyes.push(e));
+        // A player's pearls keep their own tickets and travel with player data.
+        unload(
+            &mut self.pearls,
+            |e| if e.owner.is_none() { away(e.pos) } else { None },
+            |chunk, e| storage.entry(chunk).pearls.push(e),
+        );
+        unload(&mut self.fangs, |e| away(e.pos), |chunk, e| storage.entry(chunk).fangs.push(e));
         unload(&mut self.fireballs, |e| away(e.pos), |chunk, e| storage.entry(chunk).fireballs.push(e));
         unload(&mut self.tnt, |e| away(e.pos), |chunk, e| storage.entry(chunk).tnt.push(e));
         unload(&mut self.tridents, |e| away(e.pos), |chunk, e| storage.entry(chunk).tridents.push(e));
+        unload(&mut self.displays, |e| away(e.pos), |chunk, e| storage.entry(chunk).displays.push(e));
         // Hanging decorations belong to the cell they hang in.
         unload(
             &mut self.decor,
@@ -960,6 +1019,31 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_in_a_stored_chunk_finds_its_returning_shooter_by_uuid() {
+        use crate::entity::Arrow;
+        use crate::simulation::damage::Cause;
+        let column = IVec2::new(2, 0);
+        let mut w = world([IVec2::ZERO, column]);
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, at(4.5, 5.5));
+        e.ensure_mob_ids();
+        let uid = e.mobs[0].uid;
+        e.arrows.push(Arrow::mob_shot(at(70.5, 5.5), DVec3::X, Cause::ARROW, uid));
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        assert!(e.arrows.is_empty());
+        assert!(e.mobs[0].uuid.is_some());
+        // Its shooter returned to the level while the arrow was unloaded.
+        e.mobs[0].uid = 0;
+        e.ensure_mob_ids();
+        assert_ne!(e.mobs[0].uid, uid);
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.arrows[0].origin_uuid, e.mobs[0].uuid);
+        assert_eq!(e.arrows[0].shooter, Some(e.mobs[0].uid));
+    }
+
+    #[test]
     fn unloading_a_chunk_stores_its_entities_and_reloading_restores_them_unchanged() {
         let columns = || (-1..=2).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z)));
         let mut w = world(columns());
@@ -1017,6 +1101,93 @@ mod tests {
         assert!(damage.is_empty());
         w.attach_regions(store, Some(Default::default()), 0, true);
         w
+    }
+
+    #[test]
+    fn display_entities_travel_with_their_region_not_the_level_or_a_sibling_chunk() {
+        use crate::entity::display::Kind;
+        let dir = std::env::temp_dir().join(format!("voxelcraft-display-regions-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let mut w = region_world(&dir, [IVec2::ZERO, column]);
+        let mut e = Entities::new(21);
+        for kind in Kind::ALL {
+            e.spawn_display(kind, at(65.5, 9.5));
+        }
+        let crate::nbt::Tag::Compound(edit) =
+            crate::nbt::parse(r#"{Tags:["cue"],data:{phase:9},attack:{timestamp:512L,player:[I;1,2,3,4]},width:2f}"#)
+                .unwrap()
+        else {
+            panic!()
+        };
+        for display in &mut e.displays {
+            display.apply(&edit, None, true);
+        }
+        let ids: Vec<_> = e.displays.iter().map(|display| display.uuid).collect();
+        let mut before = BTreeMap::new();
+        e.save_props(&mut before);
+        e.sync_chunk_entities(&mut w);
+        w.unload_test_column(column);
+        e.sync_chunk_entities(&mut w);
+        w.flush_regions().unwrap();
+        assert!(e.displays.is_empty() && e.stored_entities() == 0);
+        let mut saved = BTreeMap::new();
+        e.save_props(&mut saved);
+        assert!(!saved.contains_key("displays"));
+        assert!(ids.iter().all(|&id| e.find_uuid(id).is_none()));
+
+        w.load_test_column(column, GROUND);
+        e.sync_chunk_entities(&mut w);
+        e.sync_chunk_entities(&mut w);
+        assert_eq!(e.displays.len(), ids.len());
+        assert!(ids.iter().all(|&id| e.find_uuid(id).is_some()));
+        e.save_props(&mut saved);
+        assert_eq!(saved["displays"], before["displays"]);
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_command_pearl_and_fangs_follow_the_chunk_while_player_pearls_stay_live() {
+        use crate::entity::{holder::Uuid, illager::Fang, pearl::Pearl};
+        let dir = std::env::temp_dir().join(format!("voxelcraft-summon-chunk-{}", std::process::id()));
+        let column = IVec2::new(2, 0);
+        let pos = at(70.5, 18.5);
+        for disk in [false, true] {
+            let mut w = if disk { region_world(&dir, [column]) } else { world([column]) };
+            let mut e = Entities::new(5);
+            let mut player = Pearl::unowned(pos);
+            player.owner = Some(PlayerId::HOST);
+            e.pearls.push(player);
+            e.pearls.push(Pearl::unowned(pos));
+            e.pearls[1].identity.uuid = Uuid(11);
+            e.fangs.push(Fang::new(pos, 0., 250, 0));
+            e.fangs[0].identity.uuid = Uuid(12);
+            e.sync_chunk_entities(&mut w);
+            w.unload_test_column(column);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.pearls.len(), 1);
+            assert_eq!(e.pearls[0].owner, Some(PlayerId::HOST));
+            assert!(e.fangs.is_empty());
+            let mut saved = BTreeMap::new();
+            e.save_props(&mut saved);
+            for key in ["unowned_pearls", "evoker_fangs"] {
+                assert_eq!(saved.contains_key(key), !disk, "{key}");
+            }
+            if disk {
+                w.flush_regions().unwrap();
+            } else {
+                let mut holders = FxHashSet::default();
+                e.holder_uuids(&mut holders);
+                assert!(holders.contains(&Uuid(11)) && holders.contains(&Uuid(12)));
+            }
+            w.load_test_column(column, GROUND);
+            e.sync_chunk_entities(&mut w);
+            assert_eq!(e.pearls.len(), 2);
+            assert_eq!(e.pearls[1].identity.uuid, Uuid(11));
+            assert_eq!(e.fangs.len(), 1);
+            assert_eq!((e.fangs[0].identity.uuid, e.fangs[0].warmup), (Uuid(12), 250));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

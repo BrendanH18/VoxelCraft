@@ -9,6 +9,9 @@ use voxelcraft::simulation::effects::Effect;
 
 use crate::app::pad_menu::Menu;
 use crate::app::{Container, Game, lan};
+use crate::entity::Entities;
+use crate::world::World;
+use crate::world::terrain::Dimension;
 
 /// Java's `Entity.getMaxAirSupply`, in ticks.
 const MAX_AIR: i32 = 300;
@@ -50,8 +53,7 @@ impl Game {
         self.followed().position(|(n, _)| n == name).map_or(0, |i| i + 1)
     }
 
-    /// Whether a player belongs to this window, with a view or, while they
-    /// are in another level, without.
+    /// Whether a player belongs to this window, including while travelling.
     pub(super) fn sits_here(&self, name: &str) -> bool {
         name == self.lan.profile || self.split.follow.iter().any(|n| n == name)
     }
@@ -83,11 +85,22 @@ impl Game {
             screen: self.screen_name(),
             hud: self.show_hud,
             debug: self.show_debug,
-            player: self.player_view(&self.session, self.body.actions.selected),
+            player: self.player_view(&self.session, self.body.actions.selected, self.host_dimension_now(), false),
         }];
         let views = self.viewports();
         for ((name, bot), v) in self.followed().zip(views.iter().skip(1)) {
             let scale = self.view_scale((v.width, v.height));
+            let trip = self.player_trips.iter().find(|t| t.name == *name);
+            let level = trip.map_or_else(
+                || {
+                    self.levels
+                        .iter()
+                        .chain(&self.across.held)
+                        .find(|l| l.players.contains_key(name))
+                        .map_or(self.dimension, |l| l.dimension)
+                },
+                |t| t.to,
+            );
             seats.push(Seat {
                 name: name.clone(),
                 size: size((v.width, v.height), scale),
@@ -95,7 +108,7 @@ impl Game {
                 screen: self.pad_menu(name).map(pad_screen_name),
                 hud: self.show_hud,
                 debug: false,
-                player: self.player_view(&bot.agent.session, bot.agent.selected),
+                player: self.player_view(&bot.agent.session, bot.agent.selected, level, trip.is_some()),
             });
         }
         let host = self.lan.client.as_ref().map(|c| c.peer_address().map(|a| a.to_string()).unwrap_or_default());
@@ -108,12 +121,22 @@ impl Game {
         }
     }
 
-    fn player_view(&self, s: &PlayerSession, selected: usize) -> PlayerView {
+    fn player_view(&self, s: &PlayerSession, selected: usize, level: Dimension, travelling: bool) -> PlayerView {
         let v = &s.vitals;
         // The F3 screen's lines go by the same rule (`debug_ui`).
-        let reduced = self.gamerules.bool("reduced_debug_info");
+        let place = if travelling || self.gamerules.bool("reduced_debug_info") {
+            None
+        } else if level == self.dimension {
+            Some(self.player_place(s, selected, &self.world, &self.mobs.entities))
+        } else {
+            self.levels
+                .iter()
+                .chain(&self.across.held)
+                .find(|l| l.dimension == level)
+                .map(|l| self.player_place(s, selected, &l.world, &l.entities))
+        };
         PlayerView {
-            level: self.dimension,
+            level,
             game_mode: s.mode.name(),
             health: v.health,
             max_health: v.max_health(),
@@ -127,37 +150,37 @@ impl Game {
             selected,
             held: s.inventory.get(selected),
             offhand: s.inventory.offhand,
-            place: (!reduced).then(|| self.player_place(s)),
+            place,
         }
     }
 
-    fn player_place(&self, s: &PlayerSession) -> Place {
+    fn player_place(&self, s: &PlayerSession, selected: usize, world: &World, entities: &Entities) -> Place {
         let pos = s.player.pos;
         let feet: IVec3 = pos.floor().as_ivec3();
-        let target_block = s.block_target(&self.world).and_then(|(p, _)| Some((p, self.world.get_block(p)?)));
+        let target_block = s.block_target_with(world, selected).and_then(|(p, _)| Some((p, world.get_block(p)?)));
         Place {
             pos,
             rotation: s.player.java_rotation(),
-            biome: self.world.is_loaded(feet).then(|| format!("minecraft:{}", self.world.biome_name_at(feet))),
-            light: (self.world.block_light(feet), self.world.sky_light(feet).unwrap_or(0)),
+            biome: world.is_loaded(feet).then(|| format!("minecraft:{}", world.biome_name_at(feet))),
+            light: (world.block_light(feet), world.sky_light(feet).unwrap_or(0)),
             day_time: self.day_ticks(),
             target_block,
-            target_entity: self.seen_entity(s, target_block.map(|(p, _)| p)),
+            target_entity: self.seen_entity(s, entities, target_block.map(|(p, _)| p)),
         }
     }
 
     /// The type and name of the mob or player under a crosshair, in reach
     /// and in front of the block it points at. One that can't be seen isn't
     /// given away.
-    fn seen_entity(&self, s: &PlayerSession, block: Option<IVec3>) -> Option<(String, String)> {
+    fn seen_entity(&self, s: &PlayerSession, entities: &Entities, block: Option<IVec3>) -> Option<(String, String)> {
         let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
         let reach = s.entity_reach();
         let wall = block
             .and_then(|b| crate::physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + glam::DVec3::ONE))
             .map_or(reach, |d| d.min(reach));
-        if let Some((i, _)) = self.mobs.entities.raycast(eye, dir, wall) {
-            let m = &self.mobs.entities.mobs[i];
-            if m.effects.has(Effect::Invisibility) {
+        if let Some((i, _)) = entities.raycast(eye, dir, wall) {
+            let m = &entities.mobs[i];
+            if m.invisible() {
                 return None;
             }
             let kind = m
@@ -166,7 +189,7 @@ impl Game {
             return Some((kind, m.shown_name()));
         }
         // Players are only a target where they can be fought.
-        if !std::ptr::eq(s, &self.session) {
+        if !std::ptr::eq(s, &self.session) || self.unattended {
             return None;
         }
         let who = self.lan_player_target(&lan::PlayerRef::Host)?;

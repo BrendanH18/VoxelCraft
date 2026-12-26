@@ -61,7 +61,8 @@ pub fn own(event: &str) -> Option<Sound> {
         }
         out
     });
-    sounds.get(event.strip_prefix("minecraft:")?).copied()
+    let java = event.strip_prefix("minecraft:")?;
+    sounds.get(java).copied().or_else(|| super::ambience::fallback(java))
 }
 
 /// What [`PackSounds::pick`] chose.

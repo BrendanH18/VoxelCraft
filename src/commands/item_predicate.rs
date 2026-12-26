@@ -236,6 +236,11 @@ fn term(r: &mut Reader) -> Parse<Term> {
         let value = tag(r)?;
         if short == "count" {
             Test::Count(bounds(r, &full, &value, false)?)
+        } else if short == "debug_stick_state" {
+            match own::debug_stick_state(&value) {
+                Ok(map) => Test::Equals(full, serde_json::json!(map)),
+                Err(e) => return r.error_at(at, format!("Malformed '{full}' component: '{e}'")),
+            }
         } else if component {
             Test::Equals(full, value)
         } else {
@@ -344,4 +349,30 @@ fn value(stack: &Stack, id: &str) -> Option<Value> {
 /// Every group has a passing term.
 pub fn matches(conditions: &Conditions, stack: &Stack) -> bool {
     conditions.iter().all(|group| group.iter().any(|t| t.matches(stack)))
+}
+
+#[test]
+fn debug_stick_predicates_and_stack_tags_use_the_same_block_ids() {
+    use super::entity_nbt::{stack_from_tag, stack_tag};
+    use crate::agent::item_argument;
+
+    let plain = item_argument::parse("debug_stick").unwrap();
+    let selected = item_argument::parse("debug_stick[debug_stick_state={oak_log:axis}]").unwrap();
+    let removed = item_argument::parse("debug_stick[!debug_stick_state]").unwrap();
+    for stack in [plain, selected, removed] {
+        assert_eq!(stack_from_tag(&stack_tag(&stack)), Some(stack));
+    }
+    let tag = stack_tag(&selected);
+    let map = tag.compound("components").unwrap().compound("minecraft:debug_stick_state").unwrap();
+    assert_eq!(map.string("minecraft:oak_log"), Some("axis"));
+    for (predicate, want) in [
+        ("[debug_stick_state]", [true, true, false]),
+        ("[debug_stick_state={}]", [true, false, false]),
+        ("[debug_stick_state={oak_log:axis}]", [false, true, false]),
+        (r#"[minecraft:debug_stick_state={"minecraft:oak_log":"axis"}]"#, [false, true, false]),
+    ] {
+        let conditions = parse(&mut Reader::quiet(predicate)).unwrap();
+        assert_eq!([plain, selected, removed].map(|s| matches(&conditions, &s)), want);
+    }
+    assert!(parse(&mut Reader::quiet("[debug_stick_state={stone:lit}]")).is_err());
 }

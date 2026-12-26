@@ -127,7 +127,7 @@ impl Entities {
             let was_scared = m.armadillo.as_deref().is_some_and(State::scared);
             m.roll_up();
             // R16b: `rollUp`'s `ARMADILLO_ROLL`.
-            if !was_scared {
+            if !was_scared && !m.silent() {
                 let pos = m.pos;
                 self.pending_sounds
                     .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloRoll), pos });
@@ -148,8 +148,10 @@ impl Entities {
             None => self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2),
         }
         // R16b: `ARMADILLO_BRUSH`.
-        self.pending_sounds
-            .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
+        if !self.mobs[index].silent() {
+            self.pending_sounds
+                .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
+        }
         // `Armadillo.brushOffScute`: `entity_interact` from the armadillo.
         self.post_mob_event(index, crate::world::vibration::GameEvent::EntityInteract);
         true
@@ -170,6 +172,7 @@ impl Entities {
             if self.mobs[i].armadillo.is_none() || !self.mobs[i].alive() || !self.mobs[i].simulation_active {
                 continue;
             }
+            let start = events.len();
             let stay = self.mobs[i].can_stay_rolled(w);
             let mut s = self.mobs[i].armadillo.take().unwrap();
             s.carry += dt.max(0.0);
@@ -302,6 +305,7 @@ impl Entities {
                 }
             }
             self.mobs[i].armadillo = Some(s);
+            self.mobs[i].filter_sounds(events, start);
         }
     }
 }

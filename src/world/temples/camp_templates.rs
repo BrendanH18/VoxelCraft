@@ -414,7 +414,7 @@ fn pick_v12(g: &Generator, start: IVec2, seed: u64) -> Option<&'static CampBiome
         let biome = match biomes.iter().find(|(p, _)| *p == c) {
             Some(&(_, biome)) => biome,
             None => {
-                let biome = g.column(c.x, c.y).biome;
+                let biome = g.projected_biome(c.x, c.y, 0);
                 biomes.push((c, biome));
                 biome
             }
@@ -488,7 +488,7 @@ pub fn start_biome(g: &Generator, start: IVec2) -> Option<&'static CampBiome> {
         return pick_v12(g, start, camp_seed(g, start));
     }
     let at = start * 16 + IVec2::splat(4);
-    camp_of(g.column(at.x, at.y).biome)
+    camp_of(g.projected_biome(at.x, at.y, 0))
 }
 
 /// Lays out the camp starting in chunk `start`, or `None` where its biome
@@ -508,7 +508,7 @@ pub(super) fn build(g: &Generator, start: IVec2, seed: u64) -> Option<Built> {
     // `Structure.isValidBiome`: the biome at the start piece's centre.
     let first = placed.first()?;
     let centre = (first.bounds.min + first.bounds.max) / 2;
-    if camp_of(g.column(centre.x, centre.z).biome).map(|c| c.biome) != Some(camp.biome) {
+    if camp_of(g.projected_biome(centre.x, centre.z, 0)).map(|c| c.biome) != Some(camp.biome) {
         return None;
     }
     let mut bounds = placed.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b))?;

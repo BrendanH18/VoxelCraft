@@ -13,8 +13,9 @@
 
 use glam::DVec3;
 
-use super::mixer::{Command, MAX_INSTANCES, MAX_OTHERS};
+use super::mixer::{Command, LevelId, MAX_INSTANCES};
 use super::{Audio, Bank, Sound, SoundSource, Synth};
+use crate::world::terrain::Dimension;
 
 /// Which of Java's sound instance classes an instance is: with its owner's
 /// id, it names the instance from tick to tick.
@@ -38,13 +39,15 @@ pub enum Kind {
     RidingEntity,
     /// `SnifferSoundInstance`.
     Sniffer,
+    /// Local biome loop. Never sent as an entity instance.
+    Ambience,
 }
 
 /// One tick of a sound instance the game wants playing.
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
-    /// [`Instance::id`]: the same every tick while it plays.
-    pub id: u64,
+    /// The level and its local ID, the same every tick while it plays.
+    pub id: LevelId,
     pub sound: Sound,
     pub source: SoundSource,
     pub pos: DVec3,
@@ -70,9 +73,17 @@ impl Instance {
 
     /// A looping instance heard to its sound's distance, which may begin
     /// at any tick.
-    pub fn looping(kind: Kind, owner: u64, sound: Sound, pos: DVec3, volume: f32, pitch: f32) -> Self {
+    pub fn looping(
+        level: Dimension,
+        kind: Kind,
+        owner: u64,
+        sound: Sound,
+        pos: DVec3,
+        volume: f32,
+        pitch: f32,
+    ) -> Self {
         Instance {
-            id: Self::id(kind, owner),
+            id: (level, Self::id(kind, owner)),
             sound,
             source: sound.source(),
             pos,
@@ -87,7 +98,7 @@ impl Instance {
 
 #[derive(Clone, Copy)]
 struct Playing {
-    id: u64,
+    id: LevelId,
     range: f32,
     linear: bool,
     /// The tick it was last wanted and kept.
@@ -109,44 +120,26 @@ pub(super) struct Instances {
     /// caption every 10.
     ticks: u32,
     paused: bool,
-    /// The split-screen ears besides the listener, for choosing which
-    /// instances are heard.
-    others: [DVec3; MAX_OTHERS],
-    other_count: usize,
 }
 
 impl Default for Instances {
     fn default() -> Self {
-        Self {
-            playing: [None; MAX_INSTANCES],
-            ticks: 0,
-            paused: false,
-            others: [DVec3::ZERO; MAX_OTHERS],
-            other_count: 0,
-        }
+        Self { playing: [None; MAX_INSTANCES], ticks: 0, paused: false }
     }
 }
 
 impl Instances {
     /// v1.8 Track 6: `/stopsound` stops the playing instances of a
     /// category, of a sound, or of both (the mixer stops them sounding).
-    pub(super) fn silence(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+    pub(super) fn silence(&mut self, level: Dimension, source: Option<SoundSource>, sound: Option<Sound>) {
         for p in self.playing.iter_mut().flatten() {
-            if source.is_none_or(|s| s == p.source) && sound.is_none_or(|s| s == p.sound) {
+            if level == p.id.0 && source.is_none_or(|s| s == p.source) && sound.is_none_or(|s| s == p.sound) {
                 p.silenced = true;
             }
         }
     }
 
-    pub(super) fn set_others(&mut self, ears: impl Iterator<Item = DVec3>) {
-        self.other_count = 0;
-        for (slot, ear) in self.others.iter_mut().zip(ears) {
-            *slot = ear;
-            self.other_count += 1;
-        }
-    }
-
-    fn find(&self, id: u64) -> Option<usize> {
+    fn find(&self, id: LevelId) -> Option<usize> {
         self.playing.iter().position(|p| p.is_some_and(|p| p.id == id))
     }
 
@@ -164,12 +157,13 @@ fn range(sound: Sound, volume: f32) -> f32 {
 
 /// A rough loudness of `inst` at the nearest ear, to choose which to keep
 /// when more are wanted than fit: 0 out of range.
-fn loudness(inst: &Instance, range: f32, linear: bool, ears: &[DVec3]) -> f32 {
+fn loudness(inst: &Instance, range: f32, linear: bool, ears: &[(Dimension, DVec3)]) -> f32 {
     let volume = inst.volume.clamp(0.0, 1.0);
+    let mut matching = ears.iter().filter(|(level, _)| *level == inst.id.0);
     if !linear {
-        return volume.max(1e-3);
+        return if matching.next().is_some() { volume.max(1e-3) } else { 0.0 };
     }
-    let nearest = ears.iter().map(|e| e.distance(inst.pos) as f32).fold(f32::INFINITY, f32::min);
+    let nearest = matching.map(|(_, e)| e.distance(inst.pos) as f32).fold(f32::INFINITY, f32::min);
     if nearest >= range {
         return 0.0;
     }
@@ -197,17 +191,13 @@ impl Audio {
             self.instances.playing = [None; MAX_INSTANCES];
             return;
         }
-        let mut ears = [self.listener; MAX_OTHERS + 1];
-        let count = 1 + self.instances.other_count;
-        ears[1..count].copy_from_slice(&self.instances.others[..self.instances.other_count]);
-        let ears = &ears[..count];
         let score = |s: &Self, inst: &Instance| {
             let (range, linear, bonus) = match s.instances.find(inst.id).and_then(|i| s.instances.playing[i]) {
                 Some(p) => (p.range, p.linear, 1.5),
                 None if inst.starts => (range(inst.sound, inst.volume), inst.linear, 1.0),
                 None => return 0.0,
             };
-            loudness(inst, range, linear, ears) * bonus
+            loudness(inst, range, linear, &s.listeners[..s.listener_count]) * bonus
         };
         wanted.sort_unstable_by(|a, b| score(self, b).total_cmp(&score(self, a)));
         let kept = wanted.iter().take(MAX_INSTANCES).take_while(|inst| score(self, inst) > 0.0).count();
@@ -283,7 +273,7 @@ impl Audio {
     }
 
     fn caption_instance(&mut self, inst: &Instance) {
-        if self.show_subtitles && !self.muted {
+        if inst.id.0 == self.listeners[0].0 && self.show_subtitles && !self.muted {
             let time = self.clock.elapsed().as_secs_f64();
             self.subtitles.play(inst.sound, inst.pos, false, inst.volume, time);
         }
@@ -311,22 +301,67 @@ impl Audio {
 mod tests {
     use super::*;
 
+    #[test]
+    fn split_screen_selects_instances_and_stops_by_level() {
+        let (here, there) = (Dimension::Overworld, Dimension::Nether);
+        let mut audio = Audio::silent();
+        let (tx, rx) = crossbeam_channel::bounded(16);
+        audio.tx = Some(tx);
+        audio.bank = std::sync::Arc::new(Bank::uniform(vec![0.25; 32]));
+        let mut a = Instance::looping(here, Kind::Minecart, 7, Sound::Click, DVec3::ZERO, 1.0, 1.0);
+        let b = Instance::looping(there, Kind::Minecart, 7, Sound::Click, DVec3::ZERO, 1.0, 1.0);
+        let mut untracked = b;
+        untracked.linear = false;
+        assert_eq!(loudness(&untracked, 16.0, false, &[(here, DVec3::ZERO)]), 0.0);
+        let host = crate::player::Player::new(DVec3::ZERO);
+        let guest = crate::player::Player::new(DVec3::X * 100.0);
+        audio.listen([(here, &host), (there, &guest)]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Listeners { count: 2, .. })));
+        audio.tick_instances(&mut [a, b]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Instance { id, start: true, .. }) if id == a.id));
+        assert!(rx.is_empty(), "the Nether cart is far from its own listener");
+
+        audio.listen([(here, &host), (there, &host)]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Listeners { count: 2, .. })));
+        audio.tick_instances(&mut [a, b]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Instance { id, start: false, .. }) if id == a.id));
+        assert!(matches!(rx.try_recv(), Ok(Command::Instance { id, start: true, .. }) if id == b.id));
+        audio.stop(None, None);
+        assert!(matches!(rx.try_recv(), Ok(Command::Stop { level: Some(d), .. }) if d == here));
+        audio.tick_instances(&mut [a, b]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Instance { id, start: false, .. }) if id == b.id));
+        assert!(rx.is_empty(), "only the host's cart was silenced");
+
+        a.pos = DVec3::X * 100.0;
+        audio.tick_instances(&mut [a, b]);
+        assert!(matches!(rx.try_recv(), Ok(Command::Instance { id, .. }) if id == b.id));
+        assert!(matches!(rx.try_recv(), Ok(Command::StopInstance(id)) if id == a.id));
+        assert!(rx.is_empty());
+    }
+
     /// v1.8 Track 6: `/stopsound` silences the matching instances for as
     /// long as they stay wanted (Java's stopped instance isn't begun again).
     #[test]
     fn stopsound_silences_matching_instances() {
         let mut instances = Instances::default();
-        let playing =
-            |id, sound, source| Playing { id, range: 16.0, linear: true, seen: 0, sound, source, silenced: false };
+        let playing = |id, sound, source| Playing {
+            id: (Dimension::default(), id),
+            range: 16.0,
+            linear: true,
+            seen: 0,
+            sound,
+            source,
+            silenced: false,
+        };
         instances.playing[0] = Some(playing(1, Sound::Click, SoundSource::Neutral));
         instances.playing[1] = Some(playing(2, Sound::Thunder, SoundSource::Neutral));
         instances.playing[2] = Some(playing(3, Sound::Click, SoundSource::Players));
         let silenced = |i: &Instances| i.playing.iter().flatten().map(|p| p.silenced).collect::<Vec<_>>();
-        instances.silence(Some(SoundSource::Neutral), Some(Sound::Click));
+        instances.silence(Dimension::default(), Some(SoundSource::Neutral), Some(Sound::Click));
         assert_eq!(silenced(&instances), [true, false, false]);
-        instances.silence(None, Some(Sound::Thunder));
+        instances.silence(Dimension::default(), None, Some(Sound::Thunder));
         assert_eq!(silenced(&instances), [true, true, false]);
-        instances.silence(Some(SoundSource::Players), None);
+        instances.silence(Dimension::default(), Some(SoundSource::Players), None);
         assert_eq!(silenced(&instances), [true, true, true]);
     }
 }

@@ -141,11 +141,15 @@ impl Game {
                 self.admin_options(line)?
             }
             Some((root, _)) => {
-                let known = if matches!(root, "function" | "schedule" | "stopwatch" | "dialog" | "execute" | "return") {
-                    self.command_ids()
-                } else {
-                    Default::default()
-                };
+                let mut known =
+                    if matches!(root, "function" | "schedule" | "stopwatch" | "dialog" | "execute" | "return") {
+                        self.command_ids()
+                    } else {
+                        Default::default()
+                    };
+                if matches!(root, "place" | "execute" | "return") && line.split_whitespace().any(|w| w == "template") {
+                    known.generated_templates = self.data_packs.generated_templates();
+                }
                 let lan_guest = self.server.is_none() && matches!(caller, Caller::Guest(_));
                 let mut options =
                     voxelcraft::commands::suggestions_with(input, &self.command_players(), &known, level, lan_guest)
@@ -175,6 +179,7 @@ impl Game {
             function_tags: library.tag_ids().map(str::to_string).collect(),
             stopwatches: self.stopwatches.ids().map(str::to_string).collect(),
             dialogs: self.dialogs.registry.ids().map(str::to_string).collect(),
+            generated_templates: Default::default(),
         }
     }
 

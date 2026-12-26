@@ -18,14 +18,14 @@ pub fn rod_signal(b: Block, direction: IVec3, strong: bool) -> Option<u8> {
     rod(b).map(|c| if c.local >= 12 && (!strong || direction == -copper::rod_direction(c.local)) { 15 } else { 0 })
 }
 impl World {
-    pub(super) fn track_lightning_rod(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_lightning_rod(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
         let key = IVec2::new(p.x >> 5, p.z >> 5);
         if rod(new).is_some() {
             self.lightning.rods.entry(key).or_default().insert(p);
             // `LightningRodBlock.onPlace`: a powered rod placed where another
             // block was (not the same rod changing state) ticks in 8.
             let same = |c: Copper| rod(old).is_some_and(|o| o.stage == c.stage && o.waxed == c.waxed);
-            if rod(new).is_some_and(|c| c.local >= 12 && !same(c)) {
+            if on_place && rod(new).is_some_and(|c| c.local >= 12 && !same(c)) {
                 self.schedule_redstone(p, 8, 0);
             }
         } else if rod(old).is_some()

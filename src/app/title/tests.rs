@@ -669,6 +669,63 @@ fn world_icons_load_bounded_and_fall_back_safely() {
 }
 
 #[test]
+fn dimensions_offer_a_backup_and_ask_before_creating_a_world() {
+    let mut host = Host::new("dimensions");
+    let path = host.world("kept", "name=Studio\n", 1);
+    let packs = path.join("datapacks").join("workshop");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/datapacks/workshop");
+    let stem = "data/workshop/dimension/rooms/blue_floor.json";
+    for file in ["pack.mcmeta", stem] {
+        let dest = packs.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(example.join(file), dest).unwrap();
+    }
+    assert!(asks_first(&host.saves, "kept", &host.mods));
+    let mut stack = stack_at(&host);
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 3);
+    stack.nav(&mut host, Nav::Back, SIZE);
+    assert_eq!(stack.depth(), 2);
+    key(&mut stack, &mut host, KeyCode::Enter);
+    let backup = buttons(&stack, &host)[0].0;
+    assert!(click(&mut stack, &mut host, backup).is_none());
+    let (dir, _) = played(tick_until(&mut stack, &mut host, |_, _| false)).unwrap();
+    assert_eq!(dir, "kept");
+    assert_eq!(host_backups(&host), 1);
+
+    let world = worlds::summary(&host.saves, "kept").unwrap();
+    let mut stack = over_title(CreateWorld::recreate(&mut host, &world));
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    let no = buttons(&stack, &host)[1].0;
+    assert!(click(&mut stack, &mut host, no).is_none());
+    assert_eq!(stack.depth(), 2);
+    let create = stack.peek(&host, SIZE).0.slots.len() - 2;
+    assert!(click(&mut stack, &mut host, create).is_none());
+    let yes = buttons(&stack, &host)[0].0;
+    let (_, new) = played(click(&mut stack, &mut host, yes)).unwrap();
+    let choice = new.unwrap().data_packs.unwrap();
+    drop(stack);
+    assert!(choice.dir.join("workshop").join(stem).is_file(), "kept through cancellation");
+    std::fs::remove_dir_all(choice.dir).unwrap();
+
+    // Disabled packs contribute nothing. An installed mod can add a
+    // dimension even if the player never visited Select Data Packs.
+    let config = voxelcraft::datapack::DataPackConfig { disabled: vec!["file/workshop".into()], ..Default::default() };
+    std::fs::write(path.join("level.txt"), format!("seed=42\ndatapacks={}\n", config.serialize())).unwrap();
+    assert!(!asks_first(&host.saves, "kept", &host.mods));
+    host.mods = std::sync::Arc::new(voxelcraft::mods::Installed::load(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods"),
+    ));
+    assert!(asks_first(&host.saves, "kept", &host.mods));
+    let mut stack = over_title(CreateWorld::new());
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
+    assert_eq!(buttons(&stack, &host).len(), 2);
+    stack.nav(&mut host, Nav::Back, SIZE);
+    assert_eq!(stack.depth(), 2);
+}
+
+#[test]
 fn newer_worlds_warn_before_opening() {
     let mut host = Host::new("newer");
     three_worlds(&host);
@@ -1042,6 +1099,47 @@ fn optimize_world_upgrades_a_release_world_and_returns_to_the_list() {
     assert!(host.level("old").props.contains_key(voxelcraft::world::REGION_KEY));
     assert!(!host.root.join("backups").exists(), "no backup was asked for");
     assert!(host.toasts.is_empty());
+}
+
+/// The 300-pixel bar must fill to the last pixel even when a dimension's
+/// share is fractional. The two custom levels have no installed pack.
+#[test]
+fn optimize_world_draws_the_custom_share_after_the_built_in_levels() {
+    use crate::app::gui::style;
+    use crate::render::ui::SOLID;
+    use voxelcraft::optimize::{self, Stage};
+    use voxelcraft::world::region::{ChunkRecord, Patch, RegionStore};
+    use voxelcraft::world::terrain::Dimension;
+
+    let host = Host::new("optimize-custom-bar");
+    let world = host.world("sky", "", 0);
+    for (folder, count) in [("", 1), ("dimensions/away/sky", 2), ("dimensions/away/sky/reef", 4)] {
+        let (store, _) = RegionStore::open(world.join(folder).join("region"), true).unwrap();
+        store.queue((0..count).map(|i| {
+            let record = ChunkRecord { state: vec![("owner".into(), folder.into())], ..Default::default() };
+            (glam::IVec3::new(i, 0, 0), Patch::replace(record))
+        }));
+        store.flush().unwrap();
+    }
+    let job = optimize::start(world, false);
+    job.wait();
+    assert_eq!(job.stage(), Stage::Finished, "{job:?}");
+    assert_eq!((job.total(), job.skipped()), (7, 7));
+    let screen = super::optimize::OptimizeWorld::with_progress("sky", Default::default(), job);
+    let mut ui = Ui::with_scale(320.0, 240.0, 1.0);
+    screen.draw(&host, &mut ui, (320.0, 240.0), 0.0);
+    let bar = |colour| {
+        let q = ui
+            .verts
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .find(|q| q[0].layer == SOLID && q[0].color == style::argb(colour))
+            .unwrap();
+        [q[0].pos[0], q[1].pos[0]].map(|x| ((x + 1.0) * 160.0).round() as usize)
+    };
+    assert_eq!(bar(optimize::dimension_colour(Dimension::Overworld)), [10, 52]);
+    assert_eq!(bar(0xffdddddd), [52, 310]);
 }
 
 /// v1.1 Track 1 (#129): Cancel on the progress screen while a pre-1.0

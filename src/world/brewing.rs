@@ -188,6 +188,26 @@ pub fn is_fuel(item: Item) -> bool {
 }
 
 impl BrewingStand {
+    pub(crate) fn slots(&self) -> [Option<Stack>; 5] {
+        let [a, b, c] = self.bottles;
+        [a, b, c, self.ingredient, self.fuel]
+    }
+
+    /// A saved brew resumes with the reagent in slot 3. Recipe hints and
+    /// fractions of a tick belong to the previous stand.
+    pub(crate) fn from_inventory(slots: [Option<Stack>; 5], ticks: u16, fuel_left: u8) -> Self {
+        let [a, b, c, ingredient, fuel] = slots;
+        Self {
+            bottles: [a, b, c],
+            ingredient,
+            fuel,
+            brew_ticks: ticks,
+            fuel_left,
+            brewing: ingredient.filter(|_| ticks > 0).map(|s| s.item),
+            ..Self::default()
+        }
+    }
+
     /// Whether the ingredient would change at least one bottle.
     fn can_brew(&mut self) -> bool {
         let Some(ingredient) = self.ingredient else { return false };

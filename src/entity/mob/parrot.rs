@@ -449,7 +449,7 @@ impl Mob {
         // `getEffectiveGravity`: none under `NoGravity`; Slow Falling caps a
         // fall's at 0.01.
         let falling = dm.y <= 0.0;
-        let mut gravity = if self.goals.parrot.no_gravity { 0.0 } else { GRAVITY };
+        let mut gravity = if self.no_gravity() || self.goals.parrot.no_gravity { 0.0 } else { GRAVITY };
         if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
             gravity = gravity.min(0.01);
         }
@@ -539,12 +539,7 @@ impl crate::entity::Entities {
             let mut near = None;
             self.mob_index.visit(pos, 10.0, |j| {
                 let o = &self.mobs[j];
-                if near.is_some()
-                    || o.uid == uid
-                    || o.kind == MobKind::Parrot
-                    || !o.alive()
-                    || o.effects.has(crate::simulation::effects::Effect::Invisibility)
-                {
+                if near.is_some() || o.uid == uid || o.kind == MobKind::Parrot || !o.alive() || o.invisible() {
                     return;
                 }
                 let (a, b) = o.aabb();

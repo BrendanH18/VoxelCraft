@@ -57,12 +57,27 @@ impl Edges {
     /// Keep the compiled filter when the option is toggled or a world
     /// closes. Only the full-sized image and its bindings are transient.
     pub fn release(&mut self) {
-        self.targets.clear();
+        self.retain_views(0);
+    }
+
+    pub fn retain_views(&mut self, count: usize) {
+        self.targets.truncate(count);
+    }
+
+    pub fn reset(&mut self, slot: usize) {
+        if let Some(target) = self.targets.get_mut(slot) {
+            *target = None;
+        }
     }
 
     #[cfg(all(test, target_os = "linux"))]
     pub fn allocated(&self) -> bool {
-        !self.targets.is_empty()
+        self.targets.iter().any(Option::is_some)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn target(&self, slot: usize) -> Option<&wgpu::TextureView> {
+        Some(&self.targets.get(slot)?.as_ref()?.view)
     }
 
     pub fn prepare(

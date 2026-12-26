@@ -98,6 +98,7 @@ use winit::window::Window;
 use crate::mesh::{CROSS, CUTOUT, FACE_ORDER, MeshData, OPAQUE, PASSES, TRANSLUCENT};
 use crate::world::block::tex;
 use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
+use crate::world::terrain::Dimension;
 pub use block_model::{BlockModel, extent_y};
 pub use pack_textures::TICK as TEXTURE_TICK;
 pub use spectator_view::SpectatorEffect;
@@ -155,7 +156,7 @@ struct Globals {
     environment: [f32; 4],
     /// x: night vision strength 0..1, w: vertical angular pixel size.
     effects: [f32; 4],
-    /// rgb: `visual/ambient_light_color`; w: use the skyless dimension lightmap.
+    /// rgb: `visual/ambient_light_color`, w: inline dimension type.
     ambient: [f32; 4],
     /// Java 26.3's fog (`FogData`): environmental start and end on
     /// spherical distance, render-distance start and end on cylindrical.
@@ -177,9 +178,13 @@ struct Globals {
     /// reads: x: `BlockFactor`, y: `BossOverlayWorldDarkeningFactor`.
     /// z/w enable variation on the built-in grass side and lava only.
     lightmap: [f32; 4],
-    /// rgb: `visual/block_light_tint` (#FFD88C; no 26.3 dimension or biome
-    /// sets another).
+    /// rgb: `visual/block_light_tint`, w: Nether cardinal lighting.
     block_tint: [f32; 4],
+    night_vision_color: [f32; 4],
+    /// xyz: direction to the moon, w: phase.
+    moon: [f32; 4],
+    /// xy: rotation, z: brightness, w: use the dimension's sky attributes.
+    stars: [f32; 4],
     /// xyz: the way to the End's flash, w: its intensity (0 when none).
     end_flash: [f32; 4],
     sun_matrix: [[f32; 4]; 4],
@@ -305,6 +310,8 @@ pub const MAX_CRACKS: usize = 16;
 
 /// Everything the renderer needs to know about the current frame.
 pub struct FrameParams {
+    /// A remaining player can move into another player's split-screen slot.
+    pub viewer: crate::entity::PlayerId,
     /// Loaded mobs and drawn mob images (illusions can draw more than once).
     pub mob_counts: [usize; 2],
     /// The world is a Superflat one: its Overworld's sea and the void's
@@ -411,20 +418,19 @@ pub struct LightmapInputs {
     /// The End's flash (`EndFlashState`): the way to its sprite and its
     /// intensity, while one shows.
     pub end_flash: Option<[f32; 4]>,
+    /// Inline dimension types can set each sky angle independently.
+    pub celestials: Option<voxelcraft::atmosphere::Celestials>,
+    pub sky_flash: bool,
 }
 
 impl Default for LightmapInputs {
     fn default() -> Self {
-        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None }
+        Self { block_factor: BLOCK_FACTOR, boss_darkening: 0.0, end_flash: None, celestials: None, sky_flash: false }
     }
 }
 
 /// `LightmapRenderStateExtractor`'s base `blockFactor`.
 pub const BLOCK_FACTOR: f32 = 1.4;
-
-/// `visual/block_light_tint`'s default, `DimensionDefaults.BLOCK_LIGHT_TINT`
-/// (-10100, #FFD88C).
-const BLOCK_LIGHT_TINT: [f32; 3] = [1.0, 216.0 / 255.0, 140.0 / 255.0];
 
 /// The two numbers Darkness gives Java 26.3's lightmap.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -614,6 +620,24 @@ struct IconReadback {
     state: Arc<std::sync::atomic::AtomicU8>,
 }
 
+/// One level's resident terrain. Mesh indices and arena offsets are local
+/// to this store. Revisions are unique across all stores and their lifetimes.
+struct Terrain {
+    dimension: Dimension,
+    meshes: meshes::Meshes,
+    columns: horizon::Columns,
+    arena: arena::QuadArena,
+    mark: u64,
+    /// Count resident sections just once when two views share this level.
+    last_frame: u64,
+}
+
+impl Terrain {
+    fn new(dimension: Dimension, arena: arena::QuadArena) -> Self {
+        Self { dimension, meshes: Default::default(), columns: Default::default(), arena, mark: 0, last_frame: 0 }
+    }
+}
+
 pub struct Renderer {
     pub window: Arc<Window>,
     instance: wgpu::Instance,
@@ -698,10 +722,10 @@ pub struct Renderer {
     line_buf: wgpu::Buffer,
     ui_buf: wgpu::Buffer,
     ui_capacity: usize,
-    meshes: meshes::Meshes,
-    columns: horizon::Columns,
+    terrain: Terrain,
+    other_terrain: Vec<Terrain>,
+    view_slots: Vec<Option<(Dimension, crate::entity::PlayerId)>>,
     mesh_revision: u64,
-    arena: arena::QuadArena,
     vsync: bool,
     /// The Brightness option (Java's gamma), 0..1, for every lit pass.
     brightness: f32,
@@ -1320,11 +1344,11 @@ impl Renderer {
             line_buf,
             ui_buf,
             ui_capacity,
-            meshes: Default::default(),
+            terrain: Terrain::new(Dimension::Overworld, arena),
+            other_terrain: Vec::new(),
+            view_slots: Vec::new(),
             draws: draws::Draws::new(multi_draw),
-            columns: Default::default(),
             mesh_revision: 0,
-            arena,
             vsync,
             brightness: 0.5,
             stats: RenderStats::default(),
@@ -1423,7 +1447,7 @@ impl Renderer {
                 .map(|r| r.total_allocated_bytes)
                 .or_else(|| metal_allocated_bytes(self.backend, &self.adapter_name)),
             device_reserved: report.map(|r| r.total_reserved_bytes),
-            chunk_arena: (self.arena.used_bytes(), self.arena.capacity_bytes()),
+            chunk_arena: self.terrain_bytes(),
         }
     }
 
@@ -1548,7 +1572,7 @@ impl Renderer {
         if !self.panorama.loaded() {
             return false;
         }
-        let Some(mut frame) = self.begin_frame() else { return false };
+        let Some(frame) = self.begin_frame() else { return false };
         self.panorama.prepare(&self.queue, view, self.size());
         let blurred = view.blur > 0;
         if ui.len() > self.ui_capacity {
@@ -1631,7 +1655,8 @@ impl Renderer {
             Phase::Menu,
         );
         self.last_submission = self.queue.submit([encoder.finish(&mut self.stats, Some((0, 0)))]);
-        frame.views += 1;
+        // The panorama counts in the stats but uses no world slot. Retire
+        // the temporary sky's images once the panorama takes its place.
         self.stats.views = 1;
         self.stats.ui_vertices = ui.len();
         self.end_frame(frame);
@@ -1944,12 +1969,60 @@ impl Renderer {
         (self.config.width, self.config.height)
     }
 
-    pub fn upload_mesh(&mut self, pos: IVec3, mesh: MeshData) {
+    fn terrain_bytes(&self) -> (u64, u64) {
+        std::iter::once(&self.terrain)
+            .chain(&self.other_terrain)
+            .fold((0, 0), |(used, total), t| (used + t.arena.used_bytes(), total + t.arena.capacity_bytes()))
+    }
+
+    fn take_terrain_traffic(&mut self) -> (u64, u64) {
+        std::iter::once(&mut self.terrain).chain(&mut self.other_terrain).fold((0, 0), |(a, b), t| {
+            let (uploads, copies) = t.arena.take_traffic();
+            (a + uploads, b + copies)
+        })
+    }
+
+    /// Select once for an upload batch or a whole draw, keeping dimension
+    /// lookups out of the chunk and quad loops.
+    fn select_terrain(&mut self, dimension: Dimension) {
+        if self.terrain.dimension == dimension {
+            return;
+        }
+        if let Some(other) = self.other_terrain.iter_mut().find(|t| t.dimension == dimension) {
+            std::mem::swap(&mut self.terrain, other);
+        } else {
+            let new = Terrain::new(dimension, self.terrain.arena.sibling());
+            self.other_terrain.push(std::mem::replace(&mut self.terrain, new));
+        }
+    }
+
+    /// Called when the set of viewed levels is known, including after
+    /// travel. A dimension with its last view closed will remesh on return.
+    pub fn retain_terrain(&mut self, host: Dimension, others: &[Dimension]) {
+        self.select_terrain(host);
+        self.other_terrain.retain(|t| others.contains(&t.dimension));
+    }
+
+    pub fn sync_terrain(&mut self, world: &mut crate::world::World) {
+        self.select_terrain(world.generator.dimension);
+        if world.take_mesh_reset() {
+            // The last eye may have left and returned in a single frame.
+            self.terrain = Terrain::new(self.terrain.dimension, self.terrain.arena.sibling());
+        }
+        for (pos, mesh) in world.drain_mesh_updates() {
+            match mesh {
+                Some(mesh) => self.upload_mesh(pos, mesh),
+                None => self.remove_mesh(pos),
+            }
+        }
+    }
+
+    fn upload_mesh(&mut self, pos: IVec3, mesh: MeshData) {
         self.release_mesh(pos);
-        self.columns.install(pos);
-        for (part, slice) in self.arena.parts(&mesh).enumerate() {
+        self.terrain.columns.install(pos);
+        for (part, slice) in self.terrain.arena.parts(&mesh).enumerate() {
             let key = MeshKey { chunk: pos, part: part as u32 };
-            let alloc = self.arena.alloc(&self.device, &self.queue, &slice);
+            let alloc = self.terrain.arena.alloc(&self.device, &self.queue, &slice);
             let offsets = slice.offsets;
             let tints = (alloc.offset + slice.quads.len() as u32) * 4;
             let range = offsets[TRANSLUCENT * 6] as usize..offsets[(TRANSLUCENT + 1) * 6] as usize;
@@ -1958,7 +2031,8 @@ impl Renderer {
             water.bank_top = water::bank_top(&slice);
             let centres = slice.quads[range].iter().map(|q| self.pack_faces.centre(q)).collect();
             self.mesh_revision += 1;
-            self.meshes.insert(
+            self.terrain.mark = self.mesh_revision;
+            self.terrain.meshes.insert(
                 key,
                 ChunkMesh {
                     alloc,
@@ -1975,22 +2049,49 @@ impl Renderer {
         }
     }
 
+    /// Drop closed cameras' resources together. A new save (or LAN world)
+    /// can open on the same level, with the same camera, on the next frame.
+    fn retain_views(&mut self, count: usize) {
+        self.view_slots.truncate(count);
+        self.blends.truncate(count);
+        self.hue.retain_views(count);
+        self.lights.retain_views(count);
+        if let Some(post) = &mut self.post {
+            post.retain_views(count);
+        }
+        if let Some(edges) = &mut self.edges {
+            edges.retain_views(count);
+        }
+        if count == 0 {
+            // These bindings also own the last view's textures.
+            self.views.set_scene(&self.device, None);
+            self.views.set_hue(&self.device, None);
+            self.clouds.volume = None;
+            self.clear_sun();
+            self.clear_water();
+        } else {
+            self.sun.retain_views(count);
+            self.finish_water(count);
+        }
+    }
+
     /// Forgets every chunk mesh, entity and weather sheet (leaving a world).
     pub fn clear_world(&mut self) {
-        self.columns = Default::default();
-        self.meshes.clear();
+        self.other_terrain.clear();
+        self.retain_views(0);
+        self.terrain.dimension = Dimension::Overworld;
+        self.terrain.columns = Default::default();
+        self.terrain.meshes.clear();
         self.visible.clear();
-        self.blends.clear();
-        if let Some(edges) = &mut self.edges {
-            edges.release();
-        }
         self.portrait = None;
-        self.arena.clear();
+        self.terrain.arena.clear();
         self.set_entities(&Default::default(), None);
-        self.clear_sun();
-        self.clear_water();
-        self.hue.retain_views(0);
         self.set_weather(&[]);
+        self.leave_dimension();
+    }
+
+    /// Host travel invalidates the icon even if another eye stays behind.
+    pub fn leave_dimension(&mut self) {
         // v0.18 Track 7: an icon asked for or being read back belongs to the
         // world (or dimension) being left; nobody must write it. Counting the
         // cancel lets a capture still waiting for it try again.
@@ -2005,15 +2106,15 @@ impl Renderer {
         self.stats.visible = 0;
     }
 
-    pub fn remove_mesh(&mut self, pos: IVec3) {
-        self.columns.remove(pos);
+    fn remove_mesh(&mut self, pos: IVec3) {
+        self.terrain.columns.remove(pos);
         self.release_mesh(pos);
     }
 
     fn release_mesh(&mut self, pos: IVec3) {
         let mut key = MeshKey { chunk: pos, part: 0 };
-        while let Some(m) = self.meshes.remove(&key) {
-            self.arena.free(m.alloc, m.quads);
+        while let Some(m) = self.terrain.meshes.remove(&key) {
+            self.terrain.arena.free(m.alloc, m.quads);
             key.part += 1;
         }
     }
@@ -2070,7 +2171,7 @@ impl Renderer {
                 // visible frame must not inherit the whole minimized interval.
                 self.queue.submit([]);
                 let (buffers, textures) = self.queue.take_bytes();
-                let (chunks, copies) = self.arena.take_traffic();
+                let (chunks, copies) = self.take_terrain_traffic();
                 log::debug!(target:"voxelcraft::frames",
                     "Skipped frame: buffer_bytes={buffers} texture_bytes={textures} of_buffers_chunk_bytes={chunks} of_textures_animation_bytes={animation_bytes} arena_copy_bytes={copies}");
                 let _ = self.device.poll(wgpu::PollType::Poll);
@@ -2103,11 +2204,82 @@ impl Renderer {
         Some(Frame { surface: frame, indirect, view, ui_view, views: 0 })
     }
 
+    /// A slot's histories belong to one player in one dimension. Closing
+    /// a middle view shifts later players down even in the same level.
+    fn sync_view(&mut self, slot: usize, camera: Option<&FrameParams>) -> bool {
+        let identity = camera.map(|p| (p.dimension, p.viewer));
+        if self.view_slots.len() <= slot {
+            self.view_slots.resize(slot + 1, None);
+        }
+        if self.view_slots[slot] == identity {
+            return false;
+        }
+        self.view_slots[slot] = identity;
+        self.reset_sun(slot);
+        self.reset_water(slot);
+        self.hue.reset(slot);
+        self.lights.reset(slot);
+        if let Some(post) = &mut self.post {
+            post.change_level(slot, camera.map(|p| p.effects));
+        }
+        if identity.is_none()
+            && let Some(edges) = &mut self.edges
+        {
+            edges.reset(slot);
+        }
+        if let Some(order) = self.blends.get_mut(slot) {
+            *order = Default::default();
+        }
+        true
+    }
+
+    /// An extra player's slot stays in the layout while the destination
+    /// loads. It has no world from which to draw terrain or entities yet.
+    pub fn draw_panel(&mut self, frame: &mut Frame, slot: usize, vp: Viewport, ui: &[UiVertex]) {
+        debug_assert!(frame.views > 0);
+        self.sync_view(slot, None);
+        self.portrait_at = None;
+        self.upload_ui(ui);
+        let mut encoder = Recording::new(&self.device, self.gpu_timer.as_ref(), self.stats.passes);
+        self.ui_pass(&mut encoder, &frame.ui_view, "split panel", vp, 0..ui.len() as u32, Phase::Hud);
+        self.last_submission = self.queue.submit([encoder.finish(&mut self.stats, Some((slot, 0)))]);
+        self.stats.ui_vertices += ui.len();
+        self.stats.views += 1;
+        frame.views += 1;
+    }
+
+    fn upload_ui(&mut self, hud: &[UiVertex]) {
+        if hud.len() > self.ui_capacity {
+            self.ui_capacity = hud.len().next_power_of_two();
+            self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
+        }
+        if !hud.is_empty() {
+            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(hud));
+        }
+    }
+
     /// Draws one camera's view into `vp` (physical pixels). Each view is
     /// submitted on its own, so per-view buffers can be refilled between
     /// calls ([`Renderer::set_entities`], [`Renderer::set_weather`]). The
     /// first view of a frame clears the whole image.
     pub fn draw_view(&mut self, frame: &mut Frame, p: &FrameParams, vp: Viewport, world: Option<&crate::world::World>) {
+        let slot = frame.views;
+        self.draw_view_at(frame, slot, p, vp, world);
+    }
+
+    /// One slot per rectangle, even when views are grouped by level for
+    /// drawing. Draw slot zero first and every other slot once.
+    pub fn draw_view_at(
+        &mut self,
+        frame: &mut Frame,
+        slot: usize,
+        p: &FrameParams,
+        vp: Viewport,
+        world: Option<&crate::world::World>,
+    ) {
+        debug_assert_eq!(slot == 0, frame.views == 0);
+        self.select_terrain(p.dimension);
+        let changed = self.sync_view(slot, Some(p));
         let view = &frame.view;
         // Enhanced draws an HDR image of the view first (`post`).
         let effects = p.enhanced_graphics && self.effects_supported;
@@ -2124,7 +2296,7 @@ impl Renderer {
         let mut visible_sections = 0;
         let relative = |key: MeshKey| (key.chunk.as_dvec3() * size - p.camera).as_vec3();
         self.nearest.clear();
-        for (place, &key) in self.meshes.keys().iter().enumerate() {
+        for (place, &key) in self.terrain.meshes.keys().iter().enumerate() {
             resident_sections += usize::from(key.part == 0);
             let origin = relative(key);
             if frustum.intersects(origin, origin + Vec3::splat(size as f32)) {
@@ -2139,7 +2311,7 @@ impl Renderer {
         self.draws.clear();
         for (i, &number) in self.nearest.iter().enumerate() {
             let place = meshes::place(number);
-            let (key, mesh) = (self.meshes.keys()[place as usize], &self.meshes[place]);
+            let (key, mesh) = (self.terrain.meshes.keys()[place as usize], &self.terrain.meshes[place]);
             let origin = relative(key);
             let faces = facing_faces(origin);
             let dist2 = meshes::dist2(number);
@@ -2154,17 +2326,14 @@ impl Renderer {
             self.draws.push(Eye::View, mesh, i as u32, |kind| mesh.mask(faces, kind));
         }
         let cloud_offset = self.clouds.prepare(&self.device, &self.queue, p.camera, p.clouds);
+        let visual = p.dimension.visuals();
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             fog_color: [p.fog_color[0], p.fog_color[1], p.fog_color[2], 1.0],
             zenith_color: [p.zenith_color[0], p.zenith_color[1], p.zenith_color[2], 1.0],
             environment: [
-                match p.dimension {
-                    crate::world::terrain::Dimension::Overworld => 0.0,
-                    crate::world::terrain::Dimension::Nether => 1.0,
-                    crate::world::terrain::Dimension::End => 2.0,
-                },
+                f32::from(p.dimension.skybox().builtin_code().unwrap_or_default()),
                 f32::from(p.enhanced_graphics),
                 p.camera.x.rem_euclid(128.0) as f32,
                 p.camera.z.rem_euclid(128.0) as f32,
@@ -2180,7 +2349,7 @@ impl Renderer {
             ],
             ambient: {
                 let [r, g, b] = p.dimension.ambient_light_color();
-                [r, g, b, if p.dimension.has_sky() { 0.0 } else { 1.0 }]
+                [r, g, b, f32::from(visual.inline)]
             },
             clouds: [cloud_offset[0], cloud_offset[1], cloud_offset[2], 0.0],
             fog: [p.fog_start, p.fog_end, p.fog_render[0], p.fog_render[1]],
@@ -2201,7 +2370,25 @@ impl Renderer {
                 f32::from(p.enhanced_graphics && self.pack_art.average(tex::GRASS_SIDE).is_none()),
                 f32::from(p.enhanced_graphics && self.pack_art.average(tex::LAVA).is_none()),
             ],
-            block_tint: [BLOCK_LIGHT_TINT[0], BLOCK_LIGHT_TINT[1], BLOCK_LIGHT_TINT[2], 0.0],
+            block_tint: {
+                let [r, g, b] = visual.block_light_tint;
+                [r, g, b, f32::from(visual.nether_cardinal_light)]
+            },
+            night_vision_color: {
+                let [r, g, b] = visual.night_vision_color;
+                [r, g, b, 0.0]
+            },
+            moon: p.lightmap.celestials.map_or_else(
+                || (-p.sun_dir).extend(0.0).to_array(),
+                |c| [c.moon[0], c.moon[1], c.moon[2], f32::from(c.phase)],
+            ),
+            stars: p.lightmap.celestials.map_or_else(
+                || {
+                    let spin = p.sun_dir.truncate().normalize_or_zero();
+                    [spin.x, spin.y, 0.0, 0.0]
+                },
+                |c| [c.stars[0], c.stars[1], c.brightness, 1.0],
+            ),
             end_flash: p.lightmap.end_flash.unwrap_or([0.0, 1.0, 0.0, 0.0]),
             sun_matrix: Mat4::IDENTITY.to_cols_array_2d(),
             shadows: [0.0; 4],
@@ -2225,10 +2412,11 @@ impl Renderer {
         };
         if effects {
             post::inputs(p, &mut globals);
-            self.temporal_inputs(frame.views, p, &camera, vp, &mut globals);
+            globals.look[3] = f32::from(changed);
+            self.temporal_inputs(slot, p, &camera, vp, &mut globals);
         }
-        self.prepare_hue(frame.views, p, &mut globals, world);
-        self.prepare_lights(frame.views, p, &mut globals);
+        self.prepare_hue(slot, p, &mut globals, world);
+        self.prepare_lights(slot, p, &mut globals);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {
@@ -2239,10 +2427,10 @@ impl Renderer {
             && p.enhanced_graphics
             && p.entity_shadows
             && p.sun_shadows != Quality::Off
-            && p.dimension.has_sky()
+            && p.dimension.has_sun()
             && p.rain < 1.0
             && p.night_vision < 1.0)
-            .then(|| shadow_light(p.sun_dir))
+            .then(|| shadow_light(p.sun_dir, p.lightmap.celestials))
             .flatten()
             .map(|light| sun::Projection::new(camera.eye, light));
         self.block_models.set(
@@ -2256,8 +2444,8 @@ impl Renderer {
             p.time as f64 * 20.0,
             caster.as_ref(),
         );
-        let sunlight = self.prepare_sun(frame.views, &camera, p, &mut globals);
-        let reflect = self.prepare_water(frame.views, &camera, vp, p, &mut globals, world);
+        let sunlight = self.prepare_sun(slot, &camera, p, &mut globals);
+        let reflect = self.prepare_water(slot, &camera, vp, p, &mut globals, world);
         self.views.world.write(&self.queue, &globals);
         if self.instance_scratch.len() > self.instance_capacity {
             self.instance_capacity = self.instance_scratch.len().next_power_of_two();
@@ -2268,32 +2456,29 @@ impl Renderer {
         }
         self.draws.upload(&self.device, &self.queue);
         let hud = &p.ui;
-        if hud.len() > self.ui_capacity {
-            self.ui_capacity = hud.len().next_power_of_two();
-            self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
-        }
-        if !hud.is_empty() {
-            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(hud));
-        }
+        self.upload_ui(hud);
 
         let mut stats = std::mem::take(&mut self.stats);
-        stats.meshes = resident_sections;
+        if self.terrain.last_frame != self.frame_serial {
+            self.terrain.last_frame = self.frame_serial;
+            stats.meshes += resident_sections;
+        }
         stats.visible += visible_sections;
-        if frame.views < stats.coverage.len() {
-            stats.coverage[frame.views] = p.coverage;
-            stats.fog[frame.views] = globals.fog;
+        if slot < stats.coverage.len() {
+            stats.coverage[slot] = p.coverage;
+            stats.fog[slot] = globals.fog;
         }
         stats.views += 1;
         let mut encoder = Recording::new(&self.device, self.gpu_timer.as_ref(), stats.passes);
         encoder.work.mobs = p.mob_counts;
         encoder.work.shadow_only = self.entities.shadow_only;
         encoder.work.models = p.block_models.len();
-        self.prepare_portrait(&mut encoder, p.portrait.as_ref(), frame.views, &globals, &mut stats);
+        self.prepare_portrait(&mut encoder, p.portrait.as_ref(), slot, &globals, &mut stats);
         // Volumetric clouds stand taller than the box clouds they replace.
         let volume = effects.then(|| post::clouds::volume_layer(p, cloud_offset[1])).flatten();
         let deck = volume.or_else(|| self.clouds.layer(cloud_offset[1]));
-        self.prepare_blends(&mut encoder.commands, &mut stats, &camera, deck, frame.views);
-        let order = &self.blends[frame.views];
+        self.prepare_blends(&mut encoder.commands, &mut stats, &camera, deck, slot);
+        let order = &self.blends[slot];
         self.particles.upload(&self.queue, &camera, &order.particles);
         if let Some(plan) = sunlight {
             self.draw_sun(&mut encoder, plan, &mut stats);
@@ -2303,7 +2488,7 @@ impl Renderer {
         }
         // v0.15 Track D: glowing entities into the outline mask, only on
         // frames that have one.
-        let glowing = self.entities.glowing();
+        let glowing = self.entities.glowing() || self.block_models.glowing();
         // The HDR image holds just this view, from 0, 0, at Render Scale's size.
         let local = if effects { post::temporal::drawn_viewport(p, vp) } else { vp };
         if glowing {
@@ -2334,6 +2519,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.views.world.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
             self.entities.draw_mask(&mut pass);
+            self.block_models.draw_mask(&mut pass);
         }
         // v0.18 Track 2: with a blurring menu open, the world and HUD go to
         // the blur's scene target, and the menu is drawn after the blur.
@@ -2364,7 +2550,7 @@ impl Renderer {
                 .prepare(&self.device, &self.queue, (self.config.width, self.config.height), vp, effect)
         });
         let drawn = aside.as_ref().unwrap_or(&output);
-        let world = post::WorldView { slot: frame.views, vp, output: drawn, load, clear, lines, glowing };
+        let world = post::WorldView { slot, vp, output: drawn, load, clear, lines, glowing };
         if effects {
             self.draw_effects(&mut encoder, &mut stats, p, world);
         } else {
@@ -2390,7 +2576,7 @@ impl Renderer {
             self.ui_pass(&mut encoder, &frame.ui_view, "hud after icon", vp, 0..hud.len() as u32, Phase::Hud);
         }
         stats.ui_vertices += hud.len();
-        self.last_submission = self.queue.submit([encoder.finish(&mut stats, Some((frame.views, visible_sections)))]);
+        self.last_submission = self.queue.submit([encoder.finish(&mut stats, Some((slot, visible_sections)))]);
         if let Some(icon) = &self.icon
             && icon.state.load(std::sync::atomic::Ordering::Acquire) == 0
             && icon_now
@@ -2401,8 +2587,7 @@ impl Renderer {
             });
         }
         frame.views += 1;
-        stats.gpu_bytes = self.arena.capacity_bytes();
-        stats.gpu_used_bytes = self.arena.used_bytes();
+        (stats.gpu_used_bytes, stats.gpu_bytes) = self.terrain_bytes();
         self.stats = stats;
     }
 
@@ -2443,15 +2628,13 @@ impl Renderer {
 
     /// Saves a requested screenshot and presents the frame.
     pub fn end_frame(&mut self, frame: Frame) {
-        self.blends.truncate(frame.views);
-        self.sun.retain_views(frame.views);
+        self.retain_views(frame.views);
         if let Some(seen) = &mut self.spectator_view {
             seen.end_frame();
         }
-        self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
-        (self.stats.chunk_uploads, self.stats.growth_bytes) = self.arena.take_traffic();
+        (self.stats.chunk_uploads, self.stats.growth_bytes) = self.take_terrain_traffic();
         if frame.indirect
             && let Some(surface) = &frame.surface
         {
@@ -2477,7 +2660,7 @@ impl Renderer {
             }
         }
         if self.capture_pending() {
-            log::info!("Quad arena: {}", self.arena.describe());
+            log::info!("Quad arena: {}", self.terrain.arena.describe());
             log::info!(
                 "Graphics frame {}: {}x{}, {} view(s), {:.3} ms pack animations, {:.3} ms acquire, {} window reconfigurations, indirect {}",
                 self.frame_serial,
@@ -2598,6 +2781,9 @@ mod tests {
             fog_srgb,
             lightmap,
             block_tint,
+            night_vision_color,
+            moon,
+            stars,
             end_flash,
             sun_matrix,
             shadows,

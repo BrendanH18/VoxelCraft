@@ -21,7 +21,7 @@ pub fn backup_saves(saves: &Path, backups: &Path, version: &str) -> Result<PathB
     let mut locks = Vec::new();
     if let Ok(entries) = std::fs::read_dir(saves) {
         for entry in entries.flatten() {
-            let storage = Storage::new(entry.path());
+            let storage = Storage::for_world(entry.path());
             // A world being created holds its session lock before its first
             // save writes `level.txt`.
             if !entry.path().is_dir() || !(storage.exists() || entry.path().join("session.lock").exists()) {
@@ -83,7 +83,7 @@ pub fn backup_saves(saves: &Path, backups: &Path, version: &str) -> Result<PathB
 /// the copy. These folders are never pruned.
 pub fn backup_world(world: &Path, backups: &Path) -> Result<(PathBuf, u64), String> {
     let folder = world.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let lock = match Storage::new(world).lock() {
+    let lock = match Storage::for_world(world).lock() {
         Ok(lock) => lock,
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
             return Err(format!("\"{folder}\" is open in another VoxelCraft window. Close it, then try again."));

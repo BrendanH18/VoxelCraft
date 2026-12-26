@@ -14,6 +14,13 @@ use crate::world::block::Block;
 
 pub struct Spawners;
 
+pub(super) fn put_spawn_data(out: &mut Compound, kind: MobKind) {
+    let (mut data, mut entity) = (Compound::new(), Compound::new());
+    entity.put("id", Tag::String(full_id(&java_name(kind))));
+    data.put("entity", Tag::Compound(entity));
+    out.put("SpawnData", Tag::Compound(data));
+}
+
 /// The mob `data` asks for; `None` when it doesn't say. A mob the game
 /// lacks, or one of a mod's, which a spawner can't keep, is an error.
 pub(super) fn wanted(data: &Compound) -> Result<Option<MobKind>, String> {
@@ -34,10 +41,7 @@ impl BlockEntityNbt for Spawners {
     fn save(&self, world: &World, p: IVec3) -> Compound {
         let mut out = Compound::new();
         if let Some(kind) = world.spawner(p) {
-            let (mut data, mut entity) = (Compound::new(), Compound::new());
-            entity.put("id", Tag::String(full_id(&java_name(kind))));
-            data.put("entity", Tag::Compound(entity));
-            out.put("SpawnData", Tag::Compound(data));
+            put_spawn_data(&mut out, kind);
         }
         out
     }

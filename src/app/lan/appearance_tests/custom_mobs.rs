@@ -19,21 +19,6 @@ fn ash_wolf() -> &'static Definition {
     })
 }
 
-/// Loads the server's chunks round its player, and leaves only the mobs by
-/// `eye`: new chunks bring herds of their own.
-fn load(host: &mut Game, eye: DVec3) {
-    let centers = host.agents.chunk_loading_positions(&host.gamerules);
-    host.world.set_player_centers(&centers);
-    let until = Instant::now() + Duration::from_secs(60);
-    while host.world.get_block(eye.floor().as_ivec3()).is_none() {
-        host.world.update_background();
-        assert!(Instant::now() < until, "waiting for the chunk");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    host.mobs.entities.sync_chunk_entities(&mut host.world);
-    host.mobs.entities.mobs.retain(|m| m.pos.distance(eye) < 9.0);
-}
-
 #[test]
 fn a_custom_mob_reaches_a_guest_and_survives_a_restart() {
     let def = ash_wolf();

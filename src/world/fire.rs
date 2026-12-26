@@ -35,9 +35,9 @@ const MAX_TICKS_PER_TICK: usize = 65_536;
 /// A fire's schedule: when it is due and the order it was scheduled in
 /// (Java's `subTickOrder`), which breaks ties between equal trigger ticks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Scheduled {
-    due: u64,
-    sequence: u64,
+pub(super) struct Scheduled {
+    pub(super) due: u64,
+    pub(super) sequence: u64,
 }
 
 /// One container entry: trigger tick, sub-tick order and position.
@@ -76,11 +76,11 @@ impl Dowsed {
 pub(super) struct FireState {
     /// Authoritative schedules; removed/replaced fires leave harmless stale
     /// container entries that disappear when they come due.
-    pending: FxHashMap<IVec3, Scheduled>,
+    pub(super) pending: FxHashMap<IVec3, Scheduled>,
     /// `LevelTicks.allContainers`: each chunk column's scheduled fires, the
     /// next one due first.
     containers: FxHashMap<IVec2, BinaryHeap<Entry>>,
-    tick: u64,
+    pub(super) tick: u64,
     remainder: f64,
     /// Java's `subTickCount`.
     sequence: u64,
@@ -91,6 +91,7 @@ impl World {
         if self.fire.pending.contains_key(&p) {
             return;
         }
+        self.forget_idle_tick(p);
         let due = self.fire.tick + 30 + self.roll() % 10;
         let sequence = self.fire.sequence;
         self.fire.sequence += 1;
@@ -104,6 +105,7 @@ impl World {
         if self.fire.pending.contains_key(&p) {
             return;
         }
+        self.forget_idle_tick(p);
         let due = self.fire.tick + u64::from(delay);
         let sequence = self.fire.sequence;
         self.fire.sequence += 1;
@@ -129,10 +131,12 @@ impl World {
         out
     }
 
-    pub(super) fn track_fire(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn track_fire(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
         // Only aging fire is scheduled; soul fire never changes on its own.
         if new.fire_age().is_some() {
-            self.schedule_fire(p);
+            if on_place {
+                self.schedule_fire(p);
+            }
         } else if old.fire_age().is_some() {
             self.fire.pending.remove(&p);
         }
@@ -172,7 +176,10 @@ impl World {
             if b.fire_age().is_some() {
                 let l =
                     IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                self.schedule_fire(cpos * CHUNK_SIZE_I + l);
+                let p = cpos * CHUNK_SIZE_I + l;
+                if !self.tick_intentionally_idle(p, b) {
+                    self.schedule_fire(p);
+                }
             }
             i += 1;
         });
@@ -242,11 +249,9 @@ impl World {
                 continue;
             }
             // `FireBlock.tick` reschedules itself before `canSpreadFireAround`.
+            self.schedule_fire(p);
             if self.fire_may_spread(p) {
                 self.random_tick(p);
-            }
-            if self.get_block(p).is_some_and(|b| b.fire_age().is_some()) {
-                self.schedule_fire(p);
             }
         }
     }
@@ -255,8 +260,12 @@ impl World {
         SIDES.iter().filter_map(|&d| self.get_block(p + d)).map(|b| b.fire_odds().0).max().unwrap_or(0)
     }
 
+    fn sturdy_fire_base(&self, p: IVec3) -> bool {
+        self.support_block(p - IVec3::Y).is_some_and(Block::supports_fire)
+    }
+
     fn fire_supported(&self, p: IVec3) -> bool {
-        self.get_block(p - IVec3::Y).is_some_and(|b| b.supports_fire()) || self.fire_fuel(p) > 0
+        self.sturdy_fire_base(p) || self.fire_fuel(p) > 0
     }
 
     /// Java's `BaseFireBlock.getState`: soul fire over soul sand and soul
@@ -336,7 +345,7 @@ impl World {
         }
         if !eternal {
             if self.fire_fuel(p) == 0 {
-                if !below.supports_fire() || age > 3 {
+                if !self.sturdy_fire_base(p) || age > 3 {
                     self.edit(p, Block::AIR, false);
                 }
                 return;
@@ -351,8 +360,7 @@ impl World {
         // attribute of eight Overworld biomes (R4: it was the swamp and jungle
         // foliage groups, which took in dark forests, sparse jungles and lush
         // caves and left out the three snowy peaks and slopes).
-        let humid = self.generator.dimension == super::terrain::Dimension::Overworld
-            && self.biome_at(p).increased_fire_burnout();
+        let humid = self.increased_fire_burnout_at(p);
         // Direct neighbours are consumed, faster vertically. TNT primes
         // instead of dropping as an item; burned blocks never drop loot.
         for d in SIDES {
@@ -556,17 +564,10 @@ impl World {
     }
 }
 
-/// The `infiniburn_overworld`, `infiniburn_nether` and `infiniburn_end` block
-/// tags: fire on netherrack and magma blocks never ages out or rains out, and
-/// bedrock joins them in the End (the crystals' flames).
+/// Fire on a block in the dimension type's `infiniburn` set never ages
+/// out or rains out.
 pub fn infiniburn(below: Block, dimension: super::terrain::Dimension) -> bool {
-    // v1.7 Track 2: a pack's `infiniburn_*` tags.
-    if let Some(v) = crate::datapack::game_tags::infiniburn(below, dimension) {
-        return v;
-    }
-    below == Block::NETHERRACK
-        || below == Block::MAGMA
-        || (below == Block::BEDROCK && dimension == super::terrain::Dimension::End)
+    dimension.infiniburn(below)
 }
 
 /// `FireBlock.tick`'s chance for fire to leap to a neighbouring cell:
@@ -1011,6 +1012,31 @@ mod tests {
         );
         // Nothing to put out: nothing happens.
         assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, None).is_empty());
+    }
+
+    #[test]
+    fn changing_fire_age_preserves_idle_and_live_timers_until_a_real_on_place() {
+        let mut w = world();
+        w.edit(AT - IVec3::Y, Block::NETHERRACK, false);
+        assert!(w.place_by_command(AT, Block::FIRE, true));
+        assert!(w.place_by_command(AT, Block::fire(5), true));
+        assert!(!w.fire.pending.contains_key(&AT));
+        let mut reopened = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        reopened.load_redstone(&w.redstone_to_string());
+        for (chunk, data) in w.modified_chunks() {
+            reopened.insert_chunk(chunk, data, true);
+        }
+        assert_eq!(reopened.get_block(AT), Some(Block::fire(5)));
+        assert!(!reopened.fire.pending.contains_key(&AT), "the strict rewrite must still be idle");
+        // Debug-stick writes use flags 18. FireBlock.onPlace runs even
+        // when only AGE changed, but a scheduled tick wins over a new one.
+        assert!(reopened.set_debug_state(AT, Block::fire(6)));
+        let scheduled = reopened.fire.pending[&AT];
+        assert!((30..=39).contains(&scheduled.due));
+        assert!(reopened.set_debug_state(AT, Block::fire(7)));
+        assert!(reopened.place_by_command(AT, Block::fire(8), true));
+        assert_eq!(reopened.fire.pending[&AT], scheduled);
+        assert!(!reopened.tick_intentionally_idle(AT, Block::fire(8)));
     }
 
     #[test]

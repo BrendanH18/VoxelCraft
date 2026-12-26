@@ -20,7 +20,10 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get(i)?.vel / 20.0,
             Key::Trident(i) => self.tridents.get(i)?.vel,
             Key::Tnt(i) => self.tnt.get(i)?.vel / 20.0,
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => return None,
+            Key::Display(i) => self.displays.get(i)?.motion,
+            Key::Passing(which) => return self.object_motion(which),
+            Key::Decor(i) => self.decor.get(i).filter(|e| !e.is_hanging())?.vel,
+            Key::Crystal(_) | Key::Dragon => return None,
         })
     }
 
@@ -35,7 +38,10 @@ impl Entities {
             Key::Arrow(i) => self.arrows.get_mut(i).map(|e| (&mut e.vel, 20.0)),
             Key::Trident(i) => self.tridents.get_mut(i).map(|e| (&mut e.vel, 1.0)),
             Key::Tnt(i) => self.tnt.get_mut(i).map(|e| (&mut e.vel, 20.0)),
-            Key::Decor(_) | Key::Crystal(_) | Key::Dragon | Key::Passing(_) => None,
+            Key::Display(i) => self.displays.get_mut(i).map(|e| (&mut e.motion, 1.0)),
+            Key::Passing(which) => return self.set_object_motion(which, vel).is_some(),
+            Key::Decor(i) => self.decor.get_mut(i).filter(|e| !e.is_hanging()).map(|e| (&mut e.vel, 1.0)),
+            Key::Crystal(_) | Key::Dragon => None,
         };
         let Some((slot, scale)) = slot else { return false };
         *slot = vel * scale;
@@ -53,6 +59,7 @@ impl Entities {
         match key {
             Key::Mob(i) => self.mobs.get(i).map(|m| m.on_ground),
             Key::Cart(i) => self.minecarts.get(i).map(|c| c.on_ground),
+            Key::Display(i) => self.displays.get(i).map(|e| e.on_ground),
             _ => None,
         }
     }
@@ -61,6 +68,12 @@ impl Entities {
     pub fn target_health(&self, key: Key) -> Option<(f32, f32)> {
         match key {
             Key::Mob(i) => self.mobs.get(i).map(|m| (m.health, m.max_health())),
+            Key::Decor(i) => {
+                self.decor.get(i).filter(|d| !d.is_hanging()).map(|d| (d.health, super::decor::STAND_HEALTH))
+            }
+            Key::Passing(super::passing::Passing::Dragon(i)) => {
+                Some((self.wild_dragons.dragons.get(i)?.dragon.health, dragon::MAX_HEALTH))
+            }
             Key::Dragon => {
                 let d = self.fight.as_ref()?.dragon.as_ref()?;
                 Some((d.health, dragon::MAX_HEALTH))
@@ -82,9 +95,10 @@ impl Entities {
 
     /// `Entity.discard` for a mob: it leaves the level without dying, so it
     /// drops nothing. Its place goes to the last mob of the list.
-    pub(super) fn discard_mob(&mut self, i: usize) {
+    pub(super) fn discard_mob(&mut self, i: usize, removed: &mut super::relations::RemovedMobs) {
         if i < self.mobs.len() {
             let gone = self.mobs.swap_remove(i);
+            removed.record(gone.uid, gone.uuid);
             self.depart(&gone);
         }
     }

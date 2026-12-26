@@ -116,6 +116,36 @@ fn stem_fruiting_attachment_and_support_follow_java() {
     }
 }
 #[test]
+fn an_attached_stem_uses_the_queued_state_and_respects_the_shape_limit() {
+    use crate::world::redstone_order::{Traced, flags};
+    let mut w = world();
+    let q = P + IVec3::X;
+    let linked = attached(Fruit::Melon, Facing::East);
+    let mature = stem_block(Fruit::Melon, 7);
+    w.set_block(P - IVec3::Y, Block::FARMLAND);
+    w.set_block(q, Block::MELON);
+    w.set_block(P, linked);
+
+    // A new melon has already taken the place of the missing fruit
+    // when the stem receives the earlier shape update.
+    w.neighbor_shape_changed(P, IVec3::X, Block::AIR);
+    assert_eq!(w.get_block(P), Some(mature));
+    assert_eq!(w.get_block(q), Some(Block::MELON));
+    w.set_block(P, linked);
+    assert!(w.set_block_limited(q, Block::AIR, flags::UPDATE_CLIENTS, 0));
+    assert_eq!(w.get_block(P), Some(linked));
+
+    // A limit of one reaches the stem, then stops without a second
+    // wave of notifications from the mature stem.
+    w.trace_redstone(true);
+    assert!(w.set_block_limited(q, Block::STONE, flags::UPDATE_CLIENTS, 1));
+    assert_eq!(w.get_block(P), Some(mature));
+    let trace = w.take_redstone_trace();
+    assert!(trace.contains(&Traced::Shape(P, linked)));
+    assert!(!trace.iter().any(|t| matches!(t, Traced::Shape(at, _) | Traced::Neighbor(at, _) if *at == q)));
+}
+
+#[test]
 fn beetroot_random_ticks_use_two_thirds_and_bone_meal_can_do_nothing() {
     let mut w = world();
     w.set_block(P - IVec3::Y, Block::WET_FARMLAND);
@@ -199,9 +229,22 @@ fn crop_recipes_match_java() {
 #[test]
 fn every_crop_state_survives_chunk_storage_round_trip() {
     let mut w = world();
-    let at = |id| IVec3::new(2 + (id - FIRST) as i32, 145, 8);
+    // A row of adjacent IDs would detach the east-facing stems while
+    // building the fixture. Give each attached stem its own fruit.
+    let at = |id| {
+        let i = i32::from(id - FIRST);
+        IVec3::new(2 + i % 8 * 3, 145, 2 + i / 8 * 3)
+    };
     for id in FIRST..=LAST {
-        w.edit_exact(at(id), Block(id), false);
+        let p = at(id);
+        assert!(w.set_block(p - IVec3::Y, Block::FARMLAND));
+        if let Some((fruit, _, Some(facing))) = stem(Block(id)) {
+            assert!(w.set_block(p + facing.offset(), fruit.block()));
+        }
+        assert!(w.set_block(p, Block(id)));
+    }
+    for id in FIRST..=LAST {
+        assert_eq!(w.get_block(at(id)), Some(Block(id)));
     }
     let dir = std::env::temp_dir().join(format!("voxelcraft-crops-{}", std::process::id()));
     let storage = Storage::new(&dir);
@@ -212,6 +255,9 @@ fn every_crop_state_survives_chunk_storage_round_trip() {
     }
     for id in FIRST..=LAST {
         assert_eq!(loaded.get_block(at(id)), Some(Block(id)));
+        if let Some((fruit, _, Some(facing))) = stem(Block(id)) {
+            assert_eq!(loaded.get_block(at(id) + facing.offset()), Some(fruit.block()));
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

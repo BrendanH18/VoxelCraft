@@ -51,7 +51,7 @@ impl Mob {
     pub(super) fn tick_water_conversion<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) {
         // v1.9 Track 4: the frostbite converts too (to a zombie, 1057).
         let Some((to, cue)) = super::frostbite::water_conversion(self.kind) else { return };
-        if !self.alive() {
+        if !self.alive() || self.no_ai() {
             return;
         }
         // Zombie.BABY_DIMENSIONS overrides its eye height to 0.775f.
@@ -62,19 +62,13 @@ impl Mob {
         self.water_conversion.remainder = (self.water_conversion.remainder - f64::from(ticks)).max(0.);
         for _ in 0..ticks {
             if self.water_conversion.tick(wet) {
-                // `ConversionParams.single(..., true, true)` keeps equipment,
-                // name, age, persistence, effects, identity and passengers.
+                self.convert_to(to);
                 // R16c: `Zombie.doUnderWaterConversion`'s level event 1040
                 // (`ZOMBIE_CONVERTED_TO_DROWNED`) or the husk's 1041
                 // (`HUSK_CONVERTED_TO_ZOMBIE`).
                 // v1.9 Track 4: the frostbite's 1057
                 // (`FROSTBITE_CONVERTED_TO_ZOMBIE`).
-                self.cry_after = Some(super::MobSound::Event(cue));
-                self.kind = to;
-                self.health = self.kind.max_health();
-                self.water_conversion = WaterConversion::default();
-                self.stop_navigation();
-                self.goals = Default::default();
+                self.cry_after = (!self.silent()).then_some(super::MobSound::Event(cue));
                 break;
             }
         }
@@ -85,6 +79,8 @@ impl Mob {
 /// by a random 0–9 tick pause (`LightningBolt.tick`). Not saved by Java.
 #[derive(Clone, Debug)]
 pub struct Bolt {
+    pub identity: super::objects::Identity,
+    pub portal_cooldown: u16,
     pub pos: DVec3,
     pub seed: u64,
     pub id: u64,
@@ -98,16 +94,18 @@ pub struct Bolt {
     fires: u32,
     /// The mobs it has hit (`hitEntities`).
     hit: Vec<u32>,
-    /// v1.6 Track 5: `Entity.isSilent` (`Silent` in `/summon`'s NBT): no
-    /// thunder.
-    pub silent: bool,
 }
 impl Bolt {
+    pub fn silent(&self) -> bool {
+        self.identity.silent()
+    }
+
     pub fn visible(&self) -> bool {
         self.life >= 0
     }
     pub(crate) fn replica(pos: DVec3, seed: u64, life: i32) -> Self {
         Self {
+            identity: Default::default(),
             pos,
             seed,
             id: seed,
@@ -118,7 +116,7 @@ impl Bolt {
             cause: None,
             fires: 0,
             hit: Vec::new(),
-            silent: false,
+            portal_cooldown: 0,
         }
     }
 }
@@ -130,6 +128,7 @@ impl super::Entities {
         }
         let seed = u64::from(self.rng.next_int(u32::MAX));
         self.lightning.push(Bolt {
+            identity: Default::default(),
             pos,
             seed,
             id: seed,
@@ -140,7 +139,7 @@ impl super::Entities {
             cause: None,
             fires: 0,
             hit: Vec::new(),
-            silent: false,
+            portal_cooldown: 0,
         });
     }
     /// Fixed-step weather/entity bridge, also callable by headless sessions.
@@ -150,7 +149,7 @@ impl super::Entities {
         self.lightning_remainder += dt.max(0.) * 20.;
         let weather_ticks = (self.lightning_remainder + 1e-9) as u32;
         self.lightning_remainder = (self.lightning_remainder - f64::from(weather_ticks)).max(0.);
-        if world.raining && thundering && ctx.dimension.has_sky() {
+        if world.raining && thundering && ctx.dimension.can_have_weather() {
             for _ in 0..weather_ticks {
                 for c in world.weather_chunks() {
                     if self.rng.next_int(100_000) != 0 {
@@ -226,6 +225,7 @@ impl super::Entities {
             bolt.remainder += dt.max(0.) * 20.;
             while bolt.remainder + 1e-9 >= 1. {
                 bolt.remainder = (bolt.remainder - 1.).max(0.);
+                bolt.portal_cooldown = bolt.portal_cooldown.saturating_sub(1);
                 if bolt.life == 2 {
                     world.lightning_strike_blocks(bolt.pos);
                     // `LightningBolt.tick`.
@@ -238,7 +238,7 @@ impl super::Entities {
                     if !bolt.visual_only {
                         bolt.fires += world.lightning_fire(bolt.pos.floor().as_ivec3(), 4);
                     }
-                    if !bolt.silent {
+                    if !bolt.silent() {
                         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Thunder, pos: bolt.pos });
                     }
                 }
@@ -264,6 +264,7 @@ impl super::Entities {
                     self.thunder_hit_objects(bolt.pos);
                     let mut bowls = Vec::new();
                     let mut victims = Vec::new();
+                    let mut removed = super::relations::RemovedMobs::default();
                     for m in &mut self.mobs {
                         let (lo, hi) = m.shape().aabb(m.pos);
                         if !m.alive()
@@ -289,7 +290,12 @@ impl super::Entities {
                                 self.claimed_jobs.remove(&p);
                             }
                         }
+                        let old = (m.kind, m.uuid);
                         if m.thunder_transform(bolt.id, world.rules.difficulty) {
+                            if m.kind == MobKind::Witch {
+                                m.roll_handedness(&mut self.rng);
+                            }
+                            self.conversions.replaced(old, m, &mut removed);
                             continue;
                         }
                         if m.kind == MobKind::Turtle {
@@ -320,6 +326,7 @@ impl super::Entities {
                             }
                         }
                     }
+                    removed.detach(self);
                     if let Some(player) = bolt.cause {
                         self.reports.to(player, Fact { others: victims, ..Trigger::ChanneledLightning.fact() });
                     }
@@ -444,7 +451,7 @@ impl super::Entities {
             for t in &mut self.tnt {
                 up(&mut t.pos, super::tnt::SHAPE, cell, bottom, top);
             }
-            for d in self.decor.iter_mut().filter(|d| d.kind == super::decor::Kind::Stand) {
+            for d in self.decor.iter_mut().filter(|d| !d.is_hanging() && !d.settings().marker) {
                 up(&mut d.pos, super::decor::STAND_SHAPE, cell, bottom, top);
             }
             // R15c (ENV-03): item frames and paintings are teleported too
@@ -491,27 +498,14 @@ impl Mob {
                 false
             }
             MobKind::Pig if difficulty != 0 => {
-                self.kind = MobKind::ZombifiedPiglin;
-                self.health = self.kind.max_health();
+                self.convert_to(MobKind::ZombifiedPiglin);
                 self.persistent = true;
-                self.held = Some(super::nether::Weapon::GoldenSword);
-                self.mount = None;
-                self.animal = None;
-                self.stop_navigation();
-                self.goals = Default::default();
+                self.held = Some(super::nether::zombified_weapon(self));
                 true
             }
             MobKind::Villager if difficulty != 0 => {
-                // `ConversionParams.single(this, false, false)`: no equipment kept.
-                self.equipment = Default::default();
-                self.kind = MobKind::Witch;
-                self.health = self.kind.max_health();
+                self.convert_to(MobKind::Witch);
                 self.persistent = true;
-                self.villager = None;
-                self.baby = false;
-                self.age = 0;
-                self.stop_navigation();
-                self.goals = Default::default();
                 true
             }
             _ => false,

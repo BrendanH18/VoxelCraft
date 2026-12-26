@@ -37,7 +37,7 @@
 
 use glam::DVec3;
 
-use super::{Mob, MobKind, MobWorld, swim};
+use super::{Mob, MobKind, MobWorld, ground::fluid_falling_adjusted, swim};
 use crate::entity::mounts::{self, LookAt, camel, camel_like};
 use crate::entity::{Ctx, Rng};
 use crate::physics::{self, BlockSource};
@@ -56,8 +56,6 @@ pub const PLAYER_SAFE_FALL: f64 = 3.0;
 const FLUID_JUMP_THRESHOLD: f64 = 0.4;
 /// `floatInLiquidWhileRidden`'s lift.
 const LIQUID_LIFT: f64 = 0.04_f32 as f64;
-/// `LivingEntity` gravity.
-const GRAVITY: f64 = 0.08;
 
 /// `AbstractHorse.getPlayerJumpPendingScale` for the rider's jump charge
 /// (0..=1 as the jump bar shows it).
@@ -212,11 +210,7 @@ impl Mob {
     ) {
         let falling = dm.y <= 0.0;
         let old_y = self.pos.y;
-        let gravity = if falling && self.effects.has(crate::simulation::effects::Effect::SlowFalling) {
-            GRAVITY.min(0.01)
-        } else {
-            GRAVITY
-        };
+        let gravity = self.effective_gravity(*dm);
         let step = self.step_height();
         if contact.in_water() {
             // `travelInWater`: no water movement efficiency, no sprint.
@@ -555,19 +549,6 @@ impl Mob {
         }
         s.idle_wait = 30 + rng.next_int(31) as u16;
     }
-}
-
-/// `LivingEntity.getFluidFallingAdjustedMovement` for a mount that isn't sprinting.
-fn fluid_falling_adjusted(gravity: f64, falling: bool, movement: DVec3) -> DVec3 {
-    if gravity == 0.0 {
-        return movement;
-    }
-    let y = if falling && (movement.y - 0.005).abs() >= 0.003 && (movement.y - gravity / 16.0).abs() < 0.003 {
-        -0.003
-    } else {
-        movement.y - gravity / 16.0
-    };
-    movement.with_y(y)
 }
 
 /// Whether a steered `kind` rides with [`Mob::equine_ridden_tick`]: the

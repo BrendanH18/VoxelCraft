@@ -114,13 +114,19 @@ fn losing_a_frosted_neighbour_melts_the_ice_beside_it() {
     w.set_block(IVec3::new(3, 64, 5), Block::AIR);
     assert_eq!(w.get_block(IVec3::new(2, 64, 5)), Some(Block::WATER));
     assert_eq!(w.get_block(IVec3::new(4, 64, 5)), Some(Block::WATER));
-    // Ageing a neighbour is no change of block and melts nothing.
+    // CrackingIceBlock.slightlyMelt ages ice with flags 2. A normal
+    // setBlockAndUpdate of the same property also tells the neighbour
+    // that frosted ice changed, so that edit can melt it.
     let mut w = world();
     for x in 2..=3 {
         w.set_block(IVec3::new(x, 64, 5), frosted_ice(0));
     }
-    w.set_block(IVec3::new(2, 64, 5), frosted_ice(1));
+    let end = IVec3::new(2, 64, 5);
+    assert!(!w.slightly_melt(end));
+    assert_eq!(w.get_block(end), Some(frosted_ice(1)));
     assert_eq!(w.get_block(IVec3::new(3, 64, 5)), Some(frosted_ice(0)));
+    w.set_block(end, frosted_ice(2));
+    assert_eq!(w.get_block(IVec3::new(3, 64, 5)), Some(Block::WATER));
 }
 
 /// `FrostedIceBlock` has a full collision box: what Frost Walker freezes

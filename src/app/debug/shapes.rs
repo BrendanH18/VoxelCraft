@@ -85,6 +85,12 @@ fn entity_hitboxes(
         draw.renders((min + max) / 2.0 - camera, box_size(size.x, size.y, size.z))
     };
     for key in e.targets().filter(|&k| Some(k) != own) {
+        // A marker exists only on the server, even in single player.
+        if let Key::Display(i) = key
+            && e.displays[i].kind() == voxelcraft::entity::display::Kind::Marker
+        {
+            continue;
+        }
         let Some(at) = e.seen_placement(key) else { continue };
         if !seen(at.aabb.0, at.aabb.1) {
             continue;
@@ -101,7 +107,7 @@ fn entity_hitboxes(
         match key {
             Key::Mob(i) => {
                 let m = &e.mobs[i];
-                if m.effects.has(Effect::Invisibility) || m.trader.as_ref().is_some_and(|t| t.invisible) {
+                if m.invisible() || m.trader.as_ref().is_some_and(|t| t.invisible) {
                     continue;
                 }
                 shape.look =
@@ -109,12 +115,18 @@ fn entity_hitboxes(
                 shape.living = true;
                 shape.seat = m.riding.map(|_| m.pos - DVec3::Y * riding_offset(m.kind));
             }
-            Key::Decor(i) => shape.living = e.decor[i].kind == voxelcraft::entity::decor::Kind::Stand,
+            Key::Decor(i) => shape.living = !e.decor[i].is_hanging(),
             Key::Dragon => shape.living = true,
             _ => {}
         }
-        let before = voxelcraft::spectating::place_before(world, e, key).unwrap_or(at.pos);
-        let offset = (before - at.pos) * (1.0 - alpha);
+        let offset = if let Key::Display(i) = key {
+            let (pos, rotation) = e.displays[i].location(alpha);
+            shape.look = looking(rotation);
+            pos - at.pos
+        } else {
+            let before = voxelcraft::spectating::place_before(world, e, key).unwrap_or(at.pos);
+            (before - at.pos) * (1.0 - alpha)
+        };
         for p in [&mut shape.pos, &mut shape.min, &mut shape.max].into_iter().chain(&mut shape.seat) {
             *p += offset;
         }
@@ -222,12 +234,14 @@ impl Game {
     ) {
         let [boxes, borders] = [Entry::HITBOXES, Entry::CHUNK_BORDERS].map(|e| self.debug_shows(e));
         let axis = self.axes_crosshair();
-        if !(boxes || borders || axis) {
+        let structures = self.session.can_use_game_master_blocks() || self.session.mode == GameMode::Spectator;
+        if !(boxes || borders || axis || structures) {
             self.renderer.set_debug_lines(None);
             return;
         }
         let mut lines = std::mem::take(&mut self.debug.lines);
         lines.clear(camera);
+        lines.structures(&self.world, &self.session);
         if boxes {
             // The one looked through isn't drawn, nor its box.
             let own = self.camera.first_person().then(|| self.camera_entity()).flatten();

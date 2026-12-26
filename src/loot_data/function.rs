@@ -884,18 +884,38 @@ pub(crate) fn copy_components(s: &Stack, from: &crate::nbt::Compound, keep: impl
     crate::commands::entity_nbt::stack_from_tag_over(Some(s), &tag)
 }
 
-/// `copy_state`: the properties put in the stack's `block_state`
-/// component (`BlockItemStateProperties.with`). The game's stacks keep a
-/// hive's `honey_level` there; other properties have nowhere to go and
-/// are dropped.
+/// `copy_state` adds to the stack's properties (`BlockItemStateProperties.with`).
+/// A hive still keeps its honey with the bees in the saved inventory.
 pub(crate) fn copy_state(s: &Stack, properties: &[(&str, &str)]) -> Option<Stack> {
-    let honey = properties.iter().find(|(name, _)| *name == "honey_level")?.1.parse::<u8>().ok()?;
-    if s.item.block().and_then(crate::world::bees::hive).is_none() || honey > 5 {
+    if properties.is_empty() {
         return None;
     }
-    let mut hive = s.hive.cloned().unwrap_or_default();
-    hive.honey = honey;
-    Some(Stack { hive: Some(hive.intern()), ..*s })
+    let mut out = *s;
+    let mut state = match s.own().and_then(|o| o.block_state.as_ref()) {
+        Some(props) => props.clone(),
+        None if !s.removes("block_state") && s.item == Item::from_block(crate::world::block::Block::LIGHT) => {
+            [("level".to_owned(), "15".to_owned())].into()
+        }
+        None => Default::default(),
+    };
+    for &(key, value) in properties {
+        if key == "honey_level"
+            && s.item.block().and_then(crate::world::bees::hive).is_some()
+            && let Ok(honey @ 0..=5) = value.parse::<u8>()
+        {
+            let mut hive = s.hive.cloned().unwrap_or_default();
+            hive.honey = honey;
+            out.hive = Some(hive.intern());
+        }
+        state.insert(key.to_owned(), value.to_owned());
+    }
+    if let Some(hive) = out.hive {
+        state.entry("honey_level".into()).or_insert_with(|| hive.honey.to_string());
+        if state.len() == 1 {
+            return Some(out.without_own("block_state"));
+        }
+    }
+    out.with_own("block_state", Some(&serde_json::json!(state))).ok()
 }
 
 /// A text component's plain text: its string, its `text` (with `extra`),

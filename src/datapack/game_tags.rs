@@ -959,10 +959,10 @@ pub fn biome_pick<T: Copy + PartialEq>(biome: Biome, builtin: T, tags: &[(BiomeT
 /// `dimension` (`DimensionType.infiniburn`), or `None` while the
 /// `infiniburn_*` tags are as built in.
 pub fn infiniburn(below: Block, dimension: crate::world::terrain::Dimension) -> Option<bool> {
-    let bit = match dimension {
-        crate::world::terrain::Dimension::Overworld => 1,
+    let bit = match dimension.environment() {
         crate::world::terrain::Dimension::Nether => 2,
         crate::world::terrain::Dimension::End => 4,
+        _ => 1,
     };
     lookup(|t| Some(t.infiniburn.as_ref()?.get(usize::from(below.0)).is_some_and(|b| b & bit != 0)))
 }

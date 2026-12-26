@@ -40,6 +40,10 @@ has_item() { grep -q "^$1 [0-9]" "$out/items.txt"; }
 args=(--data-dir "$out/data" --world fixture --seed 20261125 --mute --rd 2 --pose 8.5,152,8.5,45,10
       --agent-listen 127.0.0.1:$port --agent-cheats)
 grep -q -- '"--no-update-check"' src/main.rs && args+=(--no-update-check)
+# The live check looks for each mob within 24 blocks of its spawn. A villager
+# can walk farther while the agent fills the chest. Hold them for the first
+# save only. Reopening and collecting tagged releases keep ordinary movement.
+if [ "$tag" = current ]; then args+=(--still-mobs); fi
 # The platform the agent stands on, and the chest it fills.
 for x in 0 1 2; do for z in 0 1 2; do args+=(--place $x,149,$z,stone); done; done
 args+=(--place 1,150,2,chest)

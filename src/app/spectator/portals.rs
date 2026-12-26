@@ -46,7 +46,7 @@ impl Game {
         };
         let Some(cell) = self.spectator_portal(session) else { return false };
         // `ServerLevel.mayInteract`; the hands tell about spawn protection.
-        let protected = session.protected_spawn.is_some_and(|(spawn, radius)| {
+        let protected = who.and_then(|name| self.spawn_protection_for(name)).is_some_and(|(spawn, radius)| {
             server_lists::under_spawn_protection(cell, spawn, radius, true, true, false)
         });
         if protected || !self.world.border.contains_block(cell) {
@@ -94,9 +94,7 @@ impl Game {
                 self.through_end_portal();
             }
             PortalKind::Gateway => {
-                if self.dimension == Dimension::End {
-                    self.enter_gateway(cell);
-                }
+                self.enter_gateway(cell);
                 match self.arrival {
                     Some(_) => self.session.reset_camera(),
                     None => self.show_popup(&cannot_teleport()),
@@ -105,36 +103,22 @@ impl Game {
         }
     }
 
-    /// The portal player `name` clicked since the last tick, if any: a
-    /// guest goes through it as the host does. A split-screen or agent
-    /// player shares the host's level, so it only takes a gateway, which
-    /// stays in the End.
+    /// The portal player `name` clicked since the last tick, if any.
     pub(in crate::app) fn take_portal_click(&mut self, name: &str) -> bool {
         let Some(bot) = self.agents.players.get_mut(name) else { return false };
         let Some(cell) = bot.clicked_portal.take() else { return false };
-        let alone = bot.lan_guest;
         if bot.agent.session.mode != GameMode::Spectator {
             return false;
         }
         let Some(kind) = self.portal_at(cell) else { return false };
         let route = match kind {
             PortalKind::Gateway => {
-                let there = match self.dimension {
-                    Dimension::End => self.gateway_leads(cell),
-                    _ => false,
-                };
-                if !there {
+                if !self.guest_gateway(name, cell) {
                     self.refuse_portal(name);
                     return true;
                 }
-                if !self.guest_gateway(name, cell)
-                    && let Some(bot) = self.agents.players.get_mut(name)
-                {
-                    bot.gateway = Some(cell);
-                }
                 None
             }
-            _ if !alone => return true,
             PortalKind::Nether => {
                 let Some((to, trip)) = self.spectator_nether_trip(&self.agents.players[name].agent.session, cell)
                 else {
@@ -158,14 +142,6 @@ impl Game {
             self.depart_player(name, to, route);
         }
         true
-    }
-
-    /// Whether the End gateway at `cell` has an exit, or a place for one.
-    fn gateway_leads(&self, cell: IVec3) -> bool {
-        let Some(fight) = &self.mobs.entities.fight else { return false };
-        fight.gateway_exit(cell).is_some()
-            || self.world.return_gateway_exit(cell).is_some()
-            || self.world.generator.end().is_some()
     }
 
     fn refuse_portal(&mut self, name: &str) {

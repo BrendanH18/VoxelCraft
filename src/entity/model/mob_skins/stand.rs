@@ -33,14 +33,6 @@ pub(in crate::entity) static BONES: &[Bone] = &[
 pub(in crate::entity) static KNOT: &[Bone] =
     &[bone(&[jtex([-3.0, -8.0, -3.0], [6.0, 8.0, 6.0], [0, 0])], ROOT, ZERO, ZERO)];
 
-/// `ArmorStand`'s poses in degrees: the arms' and the legs' own.
-pub(in crate::entity) const POSES: [(usize, [f32; 3]); 4] = [
-    (RIGHT_ARM, [-15.0, 0.0, 10.0]),
-    (LEFT_ARM, [-10.0, 0.0, -10.0]),
-    (RIGHT_LEG, [1.0, 0.0, 1.0]),
-    (LEFT_LEG, [-1.0, 0.0, -1.0]),
-];
-
 const TIMBER: Rgb = [178, 142, 92];
 const GRAIN: Rgb = [132, 98, 58];
 const PALE: Rgb = [206, 174, 122];

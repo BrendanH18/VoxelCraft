@@ -572,7 +572,7 @@ pub enum Use {
     Bucketed(Stack),
 }
 
-/// The filled bucket's `entity_data` (Java's `bucket_entity_data` health and
+/// A pre-1.15 bucket's `entity_data` (Java's `bucket_entity_data` health and
 /// age lock with the `sulfur_cube_content` block). Bits: 0 set, 1 age locked, 2..=12 health × 100 (at most 800), 13..=28
 /// the held item's id + 1 (0 for none).
 pub fn bucket_data(m: &Mob) -> u32 {
@@ -606,7 +606,7 @@ impl Entities {
         if m.baby {
             // `isFood && canAgeUp`: ageUp(getSpeedUpSecondsWhenFeeding(-age), true).
             if is_food(held.item) && !m.age_locked {
-                let seconds = ((-m.age) / 20) as f32 * 0.1;
+                let seconds = (m.age.saturating_neg() / 20) as f32 * 0.1;
                 m.age = (m.age + seconds as i32 * 20).min(0);
                 if m.age == 0 {
                     m.grow_up_sulfur_cube();
@@ -640,13 +640,11 @@ impl Entities {
             return self.sulfur_swallow(index, body).then_some(Use::Swallowed);
         }
         // v1.13 Track 3: a bucket would let out a custom mob's base.
-        if held.item == Item::BUCKET && self.mobs[index].custom().is_none() {
-            let m = &self.mobs[index];
-            let mut filled = Stack::new(BUCKET, 1);
-            filled.entity_data = bucket_data(m);
-            filled.name = m.name;
-            self.mobs.swap_remove(index);
-            self.sulfur_sound(Cue::BucketFill, at);
+        if held.item == Item::BUCKET && m.custom().is_none() {
+            if !m.silent() {
+                self.sulfur_sound(Cue::BucketFill, at);
+            }
+            let filled = self.take_bucketed(index, BUCKET);
             return Some(Use::Bucketed(filled));
         }
         None
@@ -706,16 +704,14 @@ impl Entities {
 
     /// `MobBucketItem.spawn`: a released cube keeps its block, health and
     /// age lock, is marked `from_bucket` and never despawns.
-    pub fn release_sulfur_cube(&mut self, stack: Stack, pos: DVec3) -> bool {
+    pub fn release_sulfur_cube(&mut self, mut stack: Stack, pos: DVec3) -> bool {
         if stack.item != BUCKET {
             return false;
         }
+        stack.upgrade_bucket();
         self.spawn(MobKind::SulfurCube, pos);
         let m = self.mobs.last_mut().unwrap();
         m.set_sulfur_size(ADULT_SIZE);
-        m.persistent = true;
-        m.name = stack.name;
-        m.sulfur_cube.as_mut().unwrap().from_bucket = true;
         if let Some((item, health, locked)) = from_bucket_data(stack.entity_data) {
             if let Some(item) = item {
                 m.equipment.set(Slot::Body, Some(Stack::new(item, 1)));
@@ -727,6 +723,7 @@ impl Entities {
             }
             m.age_locked = locked;
         }
+        m.load_bucket_data(stack, &mut self.rng);
         self.sulfur_sound(Cue::BucketEmpty, pos);
         true
     }
@@ -792,6 +789,7 @@ impl Entities {
                     events.push(EntityEvent::Explosion {
                         center: m.pos + DVec3::Y * 0.0625,
                         power: explosion.power,
+                        silent: m.silent(),
                         cause: crate::simulation::damage::Cause::TNT,
                         credit_player: false,
                     });
@@ -863,6 +861,8 @@ impl Entities {
             if m.age == 0 {
                 m.grow_up_sulfur_cube();
             }
+        } else if m.age > 0 {
+            m.age = (m.age - ticks).max(0);
         }
         let landed = m.on_ground && !m.sulfur_cube.as_ref().unwrap().was_on_ground;
         let left = !m.on_ground && m.sulfur_cube.as_ref().unwrap().was_on_ground && m.vel.y > 0.0;

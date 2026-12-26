@@ -145,7 +145,7 @@ impl SelectWorld {
 pub(super) fn delete<H: TitleHost>(host: &H, dir: &str) -> Result<(), String> {
     crate::data::validate_world_name(dir).map_err(|e| format!("\"{dir}\" isn't a world folder: {e}"))?;
     let path = host.saves_dir().join(dir);
-    if crate::world::storage::Storage::new(&path).locked_elsewhere() {
+    if crate::world::storage::Storage::for_world(&path).locked_elsewhere() {
         return Err(format!("\"{dir}\" is open in another VoxelCraft window. Close it, then try again."));
     }
     std::fs::remove_dir_all(&path).map_err(|e| {
@@ -177,6 +177,9 @@ pub(super) fn open<H: TitleHost>(host: &H, world: &Summary, stale: Rc<Cell<bool>
     }
     match world.newer() {
         Some(version) => Step::push(prompts::BackupConfirm::downgrade(world.clone(), version)),
+        None if world.has_dimensions(host.saves_dir(), &host.installed_mods()) => {
+            Step::push(prompts::BackupConfirm::experimental(world))
+        }
         None => play(host, &world),
     }
 }

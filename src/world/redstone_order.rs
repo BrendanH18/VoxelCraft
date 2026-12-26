@@ -37,8 +37,7 @@ pub const SHAPE_UPDATE_LIMIT: u16 = 512;
 /// `ServerLevel.tick`: `blockTicks.tick(time, 65536, ...)`.
 pub const MAX_SCHEDULED_TICKS: usize = 65_536;
 
-/// `Block.UPDATE_*` flags as `Level.setBlock` reads them, plus one
-/// VoxelCraft-only bit.
+/// `Block.UPDATE_*` flags as `Level.setBlock` reads them.
 pub mod flags {
     pub const UPDATE_NEIGHBORS: u16 = 1;
     pub const UPDATE_CLIENTS: u16 = 2;
@@ -49,11 +48,12 @@ pub mod flags {
     pub const UPDATE_SKIP_ON_PLACE: u16 = 512;
     /// `Block.UPDATE_ALL` (`setBlockAndUpdate`).
     pub const UPDATE_ALL: u16 = UPDATE_NEIGHBORS | UPDATE_CLIENTS;
-    /// VoxelCraft-only: `SetBlockCommand`'s set (`UPDATE_CLIENTS`), then
-    /// `ServerLevel.updateNeighboursOnBlockSet` (R15d,
-    /// [`World::set_block_by_command`]). Until R15d a `COMPAT` bit here
-    /// gave plain edits a switch's toggle updates; Java has none.
-    pub const COMMAND: u16 = 1 << 15;
+    /// Strict command and structure writes (818).
+    pub const STRICT: u16 = UPDATE_CLIENTS
+        | UPDATE_KNOWN_SHAPE
+        | UPDATE_SUPPRESS_DROPS
+        | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
+        | UPDATE_SKIP_ON_PLACE;
 }
 
 /// `ScheduledTick` priorities (`TickPriority.getValue`).
@@ -64,17 +64,43 @@ pub mod priority {
     pub const NORMAL: i8 = 0;
 }
 
+/// A queued `CollectingNeighborUpdater.ShapeUpdate` remembers the state
+/// that sent it. The same cell may change again before the queue drains.
+/// A direct `Block.updateFromNeighbourShapes` reads from the world instead.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ShapeUpdate {
+    pub toward: IVec3,
+    pub neighbor: Option<Block>,
+    pub flags: u16,
+    pub limit: u16,
+}
+
+impl ShapeUpdate {
+    pub(super) fn direct(toward: IVec3) -> Self {
+        Self { toward, neighbor: None, flags: flags::UPDATE_CLIENTS, limit: SHAPE_UPDATE_LIMIT }
+    }
+}
+
 /// One `CollectingNeighborUpdater.NeighborUpdates` entry.
 #[derive(Clone, Copy, Debug)]
 enum Update {
     /// `SimpleNeighborUpdate` / `FullNeighborUpdate`: `neighborChanged` at `pos`.
-    Neighbor { pos: IVec3, changed: Option<Block> },
+    Neighbor {
+        pos: IVec3,
+        changed: Option<Block>,
+    },
     /// `MultiNeighborUpdate`: `neighborChanged` around `source` in
     /// `UPDATE_ORDER`, skipping one direction.
-    Multi { source: IVec3, skip: Option<IVec3>, idx: u8, changed: Option<Block> },
-    /// `ShapeUpdate`: `updateShape` at `pos` for its neighbour at `pos +
-    /// toward`, with the flags and `updateLimit` its `updateOrDestroy` gets.
-    Shape { pos: IVec3, toward: IVec3, flags: u16, limit: u16 },
+    Multi {
+        source: IVec3,
+        skip: Option<IVec3>,
+        idx: u8,
+        changed: Option<Block>,
+    },
+    Shape {
+        pos: IVec3,
+        update: ShapeUpdate,
+    },
 }
 
 /// A queued `BlockEventData`: position, block family, and the two
@@ -225,9 +251,7 @@ impl World {
                         told = *changed;
                         (Some((*pos, None)), false)
                     }
-                    Update::Shape { pos, toward, flags, limit } => {
-                        (Some((*pos, Some((*toward, *flags, *limit)))), false)
-                    }
+                    Update::Shape { pos, update } => (Some((*pos, Some(*update))), false),
                     Update::Multi { source, skip, idx, changed } => {
                         told = *changed;
                         let d = UPDATE_ORDER[*idx as usize];
@@ -238,12 +262,12 @@ impl World {
                         (Some((*source + d, None)), (*idx as usize) < UPDATE_ORDER.len())
                     }
                 };
-                if let Some((pos, toward)) = step {
+                if let Some((pos, shape)) = step {
                     self.redstone.order.executed += 1;
                     self.redstone.order.changed = told;
-                    match toward {
+                    match shape {
                         None => self.run_neighbor_changed(pos),
-                        Some((toward, flags, limit)) => self.run_shape_update(pos, toward, flags, limit),
+                        Some(update) => self.run_shape_update(pos, update),
                     }
                 }
                 if !more {
@@ -264,6 +288,13 @@ impl World {
     fn run_neighbor_changed(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Neighbor(p, b));
+        if b == Block::WATER {
+            return self.start_water_column(p);
+        }
+        if super::frosted_ice::owns(b.0) {
+            self.frosted_ice_neighbor_changed(p, self.redstone.order.changed);
+            return;
+        }
         if crate::mods::content::owns_state(b.0) {
             self.mods.post_own(crate::mods::Event::BlockNeighbour, self.generator.dimension, p, b);
         }
@@ -277,10 +308,10 @@ impl World {
         self.redstone_update(p);
     }
 
-    fn run_shape_update(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
+    fn run_shape_update(&mut self, p: IVec3, update: ShapeUpdate) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Shape(p, b));
-        self.redstone_shape_update(p, b, toward, flags, limit);
+        self.redstone_shape_update(p, b, update);
     }
 
     /// `Level.setBlock(pos, state, flags, updateLimit)` from a shape update's
@@ -341,14 +372,15 @@ impl World {
     /// `Level.neighborShapeChanged`: `updateShape` at `p` because its
     /// neighbour at `p + toward` changed (`updateNeighbourShapes(level,
     /// pos, UPDATE_CLIENTS)`, the full limit).
-    pub(super) fn neighbor_shape_changed(&mut self, p: IVec3, toward: IVec3) {
-        self.neighbor_shape_changed_with(p, toward, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
+    pub(super) fn neighbor_shape_changed(&mut self, p: IVec3, toward: IVec3, neighbor: Block) {
+        self.neighbor_shape_changed_with(p, toward, neighbor, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
     }
 
     /// [`World::neighbor_shape_changed`] with the flags and `updateLimit`
     /// of the `setBlock` that sent it.
-    pub(super) fn neighbor_shape_changed_with(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
-        self.add_and_run(Update::Shape { pos: p, toward, flags, limit });
+    fn neighbor_shape_changed_with(&mut self, p: IVec3, toward: IVec3, neighbor: Block, flags: u16, limit: u16) {
+        let update = ShapeUpdate { toward, neighbor: Some(neighbor), flags, limit };
+        self.add_and_run(Update::Shape { pos: p, update });
     }
 
     /// `Level.updateNeighbourForOutputSignal`: comparators beside `p`, or
@@ -402,7 +434,6 @@ impl World {
         };
         let moved = flags & UPDATE_MOVE_BY_PISTON != 0;
         let changed_block = super::redstone::family(old) != super::redstone::family(new);
-        let removed_tick = self.redstone.order.removed_tick;
         if (changed_block || new.is_rail()) && (flags & UPDATE_NEIGHBORS != 0 || moved) {
             self.affect_neighbors_after_removal(p, old, moved);
             // `Containers.updateNeighboursAfterDestroy`: a removed block with
@@ -433,26 +464,12 @@ impl World {
             }
             // `updateFlags & -34`, `updateLimit - 1`: only while the limit lasts.
             if flags & UPDATE_KNOWN_SHAPE == 0 && limit > 0 {
-                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS | COMMAND);
+                let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS);
                 self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
                 for d in UPDATE_SHAPE_ORDER {
-                    self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
+                    self.neighbor_shape_changed_with(p + d, -d, new, shape_flags, limit - 1);
                 }
                 self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
-            }
-        }
-        // `updateNeighboursOnBlockSet` after `/setblock`'s set, whatever its
-        // `onPlace` did: the old block's removal updates if the block
-        // changed, then around it, and comparators for what is there now.
-        if flags & COMMAND != 0 {
-            if changed_block {
-                self.redstone.order.removed_tick = removed_tick;
-                self.affect_neighbors_after_removal(p, old, false);
-                self.redstone.order.removed_tick = None;
-            }
-            self.update_neighbors_from(p, new);
-            if self.get_block(p).is_some_and(super::redstone::has_analog_output) {
-                self.update_neighbour_for_output_signal(p);
             }
         }
     }
@@ -476,7 +493,8 @@ impl World {
             }
             for q in [p + d + DOWN, p + d + UP] {
                 if self.get_block(q).is_some_and(super::redstone::is_wire) {
-                    self.neighbor_shape_changed_with(q, -d, flags, limit);
+                    let neighbor = self.get_block(q - d).unwrap_or(Block::AIR);
+                    self.neighbor_shape_changed_with(q, -d, neighbor, flags, limit);
                 }
             }
         }

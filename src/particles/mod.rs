@@ -72,6 +72,12 @@ impl Setting {
 pub enum Texture {
     /// The renderer resolves the block's particle icon, independently of mesh packing.
     Block(Block),
+    /// An ambient block marker belongs to the player who held the item
+    /// when it appeared. Split-screen views share a particle pool.
+    Marker {
+        block: Block,
+        viewer: crate::entity::PlayerId,
+    },
     Sprite(u16),
     /// v1.0 gap Track 2g: the item's picture (Java's item atlas sprite for
     /// `ItemParticleOption`), a layer as `Item::icon_layer` gives it: an
@@ -187,6 +193,18 @@ pub struct Particle {
 }
 
 impl Particle {
+    /// `BlockMarker`: a whole sprite, still for 80 ticks. Explicit
+    /// /particle markers and a Creative player's markers share the motion.
+    fn block_marker(pos: DVec3, texture: Texture) -> Self {
+        let mut p = Self::new(pos, texture);
+        p.origin = pos.floor();
+        p.motion = Motion::Stationary;
+        p.physics = false;
+        p.size = 0.5;
+        p.lifetime = 80;
+        p
+    }
+
     pub fn new(pos: DVec3, texture: Texture) -> Self {
         Self {
             pos,

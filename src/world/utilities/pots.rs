@@ -247,18 +247,22 @@ impl World {
         self.utilities.removed_pots.insert(p, d);
     }
 
+    /// A projectile or /loot can roll before removal, even with a cracked
+    /// or dry version of the live state. A live brick pot also wins over
+    /// an unclaimed drop from earlier this tick.
+    fn pot_loot_decorations(&self, p: IVec3) -> PotDecorations {
+        self.pot_decorations(p)
+            .or_else(|| self.utilities.removed_pots.get(&p).copied())
+            .unwrap_or_else(PotDecorations::all_brick)
+    }
+
     /// `blocks/decorated_pot`: an unbroken pot drops itself with its
     /// decorations; a cracked one its sides, left, back, front and right
-    /// (nothing for a pot with none). Takes a just-removed pot's record,
-    /// else the standing pot's. `None` for any other block.
+    /// (nothing for a pot with none). Consumes any pending removal record.
     pub(crate) fn pot_drops(&mut self, p: IVec3, block: Block) -> Option<Vec<Stack>> {
         let (_, cracked, _) = decorated_pot_of(block)?;
-        let d = self
-            .utilities
-            .removed_pots
-            .remove(&p)
-            .or_else(|| self.utilities.sherds.get(&p).copied())
-            .unwrap_or_else(PotDecorations::all_brick);
+        let d = self.pot_loot_decorations(p);
+        self.utilities.removed_pots.remove(&p);
         Some(if cracked { d.shards().collect() } else { vec![pot_item(d)] })
     }
 
@@ -266,14 +270,7 @@ impl World {
     /// the record of a pot just removed.
     pub(crate) fn pot_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
         decorated_pot_of(block)?;
-        let d = self
-            .utilities
-            .removed_pots
-            .get(&p)
-            .or_else(|| self.utilities.sherds.get(&p))
-            .copied()
-            .unwrap_or_else(PotDecorations::all_brick);
-        Some(pot_item(d))
+        Some(pot_item(self.pot_loot_decorations(p)))
     }
 
     /// Forgets removal records nobody claimed (a pot broken with drops off).
@@ -379,6 +376,60 @@ mod tests {
     const P: IVec3 = IVec3::new(3, 110, 3);
 
     #[test]
+    fn a_template_replacement_cannot_supply_the_next_pots_loot() {
+        use crate::world::block::Facing;
+        let mut w = world();
+        w.set_tile_drops(true);
+        let pot = super::super::decorated_pot(Facing::North, false, false);
+        let held = Stack::new(Item::EMERALD, 1);
+        for (strict, has_data) in [(false, false), (true, false), (false, true)] {
+            w.set_block(P, pot);
+            w.set_pot_decorations(P, decorated());
+            assert!(w.decorated_pot_insert(P, held));
+            assert!(w.place_template_block(P, Block::CHEST, strict, has_data));
+            if strict || has_data {
+                assert!(w.drops.is_empty());
+                assert!(!w.utilities.removed_pots.contains_key(&P));
+            } else {
+                assert_eq!(w.drops, [(P, held)]);
+                w.drops.clear();
+            }
+
+            // No intervening tick. A brick pot has no live sherd record.
+            assert!(w.place_template_block(P, pot, false, false));
+            let plain = pot_item(PotDecorations::all_brick());
+            assert_eq!(w.block_entity_item(P, pot), Some(plain));
+            assert!(w.destroy_block(P, true));
+            assert_eq!(w.drops, [(P, plain)]);
+            w.drops.clear();
+        }
+    }
+
+    #[test]
+    fn a_hot_swapped_pot_uses_its_own_sides_even_when_the_shot_rolls_a_cracked_state() {
+        use crate::world::block::Facing;
+        let mut w = world();
+        w.set_tile_drops(true);
+        let pot = super::super::decorated_pot(Facing::East, false, false);
+        w.set_block(P, pot);
+        w.set_pot_decorations(P, decorated());
+        assert!(w.destroy_block(P, true));
+        assert_eq!(w.drops, [(P, pot_item(decorated()))]);
+        w.drops.clear();
+        w.set_block(P, pot);
+        let mut replacement = PotDecorations::EMPTY;
+        replacement.sides[PotDecorations::RIGHT] = Some(sherd("heart"));
+        w.set_pot_decorations(P, replacement);
+        let wet = super::super::decorated_pot(Facing::West, false, true);
+        w.set_block(P, wet);
+        assert_eq!(w.pot_decorations(P), Some(replacement));
+        assert_eq!(w.block_entity_item(P, wet), Some(pot_item(replacement)));
+        assert!(w.decorated_pot_shot(P));
+        assert_eq!(w.drops, [(P, sherd("heart"))]);
+        assert_eq!(w.get_block(P), Some(Block::WATER));
+    }
+
+    #[test]
     fn a_placed_pot_keeps_its_sides_through_save_reload_drops_and_pick() {
         let pot = super::super::decorated_pot(crate::world::block::Facing::North, false, false);
         let mut w = world();
@@ -401,6 +452,7 @@ mod tests {
         // Mined whole, it drops itself with its sides.
         v.tile_drops = true;
         v.set_block(P, Block::AIR);
+        assert_eq!(v.block_entity_item(P, pot), Some(pot_item(decorated())));
         v.spill_block(P, pot);
         assert_eq!(v.drops.iter().map(|(_, s)| *s).collect::<Vec<_>>(), vec![pot_item(decorated())]);
         assert!(v.utilities.sherds.is_empty() && v.utilities.removed_pots.is_empty());

@@ -306,6 +306,11 @@ impl Asked {
         self.definition().properties.iter().map(|p| p.name)
     }
 
+    pub fn values(&self, key: &str) -> Option<&'static [&'static str]> {
+        let definition = self.definition();
+        Some(&definition.properties[definition.find(key)?].values)
+    }
+
     /// Asks for one more property. It is refused if Java's block doesn't have
     /// it or it never has that value.
     pub fn ask(&mut self, key: &str, value: &str) -> Result<(), Refused> {
@@ -479,6 +484,14 @@ fn kept(b: Block) -> Vec<Pair> {
     let mut out: Vec<Pair> = Vec::new();
     if b.waterloggable() {
         out.push(("waterlogged", flag(b.is_waterlogged())));
+    }
+    if let Some(level) = b.light_level() {
+        out.push(("level", number(level)));
+        return out;
+    }
+    if let Some(pair) = world::technical_blocks::property(b) {
+        out.push(pair);
+        return out;
     }
     // A wet state is its dry one with water in it.
     let d = b.canonical();

@@ -35,7 +35,7 @@ fn sun_share(lit: vec3<f32>, all: vec3<f32>) -> f32 {
 
 // The way to the body that casts.
 fn sun_caster() -> vec3<f32> {
-    return select(g.sun.xyz, -g.sun.xyz, g.sun.y < 0.0);
+    return select(g.sun.xyz, g.moon.xyz, g.sun.y < 0.0);
 }
 
 // How much the nearest map shades here. Only it has moving casters.

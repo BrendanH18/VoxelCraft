@@ -25,7 +25,7 @@ pub const FLAT_SEA_LEVEL: i32 = -63;
 pub(super) fn sea_level(options: &WorldOptions, dimension: Dimension) -> i32 {
     match dimension {
         Dimension::Overworld if options.is_flat() => FLAT_SEA_LEVEL,
-        Dimension::Overworld => SEA_LEVEL,
+        Dimension::Overworld | Dimension::Custom(_) => SEA_LEVEL,
         Dimension::Nether => crate::world::nether_features::SEA_LEVEL,
         Dimension::End => 0,
     }
@@ -53,7 +53,11 @@ pub(super) fn fixed_biome(options: &WorldOptions, dimension: Dimension) -> Optio
 pub(super) fn structure_sets(options: &WorldOptions, dimension: Dimension) -> StructureSets {
     let sets = options.structure_sets(dimension);
     let Some(biome) = fixed_biome(options, dimension) else { return sets };
-    let here = StructureSet::ALL.into_iter().filter(|&s| sets.contains(s) && starts_in(s, biome));
+    sets_for_biomes(sets, &[biome])
+}
+
+pub(super) fn sets_for_biomes(sets: StructureSets, biomes: &[Biome]) -> StructureSets {
+    let here = sets.iter().filter(|&s| biomes.iter().any(|&b| starts_in(s, b)));
     StructureSets::of(&here.collect::<Vec<_>>())
 }
 
@@ -128,18 +132,18 @@ fn starts_in(set: StructureSet, biome: Biome) -> bool {
 impl Generator {
     /// The generator of another dimension of the same world.
     pub fn sibling(&self, dimension: Dimension) -> Self {
-        Self::with_options(self.seed, dimension, self.generation, self.options.clone())
+        Self::with_options(self.seed, dimension, self.generation, self.root_options.clone())
     }
 
     /// The world's options, the same in every dimension.
     pub fn options(&self) -> &Arc<WorldOptions> {
-        &self.options
+        &self.root_options
     }
 
     /// Java's `isFlat`: whether the world is a Superflat one. It holds in
     /// its Nether and End as well, whose land is as in any world.
     pub fn is_flat(&self) -> bool {
-        self.options.is_flat()
+        self.terrain_options.is_flat()
     }
 
     /// Whether structures of `set` may generate in this dimension. Every
@@ -173,14 +177,14 @@ impl Generator {
     /// Java's flat and debug generators say 0, although their land starts at
     /// the bottom of the world.
     pub fn lowest_y(&self) -> i32 {
-        match self.options.kind {
-            WorldKind::Flat(_) | WorldKind::Debug if self.dimension == Dimension::Overworld => 0,
+        match self.terrain_options.kind {
+            WorldKind::Flat(_) | WorldKind::Debug if self.shape == Dimension::Overworld => 0,
             _ => self.dimension.min_y(),
         }
     }
 
-    /// The Overworld's surface biome in a climate. With the three functions
-    /// below it, the only place that chooses an Overworld's biomes.
+    /// The Overworld's default or fixed biome. Explicit sources sample
+    /// the quart grid separately once a column has a height.
     pub(in crate::world) fn biome_in(&self, climate: &Climate) -> Biome {
         self.fixed_biome.unwrap_or_else(|| self.natural_biome(climate))
     }
@@ -240,11 +244,16 @@ impl Generator {
     /// `/locate biome`: the nearest place of `target`, or, where one biome is
     /// everywhere, the place itself (`FixedBiomeSource.findClosestBiome3d`).
     pub fn locate_biome(&self, from: IVec3, target: Biome, max_blocks: i32) -> Option<IVec3> {
-        match self.dimension {
+        if let Some(source) = self.biome_source {
+            return source.locate(self, from, target, max_blocks);
+        }
+        match self.shape {
             Dimension::Overworld if self.fixed_biome.is_some() => {
                 (self.fixed_biome == Some(target)).then(|| from.with_y(from.y.clamp(WORLD_MIN_Y + 1, WORLD_MAX_Y)))
             }
-            Dimension::Overworld => self.nearest_biome(IVec2::new(from.x, from.z), target, max_blocks),
+            Dimension::Overworld | Dimension::Custom(_) => {
+                self.nearest_biome(IVec2::new(from.x, from.z), target, max_blocks)
+            }
             Dimension::Nether => self.nearest_nether_biome(from, target.nether()?, max_blocks),
             Dimension::End => self.nearest_end_biome(from, target, max_blocks),
         }
@@ -283,7 +292,7 @@ impl Generator {
     /// a Large Biomes world, and the same hills twice as high over the sea
     /// in an Amplified one.
     pub(super) fn spawn_search(&self) -> (f32, i32) {
-        match self.options.kind {
+        match self.terrain_options.kind {
             WorldKind::LargeBiomes => (64.0, 120),
             WorldKind::Amplified => (16.0, 177),
             _ => (16.0, 120),
@@ -296,7 +305,7 @@ impl Generator {
     /// chunks look at the ground round them too. Other worlds go by their own
     /// ground, as they always have.
     pub(super) fn highest_root(&self, cpos: IVec3, own: i32) -> i32 {
-        if self.options.kind != WorldKind::Amplified {
+        if self.terrain_options.kind != WorldKind::Amplified {
             return own;
         }
         let round = (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(cpos.x + x, cpos.z + z)));
@@ -307,7 +316,7 @@ impl Generator {
     /// ocean's list may start over ground this high. No sea is of another
     /// biome in a world of one, and Java asks for nothing else.
     pub(in crate::world) fn dry_start(&self, height: i32) -> bool {
-        height > self.sea_level() || self.fixed_biome.is_some()
+        height > self.sea_level() || self.sea_floor.is_some()
     }
 
     /// The noise an Overworld's climate and land are shaped from.
@@ -323,13 +332,13 @@ impl Generator {
     /// The chunk of an Overworld that isn't made of noise, without its ruined
     /// portals or buried treasure for what lays those out.
     pub(super) fn typed_chunk(&self, cpos: IVec3, portals: bool, treasure: bool) -> Option<ChunkData> {
-        if self.dimension != Dimension::Overworld {
+        if self.shape != Dimension::Overworld {
             return None;
         }
         if let Some(flat) = &self.flat {
             return Some(self.flat_chunk(flat, cpos, portals, treasure));
         }
-        match &self.options.kind {
+        match &self.terrain_options.kind {
             WorldKind::Debug => self.debug_chunk(cpos),
             _ => None,
         }
@@ -338,7 +347,7 @@ impl Generator {
     /// Whether this is Debug Mode's Overworld, in which nothing is made of
     /// noise and nothing grows, stands or spawns but its two grids.
     pub fn is_debug(&self) -> bool {
-        self.options.kind == WorldKind::Debug && self.dimension == Dimension::Overworld
+        self.terrain_options.kind == WorldKind::Debug && self.shape == Dimension::Overworld
     }
 
     /// Debug Mode's chunk.

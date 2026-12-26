@@ -785,3 +785,139 @@ fn a_respawn_anchor_tells_whoever_set_it_in_their_chat() {
     assert!(n.heard("Respawn point set"));
     assert_eq!(n.chats("Respawn point set"), 1, "the host has only their own");
 }
+
+fn custom_level(attributes: serde_json::Value, clock: Option<&str>) -> Dimension {
+    use crate::world::{custom_dimension::Registry, world_type::WorldKind};
+    use serde_json::json;
+
+    let mut rules = json!({
+        "min_y":-64, "height":384, "logical_height":384, "coordinate_scale":1,
+        "has_ceiling":false, "has_skylight":true, "has_ender_dragon_fight":false,
+        "infiniburn":"#minecraft:infiniburn_overworld", "ambient_light":0,
+        "monster_spawn_block_light_limit":0, "monster_spawn_light_level":7,
+        "attributes":attributes, "timelines":["day"]
+    });
+    if let Some(clock) = clock {
+        rules["default_clock"] = json!(clock);
+    }
+    let stem = json!({"test:sleep":{"type":rules, "generator":WorldKind::Default.to_json()}});
+    Registry::from_text(&stem.to_string()).unwrap().custom()[0]
+}
+
+#[test]
+fn custom_beds_check_spawn_separately_and_keep_their_own_leave_rule() {
+    use serde_json::json;
+
+    let mut n = Night::hosted("type-beds", &[]);
+    n.dimension = custom_level(
+        json!({
+            "gameplay/bed_rule":{"can_sleep":"never", "can_set_spawn":"always", "error_message":{"text":"Try the straw bed"}},
+            "gameplay/straw_bed_rule":{"can_sleep":"always","can_set_spawn":"never","destroy_on_leave":false}
+        }),
+        Some("overworld"),
+    );
+    n.day_time = NOON;
+    n.use_bed(FOOT);
+    assert_eq!(n.popup(), "Try the straw bed");
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (None, Some(FOOT)));
+
+    let (foot, head) = (FOOT + 3 * IVec3::Z, HEAD + 3 * IVec3::Z);
+    n.world.set_block(foot, straw_bed::half(Facing::East, false));
+    n.world.set_block(head, straw_bed::half(Facing::East, true));
+    n.use_bed(foot);
+    n.update_sleep();
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (Some(head), Some(FOOT)));
+    n.session.sleeping = None;
+    n.update_sleep();
+    assert!(n.straw_bed_halves(head).is_some());
+
+    n.dimension = custom_level(
+        json!({
+            "gameplay/bed_rule":{"can_sleep":"always","can_set_spawn":"never","destroy_on_leave":true},
+            "gameplay/straw_bed_rule":{"can_sleep":"when_dark","can_set_spawn":"when_dark","destroy_on_leave":true}
+        }),
+        Some("overworld"),
+    );
+    n.session.player.pos = HERE;
+    n.session.spawn_bed = None;
+    n.use_bed(FOOT);
+    n.update_sleep();
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (Some(HEAD), None));
+    n.session.sleeping = None;
+    n.update_sleep();
+    assert!(n.bed_at(FOOT).is_some(), "ordinary BedBlock has no destroy-on-leave effect");
+
+    n.session.player.pos = HERE;
+    n.use_bed(foot);
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (None, None));
+    n.day_time = MIDNIGHT;
+    n.use_bed(foot);
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (Some(head), Some(foot)));
+    n.day_time = NOON;
+    n.update_sleep();
+    assert!(n.session.sleeping.is_none());
+    assert_eq!(n.world.get_block(head), Some(Block::AIR));
+    n.dimension = Dimension::Overworld;
+}
+
+#[test]
+fn custom_beds_can_break_or_explode_under_an_open_sky() {
+    use serde_json::json;
+
+    let mut n = Night::hosted("type-blast", &[]);
+    let rule = json!({"can_sleep":"always","can_set_spawn":"always","destroy_on_use":true,"error_message":"Gone"});
+    n.dimension = custom_level(json!({"gameplay/bed_rule":rule,"gameplay/straw_bed_rule":rule}), None);
+    let foot = FOOT + 3 * IVec3::Z;
+    n.world.set_block(foot, straw_bed::half(Facing::East, false));
+    n.world.set_block(foot + IVec3::X, straw_bed::half(Facing::East, true));
+    n.use_bed(foot);
+    assert_eq!(n.world.get_block(foot), Some(Block::AIR));
+    assert_eq!(n.popup(), "Gone");
+    assert!(n.bed_at(FOOT).is_some(), "the straw broke without an explosion");
+    n.use_bed(FOOT);
+    assert_eq!(n.world.get_block(HEAD), Some(Block::AIR));
+    assert_eq!(n.world.get_block(FOOT), Some(Block::AIR));
+    assert_eq!((n.session.sleeping_bed(), n.session.spawn_bed), (None, None));
+    n.dimension = Dimension::Overworld;
+}
+
+#[test]
+fn custom_clock_commands_and_wake_up_select_the_level_clock() {
+    use serde_json::json;
+    use voxelcraft::agent::{Command, TimeQuery};
+
+    let mut n = Night::hosted("type-clock", &[]);
+    let initial = n.clock();
+    n.dimension = custom_level(json!({}), Some("minecraft:the_end"));
+    let run = |n: &mut Night, command| n.host_command(Command::parse(command).unwrap());
+    assert!(run(&mut n, "/time set noon").unwrap_err().contains("marker"));
+    assert_eq!(run(&mut n, "/time set 30002").unwrap(), "Set time to 30002");
+    assert!(run(&mut n, "/time set 30002").is_err());
+    run(&mut n, "/time add 2").unwrap();
+    assert_eq!(run(&mut n, "/time query time").unwrap(), "30004");
+    assert_eq!(n.host_command(Command::TimeQuery(TimeQuery::Daytime)).unwrap(), "6004");
+    assert_eq!(n.host_command(Command::TimeQuery(TimeQuery::Day)).unwrap(), "1");
+    n.pass_the_night();
+    assert_eq!((n.clock(), n.end_clock), (initial, 30004), "no wake-up marker in the End clock");
+    n.dimension = custom_level(json!({}), None);
+    assert!(run(&mut n, "/time set noon").unwrap_err().contains("No default clock"));
+    assert!(run(&mut n, "/time query time").is_err());
+    assert!(n.host_command(Command::TimeAdd(1)).is_err());
+    assert!(n.host_command(Command::TimeQuery(TimeQuery::Gametime)).is_ok());
+    assert_eq!((n.clock(), n.end_clock), (initial, 30004));
+    n.dimension = custom_level(json!({}), Some("overworld"));
+    n.pass_the_night();
+    assert_eq!((n.clock(), n.end_clock), (96000, 30004));
+    run(&mut n, "/time set 2.5d").unwrap();
+    assert_eq!(n.clock(), 60000);
+    run(&mut n, "/time set minecraft:noon").unwrap();
+    assert_eq!(n.clock(), 78000, "advance across midnight to the marker");
+    assert!(run(&mut n, "/time set noon").is_err());
+    run(&mut n, "/time add -5d").unwrap();
+    assert_eq!((n.clock(), n.end_clock), (0, 30004));
+    for tick in 0..24_000u32 {
+        n.day_time = f64::from(tick) / 24_000.0;
+        assert_eq!(n.environment_day_tick(), tick);
+    }
+    n.dimension = Dimension::Overworld;
+}

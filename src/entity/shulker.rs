@@ -205,19 +205,21 @@ pub struct Bullet {
     pub previous_pos: DVec3,
     pub(super) vel: DVec3,
     /// The shooting shulker's id (never hit by its own bullet).
-    owner: u32,
+    pub(super) owner: u32,
     target: Option<PlayerId>,
     /// v1.2 Track 2b: a mob target (a shulker's hurt-by goal can pick
     /// one), by uid; saved as `target_mob`.
     target_mob: Option<u32>,
-    dir: Option<Dir>,
-    steps: i32,
-    delta: DVec3,
+    pub(crate) target_uuid: super::holder::Uuid,
+    pub(crate) dir: Option<Dir>,
+    pub(crate) steps: i32,
+    pub(crate) delta: DVec3,
     carry: f64,
     age: u32,
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    pub identity: super::objects::Identity,
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
@@ -236,6 +238,26 @@ pub(super) const BULLET_SIZE: f64 = 0.3125;
 const BULLET_MAX_AGE: u32 = 20 * 60;
 
 impl Bullet {
+    /// Loaded bullets outside simulation distance wait, including their
+    /// unresolved Target. Unloaded bullets still expire in bullet_tick.
+    fn paused<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        let pos = self.pos.floor().as_ivec3();
+        !world.entity_ticking(pos) && world.loaded(pos)
+    }
+
+    pub(super) fn will_tick<W: MobWorld + ?Sized>(&self, dt: f64, world: &W) -> bool {
+        self.carry + dt.max(0.) + 1e-9 >= TICK && !self.paused(world)
+    }
+
+    pub(crate) fn target_entity(&self) -> Option<super::trident::Owner> {
+        super::projectile::owner_of(self.target, self.target_mob)
+    }
+
+    pub(crate) fn retarget(&mut self, target: Option<super::trident::Owner>) {
+        self.target = super::saved_projectiles::player_of(target);
+        self.target_mob = super::saved_projectiles::mob_of(target);
+    }
+
     /// Its player and mob targets (tests).
     #[cfg(test)]
     pub(crate) fn targets(&self) -> (Option<PlayerId>, Option<u32>) {
@@ -244,18 +266,24 @@ impl Bullet {
 
     /// A LAN client's copy: drawn only.
     pub(super) fn replica(pos: DVec3, previous_pos: DVec3) -> Self {
+        Self { previous_pos, ..Self::untargeted(pos) }
+    }
+
+    pub(super) fn untargeted(pos: DVec3) -> Self {
         Self {
             pos,
-            previous_pos,
+            previous_pos: pos,
             vel: DVec3::ZERO,
             owner: 0,
             target: None,
             target_mob: None,
+            target_uuid: Default::default(),
             dir: None,
             steps: 0,
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             portal_bound: None,
@@ -350,11 +378,13 @@ impl Bullet {
             owner,
             target: player,
             target_mob: mob,
+            target_uuid: Default::default(),
             dir: Some(Dir::Up),
             steps: 0,
             delta: DVec3::ZERO,
             carry: 0.0,
             age: 0,
+            identity: Default::default(),
             portal_cooldown: 0,
             watch: super::targets::next_watch(),
             portal_bound: None,
@@ -372,7 +402,7 @@ impl Bullet {
     /// lifetime) goes with it.
     pub(super) fn save(&self) -> Value {
         use super::saved_projectiles::v3;
-        json!({
+        let mut v = json!({
             "pos": v3(self.pos),
             "motion": v3(self.vel),
             "owner": self.owner,
@@ -382,8 +412,11 @@ impl Bullet {
             "steps": self.steps,
             "delta": v3(self.delta),
             "age": self.age,
+            "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
-        })
+        });
+        self.target_uuid.write_reference(&mut v, "target_uuid");
+        v
     }
 
     /// Reads [`Bullet::save`]; `None` for a malformed entry.
@@ -397,11 +430,13 @@ impl Bullet {
             owner: v["owner"].as_u64().and_then(|u| u32::try_from(u).ok()).unwrap_or(0),
             target: v["target"].as_u64().and_then(|t| u32::try_from(t).ok()).map(PlayerId),
             target_mob: v["target_mob"].as_u64().and_then(|t| u32::try_from(t).ok()),
+            target_uuid: super::holder::Uuid::read_reference(v, "target_uuid"),
             dir: v["dir"].as_u64().and_then(|d| Dir::ALL.get(d as usize).copied()),
             steps: v["steps"].as_i64().and_then(|s| i32::try_from(s).ok()).unwrap_or(0),
             delta: read_v3(&v["delta"]).unwrap_or(DVec3::ZERO),
             carry: 0.0,
             age: v["age"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or(0),
+            identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             watch: super::targets::next_watch(),
             portal_bound: None,
@@ -470,6 +505,7 @@ impl Entities {
         let mut i = 0;
         while i < self.mobs.len() {
             if self.mobs[i].shulker.is_some() && self.mobs[i].alive() && self.mobs[i].simulation_active {
+                let start = events.len();
                 let s = self.mobs[i].shulker.as_mut().unwrap();
                 s.carry += dt.max(0.0);
                 let ticks = ((s.carry + 1e-9) / TICK).floor();
@@ -477,6 +513,7 @@ impl Entities {
                 for _ in 0..ticks as u32 {
                     self.shulker_tick(i, world, ctx, events);
                 }
+                self.mobs[i].filter_sounds(events, start);
             }
             i += 1;
         }
@@ -564,12 +601,29 @@ impl Entities {
         self.mobs.extend(born);
     }
 
+    /// `ShulkerBullet.hurtServer` after a hit is accepted. Commands
+    /// remove the bullet after processing the whole selection.
+    pub(super) fn hurt_bullet(&mut self, i: usize) {
+        let b = &self.shulker_bullets[i];
+        if !b.identity.silent() {
+            self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHurt), pos: b.pos });
+        }
+        let crits = crate::particles::Burst::sent(crate::particles::Kind::Crit, b.pos, 15, DVec3::splat(0.2), 0.0);
+        self.particles.push(crate::particles::Request::Burst(crits));
+        let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
+        self.sculk.post(b.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
+    }
+
     /// Bullets fly whole Java ticks.
     fn bullet_upkeep<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let mut i = 0;
         while i < self.shulker_bullets.len() {
             let b = &mut self.shulker_bullets[i];
             b.previous_pos = b.pos;
+            if b.paused(world) {
+                i += 1;
+                continue;
+            }
             b.carry += dt.max(0.0);
             let ticks = ((b.carry + 1e-9) / TICK).floor();
             b.carry -= ticks * TICK;
@@ -585,7 +639,7 @@ impl Entities {
                 i += 1;
             } else {
                 let b = self.shulker_bullets.swap_remove(i);
-                let source = super::sculk_events::Sculk::projectile_source(None, Some(b.owner));
+                let source = super::sculk_events::Sculk::projectile_source(None, (b.owner != 0).then_some(b.owner));
                 self.sculk.flies("shulker_bullet", Default::default());
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
                 if self.sculk.land_on_entities(events, from, source) == 0 {
@@ -612,19 +666,27 @@ impl Entities {
         // v1.2 Track 4: a bullet left bound by a tick no portal pass
         // followed (a test, a LAN replica) flies on.
         self.shulker_bullets[i].portal_bound = None;
-        let b = self.shulker_bullets[i].clone();
-        // Its target's feet and height while it lives (a player or, v1.2
-        // Track 2b, a mob).
+        let mut b = self.shulker_bullets[i].clone();
+        // A dying target or spectator cannot steer the bullet. Keep the
+        // local number while present, even on a new shot with no UUID yet.
+        // UUID-backed players can also be in another loaded level.
         let target = match (b.target, b.target_mob) {
             (Some(id), _) => {
-                ctx.players.iter().find(|t| t.id == id && t.alive && !t.spectator).map(|t| (t.pos, t.shape.height))
+                let player = ctx.players.iter().find(|t| t.id == id);
+                if player.is_none() && !b.target_uuid.is_some() {
+                    b.target = None;
+                }
+                player.filter(|t| t.alive && !t.spectator).map(|t| (t.pos, t.shape.height))
             }
             (None, Some(uid)) => {
-                self.mobs.iter().find(|m| m.uid == uid && m.alive()).map(|m| (m.pos, m.shape().height))
+                let mob = self.mobs.iter().find(|m| m.uid == uid);
+                if mob.is_none() {
+                    b.target_mob = None;
+                }
+                mob.filter(|m| m.alive()).map(|m| (m.pos, m.shape().height))
             }
             (None, None) => None,
         };
-        let mut b = b;
         b.age += 1;
         if b.age > BULLET_MAX_AGE
             || !world.loaded(b.pos.floor().as_ivec3())
@@ -634,9 +696,9 @@ impl Entities {
         }
         match target {
             None => {
-                b.target = None;
-                b.target_mob = None;
-                b.vel.y -= BULLET_GRAVITY;
+                if !b.identity.no_gravity() {
+                    b.vel.y -= BULLET_GRAVITY;
+                }
             }
             Some(_) => {
                 b.delta = b.delta.map(|v| (v * 1.025).clamp(-1.0, 1.0));
@@ -663,7 +725,7 @@ impl Entities {
                 break;
             }
             if let Some(j) = self.mobs.iter().position(|m| {
-                m.alive() && m.uid != b.owner && {
+                m.alive() && (b.owner == 0 || m.uid != b.owner) && {
                     let (lo, hi) = m.aabb();
                     p.cmpge(lo - DVec3::splat(0.15)).all() && p.cmple(hi + DVec3::splat(0.15)).all()
                 }
@@ -695,7 +757,9 @@ impl Entities {
         if let Some((kind, cell)) = super::portal_travel::touched_portal(world, lo, hi)
             && (kind != crate::world::portal::PortalKind::Gateway || self.gateway_lets_in(cell))
         {
-            if b.portal_cooldown > 0 {
+            if b.portal_cooldown > 0
+                || (kind == crate::world::portal::PortalKind::Gateway && !self.gateways().leads(world, cell))
+            {
                 b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
             } else if kind == crate::world::portal::PortalKind::Nether && !self.nether_trips {
                 b.portal_cooldown = super::portal_travel::ENTITY_PORTAL_COOLDOWN;
@@ -789,7 +853,9 @@ impl Entities {
                     cause: BULLET_CAUSE,
                 });
                 // v1.0 gap Track 2g: the shulker is the player's `lastHurtByMob`.
-                events.push(EntityEvent::OwnerHurt { player, attacker: b.owner });
+                if b.owner != 0 {
+                    events.push(EntityEvent::OwnerHurt { player, attacker: b.owner });
+                }
                 events.push(EntityEvent::PlayerEffect {
                     player,
                     effect: crate::simulation::effects::Effect::Levitation,
@@ -802,7 +868,7 @@ impl Entities {
                 let m = &mut self.mobs[j];
                 m.hit_cause = Some(BULLET_CAUSE);
                 let before = m.health;
-                m.expect_hit("mob_projectile", Some(super::trident::Owner::Mob(b.owner)));
+                m.expect_hit("mob_projectile", (b.owner != 0).then_some(super::trident::Owner::Mob(b.owner)));
                 // v1.0 second gap round R12: the default push along the
                 // bullet's motion (it had none).
                 m.damage_pushed(BULLET_DAMAGE, &[crate::knockback::Push::projectile(b.vel)], &mut self.rng);
@@ -822,7 +888,8 @@ impl Entities {
             BulletHit::Boss(struck) => {
                 if !struck.is_dragon() {
                     // v1.0 gap Track 8b: the crystal's blast names the shulker.
-                    let shulker = self.mobs.iter().any(|m| m.uid == b.owner && m.alive()).then_some(MobKind::Shulker);
+                    let shulker =
+                        self.mobs.iter().find(|m| b.owner != 0 && m.uid == b.owner && m.alive()).map(|m| m.kind);
                     let blow = super::dragon::Blow::projectile(BULLET_DAMAGE, false).blamed_on(shulker);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: None });
                 }
@@ -831,7 +898,9 @@ impl Entities {
                 let (kind, spread) = (crate::particles::Kind::Explosion, DVec3::splat(0.2));
                 let blast = crate::particles::Burst::sent(kind, b.pos, 2, spread, 0.0);
                 self.particles.push(crate::particles::Request::Burst(blast));
-                events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
+                if !b.identity.silent() {
+                    events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::BulletHit), pos: b.pos });
+                }
             }
         }
     }
@@ -957,7 +1026,9 @@ fn teleport<W: MobWorld + ?Sized>(
         // `setTarget(null)`; its goals stop on their next update.
         s.peek = 0;
         m.set_hostile_target(None);
-        events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
+        if !m.silent() {
+            events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
+        }
         return true;
     }
     false

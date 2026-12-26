@@ -161,13 +161,12 @@ pub struct Start {
 /// `WoodlandMansionStructure.findGenerationPoint` followed by
 /// `Structure.isValidBiome`, at a start chunk the placement chose.
 pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
-    if g.generation < Generation::V4 || g.dimension != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions)
-    {
+    if g.generation < Generation::V4 || g.shape != Dimension::Overworld || !g.allows(StructureSet::WoodlandMansions) {
         return None;
     }
     let (x, z) = (chunk.x * 16 + START_OFFSET, chunk.y * 16 + START_OFFSET);
     // `couldValidBiomeExistInTerrainColumn`: no randomness is drawn first.
-    if !allowed(g.column(x, z).biome) {
+    if g.explicit_biomes().is_none() && !allowed(g.column(x, z).biome) {
         return None;
     }
     let mut rng = large_feature_random(g.seed, chunk);
@@ -179,9 +178,10 @@ pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
         Rotation::Clockwise180 => (-5, -5),
         Rotation::Counterclockwise90 => (5, -5),
     };
-    // `getFirstOccupiedHeight` is the top block itself. Worlds of noise have
-    // their mansions one block over it, where existing ones stay.
-    let over = i32::from(!g.is_flat());
+    // `getFirstOccupiedHeight` is the top block itself. Keep the extra
+    // block of older noise generators. A parameter list can put a
+    // different biome in the next quart, so the exact stub y matters.
+    let over = i32::from(!g.is_flat() && g.explicit_biomes().is_none());
     let first_occupied = |x: i32, z: i32| g.structure_column(x, z).top(false) + over;
     let y = [(x, z), (x, z + oz), (x + ox, z), (x + ox, z + oz)]
         .into_iter()
@@ -192,7 +192,7 @@ pub fn start(g: &Generator, chunk: IVec2) -> Option<Start> {
         return None;
     }
     let origin = IVec3::new(x, y, z);
-    allowed(g.biome_at(origin)).then_some(Start { chunk, origin, rotation })
+    allowed(g.structure_biome(origin)).then_some(Start { chunk, origin, rotation })
 }
 
 /// One template placed by `MansionPiecePlacer`: its name (an index into

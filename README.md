@@ -109,6 +109,10 @@ Java Edition 26.3, 26.4 and 26.4.1.
 - **Mods** can add blocks, items, mobs, commands and menus. They run in a
   sandbox that keeps them away from your files and the internet. You can
   [make your own](docs/modding.md).
+- **Map making** in the v1.15 build lets you [make a dimension](docs/custom-dimensions.md)
+  with a data pack or mod. In the example workshop you can
+  [copy a lantern](docs/map-making.md#copy-a-lantern) and wire up a
+  [floating crystal switch](docs/map-making.md#labels-and-clickable-objects).
 
 <a id="install"></a>
 
@@ -150,7 +154,8 @@ Worlds, settings and logs live in `%LOCALAPPDATA%\VoxelCraft` on Windows,
 
 - **Couch co-op.** Plug in a gamepad and press **Start**: a friend joins
   with their own split-screen view, hotbar and health. Up to three
-  controllers can join the keyboard player.
+  controllers can join the keyboard player. In v1.15 you can head through
+  a portal while your friends keep building on the other side.
 - **LAN.** Choose **Open to LAN** from the pause menu, and friends on the
   same network running the same version find your world under
   **Multiplayer**. See [LAN play](docs/lan.md).
@@ -184,7 +189,9 @@ The ones you're most likely to notice:
 - **Commands and packs have limits.** Type `/help` for commands available
   to your player. [Data packs](docs/gameplay.md#resource-and-data-packs)
   can change crafting and brewing recipes, functions, loot, tags and
-  advancements. They cannot replace the terrain generator or run Java mods.
+  advancements. In v1.15 a new dimension can use one of VoxelCraft's
+  terrain generators. Custom noise, biome and feature definitions in
+  dimension packs and Java mods are unsupported.
   If a pack stops a save opening, you can repair it or use
   [Safe Mode](docs/gameplay.md#resource-and-data-packs) after backing up.
 

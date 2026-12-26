@@ -199,6 +199,9 @@ impl Game {
             }
             camera => {
                 let key = camera.key(&self.world, entities)?;
+                if let Key::Display(i) = key {
+                    return Some(entities.displays.get(i)?.location(alpha).0);
+                }
                 (
                     spectating::place_before(&self.world, entities, key)?,
                     spectating::placement(&self.world, entities, key)?.pos,
@@ -213,9 +216,9 @@ impl Game {
     pub(super) fn view_look(&self, session: &PlayerSession, alpha: f32) -> Vec3 {
         let own = &session.player;
         let entities = &self.mobs.entities;
-        let mob =
-            watched(session, &self.world, entities).filter(|k| matches!(k, Key::Mob(_)) && own.spectated_eye.is_some());
-        match mob.and_then(|key| spectating::view_rotation(&self.world, entities, key, alpha)) {
+        let subject = watched(session, &self.world, entities)
+            .filter(|k| matches!(k, Key::Mob(_) | Key::Display(_)) && own.spectated_eye.is_some());
+        match subject.and_then(|key| spectating::view_rotation(&self.world, entities, key, alpha)) {
             Some(rotation) => super::debug::looking(rotation).as_vec3(),
             None => own.view_forward(alpha),
         }
@@ -381,10 +384,12 @@ impl Game {
     /// The entity or player `session`'s crosshair is on; `me` is `None`
     /// for the keyboard player.
     fn spectator_sees(&self, session: &PlayerSession, me: Option<&str>) -> Option<Seen<()>> {
-        let host = (self.host_here() && me.is_some()).then_some(&self.session);
+        let host = (self.host_present() && me.is_some()).then_some(&self.session);
         let agents = self.agents.players.iter().filter(|(n, b)| b.active && Some(n.as_str()) != me);
         let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
-        spectating::seen(&self.world, &self.mobs.entities, session, others)
+        let selected =
+            me.and_then(|n| self.agents.players.get(n)).map_or(self.body.actions.selected, |bot| bot.agent.selected);
+        spectating::seen_with_light(&self.world, &self.mobs.entities, session, others, session.holds_light(selected))
     }
 
     /// `Hud.canRenderCrosshairForSpectator`: only on something whose

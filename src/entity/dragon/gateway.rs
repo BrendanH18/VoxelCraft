@@ -14,9 +14,8 @@
 //!   from `-height` to `+height` around the block; radii 0.15 and 0.175.
 //!
 //! Gateways tick only while their chunk is loaded (`portalTick` is a block
-//! entity ticker). VoxelCraft's End fight knows every gateway (the twenty
-//! a kill opens and the exits built for them), so their block entities live
-//! with the fight and save in its record.
+//! entity ticker). Levels with a dragon fight keep their gateways in its
+//! record. Other levels can also have gateways, with the same block state.
 
 use glam::IVec3;
 
@@ -84,13 +83,42 @@ impl Gateway {
     }
 }
 
-/// The End's gateways.
+/// One level's gateways, including the pairs already linked in a save.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gateways {
     pub list: Vec<Gateway>,
+    links: Vec<(IVec3, IVec3)>,
 }
 
 impl Gateways {
+    /// Check before detaching a traveller and its passengers. The block
+    /// still triggers on contact even when there is nowhere to go.
+    pub fn leads<W: crate::entity::MobWorld + ?Sized>(&self, world: &W, cell: IVec3) -> bool {
+        self.exit(cell).is_some() || world.unlinked_gateway_leads(cell)
+    }
+
+    pub fn exit(&self, cell: IVec3) -> Option<IVec3> {
+        self.links.iter().find_map(|&(a, b)| {
+            if a == cell {
+                Some(b)
+            } else if b == cell {
+                Some(a)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// One saved pair works in both directions. Keep any running age and
+    /// cooldown at either end.
+    pub fn link(&mut self, a: IVec3, b: IVec3) {
+        if self.exit(a).is_none() {
+            self.links.push((a, b));
+        }
+        self.placed(b);
+        self.placed(a);
+    }
+
     /// A gateway was placed at `pos` (a new block entity, age 0); one
     /// already known keeps its state.
     pub fn placed(&mut self, pos: IVec3) {
@@ -104,9 +132,7 @@ impl Gateways {
     /// (`getLongOr("Age", 0L)`), it starts at 0, so it shows its spawn beam
     /// for its first 200 ticks after loading.
     pub fn known(&mut self, pos: IVec3) {
-        if self.get(pos).is_none() {
-            self.list.push(Gateway { pos, age: 0, cooldown: 0 });
-        }
+        self.placed(pos);
     }
 
     pub fn get(&self, pos: IVec3) -> Option<&Gateway> {
@@ -117,6 +143,16 @@ impl Gateways {
     /// be used while it cools down.
     pub fn cooling(&self, pos: IVec3) -> bool {
         self.get(pos).is_some_and(Gateway::cooling)
+    }
+
+    /// `EndGatewayBlock.entityInside` starts the block's cooldown before
+    /// the traveller asks for a destination, even if there isn't one.
+    pub fn try_trigger(&mut self, pos: IVec3) -> bool {
+        if self.cooling(pos) {
+            return false;
+        }
+        self.trigger(pos);
+        true
     }
 
     /// `triggerCooldown`: something used the gateway at `pos`.
@@ -136,9 +172,36 @@ impl Gateways {
         }
     }
 
-    /// The save sections: `g x y z age cooldown` per gateway.
+    /// The original fight save sections, links first, then block entities.
     pub fn serialize(&self) -> String {
-        self.list.iter().map(|g| format!(";g {} {} {} {} {}", g.pos.x, g.pos.y, g.pos.z, g.age, g.cooldown)).collect()
+        let mut out = String::new();
+        for (a, b) in &self.links {
+            out += &format!(";{} {} {} {} {} {}", a.x, a.y, a.z, b.x, b.y, b.z);
+        }
+        for g in &self.list {
+            out += &format!(";g {} {} {} {} {}", g.pos.x, g.pos.y, g.pos.z, g.age, g.cooldown);
+        }
+        out
+    }
+
+    /// Read only the gateway sections, including when a pack disabled its
+    /// dragon fight since the level was saved.
+    pub fn load_sections<'a>(&mut self, sections: impl IntoIterator<Item = &'a str>) {
+        for section in sections {
+            if self.load_section(section) {
+                continue;
+            }
+            let Ok(n) = section.split(' ').map(str::parse::<i32>).collect::<Result<Vec<_>, _>>() else { continue };
+            if let [a, b, c, d, e, f] = n[..] {
+                self.links.push((IVec3::new(a, b, c), IVec3::new(d, e, f)));
+            }
+        }
+        // Links in older saves can predate the block entities' ages.
+        for i in 0..self.links.len() {
+            let (a, b) = self.links[i];
+            self.known(a);
+            self.known(b);
+        }
     }
 
     /// Reads one save section, if it is a gateway's.

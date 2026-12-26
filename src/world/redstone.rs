@@ -18,6 +18,9 @@ use super::redstone_blocks::{self as r, Component, conductor};
 use super::redstone_order::{self as order, DIRECTIONS, HORIZONTAL, VERTICAL, flags, priority};
 use super::vibration::{EventSource, GameEvent};
 
+mod copied_ticks;
+pub(crate) use copied_ticks::CopiedTicks;
+
 /// `block_open` or `block_close` for a door, gate or trapdoor's new state.
 fn open_event(open: bool) -> GameEvent {
     if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }
@@ -90,6 +93,9 @@ pub fn door_sound_event(b: Block, open: bool) -> Option<&'static str> {
 /// The block a scheduled tick is keyed by: the redstone, rail or gadget
 /// family, or the plain base block (bells, composters).
 pub(super) fn family(b: Block) -> Block {
+    if b.is_water() {
+        return if super::bubble::is_column(b) { super::bubble::UP } else { Block::WATER };
+    }
     if let Some(copper) = super::copper::unstaged(b) {
         return copper;
     }
@@ -115,6 +121,7 @@ pub(super) fn participates(b: Block) -> bool {
         || super::utilities::dripleaf_of(b).is_some()
         || super::crafter::owns(b.0)
         || super::command_block::owns(b.0)
+        || b.is_structure_block()
 }
 
 pub(super) fn is_wire(b: Block) -> bool {
@@ -142,6 +149,44 @@ const SIDES: [IVec3; 6] = [IVec3::Y, IVec3::NEG_Y, IVec3::NEG_Z, IVec3::Z, IVec3
 
 type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
 
+/// The position index also stores priority so a small /clone never
+/// scans the scheduled heap or unloaded chunks to find a matching tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingTick {
+    due: u64,
+    sequence: u64,
+    family: u16,
+    priority: i8,
+}
+
+impl PendingTick {
+    fn matches(&self, due: u64, family: u16, sequence: u64) -> bool {
+        (self.due, self.family, self.sequence) == (due, family, sequence)
+    }
+}
+
+/// Older saves sometimes lack the tick that onPlace would have started.
+/// Keep repair and the strict-placement exception on the same list.
+enum MissingTick {
+    After(u64),
+    SnifferEgg,
+    Frogspawn,
+}
+
+fn missing_tick(b: Block) -> Option<MissingTick> {
+    if matches!(r::component(b), Some(Component::Observer { on: true, .. })) {
+        Some(MissingTick::After(2))
+    } else if super::sniffer_egg::owns(b.0) {
+        Some(MissingTick::SnifferEgg)
+    } else if super::frosted_ice::owns(b.0) || super::composter::level(b) == Some(7) {
+        Some(MissingTick::After(20))
+    } else if b == super::frog_blocks::FROGSPAWN {
+        Some(MissingTick::Frogspawn)
+    } else {
+        super::lightning::rod(b).filter(|rod| rod.local >= 12).map(|_| MissingTick::After(8))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct RedstoneState {
     pub(super) contacts: FxHashMap<IVec3, super::redstone_contacts::Contacts>,
@@ -153,7 +198,10 @@ pub(super) struct RedstoneState {
     /// Components to re-evaluate once: chunk-load refreshes and saved queues.
     updates: VecDeque<IVec3>,
     queued: FxHashSet<IVec3>,
-    pending: FxHashMap<IVec3, (u64, u16, u64)>,
+    pending: FxHashMap<IVec3, PendingTick>,
+    /// Only cells that would otherwise start a timer during chunk load.
+    /// The state id prevents an older level backup silencing another block.
+    idle: FxHashMap<IVec3, u16>,
     scheduled: BinaryHeap<ScheduledTick>,
     /// Due work in unloaded chunks. Woken only by a chunk load, never retried each tick.
     suspended: FxHashMap<IVec3, Vec<ScheduledTick>>,
@@ -271,15 +319,34 @@ impl World {
         }
     }
 
-    pub(super) fn track_redstone(&mut self, p: IVec3, old: Block, new: Block) {
+    pub(super) fn tick_intentionally_idle(&self, p: IVec3, b: Block) -> bool {
+        self.redstone.idle.get(&p) == Some(&b.0)
+    }
+
+    pub(super) fn forget_idle_tick(&mut self, p: IVec3) {
+        self.redstone.idle.remove(&p);
+    }
+
+    pub(super) fn track_redstone(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
         if old == new {
             return;
+        }
+        self.forget_idle_tick(p);
+        if !on_place && new != Block::BARRIER && new != Block::AIR {
+            let idle = if new.fire_age().is_some() {
+                !self.fire.pending.contains_key(&p)
+            } else {
+                missing_tick(new).is_some() && !self.redstone_tick_scheduled(p)
+            };
+            if idle {
+                self.redstone.idle.insert(p, new.0);
+            }
         }
         if family(old) != family(new) {
             // v1.10 Track 5: a tick scheduled for a block that isn't there
             // yet (brittle ice's cooldown left in the cell it broke from)
             // waits for it, as Java's `LevelTicks` keeps any (pos, block).
-            if self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == family(new).0) {
+            if self.redstone.pending.get(&p).is_some_and(|t| t.family == family(new).0) {
                 self.redstone.order.removed_tick = None;
                 return;
             }
@@ -296,18 +363,20 @@ impl World {
             let mut scheduled = std::mem::take(&mut self.redstone.scheduled).into_vec();
             for Reverse((due, _, seq, xyz, family)) in &mut scheduled {
                 let p = IVec3::from_array(*xyz);
-                if super::chunk::chunk_of(p) == c && self.redstone.pending.get(&p) == Some(&(*due, *family, *seq)) {
+                if super::chunk::chunk_of(p) == c
+                    && let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq))
+                {
                     *due = due.saturating_add(elapsed);
-                    self.redstone.pending.insert(p, (*due, *family, *seq));
+                    tick.due = *due;
                 }
             }
             self.redstone.scheduled = scheduled.into();
             if let Some(ticks) = self.redstone.suspended.get_mut(&c) {
                 for Reverse((due, _, seq, xyz, family)) in ticks {
                     let p = IVec3::from_array(*xyz);
-                    if self.redstone.pending.get(&p) == Some(&(*due, *family, *seq)) {
+                    if let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq)) {
                         *due = due.saturating_add(elapsed);
-                        self.redstone.pending.insert(p, (*due, *family, *seq));
+                        tick.due = *due;
                     }
                 }
             }
@@ -331,47 +400,26 @@ impl World {
         data.for_each_block(|b| {
             let local =
                 IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
+            let p = c * CHUNK_SIZE_I + local;
+            // Lightning attraction is independent of the powered timer.
             if super::lightning::rod(b).is_some() {
-                self.track_lightning_rod(c * CHUNK_SIZE_I + local, Block::AIR, b);
+                self.track_lightning_rod(p, Block::AIR, b, false);
             }
-            // Java re-evaluates nothing when a chunk loads: a BUD stays
-            // untriggered and a burned-out torch stays out. Only a powered
-            // observer whose old save lost its scheduled tick gets one, so
-            // it can still fall.
-            if matches!(r::component(b), Some(Component::Observer { on: true, .. })) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_redstone(p, 2, priority::NORMAL);
+            if let Some(repair) = missing_tick(b)
+                && !self.redstone.pending.contains_key(&p)
+                && !self.tick_intentionally_idle(p, b)
+            {
+                match repair {
+                    MissingTick::After(delay) => self.schedule_redstone(p, delay, priority::NORMAL),
+                    MissingTick::SnifferEgg => {
+                        self.schedule_sniffer_egg(p);
+                    }
+                    MissingTick::Frogspawn => {
+                        let delay = super::frog_blocks::HATCH_MIN
+                            + self.roll() % (super::frog_blocks::HATCH_MAX - super::frog_blocks::HATCH_MIN);
+                        self.schedule_redstone(p, delay, priority::NORMAL);
+                    }
                 }
-            }
-            if super::sniffer_egg::owns(b.0) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_sniffer_egg(p);
-                }
-            }
-            // v0.15 Track D: frosted ice in a chunk whose save carried no
-            // tick (Java saves the tick; a lost one would freeze the ice).
-            if super::frosted_ice::owns(b.0) {
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    self.schedule_redstone(p, 20, 0);
-                }
-            }
-            if b == super::frog_blocks::FROGSPAWN {
-                let local =
-                    IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                let p = c * CHUNK_SIZE_I + local;
-                if !self.redstone.pending.contains_key(&p) {
-                    let delay = super::frog_blocks::HATCH_MIN
-                        + self.roll() % (super::frog_blocks::HATCH_MAX - super::frog_blocks::HATCH_MIN);
-                    self.schedule_redstone(p, delay, 0);
-                }
-            }
-            if super::composter::level(b) == Some(7) {
-                let local =
-                    IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                self.schedule_redstone(c * CHUNK_SIZE_I + local, 20, 0);
             }
             i += 1;
         });
@@ -389,10 +437,11 @@ impl World {
             return;
         }
         let b = family(block);
+        self.forget_idle_tick(p);
         self.redstone.sequence += 1;
         let sequence = self.redstone.sequence;
         let due = self.redstone.tick + delay;
-        self.redstone.pending.insert(p, (due, b.0, sequence));
+        self.redstone.pending.insert(p, PendingTick { due, family: b.0, sequence, priority });
         self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), b.0)));
     }
 
@@ -685,9 +734,7 @@ impl World {
             return Some(honey);
         }
         // Comparators read nothing from an ender chest (no `hasAnalogOutputSignal`).
-        if self.lent_chest() == Some(p)
-            || self.get_block(p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some())
-        {
+        if self.get_block(p).is_some_and(|b| super::utilities::ender_chest_of(b).is_some()) {
             return None;
         }
         if let Some(b) = self.get_block(p)
@@ -728,14 +775,14 @@ impl World {
             }
             ((fullness / count as f32 * 14.0).floor() as u8).min(14) + u8::from(fullness > 0.0)
         }
-        if self.chest(p).is_some() {
+        if self.chests.contains_key(&p) {
             // `ChestBlock.getAnalogOutputSignal` reads no container when blocked.
             if self.get_block(p).and_then(super::double_chest::state).is_some() && !self.chest_opens(p) {
                 return Some(0);
             }
             // AbstractContainerMenu reads every slot, in right/left order.
             // Only reach the slots after the blocked check, once per half.
-            let count = self.container_slots(p);
+            let count = self.block_container_slots(p);
             let (first, second) = self.chest_halves(p);
             self.read_chest(first);
             if let Some(q) = second {
@@ -744,7 +791,7 @@ impl World {
             let slots = [Some(first), second]
                 .into_iter()
                 .flatten()
-                .filter_map(|q| self.chest(q))
+                .filter_map(|q| self.chests.get(&q))
                 .flat_map(|c| c.slots.iter().copied())
                 .take(count);
             return Some(strength(slots, count));
@@ -790,6 +837,9 @@ impl World {
         if super::command_block::owns(b.0) {
             return self.command_block_neighbor_changed(p);
         }
+        if b.is_structure_block() {
+            return self.structure_neighbor_changed(p);
+        }
         if super::utilities::dripleaf_of(b).is_some() {
             return self.dripleaf_neighbor_changed(p);
         }
@@ -808,7 +858,7 @@ impl World {
         }
         // `DiodeBlock.neighborChanged`: an unsupported diode drops and
         // notifies all its neighbours' neighbours.
-        if is_diode(b) && self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) {
+        if is_diode(b) && self.redstone_floor_support(p, b) == Some(false) {
             self.spill_block(p, b);
             self.set_block_flags(p, Block::AIR, flags::UPDATE_ALL);
             for d in DIRECTIONS {
@@ -825,7 +875,7 @@ impl World {
             ) => self.automation_update(p, b),
             Some(Component::Wire(_)) => {
                 // `RedStoneWireBlock.neighborChanged`: survive or drop.
-                if self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) {
+                if self.redstone_floor_support(p, b) == Some(false) {
                     self.spill_block(p, b);
                     self.set_block_flags(p, Block::AIR, flags::UPDATE_ALL);
                 } else {
@@ -945,10 +995,13 @@ impl World {
     /// at `p` is waiting.
     pub(super) fn redstone_tick_scheduled(&self, p: IVec3) -> bool {
         let Some(b) = self.get_block(p).map(family) else { return false };
-        self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == b.0)
+        self.redstone.pending.get(&p).is_some_and(|t| t.family == b.0)
     }
 
     fn scheduled_tick_dispatch(&mut self, p: IVec3, b: Block) {
+        if b.is_water() {
+            return self.update_column(p);
+        }
         if self.sculk_scheduled_tick(p, b) {
             return;
         }
@@ -1195,7 +1248,7 @@ impl World {
             }
             self.redstone.scheduled.pop();
             let p = IVec3::from_array(xyz);
-            if self.redstone.pending.get(&p) != Some(&(due, family, sequence)) {
+            if self.redstone.pending.get(&p).is_none_or(|t| !t.matches(due, family, sequence)) {
                 continue;
             }
             if !self.is_block_ticking(p) {
@@ -1215,7 +1268,7 @@ impl World {
             World::order_collected(&mut due_ticks, &mut collected, order::MAX_SCHEDULED_TICKS);
             // Ticks past the cap stay scheduled for a later tick.
             for (due, priority, sequence, p, family) in due_ticks {
-                self.redstone.pending.insert(p, (due, family, sequence));
+                self.redstone.pending.insert(p, PendingTick { due, family, sequence, priority });
                 self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), family)));
             }
             for &(p, family) in &collected {
@@ -1229,8 +1282,18 @@ impl World {
         self.redstone.last_updates = self.redstone.order.executed;
     }
 
-    pub(super) fn turtle_hatching_time(&self) -> bool {
-        (0.9..=0.94).contains(&self.redstone.day_time)
+    pub(crate) fn gameplay_day_tick(&self) -> u32 {
+        (self.redstone.day_time * 24_000.0).round() as u32 % 24_000
+    }
+
+    pub(super) fn turtle_egg_progresses(&mut self) -> bool {
+        let dimension = self.generator.dimension;
+        if dimension.builtin_code().is_some() {
+            // Preserve the window and random stream of existing worlds.
+            return (0.9..=0.94).contains(&self.redstone.day_time) || self.one_in(500);
+        }
+        let chance = dimension.turtle_hatch_chance(self.gameplay_day_tick());
+        (self.roll() >> 40) as f32 / 16_777_216.0 < chance
     }
     /// Clock inputs for detectors and hatching: the day fraction, Java's
     /// shared `skyDarken` and the `visual/sun_angle` in degrees.
@@ -1360,9 +1423,18 @@ impl World {
         true
     }
 
+    /// Wire, diodes and plates each test a different part of the support
+    /// shape, including the stationary base of a retracting piston. An
+    /// unloaded floor prevents placement but must not break a component.
+    fn redstone_floor_support(&self, p: IVec3, b: Block) -> Option<bool> {
+        self.support_block(p - IVec3::Y).map(|below| b.can_stay_on(below))
+    }
+
     pub fn redstone_supported(&self, p: IVec3, b: Block) -> bool {
         if let Some((facing, _, _)) = super::gadgets::hook_state(b) {
-            return self.get_block(p - facing.offset()).is_some_and(Block::supports_fire);
+            // TripWireHookBlock.canSurvive checks the face toward the hook.
+            let face = facing.offset();
+            return self.support_block(p - face).is_some_and(|b| super::mount_states::face_sturdy(b, face));
         }
         let (support, torch_floor) = match r::component(b) {
             Some(Component::Torch { mount, .. }) => (r::support(mount), mount == 0),
@@ -1372,7 +1444,7 @@ impl World {
                 | Component::Repeater { .. }
                 | Component::Comparator { .. }
                 | Component::Plate { .. },
-            ) => (IVec3::NEG_Y, false),
+            ) => return self.redstone_floor_support(p, b) == Some(true),
             _ if matches!(
                 super::nether_biome_blocks::Vine::of(b),
                 Some((super::nether_biome_blocks::Vine::Weeping, _))
@@ -1574,7 +1646,7 @@ impl World {
             .iter()
             .chain(self.redstone.suspended.values().flatten())
             .filter(|Reverse((due, _, seq, xyz, family))| {
-                self.redstone.pending.get(&IVec3::from_array(*xyz)) == Some(&(*due, *family, *seq))
+                self.redstone.pending.get(&IVec3::from_array(*xyz)).is_some_and(|t| t.matches(*due, *family, *seq))
             })
             .collect();
         pending.sort_unstable();
@@ -1615,6 +1687,10 @@ impl World {
         for p in &self.redstone.powered {
             entries.push(format!("p,{},{},{}", p.x, p.y, p.z));
         }
+        // Optional v2 records. Earlier readers ignore unrecognised keys.
+        for (p, state) in &self.redstone.idle {
+            entries.push(format!("i,{},{},{},{}", p.x, p.y, p.z, state));
+        }
         self.block_events_to_string(&mut entries);
         entries.join("|")
     }
@@ -1648,6 +1724,8 @@ impl World {
                         && seq >= 0
                         && ((1100..=1599).contains(&family)
                             || matches!(family, 226 | 249 | 904)
+                            || family == i64::from(Block::WATER.0)
+                            || family == i64::from(super::bubble::UP.0)
                             || u16::try_from(family).is_ok_and(|f| super::lightning::rod(Block(f)).is_some())
                             || family == i64::from(super::frog_blocks::FROGSPAWN.0)
                             || family == i64::from(super::sniffer_egg::EGG.0)
@@ -1677,7 +1755,10 @@ impl World {
                         && (-3..=0).contains(&priority) =>
                 {
                     let due = tick.saturating_add(delay as u64);
-                    self.redstone.pending.insert(p, (due, family as u16, seq as u64));
+                    self.redstone.pending.insert(
+                        p,
+                        PendingTick { due, family: family as u16, sequence: seq as u64, priority: priority as i8 },
+                    );
                     self.redstone.scheduled.push(Reverse((due, priority as i8, seq as u64, xyz, family as u16)));
                 }
                 ("q", []) => {
@@ -1709,6 +1790,11 @@ impl World {
                 ("w", _) => {}
                 ("p", []) => {
                     self.redstone.powered.insert(p);
+                }
+                ("i", &[state]) => {
+                    if let Ok(id) = u16::try_from(state) {
+                        self.redstone.idle.insert(p, id);
+                    }
                 }
                 _ => {}
             }
@@ -1845,9 +1931,41 @@ impl World {
     /// the change came from their support and it no longer holds them.
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
-    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
-        if self.growth_shape_update(p, b, toward, flags, limit) {
+    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, update: order::ShapeUpdate) {
+        let order::ShapeUpdate { toward, neighbor, flags, limit } = update;
+        if b == Block::AIR {
             return;
+        }
+        if b == Block::WATER && toward == IVec3::NEG_Y {
+            return self.start_water_column(p);
+        }
+        if super::bubble::is_column(b) {
+            return self.column_shape_update(p, toward);
+        }
+        if self.growth_shape_update(p, b, update) {
+            return;
+        }
+        if super::overworld_flora::live_coral_plant(b) {
+            return self.schedule_coral_death(p);
+        }
+        // The sender may already have been cleared with UPDATE_KNOWN_SHAPE
+        // by a piston, clone or structure. The receiver handles the new
+        // neighbour regardless of what occupied that cell in between.
+        if toward.y == 0 {
+            // StairBlock.getStairsShape reads the current layout. A chest
+            // compares the state carried by the update on its partner side.
+            let shaped = super::slab_stair_states::reshaped(b, |d| self.get_block(p + d.offset()));
+            if shaped != b {
+                self.set_block_limited(p, shaped, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+                return;
+            }
+            if let Some(neighbor) = neighbor
+                && let Some(dir) = Facing::from_offset(toward)
+                && let Some(next) = super::double_chest::reshaped(b, dir, neighbor)
+            {
+                self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+                return;
+            }
         }
         match r::component(b) {
             // v1.0 second gap round R15: `RepeaterBlock.updateShape`: from
@@ -1858,8 +1976,7 @@ impl World {
             Some(Component::Repeater { facing, .. })
                 if toward != facing.offset()
                     && toward != -facing.offset()
-                    && (toward != IVec3::NEG_Y
-                        || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
+                    && (toward != IVec3::NEG_Y || self.redstone_floor_support(p, b) == Some(true)) =>
             {
                 let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
                 if next != b {
@@ -1897,8 +2014,7 @@ impl World {
             }
             // `BasePressurePlateBlock`/`RedStoneWireBlock.updateShape` toward `DOWN`.
             Some(Component::Plate { .. } | Component::Wire(_))
-                if toward == IVec3::NEG_Y
-                    && self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) =>
+                if toward == IVec3::NEG_Y && self.redstone_floor_support(p, b) == Some(false) =>
             {
                 self.destroy_redstone_block_limited(p, b, limit);
             }
@@ -1921,6 +2037,11 @@ impl World {
     /// `BlockBehaviour.affectNeighborsAfterRemoval` for `old`.
     pub(super) fn affect_neighbors_after_removal(&mut self, p: IVec3, old: Block, moved: bool) {
         let removed_tick = self.redstone.order.removed_tick.take() == Some(p);
+        if !self.remote
+            && let Some(shelf) = super::wood::shelves::shelf(old)
+        {
+            self.shelf_unchain_neighbours(p, shelf);
+        }
         // R15c: the strong sources' own `affectNeighborsAfterRemoval`.
         if let Some((_, _, true)) = super::workstations::lectern(old.0) {
             // `LecternBlock`: a powered lectern's `updateBelow`.
@@ -1992,6 +2113,14 @@ impl World {
 
     /// `BlockBehaviour.onPlace` for `new`, called for every state change.
     pub(super) fn redstone_on_place(&mut self, p: IVec3, old: Block, new: Block) {
+        if new == Block::WATER {
+            return self.start_water_column(p);
+        }
+        if !self.remote
+            && let Some(shelf) = super::wood::shelves::shelf(new)
+        {
+            return self.shelf_on_place(p, old, shelf);
+        }
         let changed_block = family(old) != family(new);
         match r::component(new) {
             Some(Component::Wire(_)) if changed_block => {
@@ -2060,6 +2189,12 @@ impl World {
     /// block-entity phase after the entities, where Java's ticker runs
     /// (`DaylightDetectorBlock.tickEntity` → `updateSignalStrength`).
     pub fn tick_daylight_detectors(&mut self) {
+        if !self.generator.dimension.has_skylight() {
+            // `DaylightDetectorBlock.getTicker` is absent. Players can
+            // still flip a detector and update its strength immediately.
+            self.redstone.daylight_due.clear();
+            return;
+        }
         for p in std::mem::take(&mut self.redstone.daylight_due) {
             let Some(Component::Daylight { power, inverted }) = self.get_block(p).and_then(r::component) else {
                 continue;
@@ -2121,6 +2256,11 @@ impl World {
     /// setting the block forgot, so it closes when the power goes.
     pub fn redstone_placed_by(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
+        // `CrafterBlock.setPlacedBy`: only item placement schedules a
+        // craft from an already triggered state. Copies just keep the latch.
+        if !self.remote && super::crafter::decode(b).is_some_and(|s| s.triggered) {
+            return self.schedule_redstone(p, super::crafter::CRAFTING_TICK_DELAY, priority::NORMAL);
+        }
         // R15d: `TripWireHookBlock.setPlacedBy`: `calculateState`.
         if super::gadgets::is_hook(b) {
             return self.tripwire_placed(p, b);
@@ -2158,6 +2298,7 @@ impl RedstoneState {
             ("redstone.updates", self.updates.len()),
             ("redstone.queued", self.queued.len()),
             ("redstone.pending", self.pending.len()),
+            ("redstone.idle", self.idle.len()),
             ("redstone.scheduled", self.scheduled.len()),
             ("redstone.suspended", self.suspended.values().map(Vec::len).sum()),
             ("redstone.sleeping_updates", sum(&self.sleeping_updates)),
@@ -2207,6 +2348,179 @@ mod tests {
     fn supported(w: &mut World, p: IVec3, b: Block) {
         put(w, p - IVec3::Y, Block::STONE);
         put(w, p, b);
+    }
+
+    #[test]
+    fn copied_ticks_keep_priority_and_source_order_across_clocks_and_saves() {
+        use crate::world::composter;
+        let mut source = world();
+        let mut target = world();
+        ticks(&mut source, 11);
+        ticks(&mut target, 3);
+        let cells = [AT, AT + IVec3::X, AT + 2 * IVec3::X];
+        let b = composter::state(7);
+        for p in cells {
+            assert!(source.place_by_command(p, b, true));
+            assert!(target.place_by_command(p, b, true));
+        }
+        source.schedule_redstone(cells[2], 7, priority::NORMAL);
+        source.schedule_redstone(cells[0], 7, priority::NORMAL);
+        source.schedule_redstone(cells[1], 7, priority::HIGH);
+        ticks(&mut source, 3);
+        let mut copied = CopiedTicks::default();
+        for p in cells {
+            copied.capture(&source, p, p, b);
+        }
+        copied.apply(&mut target);
+        let saved = target.redstone_to_string();
+        target.load_redstone(&saved);
+        target.trace_redstone(true);
+        ticks(&mut target, 3);
+        assert!(cells.iter().all(|&p| target.get_block(p) == Some(b)));
+        target.tick_redstone();
+        let order = target
+            .take_redstone_trace()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                order::Traced::Tick(p, block) if block == b => Some(p),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(order, [cells[1], cells[2], cells[0]]);
+    }
+
+    #[test]
+    fn strict_fire_copies_keep_a_fresh_timer_or_the_current_destinations_timer() {
+        let mut w = world();
+        let fresh = AT + IVec3::X;
+        let existing = AT + 2 * IVec3::X;
+        for p in [AT, existing] {
+            assert!(w.place_by_command(p, Block::FIRE, true));
+        }
+        w.schedule_fire_in(AT, 13);
+        w.schedule_fire_in(existing, 6);
+        let original = w.fire.pending[&existing];
+        let mut copied = CopiedTicks::default();
+        for p in [fresh, existing] {
+            copied.capture(&w, AT, p, Block::FIRE);
+            w.place_copy_barrier(p, Block::FIRE, false);
+            assert!(w.place_by_command(p, Block::FIRE, true));
+        }
+        copied.apply(&mut w);
+        assert_eq!(w.fire.pending[&fresh].due, w.fire.pending[&AT].due);
+        assert_eq!(w.fire.pending[&existing], original);
+    }
+
+    #[test]
+    fn strict_idle_blocks_survive_reopening_without_disabling_old_save_repair() {
+        use crate::world::{composter, copper, frog_blocks, frosted_ice, sniffer_egg};
+        let rod = copper::encode(copper::Copper {
+            family: copper::Family::Rod,
+            stage: copper::Stage::Oxidized,
+            local: 12,
+            waxed: false,
+        });
+        let mut w = world();
+        let blocks = [
+            composter::state(7),
+            r::observer(2, true),
+            rod,
+            sniffer_egg::EGG,
+            frog_blocks::FROGSPAWN,
+            frosted_ice::FIRST,
+            Block::FIRE,
+        ];
+        let positions = std::array::from_fn::<_, 7, _>(|i| AT + IVec3::X * i as i32);
+        for (p, b) in positions.into_iter().zip(blocks) {
+            assert!(w.place_by_command(p, b, true));
+        }
+        let saved = w.redstone_to_string();
+        let reopen = |timers: &str| {
+            let mut restored = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+            restored.load_redstone(timers);
+            for (chunk, data) in w.modified_chunks() {
+                restored.insert_chunk(chunk, data, true);
+            }
+            restored
+        };
+        let mut still = reopen(&saved);
+        let repaired = reopen("v2,0,0");
+        for (p, b) in positions.into_iter().zip(blocks) {
+            assert_eq!(still.get_block(p), Some(b));
+            let scheduled = |world: &World| world.redstone_tick_scheduled(p) || world.fire.pending.contains_key(&p);
+            assert!(!scheduled(&still), "strict {b:?}");
+            assert!(scheduled(&repaired), "legacy {b:?}");
+        }
+        ticks(&mut still, 24);
+        assert_eq!(still.get_block(AT), Some(blocks[0]));
+        // A copied timer becomes real work, even for an intentionally
+        // idle block. Ordinary replacement should also start a new timer.
+        still.schedule_redstone(AT, 4, priority::NORMAL);
+        assert!(still.place_by_command(positions[2], Block::AIR, true));
+        assert!(still.place_by_command(positions[2], rod, false));
+        let mut running = reopen(&still.redstone_to_string());
+        ticks(&mut running, 4);
+        assert_eq!(running.get_block(AT), Some(composter::state(8)));
+        assert!(running.redstone_tick_scheduled(positions[2]));
+    }
+
+    #[test]
+    fn frosted_ice_waits_for_an_actual_notification_from_frosted_ice() {
+        use crate::world::frosted_ice::frosted_ice;
+        let mut w = world();
+        let p = AT + IVec3::X;
+        let ice = frosted_ice(0);
+        assert!(w.set_block(p, ice));
+        for flags in [flags::UPDATE_CLIENTS, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE, flags::STRICT] {
+            assert!(w.place_by_command(AT, ice, true));
+            assert!(w.edit_exact_flags(AT, Block::AIR, flags));
+            assert_eq!(w.get_block(p), Some(ice), "flags {flags}");
+        }
+        assert!(w.place_by_command(AT, ice, true));
+        let old = w.before_command(AT).unwrap();
+        assert!(w.place_by_command(AT, Block::AIR, false));
+        w.updated_by_command(AT, old); // ServerLevel sends AIR.
+        assert_eq!(w.get_block(p), Some(ice));
+        assert!(w.place_by_command(AT, ice, true));
+        assert!(w.set_block(AT, Block::AIR)); // Level sends the old block.
+        assert_eq!(w.get_block(p), Some(Block::WATER));
+    }
+
+    #[test]
+    fn known_shapes_can_still_run_on_place_but_strict_writes_do_not() {
+        use crate::world::{composter, copper, frog_blocks, frosted_ice, pumpkin_blocks, scaffolding, sniffer_egg};
+        let rod = copper::encode(copper::Copper {
+            family: copper::Family::Rod,
+            stage: copper::Stage::Oxidized,
+            local: 12,
+            waxed: false,
+        });
+        let mut w = world();
+        for b in [
+            sniffer_egg::EGG,
+            frog_blocks::FROGSPAWN,
+            frosted_ice::FIRST,
+            rod,
+            composter::state(7),
+            scaffolding::state(7, true, false),
+        ] {
+            assert!(w.place_by_command(AT, b, true));
+            assert_eq!(w.get_block(AT), Some(b));
+            assert!(!w.redstone_tick_scheduled(AT), "{b:?}");
+            assert!(w.place_by_command(AT, Block::AIR, true));
+            assert!(w.edit_exact_flags(AT, b, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
+            assert_eq!(w.get_block(AT), Some(b));
+            assert!(w.redstone_tick_scheduled(AT), "{b:?}");
+            assert!(w.place_by_command(AT, Block::AIR, true));
+        }
+        assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, true));
+        assert!(w.golem_heads.is_empty());
+        assert!(w.place_by_command(AT, Block::FIRE, true));
+        assert!(w.fire_ticks(&|_| true).is_empty());
+        assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, false));
+        assert_eq!(w.golem_heads, [AT]);
+        assert!(w.edit_exact_flags(AT, Block::FIRE, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
+        assert_eq!(w.fire_ticks(&|_| true).len(), 1);
     }
 
     /// R15d (AUT-01a): `/setblock` of a powered lever places it with
@@ -2287,7 +2601,7 @@ mod tests {
         assert_eq!(w.placed_redstone_state(lamp, r::LAMP), Block(1211), "a player's is lit");
         let detector = AT + IVec3::X * 4;
         put(&mut w, detector, r::daylight(0, false));
-        assert_eq!(w.redstone.pending[&detector].0 % 20, 0);
+        assert_eq!(w.redstone.pending[&detector].due % 20, 0);
         let lectern = AT + IVec3::Z * 9;
         put(&mut w, lectern, crate::world::workstations::lectern_state(Facing::North, true, true));
         w.trace_redstone(true);
@@ -2560,7 +2874,7 @@ mod tests {
             })
             .collect();
         assert_eq!(neighbours, vec![AT], "only the comparator hears it");
-        let due = w.redstone.pending[&AT].0;
+        let due = w.redstone.pending[&AT].due;
         assert_eq!(due, w.redstone.tick + 2, "scheduled as Java's `scheduleTick(pos, 2)` at the change");
         ticks(&mut w, 2);
         assert_eq!(w.redstone_power(AT + IVec3::X), 1);

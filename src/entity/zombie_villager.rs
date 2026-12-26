@@ -14,36 +14,29 @@ impl Entities {
             Difficulty::Normal => 0.5,
             Difficulty::Hard => 1.0,
         };
-        let killing = self.mobs[victim].health <= damage && self.mobs[victim].kind == MobKind::Villager;
+        let killing = self.mobs[victim].health <= damage
+            && self.mobs[victim].kind == MobKind::Villager
+            && !self.mobs[victim].refuses_hit_itself(damage);
         if killing && self.rng.chance(chance) {
             // R16c: `convertVillagerToZombieVillager`'s level event 1026,
             // `ZOMBIE_INFECT`, at the zombie.
             let at = self.mobs[attacker].pos.floor() + glam::DVec3::splat(0.5);
-            events.push(EntityEvent::Sound {
-                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect),
-                pos: at,
-            });
+            if !self.mobs[attacker].silent() {
+                events.push(EntityEvent::Sound {
+                    sound: super::MobSound::Event(crate::event_cues::Cue::ZombieInfect),
+                    pos: at,
+                });
+            }
             // R13b: `setTradeOffers(villager.getOffers().copy())` reads them.
             self.read_offers(victim);
+            self.convert_mob(victim, MobKind::ZombieVillager);
             let mob = &mut self.mobs[victim];
-            mob.kind = MobKind::ZombieVillager;
-            mob.health = MobKind::ZombieVillager.max_health();
+            mob.roll_handedness(&mut self.rng);
             // `finalizeSpawn(CONVERSION)` on the new zombie villager: a leader
             // gains max health but is not healed.
             let special = crate::simulation::difficulty::special_multiplier(mob.local_difficulty);
             super::zombie::finalize_spawn(mob, special, false, &mut self.rng);
-            mob.dying = None;
-            mob.baby = mob.age < 0;
-            mob.age = if mob.baby { -24000 } else { 0 };
-            mob.built = false;
             mob.hurt = 0.3;
-            if let Some(v) = &mut mob.villager {
-                v.sleeping = false;
-                v.trading = false;
-                v.customer = None;
-                v.fleeing = false;
-                v.goal = None;
-            }
             return;
         }
         self.hit_mob(attacker, victim, damage, 5.0, events);
@@ -131,16 +124,19 @@ impl Mob {
         if self.convert_left == 0.0 {
             // R16c: level event 1027, `ZOMBIE_VILLAGER_CONVERTED`.
             let at = self.pos.floor() + glam::DVec3::splat(0.5);
-            events.push(EntityEvent::Sound {
-                sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted),
-                pos: at,
-            });
+            if !self.silent() {
+                events.push(EntityEvent::Sound {
+                    sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted),
+                    pos: at,
+                });
+            }
             if let Some(player) = self.convert_by {
                 self.reports.push((player, Trigger::CuredZombieVillager.fact()));
             }
             for stack in self.finish_cure() {
                 events.push(EntityEvent::DropEquipment { stack, pos: self.pos });
             }
+            self.roll_handedness(rng);
         }
     }
 }

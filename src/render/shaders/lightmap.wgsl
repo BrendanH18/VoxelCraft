@@ -1,10 +1,35 @@
+// Java 26.4.1 CardinalLighting in chunk face order (+X, -X, +Y, -Y,
+// +Z, -Z, then the two crossed plant faces). Moving blocks and sign
+// bodies use the same baked directions as the terrain.
+fn inline_face_shades() -> array<f32, 8> {
+    let nether = g.block_tint.w > 0.5;
+    // Both planes in cross and tinted_cross request the upward shade.
+    let up = select(1.0, 0.9, nether);
+    return array<f32, 8>(0.6, 0.6, up, select(0.5, 0.9, nether), 0.8, 0.8, up, up);
+}
+
+// Lighting.updateLevel selects a pair of unit directions for models.
+// The second light shines from below in the Nether. Java's light.glsl
+// clamps each contribution before adding the ambient term.
+fn level_diffuse(normal: vec3<f32>) -> f32 {
+    let a = normalize(vec3<f32>(0.2, 1.0, -0.7));
+    let b = vec3<f32>(-a.x, select(a.y, -a.y, g.block_tint.w > 0.5), -a.z);
+    return min(1.0, 0.4 + 0.6 * (max(dot(normal, a), 0.0) + max(dot(normal, b), 0.0)));
+}
+
+// A negative shade asks the fragment for the visible normal, including
+// the reverse side of a two-sided cutout. All baked shades are >= 0.
+fn visible_shade(baked: f32, normal: vec3<f32>) -> f32 {
+    if baked < 0.0 { return level_diffuse(normal); }
+    return baked;
+}
+
 // v1.0 gap Track 5c: lightmap.fsh's ambient term, added before sky and
 // block light: the dimension's `visual/ambient_light_color`, or Night
-// Vision's `visual/night_vision_color` (#999999, in every dimension) times
+// Vision's `visual/night_vision_color` (default #999999) times
 // its strength (g.effects.x), whichever is brighter.
-const NIGHT_VISION_COLOR: f32 = 153.0 / 255.0;
 fn ambient_light() -> vec3<f32> {
-    return max(g.ambient.rgb, vec3<f32>(NIGHT_VISION_COLOR * g.effects.x));
+    return max(g.ambient.rgb, g.night_vision_color.rgb * g.effects.x);
 }
 // The lightmap of an unclamped light sum, as lightmap.fsh finishes it:
 // Darkness's pulsing `DarknessScale` (g.effects.z) comes off before the
@@ -76,8 +101,9 @@ fn daylight_tint(normal: vec3<f32>) -> vec3<f32> {
         return vec3<f32>(1.0);
     }
     let moon = g.sun.y < 0.0;
-    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
-    let elevation = abs(dir.y);
+    let dir = select(g.sun.xyz, g.moon.xyz, moon);
+    if dir.y < 0.0 { return vec3<f32>(1.0); }
+    let elevation = dir.y;
     let dusk = 1.0 - smoothstep(0.05, 0.45, elevation);
     let warm = mix(vec3<f32>(1.0), vec3<f32>(1.12, 0.80, 0.58), dusk);
     // Moonlight takes its blue from `visual/sky_light_color` (the lightmap).

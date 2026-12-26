@@ -56,39 +56,37 @@ impl Game {
     /// [`Game::show_dialog`] does for the host: over play in place of a
     /// container, else over the menu open. A dialog on top takes its
     /// successor itself. The dead see theirs once they have respawned.
-    fn open_pad_dialogs(&mut self) {
-        for i in 0..self.pads.seats.len() {
-            let seat = &self.pads.seats[i];
-            let screens = matches!(seat.menu, Some(Menu::Screens | Menu::Keys { .. }));
-            if seat.dialog.is_none()
-                || (screens && seat.screens.top_is_dialog())
-                || matches!(seat.menu, Some(Menu::Death { .. }))
-            {
-                continue;
-            }
-            let name = seat.name.clone();
-            if self.agents.players.get(&name).is_none_or(|b| b.agent.session.vitals.is_dead()) {
-                continue;
-            }
-            // With no dialog to close, nothing does.
-            let Some(Incoming::Show(dialog)) = self.pads.seats[i].dialog.take() else { continue };
-            if matches!(self.pads.seats[i].menu, Some(Menu::Items { .. } | Menu::Rename { .. })) {
-                self.close_pad_menu(&name);
-                self.pads.forget_menu(&name);
-            }
-            let seat = &mut self.pads.seats[i];
-            let place = Place { over_game: seat.menu.is_none(), seat: Some(name.into()) };
-            if !screens {
-                let back = seat.menu;
-                seat.screens.close();
-                seat.screens.show_focus();
-                seat.open(Menu::Screens);
-                seat.screens_back = back;
-            } else {
-                seat.menu = Some(Menu::Screens);
-            }
-            seat.screens.open(DialogScreen::new(dialog, place));
+    fn open_pad_dialog(&mut self, i: usize) {
+        let seat = &self.pads.seats[i];
+        let screens = matches!(seat.menu, Some(Menu::Screens | Menu::Keys { .. }));
+        if seat.dialog.is_none()
+            || (screens && seat.screens.top_is_dialog())
+            || matches!(seat.menu, Some(Menu::Death { .. }))
+        {
+            return;
         }
+        let name = seat.name.clone();
+        if self.agents.players.get(&name).is_none_or(|b| b.agent.session.vitals.is_dead()) {
+            return;
+        }
+        // With no dialog to close, nothing does.
+        let Some(Incoming::Show(dialog)) = self.pads.seats[i].dialog.take() else { return };
+        if matches!(self.pads.seats[i].menu, Some(Menu::Items { .. } | Menu::Rename { .. })) {
+            self.close_pad_menu(&name);
+            self.pads.forget_menu(&name);
+        }
+        let seat = &mut self.pads.seats[i];
+        let place = Place { over_game: seat.menu.is_none(), seat: Some(name.into()) };
+        if !screens {
+            let back = seat.menu;
+            seat.screens.close();
+            seat.screens.show_focus();
+            seat.open(Menu::Screens);
+            seat.screens_back = back;
+        } else {
+            seat.menu = Some(Menu::Screens);
+        }
+        seat.screens.open(DialogScreen::new(dialog, place));
     }
 
     /// v1.13 Track 4: a command run as controller player `name`, from a
@@ -115,7 +113,8 @@ impl Game {
         for line in lines {
             self.send_chat_to(id, line);
         }
-        self.apply_admin_outputs();
+        // pad_nav drains administrative effects after restoring any
+        // level held aside while this player was using their screen.
         self.apply_command_outputs();
     }
 
@@ -153,17 +152,31 @@ impl Game {
     /// controller player `name`'s view (`openCommandBlock`), after their
     /// use of it passed the operator check. Done applies it as theirs.
     pub(in crate::app) fn open_pad_command_edit(&mut self, name: &str, target: Edited) {
-        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
         let Some(opened) = self.command_edit_data(target) else { return };
+        self.open_pad_editor(name, CommandBlockEdit::for_editor(opened, Editor::Seat(name.to_string())));
+    }
+
+    pub(in crate::app) fn open_pad_editor(&mut self, name: &str, screen: impl gui::Screen<Game>) {
+        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
         if self.pads.seats[i].menu.is_some() {
             return;
         }
         let mut stack = std::mem::take(&mut self.pads.seats[i].screens);
         stack.close();
         stack.show_focus();
-        stack.open(CommandBlockEdit::for_editor(opened, Editor::Seat(name.to_string())));
+        stack.open(screen);
         let seat = &mut self.pads.seats[i];
         seat.screens = stack;
+        seat.open(Menu::Screens);
+        seat.screens_back = None;
+    }
+
+    pub(in crate::app) fn open_pad_structure(&mut self, name: &str, p: glam::IVec3) {
+        let Some(screen) = self.structure_screen(p, Editor::Seat(name.to_owned())) else { return };
+        let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name && s.menu.is_none()) else { return };
+        seat.screens.close();
+        seat.screens.show_focus();
+        seat.screens.open(screen);
         seat.open(Menu::Screens);
         seat.screens_back = None;
     }
@@ -208,17 +221,23 @@ impl Game {
     /// Once a frame: each controller player's open screens follow their
     /// progress (and the advancement screen's fade runs).
     pub(in crate::app) fn pad_screens_frame(&mut self) {
-        self.open_pad_dialogs();
         let names: Vec<String> = self
             .pads
             .seats
             .iter()
-            .filter(|s| matches!(s.menu, Some(Menu::Screens | Menu::Keys { .. })))
+            .filter(|s| s.dialog.is_some() || matches!(s.menu, Some(Menu::Screens | Menu::Keys { .. })))
             .map(|s| s.name.clone())
             .collect();
         for name in names {
-            let Some(size) = self.view_ui_size(&name) else { continue };
-            self.with_pad_screens(&name, |stack, game| stack.tick(game, size));
+            self.with_player_level(&name, |g| {
+                let Some(i) = g.pads.seats.iter().position(|s| s.name == name) else { return };
+                g.open_pad_dialog(i);
+                if matches!(g.pads.seats[i].menu, Some(Menu::Screens | Menu::Keys { .. }))
+                    && let Some(size) = g.view_ui_size(&name)
+                {
+                    g.with_pad_screens(&name, |stack, game| stack.tick(game, size));
+                }
+            });
         }
     }
 

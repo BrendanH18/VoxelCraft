@@ -544,7 +544,8 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
 
     // The side of a wave toward the light glows a little. From high up the
     // rows would show as a plaid, so only near the eye.
-    let toward = g.sun.xz * sign(g.sun.y) / max(length(g.sun.xz), 1e-3);
+    let light_xz = select(g.sun.xz, g.moon.xz, g.sun.y < 0.0);
+    let toward = light_xz / max(length(light_xz), 1e-3);
     let relief = 4.5 * (1.0 - smoothstep(16.0, 72.0, abs(in.rel.y)));
     let crest = clamp(1.0 + relief * dot(waves.slope, toward + vec2<f32>(0.25, -0.4)), 0.55, 1.7);
     let scatter = body * grain * glow * crest;
@@ -632,7 +633,7 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
 // with the same total light takes over.
 fn glint(in: VsOut, view: vec3<f32>, waves: Waves, p: vec2<f32>, footprint: f32) -> vec3<f32> {
     let moon = g.sun.y < 0.0;
-    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
+    let dir = select(g.sun.xyz, g.moon.xyz, moon);
     let low = 1.0 - smoothstep(0.05, 0.45, dir.y);
     let warm = mix(vec3<f32>(1.0, 0.94, 0.80), vec3<f32>(1.0, 0.66, 0.36), low);
     let glow = select(warm, vec3<f32>(0.5, 0.65, 1.0) * 0.45, moon);
@@ -676,7 +677,7 @@ fn water_from_below(in: VsOut, view: vec3<f32>, dist: vec3<f32>, p: vec2<f32>, f
         outside = mix(g.zenith_color.rgb, vec3<f32>(dot(g.zenith_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.25) * access;
         if leaves {
             let moon = g.sun.y < 0.0;
-            let at = max(dot(wave, select(g.sun.xyz, -g.sun.xyz, moon)), 0.0);
+            let at = max(dot(wave, select(g.sun.xyz, g.moon.xyz, moon)), 0.0);
             let tone = select(vec3<f32>(1.0, 0.94, 0.80), vec3<f32>(0.20, 0.26, 0.40), moon);
             outside += tone * (pow(at, 700.0) * 5.0 + pow(at, 30.0) * 0.35) * access * (1.0 - g.params.w);
         }

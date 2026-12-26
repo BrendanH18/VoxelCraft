@@ -2,12 +2,12 @@
 //! Atomic sample storage avoids unsafe code. Callback reads never allocate,
 //! wait, send messages, log or take locks; underruns decay to silence.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::{Action, Composition, Context, Manager, MusicInfo, RATE, Situation, event_index};
+use super::{Action, Composition, Context, Manager, MusicInfo, RATE, Selection, Situation, event_index};
 use crate::world::structure::Rng;
 
 /// What the music thread plays: the game's composition or, v1.7 Track 4
@@ -47,11 +47,9 @@ struct Shared {
     head: AtomicUsize,
     tail: AtomicUsize,
     running: AtomicBool,
-    desired: AtomicU32,
-    /// v1.7 Track 4: the Java sound event of `desired` (an index of
-    /// [`super::EVENTS`]).
-    event: AtomicU32,
-    gain: AtomicU32,
+    /// One selection including its event, delay, replacement rules and gain.
+    /// Only the main thread and producer use it, never the device callback.
+    desired: Mutex<(Option<Selection>, f32)>,
     /// v1.8 Track 6: `/stopsound`s sent ([`MusicStream::stop`]), and the
     /// last one's event ([`ANY_EVENT`] for every one).
     stops: AtomicU32,
@@ -72,13 +70,11 @@ impl Shared {
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             running: AtomicBool::new(true),
-            desired: AtomicU32::new(Situation::Menu as u32),
-            event: AtomicU32::new(0),
+            desired: Mutex::new((Context::default().selection(), 1.0)),
             #[cfg(feature = "client")]
             overrides: std::sync::Mutex::new(None),
             #[cfg(feature = "client")]
             overrides_set: AtomicU32::new(0),
-            gain: AtomicU32::new(1.0f32.to_bits()),
             stops: AtomicU32::new(0),
             stop_event: AtomicU32::new(ANY_EVENT),
         }
@@ -108,14 +104,12 @@ impl MusicStream {
     }
 
     pub fn set_context(&self, context: Context) {
-        let situation = context.select(None);
-        self.shared.event.store(event_index(context.java_event(situation)) as u32, Ordering::Relaxed);
-        self.shared.desired.store(situation as u32, Ordering::Release);
+        let desired = (context.selection(), context.music_volume());
+        *self.shared.desired.lock().unwrap() = desired;
     }
     pub fn set_situation(&self, situation: Situation) {
         let context = Context { creative: situation == Situation::Creative, ..Context::default() };
-        self.shared.event.store(event_index(context.java_event(situation)) as u32, Ordering::Relaxed);
-        self.shared.desired.store(situation as u32, Ordering::Release);
+        self.shared.desired.lock().unwrap().0 = Some(Selection::builtin(context, situation));
     }
 
     /// v1.7 Track 4 (DEF-05): the resource packs' music from now on.
@@ -132,7 +126,7 @@ impl MusicStream {
     }
 
     pub fn set_gain(&self, gain: f32) {
-        self.shared.gain.store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.shared.desired.lock().unwrap().1 = gain.clamp(0.0, 1.0);
     }
 
     /// v1.8 Track 6: `/stopsound` (`SoundEngine.stop`) on the music: the
@@ -277,17 +271,18 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                     playing_event = None;
                 }
             }
-            let id = shared.desired.load(Ordering::Acquire) as u8;
-            let mut desired = (id != 255).then(|| Situation::from_id(id));
-            // Java retains the underwater selection until that track ends,
-            // even after surfacing. Dimension and screen changes still win.
-            if manager.current == Some(Situation::Underwater) && desired.is_some_and(Situation::overworld) {
-                desired = Some(Situation::Underwater);
+            let (mut desired, target) = *shared.desired.lock().unwrap();
+            if manager.current == Some(Situation::Underwater)
+                && desired.is_some_and(|s| !s.custom && s.situation.overworld())
+            {
+                desired = Some(Selection::builtin(Context::default(), Situation::Underwater));
             }
-            let target = f32::from_bits(shared.gain.load(Ordering::Relaxed));
             gain_start = manager.gain;
             let finished = manager.current.is_some() && piece.as_ref().is_none_or(Piece::finished);
-            match manager.tick_info(MusicInfo { music: desired, volume: target }, finished) {
+            let info = MusicInfo { music: desired.map(|s| s.situation), volume: target };
+            let event = desired.map(|s| event_index(s.track.event));
+            let request = desired.filter(|s| s.custom).map(|s| (s.track.rules, event != playing_event));
+            match manager.tick_request(info, finished, request) {
                 Action::Stop => {
                     tail_piece = piece.take();
                     fade = RATE as usize;
@@ -298,13 +293,7 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                         tail_piece = piece.take();
                         fade = RATE as usize;
                     }
-                    // v1.7 Track 4: the event's pick (the latched
-                    // underwater selection plays underwater music).
-                    let event = if s == Situation::Underwater {
-                        event_index("music.under_water")
-                    } else {
-                        shared.event.load(Ordering::Relaxed) as usize
-                    };
+                    let event = event.expect("only a selected event can start");
                     playing_event = Some(event);
                     #[cfg(feature = "client")]
                     let picked = match overrides.as_ref().map(|o| o.choose(event, &mut rng)) {

@@ -99,7 +99,8 @@ impl World {
         let models = mesh.held_items().len() + mesh.placed_blocks().len();
         let entities = mesh.boxes().len() + mesh.skinned().len() + mesh.expanded().len() + models;
         let distance = voxelcraft::entity::draw_distance::DrawDistance::fog_only(64.0);
-        let blocks = self.game.block_models(1.0, HOST, &distance, through).len();
+        let dial = self.game.dial_of(&self.game.session.player);
+        let blocks = self.game.block_models(1.0, HOST, dial, &distance, through).len();
         let casters = crate::app::shadow_casters(&self.game.world, std::iter::empty(), 1.0, through);
         [entities, blocks, casters.len()]
     }

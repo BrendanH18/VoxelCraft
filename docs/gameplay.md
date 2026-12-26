@@ -233,8 +233,10 @@ properties are still unsupported. To try a pack for one session, use
 **Data packs** belong to a world. Choose them when creating the world or
 put a folder or ZIP containing `pack.mcmeta` in that world's `datapacks`
 folder. The current data pack format is 129.0. The game reads recipes,
-loot tables, tags, functions, advancements and dialogs. Packs cannot
-replace the terrain generator. On a server, the host chooses the packs.
+loot tables, tags, functions, advancements and dialogs. Packs can add
+[custom dimensions](custom-dimensions.md) using the game's generators.
+Reopen the world to apply changes to dimensions and their types.
+On a server, the host chooses the packs.
 
 With command access, use `/datapack list` to see the current selection.
 For a pack folder called `tools`, use `/datapack disable "file/tools"` or
@@ -410,16 +412,14 @@ Hardcore's Spectate World leads here too.
   show you nothing. Your own inventory opens too.
 - **Portals.** Flying through one does nothing, but a right-click goes
   through it: a Nether portal if there is a portal on the other side, an End
-  portal, and an End gateway. A split-screen player shares the host's level,
-  so only a gateway takes it.
+  portal, and an End gateway. A [split-screen player](agents.md#split-screen-views)
+  can take a portal while the host stays where they are.
 - **Another's eyes.** Left-click a mob, a player, a cart, a boat, an item
   frame or other decoration, lit TNT, an End crystal, a falling block, a
   large fireball, a wind charge, a shulker's bullet or the dragon to see what
   it sees, and click again to go on to another. Through a player you also
   see their speed and drawn bow in the width of the view. Sneak to let go;
-  the view ends by itself when the thing does or the player dies. A player
-  who goes to another dimension takes you along, but not a split-screen
-  player, who shares the host's level. A creeper sees in
+  the view ends by itself when the thing does or the player dies. A creeper sees in
   green squares, a spider through many eyes, and an enderman in reversed
   colours; F4 turns that off. When a player you watch goes to another
   dimension you go there too, and let go of them.
@@ -970,12 +970,12 @@ then. They hold and wear nothing, have their kind's first coat, and only
 `/kill` ends one, a second later in a game that runs. Nothing else is generated,
 but the Nether and the End are as in any world.
 
-A block this game doesn't have yet leaves its place empty, so the others are
-where Java has them. The floor of barriers that Java has at y 60 is one of
-those, so a player who isn't in Spectator arrives on the grid's first block, a
-stone at 1, 70, 3, and can fall into the void beside it. Item and block
-displays, projectiles, item frames, paintings and the Ender Dragon are missing
-from the entities.
+An invisible barrier floor at y 60 catches players below the grid. With
+the respawn radius set to zero, a player outside Spectator starts on that
+floor at the origin. In Creative, hold a barrier to see the nearby cells.
+The entity grid includes [displays, interactions and markers](map-making.md).
+An empty display has nothing to draw until you give it content. Missing
+states leave gaps, so the other blocks stay in their usual places.
 
 ## The Nether
 
@@ -1023,12 +1023,9 @@ The Wither, the Ender Dragon, a heart-bound creaking, a sleeping
 villager and anything being ridden by another mob stay; a leash comes off
 (no lead drops). Riding a minecart, boat, horse or other mount, you go with
 it, at once, through a Nether portal: the vehicle comes out where it stood
-in the portal, with you aboard. Only the dimension you're in runs, so an
-entity sent to another dimension waits, out of the world, until you next
-go there; it then arrives where Java would have put it at the moment it
-left, in the exit portal the game finds or builds then (the same one, as
-nothing there has changed), or on the End's platform, or on top of the
-world spawn coming out of the End. Nothing happens to it in the meantime.
+in the portal, with you aboard. An entity sent to another dimension waits
+for the destination terrain to load. It can arrive while you're elsewhere.
+The exit portal, End platform or world spawn is in that destination level.
 
 The Nether is a cavern world between a bedrock floor and roof: netherrack
 cliffs and islands over a lava sea at y = 31, soul sand shores that drag
@@ -1061,8 +1058,8 @@ at level 10, shroomlight at 15. `/locate biome crimson_forest` works in
 the Nether and F3 shows the biome.
 
 Each dimension keeps its own blocks, furnaces, chests and dropped items in
-the save (the Nether in a `nether` folder inside the world's). Dying in
-the Nether respawns you in the overworld. `--dimension nether` starts a
+the save (the Nether in a `nether` folder inside the world's). A charged
+respawn anchor can bring you back to the Nether. `--dimension nether` starts a
 session there, as if you had just come through a portal.
 
 ## Mobs

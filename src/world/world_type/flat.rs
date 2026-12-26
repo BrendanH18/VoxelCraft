@@ -314,8 +314,7 @@ pub struct FlatPreset {
     /// Java's id without `minecraft:`; its name is the translation
     /// `flat_world_preset.minecraft.<id>`.
     pub id: &'static str,
-    /// The item shown beside it (Java's id). The game has no barrier, the
-    /// one of The Void.
+    /// The item shown beside it (Java's id).
     pub icon: &'static str,
     pub settings: FlatSettings,
 }

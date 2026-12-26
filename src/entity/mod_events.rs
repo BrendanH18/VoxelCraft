@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 
 use super::dragon::{self, Dragon};
-use super::holder::Uuid;
+use super::holder::{Uuid, new_uuid};
 use super::sculk_events::Sculk;
 use super::targets::Key;
 use super::trident::Owner;
@@ -24,22 +24,6 @@ use crate::mods::{Mods, values::item_json};
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
 use crate::world::vibration::{EntityRef, EventSource};
-
-/// A new UUID. It comes from the system and not from the game's random
-/// numbers, which a mod that listens must not disturb.
-fn new_uuid() -> Uuid {
-    use std::hash::{BuildHasher, Hasher};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let half = |salt: u64| {
-        let mut h = std::hash::RandomState::new().build_hasher();
-        h.write_u64(n);
-        h.write_u64(salt);
-        h.finish()
-    };
-    Uuid::random(half(1), half(2))
-}
 
 /// An entity the mods know of.
 struct Known {
@@ -212,16 +196,17 @@ impl Entities {
         mods.wants(Event::ItemPickedUp) || mods.wants_before(Event::ItemPickedUp)
     }
 
-    /// Asks the mods about every item player `id` at `feet` is about to take
+    /// Asks the mods about every item the player at `feet` is about to take
     /// into `inventory` (what fits of it), and holds the refused ones back
     /// until [`Entities::release_refused_items`]. Returns whether any is.
-    pub fn refuse_pickups(&mut self, id: PlayerId, feet: DVec3, inventory: &Inventory) -> bool {
+    pub fn refuse_pickups(&mut self, by: impl Into<super::item::Picker>, feet: DVec3, inventory: &Inventory) -> bool {
         if !self.mods.wants_before(Event::ItemPickedUp) {
             return false;
         }
+        let by = by.into();
         let (mut room, mut any) = (inventory.clone(), false);
         for item in &mut self.items {
-            if item.pickup_delay > 0.0 || !item.touches_player(feet) || item.owner.is_some_and(|o| o != id) {
+            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(by)) {
                 continue;
             }
             let before = room.clone();
@@ -233,7 +218,7 @@ impl Entities {
                 item.uuid = new_uuid();
             }
             let lying = PickUp { stack: Stack { count: fits, ..item.stack }, uuid: item.uuid, pos: item.pos };
-            if self.mods.ask(Event::ItemPickedUp, || lying.fields(&self.mods, self.dimension, id)) {
+            if self.mods.ask(Event::ItemPickedUp, || lying.fields(&self.mods, self.dimension, by.id)) {
                 (item.pickup_delay, room, any) = (REFUSED, before, true);
             }
         }
@@ -285,16 +270,22 @@ impl Entities {
     /// [`Entities::collect_arrow_stacks`] for player `id` with `inventory`,
     /// as far as the mods let them. An arrow that finds no room falls to the
     /// ground as an item, which isn't picking it up.
-    pub fn take_arrow_stacks(&mut self, id: PlayerId, feet: DVec3, inventory: &Inventory) -> Vec<Stack> {
+    pub fn take_arrow_stacks(
+        &mut self,
+        id: PlayerId,
+        feet: DVec3,
+        creative: bool,
+        inventory: &Inventory,
+    ) -> Vec<Stack> {
         if !Self::wants_pickups(&self.mods) {
-            return self.collect_arrow_stacks(feet);
+            return self.collect_arrows_by(feet, creative, |_, _| true);
         }
         let (mods, level, mut room) = (self.mods.clone(), self.dimension, inventory.clone());
         let _by = mods.acting_player(id);
         for a in self.arrows.iter_mut().filter(|a| !a.uuid.is_some()) {
             a.uuid = new_uuid();
         }
-        self.collect_arrows_by(feet, |a, stack| {
+        self.collect_arrows_by(feet, creative, |a, stack| {
             let lying = PickUp { stack, uuid: a.uuid, pos: a.pos };
             if room.clone().add_stack(stack) > 0 {
                 return !mods.ask(Event::ItemPickedUp, || lying.fields(&mods, level, id));

@@ -72,6 +72,20 @@ impl Wild {
         id
     }
 
+    /// A fireball can be summoned or travel through a portal before the
+    /// dragon named by its Owner is summoned into this level.
+    pub(crate) fn bind_summoned_dragon(&mut self, index: usize) {
+        let w = &self.dragons[index];
+        if !w.dragon.uuid.is_some() {
+            return;
+        }
+        for ball in &mut self.fireballs {
+            if ball.identity.origin_uuid == w.dragon.uuid {
+                ball.owner = Some(Hit::Wild(w.id, Part::Body));
+            }
+        }
+    }
+
     /// v1.14 Track 11: `--spawn-dragon`: a dragon at `pos` gliding round a
     /// gentle turn to Java yaw `yaw`, or `death` ticks into its death.
     /// `--still-mobs` holds it so.
@@ -200,21 +214,29 @@ impl Wild {
 
     /// The dragons for the level file (`EnderDragon.addAdditionalSaveData`:
     /// its phase, death time and sitting damage, besides position, yaw and
-    /// health).
+    /// health). Java 26.4.1's `Entity` also saves `PortalCooldown` even
+    /// though `EnderDragon.canUsePortal` returns false.
     pub fn serialize(&self) -> String {
         let list: Vec<serde_json::Value> = self
             .dragons
             .iter()
             .map(|w| {
                 let d = &w.dragon;
-                serde_json::json!({
+                let mut v = serde_json::json!({
                     "pos": [d.pos.x, d.pos.y, d.pos.z],
                     "yaw": d.yaw,
                     "health": d.health,
+                    "tags": crate::entity::tags::save(d.tags),
+                    "uuid": crate::entity::holder::save(d.uuid),
                     "phase": super::phase_code(d.phase),
                     "death": d.death_ticks,
                     "sitting_damage": d.sitting_damage,
-                })
+                });
+                if d.portal_cooldown > 0 {
+                    v["portal_cooldown"] = d.portal_cooldown.into();
+                }
+                d.map_data.write(&mut v);
+                v
             })
             .collect();
         serde_json::Value::Array(list).to_string()
@@ -239,6 +261,10 @@ impl Wild {
             }
             let id = wild.spawn(pos, v["yaw"].as_f64().unwrap_or(0.0) as f32);
             let d = &mut wild.dragons.iter_mut().find(|w| w.id == id).unwrap().dragon;
+            d.tags = crate::entity::tags::saved(v);
+            d.uuid = crate::entity::holder::saved(v);
+            d.portal_cooldown = crate::entity::portal_travel::saved_cooldown(&v["portal_cooldown"]);
+            d.map_data = crate::entity::flags::MapData::read(v);
             d.health = v["health"].as_f64().unwrap_or(f64::from(super::MAX_HEALTH)).clamp(0.0, 200.0) as f32;
             d.sitting_damage = v["sitting_damage"].as_f64().unwrap_or(0.0).max(0.0) as f32;
             d.phase = match super::phase_from_code(v["phase"].as_u64().unwrap_or(10)) {
@@ -266,8 +292,8 @@ impl Wild {
                 "id": w.id,
                 "dragon": super::dragon_replica_json(&w.dragon),
             })).collect::<Vec<_>>(),
-            "fireballs": self.fireballs.iter().map(|f| {
-                serde_json::json!([[f.pos.x, f.pos.y, f.pos.z], [f.previous_pos.x, f.previous_pos.y, f.previous_pos.z], [f.dir.x, f.dir.y, f.dir.z]])
+            "fireballs": self.fireballs.iter().take(32).map(|f| {
+                f.identity.with_look(serde_json::json!([[f.pos.x, f.pos.y, f.pos.z], [f.previous_pos.x, f.previous_pos.y, f.previous_pos.z], [f.dir.x, f.dir.y, f.dir.z]]))
             }).collect::<Vec<_>>(),
         })
     }

@@ -192,7 +192,7 @@ impl World {
             }
             let Some(state) = self.get_block(q) else { continue };
             let Some(mask) = faces(state) else { continue };
-            let next = updated(mask, &|o| self.get_block(q + o));
+            let next = updated(mask, &|o| self.block_with_piston_base(q + o));
             if next == mask {
                 continue;
             }
@@ -221,7 +221,7 @@ impl World {
         let test = DIRECTIONS[(self.roll() % 6) as usize];
         let above = p + IVec3::Y;
         let get = |w: &World, q: IVec3| w.get_block(q).unwrap_or(Block::AIR);
-        let accepts = |w: &World, q: IVec3, d: IVec3| w.get_block(q).is_some_and(|n| acceptable(n, d));
+        let accepts = |w: &World, q: IVec3, d: IVec3| w.block_with_piston_base(q).is_some_and(|n| acceptable(n, d));
         let set = |w: &mut World, q: IVec3, mask: u8| {
             if let Some(v) = vine(mask) {
                 w.edit_flags(q, v, UPDATE_CLIENTS);
@@ -261,7 +261,7 @@ impl World {
             return;
         }
         if test == IVec3::Y && p.y < self.max_y() - 1 {
-            if can_support_at_face(&|o| self.get_block(p + o), IVec3::Y) {
+            if can_support_at_face(&|o| self.block_with_piston_base(p + o), IVec3::Y) {
                 set(self, p, state | UP);
                 return;
             }

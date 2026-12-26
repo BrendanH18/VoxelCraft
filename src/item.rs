@@ -859,6 +859,7 @@ impl Item {
     pub const SHEARS: Item = Item(512);
 
     pub const STICK: Item = Item(256);
+    pub const DEBUG_STICK: Item = Item(2296);
     pub const COAL: Item = Item(257);
     pub const CHARCOAL: Item = Item(258);
     pub const IRON_INGOT: Item = Item(259);
@@ -1484,6 +1485,7 @@ impl Item {
                     sprite: Sprite::Minecart([96, 96, 96]),
                 };
             }
+            Self::DEBUG_STICK => return single("debug stick", Sprite::Stick),
             Self::MAGMA_CREAM => return item("magma cream", Sprite::Lump([242, 115, 30])),
             Self::IRON_NUGGET => return item("iron nugget", Sprite::Nugget([202, 206, 212])),
             Self::SLIME_BALL => return item("slimeball", Sprite::Lump([104, 180, 83])),
@@ -1776,7 +1778,11 @@ impl Item {
     pub fn has_glint(self) -> bool {
         matches!(
             self,
-            Item::ENCHANTED_GOLDEN_APPLE | Item::ENCHANTED_BOOK | Item::EXPERIENCE_BOTTLE | Item::WRITTEN_BOOK
+            Item::ENCHANTED_GOLDEN_APPLE
+                | Item::ENCHANTED_BOOK
+                | Item::EXPERIENCE_BOTTLE
+                | Item::WRITTEN_BOOK
+                | Item::DEBUG_STICK
         ) || self == crate::entity::wither::NETHER_STAR
             || self == crate::entity::crystal::END_CRYSTAL
             || crate::mods::content::item_type(self).is_some_and(|t| t.def.glint)
@@ -1798,6 +1804,8 @@ impl Item {
     /// Track C's dragon head.
     pub fn is_epic(self) -> bool {
         self == crate::content::elytra::ELYTRA
+            || self.block().is_some_and(|b| crate::world::technical_blocks::owns(b.0))
+            || self == Self::DEBUG_STICK
             || crate::mods::content::rarity(self) == Some(crate::mods::content::define::Rarity::Epic)
             // v1.0 round 2 R1: `Items.MACE` and `Blocks.HEAVY_CORE` are
             // `Rarity.EPIC` (the weapons' own rule, which the HUD never read).
@@ -1897,6 +1905,10 @@ impl Item {
         }
         if self == Self::SUSPICIOUS_STEW {
             return Self::MUSHROOM_STEW.icon_layer();
+        }
+        // Java's debug_stick model uses item/stick. The glint belongs to the stack.
+        if self == Self::DEBUG_STICK {
+            return Self::STICK.icon_layer();
         }
         sprite_index(self).map(tex::item_layer)
     }
@@ -2033,15 +2045,15 @@ impl Item {
             .chain((crate::world::archaeology::TRAIL_ITEM_FIRST..crate::world::archaeology::TRAIL_ITEM_END).map(Item))
             // v1.4 Track 4: the last nine sherds, appended after them.
             .chain((crate::world::archaeology::DESERT_ITEM_FIRST..crate::world::archaeology::DESERT_ITEM_END).map(Item))
-            // v1.5 Track 4: appended, so older items keep their places.
-            .chain([Self::COMMAND_BLOCK_MINECART])
-            // v1.9 Track 3: the ice ball, appended; its icon ends the list.
-            .chain([crate::content::ice_ball::ICE_BALL])
-            // v1.9 Track 4: the frostbite's spawn egg, appended; its icon
-            // follows the ice ball's.
-            .chain([crate::content::spawn_egg::FROSTBITE])
-            // v1.9 Track 6: the Flurry disc, appended.
-            .chain([crate::world::jukebox::FLURRY])
+            // Append in release order so older items keep their places.
+            // A single array keeps the iterator type below Rust's recursion limit.
+            .chain([
+                Self::COMMAND_BLOCK_MINECART,         // v1.5 Track 4
+                crate::content::ice_ball::ICE_BALL,   // v1.9 Track 3
+                crate::content::spawn_egg::FROSTBITE, // v1.9 Track 4
+                crate::world::jukebox::FLURRY,        // v1.9 Track 6
+                Self::DEBUG_STICK,                    // v1.15
+            ])
             // v1.13 Track 1: the mods' items, after every one of the game's.
             .chain(crate::mods::content::items().iter().map(|t| t.item))
     }
@@ -2055,13 +2067,16 @@ impl Item {
         // A charged crossbow is only made by loading one.
         Block::legacy_palette()
             .map(Item::from_block)
-            .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
+            .chain(Item::all_items().filter(|&i| !matches!(i, Self::CHARGED_CROSSBOW | Self::DEBUG_STICK)))
             // v1.13 Track 1: the mods' come last of all.
             .filter(move |&i| !late(i) && !crate::mods::content::owns_item(i.0))
             // v1.9 Track 1: appended after every item (LAN palette codes),
             // with Track 2's ice blocks.
             .chain(Block::appended_palette().map(Item::from_block))
             .chain(Self::late_potions())
+            .chain(crate::world::technical_blocks::PALETTE.map(Item::from_block))
+            // v1.15: append after the last existing LAN palette code.
+            .chain([Self::DEBUG_STICK])
             // v1.13 Track 1.
             .chain(crate::mods::content::blocks().iter().map(|t| Item::from_block(t.default_state())))
             .chain(crate::mods::content::items().iter().map(|t| t.item))
@@ -2448,6 +2463,7 @@ pub struct Dial {
     pub z: f64,
     pub spawn_x: f64,
     pub spawn_z: f64,
+    pub spawn_dimension: crate::world::terrain::Dimension,
     pub dimension: crate::world::terrain::Dimension,
     /// A lodestone compass's needle: its lodestone (`None` once lost or in
     /// another dimension); see [`Dial::for_stack`].
@@ -2512,11 +2528,11 @@ impl Dial {
         Self { lodestone, ..self }
     }
 
-    /// Java's compass angle, as one of 32 frames. Outside the overworld it wobbles at random.
+    /// Java's compass angle, as one of 32 frames. Outside the target level it wobbles at random.
     pub fn compass_frame(self) -> u16 {
         let target = match self.lodestone {
             Some(lodestone) => lodestone,
-            None => self.overworld().then_some((self.spawn_x, self.spawn_z)),
+            None => (self.dimension == self.spawn_dimension).then_some((self.spawn_x, self.spawn_z)),
         };
         let Some((tx, tz)) = target else {
             return (self.spin.rem_euclid(1.0) * COMPASS_FRAMES as f32).round() as u16 % COMPASS_FRAMES;
@@ -2550,6 +2566,12 @@ impl Dial {
     /// Same world and time, from another player's eyes.
     pub fn at(self, yaw: f32, x: f64, z: f64) -> Self {
         Self { yaw, x, z, ..self }
+    }
+
+    /// ItemModelResolver.updateForNonLiving uses the item's own entity
+    /// as the owner. Only a player can have a recovery target.
+    pub fn on_entity(self, position: glam::DVec3, yaw: f32) -> Self {
+        Self { yaw, x: position.x, z: position.z, death: None, lodestone: None, ..self }
     }
 }
 
@@ -2586,12 +2608,19 @@ pub fn model_block(stack: &crate::inventory::Stack) -> Option<crate::world::bloc
 
 /// v1.8 Track 3: the animated compass or clock frame the game's own model
 /// of `stack` shows ([`Item::dial_layer`]); none when a resource pack
-/// draws the stack (its definition picks the frame itself).
-pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: Dial) -> Option<u16> {
+/// draws the stack (its definition picks the frame itself). With no
+/// owner, even a bound lodestone compass has a fixed dial.
+pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: impl Into<Option<Dial>>) -> Option<u16> {
     if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own {
         return None;
     }
-    stack.item.dial_layer(dial.for_stack(stack))
+    // With no owner NeedleDirectionHelper returns zero, the frame
+    // for noon on a clock or straight ahead on a compass.
+    let dial = match dial.into() {
+        Some(owner) => owner.for_stack(stack),
+        None => Dial { day_time: 0.25, spawn_x: 1., ..Default::default() },
+    };
+    stack.item.dial_layer(dial)
 }
 
 /// v1.0 gap track 6b: whether a stack is drawn in 3D (a block model or an
@@ -2707,6 +2736,19 @@ pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
     if let Some((layer, _)) = crate::resource_pack::models::item_flat(stack) {
         return Some(layer);
     }
+    if stack.item == Item::from_block(Block::LIGHT) {
+        // Read the model selector directly. Resolving a placement builds a
+        // property list, which the hotbar and hand don't need each frame.
+        let level = stack.own().and_then(|o| o.block_state.as_ref()).and_then(|state| state.get("level"));
+        // The model matches the property string exactly. "07" and "+7"
+        // fall back to the default sprite, just like an unknown value.
+        let level = level
+            .filter(|s| s.len() == 1 || (s.len() == 2 && s.starts_with('1')))
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|&v| v < 16)
+            .unwrap_or(15);
+        return Some(crate::world::technical_blocks::t::LIGHT + level);
+    }
     if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {
         return Some(tex::item_layer(crossbow_firework_icon()));
     }
@@ -2761,7 +2803,7 @@ pub fn sprite_for_layer(index: u16) -> Option<Sprite> {
         // v0.16 Track A's chorus items draw block texture layers.
         .filter(|i| {
             !i.is_map()
-                && *i != Item::SUSPICIOUS_STEW
+                && !matches!(*i, Item::SUSPICIOUS_STEW | Item::DEBUG_STICK)
                 && !crate::content::chorus::is_item(*i)
                 && *i != crate::entity::crystal::END_CRYSTAL
                 // v1.5 Track 4: so does the command block minecart.
@@ -3094,6 +3136,7 @@ mod tests {
             z: 0.0,
             spawn_x: 10.0,
             spawn_z: 0.0,
+            spawn_dimension: crate::world::terrain::Dimension::Overworld,
             dimension: crate::world::terrain::Dimension::Overworld,
             lodestone: None,
             day_time: 0.25,
@@ -3107,6 +3150,9 @@ mod tests {
         assert_eq!(right.compass_frame(), 8, "spawn on the right is a quarter turn");
         let lost = Dial { dimension: crate::world::terrain::Dimension::Nether, spin: 0.5, clock_spin: 0.25, ..looking };
         assert_eq!(lost.compass_frame(), 16);
+        let moved = Dial { spawn_dimension: lost.dimension, ..lost };
+        assert_eq!(moved.compass_frame(), 0);
+        assert_eq!(moved.clock_frame(), lost.clock_frame());
         assert_eq!(lost.clock_frame(), 16);
         assert_eq!(looking.clock_frame(), 0, "noon is frame 0");
         let sunrise = Dial { day_time: 0.0, ..looking };
@@ -3114,6 +3160,21 @@ mod tests {
         assert_eq!(Item::from_name("compass"), Some(Item::COMPASS));
         assert_eq!(Item::from_name("clock"), Some(Item::CLOCK));
         assert_eq!(Item::COMPASS.max_stack(), 64);
+    }
+
+    #[test]
+    fn ownerless_displays_use_frame_zero_even_for_a_bound_compass() {
+        use crate::inventory::{Lodestone, Stack};
+        let mut bound = Stack::new(Item::COMPASS, 1);
+        bound.lodestone = Some(Lodestone { target: Some((glam::IVec3::new(0, 0, 8), Default::default())) });
+        let base = icon_count() as u16;
+        let compass = Some(tex::item_layer(base));
+        assert_ne!(own_dial_layer(&bound, Dial::default()), compass);
+        assert_eq!(own_dial_layer(&bound, None), compass);
+        let clock = Stack::new(Item::CLOCK, 1);
+        assert_eq!(own_dial_layer(&clock, None), Some(tex::item_layer(base + COMPASS_FRAMES)));
+        let recovery = Stack::new(Item::RECOVERY_COMPASS, 1);
+        assert_eq!(own_dial_layer(&recovery, None), Some(tex::item_layer(base + COMPASS_FRAMES + CLOCK_FRAMES)));
     }
 
     #[test]

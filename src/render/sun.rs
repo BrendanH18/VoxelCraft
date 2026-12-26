@@ -63,10 +63,11 @@ pub(super) fn moon_light(phase: u8) -> f32 {
     NEW_MOON + (1.0 - NEW_MOON) * MOON_PHASES[usize::from(phase % 8)]
 }
 
-/// The way to the body that lights the world: the sun, or the moon across
-/// from it at night. None while either is at the horizon.
-pub fn shadow_light(sun: Vec3) -> Option<Vec3> {
-    (sun.y.abs() > HORIZON).then(|| if sun.y > 0.0 { sun } else { -sun })
+/// The sun lights the day, the moon the night. An inline type can
+/// leave both below the horizon.
+pub fn shadow_light(sun: Vec3, celestials: Option<voxelcraft::atmosphere::Celestials>) -> Option<Vec3> {
+    let light = if sun.y < 0.0 { celestials.map_or(-sun, |c| Vec3::from_array(c.moon)) } else { sun };
+    (light.y > HORIZON).then_some(light)
 }
 
 /// One bit per possible block texture. Keep the full set only on the
@@ -718,7 +719,7 @@ impl Sun {
 
     pub fn retain_views(&mut self, count: usize) {
         self.atlases.truncate(count);
-        if count == 0 {
+        if self.atlases.iter().all(Option::is_none) {
             self.actors = None;
         }
     }
@@ -879,6 +880,12 @@ struct Part {
 const EYES: [Eye; 3] = [Eye::Sun, Eye::SunMiddle, Eye::SunFar];
 
 impl Renderer {
+    pub(super) fn reset_sun(&mut self, slot: usize) {
+        if let Some(atlas) = self.sun.atlases.get_mut(slot) {
+            *atlas = None;
+        }
+    }
+
     pub(super) fn clear_sun(&mut self) {
         self.sun.retain_views(0);
         self.views.set_sun(&self.device, None, None);
@@ -894,22 +901,28 @@ impl Renderer {
         self.sun.shining = false;
         let level = if p.enhanced_graphics && self.sun_supported { p.sun_shadows } else { Quality::Off };
         let moon = moon_light(p.look.shadows.moon_phase);
-        let strength = strength(p.enhanced_graphics, p.dimension.has_sky(), p.sun_dir.y, p.rain, p.night_vision, moon);
-        // The dimension, time, rain, and quality are shared. Night vision
-        // and visibility, in contrast, can differ from one eye to another.
-        let light = shadow_light(p.sun_dir).filter(|_| level != Quality::Off && p.dimension.has_sky() && p.rain < 1.0);
+        // Another view may still see the sun in this frame.
+        let light = shadow_light(p.sun_dir, p.lightmap.celestials)
+            .filter(|_| level != Quality::Off && p.dimension.has_sun() && p.rain < 1.0);
         let Some(light) = light else {
-            self.clear_sun();
+            self.reset_sun(slot);
+            self.views.set_sun(&self.device, None, None);
             return None;
         };
+        let height = light.y.copysign(p.sun_dir.y);
+        let strength = strength(p.enhanced_graphics, p.dimension.has_sun(), height, p.rain, p.night_vision, moon);
         if strength < 0.001 || self.visible.is_empty() {
+            // The last bound atlas can belong to a split view that closed.
+            self.views.set_sun(&self.device, None, None);
             return None;
         }
         let capture = self.capture_pending();
         let shape = Shape::new(level, p.fog_render[1], self.device.limits().max_texture_dimension_2d);
         let size = shape.tile;
         let projection = Projection::new(camera.eye, light);
-        self.sun.batch.select(&self.meshes, camera.eye, |center, _| projection.intersects(center, Vec3::splat(HALF)));
+        self.sun
+            .batch
+            .select(&self.terrain.meshes, camera.eye, |center, _| projection.intersects(center, Vec3::splat(HALF)));
         let actors = p.entity_shadows && (self.entities.has_casters() || self.block_models.has_casters());
         if self.sun.atlases.len() <= slot {
             self.sun.atlases.resize_with(slot + 1, || None);
@@ -932,11 +945,18 @@ impl Renderer {
         if atlas.near.update(projection.grid, &self.sun.batch.chunks) {
             atlas.near.layers = Layers::default();
             for &place in &self.sun.batch.places {
-                for &layer in &self.meshes[place].cutout_layers {
+                for &layer in &self.terrain.meshes[place].cutout_layers {
                     atlas.near.layers.insert(layer);
                 }
             }
-            self.sun.batch.append(&self.meshes, camera.eye, instances, draws, Eye::Sun, Faces::Sun(projection.light));
+            self.sun.batch.append(
+                &self.terrain.meshes,
+                camera.eye,
+                instances,
+                draws,
+                Eye::Sun,
+                Faces::Sun(projection.light),
+            );
             plan.parts.push(Part { map: 0, tile: 0, first: true });
         }
 
@@ -954,8 +974,8 @@ impl Renderer {
             }
             let chosen = &mut self.sun.clear_meshes;
             chosen.clear();
-            for (place, &key) in self.meshes.keys().iter().enumerate() {
-                let mesh = &self.meshes[place as u32];
+            for (place, &key) in self.terrain.meshes.keys().iter().enumerate() {
+                let mesh = &self.terrain.meshes[place as u32];
                 let quads = &mesh.offsets[super::TRANSLUCENT * 6..super::TRANSLUCENT * 6 + 7];
                 let center = (key.origin().as_dvec3() - camera.eye).as_vec3() + Vec3::splat(CHUNK_SIZE as f32 * 0.5);
                 if quads[0] != quads[6] && projection.intersects(center, Vec3::splat(HALF)) {
@@ -965,11 +985,11 @@ impl Renderer {
             chosen.sort_unstable_by_key(|&(page, key, _)| (page, key.sort_key()));
             let revisions = &mut self.sun.clear_revisions;
             revisions.clear();
-            revisions.extend(chosen.iter().map(|&(_, key, place)| (key, self.meshes[place].revision)));
+            revisions.extend(chosen.iter().map(|&(_, key, place)| (key, self.terrain.meshes[place].revision)));
             if atlas.tint.as_mut().unwrap().cache.update(projection.grid, revisions) {
                 let faces = lit_faces(projection.light);
                 let list = chosen.iter().map(|&(_, key, place)| {
-                    let mesh = &self.meshes[place];
+                    let mesh = &self.terrain.meshes[place];
                     let offset = (key.origin().as_dvec3() - camera.eye).as_vec3();
                     let instance = instances.len() as u32;
                     instances.push(ChunkInstance {
@@ -983,8 +1003,8 @@ impl Renderer {
             }
         }
 
-        let mark = (self.mesh_revision, self.meshes.keys().len());
-        let sight = Sight { eye: camera.eye, light, meshes: &self.meshes, mark };
+        let mark = (self.terrain.mark, self.terrain.meshes.keys().len());
+        let sight = Sight { eye: camera.eye, light, meshes: &self.terrain.meshes, mark };
         // A screenshot shows finished maps, however long that frame takes.
         if capture {
             atlas.far.hurry();
@@ -997,7 +1017,7 @@ impl Renderer {
             let Some(slice) = atlas.far.step(&sight, budget) else { continue };
             let p = Projection::at(slice.grid, shape.far[slice.level], camera.eye);
             let map = slice.level + 1;
-            atlas.far.batch.append(&self.meshes, camera.eye, instances, draws, EYES[map], Faces::Sun(p.light));
+            atlas.far.batch.append(&self.terrain.meshes, camera.eye, instances, draws, EYES[map], Faces::Sun(p.light));
             plan.parts.push(Part { map, tile: slice.tile, first: slice.first });
             farther[slice.level] = Some(p.matrix);
         }
@@ -1132,11 +1152,11 @@ impl Renderer {
         pass.set_vertex_buffer(0, self.instances.slice(..));
         let (mut page, mut total) = (None, 0);
         for &(place, instance, mask) in list {
-            let mesh = &self.meshes[place];
+            let mesh = &self.terrain.meshes[place];
             let offsets = &mesh.offsets[super::TRANSLUCENT * 6..super::TRANSLUCENT * 6 + 7];
             super::face_runs(offsets, mask, |first, quads| {
                 if page != Some(mesh.alloc.page) {
-                    pass.page(self.arena.bind_group(mesh.alloc.page));
+                    pass.page(self.terrain.arena.bind_group(mesh.alloc.page));
                     page = Some(mesh.alloc.page);
                 }
                 let base = (mesh.alloc.offset + first) * 4;
@@ -1155,7 +1175,7 @@ impl Renderer {
         let mut quads = 0;
         for (pipeline, kind) in self.sun.pipelines.iter().zip(KINDS).filter(|(_, kind)| *kind != super::CROSS) {
             pass.set_pipeline(pipeline);
-            quads += self.draws.draw(eye, kind, pass, &self.arena);
+            quads += self.draws.draw(eye, kind, pass, &self.terrain.arena);
         }
         quads
     }
@@ -1474,7 +1494,7 @@ mod tests {
         assert_eq!(strength(true, true, -1.0, 0.0, 1.0, 1.0), 0.0);
         for horizon in [0.0, HORIZON, -HORIZON] {
             assert_eq!(strength(true, true, horizon, 0.0, 0.0, 1.0), 0.0);
-            assert_eq!(shadow_light(Vec3::new(1.0, horizon, 0.2)), None);
+            assert_eq!(shadow_light(Vec3::new(1.0, horizon, 0.2), None), None);
         }
         assert_eq!(strength(true, false, 1.0, 0.0, 0.0, 1.0), 0.0);
         assert_eq!(strength(false, true, 1.0, 0.0, 0.0, 1.0), 0.0);

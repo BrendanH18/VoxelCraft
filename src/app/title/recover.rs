@@ -49,7 +49,7 @@ pub(in crate::app) struct RecoverWorld {
 
 impl RecoverWorld {
     pub fn new<H: TitleHost>(host: &H, dir: &str, stale: Rc<Cell<bool>>) -> Self {
-        let storage = Storage::new(host.saves_dir().join(dir));
+        let storage = Storage::for_world(host.saves_dir().join(dir));
         let current = storage.load_level().err();
         let old = storage.load_level_old().err();
         let date = |old: bool| storage.level_modified(old).map_or_else(|| "unknown".to_string(), worlds::short_date);
@@ -105,7 +105,7 @@ impl RecoverWorld {
     /// Restores the level file once the backup has run, as Java's
     /// `attemptRestore` does whether or not the backup worked.
     fn restore<H: TitleHost>(host: &mut H, dir: String, backup: prompts::Made, stale: &Cell<bool>) -> Step<H> {
-        let storage = Storage::new(host.saves_dir().join(&dir));
+        let storage = Storage::for_world(host.saves_dir().join(&dir));
         let mut lines = Vec::new();
         if let Err(e) = &backup {
             lines.push(format!("The backup failed: {e}"));

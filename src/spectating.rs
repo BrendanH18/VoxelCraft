@@ -69,10 +69,14 @@ pub enum Seen<P> {
 
 /// `Entity.isPickable`: what a crosshair stops at. Items, orbs and arrows
 /// aren't, and a dragon is only through its parts.
-pub fn pickable(key: Key) -> bool {
+pub fn pickable(entities: &Entities, key: Key) -> bool {
     match key {
         Key::Mob(_) | Key::Cart(_) | Key::Decor(_) | Key::Tnt(_) | Key::Crystal(_) => true,
-        Key::Passing(p) => !matches!(p, Passing::Dragon(_)),
+        Key::Passing(p) => matches!(
+            p,
+            Passing::Bullet(_) | Passing::Fireball(_) | Passing::Thrown(_) | Passing::Falling(_) | Passing::Knot(_)
+        ),
+        Key::Display(i) => entities.displays.get(i).is_some_and(|e| e.interaction().is_some()),
         _ => false,
     }
 }
@@ -144,6 +148,48 @@ fn root_of(entities: &Entities, key: Key) -> Option<u32> {
     }
 }
 
+/// A player's box can hide an interaction or an editable block even
+/// when PvP is disabled.
+/// Retain only the nearest intersection while the server splits off
+/// mutable access to the acting session and level.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerCover {
+    pub(crate) viewer: crate::entity::PlayerId,
+    pub(crate) distance: f64,
+}
+
+impl Entities {
+    pub fn interaction_cover<'a>(
+        &self,
+        me: &PlayerSession,
+        others: impl Iterator<Item = &'a PlayerSession>,
+    ) -> Option<PlayerCover> {
+        if !me.mode.can_interact() {
+            return None;
+        }
+        let root = root_vehicle(self, None, me.player.vehicle);
+        let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
+        let reach = me.entity_reach().max(me.block_reach());
+        let distance = others
+            .filter(|s| !std::ptr::eq(*s, me) && stands(s))
+            .filter(|s| root.is_none() || root_vehicle(self, None, s.player.vehicle) != root)
+            .filter_map(|s| {
+                let (min, max) = player_box(s);
+                ray_aabb(eye, dir, min, max)
+            })
+            .filter(|&at| at < reach)
+            .min_by(f64::total_cmp)?;
+        Some(PlayerCover { viewer: me.id, distance })
+    }
+
+    pub fn with_interaction_cover<R>(&mut self, cover: Option<PlayerCover>, action: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = std::mem::replace(&mut self.interaction_cover, cover);
+        let result = action(self);
+        self.interaction_cover = saved;
+        result
+    }
+}
+
 /// `LocalPlayer.pick`: the entity `me` looks at, before the block it looks
 /// at; [`Seen::TooFar`] when that one is out of reach. `others` are the
 /// other players in the level. The look starts in the head of whatever `me`
@@ -155,18 +201,45 @@ pub fn seen<'a, P>(
     me: &PlayerSession,
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
 ) -> Option<Seen<P>> {
+    seen_with_light(world, entities, me, others, false)
+}
+
+/// Include the otherwise untargetable outline of a light block while
+/// the player holds the corresponding item in their main hand.
+pub fn seen_with_light<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    holding_light: bool,
+) -> Option<Seen<P>> {
+    pick(world, entities, me, others, holding_light)
+        .map(|(at, what)| if at < me.entity_reach() { what } else { Seen::TooFar })
+}
+
+/// Preserve the nearest hit up to the longer reach. A missed interaction
+/// still masks the block behind it when applying the shorter entity reach.
+pub(crate) fn pick<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    holding_light: bool,
+) -> Option<(f64, Seen<P>)> {
     let through = me.camera.and_then(|c| c.key(world, entities));
     let watched = |s: &PlayerSession| me.camera == Some(Camera::Player(s.id));
     let others: Vec<(P, &PlayerSession)> = others.collect();
     let together = match through {
         Some(key) => root_of(entities, key),
+        None if me.camera.is_none() => root_vehicle(entities, None, me.player.vehicle),
         None => others.iter().find(|o| watched(o.1)).and_then(|o| root_vehicle(entities, None, o.1.player.vehicle)),
     };
     let (eye, dir) = (me.player.eye(), me.player.forward().as_dvec3());
     // It looks as far as the longer of the two reaches.
     let within = me.entity_reach();
     let longest = me.block_reach().max(within);
-    let reach = world.raycast_hit(eye, dir, longest).map_or(longest, |hit| hit.point.distance(eye));
+    let hit = if holding_light { world.raycast_light(eye, dir, longest) } else { world.raycast_hit(eye, dir, longest) };
+    let reach = hit.map_or(longest, |hit| hit.point.distance(eye));
     let mut nearest: Option<(f64, Seen<P>)> = None;
     let mut meet = |min: DVec3, max: DVec3, what: Seen<P>, root: Option<u32>| {
         if let Some(at) = ray_aabb(eye, dir, min, max).filter(|&at| at < reach)
@@ -177,7 +250,8 @@ pub fn seen<'a, P>(
         }
     };
     let room = DVec3::splat(reach + 8.0);
-    for key in all(world, entities).filter(|&k| pickable(k) && Some(k) != through && entities.target_alive(k)) {
+    for key in all(world, entities).filter(|&k| pickable(entities, k) && Some(k) != through && entities.target_alive(k))
+    {
         // `getEntitySectionStorage`'s search: nothing far off is asked for
         // its box.
         let Some(at) = placement(world, entities, key) else { continue };
@@ -204,7 +278,7 @@ pub fn seen<'a, P>(
     {
         nearest = Some((at, Seen::Entity(dragon)));
     }
-    nearest.map(|(at, what)| if at < within { what } else { Seen::TooFar })
+    nearest
 }
 
 /// Whose part a dragon's box is.
@@ -234,14 +308,13 @@ pub fn place_before(world: &World, entities: &Entities, key: Key) -> Option<DVec
         Key::Item(i) => entities.items.get(i)?.previous_pos,
         Key::Orb(i) => entities.orbs.get(i)?.previous_pos,
         Key::Cart(i) => entities.minecarts.get(i)?.previous_pos,
-        Key::Decor(i) if entities.decor.get(i)?.kind == crate::entity::decor::Kind::Stand => {
-            entities.decor[i].previous_pos
-        }
+        Key::Decor(i) if !entities.decor.get(i)?.is_hanging() => entities.decor[i].previous_pos,
         Key::Arrow(i) => entities.arrows.get(i)?.previous_pos,
         Key::Trident(i) => entities.tridents.get(i)?.previous_pos,
         Key::Tnt(i) => entities.tnt.get(i)?.previous_pos,
         Key::Dragon => entities.fight.as_ref()?.dragon.as_ref()?.previous_pos,
         Key::Decor(_) | Key::Crystal(_) => entities.target_placement(key)?.pos,
+        Key::Display(i) => entities.displays.get(i)?.location(0.0).0,
         Key::Passing(p) => entities.sight(world.falling_blocks(), p)?.before,
     })
 }
@@ -250,6 +323,9 @@ pub fn place_before(world: &World, entities: &Entities, key: Key) -> Option<DVec
 /// tick: where an entity looks, in Java's degrees. A mob looks along its
 /// head (`yHeadRot`), whichever way its body stands.
 pub fn view_rotation(world: &World, entities: &Entities, key: Key, alpha: f32) -> Option<[f64; 2]> {
+    if let Key::Display(i) = key {
+        return Some(entities.displays.get(i)?.location(f64::from(alpha)).1);
+    }
     if let Key::Mob(i) = key {
         let [body, head, pitch, ..] = entities.mobs.get(i)?.render_pose(alpha);
         let yaw = crate::knockback::java_yaw_degrees(body + head);

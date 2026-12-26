@@ -26,7 +26,6 @@ use crate::content::item_models::Mesh;
 use crate::inventory::Stack;
 use crate::item::{Dial, Item};
 use crate::world::colour_blocks::banner::Quad;
-use crate::world::terrain::Dimension;
 
 // --------------------------------------------------------------------------
 // Where a stack is drawn
@@ -617,6 +616,10 @@ impl Cx<'_> {
         crate::commands::stack_nbt::components_json(self.stack)
     }
 
+    fn component(&self, name: &str) -> Option<Value> {
+        self.components().remove(&format!("minecraft:{name}")).or_else(|| default_value(self.stack, name))
+    }
+
     fn max_damage(&self) -> u16 {
         self.stack.durability().unwrap_or(0)
     }
@@ -720,8 +723,8 @@ impl Cx<'_> {
             CompassTarget::Lodestone => {
                 self.stack.lodestone.and_then(|l| l.target).filter(|t| t.1 == dial.dimension).map(|t| centre(t.0))
             }
-            // `ClientLevel.getRespawnData`: the world spawn, in the Overworld.
-            CompassTarget::Spawn => (dial.dimension == Dimension::Overworld).then_some((dial.spawn_x, dial.spawn_z)),
+            // `ClientLevel.getRespawnData`: the world spawn in its own level.
+            CompassTarget::Spawn => (dial.dimension == dial.spawn_dimension).then_some((dial.spawn_x, dial.spawn_z)),
             CompassTarget::Recovery => {
                 if !self.living() {
                     None
@@ -764,9 +767,7 @@ impl Cx<'_> {
                 "arrow"
             }),
             Sel::TrimMaterial => stack.trim.and_then(|t| text(t.material.name())),
-            Sel::BlockState(property) => {
-                self.components().get("minecraft:block_state")?.get(property)?.as_str().and_then(text)
-            }
+            Sel::BlockState(property) => self.component("block_state")?.get(property)?.as_str().and_then(text),
             Sel::DisplayContext => text(self.view.context.name()),
             Sel::LocalTime { pattern, offset_minutes } => local_time(pattern, *offset_minutes).map(Value::String),
             Sel::ContextEntityType => match self.view.holder {
@@ -774,16 +775,8 @@ impl Cx<'_> {
                 Holder::Player => text(self.view.entity.unwrap_or("player")),
                 _ => self.view.entity.and_then(text),
             },
-            Sel::ContextDimension => self.dial().and_then(|d| {
-                text(match d.dimension {
-                    Dimension::Overworld => "overworld",
-                    Dimension::Nether => "the_nether",
-                    Dimension::End => "the_end",
-                })
-            }),
-            Sel::Component(id) => {
-                self.components().get(&format!("minecraft:{id}")).cloned().or_else(|| default_value(stack, id))
-            }
+            Sel::ContextDimension => self.dial().and_then(|d| text(crate::datapack::bare(d.dimension.id()))),
+            Sel::Component(id) => self.component(id),
             Sel::Unknown => None,
         }
     }
@@ -1040,6 +1033,7 @@ fn default_component(stack: &Stack, component: &str) -> bool {
         | "item_name"
         | "item_model" => true,
         "damage" | "max_damage" => item.durability().is_some(),
+        "block_state" => !stack.removes(component) && item == Item::from_block(crate::world::block::Block::LIGHT),
         "bundle_contents" => crate::content::bundle::is_bundle(item),
         "stored_enchantments" => item == Item::ENCHANTED_BOOK,
         "potion_contents" => {
@@ -1056,6 +1050,7 @@ fn default_component(stack: &Stack, component: &str) -> bool {
 /// A component's default value on `stack`'s item, where the game knows it.
 fn default_value(stack: &Stack, component: &str) -> Option<Value> {
     match component {
+        "block_state" if default_component(stack, component) => Some(serde_json::json!({"level": "15"})),
         "damage" => stack.durability().map(|_| Value::from(0)),
         "max_damage" => stack.durability().map(Value::from),
         "max_stack_size" => Some(Value::from(stack.max())),
@@ -1756,6 +1751,25 @@ pub fn sprite_mask(layer: u16) -> Option<[u16; 16]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_models_read_the_default_or_edited_block_state() {
+        let items = Items::default();
+        let scene = Scene::default();
+        let view = View::new(DisplayContext::Gui, Holder::None);
+        for (input, level, edited) in [
+            ("light", Some("15"), false),
+            (r#"light[block_state={level:"2"}]"#, Some("2"), true),
+            ("light[!block_state]", None, false),
+        ] {
+            let stack = crate::agent::item_argument::parse(input).unwrap();
+            let cx = Cx { items: &items, stack: &stack, view, scene: &scene };
+            assert_eq!(cx.selected(&Sel::BlockState("level".into())), level.map(Value::from));
+            let has =
+                |ignore_default| cx.condition(&Cond::HasComponent { component: "block_state".into(), ignore_default });
+            assert_eq!((has(false), has(true)), (level.is_some(), edited));
+        }
+    }
 
     #[cfg(feature = "client")]
     #[test]

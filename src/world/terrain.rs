@@ -39,6 +39,8 @@ mod beard;
 pub(in crate::world) use beard::{beard_reaches, beard_thin};
 #[path = "biome_features.rs"]
 mod biome_features;
+mod biome_source;
+pub(in crate::world) use biome_source::CustomBiomes;
 mod density;
 mod flat;
 mod foreign_features;
@@ -225,19 +227,101 @@ pub enum Dimension {
     Overworld,
     Nether,
     End,
+    Custom(super::custom_dimension::Custom),
 }
 
 impl Dimension {
+    pub const BUILTINS: [Self; 3] = [Self::Overworld, Self::Nether, Self::End];
+
+    /// Older numeric save fields reserve codes 0, 1 and 2 for these
+    /// levels. Extra levels use their full resource key instead.
+    pub fn builtin_code(self) -> Option<u8> {
+        match self {
+            Self::Overworld => Some(0),
+            Self::Nether => Some(1),
+            Self::End => Some(2),
+            Self::Custom(_) => None,
+        }
+    }
+
+    /// Save names of the three original worlds are stable. Extra levels
+    /// are always written with their namespace.
     pub fn name(self) -> &'static str {
         match self {
             Dimension::Overworld => "overworld",
             Dimension::Nether => "nether",
             Dimension::End => "end",
+            Dimension::Custom(d) => &d.definition().id,
         }
     }
 
     pub fn from_name(name: &str) -> Option<Dimension> {
-        [Dimension::Overworld, Dimension::Nether, Dimension::End].into_iter().find(|d| d.name() == name)
+        match name {
+            "overworld" => Some(Self::Overworld),
+            "nether" => Some(Self::Nether),
+            "end" => Some(Self::End),
+            _ => super::custom_dimension::lookup(name),
+        }
+    }
+
+    /// Java's `WorldDimensions.keysInOrder` puts the built-ins first.
+    /// Give pack levels a stable order with `Identifier.compareTo` (path,
+    /// then namespace), irrespective of which players visited them first.
+    pub fn level_order(self) -> (u8, &'static str, &'static str) {
+        match self {
+            Self::Overworld => (0, "", ""),
+            Self::Nether => (1, "", ""),
+            Self::End => (2, "", ""),
+            Self::Custom(_) => {
+                let (namespace, path) = self.name().split_once(':').expect("validated resource key");
+                (3, path, namespace)
+            }
+        }
+    }
+
+    /// Resource identifiers for commands, packs and mods.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Overworld => "minecraft:overworld",
+            Self::Nether => "minecraft:the_nether",
+            Self::End => "minecraft:the_end",
+            Self::Custom(_) => self.name(),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match crate::datapack::bare(id) {
+            "overworld" => Some(Self::Overworld),
+            "the_nether" => Some(Self::Nether),
+            "the_end" => Some(Self::End),
+            _ if id.contains(':') => super::custom_dimension::lookup(id),
+            _ => super::custom_dimension::lookup(&format!("minecraft:{id}")),
+        }
+    }
+
+    /// A level's generator family. This says nothing about which level
+    /// a player is in or where a portal should take them.
+    pub fn shape(self) -> Self {
+        match self {
+            Self::Custom(d) => d.definition().terrain.shape,
+            _ => self,
+        }
+    }
+
+    /// The built-in environment used by the dimension type.
+    pub fn environment(self) -> Self {
+        match self {
+            Self::Custom(d) => d.definition().rules.environment,
+            _ => self,
+        }
+    }
+
+    pub fn coordinate_scale(self) -> f64 {
+        match self {
+            Self::Nether => 8.0,
+            Self::Custom(d) => d.definition().rules.scale,
+            _ => 1.0,
+        }
     }
 
     /// The other side of a Nether portal (`NetherPortalBlock.getPortalDestination`:
@@ -245,48 +329,66 @@ impl Dimension {
     /// included; v1.0 second gap round R9).
     pub fn other(self) -> Dimension {
         match self {
-            Dimension::Overworld | Dimension::End => Dimension::Nether,
             Dimension::Nether => Dimension::Overworld,
+            _ => Dimension::Nether,
         }
     }
 
-    /// Whether the dimension has a sky (and with it skylight, weather and
-    /// a day/night cycle).
+    /// Legacy renderer predicate. Gameplay chooses weather, timelines and
+    /// the skylight layer independently.
     pub fn has_sky(self) -> bool {
-        self == Dimension::Overworld
+        self.can_have_weather()
+    }
+
+    /// `Level.canHaveWeather` excludes the End level by key, even though
+    /// another level with its type can have weather.
+    pub fn can_have_weather(self) -> bool {
+        self.has_skylight() && !self.has_ceiling() && self != Self::End
+    }
+
+    pub fn has_ceiling(self) -> bool {
+        match self {
+            Self::Custom(d) => d.definition().rules.has_ceiling,
+            _ => self == Self::Nether,
+        }
     }
 
     /// Java's dimension `has_skylight` flag is separate from weather/daylight.
     /// The End has a skylight layer even though its visual sky has no sun.
-    pub const fn has_skylight(self) -> bool {
-        !matches!(self, Dimension::Nether)
+    pub fn has_skylight(self) -> bool {
+        match self {
+            Self::Custom(d) => d.definition().rules.has_skylight,
+            _ => self != Self::Nether,
+        }
     }
 
     /// The dimension type's `visual/sky_light_factor` attribute (default 1.0):
     /// how much skylight contributes to what is rendered. It scales the
     /// shader's sky term only; gameplay skylight (`has_skylight`) is unchanged,
     /// so the End propagates skylight but renders none of it.
-    pub const fn visual_sky_light_factor(self) -> f32 {
+    pub fn visual_sky_light_factor(self) -> f32 {
         match self {
             Dimension::Overworld => 1.0,
             Dimension::Nether | Dimension::End => 0.0,
+            Dimension::Custom(d) => d.definition().rules.sky_light_factor,
         }
     }
 
     /// Legacy dimension type ambient factor, retained as reference metadata.
     /// Java 26.3's client uses the environment `visual/ambient_light_color`
     /// directly instead of lifting each light level with this scalar.
-    pub const fn ambient_light(self) -> f32 {
+    pub fn ambient_light(self) -> f32 {
         match self {
             Dimension::Overworld => 0.0,
             Dimension::Nether => 0.1,
             Dimension::End => 0.25,
+            Dimension::Custom(d) => d.definition().rules.ambient_light,
         }
     }
 
     /// The dimension type's `visual/ambient_light_color` (`#0a0a0a`,
     /// `#302821`, `#3f473f`) as RGB fractions: added to the sky and block light in Java 26.3.
-    pub const fn ambient_light_color(self) -> [f32; 3] {
+    pub fn ambient_light_color(self) -> [f32; 3] {
         const fn rgb(r: u8, g: u8, b: u8) -> [f32; 3] {
             [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
         }
@@ -294,49 +396,53 @@ impl Dimension {
             Dimension::Overworld => rgb(0x0a, 0x0a, 0x0a),
             Dimension::Nether => rgb(0x30, 0x28, 0x21),
             Dimension::End => rgb(0x3f, 0x47, 0x3f),
+            Dimension::Custom(d) => d.definition().rules.ambient_light_color,
         }
     }
 
     /// Lowest block y. Java's Overworld runs from -64; the Nether and the
     /// End start at 0.
-    pub const fn min_y(self) -> i32 {
+    pub fn min_y(self) -> i32 {
         match self {
             Dimension::Overworld => super::chunk::WORLD_MIN_Y,
             Dimension::Nether | Dimension::End => 0,
+            Dimension::Custom(d) => d.definition().rules.min_y,
         }
     }
 
     /// One past the highest block y: 320 in the Overworld, 256 elsewhere.
-    pub const fn max_y(self) -> i32 {
+    pub fn max_y(self) -> i32 {
         match self {
             Dimension::Overworld => super::chunk::WORLD_MAX_Y,
             Dimension::Nether | Dimension::End => 256,
+            Dimension::Custom(d) => d.definition().rules.max_y,
         }
     }
 
     /// v1.2 Track 4 (MOB-03e): Java's `logical_height` (`dimension_type`):
     /// 384 in the Overworld, 128 in the Nether (whose roof is at 128), 256
     /// in the End. Chorus fruit teleports stay below `min_y` plus this.
-    pub const fn logical_height(self) -> i32 {
+    pub fn logical_height(self) -> i32 {
         match self {
             Dimension::Overworld => 384,
             Dimension::Nether => 128,
             Dimension::End => 256,
+            Dimension::Custom(d) => d.definition().rules.logical_height,
         }
     }
 
     /// Chunk rows of a column, bottom to top.
-    pub const fn chunk_rows(self) -> std::ops::Range<i32> {
+    pub fn chunk_rows(self) -> std::ops::Range<i32> {
         (self.min_y() >> super::chunk::CHUNK_BITS)..(self.max_y() >> super::chunk::CHUNK_BITS)
     }
 
     /// How many chunks a column holds.
-    pub const fn column_chunks(self) -> i32 {
+    pub fn column_chunks(self) -> i32 {
         (self.max_y() - self.min_y()) >> super::chunk::CHUNK_BITS
     }
 
     /// Whether block height `y` is inside the world.
-    pub const fn contains_y(self, y: i32) -> bool {
+    pub fn contains_y(self, y: i32) -> bool {
         y >= self.min_y() && y < self.max_y()
     }
 }
@@ -448,11 +554,15 @@ const POWDER_SNOW_SALT: u64 = 0x90_5D3E_0008;
 pub struct Generator {
     pub seed: u64,
     pub dimension: Dimension,
+    /// Generator family, shared by every level using the same kind of land.
+    pub shape: Dimension,
     /// The generator version this world was made with.
     pub generation: Generation,
-    /// The world's type and structures (see [`options`]), and what this
-    /// dimension takes from them.
-    options: Arc<WorldOptions>,
+    /// The original creation options, used to open sibling dimensions.
+    root_options: Arc<WorldOptions>,
+    /// What this dimension generates. A pack selects its own kind of land
+    /// but respects the global Generate Structures switch.
+    terrain_options: Arc<WorldOptions>,
     structures: StructureSets,
     sea_level: i32,
     /// v1.14 Track 14: a Superflat Overworld's land.
@@ -460,6 +570,9 @@ pub struct Generator {
     /// The biome of the whole Overworld, in a world that has only one, and
     /// what its sea floor is made by.
     fixed_biome: Option<Biome>,
+    /// Extra selectors on noise terrain. Fixed Overworlds can reuse the
+    /// existing Single Biome hooks, whichever shape their noise has.
+    biome_source: Option<CustomBiomes>,
     sea_floor: Option<sea_floor::SeaFloor>,
     /// Set for the Nether, which generates from its own noise.
     nether: Option<super::nether::NetherGen>,
@@ -543,7 +656,7 @@ fn is_rock(b: Block) -> bool {
 /// `WORLD_SURFACE_WG` height here.
 impl super::mineshaft::ShaftTerrain for Generator {
     fn biome(&self, p: IVec3) -> Biome {
-        self.biome_at(p)
+        self.structure_biome(p)
     }
 
     fn surface(&self, x: i32, z: i32) -> i32 {
@@ -551,7 +664,7 @@ impl super::mineshaft::ShaftTerrain for Generator {
     }
 
     fn allowed(&self) -> bool {
-        self.dimension == Dimension::Overworld && self.allows(StructureSet::Mineshafts)
+        self.shape == Dimension::Overworld && self.allows(StructureSet::Mineshafts)
     }
 
     fn sea_level(&self) -> i32 {
@@ -593,22 +706,41 @@ impl Generator {
 
     /// The generator of one dimension of a world.
     pub fn with_options(seed: u64, dimension: Dimension, generation: Generation, options: Arc<WorldOptions>) -> Self {
-        let structures = options::structure_sets(&options, dimension);
-        let flat = flat::Flat::of(&options, dimension);
-        let fixed_biome = options::fixed_biome(&options, dimension);
+        let root_options = options;
+        let shape = dimension.shape();
+        let options = match dimension {
+            Dimension::Custom(d) => Arc::new(WorldOptions {
+                kind: d.definition().terrain.kind.clone(),
+                structures: root_options.structures,
+            }),
+            _ => root_options.clone(),
+        };
+        let biomes = CustomBiomes::new(dimension, seed);
+        let source = biomes.filter(|s| s.terrain().explicit());
+        let structures = match source {
+            Some(s) => options::sets_for_biomes(options.structure_sets(shape), s.terrain().possible()),
+            None => options::structure_sets(&options, shape),
+        };
+        let flat = flat::Flat::of(&options, shape);
+        let fixed_biome = options::fixed_biome(&options, shape)
+            .or_else(|| source.filter(|_| shape == Dimension::Overworld)?.terrain().fixed());
         let p = |salt: u64| Perlin::new(seed ^ salt.wrapping_mul(0x2545_F491_4F6C_DD1D));
         Self {
             seed,
             dimension,
+            shape,
+            root_options,
             generation,
             structures,
-            sea_level: options::sea_level(&options, dimension),
+            sea_level: options::sea_level(&options, shape),
             fixed_biome,
-            sea_floor: fixed_biome.map(|_| sea_floor::SeaFloor::new(seed)),
-            nether: (dimension == Dimension::Nether)
-                .then(|| super::nether::NetherGen::with_structures(seed, generation, structures)),
-            end: (dimension == Dimension::End)
-                .then(|| super::end::EndGen::with_structures(seed, generation, structures)),
+            biome_source: biomes.filter(|_| fixed_biome.is_none()),
+            sea_floor: (fixed_biome.is_some() || shape == Dimension::Overworld && source.is_some())
+                .then(|| sea_floor::SeaFloor::new(seed)),
+            nether: (shape == Dimension::Nether)
+                .then(|| super::nether::NetherGen::with_structures(seed, generation, structures).with_biomes(source)),
+            end: (shape == Dimension::End)
+                .then(|| super::end::EndGen::with_structures(seed, generation, structures).with_biomes(source)),
             strongholds: super::stronghold::Strongholds::with_ring_seed(
                 seed,
                 if flat.is_some() { 0 } else { seed },
@@ -644,7 +776,7 @@ impl Generator {
             powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
             ice_cave_gradient: ice_caves::gradient(seed),
             flat,
-            options,
+            terrain_options: options,
         }
     }
 
@@ -694,6 +826,9 @@ impl Generator {
         target: super::nether_biome::NetherBiome,
         max_blocks: i32,
     ) -> Option<IVec3> {
+        if let Some(source) = self.biome_source.filter(|_| self.nether.is_some()) {
+            return source.locate(self, origin, Biome::from_name(target.name())?, max_blocks);
+        }
         self.nether.as_ref()?.biomes.nearest(origin, target, max_blocks)
     }
 
@@ -720,6 +855,9 @@ impl Generator {
         if let Some(biome) = self.fixed_biome() {
             return biome;
         }
+        if let Some(source) = self.biome_source {
+            return source.block(self, p);
+        }
         // Only a cave biome needs the surface's height, and a column's
         // density field costs thousands of times its climate: explorer maps
         // and structure searches ask for biomes far from any chunk.
@@ -739,6 +877,9 @@ impl Generator {
         if let Some(biome) = self.fixed_biome() {
             return biome;
         }
+        if let Some(source) = self.biome_source {
+            return source.block(self, p);
+        }
         let climate = self.climate.sample(p.x, p.z);
         self.cave_biome_in(&climate, height, p.y).unwrap_or_else(|| self.biome_in(&climate))
     }
@@ -747,7 +888,7 @@ impl Generator {
     /// Workers compute these alongside foliage; they live with the loaded
     /// column, so generation-cache eviction and player edits cannot change them.
     pub(crate) fn biome_heights(&self, pos: IVec2) -> Option<Box<[i16; CHUNK_SIZE * CHUNK_SIZE]>> {
-        if self.dimension != Dimension::Overworld {
+        if self.shape != Dimension::Overworld {
             return None;
         }
         let columns = self.chunk_columns(pos);
@@ -758,8 +899,12 @@ impl Generator {
     /// steps (Java `/locate biome` uses a similar spiral; capped for speed).
     /// Cave biomes are found 40 blocks under the surface.
     pub fn nearest_biome(&self, origin: IVec2, target: Biome, max_blocks: i32) -> Option<IVec3> {
-        if self.dimension != Dimension::Overworld {
+        if self.shape != Dimension::Overworld {
             return None;
+        }
+        if let Some(source) = self.biome_source {
+            let h = self.column(origin.x, origin.y).height.max(self.sea_surface()) + 1;
+            return source.locate(self, IVec3::new(origin.x, h, origin.y), target, max_blocks);
         }
         // `FixedBiomeSource.findClosestBiome3d`: here or nowhere.
         if let Some(biome) = self.fixed_biome() {
@@ -818,10 +963,22 @@ impl Generator {
 
     /// Surface height and biome of a world column.
     pub fn column(&self, x: i32, z: i32) -> Column {
-        if let Some(end) = &self.end {
+        if let Some(source) = self.biome_source
+            && self.nether.is_some()
+        {
+            let height = super::nether::ROOF;
             return Column {
-                height: end.column(x, z).map_or(-1, |(top, _)| top),
-                biome: Biome::Plains,
+                height,
+                biome: source.block(self, IVec3::new(x, height, z)),
+                frozen: false,
+                climate: Climate::default(),
+            };
+        }
+        if let Some(end) = &self.end {
+            let height = end.column(x, z).map_or(-1, |(top, _)| top);
+            return Column {
+                height,
+                biome: self.biome_source.map_or(Biome::Plains, |s| s.block(self, IVec3::new(x, height, z))),
                 frozen: false,
                 climate: Climate::default(),
             };
@@ -837,7 +994,9 @@ impl Generator {
         }
         let climate = self.climate.sample(x, z);
         let mut h = self.climate.height(&climate, x, z);
-        let biome = self.biome_in(&climate);
+        let biome = self
+            .biome_source
+            .map_or_else(|| self.biome_in(&climate), |s| s.block(self, IVec3::new(x, h.floor() as i32, z)));
         let (fx, fz) = (x as f32, z as f32);
         if biome.is_badlands() && h > SEA_LEVEL as f32 + 6.0 {
             // Badlands: terraced cliffs, and in eroded badlands spires.
@@ -850,7 +1009,9 @@ impl Generator {
             }
         }
         let height = (h as i32).clamp(BOTTOM + 6, 300);
-        Column { height, biome, frozen: biome.is_cold(), climate }
+        let mut col = Column { height, biome, frozen: biome.is_cold(), climate };
+        self.set_surface_biome(&mut col, x, z);
+        col
     }
 
     /// v1.2 Track 9: the biome colour id ([`super::biome_tint`]) of every
@@ -867,7 +1028,7 @@ impl Generator {
                 self.nether_biome(x, z).map_or_else(biome_tint::the_end, biome_tint::nether)
             }));
         }
-        if !self.dimension.has_sky() {
+        if self.shape == Dimension::End {
             return Box::new([biome_tint::the_end(); CHUNK_SIZE * CHUNK_SIZE]);
         }
         let columns = self.chunk_columns(IVec2::new(cx, cz));
@@ -880,7 +1041,7 @@ impl Generator {
     /// snow at any height, `i16::MAX` a dry biome with no precipitation.
     pub fn snow_lines(&self, cx: i32, cz: i32) -> Box<[i16; CHUNK_SIZE * CHUNK_SIZE]> {
         let mut out = Box::new([i16::MAX; CHUNK_SIZE * CHUNK_SIZE]);
-        if !self.dimension.has_sky() {
+        if self.shape != Dimension::Overworld || !self.dimension.can_have_weather() {
             return out;
         }
         let columns = self.chunk_columns(IVec2::new(cx, cz));
@@ -902,11 +1063,17 @@ impl Generator {
     /// The surface biome of column `(x, z)`, as [`Generator::column`] gives
     /// it, without working out the height.
     pub fn surface_biome(&self, x: i32, z: i32) -> Biome {
+        if self.biome_source.is_some() {
+            return self.column(x, z).biome;
+        }
         if self.end.is_some() { Biome::Plains } else { self.climate_biome(x, z) }
     }
 
     /// The biome alone, without the height (cheaper than [`Generator::column`]).
     fn climate_biome(&self, x: i32, z: i32) -> Biome {
+        if self.biome_source.is_some() {
+            return self.column(x, z).biome;
+        }
         self.fixed_biome().unwrap_or_else(|| self.biome_in(&self.climate.sample(x, z)))
     }
 
@@ -949,11 +1116,11 @@ impl Generator {
         // Generation 3 gives swamp ground there the dry surface (grass),
         // as Java's surface rule does; earlier generations keep dirt.
         // So has a world of one biome, whatever it is.
-        let one = self.fixed_biome.is_some();
-        if one && sea_floor::under_sea(y) {
-            return self.sea_floor(y, 0, (x, z), steep >= 4).unwrap_or(Block::STONE);
+        let explicit = self.sea_floor.is_some();
+        if explicit && sea_floor::under_sea(y) {
+            return self.sea_floor(col.biome, y, 0, (x, z), steep >= 4).unwrap_or(Block::STONE);
         }
-        let wet = !one && y < SEA_LEVEL - (self.generation >= Generation::V3 && col.biome == Swamp) as i32;
+        let wet = !explicit && y < SEA_LEVEL - (self.generation >= Generation::V3 && col.biome == Swamp) as i32;
         let patch = self.patch_at(x, z);
         if wet && col.biome.is_watery() && y >= SEA_LEVEL - 6 && self.clay_patch(x, z) {
             return Block::CLAY;
@@ -999,7 +1166,7 @@ impl Generator {
         match col.biome {
             Beach | Desert => Block::SAND,
             SnowyBeach => Block::SAND,
-            WarmOcean if one => Block::SAND,
+            WarmOcean if explicit => Block::SAND,
             // No climate puts these at the surface (`overworld/biome_surface`;
             // the strata of two of them come later).
             DripstoneCaves | SulfurCaves | IceCaves => Block::STONE,
@@ -1072,7 +1239,7 @@ impl Generator {
     fn filler_block(&self, col: Column, y: i32) -> Block {
         use Biome::*;
         match col.biome {
-            b if self.fixed_biome.is_some() && b.is_watery() && b != WarmOcean => Block::DIRT,
+            b if self.sea_floor.is_some() && b.is_watery() && b != WarmOcean => Block::DIRT,
             Beach | SnowyBeach | WarmOcean | LukewarmOcean | DeepLukewarmOcean => Block::SAND,
             b if b.is_ocean() || b.is_river() => {
                 if col.height >= SEA_LEVEL - 10 {
@@ -1125,7 +1292,7 @@ impl Generator {
         if self.is_debug() {
             return Vec::new();
         }
-        let mut features = match (&self.nether, self.dimension) {
+        let mut features = match (&self.nether, self.shape) {
             (Some(n), _) => n.fortresses.features(cpos),
             (None, Dimension::Overworld) => {
                 let mut features = self.strongholds.features(self, cpos);
@@ -1342,7 +1509,7 @@ impl Generator {
                 let (lx, lz) = (x - base.x, z - base.z);
                 if (0..CHUNK_SIZE_I).contains(&lx) && (0..CHUNK_SIZE_I).contains(&lz) {
                     let c = columns.at(lx as usize, lz as usize);
-                    self.cave_biome_in(&c.climate, c.height, y).unwrap_or(c.biome)
+                    self.column_biome_at(c, IVec3::new(x, y, z))
                 } else {
                     self.biome_at(IVec3::new(x, y, z))
                 }
@@ -1457,7 +1624,7 @@ impl Generator {
             let (x, z) = (p.x.rem_euclid(CHUNK_SIZE_I) as usize, p.z.rem_euclid(CHUNK_SIZE_I) as usize);
             columns.each_ref().map(|columns| {
                 let c = columns.at(x, z);
-                self.cave_biome_in(&c.climate, c.height, p.y).unwrap_or(c.biome)
+                self.column_biome_at(c, p)
             })
         }))
     }
@@ -1500,6 +1667,7 @@ impl Generator {
 
     /// Frozen oceans have holes in their ice; other frozen water freezes over.
     fn ice_sheet(&self, x: i32, z: i32, biome: Biome) -> bool {
+        let biome = self.biome_source.map_or(biome, |source| source.block(self, IVec3::new(x, SEA_LEVEL - 1, z)));
         !biome.is_ocean() || self.feature.noise2(x as f32 / 23.0, z as f32 / 23.0) > -0.3
     }
 
@@ -1513,6 +1681,9 @@ impl Generator {
     /// Whether an ice spikes biome lies within reach of chunk column `cpos`
     /// (generation 7's spikes rise above the usual open sky).
     fn ice_spikes_near(&self, cpos: IVec3) -> bool {
+        if let Some(biomes) = self.explicit_biomes() {
+            return biomes.contains(&Biome::IceSpikes);
+        }
         let base = IVec2::new(cpos.x, cpos.z) * CHUNK_SIZE_I;
         [(-6, -6), (-6, 37), (37, -6), (37, 37), (16, 16)]
             .into_iter()
@@ -1584,9 +1755,10 @@ impl Generator {
                     if wy <= LAVA_LEVEL + 4 {
                         continue;
                     }
-                    let Some(biome) = self.cave_biome_in(&col.climate, col.height, wy) else {
+                    let biome = self.column_biome_at(col, IVec3::new(wx, wy, wz));
+                    if !biome.is_cave() {
                         continue;
-                    };
+                    }
                     let here = blocks[index(x, y, z)];
                     let below = blocks[index(x, y - 1, z)];
                     let above = blocks[index(x, y + 1, z)];
@@ -1875,7 +2047,7 @@ impl Generator {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let col = columns.at(x, z);
-                if col.biome.is_dry() {
+                if self.biome_source.is_none() && col.biome.is_dry() {
                     continue;
                 }
                 let Some(y) = (0..CHUNK_SIZE - 1).rev().find(|&y| blocks[index(x, y, z)] != Block::AIR) else {
@@ -1885,7 +2057,15 @@ impl Generator {
                     continue;
                 }
                 let wy = base.y + y as i32;
-                if wy < col.height - 1 || col.biome.temperature_at(wy + 1) >= 0.15 {
+                if wy < col.height - 1 {
+                    continue;
+                }
+                // SnowAndFreezeFeature asks at the motion-blocking
+                // heightmap position, which may be above a canopy.
+                let biome = self.biome_source.map_or(col.biome, |source| {
+                    source.block(self, IVec3::new(base.x + x as i32, wy + 1, base.z + z as i32))
+                });
+                if biome.is_dry() || biome.temperature_at(wy + 1) >= 0.15 {
                     continue;
                 }
                 let b = blocks[index(x, y, z)];
@@ -1969,7 +2149,7 @@ impl Generator {
                 }
                 let roll = ((h >> 16) & 0xFFFF) as f32 / 65536.0;
                 // Cheap rejection before the full column: most biomes are sparse.
-                let biome = self.climate_biome(tx, tz);
+                let biome = self.legacy_feature_biome(tx, tz);
                 if roll >= tree_density(biome) {
                     continue;
                 }
@@ -1981,7 +2161,8 @@ impl Generator {
                 if self.generation >= Generation::V7 && self.temples.covers_column(self, tx, tz) {
                     continue;
                 }
-                let col = self.terrain_column(tx, tz);
+                let ground_col = self.terrain_column(tx, tz);
+                let col = if self.biome_source.is_some() { Column { biome, ..ground_col } } else { ground_col };
                 // Nothing this chunk could hold: skip the rest of the work.
                 if col.height + TREE_TOP < base.y || col.height > base.y + CHUNK_SIZE_I {
                     continue;
@@ -1993,7 +2174,7 @@ impl Generator {
                 let variant = (h >> 32) as u32;
                 let pick = (h >> 24) % 100;
                 let ground = IVec3::new(tx, col.height, tz);
-                let surface = self.ground_block(col, tx, tz);
+                let surface = self.ground_block(ground_col, tx, tz);
                 let mut tree_blocks: Vec<(IVec3, Block)> = Vec::new();
                 let collect = &mut |p, b| tree_blocks.push((p, b));
                 // Generation 5 dappled forests: Java's `trees_dappled_forest`.
@@ -2140,6 +2321,10 @@ impl Generator {
                 if blocks[above] != Block::AIR || soil != top {
                     continue; // carved by a cave, or covered by a tree
                 }
+                let col = self.biome_source.map_or(col, |source| Column {
+                    biome: source.block(self, IVec3::new(wx, col.height + 1, wz)),
+                    ..col
+                });
                 let roll = hash_f(wx, 0, wz, self.seed ^ 0x9A5);
                 let grassy = matches!(soil, Block::GRASS | Block::SNOWY_GRASS) || soil == ob::PODZOL;
                 // Generation 7 places Java's patches instead (`java_plants`);
@@ -2272,20 +2457,25 @@ impl Generator {
     /// Generation 3 closed eyeblossoms (`pale_garden_flowers`,
     /// `flower_pale_garden`; see [`super::pale_garden::eyeblossom_attempts_square_heights`]).
     fn place_eyeblossoms(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, tops: &java_trees::TreeTops) {
+        if self.explicit_biomes().is_some_and(|biomes| !biomes.contains(&Biome::PaleGarden)) {
+            return;
+        }
         let mut attempts = Vec::new();
         // Generation 7 (R7c): the patches' heightmaps count the trees their
         // Java chunk grew before them (`MOTION_BLOCKING_NO_LEAVES` their
         // logs, `MOTION_BLOCKING` their leaves too).
         let mut surface = |x: i32, z: i32, leaves: bool| {
-            if self.climate_biome(x, z) != Biome::PaleGarden {
+            if self.biome_source.is_none() && self.climate_biome(x, z) != Biome::PaleGarden {
                 return None;
             }
             let c = self.terrain_column(x, z);
-            if c.biome != Biome::PaleGarden || c.height < SEA_LEVEL {
+            if c.height < SEA_LEVEL {
                 return None;
             }
             let trees = tops.get(&(x.div_euclid(16), z.div_euclid(16))).and_then(|d| d.tops.get(&(x, z)));
-            Some(trees.map_or(c.height, |&(logs, any)| c.height.max(if leaves { any } else { logs } - 1)))
+            let h = trees.map_or(c.height, |&(logs, any)| c.height.max(if leaves { any } else { logs } - 1));
+            let biome = self.biome_source.map_or(c.biome, |s| s.block(self, IVec3::new(x, h + 1, z)));
+            (biome == Biome::PaleGarden).then_some(h)
         };
         super::pale_garden::eyeblossom_attempts_square_heights(
             self.seed,
@@ -2423,7 +2613,7 @@ impl Generator {
                     continue;
                 }
                 let c = self.terrain_column(x, z);
-                let one = self.fixed_biome.is_some();
+                let one = self.sea_floor.is_some();
                 if c.height > self.sea_level
                     && c.height < highest
                     && (one || !c.biome.is_watery() && !c.biome.is_peak())
@@ -2939,6 +3129,7 @@ mod tests {
                         ("bastion", g.nether.as_ref().and_then(|n| n.fortresses.bastions.nearest(IVec2::ZERO)), 2),
                     ],
                     Dimension::End => vec![],
+                    Dimension::Custom(_) => unreachable!("only the built-in dimensions have golden fixtures"),
                 };
                 for (name, at, r) in structures {
                     let Some(at) = at else {

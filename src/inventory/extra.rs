@@ -32,6 +32,9 @@
 
 use serde_json::{Map, Value, json};
 
+use super::components::{dye_from_id, dye_id};
+use crate::color::DyeColor;
+use crate::content::fish_variant::{AXOLOTL_VARIANTS, Pattern, SalmonSize};
 use crate::world::block::Block;
 
 /// `MinMaxBounds.Ints`: `count` as a number or `{min, max}`.
@@ -467,6 +470,17 @@ pub struct Extra {
     /// with its keys in order, so equal data is one interned value. Never
     /// an empty compound. The game's own data (`voxelcraft`) isn't here.
     pub custom_data: Option<String>,
+    /// `bucket_entity_data` is a separate CustomData component. Keep the
+    /// SNBT so float health and byte flags survive stack and command saves.
+    pub bucket_entity_data: Option<String>,
+    /// `sulfur_cube_content` is the swallowed stack's template as SNBT.
+    pub sulfur_cube_content: Option<String>,
+    /// Appearance components are independent of `bucket_entity_data`.
+    pub axolotl_variant: Option<u8>,
+    pub salmon_size: Option<SalmonSize>,
+    pub tropical_fish_pattern: Option<Pattern>,
+    pub tropical_fish_base_color: Option<DyeColor>,
+    pub tropical_fish_pattern_color: Option<DyeColor>,
     /// v1.8 Track 3: `custom_model_data`, which a resource pack's item
     /// definitions read.
     pub custom_model_data: Option<CustomModelData>,
@@ -685,7 +699,9 @@ impl CustomModelData {
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 11] = [
+pub const MODELLED: [&str; 18] = [
+    "axolotl/variant",
+    "bucket_entity_data",
     "can_break",
     "can_place_on",
     "container_loot",
@@ -695,7 +711,12 @@ pub const MODELLED: [&str; 11] = [
     "lock",
     "note_block_sound",
     "profile",
+    "salmon/size",
+    "sulfur_cube_content",
     "tooltip_display",
+    "tropical_fish/base_color",
+    "tropical_fish/pattern",
+    "tropical_fish/pattern_color",
     // v1.12 Track 6.
     "lore",
 ];
@@ -749,15 +770,42 @@ impl Extra {
                 }
                 self.note_block_sound = Some(full_id(id));
             }
+            "axolotl/variant" => {
+                let index = AXOLOTL_VARIANTS.iter().position(|&name| Some(name) == v.as_str());
+                self.axolotl_variant = Some(index.ok_or("invalid axolotl variant")? as u8);
+            }
+            "salmon/size" => {
+                self.salmon_size = Some(v.as_str().and_then(SalmonSize::from_name).ok_or("invalid salmon size")?);
+            }
+            "tropical_fish/pattern" => {
+                self.tropical_fish_pattern =
+                    Some(v.as_str().and_then(Pattern::from_name).ok_or("invalid tropical fish pattern")?);
+            }
+            "tropical_fish/base_color" => {
+                self.tropical_fish_base_color = Some(v.as_str().and_then(dye_from_id).ok_or("invalid base color")?);
+            }
+            "tropical_fish/pattern_color" => {
+                self.tropical_fish_pattern_color =
+                    Some(v.as_str().and_then(dye_from_id).ok_or("invalid pattern color")?);
+            }
             // `CustomData.CODEC`: a compound, or its SNBT text.
-            "custom_data" => {
+            key @ ("custom_data" | "bucket_entity_data" | "sulfur_cube_content") => {
                 let tag = match v {
-                    Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("custom_data: {e:?}"))?,
+                    Value::String(id) if key == "sulfur_cube_content" && !id.starts_with('{') => {
+                        let mut item = crate::nbt::Compound::new();
+                        item.put("id", crate::nbt::Tag::string(id));
+                        crate::nbt::Tag::Compound(item)
+                    }
+                    Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("{key}: {e:?}"))?,
                     Value::Object(_) => crate::loot_data::json_nbt(v),
-                    _ => return Err("custom_data is a compound".into()),
+                    _ => return Err(format!("{key} is a compound")),
                 };
-                let crate::nbt::Tag::Compound(c) = tag else { return Err("custom_data is a compound".into()) };
-                self.set_custom_data(c);
+                let crate::nbt::Tag::Compound(c) = tag else { return Err(format!("{key} is a compound")) };
+                match key {
+                    "custom_data" => self.set_custom_data(c),
+                    "sulfur_cube_content" => self.sulfur_cube_content = Some(crate::nbt::Tag::Compound(c).to_snbt()),
+                    _ => self.bucket_entity_data = Some(crate::nbt::Tag::Compound(c).to_snbt()),
+                }
             }
             "custom_model_data" => self.custom_model_data = Some(CustomModelData::from_json(v)?),
             "item_model" => {
@@ -810,6 +858,27 @@ impl Extra {
         }
         if let Some(s) = &self.custom_data {
             o.insert("custom_data".into(), json!(s));
+        }
+        if let Some(s) = &self.bucket_entity_data {
+            o.insert("bucket_entity_data".into(), json!(s));
+        }
+        if let Some(s) = &self.sulfur_cube_content {
+            o.insert("sulfur_cube_content".into(), json!(s));
+        }
+        if let Some(name) = self.axolotl_variant.and_then(|i| AXOLOTL_VARIANTS.get(usize::from(i))) {
+            o.insert("axolotl/variant".into(), json!(name));
+        }
+        if let Some(size) = self.salmon_size {
+            o.insert("salmon/size".into(), json!(size.name()));
+        }
+        if let Some(pattern) = self.tropical_fish_pattern {
+            o.insert("tropical_fish/pattern".into(), json!(pattern.name()));
+        }
+        if let Some(color) = self.tropical_fish_base_color {
+            o.insert("tropical_fish/base_color".into(), json!(dye_id(color)));
+        }
+        if let Some(color) = self.tropical_fish_pattern_color {
+            o.insert("tropical_fish/pattern_color".into(), json!(dye_id(color)));
         }
         if let Some(c) = &self.custom_model_data {
             o.insert("custom_model_data".into(), c.to_json());
@@ -894,6 +963,11 @@ impl Extra {
         let small = |json: &Option<String>| json.as_ref().is_none_or(|j| j.len() <= 32);
         *self = Self {
             profile: all.profile,
+            axolotl_variant: all.axolotl_variant,
+            salmon_size: all.salmon_size,
+            tropical_fish_pattern: all.tropical_fish_pattern,
+            tropical_fish_base_color: all.tropical_fish_base_color,
+            tropical_fish_pattern_color: all.tropical_fish_pattern_color,
             custom_model_data: all.custom_model_data,
             item_model: all.item_model,
             missing: all.missing,
@@ -1022,10 +1096,15 @@ fn saved_own(custom_data: &Value) -> Option<Map<String, Value>> {
 }
 
 /// `Extra` with `f` applied, interned; the stack's other components kept.
-pub fn with_extra(stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) -> crate::inventory::Stack {
+pub fn with_extra(mut stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) -> crate::inventory::Stack {
+    // The edit may remove a mixed bucket's identifying components, or
+    // add the first such component to a packed-only bucket.
+    stack.upgrade_bucket();
     let mut e = stack.extra.map(|e| e.get().clone()).unwrap_or_default();
     f(&mut e);
-    crate::inventory::Stack { extra: e.intern(), ..stack }
+    stack.extra = e.intern();
+    stack.upgrade_bucket();
+    stack
 }
 
 /// The tooltip lines Java adds for `can_break` and then `can_place_on`

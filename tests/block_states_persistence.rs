@@ -2,7 +2,7 @@
 //! process restart (vines on several faces, aged kelp and cave vine heads,
 //! snowy podzol and mycelium, beds with their facing), and the states
 //! saved before them load unchanged (one-face vines, age-0 heads, plain
-//! podzol, beds without a facing).
+//! podzol, beds without a facing). Also covers the v1.15 map-making states.
 use glam::IVec3;
 use std::{process::Command, sync::Arc};
 use voxelcraft::{
@@ -38,6 +38,12 @@ fn states() -> Vec<(IVec3, Block)> {
     out.push((IVec3::new(20, Y, 20), snowy::SNOWY_PODZOL));
     out.push((IVec3::new(22, Y, 20), snowy::SNOWY_MYCELIUM));
     out.push((IVec3::new(24, Y, 20), ob::PODZOL));
+    // v1.15: all map-making states including wet partners and orientations.
+    use voxelcraft::world::technical_blocks::{FIRST, LAST};
+    for id in FIRST..=LAST {
+        let i = i32::from(id - FIRST);
+        out.push((IVec3::new(i % 32, Y + 8, i / 32), Block(id)));
+    }
     out
 }
 

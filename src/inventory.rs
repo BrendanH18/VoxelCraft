@@ -195,38 +195,47 @@ impl StackName {
         styled.or_else(|| words.as_str().and_then(Self::new)).unwrap_or_default()
     }
 
-    fn to_hex(self) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
+    pub(crate) fn to_hex(self) -> String {
         let styled = self.text().filter(|t| t.is_styled()).map(|t| format!("{STYLED_MARK}{}", crate::text::encode(&t)));
         let text = styled.as_deref().or(self.as_str()).unwrap_or("");
-        let mut out = String::with_capacity(text.len() * 2);
-        for &byte in text.as_bytes() {
-            out.push(HEX[(byte >> 4) as usize] as char);
-            out.push(HEX[(byte & 15) as usize] as char);
-        }
-        out
+        hex_text(text)
     }
 
-    fn from_hex(text: &str) -> Option<Self> {
-        if !text.len().is_multiple_of(2) || text.len() / 2 > STYLED_NAME_MAX {
-            return None;
-        }
-        let nibble = |b: u8| match b {
-            b'0'..=b'9' => Some(b - b'0'),
-            b'a'..=b'f' => Some(b - b'a' + 10),
-            b'A'..=b'F' => Some(b - b'A' + 10),
-            _ => None,
-        };
-        let mut bytes = Vec::with_capacity(text.len() / 2);
-        for pair in text.as_bytes().chunks(2) {
-            bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
-        }
-        let text = std::str::from_utf8(&bytes).ok()?;
+    pub(crate) fn from_hex(text: &str) -> Option<Self> {
+        let decoded = read_hex_text(text, STYLED_NAME_MAX)?;
+        let text = decoded.as_str();
         match text.strip_prefix(STYLED_MARK) {
             Some(json) => Self::styled(&crate::text::from_json(&serde_json::from_str(json).ok()?)?),
             None => Self::new(text),
         }
     }
+}
+
+fn hex_text(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(text.len() * 2);
+    for &byte in text.as_bytes() {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 15) as usize] as char);
+    }
+    out
+}
+
+fn read_hex_text(text: &str, max_bytes: usize) -> Option<String> {
+    if !text.len().is_multiple_of(2) || text.len() / 2 > max_bytes {
+        return None;
+    }
+    let nibble = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    };
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().chunks(2) {
+        bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -242,8 +251,8 @@ pub struct Stack {
     pub repair_cost: u32,
     /// A plain custom display name (Java uses a styled text component).
     pub name: StackName,
-    /// Item-specific component payload: captured creature data (bucket variant/
-    /// health), suspicious stew effect code (see entity::mooshroom), or potion
+    /// Item-specific component payload: pre-1.15 bucket data, suspicious
+    /// stew effect code (see entity::mooshroom), or potion
     /// index + 1 on tipped arrows and the bolt in a charged crossbow
     /// (u32::MAX = empty tipped bolt). Zero means no component.
     pub entity_data: u32,
@@ -273,9 +282,14 @@ pub struct Lodestone {
 }
 
 impl Lodestone {
-    /// `x_y_z_dimension`, or `-` with no target.
+    /// `x_y_z_dimension`, or `-` with no target. A custom key may contain
+    /// both the stack field separator (:) and the campfire's slot separator
+    /// (/). Keep the original built-in names and encode the whole key.
     fn to_field(self) -> String {
         match self.target {
+            Some((p, d @ crate::world::terrain::Dimension::Custom(_))) => {
+                format!("{}_{}_{}_D{}", p.x, p.y, p.z, hex_text(d.name()))
+            }
             Some((p, d)) => format!("{}_{}_{}_{}", p.x, p.y, p.z, d.name()),
             None => "-".into(),
         }
@@ -285,11 +299,18 @@ impl Lodestone {
         if text == "-" {
             return Some(Self { target: None });
         }
-        let mut f = text.split('_');
+        let mut f = text.splitn(4, '_');
         let mut n = || f.next()?.parse::<i32>().ok();
         let pos = glam::IVec3::new(n()?, n()?, n()?);
-        let dimension = crate::world::terrain::Dimension::from_name(f.next()?)?;
-        f.next().is_none().then_some(Self { target: Some((pos, dimension)) })
+        let name = f.next()?;
+        let dimension = if let Some(key) = name.strip_prefix('D') {
+            read_hex_text(key, crate::world::custom_dimension::MAX_ID)
+                .as_deref()
+                .and_then(crate::world::custom_dimension::saved_reference)
+        } else {
+            Some(crate::world::terrain::Dimension::from_name(name)?)
+        };
+        Some(Self { target: dimension.map(|d| (pos, d)) })
     }
 }
 
@@ -1093,7 +1114,7 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
     }
     // v1.14 Track 6: a stack may have a `max_stack_size` of its own.
     let most = extra.and_then(|e| e.own()?.max_stack_size).unwrap_or_else(|| item.max_stack());
-    let stack = (count > 0 && item.is_valid()).then(|| Stack {
+    let mut stack = (count > 0 && item.is_valid()).then(|| Stack {
         item,
         // A mod may have lowered its item's stack size: none is lost for it.
         count: if modded { count } else { count.min(most) },
@@ -1110,6 +1131,9 @@ fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>
         item_name,
         extra,
     });
+    if let Some(s) = &mut stack {
+        s.upgrade_bucket();
+    }
     Some(match missing {
         Some(id) => stack.map(|s| extra::with_extra(s, |e| e.missing = Some(id))),
         None => stack,

@@ -137,6 +137,8 @@ pub struct Args {
     pub lang: Option<String>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
+    /// Resolve against this world's packs before seating a virtual controller.
+    pub pad_dimension: Option<String>,
     pub inventory_search: Option<String>,
     /// Start with the pause menu or options screen open (screenshots).
     pub open_menu: Option<String>,
@@ -167,8 +169,8 @@ pub struct Args {
     pub hardcore: bool,
     /// `--gamerule name=value`: rules set on the world once loaded (repeatable).
     pub gamerules: Vec<(String, String)>,
-    /// `--dimension`: start in the Overworld, Nether or End.
-    pub dimension: Option<world::terrain::Dimension>,
+    /// Resolved against the world's packs after opening its selection.
+    pub dimension: Option<String>,
     /// Blocks to set once the world has loaded (debugging/screenshots).
     pub place: Vec<(glam::IVec3, world::block::Block)>,
     /// `--command`: console lines to run once the scene is placed
@@ -393,6 +395,8 @@ voxelcraft [options]
                     play, pause, inventory, crafting, palette (creative),
                     advancements or statistics open
                     (screenshots)
+  --pad-dimension <d>  place --pad-player at your pose in overworld, nether,
+                    end or a pack's namespace:path (screenshots only)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, mods, mod (the first one's page), world or lan in a world; title,
@@ -403,13 +407,14 @@ voxelcraft [options]
                     mods-differ show a sample; the create screens take --world-type)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
-                    workstation, a lectern or a sign's editor after the scene's
-                    placements and --command lines (screenshots)
+                    workstation, a lectern, or the editor for a sign, command
+                    block, structure block or jigsaw. Runs after --place and
+                    --command (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed
                     (repeatable; e.g. --command '/title @a title Hello')
-  --press <keys>    press keys right before the --screenshot, by Java's names
+  --press <keys>    press keys once the screenshot scene loads, by Java's names
                     (repeatable; e.g. f3+b, 1, mouse.left; f3+f4+ stays held)
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)
@@ -506,8 +511,8 @@ voxelcraft [options]
   --time <0..1>     starting time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight)
   --weather <w>     start with clear skies, rain or a thunderstorm (clear,
                     rain, thunder)
-  --dimension <d>   start in overworld, nether or end (arriving through a
-                    portal unless --pose is given)
+  --dimension <d>   start in overworld, nether, end or a pack's namespace:path
+                    (custom levels keep your position unless --pose is given)
   --screenshot <f>  wait for the world to load, save a PNG and exit
   --camera <first|third|front>  starting camera perspective (F5 cycles in game)
   --pose x,y,z,yaw,pitch  start flying at this position (degrees)
@@ -606,6 +611,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         resource_packs: Vec::new(),
         lang: None,
         pad_player: None,
+        pad_dimension: None,
         inventory_search: None,
         open_menu: None,
         advancements: Vec::new(),
@@ -1304,10 +1310,18 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--hardcore" => args.hardcore = true,
             "--gamerule" => args.gamerules.push(voxelcraft::capture::parse_gamerule(&value("--gamerule")?)?),
-            "--dimension" => {
-                let v = value("--dimension")?;
-                let dim = world::terrain::Dimension::from_name(&v);
-                args.dimension = Some(dim.ok_or(format!("--dimension: expected overworld, nether or end, got {v}"))?);
+            "--dimension" | "--pad-dimension" => {
+                let v = value(&a)?;
+                if !world::terrain::Dimension::BUILTINS.iter().any(|d| d.name() == v)
+                    && (v.len() > world::custom_dimension::MAX_ID || !world::storage::valid_custom_dimension_id(&v))
+                {
+                    return Err(format!("{a}: expected overworld, nether, end or namespace:path, got {v}"));
+                }
+                if a == "--dimension" {
+                    args.dimension = Some(v);
+                } else {
+                    args.pad_dimension = Some(v);
+                }
             }
             "--health" => args.health = Some(value("--health")?.parse().map_err(|_| "bad --health")?),
             "--air" => args.air = Some(value("--air")?.parse().map_err(|_| "bad --air")?),
@@ -1395,6 +1409,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
     if let Some(world) = &args.world {
         data::validate_world_name(world)?;
     }
+    if args.pad_dimension.is_some() && (args.pad_player.is_none() || args.screenshot.is_none()) {
+        return Err("--pad-dimension needs --pad-player and --screenshot".into());
+    }
     // A creative tab is a creative inventory screen; the recipe book opens
     // in the inventory unless a block's screen (a crafting table) is asked for.
     if args.creative_tab.is_some() {
@@ -1415,7 +1432,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
     }
     // The Nether benchmark scene starts there, arriving through a portal.
     if args.benchmark_scene.as_deref() == Some("nether") {
-        args.dimension = Some(world::terrain::Dimension::Nether);
+        args.dimension = Some("nether".to_owned());
     }
     Ok(args)
 }
@@ -1437,6 +1454,7 @@ impl Args {
         self.open_trading = false;
         self.open_book = false;
         self.pad_player = None;
+        self.pad_dimension = None;
         self.inventory_search = None;
         self.open_console = false;
         self.open_menu = None;

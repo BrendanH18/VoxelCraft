@@ -526,6 +526,9 @@ pub struct Cause {
     /// which TNT the blast primes takes as its owner (`TntBlock.wasExploded`).
     /// Never saved; the death message is `text`.
     pub by: Option<crate::entity::trident::Owner>,
+    /// `DamageSource.isCreativePlayer`: bypasses the persistent
+    /// Invulnerable flag, leaving other immunities and cooldowns in place.
+    pub creative_player: bool,
     /// v1.0 gap Track 8f: the player the message names when that isn't
     /// `by` (an End crystal a player broke: `explosion(crystal, player)`,
     /// whose blast has no indirect source). Never saved.
@@ -543,7 +546,7 @@ pub struct Cause {
 
 impl Cause {
     pub const fn new(kind: DamageType, text: &'static str) -> Self {
-        Self { kind, text, tnt: false, by: None, names: None, credit: None, breach: 0 }
+        Self { kind, text, tnt: false, by: None, creative_player: false, names: None, credit: None, breach: 0 }
     }
 
     /// v1.0 final F8: this cause crediting `player` with the hit (a tamed
@@ -620,6 +623,7 @@ impl Cause {
     /// v1.0 second gap round R15: a falling anvil (`DamageSources.anvil`):
     /// `death.attack.anvil`.
     pub const FALLING_ANVIL: Cause = Cause::new(DamageType::FallingAnvil, "was squashed by a falling anvil");
+    pub const FALLING_BLOCK: Cause = Cause::new(DamageType::FallingBlock, "was squashed by a falling block");
     /// Landing on an upward pointed dripstone tip (`PointedDripstoneBlock.fallOn`,
     /// `stalagmite()`): `death.attack.stalagmite`.
     pub const STALAGMITE: Cause = Cause::new(DamageType::Stalagmite, "was impaled on a stalagmite");
@@ -759,6 +763,7 @@ impl Cause {
         Cause::STARVE,
         Cause::FALLING_STALACTITE,
         Cause::FALLING_ANVIL,
+        Cause::FALLING_BLOCK,
         Cause::STALAGMITE,
         Cause::FREEZE,
         Cause::MAGIC,

@@ -34,6 +34,7 @@ SETTINGS = (
     "time",
     "weather",
     "dimension",
+    "datapacks",
     "render_distance",
     "animation_time",
     "wait",
@@ -81,7 +82,11 @@ def scene_args(scene, settings):
     """The game's command-line arguments for one variant, without --screenshot or --data-dir."""
     args = ["--no-update-check", "--mute", "--no-vsync"]
     if not scene.get("title_screen"):
-        args += ["--world", "capture", "--new", "--seed", str(settings["seed"]), "--" + settings["mode"]]
+        args += ["--world", "capture"]
+        # A pack scene opens a fresh folder already containing its data packs.
+        if not settings.get("datapacks"):
+            args.append("--new")
+        args += ["--seed", str(settings["seed"]), "--" + settings["mode"]]
     args += ["--size", "{}x{}".format(*settings["size"])]
     args += ["--gui-scale", str(settings["gui_scale"])]
     args += ["--rd", str(settings["render_distance"])]
@@ -194,13 +199,24 @@ def safe_name(name):
     return name
 
 
-def capture(binary, out, name, args, commit, saves=(), icons=None):
+def stage_datapacks(data_dir, names):
+    """Give a fresh capture world private copies of named example packs."""
+    examples = ROOT / "examples" / "datapacks"
+    for name in names:
+        pack = examples / safe_name(name)
+        if pack.is_symlink() or not (pack / "pack.mcmeta").is_file():
+            raise SystemExit("unknown example data pack: " + name)
+        shutil.copytree(pack, data_dir / "saves" / "capture" / "datapacks" / name, symlinks=True)
+
+
+def capture(binary, out, name, args, commit, saves=(), icons=None, datapacks=()):
     """One screenshot run in its own data folder; returns the manifest entry."""
     data_dir = out / ".data" / safe_name(name)
     if data_dir.exists():
         shutil.rmtree(data_dir)
     if saves:
         write_saves(data_dir / "saves", saves, icons)
+    stage_datapacks(data_dir, datapacks)
     png = out / (name + ".png")
     if png.exists():
         png.unlink()
@@ -254,7 +270,7 @@ def run(opts):
                 if any("icon" in save for save in saves):
                     take_icons(opts.binary, out, scene["name"], saves)
                     icons = out / ".icons" / scene["name"]
-                entry = capture(opts.binary, out, name, args, opts.commit, saves, icons)
+                entry = capture(opts.binary, out, name, args, opts.commit, saves, icons, settings.get("datapacks", ()))
                 entry.update(scene=scene["name"], group=scene.get("group"), settings=settings)
                 entry["placements"] = len(scene.get("place", [])) + sum(
                     len(fill_cells(f)) for f in scene.get("fill", [])

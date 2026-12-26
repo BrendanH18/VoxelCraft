@@ -464,7 +464,7 @@ fn explode(ctx: &mut Ctx, args: &Args) -> OpResult {
     ctx.charge(paid)?;
     let asked_by = ctx.me.id().to_owned();
     let server = ctx.server()?;
-    let by = by.and_then(|by| server.mod_owner(by));
+    let by = by.and_then(|by| server.damage_owner(by, level));
     let blast = Blast { level, pos, power: power as f32, fire, breaks_blocks, by, asked_by, paid };
     server.outputs.push(Output::Explode(blast));
     Ok(Value::Null)

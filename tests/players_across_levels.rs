@@ -79,14 +79,14 @@ impl Game {
     #[track_caller]
     fn run_as(&mut self, player: usize, line: &str) -> (Reply, Vec<Output>) {
         let (reply, outputs) = self.with(|s| s.run(player, PermissionLevel::Owners, line));
-        assert_eq!(reply.errors, Vec::<String>::new(), "{line}");
+        assert!(reply.errors.is_empty(), "player command failed with {} errors", reply.errors.len());
         (reply, outputs)
     }
 
     #[track_caller]
     fn console(&mut self, line: &str) -> (Reply, Vec<Output>) {
         let (reply, outputs) = self.with(|s| s.run_as_server(PermissionLevel::Owners, IVec3::ZERO, line));
-        assert_eq!(reply.errors, Vec::<String>::new(), "{line}");
+        assert!(reply.errors.is_empty(), "console command failed with {} errors", reply.errors.len());
         (reply, outputs)
     }
 
@@ -94,8 +94,11 @@ impl Game {
     #[track_caller]
     fn found(&mut self, player: usize, selector: &str) -> Vec<String> {
         let line = format!("tag {selector} add seen");
-        let (reply, _) = if player == SERVER_CALLER { self.console(&line) } else { self.run_as(player, &line) };
-        assert_eq!(reply.errors, Vec::<String>::new());
+        if player == SERVER_CALLER {
+            self.console(&line);
+        } else {
+            self.run_as(player, &line);
+        }
         let mut seen = Vec::new();
         for (name, session) in &mut self.players {
             if session.tags.remove("seen") {
@@ -114,6 +117,25 @@ impl Game {
             })
             .collect()
     }
+}
+
+#[test]
+fn explicit_summon_uuids_are_checked_in_the_destination_level() {
+    let mut g = Game::new();
+    for d in ["overworld", "the_nether"] {
+        let cmd = format!("execute in minecraft:{d} run summon marker 8 90 8 {{UUID:[I;1,2,3,4]}}");
+        g.console(&cmd);
+        let (reply, _) = g.with(|s| s.run_as_server(PermissionLevel::Owners, IVec3::ZERO, &cmd));
+        assert!(reply.errors.iter().any(|s| s.contains("duplicate UUIDs")));
+    }
+    // Java's bare UUID selector searches levels in server order.
+    g.console("tag 00000001-0000-0002-0000-000300000004 add first");
+    assert!(g.here.displays[0].tags.has("first"));
+    assert!(!g.there.displays[0].tags.has("first"));
+    g.console("kill 00000001-0000-0002-0000-000300000004");
+    g.console("tag 00000001-0000-0002-0000-000300000004 add second");
+    assert!(g.here.displays.is_empty());
+    assert!(g.there.displays[0].tags.has("second"));
 }
 
 #[test]
@@ -142,6 +164,48 @@ fn player_selectors_read_the_whole_player_list() {
 }
 
 #[test]
+fn native_drops_and_pearls_lose_their_origin_during_travel_and_regain_it_on_arrival() {
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+    let mut g = Game::new();
+    g.here.throw_by(PlayerId::HOST, Stack::new(Item::STICK, 1), ADA, DVec3::X);
+    g.here.throw_pearl(PlayerId::HOST, ADA, DVec3::Z, DVec3::ZERO);
+    for (level, inside) in [(Overworld, true), (End, false), (Nether, true)] {
+        g.levels[0] = (level, inside);
+        for kind in ["item", "ender_pearl"] {
+            g.run_as(3, &format!("execute as @e[type={kind}] on origin run tag @s add seen"));
+            assert_eq!(g.players[0].1.tags.remove("seen"), inside, "{kind} at {level:?}");
+        }
+    }
+}
+
+#[test]
+fn a_mount_follows_its_owners_profile_into_another_level_but_not_the_credits() {
+    use voxelcraft::entity::holder::Uuid;
+    let mut g = Game::new();
+    let profile = Uuid(0x11111111_22222222_33333333_44444444);
+    g.players[1].1.profile_uuid = profile;
+    g.run_as(0, "summon donkey ~ ~ ~ {Tame:1b,Owner:'Bo'}");
+    let command = "execute as @e[type=donkey] on owner run tag @s add seen";
+    g.run_as(0, command);
+    assert!(g.players[1].1.tags.remove("seen"));
+    g.levels[1] = (Nether, false);
+    g.run_as(0, command);
+    assert!(!g.players[1].1.tags.has("seen"));
+    // A reused player number cannot take the offline owner's place.
+    g.levels[1] = (Nether, true);
+    g.players[1].1.profile_uuid = Uuid(7);
+    g.run_as(0, command);
+    assert!(!g.players[1].1.tags.has("seen"));
+    g.players[2].1.profile_uuid = profile;
+    g.levels[2] = (Nether, true);
+    g.here.refresh_player_references([(Uuid(7), PlayerId(1)), (profile, PlayerId(2))]);
+    g.run_as(0, command);
+    assert!(g.players[2].1.tags.has("seen"));
+    assert_eq!(g.here.mobs[0].mount.as_ref().unwrap().owner, Some(PlayerId(2)));
+}
+
+#[test]
 fn entity_selectors_read_each_level_in_order() {
     let mut g = Game::new();
     // `type=player` makes `@e` read the player list, as `@a` does
@@ -165,6 +229,22 @@ fn entity_selectors_read_each_level_in_order() {
 }
 
 #[test]
+fn arbitrary_entity_limits_keep_level_order_when_a_function_opens_levels_late() {
+    let mut g = Game::new();
+    let (reply, _) = g.with(|s| {
+        // The Nether was open first. Keep existing command targets' level
+        // indices intact while finding entities in registry order.
+        s.levels.reverse();
+        let result = s.run(0, PermissionLevel::Owners, "tag @e[type=!zombie,limit=1] add first");
+        assert_eq!(s.levels[0].dimension, Nether);
+        result
+    });
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    assert!(g.players[0].1.tags.has("first"));
+    assert!(!g.players[1].1.tags.has("first"));
+}
+
+#[test]
 fn nearest_compares_raw_distance_across_levels() {
     let mut g = Game::new();
     // `ORDER_NEAREST` sorts by `distanceToSqr` from the source's position,
@@ -176,6 +256,48 @@ fn nearest_compares_raw_distance_across_levels() {
     assert_eq!(g.found(0, "@a[sort=furthest,limit=2]"), ["Bo", "Cy"]);
     // With a distance, only the source's level's.
     assert_eq!(g.found(SERVER_CALLER, "@p[distance=0..]"), ["Ada"]);
+}
+
+#[test]
+fn damage_names_the_attacker_even_if_the_victims_level_reuses_its_local_id() {
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::inventory::StackName;
+
+    let mut g = Game::new();
+    g.here.spawn(MobKind::Cow, ADA + DVec3::X);
+    g.here.mobs[0].name = StackName::new("Visitor").unwrap();
+    g.there.mobs[0].name = StackName::new("Resident").unwrap();
+    g.here.ensure_mob_ids();
+    g.there.ensure_mob_ids();
+    let resident = g.there.mobs[0].uid;
+    assert_eq!(g.here.mobs[0].uid, resident);
+    g.console("damage Bo 100 mob_attack by @e[type=cow,limit=1]");
+    let vitals = &mut g.players[1].1.vitals;
+    let Owner::Mob(killer) = vitals.killer.as_ref().unwrap().owner else { panic!("expected a mob") };
+    assert_ne!(killer, resident);
+    vitals.name_killer(|_| g.there.attacker(killer));
+    assert_eq!(vitals.death.as_deref(), Some("was slain by Visitor"));
+    assert_eq!(g.there.attacker(resident).unwrap().name, "Resident");
+    assert_eq!(g.there.mobs.len(), 1);
+    g.there.spawn(MobKind::Pig, BO);
+    g.there.ensure_mob_ids();
+    assert_ne!(g.there.mobs[1].uid, killer, "attribution must survive another mob spawning");
+}
+
+#[test]
+fn execute_summon_can_blame_the_new_mob_before_either_mob_ticks() {
+    use voxelcraft::entity::trident::Owner;
+
+    let mut g = Game::new();
+    g.here.spawn(MobKind::Sheep, ADA);
+    g.run_as(0, "execute summon zombie run damage Di 100 mob_attack by @s");
+    let vitals = &mut g.players[3].1.vitals;
+    let Owner::Mob(killer) = vitals.killer.as_ref().unwrap().owner else { panic!("expected a mob") };
+    assert_ne!(killer, 0);
+    assert_ne!(killer, g.here.mobs[0].uid);
+    assert_eq!(killer, g.here.mobs[1].uid);
+    vitals.name_killer(|_| g.here.attacker(killer));
+    assert_eq!(vitals.death.as_deref(), Some("was slain by Zombie"));
 }
 
 #[test]

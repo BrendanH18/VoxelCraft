@@ -2,11 +2,9 @@
 //!
 //! `feature` places the configured features of Java 26.3's data that
 //! VoxelCraft's generator runs (`world::java_feature`: trees, huge
-//! mushrooms, the cave, ocean and surface features). VoxelCraft keeps its
-//! own structure generation and templates (FE-01, FE-02), so `jigsaw` and
-//! `structure` read Java's arguments but place nothing: they fail with
-//! Java's messages (recorded in the v1.7 Track 5 record). v1.8 Track 6:
-//! `template` places a data pack's templates ([`super::template`]).
+//! mushrooms, the cave, ocean and surface features). `template` and
+//! `jigsaw` use [`super::template`] for map making. `structure` still
+//! parses but fails with Java's message.
 
 use glam::IVec3;
 
@@ -39,7 +37,7 @@ fn at(r: &mut Reader) -> Parse<Position> {
 
 pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
     r.space()?;
-    let word = r.literal_with_hidden(&["feature", "template"], &["jigsaw", "structure"])?;
+    let word = r.literal_with_hidden(&["feature", "jigsaw", "template"], &["structure"])?;
     r.space()?;
     match word {
         "feature" => {
@@ -48,6 +46,9 @@ pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
             Ok(PlaceCmd::Feature(id, at(r)?))
         }
         "jigsaw" => {
+            if r.offers(r.at) {
+                r.suggest(r.at, super::template::jigsaw::pool_ids());
+            }
             let pool = full(r.id()?);
             r.space()?;
             let target = full(r.id()?);
@@ -61,7 +62,9 @@ pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
         }
         _ => {
             if r.offers(r.at) {
-                r.suggest(r.at, super::template::ids());
+                let generated = r.known.map_or(&[][..], |known| known.generated_templates.as_ref());
+                let pack = super::template::ids();
+                r.suggest(r.at, generated.iter().chain(&pack));
             }
             let id = full(r.id()?);
             Ok(PlaceCmd::Template(Box::new(super::template::parse(r, id)?)))
@@ -88,10 +91,11 @@ impl Server<'_> {
                     _ => Err("Failed to place feature".into()),
                 }
             }
-            PlaceCmd::Jigsaw { pos, .. } => {
+            PlaceCmd::Jigsaw { pool, target, depth, pos } => {
                 let p = self.loaded_block(source, level, *pos)?;
-                self.chunks_loaded(level, p, p)?;
-                Err("Failed to generate jigsaw".into())
+                self.place_jigsaw(level, pool, target, *depth as u8, p, false)?;
+                self.say(format!("Generated jigsaw at {}, {}, {}", p.x, p.y, p.z));
+                Ok(1)
             }
             PlaceCmd::Structure(_, pos) => {
                 self.loaded_block(source, level, *pos)?;

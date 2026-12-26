@@ -677,10 +677,18 @@ impl Game {
     /// build in (`isUnderSpawnProtection`), when there is one for them in
     /// the level swapped in: its centre and radius.
     pub(super) fn spawn_protection_for(&self, name: &str) -> Option<(glam::IVec3, u32)> {
+        let cli = self.server.is_some()
+            && self.online_bots().any(|(n, bot)| n == name && !bot.lan_guest && !self.pads.seated(n));
+        self.spawn_protection_for_connection(name, cli)
+    }
+
+    /// The CLI listener must grant access as well as the server. Ticking
+    /// takes the level's players out of the map, so pass the connection in.
+    pub(super) fn spawn_protection_for_connection(&self, name: &str, cli: bool) -> Option<(glam::IVec3, u32)> {
         let server = self.server.as_ref()?;
-        let level = self.dimension == crate::world::terrain::Dimension::Overworld;
+        let level = self.dimension == self.world_spawn_dimension;
         let any_ops = !server.lists.ops.entries.is_empty();
-        let op = server.lists.is_op(name);
+        let op = server.lists.is_op(name) && (!cli || (self.allow_commands && self.agents.cheats));
         let radius = server.config.spawn_protection;
         (level && any_ops && !op && radius > 0).then_some((self.world_spawn, radius))
     }

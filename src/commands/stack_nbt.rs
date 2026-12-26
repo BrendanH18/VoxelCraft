@@ -26,7 +26,7 @@
 //!   `!minecraft:name` for a component taken away.
 //!
 //! A beehive's bees and honey, and the other meanings the game packs into
-//! one number (`Stack::entity_data`: a bucket's creature, a map's
+//! one number (`Stack::entity_data`: a pre-1.15 bucket's creature, a map's
 //! destination), have no single Java form here: they go in `minecraft:custom_data` as `{voxelcraft: {hive: …,
 //! entity_data: …}}`, so they move with the stack, and the hive's honey also
 //! as Java's `block_state` `{honey_level}`. The ominous banner's other
@@ -55,20 +55,11 @@ fn bare(id: &str) -> &str {
 }
 
 fn dimension_id(d: Dimension) -> &'static str {
-    match d {
-        Dimension::Overworld => "minecraft:overworld",
-        Dimension::Nether => "minecraft:the_nether",
-        Dimension::End => "minecraft:the_end",
-    }
+    d.id()
 }
 
 fn dimension_from_id(id: &str) -> Option<Dimension> {
-    match bare(id) {
-        "overworld" => Some(Dimension::Overworld),
-        "the_nether" => Some(Dimension::Nether),
-        "the_end" => Some(Dimension::End),
-        _ => None,
-    }
+    Dimension::from_id(id)
 }
 
 /// A codec's JSON as NBT: numbers as ints (or doubles), booleans as bytes.
@@ -199,6 +190,22 @@ fn stacks_list<'a>(stacks: impl Iterator<Item = &'a Stack>) -> Tag {
     Tag::List(stacks.map(|s| Tag::Compound(stack_tag(s))).collect())
 }
 
+/// BannerPatternLayers.Layer uses the same form on an item and a placed banner.
+pub(super) fn banner_layer_tag(layer: &BannerLayer) -> Tag {
+    let mut c = Compound::new();
+    c.put("pattern", Tag::String(full_id(layer.pattern.name())));
+    c.put("color", Tag::String(dye_id(layer.color)));
+    Tag::Compound(c)
+}
+
+pub(super) fn banner_layer(tag: &Tag) -> Option<BannerLayer> {
+    let layer = tag.as_compound()?;
+    Some(BannerLayer {
+        pattern: BannerPattern::from_name(bare(layer.string("pattern")?))?,
+        color: dye_from_id(layer.string("color")?)?,
+    })
+}
+
 /// The payload's component, by its Java id (without `minecraft:`).
 fn payload_components(p: &Payload, out: &mut Compound) {
     let mut put = |k: &str, t: Tag| {
@@ -231,13 +238,7 @@ fn payload_components(p: &Payload, out: &mut Compound) {
             put("written_book_content", Tag::Compound(c));
         }
         Payload::Banner(b) => {
-            let layers = b.layers.iter().map(|l| {
-                let mut c = Compound::new();
-                c.put("pattern", Tag::String(full_id(l.pattern.name())));
-                c.put("color", Tag::String(dye_id(l.color)));
-                Tag::Compound(c)
-            });
-            put("banner_patterns", Tag::List(layers.collect()));
+            put("banner_patterns", Tag::List(b.layers.iter().map(banner_layer_tag).collect()));
             if let Some(base) = b.base {
                 put("base_color", Tag::String(dye_id(base)));
             }
@@ -331,16 +332,7 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
         .and_then(|v| v.boolean("ominous_banner"))
         .unwrap_or(false);
     if let Some(Tag::List(layers)) = get("banner_patterns") {
-        let layers = layers
-            .iter()
-            .filter_map(|t| {
-                let l = t.as_compound()?;
-                Some(BannerLayer {
-                    pattern: BannerPattern::from_name(bare(l.string("pattern")?))?,
-                    color: dye_from_id(l.string("color")?)?,
-                })
-            })
-            .collect();
+        let layers = layers.iter().filter_map(banner_layer).collect();
         return Some(Payload::Banner(BannerPatterns { base, layers, ominous }));
     }
     if base.is_some() || ominous {
@@ -398,6 +390,16 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
 
 /// Writes the components [`stack_tag`] doesn't write itself.
 pub(super) fn put(stack: &Stack, out: &mut Compound) {
+    // A component patch can have added bucket data to a packed stack.
+    // Project only one copy before /data or an item modifier edits it.
+    let mut upgraded;
+    let stack = if stack.entity_data != 0 && stack.extra.is_some() {
+        upgraded = *stack;
+        upgraded.upgrade_bucket();
+        &upgraded
+    } else {
+        stack
+    };
     if let Some(trim) = stack.trim {
         let mut c = Compound::new();
         c.put("pattern", Tag::String(full_id(trim.pattern.name())));
@@ -432,18 +434,25 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
         && let Value::Object(o) = extra.get().to_json()
     {
         for (k, v) in o.iter().filter(|(k, _)| *k != "custom_data") {
-            match k.strip_prefix('!') {
-                Some(gone) => out.put(format!("!{}", full_id(gone)), json_tag(v)),
-                None => out.put(full_id(k), json_tag(v)),
-            };
+            if let Some(gone) = k.strip_prefix('!') {
+                out.put(format!("!{}", full_id(gone)), json_tag(v));
+            } else if matches!(k.as_str(), "bucket_entity_data" | "sulfur_cube_content") {
+                if let Some(t) = v.as_str().and_then(|s| crate::nbt::parse(s).ok()) {
+                    out.put(full_id(k), t);
+                }
+            } else {
+                out.put(full_id(k), json_tag(v));
+            }
         }
     }
     let mut ours = Compound::new();
     if let Some(hive) = stack.hive {
         ours.put("hive", Tag::String(hive.to_hex()));
-        let mut state = Compound::new();
-        state.put("honey_level", Tag::String(hive.honey.to_string()));
-        out.put("minecraft:block_state", Tag::Compound(state));
+        if !stack.removes("block_state") && out.get("minecraft:block_state").is_none() {
+            let mut state = Compound::new();
+            state.put("honey_level", Tag::String(hive.honey.to_string()));
+            out.put("minecraft:block_state", Tag::Compound(state));
+        }
     }
     if stack.entity_data != 0 && !packed {
         ours.put("entity_data", Tag::Long(i64::from(stack.entity_data)));
@@ -537,7 +546,13 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
         if id != "custom_data"
             && let Some(t) = get(id)
         {
-            let _ = extra.set_json(id, &tag_json(t));
+            match (id, t) {
+                ("bucket_entity_data", Tag::Compound(_)) => extra.bucket_entity_data = Some(t.to_snbt()),
+                ("sulfur_cube_content", Tag::Compound(_)) => extra.sulfur_cube_content = Some(t.to_snbt()),
+                _ => {
+                    let _ = extra.set_json(id, &tag_json(t));
+                }
+            }
         }
     }
     // v1.8 Track 1: `custom_data` keeps its tag types (a compound, or its
@@ -569,10 +584,19 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
     }
     if let Some(ours) = get("custom_data").and_then(Tag::as_compound).and_then(|d| d.compound("voxelcraft")) {
         if let Some(hive) = ours.string("hive").and_then(crate::world::bees::HiveItem::from_hex) {
+            // A hive already stores its honey. Don't give it a second
+            // component on the round trip through `put` above.
+            if let Some(props) = stack.own().and_then(|o| o.block_state.as_ref())
+                && props.len() == 1
+                && props.get("honey_level") == Some(&hive.honey.to_string())
+            {
+                *stack = stack.without_own("block_state");
+            }
             stack.hive = Some(hive.intern());
         }
         if let Some(n) = ours.get("entity_data").and_then(Tag::as_i64) {
             stack.entity_data = u32::try_from(n).unwrap_or(0);
+            stack.upgrade_bucket();
         }
     }
 }

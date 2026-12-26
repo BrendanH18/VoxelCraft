@@ -6,7 +6,7 @@ use super::blocks::chunk_loaded;
 use super::parse::{
     Cmd, Condition, Destination, EffectCmd, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id,
 };
-use super::reader::{At, Position, jf, resolve_rotation};
+use super::reader::{At, Position, Rotation, jf, resolve_rotation};
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
 use crate::advancement::{self, AdvancementId};
@@ -15,11 +15,12 @@ use crate::crafting::book::RecipeId;
 use crate::enchant::{self, Enchantment};
 use crate::entity::custom::Summoned;
 use crate::entity::equipment::Slot;
+use crate::entity::passing::Passing;
 use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
 use crate::entity::{Entities, PlayerId};
 use crate::inventory::Stack;
-use crate::particles::{Burst, Request};
+use crate::particles::Request;
 use crate::rules::GameMode;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::effects::Active;
@@ -34,6 +35,13 @@ pub(super) const BUDGET: u64 = 4_000_000;
 /// What changing or comparing one block costs of it.
 const BLOCK_COST: u64 = 16;
 pub(super) const TOO_MUCH: &str = "The command does too much at once and stopped";
+
+/// `Level.isInSpawnableBounds(BlockPos.containing(pos))` includes each
+/// negative edge, and excludes the positive one.
+pub(super) fn check_spawn_bounds(pos: DVec3) -> Result<(), String> {
+    let extent = DVec3::new(30_000_000.0, 20_000_000.0, 30_000_000.0);
+    if pos.cmpge(-extent).all() && pos.cmplt(extent).all() { Ok(()) } else { Err("Invalid position for summon".into()) }
+}
 
 /// v1.13 Track 7: takes the fuel for `n` of work from what a mod allows.
 pub(super) fn pay(allowance: &mut Option<u64>, n: u64) {
@@ -197,6 +205,23 @@ impl Server<'_> {
         }
     }
 
+    /// `SetSpawnCommand` and `SetWorldSpawnCommand` use the source, even
+    /// when the targeted player is elsewhere. Neither reads terrain.
+    fn spawn_location(
+        &self,
+        source: &Source,
+        pos: Position,
+        rotation: Option<Rotation>,
+    ) -> Result<(IVec3, [f32; 2]), String> {
+        let at = self.at(source);
+        let p = pos.block(&at);
+        if !crate::session::spawnable(p) {
+            return Err("That position is out of this world!".into());
+        }
+        let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
+        Ok((p, [wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32]))
+    }
+
     /// Runs a parsed command. The number is Java's result value.
     pub fn execute(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
         // v1.6 Track 2: `maxCommandChainLength` counts each command run
@@ -209,6 +234,9 @@ impl Server<'_> {
         if self.allowance.is_some() {
             self.toll(cmd)?;
         }
+        if source.dimension != self.dimension {
+            self.prepare_level(source.dimension);
+        }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
             Cmd::Function(f) => self.function_command(source, f),
@@ -218,7 +246,10 @@ impl Server<'_> {
             Cmd::Damage { target, amount, kind, at: _, by } => {
                 let target = self.target(target, source)?;
                 let by = match by {
-                    Some(by) => self.owner(by, source)?,
+                    Some(by) => {
+                        let attacker = self.target(by, source)?;
+                        self.damage_owner(attacker, self.dimension_of(target))
+                    }
                     None => None,
                 };
                 if !self.hurt(target, *amount, cause(*kind, by)) {
@@ -283,22 +314,29 @@ impl Server<'_> {
                 Ok(1)
             }
             Cmd::SetBlock { .. } => self.set_block(source, cmd),
+            Cmd::SetWorldSpawn(pos, rotation) => {
+                if !self.no_host && !self.caller_is_host(source.caller) {
+                    return Err("This command is host-only".into());
+                }
+                let (p, [yaw, pitch]) = self.spawn_location(source, *pos, *rotation)?;
+                self.world_spawn_dimension = source.dimension;
+                self.changed_spawn = Some((p, [yaw, pitch]));
+                self.say(format!(
+                    "Set the world spawn point to {}, {}, {} [{}, {}] in {}",
+                    p.x,
+                    p.y,
+                    p.z,
+                    jf(yaw),
+                    jf(pitch),
+                    dimension_id(source.dimension)
+                ));
+                Ok(1)
+            }
             Cmd::Spawnpoint(targets, pos, rotation) => {
                 let players = self.players(targets, source)?;
-                let at = self.at(source);
-                let p = pos.block(&at);
-                let level = self.source_level(source)?;
-                if !self.levels[level].world.contains_y(p.y) {
-                    return Err("That position is out of this world!".into());
-                }
-                // Players respawn at theirs in the Overworld only.
-                if source.dimension != Dimension::Overworld {
-                    return Err("Spawn points outside the Overworld aren't supported yet".into());
-                }
-                let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
-                let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
+                let (p, [yaw, pitch]) = self.spawn_location(source, *pos, *rotation)?;
                 for &i in &players {
-                    self.set_spawn_point(i, p, [yaw, pitch]);
+                    self.players[i].session.set_spawn_point(source.dimension, p, [yaw, pitch]);
                 }
                 let who = self.who_players(&players);
                 self.say(format!(
@@ -314,6 +352,8 @@ impl Server<'_> {
             }
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
             Cmd::SummonCart(kind, pos, nbt) => self.summon_cart(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonDisplay(kind, pos, nbt) => self.summon_display(source, *kind, *pos, nbt.as_ref()),
+            Cmd::SummonObject(kind, pos, nbt) => self.summon_object(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::DataPack(cmd) => self.datapack(source, cmd),
@@ -392,23 +432,13 @@ impl Server<'_> {
                 Ok(n as i32)
             }
             Cmd::World(WorldCommand(line)) => {
-                // `/setworldspawn`'s default and `~` are the source's place.
-                let line = match line.strip_prefix("setworldspawn") {
-                    Some(rest) => {
-                        let mut r = super::reader::Reader::new(rest.trim(), &[]);
-                        let pos = if r.done() { Ok(super::reader::HERE) } else { Position::parse(&mut r, false, true) };
-                        let p = pos.map_err(|e| e.message)?.block(&self.at(source));
-                        format!("setworldspawn {} {} {}", p.x, p.y, p.z)
-                    }
-                    None => line.clone(),
-                };
-                if !self.no_host && !self.caller_is_host(source.caller) && WorldCommand::host_only(&line) {
+                if !self.no_host && !self.caller_is_host(source.caller) && WorldCommand::host_only(line) {
                     return Err("This command is host-only".into());
                 }
                 // v1.11 Track 0: no player's, the server's: the game's
                 // own console, as the host's are.
                 let caller = self.players.get(source.caller).map_or(PlayerId::HOST, |p| p.session.id);
-                super::world_check::run(self, caller, line)
+                super::world_check::run(self, caller, line.clone())
             }
         }
     }
@@ -427,6 +457,9 @@ impl Server<'_> {
         steps: &[Step],
         run: Option<&Cmd>,
     ) -> Result<i32, String> {
+        // A mod asking for a result calls this path directly, without
+        // passing through execute() first.
+        self.prepare_level(source.dimension);
         // v1.5 Track 3: each source's `store` targets, earliest first.
         // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
         // execute …` goes on with the same chain (`BuildContexts`): its
@@ -583,8 +616,12 @@ impl Server<'_> {
             Step::At(who) => {
                 let found = self.optional(who, s)?;
                 let there = |t: Target| {
+                    // A traveller may be on the server's player list
+                    // before anyone has visited their destination.
+                    let dimension = self.dimension_of(t);
+                    self.prepare_level(dimension);
                     let p = self.placement(t);
-                    Source { pos: p.pos, rotation: p.rotation, dimension: self.dimension_of(t), ..*s }
+                    Source { pos: p.pos, rotation: p.rotation, dimension, ..*s }
                 };
                 Ok(found.into_iter().map(there).collect())
             }
@@ -624,9 +661,9 @@ impl Server<'_> {
             }
             Step::Anchored(eyes) => one(Source { eyes: *eyes, ..*s }),
             Step::In(dimension) => {
+                self.prepare_level(*dimension);
                 // `DimensionType.getTeleportationScale`.
-                let scale = |d: Dimension| if d == Dimension::Nether { 8.0 } else { 1.0 };
-                let k = if s.dimension == *dimension { 1.0 } else { scale(s.dimension) / scale(*dimension) };
+                let k = s.dimension.coordinate_scale() / dimension.coordinate_scale();
                 one(Source { pos: s.pos * DVec3::new(k, 1.0, k), dimension: *dimension, ..*s })
             }
             Step::If(want, condition) => {
@@ -831,6 +868,11 @@ impl Server<'_> {
             Target::Entity(..) if from != to => {
                 return Err("Entities can't be moved to another dimension by command yet".into());
             }
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                if let Some(f) = self.levels[l].world.falling_mut(i) {
+                    f.set_position(pos);
+                }
+            }
             Target::Entity(l, k) => self.levels[l].entities.move_target(k, pos, rotation),
             // v1.5 Track 5: any player, the host or another, to another
             // level: the game sends it there (`Game::command_travel`).
@@ -848,12 +890,7 @@ impl Server<'_> {
                     self.players[i].session.stop_riding(self.levels[l].entities);
                 }
                 let s = &mut *self.players[i].session;
-                s.sleeping = None;
-                s.player.pos = pos;
-                if !s.player.fall_flying {
-                    s.player.vel.y = 0.0;
-                }
-                s.vitals.arrive_at(pos.y);
+                s.teleport_by_command(pos);
                 if let Some([yaw, pitch]) = rotation {
                     (s.player.yaw, s.player.pitch) = from_java_rotation(yaw, pitch);
                 }
@@ -864,14 +901,6 @@ impl Server<'_> {
     }
 
     // ---- Living things ------------------------------------------------------
-
-    /// The living entity a `by` argument blames.
-    fn owner(&mut self, who: &Selector, source: &Source) -> Result<Option<Owner>, String> {
-        Ok(match self.target(who, source)? {
-            Target::Player(i) => Some(Owner::Player(self.id(i))),
-            Target::Entity(l, k) => self.levels[l].entities.target_mob(k).map(|m| Owner::Mob(m.uid)),
-        })
-    }
 
     fn kill(&mut self, t: Target) {
         match t {
@@ -893,7 +922,23 @@ impl Server<'_> {
     /// `hurtServer`: whether the target took the hit.
     pub(super) fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
         let i = match t {
-            Target::Entity(l, k) => return self.exists(t) && self.levels[l].entities.hurt_target(k, amount, cause),
+            Target::Entity(l, k) => {
+                use crate::entity::objects::Damage;
+                if !self.exists(t) {
+                    return false;
+                }
+                let creative = matches!(cause.by, Some(Owner::Player(id))
+                    if self.players.iter().any(|p| p.session.id == id && p.session.mode.is_creative()));
+                let cause = Cause { creative_player: creative || cause.creative_player, ..cause };
+                if matches!(k, Key::Mob(_)) {
+                    return self.levels[l].entities.hurt_target(k, amount, cause);
+                }
+                let result = self.levels[l].entities.damage_object(k, amount, cause);
+                if matches!(result, Damage::Remove | Damage::Killed) {
+                    self.removed.insert((l, k));
+                }
+                return matches!(result, Damage::Applied | Damage::Remove);
+            }
             Target::Player(i) => i,
         };
         if self.rules.damage_immunity().blocks(cause) {
@@ -1095,6 +1140,9 @@ impl Server<'_> {
     pub(super) fn tags_mut(&mut self, t: Target) -> Option<&mut crate::entity::tags::Tags> {
         match t {
             Target::Player(i) => Some(&mut self.players[i].session.tags),
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                Some(&mut self.levels[l].world.falling_mut(i)?.identity.tags)
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
         }
     }
@@ -1112,27 +1160,38 @@ impl Server<'_> {
         Ok(1)
     }
 
-    /// Whether `/summon` can place anything at `pos`.
-    pub(super) fn summonable_at(&self, level: usize, pos: DVec3) -> Result<(), String> {
-        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
-            return Err("Invalid position for summon".into());
+    /// SummonCommand checks spawn bounds, including in an unvisited
+    /// dimension. Install just the destination storage chunk, charging
+    /// generation against the command chain's work limit.
+    pub(super) fn summonable_at(&mut self, level: usize, pos: DVec3) -> Result<(), String> {
+        check_spawn_bounds(pos)?;
+        let chunk = self.levels[level].world.entity_chunk(pos);
+        if !self.levels[level].world.chunk_loaded(chunk) {
+            const LOAD: u64 = crate::world::chunk::CHUNK_VOLUME as u64;
+            if self.within().min(BUDGET.saturating_sub(self.spent)) < LOAD {
+                return Err(TOO_MUCH.into());
+            }
+            self.spend(LOAD)?;
+            if !self.levels[level].world.load_chunk_now(chunk) {
+                return Err("Unable to summon entity".into());
+            }
         }
-        if !chunk_loaded(self.levels[level].world, pos.floor().as_ivec3()) {
-            return Err("Unable to summon entity".into());
-        }
+        let level = &mut self.levels[level];
+        level.entities.load_command_entities(level.world);
         Ok(())
     }
 
-    /// v1.13 Track 6: `/summon` at a place: the new entity's name, and
-    /// which it is unless it is lightning (`mob` is `None`).
+    /// `/summon` at a place. A lightning bolt is a command target too,
+    /// even though the mod operation returns no UUID for it.
     pub(super) fn summon_at(
         &mut self,
         level: usize,
         pos: DVec3,
         mob: Option<Summoned>,
         nbt: Option<&crate::nbt::Compound>,
-    ) -> Result<(String, Option<Target>), String> {
+    ) -> Result<(String, Target), String> {
         self.summonable_at(level, pos)?;
+        let uuid = self.summon_uuid(level, nbt)?;
         let l = &mut self.levels[level];
         Ok(match mob {
             Some(mob) if self.peaceful && mob.kind.despawns_in_peaceful() => {
@@ -1150,6 +1209,9 @@ impl Server<'_> {
                     l.entities.dress_last(def);
                 }
                 let key = Key::Mob(l.entities.mobs.len() - 1);
+                if let Some(id) = uuid {
+                    *l.target_uuid_mut(key).expect("the new mob") = id;
+                }
                 if nbt.is_none() {
                     let idx = l.entities.mobs.len() - 1;
                     l.entities.finalize_biome_variant(&*l.world, idx, pos.floor().as_ivec3());
@@ -1163,20 +1225,30 @@ impl Server<'_> {
                     let old = self.entity_data(t);
                     let mut new = old.clone();
                     new.merge(&nbt);
+                    // A new cube defaults to full health at its requested
+                    // size. A /data edit instead retains its old health.
+                    if kind.is_cube() && nbt.contains("Size") && !nbt.contains("Health") {
+                        new.remove("Health");
+                    }
                     self.set_entity_data(t, &old, &new)?;
                 }
-                (self.levels[level].entities.target_name(key), Some(Target::Entity(level, key)))
+                (self.levels[level].entities.target_name(key), Target::Entity(level, key))
             }
             None => {
                 l.entities.summon_lightning(pos, false);
-                // v1.6 Track 5: `LightningBolt` keeps only `Entity.load`'s
-                // keys. Of those, its name (the message's
-                // `getDisplayName`) and `Silent` (no thunder) show.
-                let name = nbt.and_then(|n| n.text("CustomName"));
-                if let Some(bolt) = l.entities.lightning.last_mut() {
-                    bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
+                let key = Key::Passing(Passing::Bolt(l.entities.lightning.len() - 1));
+                if let Some(id) = uuid {
+                    l.entities.lightning.last_mut().unwrap().identity.uuid = id;
                 }
-                (name.unwrap_or_else(|| "Lightning Bolt".into()), None)
+                let target = Target::Entity(level, key);
+                if let Some(nbt) = nbt {
+                    let old = self.entity_data(target);
+                    let mut new = old.clone();
+                    new.merge(nbt);
+                    new.put("Pos", crate::nbt::Tag::doubles(pos.to_array()));
+                    self.set_entity_data(target, &old, &new)?;
+                }
+                (self.name(target), target)
             }
         })
     }
@@ -1402,62 +1474,29 @@ impl Server<'_> {
         let speed = f64::from(*speed);
         let still = *count == 0;
         let n = (*count).clamp(1, 16_384) as u16;
-        let request = |pos: DVec3, vel: DVec3| match particle {
-            Particle::Explosion(large) => Request::Explosion { pos, large: *large },
-            Particle::GustEmitter(large) => Request::GustEmitter { pos, large: *large },
-            Particle::Event(event, data) => Request::Event { pos, event: *event, data: *data },
-            Particle::Item(item) => Request::Item { pos, vel, item: *item },
-            Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
-            // v1.12 Track 6.
-            Particle::BlockOption(kind, block) => Request::BlockOption { kind: *kind, pos, vel, block: *block },
-            Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..) => {
-                let mut detail = None;
-                let (kind, color) = match particle {
-                    // v1.12 Track 6: `FallingDustParticle.Provider`, in the
-                    // block's dust colour.
-                    Particle::FallingDust(b) => {
-                        (crate::particles::Kind::FallingDust, Some(crate::particles::dust_color(*b)))
-                    }
-                    Particle::Plain(kind) => (*kind, None),
-                    // v1.14 Track 8.
-                    Particle::Detailed(kind, d, color) => {
-                        detail = Some(*d);
-                        (*kind, *color)
-                    }
-                    _ => unreachable!("a burst"),
-                };
-                let mut burst = Burst::new(kind, pos, n);
-                burst.color = color;
-                burst.detail = detail;
+        let mut made = Vec::new();
+        match particle.request(pos, *delta * speed) {
+            Some(Request::Burst(mut burst)) => {
+                burst.count = n;
                 burst.forced = *force;
-                if still {
-                    burst.velocity = vel;
-                } else {
+                if !still {
                     // v1.14 Track 8: a standard deviation, as Java's is.
+                    burst.velocity = DVec3::ZERO;
                     burst.gaussian = true;
                     burst.spread = *delta;
                     burst.velocity_spread = DVec3::splat(speed);
                 }
-                Request::Burst(burst)
+                made.push(Request::Burst(burst));
             }
-        };
-        let mut made = Vec::new();
-        // v1.12 Track 6: `FallingDustParticle.Provider` draws nothing for a
-        // block with an invisible render shape other than air.
-        let invisible = |b: crate::world::block::Block| {
-            b != crate::world::block::Block::AIR && (b == crate::world::redstone_blocks::MOVING || b.is_fluid())
-        };
-        let hidden = matches!(particle, Particle::FallingDust(b) if invisible(*b));
-        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_) | Particle::Detailed(..)) {
-            if !hidden {
-                made.push(request(pos, *delta * speed));
+            Some(one) if still => made.push(one),
+            Some(_) => {
+                // The level's particle mailbox holds 1,024 requests.
+                for _ in 0..n.min(256) {
+                    let offset = self.gaussian() * *delta;
+                    made.extend(particle.request(pos + offset, self.gaussian() * speed));
+                }
             }
-        } else {
-            // The level's particle mailbox holds 1,024 requests.
-            for _ in 0..n.min(256) {
-                let offset = self.gaussian() * *delta;
-                made.push(request(pos + offset, self.gaussian() * speed));
-            }
+            None => {}
         }
         let particles = &mut self.levels[level].entities.particles;
         made.into_iter().for_each(|request| particles.push(request));

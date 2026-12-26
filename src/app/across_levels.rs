@@ -37,6 +37,9 @@ pub(super) struct Across {
     /// The levels [`Game::with_level`] holds aside while another is swapped
     /// in (the host's first), with their players.
     pub held: Vec<Level>,
+    /// A command can open a save during a background tick. Notify the
+    /// host when their own level and UI are back in place.
+    pub load_notices: Vec<String>,
     /// Command effects for players' screens and for players of other
     /// levels, from a level swapped in: applied at the top level.
     pub deferred: Vec<Output>,
@@ -200,6 +203,9 @@ impl Game {
 
     /// A player a command killed drops what it carries into its own level.
     pub(super) fn command_death(&mut self, id: PlayerId) {
+        if let Some((Spot::Trip(i), _)) = self.spot_of(id) {
+            self.rollback_ride(i);
+        }
         let keep = self.gamerules.bool("keep_inventory");
         let vanish = self.gamerules.bool("ender_pearls_vanish_on_death");
         let Some((spot, name)) = self.spot_of(id) else { return };
@@ -245,14 +251,21 @@ impl Game {
         }
         match self.spot_of(id).map(|s| s.0) {
             Some(Spot::Level(i)) => {
-                self.with_level(i, |g| g.send_player(id, to, TripRoute::At { pos }));
+                self.with_level(i, |g| g.send_player_to(id, to, pos));
                 true
             }
             Some(Spot::Trip(i)) => {
+                let name = self.player_trips[i].name.clone();
+                if self.rollback_ride(i) {
+                    // A teleport dismounts this player in the original
+                    // level. Leave the rest of the party aboard there.
+                    self.with_player_level(&name, |g| g.send_player_to(id, to, pos));
+                    return true;
+                }
                 let trip = &mut self.player_trips[i];
                 // A player watching the End credits is in no level, and
                 // isn't moved (`ServerPlayer.teleport` on a removed player).
-                if !trip.credits {
+                if trip.credits.is_none() {
                     trip.to = to;
                     trip.route = TripRoute::At { pos };
                     trip.bot.dimension = Some(to);

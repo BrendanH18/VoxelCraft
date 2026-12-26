@@ -30,6 +30,10 @@ pub(super) struct State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    Interaction {
+        index: usize,
+        response: bool,
+    },
     FenceKnot,
     Cart,
     /// An item frame, painting or armor stand, and what the hit did to it.
@@ -208,6 +212,7 @@ impl Outcome {
         match *self {
             Outcome::Hit { target: Target::Fireball, .. } => vec![crate::knockback::AttackSound::NoDamage],
             Outcome::Hit { target: Target::FenceKnot, .. } => Vec::new(),
+            Outcome::Hit { target: Target::Interaction { response: false, .. }, .. } => Vec::new(),
             Outcome::Hit { target: Target::Decor(effect), .. } if !effect.is_some_and(stand_hit) => Vec::new(),
             Outcome::Hit { critical, strong, sprint_knockback, sweep, hurt, .. } => {
                 crate::knockback::attack_sounds(strong, sprint_knockback, critical, sweep, hurt)
@@ -222,7 +227,7 @@ impl Outcome {
 /// which `skipAttackInteraction` keeps out of `Player.attack`.
 fn stand_hit(effect: crate::entity::decor::Effect) -> bool {
     use crate::entity::decor::{Effect, Kind};
-    matches!(effect, Effect::Wobbled | Effect::Broken(Kind::Stand))
+    matches!(effect, Effect::Wobbled | Effect::HurtMannequin | Effect::Broken(Kind::Stand | Kind::Mannequin))
 }
 
 impl PlayerSession {
@@ -543,10 +548,19 @@ impl PlayerSession {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         // Entities behind the targeted block are out of reach.
         let block = self
-            .block_target(world)
+            .block_target_with(world, slot)
             .and_then(|(b, _)| physics::ray_aabb(eye, dir, b.as_dvec3(), b.as_dvec3() + DVec3::ONE));
         let reach = block.map_or(self.entity_reach(), |d| d.min(self.entity_reach()));
-        let target = if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
+        use super::interact::InteractionPick;
+        let interaction = self.interaction_pick(world, entities, slot);
+        if interaction == InteractionPick::Blocked {
+            self.reset_attack_strength();
+            return Ok(Outcome::Missed { player: self.id });
+        }
+        let target = if let InteractionPick::Hit(index) = interaction {
+            let response = entities.displays[index].interaction().is_some_and(|i| i.response);
+            Target::Interaction { index, response }
+        } else if crate::survival_items::knot_target(&self.player, world, entities, reach).is_some() {
             Target::FenceKnot
         } else if entities
             .cart_ray(eye, dir, crate::entity::minecart::interaction_reach(world, eye, dir, reach))
@@ -574,6 +588,7 @@ impl PlayerSession {
             use crate::entity::targets::Key;
             let at = eye + dir * reach;
             let struck = match target {
+                Target::Interaction { index, .. } => Struck::Entity(Key::Display(index)),
                 Target::FenceKnot => Struck::Nameless("leash_knot", at),
                 Target::Cart => {
                     let cart_reach = crate::entity::minecart::interaction_reach(world, eye, dir, reach);
@@ -647,6 +662,11 @@ impl PlayerSession {
         // LivingEntity (a dragon part counts as its dragon), never a crystal or cart.
         let mut living_hit = false;
         let at = match target {
+            Target::Interaction { index, .. } => {
+                self.touch_interaction(world, entities, index, stack, true);
+                landed = false;
+                entities.displays[index].pos
+            }
             Target::FenceKnot => {
                 let knot = crate::survival_items::knot_target(&self.player, world, entities, reach);
                 landed = knot.is_some_and(|cell| entities.break_fence_knot(cell));
@@ -694,8 +714,8 @@ impl PlayerSession {
             Target::Decor(_) => {
                 let decor = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].pos);
                 target_box = entities.decor_ray(eye, dir, reach).map(|(i, _)| entities.decor[i].aabb());
-                let hit = entities.hurt_decor(eye, dir, reach, self.mode.is_creative());
-                landed = hit.is_some();
+                let hit = entities.hurt_decor_by(eye, dir, reach, self.mode.is_creative(), base + other);
+                landed = hit.is_some_and(|(_, e)| e != crate::entity::decor::Effect::Refused);
                 // v1.0 Track 9: a framed item knocked out posts `block_change`
                 // (`ItemFrame.hurtServer`), an armor stand's first hit
                 // `entity_damage`, and a break `entity_die` (`kill`), from the player.
@@ -704,7 +724,7 @@ impl PlayerSession {
                     use crate::world::vibration::GameEvent as E;
                     let event = match effect {
                         Effect::ItemRemoved { .. } => Some(E::BlockChange),
-                        Effect::Wobbled => Some(E::EntityDamage),
+                        Effect::Wobbled | Effect::HurtMannequin => Some(E::EntityDamage),
                         Effect::Broken(_) => Some(E::EntityDie),
                         _ => None,
                     };
@@ -755,7 +775,7 @@ impl PlayerSession {
                 };
                 // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
                 // (the hurt cooldown and other refusals say no).
-                (killed, landed) = entities.player_melee_landed(i, hit);
+                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative());
                 living_hit = true;
                 swept = landed && sweep;
                 let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
@@ -791,7 +811,7 @@ impl PlayerSession {
                     owner: self.id,
                     ratio: self.sweep_ratio(stack),
                 };
-                entities.player_sweep(target_box, None, sweep);
+                entities.player_sweep_as(target_box, None, sweep, self.mode.is_creative());
             }
         }
         // Swept armor stands (`ArmorStand.hurtServer`), round any target.
@@ -1061,13 +1081,19 @@ impl PlayerSession {
                 }
             }
         }
+        let segment = crate::weapons::spear::segment(eye, look, range, along, block);
+        if let Some(segment) = segment
+            && self.inventory.get(slot).is_some()
+        {
+            hits = hits.saturating_add(self.stab_interactions(world, entities, slot, segment, range.margin, None));
+        }
         let lunge = if self.inventory.get(slot).is_some() { self.lunge(slot) } else { None };
         if lunge.is_some() && self.inventory.get(slot).is_none() {
             tool_broken = Some(stack.item);
         }
         self.reset_attack_strength();
         let (knockback_level, fire) = mining::weapon_extras(Some(stack));
-        let reach = crate::weapons::spear::segment(eye, look, range, along, block).map(|(from, span)| JabReach {
+        let reach = segment.map(|(from, span)| JabReach {
             from,
             span,
             margin: range.margin,

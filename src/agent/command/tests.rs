@@ -238,3 +238,15 @@ fn unknown_commands_and_defaultgamemode_read_as_javas() {
     assert_eq!(tab_complete("/defaultg").as_deref(), Some("/defaultgamemode"));
     assert_eq!(tab_complete("/defaultgamemode spe").as_deref(), Some("/defaultgamemode spectator"));
 }
+
+#[test]
+fn time_commands_keep_absolute_ticks_and_markers_distinct() {
+    assert!(matches!(parse("/time set 2.5d"), Command::Time(TimeSet::Absolute(60_000))));
+    assert!(matches!(parse("/time set 6000"), Command::Time(TimeSet::Absolute(6000))));
+    for name in ["/time noon", "/time set noon", "/time set minecraft:noon"] {
+        assert!(matches!(parse(name), Command::Time(TimeSet::Marker { name: "noon", tick: 6000 })));
+    }
+    assert!(matches!(parse("/time query time"), Command::TimeQuery(TimeQuery::Absolute)));
+    assert!(Command::parse("/time set other:noon").is_err());
+    assert!(Command::parse("/time set -1").is_err());
+}

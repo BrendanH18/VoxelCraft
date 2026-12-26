@@ -18,7 +18,9 @@ pub mod blocks;
 mod books;
 pub mod bossbar;
 mod carts;
+pub(crate) use carts::{state_from_tag, state_tag};
 mod chat;
+mod displays;
 pub(crate) use chat::entity_display;
 pub use chat::{offline_uuid, player_display};
 pub mod command_block;
@@ -35,6 +37,7 @@ mod loot_env;
 // v1.13 Track 6.
 pub(crate) mod mod_api;
 pub mod nbt_path;
+mod objects;
 pub mod parse;
 mod place;
 // v1.13 Track 13.
@@ -73,6 +76,7 @@ pub mod modded;
 use glam::{DVec3, IVec3};
 
 use crate::agent::{Command, PermissionLevel};
+use crate::entity::passing::Passing;
 use crate::entity::tags::Tags;
 use crate::entity::targets::{Key, Placement};
 use crate::entity::{Entities, PlayerId, Rng};
@@ -134,7 +138,7 @@ const NEW: [&str; 44] = [
     "dialog",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
-const SHARED: [&str; 14] = [
+const SHARED: [&str; 15] = [
     "give",
     "clear",
     "kill",
@@ -147,6 +151,7 @@ const SHARED: [&str; 14] = [
     "teleport",
     "rotate",
     "spawnpoint",
+    "setworldspawn",
     "setblock",
     "summon",
 ];
@@ -205,6 +210,9 @@ pub fn handles(input: &str, players: &[String]) -> bool {
     if Command::parse(input).is_ok() {
         return false;
     }
+    if word == "summon" {
+        return true;
+    }
     let target = rest.split_whitespace().find(|w| players.iter().any(|p| p.eq_ignore_ascii_case(w)));
     target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
 }
@@ -234,6 +242,9 @@ pub struct Known {
     pub stopwatches: Vec<String>,
     /// v1.8 Track 7: the dialog registry's ids, for `/dialog show`.
     pub dialogs: Vec<String>,
+    /// The world's generated templates. Pack templates come from the
+    /// active data resources as before.
+    pub generated_templates: std::sync::Arc<[String]>,
 }
 
 /// v1.8 Tracks 5 and 7: whether the game reads `input` whole as a command,
@@ -318,6 +329,37 @@ pub struct LevelRef<'a> {
     pub dimension: Dimension,
     pub world: &'a mut World,
     pub entities: &'a mut Entities,
+}
+
+/// Lend a previously unopened level for the rest of this command batch.
+/// The game keeps ownership and installs it alongside the other levels
+/// once the batch releases its player and world borrows.
+pub type OpenLevel<'a> = dyn FnMut(Dimension) -> Option<LevelRef<'a>> + 'a;
+
+impl LevelRef<'_> {
+    /// Command metadata for both the entity lists and the world's falls.
+    fn target_map_data(&self, key: Key) -> Option<(crate::entity::flags::MapData, u16)> {
+        if let Key::Passing(Passing::Falling(i)) = key {
+            let f = self.world.falling_blocks().get(i)?;
+            Some((f.identity.map_data, f.portal_cooldown))
+        } else {
+            self.entities.target_map_data(key)
+        }
+    }
+
+    pub(super) fn target_uuid(&self, key: Key) -> Option<crate::entity::holder::Uuid> {
+        match key {
+            Key::Passing(Passing::Falling(i)) => Some(self.world.falling_blocks().get(i)?.identity.uuid),
+            _ => self.entities.target_uuid(key),
+        }
+    }
+
+    pub(super) fn target_uuid_mut(&mut self, key: Key) -> Option<&mut crate::entity::holder::Uuid> {
+        match key {
+            Key::Passing(Passing::Falling(i)) => Some(&mut self.world.falling_mut(i)?.identity.uuid),
+            _ => self.entities.target_uuid_mut(key),
+        }
+    }
 }
 
 /// An entity a command acts on: a player, or an entity of a level.
@@ -555,7 +597,13 @@ pub struct Server<'a> {
     /// v1.10 Track 1: the host's level, when the commands run in another
     /// (a LAN guest's): the host, `players[0]`, is there.
     pub host_dimension: Option<Dimension>,
+    /// `MinecraftServer.createCommandSourceStack` uses the shared spawn
+    /// level, including when a server function follows a spawn change.
+    pub world_spawn_dimension: Dimension,
+    /// The last `/setworldspawn` this batch ran, for the game to save.
+    pub changed_spawn: Option<(IVec3, [f32; 2])>,
     pub levels: Vec<LevelRef<'a>>,
+    pub open_level: Option<&'a mut OpenLevel<'a>>,
     pub rules: &'a GameRules,
     pub peaceful: bool,
     /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
@@ -645,12 +693,17 @@ const MOST_LINES: usize = 100;
 
 impl<'a> Server<'a> {
     pub fn new(
-        players: Vec<PlayerRef<'a>>,
+        mut players: Vec<PlayerRef<'a>>,
         dimension: Dimension,
         levels: Vec<LevelRef<'a>>,
         rules: &'a GameRules,
         seed: u64,
     ) -> Self {
+        for p in &mut players {
+            if !p.session.profile_uuid.is_some() {
+                p.session.profile_uuid = crate::waypoints::player_uuid(&p.name);
+            }
+        }
         Self {
             players,
             no_host: false,
@@ -660,7 +713,10 @@ impl<'a> Server<'a> {
             function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,
+            world_spawn_dimension: Dimension::Overworld,
+            changed_spawn: None,
             levels,
+            open_level: None,
             rules,
             peaceful: false,
             difficulty: None,
@@ -743,10 +799,25 @@ impl<'a> Server<'a> {
         Reply { feedback, errors, syntax: None, styled }
     }
 
+    /// `MinecraftServer.createCommandSourceStack`. A new source sees
+    /// even a spawn change made earlier in the same batch of commands.
+    fn server_source(&mut self, spawn: IVec3, level: PermissionLevel) -> Source {
+        self.prepare_level(self.world_spawn_dimension);
+        Source {
+            entity: None,
+            pos: self.changed_spawn.map_or(spawn, |s| s.0).as_dvec3(),
+            rotation: [0.0; 2],
+            eyes: false,
+            dimension: self.world_spawn_dimension,
+            caller: SERVER_CALLER,
+            level,
+        }
+    }
+
     /// v1.11 Track 0: runs a command line as the server itself
     /// (`DedicatedServer.handleConsoleInputs`): Java's console source,
     /// `createCommandSourceStack`, has no entity, stands at the lower corner
-    /// of the world spawn in the Overworld facing 0 0, is named `Server` and
+    /// of the world spawn in its level facing 0 0, is named `Server` and
     /// has `level` (the owner's, 4). A leading slash is optional, as
     /// `performPrefixedCommand` takes either.
     pub fn run_as_server(&mut self, level: PermissionLevel, spawn: IVec3, input: &str) -> Reply {
@@ -764,15 +835,7 @@ impl<'a> Server<'a> {
             return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         self.spent = 0;
-        let source = Source {
-            entity: None,
-            pos: spawn.as_dvec3(),
-            rotation: [0.0; 2],
-            eyes: false,
-            dimension: Dimension::Overworld,
-            caller: SERVER_CALLER,
-            level,
-        };
+        let source = self.server_source(spawn, level);
         let before = self.source_name.replace("Server".into());
         let result = self.run_in_context(&source, &parsed);
         self.source_name = before;
@@ -850,6 +913,17 @@ impl<'a> Server<'a> {
         for (i, level) in self.levels.iter_mut().enumerate() {
             let keys: Vec<Key> = removed.iter().filter(|(l, _)| *l == i).map(|(_, k)| *k).collect();
             if !keys.is_empty() {
+                let mut falling: Vec<_> = keys
+                    .iter()
+                    .filter_map(|k| match k {
+                        Key::Passing(Passing::Falling(n)) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
+                falling.sort_unstable();
+                for n in falling.into_iter().rev() {
+                    level.world.remove_falling(n);
+                }
                 level.entities.remove_targets(keys);
             }
         }
@@ -896,6 +970,47 @@ impl<'a> Server<'a> {
 
     pub fn level_of(&self, dimension: Dimension) -> Option<usize> {
         self.levels.iter().position(|l| l.dimension == dimension)
+    }
+
+    /// The borrowed indices of previously resolved targets must not change
+    /// when a function opens another level. Usually the app already lent
+    /// them in order so a selector can take the direct path.
+    fn levels_in_order(&self) -> impl Iterator<Item = (usize, &LevelRef<'a>)> {
+        let mut indices = Vec::new();
+        if !self.levels.is_sorted_by_key(|l| l.dimension.level_order()) {
+            indices.extend(0..self.levels.len());
+            indices.sort_unstable_by_key(|&i| self.levels[i].dimension.level_order());
+        }
+        (0..self.levels.len()).map(move |i| {
+            let index = indices.get(i).copied().unwrap_or(i);
+            (index, &self.levels[index])
+        })
+    }
+
+    /// Make the level available without generating a chunk. In particular,
+    /// a function can use `forceload` before anyone has visited this level.
+    /// Keep existing indices stable for selectors already being evaluated.
+    pub(crate) fn prepare_level(&mut self, dimension: Dimension) {
+        if self.level_of(dimension).is_none()
+            && let Some(open) = &mut self.open_level
+            && let Some(level) = open(dimension)
+        {
+            self.levels.push(level);
+        }
+    }
+
+    /// A command batch keeps vector indices stable until `finish`, but a
+    /// removed object immediately releases its UUID. A later line can use
+    /// it again, so skip the tombstone during the search, not afterwards.
+    pub(crate) fn find_live_uuid(&self, l: usize, uuid: crate::entity::holder::Uuid) -> Option<Key> {
+        if !uuid.is_some() {
+            return None;
+        }
+        let level = self.levels.get(l)?;
+        level
+            .entities
+            .command_targets(level.world.falling_blocks().len())
+            .find(|&k| level.target_uuid(k) == Some(uuid) && self.exists(Target::Entity(l, k)))
     }
 
     pub fn exists(&self, t: Target) -> bool {
@@ -954,7 +1069,13 @@ impl<'a> Server<'a> {
                 let aabb = p.collision_shape().aabb(p.pos);
                 Placement { pos: p.pos, rotation: [yaw, pitch], aabb, eye_height: p.eye().y - p.pos.y }
             }
-            Target::Entity(l, k) => self.levels[l].entities.target_placement(k).unwrap_or(Placement {
+            Target::Entity(l, k) => match k {
+                Key::Passing(p) => {
+                    self.levels[l].entities.sight(self.levels[l].world.falling_blocks(), p).map(|s| s.at)
+                }
+                _ => self.levels[l].entities.target_placement(k),
+            }
+            .unwrap_or(Placement {
                 pos: DVec3::ZERO,
                 rotation: [0.0; 2],
                 aabb: (DVec3::ZERO, DVec3::ZERO),
@@ -967,6 +1088,10 @@ impl<'a> Server<'a> {
     pub fn name(&self, t: Target) -> String {
         match t {
             Target::Player(i) => self.players[i].name.clone(),
+            Target::Entity(l, k @ Key::Passing(Passing::Falling(_))) => self.levels[l]
+                .target_map_data(k)
+                .and_then(|(map, _)| map.name.as_str())
+                .map_or_else(|| self.levels[l].entities.target_name(k), str::to_owned),
             Target::Entity(l, k) => self.levels[l].entities.target_name(k),
         }
     }
@@ -981,6 +1106,9 @@ impl<'a> Server<'a> {
     pub fn tags(&self, t: Target) -> Tags {
         match t {
             Target::Player(i) => self.players[i].session.tags,
+            Target::Entity(l, Key::Passing(Passing::Falling(i))) => {
+                self.levels[l].world.falling_blocks()[i].identity.tags
+            }
             Target::Entity(l, k) => self.levels[l].entities.target_tags(k).unwrap_or_default(),
         }
     }

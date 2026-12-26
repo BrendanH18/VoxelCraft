@@ -28,6 +28,9 @@ pub enum RenderKind {
     /// Built from a few boxes smaller than the cell (stairs, fences, doors;
     /// see `world::shape`). Never hides or occludes neighbours.
     Shaped,
+    /// A registered block with a sprite but no terrain model. Water in
+    /// the same cell is still rendered.
+    Undrawn,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -399,7 +402,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 27] = [
+        const ENDS2: [u32; 28] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -450,6 +453,7 @@ pub mod tex {
             crate::content::potion_icons::TEX_END as u32,
             // v1.14, after its tracks: the cactus's underside (5695).
             super::super::cactus::TEX_END as u32,
+            super::super::technical_blocks::t::END as u32,
             // v1.13 Track 1: the mods' layers (5747..6771), painted at launch.
             crate::mods::content::LAST_LAYER as u32 + 1,
         ];
@@ -854,8 +858,7 @@ impl Block {
     /// A complete top face can support fire, even on glass; top slabs and
     /// upside-down stairs have one.
     pub fn supports_fire(self) -> bool {
-        (self.is_solid() && self.top_drop() == 0 && self.kind() != RenderKind::Shaped)
-            || super::slab_stair_states::sturdy_top(self)
+        super::mount_states::face_sturdy(self, glam::IVec3::Y)
     }
 
     pub const fn flowing_water(level: u8) -> Block {
@@ -1272,7 +1275,7 @@ impl Block {
 
     /// Drawn as a flat sprite in inventories and when dropped.
     pub fn flat_icon(self) -> bool {
-        self.kind() == RenderKind::Cross
+        matches!(self.kind(), RenderKind::Cross | RenderKind::Undrawn)
             || self.is_ladder()
             || self.is_rail()
             || super::wood::flat_icon(self)
@@ -1635,6 +1638,9 @@ impl Block {
         }
         // v1.5 Track 4: every command block state is its kind's item state.
         if let Some(b) = super::command_block::base(self) {
+            return b;
+        }
+        if let Some(b) = super::technical_blocks::base(self) {
             return b;
         }
         // v1.9 Track 2: each icicle, ice crystal and brittle ice state is
@@ -2066,8 +2072,8 @@ impl Block {
         if super::crafter::owns(self.0) {
             return Some(Item::from_block(super::crafter::CRAFTER));
         }
-        // v1.5 Track 4: command blocks have `noLootTable()`.
-        if super::command_block::owns(self.0) {
+        // Command and map-making blocks have `noLootTable()`.
+        if super::command_block::owns(self.0) || super::technical_blocks::owns(self.0) {
             return None;
         }
         // `blocks/dried_ghast`: itself, when it survives an explosion.
@@ -2285,7 +2291,10 @@ impl Block {
             return super::crafter::HARDNESS;
         }
         // v1.5 Track 4: `strength(-1.0F, ...)`: unbreakable outside Creative.
-        if super::command_block::owns(self.0) {
+        if self == Self::STRUCTURE_VOID {
+            return 0.0;
+        }
+        if super::command_block::owns(self.0) || super::technical_blocks::owns(self.0) {
             return f32::INFINITY;
         }
         // `Blocks.DRIED_GHAST`: `instabreak()`.
@@ -2777,9 +2786,9 @@ impl Block {
         if super::jukebox::owns(self.0) {
             return None;
         }
-        // v1.5 integration: command blocks `requiresCorrectToolForDrops()`
+        // Game master blocks `requiresCorrectToolForDrops()`
         // and no tool is correct for them, so nothing harvests one.
-        if super::command_block::owns(self.0) {
+        if self.is_game_master_block() {
             return Some(u8::MAX);
         }
         // v0.17 Track C1: the crafter doesn't need a tool to drop.
@@ -2932,7 +2941,7 @@ impl Block {
 
     /// Every block a creative player can pick from.
     pub fn creative_palette() -> impl Iterator<Item = Block> {
-        Self::legacy_palette().chain(Self::appended_palette())
+        Self::legacy_palette().chain(Self::appended_palette()).chain(super::technical_blocks::PALETTE)
     }
 
     /// v1.9 Track 1: blocks that joined the palette after its LAN slot codes
@@ -3019,6 +3028,8 @@ impl Block {
             return c.is_replaceable();
         }
         self == Block::AIR
+            || self.is_light()
+            || self == Self::STRUCTURE_VOID
             || self.is_fluid()
             || self.is_fire()
             || self == Block::TALL_GRASS
@@ -3043,12 +3054,12 @@ impl Block {
         (84..=90).contains(&self.0).then(|| (self.0 - 84) as u8)
     }
 
-    /// Whether the crosshair can select this block (anything visible but
-    /// fluids). A Nether portal is met at its thin plane (Java's
+    /// Whether the crosshair can select this block with an empty hand.
+    /// A Nether portal is met at its thin plane (Java's
     /// `NetherPortalBlock.getShape`, v1.0 gap Track 5c).
     #[inline(always)]
     pub fn is_targetable(self) -> bool {
-        self.kind() != RenderKind::Invisible && !self.is_fluid()
+        self.kind() != RenderKind::Invisible && !self.is_fluid() && !self.is_light()
     }
 
     /// Sand, gravel and the dragon egg fall when nothing holds them up.
@@ -3238,6 +3249,7 @@ impl Block {
                         || super::end_blocks::is_end_rod(b)
                         || super::crafter::owns(b.0)
                         || super::command_block::owns(b.0)
+                        || super::technical_blocks::owns(b.0)
                         || super::ice_blocks::owns(b.0)
                     {
                         b.base()
@@ -3831,6 +3843,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         super::crafter::FIRST..=super::crafter::LAST => super::crafter::registry(id),
         // v1.5 Track 4.
         super::command_block::FIRST..=super::command_block::LAST => super::command_block::registry(id),
+        super::technical_blocks::FIRST..=super::technical_blocks::LAST => super::technical_blocks::registry(id),
         super::end_blocks::FIRST..=super::end_blocks::LAST => super::end_blocks::registry(id),
         super::jukebox::FIRST..=super::jukebox::LAST => super::jukebox::registry(id),
         // v1.9 Track 6: the jukebox's `playlist_mode` states.
@@ -4180,6 +4193,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     // a surface to fall through.
     let stained_glass = matches!(id, 624..=639);
     let solid = (matches!(kind, Opaque | Cutout | Shaped)
+        || Block(id).is_barrier()
         || id == 97
         || id == 8128
         || stained_glass
@@ -4427,6 +4441,9 @@ static EMISSION: StateTable<u8> = StateTable::new({
 /// Per-state emission for [`EMISSION`]. A BLD-04f partner glows like its
 /// original, except dry sea pickles (`SeaPickleBlock.isDead`), which don't.
 const fn emission_of(i: usize) -> u8 {
+    if let Some(level) = Block(i as u16).light_level() {
+        return level;
+    }
     let canonical = super::waterlog::canonical(i as u16) as usize;
     if canonical != i {
         return match super::waterlog::family_pair(i as u16) {
@@ -4544,7 +4561,7 @@ const fn opacity_of(i: usize) -> u8 {
         RenderKind::Opaque => 15,
         // Kelp and seagrass dim light like the water they hold.
         _ if super::overworld_blocks::waterlogged(i as u16) => 1,
-        RenderKind::Invisible | RenderKind::Cross | RenderKind::Shaped => 0,
+        RenderKind::Invisible | RenderKind::Undrawn | RenderKind::Cross | RenderKind::Shaped => 0,
         _ if matches!(i, 10 | 98 | 99 | 576..=623 | 624..=639 | 8128) => 0, // glass, beds, stained glass
         _ => 1,                                                             // leaves, water: attenuate skylight too
     }
@@ -4657,6 +4674,7 @@ mod tests {
                         || crate::world::end_blocks::is_end_rod(b)
                         || crate::world::crafter::owns(b.0)
                         || crate::world::command_block::owns(b.0)
+                        || crate::world::technical_blocks::owns(b.0)
                         || crate::world::ice_blocks::owns(b.0)
                     {
                         b.base()
@@ -4680,6 +4698,9 @@ mod tests {
     #[test]
     fn emission_table_matches_base_state_lookup_for_every_state() {
         fn reference(block: Block) -> u8 {
+            if let Some(level) = block.light_level() {
+                return level;
+            }
             let canonical = block.canonical();
             if canonical != block {
                 // A BLD-04f partner glows like its original; a dry sea

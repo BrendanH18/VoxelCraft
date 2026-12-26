@@ -340,7 +340,7 @@ pub(crate) fn movement_speed(kind: MobKind) -> f64 {
         // 0.5; the ravager's 0.3 is its base (`illager::ravager_speed`
         // eases it toward 0.35 with a target).
         K::Vindicator | K::Pillager => f64::from(0.35_f32),
-        K::Evoker | K::Illusioner => 0.5,
+        K::Evoker | K::Illusioner | K::Giant => 0.5,
         K::Ravager => 0.3,
         // R12d: `Enderman.createAttributes`' 0.3F.
         K::Enderman => f64::from(0.3_f32),
@@ -851,7 +851,7 @@ impl Mob {
     fn flee_sun_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> bool {
         let here = self.pos.floor().as_ivec3();
         if self.ai == Ai::Chase
-            || ctx.daylight <= 0.5
+            || !ctx.bright_for_goals()
             || self.fire_left <= 0.0
             || !world.exposed(here)
             || self.equipment.get(crate::entity::equipment::Slot::Head).is_some()

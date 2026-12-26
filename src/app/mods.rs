@@ -526,7 +526,7 @@ impl Game {
             let here = |name| Some((self.dimension, self.agents.players.get(name)?));
             let away = |name| self.levels.iter().find_map(|l| Some((l.dimension, l.players.get(name)?)));
             let (level, pos) = match player.map(|name| here(name).or_else(|| away(name))) {
-                None => (Dimension::Overworld, self.world_spawn.as_dvec3()),
+                None => (self.world_spawn_dimension, self.world_spawn.as_dvec3()),
                 Some(Some((level, bot))) => (level, bot.agent.session.player.pos),
                 Some(None) => (self.host_dimension_now(), self.session.player.pos),
             };
@@ -686,15 +686,8 @@ impl Game {
                     () if self.pads.seated(name) => Kind::Seat,
                     () => Kind::Agent,
                 };
-                // `player_level`, without looking for the player again.
-                let level = match &self.server {
-                    Some(server) => server.lists.op_level(name).unwrap_or(0),
-                    None => {
-                        let access = if bot.lan_guest { self.lan.cheats } else { self.agents.cheats };
-                        voxelcraft::agent::PermissionLevel::guest(self.allow_commands, access).number()
-                    }
-                };
-                Person { id: bot.id, name: name.clone(), kind, permission: level }
+                let permission = self.connected_level(name, bot.lan_guest).number();
+                Person { id: bot.id, name: name.clone(), kind, permission }
             })
             .collect();
         others.sort_by(|a, b| a.name.cmp(&b.name));

@@ -91,7 +91,7 @@ pub enum Command {
     SetBlockDestroy(IVec3, Block),
     /// R15c: `/setblock … keep`: only into an empty block.
     SetBlockKeep(IVec3, Block),
-    Time(f64),
+    Time(TimeSet),
     TimeAdd(i64),
     TimeQuery(TimeQuery),
     /// v1.0 second gap round R15: with Java's optional duration in ticks
@@ -166,9 +166,18 @@ pub enum CartographyAction {
     Lock,
 }
 
+/// A numeric set replaces the clock's total. A time marker advances to
+/// the next occurrence on a clock that has that marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeSet {
+    Absolute(i32),
+    Marker { name: &'static str, tick: i32 },
+}
+
 /// `/time query` targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeQuery {
+    Absolute,
     Daytime,
     Day,
     Gametime,
@@ -628,15 +637,18 @@ pub fn time_argument(token: &str, min: i64) -> Result<i32, String> {
     Ok(ticks as i32)
 }
 
-fn parse_time_fraction(token: &str) -> Result<f64, String> {
-    match token {
-        "day" => Ok(1_000.0 / 24_000.0),
-        "noon" => Ok(0.25),
-        "night" => Ok(13_000.0 / 24_000.0),
-        "midnight" => Ok(0.75),
-        // v1.9 Track 7: `TimeArgument.time(0)`.
-        n => Ok((f64::from(time_argument(n, 0)?) / 24_000.0).rem_euclid(1.0)),
-    }
+fn parse_time_set(token: &str) -> Result<TimeSet, String> {
+    // The four public markers and the two internal markers in day.json.
+    let (name, tick) = match crate::datapack::bare(token) {
+        "day" => ("day", 1000),
+        "noon" => ("noon", 6000),
+        "night" => ("night", 13000),
+        "midnight" => ("midnight", 18000),
+        "wake_up_from_sleep" => ("wake_up_from_sleep", 0),
+        "roll_village_siege" => ("roll_village_siege", 18000),
+        _ => return time_argument(token, 0).map(TimeSet::Absolute),
+    };
+    Ok(TimeSet::Marker { name, tick })
 }
 
 fn common_prefix<'a>(options: impl IntoIterator<Item = &'a str>) -> String {
@@ -680,11 +692,17 @@ pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
             complete_options(&["survival", "creative", "adventure", "spectator"], partial)?
         }
         "difficulty" if stem.len() <= 1 => complete_options(&["peaceful", "easy", "normal", "hard"], partial)?,
+        "dimension" if stem.len() == 1 => {
+            let names: Vec<_> = crate::world::custom_dimension::all().into_iter().map(Dimension::name).collect();
+            complete_options(&names, partial)?
+        }
         "weather" if stem.len() <= 1 => complete_options(&["clear", "rain", "thunder"], partial)?,
         "time" if stem.len() <= 1 => {
             complete_options(&["set", "add", "query", "day", "noon", "night", "midnight"], partial)?
         }
-        "time" if stem.len() == 2 && stem[1] == "query" => complete_options(&["daytime", "day", "gametime"], partial)?,
+        "time" if stem.len() == 2 && stem[1] == "query" => {
+            complete_options(&["daytime", "day", "gametime", "time"], partial)?
+        }
         "locate" if stem.len() <= 1 => complete_options(&["structure", "biome"], partial)?,
         "locate" if stem.len() == 2 && stem[1] == "structure" => {
             complete_options(&crate::commands::locate::STRUCTURES, partial)?
@@ -1088,17 +1106,13 @@ impl Command {
                 Self::SetBlockDestroy(xyz(x, y, z)?.floor().as_ivec3(), block(name)?)
             }
             ["setblock", x, y, z, name, "keep"] => Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), block(name)?),
-            ["time", "set", t] => Self::Time(parse_time_fraction(t)?),
+            ["time", "set", t] | ["time", t] => Self::Time(parse_time_set(t)?),
             // v1.9 Track 7: `TimeArgument.unboundedTime()`.
             ["time", "add", n] => Self::TimeAdd(i64::from(time_argument(n, i64::from(i32::MIN))?)),
+            ["time", "query", "time"] => Self::TimeQuery(TimeQuery::Absolute),
             ["time", "query", "daytime"] => Self::TimeQuery(TimeQuery::Daytime),
             ["time", "query", "day"] => Self::TimeQuery(TimeQuery::Day),
             ["time", "query", "gametime"] => Self::TimeQuery(TimeQuery::Gametime),
-            ["time", "day"] => Self::Time(parse_time_fraction("day")?),
-            ["time", "noon"] => Self::Time(parse_time_fraction("noon")?),
-            ["time", "night"] => Self::Time(parse_time_fraction("night")?),
-            ["time", "midnight"] => Self::Time(parse_time_fraction("midnight")?),
-            ["time", n] => Self::Time(parse_time_fraction(n)?),
             ["weather", "clear"] => Self::Weather(WeatherKind::Clear, None),
             ["weather", "rain"] => Self::Weather(WeatherKind::Rain, None),
             ["weather", "thunder"] => Self::Weather(WeatherKind::Thunder, None),

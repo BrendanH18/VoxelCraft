@@ -274,7 +274,7 @@ impl MapData {
         let scale = 1 << self.scale;
         let px = (pos.x - self.center.x as f64).floor() as i32 / scale + 64;
         let pz = (pos.z - self.center.y as f64).floor() as i32 / scale + 64;
-        let ceiling = self.dimension == Dimension::Nether;
+        let ceiling = self.dimension.has_ceiling();
         let radius = 128 / scale / if ceiling { 2 } else { 1 };
         let mut consecutive = false;
         for x in px - radius + 1..px + radius {
@@ -599,11 +599,15 @@ impl MapStorage {
         };
         for m in v["maps"].as_array()? {
             let id = u32::try_from(m["id"].as_u64()?).ok()?;
+            let Some(dimension) = super::custom_dimension::saved_reference(m["dimension"].as_str()?) else {
+                log::warn!("Skipping map {id} from an unknown dimension");
+                continue;
+            };
             let mut data = MapData::fresh(
                 0,
                 0,
                 m["scale"].as_u64()?.try_into().ok()?,
-                Dimension::from_name(m["dimension"].as_str()?)?,
+                dimension,
                 m["tracking"].as_bool()?,
                 m["unlimited"].as_bool()?,
             );
@@ -793,7 +797,7 @@ impl World {
             // R15c: the columns sampled, for `checkBanners` (not on a
             // ceiling map, whose update never calls it).
             let mut sampled = Vec::new();
-            let nether = self.generator.dimension == Dimension::Nether;
+            let nether = self.generator.dimension.has_ceiling();
             let column = |x: i32, z: i32| {
                 if !self.column_loaded(x, z) {
                     return None;

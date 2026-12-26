@@ -147,8 +147,8 @@ impl super::World {
     /// `/fillbiome` (what `execute if biome` read before v1.7).
     pub fn generated_biome_name(&self, p: IVec3) -> &'static str {
         use super::terrain::Dimension;
-        match self.generator.dimension {
-            Dimension::Overworld => self.generated_biome(p).name(),
+        match self.generator.shape {
+            Dimension::Overworld | Dimension::Custom(_) => self.generated_biome(p).name(),
             Dimension::Nether => self.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
             Dimension::End => self.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
         }

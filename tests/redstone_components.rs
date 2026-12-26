@@ -195,6 +195,131 @@ fn ticks(w: &mut World, n: usize) {
     }
 }
 
+const DOWN: u8 = 5;
+const EAST: u8 = Facing::East as u8;
+
+// In Java 26.4.1, PistonMovingBlockEntity.getCollisionShape keeps the
+// stationary part of the extended base throughout retraction.
+fn check_piston_top(component: Block, facing: u8, supported: bool) {
+    let base = AT + IVec3::Y;
+    let top = base + IVec3::Y;
+    let expected = if supported { component } else { Block::AIR };
+    for sticky in [false, true] {
+        let mut w = world();
+        put(&mut w, base, r::piston(facing, sticky, false));
+        put(&mut w, top, component);
+        put(&mut w, base + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 3);
+        assert_eq!(w.get_block(base), Some(r::piston(facing, sticky, true)));
+        assert_eq!(w.get_block(top), Some(expected), "{}", component.name());
+        assert_eq!(w.redstone_supported(top, component), supported);
+
+        put(&mut w, base + IVec3::Z, Block::AIR);
+        for tick in 1..=3 {
+            w.tick_redstone();
+            if tick == 1 {
+                assert_eq!(w.get_block(base), Some(r::MOVING));
+                assert_eq!(w.redstone_supported(top, component), supported);
+                // Force another neighborChanged while the base is moving.
+                put(&mut w, top + IVec3::X, Block::STONE);
+            }
+            assert_eq!(w.get_block(top), Some(expected), "{} sticky={sticky} tick={tick}", component.name());
+            assert_eq!(w.drops.len(), usize::from(!supported));
+        }
+        assert_eq!(w.get_block(base), Some(r::piston(facing, sticky, false)));
+        put(&mut w, base, Block::AIR);
+        assert_eq!(w.get_block(top), Some(Block::AIR));
+        assert_eq!(w.drops.len(), 1);
+        assert_eq!(w.drops[0].0, top);
+    }
+}
+
+#[test]
+fn piston_retraction_keeps_the_support_each_component_needs() {
+    for component in
+        [r::WIRE, r::STONE_PLATE, r::repeater(Facing::East, 3, false), r::comparator(Facing::East, true, false)]
+    {
+        check_piston_top(component, DOWN, true);
+        // A horizontal base covers the center a plate needs, but leaves
+        // a gap in both the rigid rim for diodes and the full face for dust.
+        check_piston_top(component, EAST, component == r::STONE_PLATE);
+    }
+}
+
+#[test]
+fn retracting_piston_refreshes_the_repeaters_stored_lock() {
+    let mut w = world();
+    let base = AT + IVec3::Y;
+    let top = base + IVec3::Y;
+    put(&mut w, base, r::piston(DOWN, false, false));
+    put(&mut w, base + IVec3::Z, r::REDSTONE_BLOCK);
+    ticks(&mut w, 3);
+    // A map can supply a locked state without a locking side input.
+    // RepeaterBlock.updateShape must recompute it on the update from below.
+    let repeater = r::repeater(Facing::East, 2, false);
+    put(&mut w, top, r::with_lock(repeater, true));
+    assert!(r::is_locked(w.get_block(top).unwrap()));
+    put(&mut w, base + IVec3::Z, Block::AIR);
+    w.tick_redstone();
+    assert_eq!(w.get_block(base), Some(r::MOVING));
+    assert_eq!(w.get_block(top), Some(repeater));
+
+    // A neighbor change after loading the moving block entity still sees
+    // the base, even before the saved movement resumes.
+    let mut loaded = World::new_remote(Arc::new(Generator::new(7)), 2);
+    for (chunk, data) in w.modified_chunks() {
+        loaded.receive_chunk(chunk, data);
+    }
+    loaded.load_redstone(&w.redstone_to_string());
+    loaded.load_automation(&w.automation_to_string());
+    assert_eq!(loaded.get_block(base), Some(r::MOVING));
+    put(&mut loaded, top + IVec3::X, Block::STONE);
+    assert_eq!(loaded.get_block(top), Some(repeater));
+    ticks(&mut loaded, 3);
+    assert_eq!(loaded.get_block(base), Some(r::piston(DOWN, false, false)));
+    assert_eq!(loaded.get_block(top), Some(repeater));
+    assert!(loaded.drops.is_empty());
+}
+
+#[test]
+fn tripwire_hook_only_survives_on_the_back_of_an_extended_piston() {
+    let mut w = world();
+    let back = AT - IVec3::X;
+    let side = AT - IVec3::Z;
+    let far = back - IVec3::X * 2;
+    put(&mut w, AT, r::piston(EAST, false, false));
+    put(&mut w, side, gadgets::hook(Facing::North, false, false));
+    put(&mut w, back, gadgets::hook(Facing::West, false, false));
+    put(&mut w, far - IVec3::X, Block::STONE);
+    put(&mut w, far, gadgets::hook(Facing::East, false, false));
+    put(&mut w, back - IVec3::X, gadgets::TRIPWIRE);
+    let attached = gadgets::hook(Facing::West, true, false);
+    assert_eq!(w.get_block(back), Some(attached));
+    w.trip_sounds.clear();
+
+    put(&mut w, AT + IVec3::Z, r::REDSTONE_BLOCK);
+    ticks(&mut w, 3);
+    assert_eq!(w.get_block(AT), Some(r::piston(EAST, false, true)));
+    assert_eq!(w.get_block(back), Some(attached));
+    assert_eq!(w.get_block(side), Some(Block::AIR));
+    assert_eq!(w.drops.len(), 1);
+    assert_eq!(w.drops[0].0, side);
+
+    put(&mut w, AT + IVec3::Z, Block::AIR);
+    for tick in 1..=3 {
+        w.tick_redstone();
+        if tick == 1 {
+            assert_eq!(w.get_block(AT), Some(r::MOVING));
+            assert!(!w.redstone_supported(side, gadgets::hook(Facing::North, false, false)));
+        }
+        assert_eq!(w.get_block(back), Some(attached));
+        assert_eq!(w.get_block(far), Some(gadgets::hook(Facing::East, true, false)));
+        assert!(w.trip_sounds.is_empty());
+        assert_eq!(w.drops.len(), 1);
+    }
+    assert_eq!(w.get_block(AT), Some(r::piston(EAST, false, false)));
+}
+
 /// Button press lengths and weighted-plate maxima come from the
 /// registration's constructor arguments.
 fn constructor_ints(name: &str) -> Vec<i64> {

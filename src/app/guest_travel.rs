@@ -10,8 +10,8 @@
 //! [`PlayerTrip`] (`ServerPlayer.teleport` and `PlayerList.respawn`, which
 //! take the player out of one `ServerLevel` and add them to another) and
 //! arrives once its destination's ground has loaded. The host's own trips
-//! leave the guests where they are. Split-screen and agent players share
-//! the host's view of the world, so they still travel with the host.
+//! leave the other players where they are. Since v1.15 this includes
+//! controller seats and CLI agents, with the same profiles and trips.
 
 use glam::{DVec3, IVec3};
 use serde_json::json;
@@ -21,11 +21,18 @@ use crate::world::portal::PortalKind;
 use crate::world::terrain::Dimension;
 use voxelcraft::commands::riding::Camera;
 use voxelcraft::entity::PlayerId;
-use voxelcraft::lan::travel;
 
 use super::Game;
 use super::agents::Bot;
 use super::portal_travel::Route;
+
+mod vehicles;
+
+enum GatewayExit {
+    Gone,
+    Waiting,
+    Ready(DVec3),
+}
 
 /// Where a travelling player comes out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,11 +47,34 @@ pub(super) enum TripRoute {
     /// .getPortalDestination` for a player,
     /// `findRespawnPositionAndUseSpawnBlock`).
     Home,
+    /// A living player's blocked home is still on their profile. Continue
+    /// to the shared spawn without trying that home again on this trip.
+    SharedSpawn,
     /// Where a command sent them.
     At { pos: DVec3 },
     /// Where their pearl landed: the teleport's sound and 5 damage on
     /// arrival (`ThrownEnderpearl.onHit`).
     Pearl { pos: DVec3 },
+}
+
+impl Game {
+    /// As on the keyboard, an explicit Overworld destination wins over
+    /// a personal or shared spawn set in another dimension.
+    pub(super) fn dimension_command_trip(&self, name: &str, to: Dimension) -> TripRoute {
+        match to {
+            Dimension::Nether => {
+                TripRoute::Portal(Route::Nether(crate::world::portal::PortalTrip::without_portal(IVec3::new(0, 64, 0))))
+            }
+            Dimension::End => TripRoute::Portal(Route::EndSpawn { vel: DVec3::ZERO }),
+            Dimension::Overworld if self.home_level(name) == to => TripRoute::Home,
+            Dimension::Overworld if self.world_spawn_dimension == to => TripRoute::SharedSpawn,
+            Dimension::Overworld => {
+                let cell = self.world.generator.sibling(to).find_spawn();
+                TripRoute::At { pos: cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) }
+            }
+            Dimension::Custom(_) => TripRoute::At { pos: self.agents.players[name].agent.session.player.pos },
+        }
+    }
 }
 
 /// A player between levels: out of the one it left, not yet in the next.
@@ -53,9 +83,24 @@ pub(super) struct PlayerTrip {
     pub bot: Bot,
     pub to: Dimension,
     pub route: TripRoute,
+    /// Stop client prediction on every departure, even End to End.
+    pub needs_welcome: bool,
+    /// The source still owns a parked vehicle until everyone can arrive.
+    ride: Option<vehicles::Ride>,
     /// Watching the End credits (`showEndCredits`): the trip waits until the
-    /// guest's client has finished them.
-    pub credits: bool,
+    /// guest's client or controller view has finished them.
+    pub credits: Option<super::credits::GuestCredits>,
+}
+
+impl PlayerTrip {
+    /// The profile saves the destination even before arrival.
+    fn retarget(&mut self, to: Dimension, cell: IVec3) {
+        self.to = to;
+        self.bot.dimension = Some(to);
+        let at = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+        self.bot.agent.session.player.pos = at;
+        self.bot.agent.previous_pos = at;
+    }
 }
 
 /// Where a player is.
@@ -67,6 +112,12 @@ pub(super) enum Place {
     Level(usize),
     /// On trip `i`.
     Trip(usize),
+}
+
+/// A missing level has no personal ground to inspect. Load the world
+/// spawn instead, in the level chosen by `respawn_dimension`.
+fn home_ground(bot: &Bot, dimension: Dimension, spawn: IVec3) -> (IVec3, i32) {
+    bot.agent.session.respawn_ground(dimension).unwrap_or((spawn, 0))
 }
 
 /// The first cell of `block` (any Nether portal state for Nether portals)
@@ -87,7 +138,7 @@ fn touching(
 }
 
 impl Game {
-    /// Whether the levels players leave stay loaded, so LAN guests can
+    /// Whether the levels players leave stay loaded, so other players can
     /// play in them: not on a LAN client, nor when the world has nowhere
     /// to save them (as [`Game::switch_dimension`] keeps the level left).
     pub(super) fn keeps_levels(&self) -> bool {
@@ -103,6 +154,16 @@ impl Game {
             return Some(Place::Level(i));
         }
         self.player_trips.iter().position(|t| t.name == name).map(Place::Trip)
+    }
+
+    /// A frame's input runs where its player lives. Between departure and
+    /// arrival there is no world to examine or change on their behalf.
+    pub(super) fn with_player_level<R>(&mut self, name: &str, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        match self.place_of(name)? {
+            Place::Here => Some(f(self)),
+            Place::Level(i) => Some(self.with_level(i, f)),
+            Place::Trip(_) => None,
+        }
     }
 
     /// Whether player `id` is in the level swapped in.
@@ -152,14 +213,18 @@ impl Game {
             .chain(self.player_trips.iter_mut().map(|t| (&t.name, &mut t.bot)))
     }
 
-    /// A LAN guest that leaves the game (or the world closes) while in
+    /// A player that leaves the game (or the world closes) while in
     /// another level or on a trip comes back to the host's list of
     /// profiles, remembering its level ([`super::agents::Bot::dimension`]):
-    /// a traveller at its trip's destination.
+    /// a traveller at its destination, a mounted party back at the entrance.
     pub(super) fn bring_home(&mut self, name: &str) {
+        if let Some(Place::Trip(i)) = self.place_of(name) {
+            self.rollback_ride(i);
+        }
         match self.place_of(name) {
             Some(Place::Here) => {
                 if let Some(bot) = self.agents.players.get_mut(name) {
+                    self.world.cancel_sign_edit(bot.id);
                     bot.agent.disconnect(&self.world, &mut self.mobs.entities);
                 }
             }
@@ -167,6 +232,7 @@ impl Game {
                 let d = self.levels[i].dimension;
                 if let Some(mut bot) = self.levels[i].players.remove(name) {
                     let level = &mut self.levels[i];
+                    level.world.cancel_sign_edit(bot.id);
                     bot.agent.disconnect(&level.world, &mut level.entities);
                     bot.dimension = Some(d);
                     self.agents.players.insert(name.to_owned(), bot);
@@ -183,35 +249,39 @@ impl Game {
         self.refresh_away_ids();
     }
 
-    /// A returning LAN guest whose profile is in another level than the
+    /// A returning player whose profile is in another level than the
     /// host's goes back into it (`PlayerList.placeNewPlayer` reads the
     /// player's `Dimension`). Returns the level it plays in.
     pub(super) fn place_returning_guest(&mut self, name: &str) -> Dimension {
-        let Some(d) = self.agents.players.get(name).and_then(|b| b.dimension) else { return self.dimension };
-        if d == self.dimension {
-            if let Some(bot) = self.agents.players.get_mut(name) {
-                bot.dimension = None;
+        let Some(bot) = self.agents.players.get(name) else { return self.dimension };
+        let d = bot.dimension.unwrap_or(self.dimension);
+        let listen = bot.active && bot.lan_guest;
+        // A login occurs before the next world tick. Capture events even
+        // when the level hasn't yet sent any network snapshots.
+        if d == self.dimension || !self.keeps_levels() || !self.runs_levels() {
+            if listen {
+                self.audio.tap.get_or_insert_with(Vec::new);
             }
-            return self.dimension;
-        }
-        // Without other levels kept, it joins the host's, beside the host
-        // ([`Game::tick_agents`]).
-        if !self.keeps_levels() || !self.runs_levels() {
+            if d == self.dimension {
+                self.agents.players.get_mut(name).unwrap().dimension = None;
+            }
             return self.dimension;
         }
         let i = self.open_level(d);
         if let Some(mut bot) = self.agents.players.remove(name) {
             bot.agent.session.player.vehicle = self.levels[i].entities.resume_vehicle(bot.id);
+            if listen {
+                self.levels[i].tap.get_or_insert_with(Vec::new);
+            }
             self.levels[i].players.insert(name.to_owned(), bot);
         }
         self.refresh_away_ids();
         d
     }
 
-    /// As the host travels from `from` to `to`: the LAN guests playing in
+    /// As the host travels from `from` to `to`: the players playing in
     /// the level left stay in it (`left`, its players), and profiles that
-    /// left the game there keep it as theirs; split-screen and agent
-    /// players come along ([`super::agents::Bot::follows_host`]). Without
+    /// left the game there keep it as theirs. Without
     /// the level left kept (`keep`), everyone comes, as before v1.10. The
     /// players already in the level arrived at play on with the host.
     pub(super) fn part_players(
@@ -225,7 +295,7 @@ impl Game {
             bot.dimension = None;
         }
         for (name, mut bot) in std::mem::take(left) {
-            if keep && bot.active && bot.lan_guest {
+            if keep && bot.active {
                 bot.dimension = Some(from);
                 left.insert(name, bot);
                 continue;
@@ -248,33 +318,61 @@ impl Game {
 
     /// Takes player `name` out of the level swapped in, on a trip to `to`.
     pub(super) fn depart_player(&mut self, name: &str, to: Dimension, route: TripRoute) {
+        self.depart_traveller(name, to, route, None);
+    }
+
+    fn depart_traveller(&mut self, name: &str, to: Dimension, route: TripRoute, ride: Option<vehicles::Ride>) {
+        // Queued actions belong to the level the player is leaving.
+        if self.agents.players.get(name).is_some_and(|b| !b.agent.events.is_empty()) {
+            self.agent_sounds();
+        }
         let Some(mut bot) = self.agents.players.remove(name) else { return };
+        bot.elytra_sound.interrupt();
+        if self.unattended || self.split.follow.iter().any(|n| n == name) {
+            self.sync_listeners();
+        }
         bot.agent.leave_level(&mut self.mobs.entities);
-        self.lan.forget_menu(name);
+        self.world.cancel_sign_edit(bot.id);
+        if bot.lan_guest {
+            self.lan.forget_menu(name);
+        } else {
+            self.pads.forget_menu(name);
+        }
+        bot.clicked_portal = None;
+        bot.gateway = None;
         bot.agent.session.vitals.depart(match route {
             TripRoute::Portal(Route::Nether(_) | Route::NetherAt(..)) => self.gamerules.nether_portal_keeps_fall(),
             TripRoute::At { .. } => true,
             _ => false,
         });
         bot.dimension = Some(to);
-        // Saved where it is going while it waits.
+        // A mounted traveller is saved with the parked vehicle instead.
         let waiting_at = match route {
             TripRoute::Portal(Route::Nether(trip) | Route::NetherAt(_, trip)) => {
-                Some(trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
+                trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
-            TripRoute::Portal(Route::EndSpawn { .. }) => Some(super::portal_travel::end_spawn_arrival()),
-            TripRoute::Portal(Route::At { pos, .. }) | TripRoute::At { pos } | TripRoute::Pearl { pos } => Some(pos),
-            TripRoute::Portal(Route::WorldSpawn { .. }) | TripRoute::Home | TripRoute::Respawn => {
-                let anchor = bot.agent.session.spawn_anchor.filter(|_| to == Dimension::Nether);
-                Some(anchor.unwrap_or(self.world_spawn).as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
+            TripRoute::Portal(Route::EndSpawn { .. }) => super::portal_travel::end_spawn_arrival(),
+            TripRoute::Portal(Route::At { pos, .. }) | TripRoute::At { pos } | TripRoute::Pearl { pos } => pos,
+            TripRoute::Home | TripRoute::Respawn => {
+                let (home, _) = home_ground(&bot, to, self.world_spawn);
+                home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
+            }
+            TripRoute::SharedSpawn | TripRoute::Portal(Route::WorldSpawn { .. }) => {
+                self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
         };
-        if let Some(p) = waiting_at {
-            bot.agent.session.player.pos = p;
-            bot.agent.previous_pos = p;
-        }
+        bot.agent.session.player.pos = waiting_at;
+        bot.agent.previous_pos = waiting_at;
         log::info!("{name} travels to the {}", to.name());
-        self.player_trips.push(PlayerTrip { name: name.to_owned(), bot, to, route, credits: false });
+        self.player_trips.push(PlayerTrip {
+            name: name.to_owned(),
+            bot,
+            to,
+            route,
+            needs_welcome: true,
+            ride,
+            credits: None,
+        });
         self.refresh_away_ids();
     }
 
@@ -286,11 +384,28 @@ impl Game {
         }
         let mut i = 0;
         while i < self.player_trips.len() {
-            if self.player_trips[i].credits {
+            let trip = &self.player_trips[i];
+            if trip.credits.is_some() || trip.ride.is_some_and(|ride| ride.owner != trip.bot.id) {
                 i += 1;
                 continue;
             }
-            let to = self.player_trips[i].to;
+            // A command can change the destination while the player is
+            // watching the credits or waiting for a column to arrive.
+            let trip = &mut self.player_trips[i];
+            let to = match trip.route {
+                TripRoute::Respawn | TripRoute::Home => {
+                    trip.bot.agent.session.respawn_dimension(self.world_spawn_dimension)
+                }
+                TripRoute::SharedSpawn | TripRoute::Portal(Route::WorldSpawn { .. }) => self.world_spawn_dimension,
+                _ => trip.to,
+            };
+            if trip.to != to {
+                let cell = match trip.route {
+                    TripRoute::Respawn | TripRoute::Home => home_ground(&trip.bot, to, self.world_spawn).0,
+                    _ => self.world_spawn,
+                };
+                trip.retarget(to, cell);
+            }
             let arrived = if to == self.dimension {
                 self.arrive_player(i)
             } else {
@@ -306,41 +421,22 @@ impl Game {
     /// Trip `i` arrives in the level swapped in, if its ground has loaded
     /// (held loading meanwhile, as an entity's trip's is).
     fn arrive_player(&mut self, i: usize) -> bool {
+        if let Some(ride) = self.player_trips[i].ride {
+            return self.arrive_riders(i, ride);
+        }
         let route = self.player_trips[i].route;
-        // The respawn point in this level: a charged anchor's in the Nether,
-        // a bed's in the Overworld, else the world spawn.
-        let home = |g: &Self| {
-            let s = &g.player_trips[i].bot.agent.session;
-            match g.dimension {
-                Dimension::Nether => s.spawn_anchor,
-                Dimension::Overworld => s.spawn_bed,
-                Dimension::End => None,
-            }
-            .unwrap_or(g.world_spawn)
-        };
         let (target, r) = match route {
             TripRoute::Portal(route) => self.trip_ground(&route),
-            // Room to stand up beside an anchor.
-            TripRoute::Home if self.dimension == Dimension::Nether => (home(self), 1),
-            TripRoute::Respawn | TripRoute::Home => (home(self), 0),
+            TripRoute::Respawn | TripRoute::Home => {
+                home_ground(&self.player_trips[i].bot, self.dimension, self.world_spawn)
+            }
+            TripRoute::SharedSpawn => (self.world_spawn, 0),
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos.floor().as_ivec3(), 0),
         };
         if !self.ground_loaded(target, r) {
             self.hold_ground(target, r);
             return false;
         }
-        // An anchor in the Nether, else the Overworld's bed or spawn.
-        let at_anchor = match route {
-            TripRoute::Home if self.dimension == Dimension::Nether => {
-                let found = self.world.anchor_respawn(target);
-                if found.is_none() {
-                    self.pass_the_anchor(i);
-                    return false;
-                }
-                found
-            }
-            _ => None,
-        };
         let yaw = self.player_trips[i].bot.agent.session.player.yaw;
         let spectates = self.player_trips[i].bot.agent.session.mode == voxelcraft::rules::GameMode::Spectator;
         let (pos, vel, turn, ticket) = match route {
@@ -361,41 +457,81 @@ impl Game {
                     return false;
                 }
             },
-            TripRoute::Respawn | TripRoute::Home => {
-                (target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, 0.0, None)
+            TripRoute::Home => {
+                // A living player leaving the End keeps a blocked point
+                // and does not spend a charge. Only a death can do that.
+                let session = &mut self.player_trips[i].bot.agent.session;
+                let mode = session.mode;
+                let own = session.resolve_spawn(&mut self.world, false);
+                let pitch = session.take_respawn_pitch();
+                if own.missing_bed {
+                    let trip = &mut self.player_trips[i];
+                    if self.pads.seated(&trip.name) {
+                        trip.bot.view.bar.show(voxelcraft::text::Text::plain(super::dimension::NO_RESPAWN_BLOCK));
+                    } else if let Some(peer) =
+                        self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(trip.name.as_str()))
+                    {
+                        peer.chat(super::dimension::NO_RESPAWN_BLOCK);
+                    }
+                }
+                let (at, facing, pitch) = if let Some(at) = own.position {
+                    (at, own.yaw, pitch)
+                } else if self.dimension == self.world_spawn_dimension {
+                    let (yaw, pitch) = self.world_spawn_rotation();
+                    (self.world_spawn_point(mode), yaw, pitch)
+                } else {
+                    let trip = &mut self.player_trips[i];
+                    trip.route = TripRoute::SharedSpawn;
+                    trip.retarget(self.world_spawn_dimension, self.world_spawn);
+                    return false;
+                };
+                self.player_trips[i].bot.agent.session.player.pitch = pitch;
+                (at, DVec3::ZERO, facing - yaw, None)
             }
+            TripRoute::SharedSpawn => {
+                let (facing, pitch) = self.world_spawn_rotation();
+                let session = &mut self.player_trips[i].bot.agent.session;
+                session.player.pitch = pitch;
+                let mode = session.mode;
+                (self.world_spawn_point(mode), DVec3::ZERO, facing - yaw, None)
+            }
+            TripRoute::Respawn => (target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, 0.0, None),
             TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos, DVec3::ZERO, 0.0, None),
         };
         let trip = self.player_trips.remove(i);
+        self.finish_player_trip(trip, pos, vel, turn, ticket);
+        true
+    }
+
+    fn finish_player_trip(&mut self, trip: PlayerTrip, pos: DVec3, vel: DVec3, turn: f32, ticket: Option<IVec3>) {
+        let route = trip.route;
         let mut bot = trip.bot;
         bot.dimension = self.unattended.then_some(self.dimension);
+        let cli = !bot.lan_guest && !self.pads.seated(&trip.name);
+        bot.agent.session.protected_spawn = self.spawn_protection_for_connection(&trip.name, cli);
         {
             let p = &mut bot.agent.session.player;
             p.pos = pos;
             p.vel = vel;
             p.yaw += turn;
             p.enter_level();
+            self.mobs.entities.seat_player(&self.world, p, bot.id);
         }
+        let pos = bot.agent.session.player.pos;
         bot.agent.previous_pos = pos;
         bot.agent.session.vitals.arrive_at(pos.y);
+        bot.view.arrive();
         bot.portal.arrived();
         bot.screen_respawn = route == TripRoute::Respawn && bot.agent.session.vitals.is_dead();
         let name = trip.name;
+        // The first guest can arrive and play sounds before the network
+        // has ever sent a snapshot for this level.
+        if bot.lan_guest && bot.active {
+            self.audio.tap.get_or_insert_with(Vec::new);
+        }
         self.agents.players.insert(name.clone(), bot);
-        if route == TripRoute::Home {
-            let (at, yaw, missing) = match at_anchor {
-                Some((at, yaw)) => (at, yaw, false),
-                None => self.respawn_point_of(&super::lan::PlayerRef::Agent(name.clone())),
-            };
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                bot.agent.session.player.pos = at;
-                (bot.agent.session.player.yaw, bot.agent.session.player.pitch) = (yaw, 0.0);
-                bot.agent.previous_pos = at;
-                bot.agent.session.vitals.arrive_at(at.y);
-            }
-            if missing && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())) {
-                peer.chat("Your home bed was missing");
-            }
+        if self.unattended || self.split.follow.contains(&name) {
+            self.sync_listeners();
         }
         if let TripRoute::Pearl { pos } = route {
             // As a pearl landing in the player's own level
@@ -410,75 +546,71 @@ impl Game {
         }
         // `teleportCrossDimension`: `resetEmptyTime` in the new level.
         self.empty_time.reset();
-        // The guest's client takes the facing it arrives with.
-        if let (Some(bot), Some(peer)) = (
-            self.agents.players.get(&name),
-            self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())),
-        ) {
+        // A death still has to choose its actual block and facing. Send
+        // that look from peer_respawn, never the look of a waiting body.
+        if route != TripRoute::Respawn
+            && let (Some(bot), Some(peer)) = (
+                self.agents.players.get(&name),
+                self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())),
+            )
+        {
             peer.turn(bot.agent.session.player.yaw, bot.agent.session.player.pitch);
         }
         log::info!("{name} arrived in the {}", self.dimension.name());
         self.refresh_away_ids();
-        true
     }
 
     /// The level of player `name`'s respawn point, for one who leaves the
     /// End alive.
     pub(super) fn home_level(&self, name: &str) -> Dimension {
-        let anchor = self.agents.players.get(name).and_then(|b| b.agent.session.spawn_anchor);
-        travel::respawn_dimension(anchor.is_some())
+        self.agents
+            .players
+            .get(name)
+            .map_or(self.world_spawn_dimension, |b| b.agent.session.respawn_dimension(self.world_spawn_dimension))
     }
 
-    /// `TeleportTransition.missingRespawnBlock`: trip `i`'s anchor is gone,
-    /// empty or boxed in, so it goes on to the Overworld. The anchor stays
-    /// the respawn point.
-    fn pass_the_anchor(&mut self, i: usize) {
-        let trip = &mut self.player_trips[i];
-        trip.to = Dimension::Overworld;
-        trip.bot.dimension = Some(Dimension::Overworld);
-        let at = self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-        trip.bot.agent.session.player.pos = at;
-        trip.bot.agent.previous_pos = at;
-        if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(trip.name.as_str())) {
-            peer.chat("You have no home bed or charged respawn anchor, or it was obstructed");
-        }
-    }
-
-    /// Whether player `id` travels alone when sent to another level: a LAN
-    /// guest, while the levels players leave stay loaded.
+    /// Every active player here travels independently while levels are kept.
     pub(super) fn travels_alone(&self, id: PlayerId) -> bool {
-        id != PlayerId::HOST
-            && self.keeps_levels()
-            && self.agents.players.values().any(|b| b.id == id && b.active && b.lan_guest)
+        id != PlayerId::HOST && self.keeps_levels() && self.agents.players.values().any(|b| b.id == id && b.active)
     }
 
-    /// Sends LAN guest `id` in the level swapped in to `to`.
-    pub(super) fn send_player(&mut self, id: PlayerId, to: Dimension, route: TripRoute) {
+    /// A command can recall several passengers to their original level.
+    /// Rolling back the first passenger restores the whole party, so check
+    /// where each rider actually is when their teleport takes effect.
+    pub(super) fn send_player_to(&mut self, id: PlayerId, to: Dimension, pos: DVec3) {
         let Some(name) = self.agents.players.iter().find(|(_, b)| b.id == id).map(|(n, _)| n.clone()) else { return };
-        if to == self.dimension {
+        if to != self.dimension {
+            self.depart_player(&name, to, TripRoute::At { pos });
             return;
         }
-        self.depart_player(&name, to, route);
+        let bot = self.agents.players.get_mut(&name).unwrap();
+        bot.agent.session.stop_riding(&mut self.mobs.entities);
+        bot.agent.session.teleport_by_command(pos);
+        bot.agent.previous_pos = pos;
+        if bot.lan_guest
+            && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str()))
+        {
+            let player = &bot.agent.session.player;
+            peer.turn(player.yaw, player.pitch);
+        }
     }
 
-    /// v1.10 Track 1: each LAN guest's own portals in the level swapped in,
+    /// Each player's own portals in the level swapped in,
     /// after their move: `entityInside` marks their count (an End gateway
     /// that isn't cooling down lets them in), and `handlePortal` takes them
     /// through once it has run (`Player.getPortalWaitTime`, the
-    /// `players_nether_portal_*_delay` rules). Split-screen and agent
-    /// players go with the host instead.
+    /// `players_nether_portal_*_delay` rules).
     pub(super) fn guest_portals(&mut self) {
         if !self.keeps_levels() {
             return;
         }
-        // v1.14 leftovers: a seat goes only through a gateway it clicked.
-        let goes = |b: &Bot| b.active && (b.lan_guest || b.clicked_portal.is_some() || b.gateway.is_some());
-        let names: Vec<String> = self.agents.players.iter().filter(|(_, b)| goes(b)).map(|(n, _)| n.clone()).collect();
+        let names: Vec<String> = self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, _)| n.clone()).collect();
         // One who left the game since clicked in vain.
         for bot in self.agents.players.values_mut().filter(|b| !b.active) {
             bot.clicked_portal = None;
         }
         let in_end = self.dimension == Dimension::End;
+        let mut vehicles = Vec::new();
         for name in names {
             if self.take_portal_click(&name) {
                 continue;
@@ -489,16 +621,23 @@ impl Game {
             if std::mem::take(&mut bot.credits_pending) {
                 self.depart_player(&name, self.home_level(&name), TripRoute::Home);
                 if let Some(trip) = self.player_trips.last_mut() {
-                    trip.credits = true;
+                    trip.credits = Some(super::credits::GuestCredits::Network);
                 }
                 continue;
             }
-            // A gateway whose exit is still loading.
-            if let Some(entry) = bot.gateway {
-                if self.guest_gateway(&name, entry)
-                    && let Some(bot) = self.agents.players.get_mut(&name)
-                {
-                    bot.gateway = None;
+            // An accepted gateway can come from a pearl while mounted.
+            // Finish it before checking for new vehicle or foot contact.
+            if let Some(entry) = bot.gateway.take() {
+                self.guest_gateway(&name, entry);
+                continue;
+            }
+            // Passengers never enter on foot, even if their own box hits
+            // a gateway or the End exit before their vehicle does.
+            if let Some(id) = bot.agent.session.player.vehicle {
+                bot.portal.process(false, 0);
+                if !vehicles.contains(&id) {
+                    vehicles.push(id);
+                    self.guest_vehicle_portal(id);
                 }
                 continue;
             }
@@ -507,11 +646,8 @@ impl Game {
             let aabb = s.player.collision_shape().aabb(s.player.pos);
             let mut inside = None;
             if touches {
-                if in_end && let Some(cell) = touching(&self.world, aabb, Block::END_GATEWAY, (0.0, 1.0)) {
-                    if let Some(fight) = &mut self.mobs.entities.fight
-                        && !fight.gateway_entities.cooling(cell)
-                    {
-                        fight.gateway_entities.trigger(cell);
+                if let Some(cell) = touching(&self.world, aabb, Block::END_GATEWAY, (0.0, 1.0)) {
+                    if s.sleeping.is_none() && s.player.vehicle.is_none() && self.mobs.entities.gateway_lets_in(cell) {
                         inside = Some((PortalKind::Gateway, cell));
                     }
                 } else if let Some(cell) = touching(&self.world, aabb, Block::END_PORTAL, (6.0 / 16.0, 0.75)) {
@@ -519,6 +655,17 @@ impl Game {
                     // who hasn't seen the credits gets them at once.
                     if in_end && !bot.seen_credits {
                         bot.seen_credits = true;
+                        if !bot.lan_guest {
+                            // A CLI agent has no screen or button to skip
+                            // the roll. Only a controller's own view waits.
+                            self.depart_player(&name, self.home_level(&name), TripRoute::Home);
+                            if self.pads.seated(&name)
+                                && let Some(trip) = self.player_trips.last_mut().filter(|t| t.name == name)
+                            {
+                                trip.credits = Some(super::credits::GuestCredits::Controller(0.0));
+                            }
+                            continue;
+                        }
                         bot.credits_pending = true;
                         bot.agent.hold(Default::default(), false, false);
                         if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str()))
@@ -558,37 +705,31 @@ impl Game {
                     self.depart_player(&name, Dimension::End, TripRoute::Portal(Route::EndSpawn { vel }));
                 }
                 PortalKind::Gateway => {
-                    if !self.guest_gateway(&name, entry)
-                        && let Some(bot) = self.agents.players.get_mut(&name)
-                    {
-                        bot.gateway = Some(entry);
-                    }
+                    self.guest_gateway(&name, entry);
                 }
             }
         }
     }
 
-    /// `EndGatewayBlock.getPortalDestination` for guest `name`: within the
-    /// End to the exit of the gateway at `entry`, keeping motion and
-    /// facing. Returns false while the exit's ground is still loading (a
-    /// `PORTAL` ticket there loads it, as the host's `Arrival::Gateway`
-    /// waits), true once through or if the gateway went.
+    /// The guest stays in this level and keeps motion and facing. A valid
+    /// destination returns true even while its ticket loads the ground.
     pub(super) fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
-        let alive = self.agents.players.get(name).is_some_and(|b| !b.agent.session.vitals.is_dead());
-        if !alive || self.dimension != Dimension::End || self.world.get_block(entry) != Some(Block::END_GATEWAY) {
-            return true;
-        }
-        let Some(at) = self.gateway_exit(entry) else {
-            let Some(fight) = &self.mobs.entities.fight else { return true };
-            let target = fight
-                .gateway_exit(entry)
-                .or_else(|| self.world.return_gateway_exit(entry))
-                .or_else(|| self.world.find_gateway_exit(entry).map(|f| f.exit));
-            let Some(target) = target else { return true };
-            self.place_portal_ticket(target);
+        let Some(bot) = self.agents.players.get(name) else { return false };
+        if bot.agent.session.vitals.is_dead() || bot.agent.session.sleeping.is_some() {
             return false;
+        }
+        let at = match self.guest_gateway_exit(entry) {
+            GatewayExit::Gone => return false,
+            GatewayExit::Waiting => {
+                if let Some(bot) = self.agents.players.get_mut(name) {
+                    bot.gateway = Some(entry);
+                }
+                return true;
+            }
+            GatewayExit::Ready(at) => at,
         };
         if let Some(bot) = self.agents.players.get_mut(name) {
+            bot.gateway = None;
             bot.agent.session.stop_riding(&mut self.mobs.entities);
             bot.agent.session.player.pos = at;
             bot.agent.previous_pos = at;
@@ -598,11 +739,22 @@ impl Game {
         true
     }
 
+    fn guest_gateway_exit(&mut self, entry: IVec3) -> GatewayExit {
+        let Some((exit, kind)) = self.gateway_destination(entry) else { return GatewayExit::Gone };
+        if !self.world.ground_loaded(exit, kind.radius()) {
+            self.place_portal_ticket(exit);
+            return GatewayExit::Waiting;
+        }
+        GatewayExit::Ready(self.finish_gateway(exit, kind))
+    }
+
     /// A guest's client has finished the End credits (`PERFORM_RESPAWN`
     /// after `WinScreen`): their trip home goes on.
     pub(super) fn credits_done(&mut self, name: &str) {
-        if let Some(trip) = self.player_trips.iter_mut().find(|t| t.name == name) {
-            trip.credits = false;
+        if let Some(trip) = self.player_trips.iter_mut().find(|t| t.name == name)
+            && trip.credits == Some(super::credits::GuestCredits::Network)
+        {
+            trip.credits = None;
         }
     }
 
@@ -611,10 +763,10 @@ impl Game {
     /// (`PlayerList.respawn`). Returns whether it left.
     pub(super) fn respawn_elsewhere(&mut self, name: &str) -> bool {
         let Some(bot) = self.agents.players.get(name) else { return false };
-        if !bot.lan_guest || !self.keeps_levels() || !bot.agent.session.vitals.is_dead() {
+        if !self.keeps_levels() || !bot.agent.session.vitals.is_dead() {
             return false;
         }
-        let to = travel::respawn_dimension(bot.agent.session.spawn_anchor.is_some());
+        let to = bot.agent.session.respawn_dimension(self.world_spawn_dimension);
         if to == self.dimension {
             return false;
         }
@@ -633,7 +785,7 @@ impl Game {
             };
             let send = |g: &mut Self| {
                 let ok = g.agents.players.get(&name).is_some_and(|b| {
-                    b.active && b.lan_guest && !b.agent.session.vitals.is_dead() && b.agent.session.sleeping.is_none()
+                    b.active && !b.agent.session.vitals.is_dead() && b.agent.session.sleeping.is_none()
                 });
                 if ok && to != g.dimension {
                     g.depart_player(&name, to, TripRoute::Pearl { pos });
