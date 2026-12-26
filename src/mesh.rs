@@ -2922,10 +2922,9 @@ mod tests {
         assert_eq!(tint_of(&m, side.1), None);
     }
 
-    /// The chunk [`without_a_pack_chunks_mesh_as_before`] hashes: every
-    /// other block state the game has, side by side in fourteen layers (so
-    /// fences, walls, panes, wire and vines stand among neighbours), and
-    /// its mesh's FNV-1a hash with its quad count.
+    /// Sample named built-in states in ID order, side by side in fourteen
+    /// layers so fences, walls, panes, wire and vines have neighbours.
+    /// Hash the mesh words with FNV-1a and count the quads.
     fn no_pack_mesh_hash() -> (u64, usize) {
         use crate::world::redstone_order::flags::*;
         let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
@@ -2945,6 +2944,11 @@ mod tests {
         for (cell, b) in cells.iter().zip(states.iter().step_by(step)) {
             world.edit_exact_flags(*cell, *b, quiet);
         }
+        // Check after the last write. A later neighbour used to change
+        // thousands of already written cells even with UPDATE_KNOWN_SHAPE.
+        for (cell, b) in cells.iter().zip(states.iter().step_by(step)) {
+            assert_eq!(world.get_block(*cell), Some(*b), "state at {cell}");
+        }
         let input = world.mesh_input(glam::IVec3::new(0, 2, 0));
         let m = build(&input, &mut Region::default());
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -2959,11 +2963,10 @@ mod tests {
         (hash, m.quads.len())
     }
 
-    /// v1.8 Track 3 (DEF-05): with no resource pack a chunk meshes bit for
-    /// bit as it did before pack models reached the neighbour-shaped
-    /// blocks, tints, emission and the ambient occlusion flag. The hash is
-    /// the one commit 02c36436 (the commit before this track) gives for
-    /// this same chunk.
+    /// v1.8 Track 3 (DEF-05): pin the mesh with no resource pack, including
+    /// neighbour-shaped blocks, tints, emission and ambient occlusion.
+    /// The first baseline came from 02c36436. See [`NO_PACK_MESH`] for
+    /// changes to the sample and the expected mesh since then.
     #[test]
     fn without_a_pack_chunks_mesh_as_before() {
         let got = no_pack_mesh_hash();
@@ -2997,8 +3000,11 @@ mod tests {
     /// over 127,356 quads). After the tracks the old upper half of tall dry
     /// grass draws nothing and left the sampled states, a cactus takes Java's
     /// model, and monster and trial spawners Java's inner bars (before:
-    /// `0x7707_5408_c13a_0f18` over 127,360 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x5b9b_bea5_495c_31e8, 127_296);
+    /// `0x7707_5408_c13a_0f18` over 127,360 quads). v1.15 honours
+    /// UPDATE_KNOWN_SHAPE. The v1.14 writer changed 4,740 of the 12,600
+    /// states (hash `0x5b9b_bea5_495c_31e8` over 127,296 quads). Given
+    /// the requested states directly, the v1.14 mesher gives this result.
+    const NO_PACK_MESH: (u64, usize) = (0xe24a_8fb0_a3e3_eabe, 133_013);
 
     /// The sea is drawn in patches of four by four cells, but cell by cell
     /// under ice and against glass, which are sorted by the cell. The top of
@@ -3791,16 +3797,21 @@ mod tests {
 
     #[test]
     fn invisible_map_blocks_draw_only_their_water_and_leave_neighbour_faces() {
-        for block in [Block::BARRIER, Block::LIGHT, Block::STRUCTURE_VOID] {
+        use crate::commands::blocks::with_property;
+
+        // These high IDs fall outside the no-pack sample. Exercise all
+        // sixteen light levels with and without water.
+        let lights = (0..16).map(|level| with_property(Block::LIGHT, "level", &level.to_string()).unwrap());
+        let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
+        for block in [Block::BARRIER, Block::STRUCTURE_VOID].into_iter().chain(lights) {
             let dry = mesh_blocks(&[([5, 5, 5], block), ([6, 5, 5], Block::STONE)]);
             assert_eq!(dry.quads.len(), 6, "{block:?}");
-            assert_eq!(dry.pass_quads(OPAQUE), 6);
-        }
-        let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
-        for block in [Block::BARRIER, Block::LIGHT] {
-            let wet = mesh_blocks(&[([5, 5, 5], block.with_water(true))]);
-            assert_eq!(wet.quads.len(), water.quads.len());
-            assert_eq!(wet.pass_quads(TRANSLUCENT) as usize, water.quads.len());
+            assert_eq!(dry.face_quads[OPAQUE], [1; 6], "{block:?}");
+            if block != Block::STRUCTURE_VOID {
+                let wet = mesh_blocks(&[([5, 5, 5], block.with_water(true))]);
+                assert_eq!(wet.quads.len(), water.quads.len(), "{block:?}");
+                assert_eq!(wet.face_quads, water.face_quads, "{block:?}");
+            }
         }
     }
 
