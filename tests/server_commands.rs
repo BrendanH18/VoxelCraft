@@ -2,6 +2,8 @@
 //! built on them, run in a headless game. Messages come from the 26.3
 //! client's `en_us.json`; see
 //! `docs/verification/2026-12-03-v1.4-track-5-commands.md`.
+mod common;
+
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -329,6 +331,38 @@ fn clone_reports_its_final_writes_after_clearing_barriers_and_copying_timers() {
         g.world.tick_redstone();
     }
     assert_eq!(g.world.get_block(IVec3::new(1, 150, 4)), Some(voxelcraft::world::composter::state(8)));
+}
+
+#[test]
+fn a_strict_wall_copy_keeps_its_post_setting_until_a_neighbour_update() {
+    use glam::IVec2;
+    use voxelcraft::world::{region::RegionStore, wall_states};
+
+    let root = common::world_dir("commands", "strict-wall");
+    let mut g = Game::new();
+    let (store, _) = RegionStore::open(root.join("regions"), true).unwrap();
+    g.world.attach_regions(store, Some(Default::default()), 0, true);
+    let raised = Block::COBBLESTONE_WALL.with_water(true);
+    let lowered = wall_states::with_up(raised, false);
+    let walls = |g: &Game| [2, 6, 10].map(|x| g.world.get_block(IVec3::new(x, 150, 2)).unwrap());
+    // An isolated wall normally has its post up. Only the ordinary
+    // clone should recalculate it here.
+    g.ok("setblock 2 150 2 cobblestone_wall[up=false,waterlogged=true] strict");
+    g.ok("clone 2 150 2 2 150 2 6 150 2 strict");
+    g.ok("clone 2 150 2 2 150 2 10 150 2");
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+    g.ok("setblock 7 150 2 stone strict");
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+
+    g.world.unload_test_column(IVec2::ZERO);
+    g.world.flush_regions().unwrap();
+    assert!(!g.world.is_loaded(IVec3::new(6, 150, 2)));
+    g.world.load_test_column(IVec2::ZERO, 64);
+    assert_eq!(walls(&g), [lowered, lowered, raised]);
+    g.ok("setblock 7 150 2 air");
+    assert_eq!(walls(&g), [lowered, raised, raised]);
+    drop(g);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

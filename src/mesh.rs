@@ -3760,6 +3760,36 @@ mod tests {
     }
 
     #[test]
+    fn all_structure_modes_and_jigsaw_orientations_draw_their_marked_faces() {
+        use crate::commands::blocks::with_property;
+        use crate::world::{crafter::ORIENTATIONS, technical_blocks::t};
+
+        let check = |block: Block, layers: [u16; 6]| {
+            let m = mesh_blocks(&[([5, 5, 5], block)]);
+            assert_eq!(m.face_quads[OPAQUE], [1; 6], "{block:?}");
+            assert_eq!(m.quads.len(), 6);
+            for q in m.quads {
+                let face = (q[0] >> 18 & 7) as usize;
+                assert_eq!(quad_layer(q), layers[face], "{block:?} face {face}");
+            }
+        };
+        for (i, mode) in ["save", "load", "corner", "data"].into_iter().enumerate() {
+            let block = with_property(Block::STRUCTURE_BLOCK, "mode", mode).unwrap();
+            check(block, [t::STRUCTURE + i as u16; 6]);
+        }
+        let face = |dir: &str| ["east", "west", "up", "down", "south", "north"].iter().position(|&n| n == dir).unwrap();
+        for orientation in ORIENTATIONS {
+            let block = with_property(Block::JIGSAW, "orientation", orientation).unwrap();
+            let (front, top) = orientation.split_once('_').unwrap();
+            let mut layers = [t::SIDE; 6];
+            layers[face(front)] = t::FRONT;
+            layers[face(front) ^ 1] = t::BACK;
+            layers[face(top)] = t::TOP;
+            check(block, layers);
+        }
+    }
+
+    #[test]
     fn invisible_map_blocks_draw_only_their_water_and_leave_neighbour_faces() {
         for block in [Block::BARRIER, Block::LIGHT, Block::STRUCTURE_VOID] {
             let dry = mesh_blocks(&[([5, 5, 5], block), ([6, 5, 5], Block::STONE)]);
