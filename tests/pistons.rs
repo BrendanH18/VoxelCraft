@@ -317,13 +317,16 @@ fn coral_losing_water_to_a_piston_has_a_death_tick() {
             (w, O + IVec3::X)
         };
         let fan = q + IVec3::Z;
-        put(&mut w, fan - IVec3::Y, Block::STONE);
+        // Slime would drag a stone support away and break the fan
+        // immediately. Isolate the loss of water from loss of support.
+        put(&mut w, fan - IVec3::Y, Block::OBSIDIAN);
         put(&mut w, fan, live);
         assert!(w.get_block(q).unwrap().holds_water());
         put(&mut w, O - IVec3::X, r::REDSTONE_BLOCK);
         ticks(&mut w, 59);
-        assert!(!w.get_block(q).unwrap().holds_water());
-        assert_eq!(w.get_block(fan), Some(live));
+        assert_eq!(w.get_block(fan - IVec3::Y), Some(Block::OBSIDIAN));
+        assert_eq!(w.get_block(q), Some(if vacated { Block::AIR } else { r::piston_head(EAST, false) }));
+        assert_eq!(w.get_block(fan), Some(live), "vacated={vacated}");
         ticks(&mut w, 42);
         assert_eq!(w.get_block(fan), Some(coral(2, 0, true)), "vacated={vacated}");
     }
