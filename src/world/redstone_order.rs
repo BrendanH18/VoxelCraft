@@ -264,6 +264,9 @@ impl World {
     fn run_neighbor_changed(&mut self, p: IVec3) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Neighbor(p, b));
+        if b == Block::WATER {
+            return self.start_water_column(p);
+        }
         if super::frosted_ice::owns(b.0) {
             self.frosted_ice_neighbor_changed(p, self.redstone.order.changed);
             return;

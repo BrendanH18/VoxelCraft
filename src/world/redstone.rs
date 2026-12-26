@@ -93,6 +93,9 @@ pub fn door_sound_event(b: Block, open: bool) -> Option<&'static str> {
 /// The block a scheduled tick is keyed by: the redstone, rail or gadget
 /// family, or the plain base block (bells, composters).
 pub(super) fn family(b: Block) -> Block {
+    if b.is_water() {
+        return if super::bubble::is_column(b) { super::bubble::UP } else { Block::WATER };
+    }
     if let Some(copper) = super::copper::unstaged(b) {
         return copper;
     }
@@ -996,6 +999,9 @@ impl World {
     }
 
     fn scheduled_tick_dispatch(&mut self, p: IVec3, b: Block) {
+        if b.is_water() {
+            return self.update_column(p);
+        }
         if self.sculk_scheduled_tick(p, b) {
             return;
         }
@@ -1709,6 +1715,8 @@ impl World {
                         && seq >= 0
                         && ((1100..=1599).contains(&family)
                             || matches!(family, 226 | 249 | 904)
+                            || family == i64::from(Block::WATER.0)
+                            || family == i64::from(super::bubble::UP.0)
                             || u16::try_from(family).is_ok_and(|f| super::lightning::rod(Block(f)).is_some())
                             || family == i64::from(super::frog_blocks::FROGSPAWN.0)
                             || family == i64::from(super::sniffer_egg::EGG.0)
@@ -1915,6 +1923,12 @@ impl World {
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
     pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
+        if b == Block::WATER && toward == IVec3::NEG_Y {
+            return self.start_water_column(p);
+        }
+        if super::bubble::is_column(b) {
+            return self.column_shape_update(p, toward);
+        }
         if self.growth_shape_update(p, b, toward, flags, limit) {
             return;
         }
@@ -2066,6 +2080,9 @@ impl World {
 
     /// `BlockBehaviour.onPlace` for `new`, called for every state change.
     pub(super) fn redstone_on_place(&mut self, p: IVec3, old: Block, new: Block) {
+        if new == Block::WATER {
+            return self.start_water_column(p);
+        }
         if !self.remote
             && let Some(shelf) = super::wood::shelves::shelf(new)
         {

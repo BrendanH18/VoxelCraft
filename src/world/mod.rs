@@ -2095,7 +2095,7 @@ impl World {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });
         }
         if changed {
-            self.growth_placed_by_command(p);
+            self.update_command_shapes(p);
         }
         changed
     }
@@ -2208,11 +2208,8 @@ impl World {
         // the source so neither off-cell drops nor stored XP escape.
         let side_effects = flags & redstone_order::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
         self.track_jukebox(p, old, block, side_effects);
-        if update_shapes {
-            if old != block {
-                self.scaffolding_changed(p);
-            }
-            self.bubble_changed(p, old, block);
+        if update_shapes && old != block {
+            self.scaffolding_changed(p);
         } else if on_place && old != block && scaffolding::is_scaffolding(block) {
             self.schedule_redstone(p, 1, 0);
         }

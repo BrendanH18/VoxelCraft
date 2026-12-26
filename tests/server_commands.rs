@@ -332,6 +332,57 @@ fn clone_reports_its_final_writes_after_clearing_barriers_and_copying_timers() {
 }
 
 #[test]
+fn setblock_rechecks_a_supplied_column_unless_the_write_is_strict() {
+    use voxelcraft::world::bubble::UP;
+    let mut g = Game::new();
+    g.ok("setblock 1 150 1 bubble_column[drag=false]");
+    g.ok("setblock 1 150 3 bubble_column[drag=false] strict");
+    let cells = |g: &Game| [1, 3].map(|z| g.world.get_block(IVec3::new(1, 150, z)).unwrap());
+    for _ in 0..4 {
+        g.world.tick_redstone();
+    }
+    assert_eq!(cells(&g), [UP, UP]);
+    g.world.tick_redstone();
+    assert_eq!(cells(&g), [Block::WATER, UP]);
+}
+
+#[test]
+fn cloned_water_and_bubble_columns_keep_their_remaining_block_ticks_on_reload() {
+    use voxelcraft::world::bubble::{DOWN, UP};
+
+    let mut g = Game::new();
+    let tick = |g: &mut Game, n| {
+        for _ in 0..n {
+            g.world.tick_redstone();
+        }
+    };
+    let cells = |g: &Game| [1, 2, 3].map(|z| g.world.get_block(IVec3::new(1, 150, z)).unwrap());
+    g.ok("setblock 1 149 1 soul_sand");
+    g.ok("setblock 1 150 1 water");
+    tick(&mut g, 7);
+    g.ok("clone 1 149 1 1 150 1 1 149 2 strict");
+    // A normal copy starts its own 20-tick delay before copyAreaFrom.
+    g.ok("clone 1 149 1 1 150 1 1 149 3");
+    let saved = g.world.redstone_to_string();
+    g.world.load_redstone(&saved);
+    tick(&mut g, 12);
+    assert_eq!(cells(&g), [Block::WATER; 3]);
+    tick(&mut g, 1);
+    assert_eq!(cells(&g), [UP, UP, Block::WATER]);
+    tick(&mut g, 7);
+    assert_eq!(cells(&g), [UP; 3]);
+    g.ok("setblock 1 149 1 magma_block");
+    tick(&mut g, 2);
+    g.ok("clone 1 149 1 1 150 1 1 149 2 strict");
+    let saved = g.world.redstone_to_string();
+    g.world.load_redstone(&saved);
+    tick(&mut g, 2);
+    assert_eq!(cells(&g), [UP; 3]);
+    tick(&mut g, 1);
+    assert_eq!(cells(&g), [DOWN, DOWN, UP]);
+}
+
+#[test]
 fn cloning_a_path_checks_the_roof_that_replaces_the_barrier() {
     let mut g = Game::new();
     g.ok("setblock 1 150 1 dirt_path");

@@ -820,18 +820,6 @@ impl World {
         true
     }
 
-    /// `Block.updateFromNeighbourShapes` for the same blocks: a command that
-    /// puts a cactus or a path where it can't stay has it go on its tick.
-    pub(super) fn growth_placed_by_command(&mut self, p: IVec3) {
-        for d in [IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_Y, IVec3::Y] {
-            let Some(b) = self.get_block(p) else { return };
-            let flags = super::redstone_order::flags::UPDATE_CLIENTS;
-            if !self.growth_shape_update(p, b, d, flags, super::redstone_order::SHAPE_UPDATE_LIMIT) {
-                return;
-            }
-        }
-    }
-
     /// Brightness for growth rules on the gameplay light arrays (block light
     /// and propagated skylight), not the heightmap. `darkened` selects Java's
     /// `getMaxLocalRawBrightness(p)`, which subtracts the time-of-day and

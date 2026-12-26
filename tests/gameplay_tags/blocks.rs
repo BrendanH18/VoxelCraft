@@ -144,10 +144,14 @@ fn bubble_columns_seed_propagate_and_collapse_when_the_base_changes() {
                 for y in 0..3 {
                     w.set_block(p + IVec3::Y * y, Block::WATER);
                 }
-                w.tick_fluids(0.25);
+                for _ in 0..20 {
+                    w.tick_redstone();
+                }
                 assert_eq!(w.get_block(p + IVec3::Y * 2), Some(column.unwrap_or(Block::WATER)), "{base:?}");
                 w.set_block(p - IVec3::Y, Block::GLASS);
-                w.tick_fluids(0.25);
+                for _ in 0..5 {
+                    w.tick_redstone();
+                }
                 assert_eq!(w.get_block(p + IVec3::Y), Some(Block::WATER));
             }
         },

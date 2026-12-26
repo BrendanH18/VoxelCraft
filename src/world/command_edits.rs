@@ -5,7 +5,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::Block;
-use super::redstone_order::flags;
+use super::redstone_order::{SHAPE_UPDATE_LIMIT, UPDATE_SHAPE_ORDER, flags};
 use super::wood::entities::SignEntity;
 use super::workstations::BannerEntity;
 use crate::inventory::Stack;
@@ -90,6 +90,21 @@ impl World {
         Some(PreviousBlock { block, pending })
     }
 
+    /// `Block.updateFromNeighbourShapes` checks the placed block itself.
+    /// A cactus or path that cannot stay breaks on its tick. A supplied
+    /// bubble column always gets a check from below, even over a valid base.
+    pub(super) fn update_command_shapes(&mut self, p: IVec3) {
+        for d in UPDATE_SHAPE_ORDER {
+            let Some(b) = self.get_block(p) else { return };
+            if super::bubble::is_column(b) {
+                return self.column_shape_update(p, IVec3::NEG_Y);
+            }
+            if !self.growth_shape_update(p, b, d, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT) {
+                return;
+            }
+        }
+    }
+
     /// Writes one cell exactly as given, without neighbour updates
     /// (`UPDATE_CLIENTS | UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`): a replaced
     /// container's contents are lost. `strict` also skips shape updates.
@@ -102,7 +117,7 @@ impl World {
             if strict { flags::STRICT } else { flags::UPDATE_CLIENTS | flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS };
         let changed = self.edit_exact_flags(p, block, flags);
         if changed && !strict {
-            self.growth_placed_by_command(p);
+            self.update_command_shapes(p);
         }
         changed
     }
@@ -141,7 +156,7 @@ impl World {
     /// Unlike commands, it does not run the old block's removal callback
     /// after the whole structure is in place.
     pub(crate) fn updated_by_template(&mut self, p: IVec3) {
-        self.growth_placed_by_command(p);
+        self.update_command_shapes(p);
         let Some(now) = self.get_block(p) else { return };
         self.update_neighbors_from(p, now);
         self.settle(p);

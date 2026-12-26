@@ -10,9 +10,9 @@
 //!
 //! A column starts in a water source directly above soul sand or a magma
 //! block and runs up through every water source (or column cell) above it.
-//! Any change to a cell queues it and the cell above; the queue is worked
-//! once per fluid tick (0.25 s, Java's five-tick delay), re-deriving the whole
-//! chain from its base so a broken base turns the column back into water.
+//! In Java 26.4.1, the water schedules a block tick 20 ticks after it
+//! finds a base. A change to an existing column can schedule a five-tick
+//! correction. Generated seeds and older saves use the fluid queue.
 //!
 //! Entities inside a column are pushed along `y` by [`push`]; the caps are the
 //! familiar ones (up 0.7 inside and 1.8 at the surface, down 0.3 inside and
@@ -54,9 +54,11 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
 /// The column a block below starts, if any (`BubbleColumnBlock.getColumnState`).
 pub fn column_above(below: Block) -> Option<Block> {
     // A column extends itself first. Up wins if a pack names a base in both tags.
-    if is_column(below) {
-        Some(below)
-    } else if block_or(BlockTag::EnablesBubbleColumnPushUp, below, || below == Block::SOUL_SAND) {
+    if is_column(below) { Some(below) } else { base_column(below) }
+}
+
+fn base_column(below: Block) -> Option<Block> {
+    if block_or(BlockTag::EnablesBubbleColumnPushUp, below, || below == Block::SOUL_SAND) {
         Some(UP)
     } else if block_or(BlockTag::EnablesBubbleColumnDragDown, below, || below == Block::MAGMA) {
         Some(DOWN)
@@ -138,16 +140,28 @@ pub fn seeds(data: &super::chunk::ChunkData, origin: IVec3) -> Vec<IVec3> {
 }
 
 impl World {
-    /// A cell changed from `old` to `new`: queue the column work it implies.
-    pub(super) fn bubble_changed(&mut self, p: IVec3, old: Block, new: Block) {
-        let relevant = |b: Block| can_exist_in(b) || column_above(b).is_some();
-        if relevant(old) || relevant(new) {
-            self.fluids.bubbles.insert(p);
-            self.fluids.bubbles.insert(p + IVec3::Y);
+    /// LiquidBlock.tryScheduleBubbleBlockColumn runs for a placed source,
+    /// a neighbour notification or a shape update from directly below.
+    /// Known shapes still run onPlace. The base has no such callback.
+    pub(super) fn start_water_column(&mut self, p: IVec3) {
+        if !self.remote && self.get_block(p - IVec3::Y).and_then(base_column).is_some() {
+            self.schedule_redstone(p, 20, 0);
         }
     }
 
-    /// Works the queued cells (see the module docs).
+    /// BubbleColumnBlock.updateShape. The top cell can extend into a new
+    /// source. Removing or replacing a base affects the cell above it.
+    pub(super) fn column_shape_update(&mut self, p: IVec3, toward: IVec3) {
+        if !self.remote
+            && (toward == IVec3::NEG_Y
+                || (toward == IVec3::Y && self.get_block(p + IVec3::Y) == Some(Block::WATER))
+                || self.get_block(p - IVec3::Y).is_some_and(|b| column_above(b).is_none()))
+        {
+            self.schedule_redstone(p, 5, 0);
+        }
+    }
+
+    /// Generated seeds and columns queued by older saves.
     pub(super) fn tick_bubbles(&mut self) {
         if self.fluids.bubbles.is_empty() {
             return;
@@ -171,7 +185,7 @@ impl World {
 
     /// Re-derives the chain of water sources and column cells that starts at
     /// `start` from the block below it.
-    fn update_column(&mut self, start: IVec3) {
+    pub(super) fn update_column(&mut self, start: IVec3) {
         if !self.get_block(start).is_some_and(can_exist_in) {
             return;
         }
@@ -179,8 +193,14 @@ impl World {
         let want = column_above(below).unwrap_or(Block::WATER);
         let mut p = start;
         while let Some(b) = self.get_block(p).filter(|&b| can_exist_in(b)) {
-            if b != want {
-                self.edit_exact(p, want, false);
+            if b == want {
+                // Java always tries the cell above the ticked one, then
+                // stops at the first unchanged cell.
+                if p != start {
+                    break;
+                }
+            } else if !self.edit_exact_flags(p, want, super::redstone_order::flags::UPDATE_CLIENTS) {
+                break;
             }
             p += IVec3::Y;
         }

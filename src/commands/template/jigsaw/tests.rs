@@ -134,6 +134,44 @@ fn jigsaw_named_start_rotates_joins_ignores_markers_and_falls_back_at_depth() {
 }
 
 #[test]
+fn jigsaw_water_checks_its_base_but_a_known_shape_base_skips_existing_water() {
+    use crate::world::bubble;
+    let spring = r#"{
+      size:[1,3,1],palette:[
+        {Name:"minecraft:jigsaw",Properties:{orientation:"down_north"}},
+        {Name:"minecraft:soul_sand"},
+        {Name:"minecraft:water",Properties:{level:"0"}}],
+      blocks:[
+        {pos:[0,0,0],state:0,nbt:{name:"demo:start",final_state:"minecraft:stone"}},
+        {pos:[0,1,0],state:1},
+        {pos:[0,2,0],state:2}
+      ]}"#;
+    let pool = pool(single("spring"), "empty");
+    with_pack("spring", &[("root", pool)], &[("spring", spring)], |s| {
+        for (command, existing, after) in [
+            ("place template demo:spring 7 89 7 none none 1.0 0 strict", false, Block::WATER),
+            ("place jigsaw demo:root demo:start 1", true, Block::WATER),
+            ("place jigsaw demo:root demo:start 1", false, bubble::UP),
+        ] {
+            let w = &mut *s.levels[0].world;
+            let top = POS + IVec3::Y;
+            w.place_by_command(POS, Block::STONE, true);
+            w.place_by_command(top, if existing { Block::WATER } else { Block::AIR }, true);
+            let reply = run(s, command);
+            assert!(reply.errors.is_empty(), "{command}: {reply:?}");
+            let w = &mut *s.levels[0].world;
+            assert_eq!(w.get_block(POS), Some(Block::SOUL_SAND));
+            for _ in 0..19 {
+                w.tick_redstone();
+            }
+            assert_eq!(w.get_block(top), Some(Block::WATER), "{command}");
+            w.tick_redstone();
+            assert_eq!(w.get_block(top), Some(after), "{command}");
+        }
+    });
+}
+
+#[test]
 fn a_jigsaw_piece_starts_the_composter_without_disturbing_the_fire_above_its_furnace() {
     use crate::world::composter;
     let workshop = r#"{
