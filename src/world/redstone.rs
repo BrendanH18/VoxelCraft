@@ -858,7 +858,7 @@ impl World {
         }
         // `DiodeBlock.neighborChanged`: an unsupported diode drops and
         // notifies all its neighbours' neighbours.
-        if is_diode(b) && self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) {
+        if is_diode(b) && self.redstone_floor_support(p, b) == Some(false) {
             self.spill_block(p, b);
             self.set_block_flags(p, Block::AIR, flags::UPDATE_ALL);
             for d in DIRECTIONS {
@@ -875,7 +875,7 @@ impl World {
             ) => self.automation_update(p, b),
             Some(Component::Wire(_)) => {
                 // `RedStoneWireBlock.neighborChanged`: survive or drop.
-                if self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) {
+                if self.redstone_floor_support(p, b) == Some(false) {
                     self.spill_block(p, b);
                     self.set_block_flags(p, Block::AIR, flags::UPDATE_ALL);
                 } else {
@@ -1423,9 +1423,18 @@ impl World {
         true
     }
 
+    /// Wire, diodes and plates each test a different part of the support
+    /// shape, including the stationary base of a retracting piston. An
+    /// unloaded floor prevents placement but must not break a component.
+    fn redstone_floor_support(&self, p: IVec3, b: Block) -> Option<bool> {
+        self.support_block(p - IVec3::Y).map(|below| b.can_stay_on(below))
+    }
+
     pub fn redstone_supported(&self, p: IVec3, b: Block) -> bool {
         if let Some((facing, _, _)) = super::gadgets::hook_state(b) {
-            return self.get_block(p - facing.offset()).is_some_and(Block::supports_fire);
+            // TripWireHookBlock.canSurvive checks the face toward the hook.
+            let face = facing.offset();
+            return self.support_block(p - face).is_some_and(|b| super::mount_states::face_sturdy(b, face));
         }
         let (support, torch_floor) = match r::component(b) {
             Some(Component::Torch { mount, .. }) => (r::support(mount), mount == 0),
@@ -1435,7 +1444,7 @@ impl World {
                 | Component::Repeater { .. }
                 | Component::Comparator { .. }
                 | Component::Plate { .. },
-            ) => (IVec3::NEG_Y, false),
+            ) => return self.redstone_floor_support(p, b) == Some(true),
             _ if matches!(
                 super::nether_biome_blocks::Vine::of(b),
                 Some((super::nether_biome_blocks::Vine::Weeping, _))
@@ -1967,8 +1976,7 @@ impl World {
             Some(Component::Repeater { facing, .. })
                 if toward != facing.offset()
                     && toward != -facing.offset()
-                    && (toward != IVec3::NEG_Y
-                        || self.get_block(p - IVec3::Y).is_some_and(|below| b.can_stay_on(below))) =>
+                    && (toward != IVec3::NEG_Y || self.redstone_floor_support(p, b) == Some(true)) =>
             {
                 let next = r::with_lock(b, self.diode_side(p, facing, true) > 0);
                 if next != b {
@@ -2006,8 +2014,7 @@ impl World {
             }
             // `BasePressurePlateBlock`/`RedStoneWireBlock.updateShape` toward `DOWN`.
             Some(Component::Plate { .. } | Component::Wire(_))
-                if toward == IVec3::NEG_Y
-                    && self.get_block(p - IVec3::Y).is_some_and(|below| !b.can_stay_on(below)) =>
+                if toward == IVec3::NEG_Y && self.redstone_floor_support(p, b) == Some(false) =>
             {
                 self.destroy_redstone_block_limited(p, b, limit);
             }
