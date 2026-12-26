@@ -777,7 +777,7 @@ fn the_workshop_editors_save_preview_load_and_change_the_joint_by_mouse() {
     if !crate::app::isolated_pack_test() {
         return;
     }
-    use voxelcraft::world::jigsaw_block::Joint;
+    use voxelcraft::world::{frog_blocks::OCHRE, jigsaw_block::Joint, stone_blocks::DIAMOND_BLOCK};
     use winit::event::MouseButton;
 
     let f = Folder::new("workshop-editors");
@@ -820,23 +820,27 @@ fn the_workshop_editors_save_preview_load_and_change_the_joint_by_mouse() {
     let destination = IVec3::new(3, 64, 9);
     let size = |game: &Game| game.world.structure_block(destination).unwrap().size;
     let lamp = IVec3::new(5, 67, 11);
+    let protected = IVec3::new(4, 64, 10);
+    let cleared = IVec3::new(6, 64, 12);
     assert_eq!(size(&game), IVec3::ZERO);
     apply(&mut game);
     assert_eq!(size(&game), IVec3::new(3, 6, 3));
     assert_eq!(game.world.get_block(lamp), Some(Block::AIR));
+    assert_eq!(game.world.get_block(protected), Some(DIAMOND_BLOCK));
+    assert_eq!(game.world.get_block(cleared), Some(Block::GOLD_BLOCK));
     game.use_button(true);
     game.use_button(false);
     assert!(game.menu.is_open());
     apply(&mut game);
-    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
-    assert_eq!(game.world.get_block(IVec3::new(4, 64, 10)), Block::from_name("diamond_block"));
-    assert_eq!(game.world.get_block(IVec3::new(6, 64, 12)), Some(Block::AIR));
+    assert_eq!(game.world.get_block(lamp), Some(OCHRE));
+    assert_eq!(game.world.get_block(protected), Some(DIAMOND_BLOCK));
+    assert_eq!(game.world.get_block(cleared), Some(Block::AIR));
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
 
     let mut game = editor("workshop-connector");
-    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    assert_eq!(game.world.get_block(lamp), Some(OCHRE));
     let cap = IVec3::new(5, 69, 4);
     assert_eq!(game.world.jigsaw_block(cap).unwrap().joint, Joint::Rollable);
     click(&mut game, 104., 170.); // Joint
@@ -857,7 +861,7 @@ fn the_workshop_editors_save_preview_load_and_change_the_joint_by_mouse() {
     let mut game = open(&f, &[], false, Arc::new(Installed::none()));
     super::reload_tests::load(&mut game, AT);
     assert_eq!(game.world.jigsaw_block(cap), Some(&expected));
-    assert_eq!(game.world.get_block(lamp), Block::from_name("ochre_froglight"));
+    assert_eq!(game.world.get_block(lamp), Some(OCHRE));
 }
 
 #[test]
