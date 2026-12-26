@@ -1072,22 +1072,26 @@ fn the_split_moonrise_scene_points_only_the_second_player_at_the_ring() {
     let start = game.session.player.pos;
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
+    arrive_at_observatory(&mut game);
     check_observatory_guest(&mut game);
     assert_eq!(game.dimension, Dimension::Overworld);
     assert_eq!(game.session.player.pos, start);
 }
 
-fn check_observatory_guest(game: &mut Game) -> voxelcraft::entity::PlayerId {
+fn arrive_at_observatory(game: &mut Game) {
     let pad = Dimension::from_id("high_meadow:observatory").unwrap();
     let index = game.level_index(pad).unwrap();
-    let feet = DVec3::new(1.5, 64., 8.5);
-    game.with_level(index, |g| super::reload_tests::load(g, feet));
+    game.with_level(index, |g| super::reload_tests::load(g, DVec3::new(1.5, 64., 8.5)));
     game.resolve_player_trips();
     assert!(game.player_trips.is_empty());
+}
+
+fn check_observatory_guest(game: &mut Game) -> voxelcraft::entity::PlayerId {
+    let pad = Dimension::from_id("high_meadow:observatory").unwrap();
     game.with_player_level("Player2", |g| {
         assert_eq!(g.dimension, pad);
         let player = &g.agents.players["Player2"].agent.session.player;
-        assert_eq!(player.pos, feet);
+        assert_eq!(player.pos, DVec3::new(1.5, 64., 8.5));
         assert!((player.pitch.to_degrees() - 19.43).abs() < 0.001);
         let rim = g.world.get_block(IVec3::new(12, 73, 8)).unwrap();
         assert_eq!(voxelcraft::commands::blocks::state_java_id(rim), Some("waxed_cut_copper"));
@@ -1095,6 +1099,47 @@ fn check_observatory_guest(game: &mut Game) -> voxelcraft::entity::PlayerId {
         g.agents.players["Player2"].id
     })
     .unwrap()
+}
+
+#[test]
+fn a_controller_joins_the_workshop_visits_the_observatory_and_brings_a_gift_back() {
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let f = Folder::new("workshop-round-trip");
+    workshop(&f);
+    let installed = Arc::new(Installed::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mods")));
+    let mut game = open(&f, &["--allow-commands"], false, installed);
+    super::reload_tests::load(&mut game, AT);
+    run(&mut game, "function workshop:visit");
+    super::reload_tests::load(&mut game, AT);
+    game.update_arrival();
+    run(&mut game, "function workshop:lens");
+    game.virtual_pad("none");
+    let id = game.agents.players["Player2"].id;
+
+    // Follow the two players' instructions without preloading a pad
+    // dimension or building the ring with a capture command.
+    run(&mut game, "execute as Player2 run function high_meadow:visit");
+    arrive_at_observatory(&mut game);
+    run(&mut game, "execute as Player2 at @s run function high_meadow:build");
+    assert_eq!(check_observatory_guest(&mut game), id);
+    assert_eq!(game.world.get_block(IVec3::new(12, 73, 8)), Some(Block::AIR));
+    assert_eq!(game.session.player.pos, AT);
+    check_crystal(&game, false);
+
+    run(&mut game, "give Player2 diamond 3");
+    run(&mut game, "execute as Player2 run function workshop:visit");
+    game.resolve_player_trips();
+    assert!(game.player_trips.is_empty());
+    let guest = &game.agents.players["Player2"];
+    assert_eq!(guest.id, id);
+    let session = &guest.agent.session;
+    assert_eq!(session.player.pos, AT);
+    let slot = session.inventory.find(Item::DIAMOND).unwrap();
+    assert_eq!(session.inventory.slots[slot], Some(Stack::new(Item::DIAMOND, 3)));
+    assert!(game.session.inventory.find(Item::DIAMOND).is_none());
+    check_crystal(&game, false);
 }
 
 #[test]
@@ -1110,6 +1155,7 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     let start = game.session.player.pos;
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
+    arrive_at_observatory(&mut game);
     let id = check_observatory_guest(&mut game);
     click_workshop_switch(&mut game);
     assert_eq!(check_observatory_guest(&mut game), id);
@@ -1122,6 +1168,7 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     super::reload_tests::load(&mut game, start);
     game.mobs.entities.sync_chunk_entities(&mut game.world);
     game.virtual_pad("none");
+    arrive_at_observatory(&mut game);
     assert_eq!(check_observatory_guest(&mut game), id);
     let rim = IVec3::new(12, 73, 8);
     assert_eq!(game.world.get_block(rim), Some(Block::AIR));
