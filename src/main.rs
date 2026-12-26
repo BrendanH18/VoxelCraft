@@ -395,8 +395,8 @@ voxelcraft [options]
                     play, pause, inventory, crafting, palette (creative),
                     advancements or statistics open
                     (screenshots)
-  --pad-dimension <d>  place --pad-player at your pose in a built-in or pack level
-                    (overworld, nether or end, screenshots only)
+  --pad-dimension <d>  place --pad-player at your pose in overworld, nether,
+                    end or a pack's namespace:path (screenshots only)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
                     language, mods, mod (the first one's page), world or lan in a world; title,
@@ -407,13 +407,14 @@ voxelcraft [options]
                     mods-differ show a sample; the create screens take --world-type)
   --open-block x,y,z  open the crafting table, furnace, chest, brewing stand,
                     enchanting table, anvil, smithing table or another
-                    workstation, a lectern or a sign's editor after the scene's
-                    placements and --command lines (screenshots)
+                    workstation, a lectern, or the editor for a sign, command
+                    block, structure block or jigsaw. Runs after --place and
+                    --command (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
   --command <line>  run a console command once the scene is placed
                     (repeatable; e.g. --command '/title @a title Hello')
-  --press <keys>    press keys right before the --screenshot, by Java's names
+  --press <keys>    press keys once the screenshot scene loads, by Java's names
                     (repeatable; e.g. f3+b, 1, mouse.left; f3+f4+ stays held)
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)

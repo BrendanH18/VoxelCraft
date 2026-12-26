@@ -656,13 +656,18 @@ For UI captures, add `--f3` for the debug overlay, `--open-inventory` for
 the inventory, `--open-recipe-book` for the recipe book (in the inventory, or
 beside a crafting table opened with `--open-block`; `--recipe-alternatives
 oak_stairs` also opens the alternatives of the button making that item), `--creative-tab <id>` for
-the creative inventory on one of Java's tabs (`building_blocks`, `search`,
-`combat`, ...; today every tab shows the one creative palette) or `--open-menu pause|options|video|sound|controls|mouse|keybinds|accessibility|lan` for the menus, `--weather rain` for rain (snow in cold biomes), and `--give iron_pickaxe --give coal,16` to fill it (`--drop` throws items
-in front of the player instead). In
+the creative inventory on a tab such as `building_blocks`, `search` or
+`combat`, or `--open-menu pause|options|video|sound|controls|mouse|keybinds|accessibility|lan`
+for the menus. Use `--weather rain` for rain (snow in cold biomes)
+and `--give iron_pickaxe --give coal,16` to add items to the inventory.
+`--drop` throws items in front of the player. In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. On a bed (both halves placed, the pose beside it, `--time 0.75`)
+container block, the crafting table included. To see a [map editor](map-making.md),
+set a structure block or jigsaw with `--command` and pass its coordinates
+to `--open-block` in Creative with commands enabled.
+On a bed (both halves placed, the pose beside it, `--time 0.75`)
 it lies down, and `--wait` shows the view fading. `--advancement "story/root nether/explore_nether,3"`
 starts with advancements earned, or that many of one's requirements met;
 `--advancement-view nether` opens the advancement screen on a tab, or on an
@@ -672,6 +677,13 @@ points four blocks ahead. `--cursor 490,632` starts with the mouse at those wind
 pixels, so a capture shows what a hover shows (a slot's tooltip, or a chat
 line's hover text with `--open-console`). `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
+
+To see two levels in a single capture, use `--pad-player play` and
+`--pad-dimension` with a built-in name or the ID of a loaded pack
+level. The second player starts at the host's coordinates and faces
+the same way. The [split-workshop scene](../tools/capture_scenes.json)
+then runs a function as Player2 to point their camera through the
+observatory's copper ring.
 
 `--press <keys>` (repeatable) sends input once the scene has loaded.
 Use Java's key names. `--press f3+b` shows hitboxes, `--press f3+f6` opens
