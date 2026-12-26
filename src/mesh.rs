@@ -386,6 +386,9 @@ pub struct MeshInput {
     /// v0.18 Track 9: local cells drawn as block-entity models instead (a
     /// chest whose lid is open or moving, a barrel in use); usually empty.
     pub models: Vec<glam::IVec3>,
+    /// Stationary parts of retracting pistons for neighbour shapes. Local
+    /// coordinates include the margin, so a base can be in another chunk.
+    pub(crate) piston_bases: Vec<(glam::IVec3, Block)>,
     /// v1.0 gap track 6d: the world position of the chunk's first block,
     /// for model choices seeded by position (bamboo's stalk models).
     pub origin: glam::IVec3,
@@ -1676,8 +1679,7 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     }
     region.copy_light(&input.light);
     let mut tinter = Tinter::new(input);
-    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
-    let mut mesh = mesh_region(region, &mut tinter, input.origin, pack, input.fluid_detail);
+    let mut mesh = mesh_region(region, &mut tinter, input);
     // Entry bits saturate at TINT_MAX. Later colours cannot be
     // referenced, even on a chunk with a different tint in every cell.
     tinter.palette.truncate(TINT_MAX as usize);
@@ -1692,13 +1694,19 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
 }
 
 /// Greedy-meshes the centre chunk of a lit region.
-fn mesh_region(
-    r: &Region,
-    tinter: &mut Tinter,
-    origin: glam::IVec3,
-    pack: Option<&crate::resource_pack::models::Blocks>,
-    fluid_detail: bool,
-) -> MeshData {
+fn mesh_region(r: &mut Region, tinter: &mut Tinter, input: &MeshInput) -> MeshData {
+    let origin = input.origin;
+    let fluid_detail = input.fluid_detail;
+    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
+    let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
+    // Freeze the cells to draw while MOVING is still invisible. The moving
+    // renderer owns both piston parts. Only then let neighbouring boxes,
+    // bar layouts and pack models see the extended base in worker scratch.
+    let sweep = Sweep::new(&r.blocks, pack_states);
+    for &(local, base) in &input.piston_bases {
+        let p = (local + glam::IVec3::splat(MARGIN as i32)).as_uvec3();
+        r.blocks[ridx(p.x as usize, p.y as usize, p.z as usize)] = base;
+    }
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
     let mut out: [Quads; PASSES] = Default::default();
@@ -1720,8 +1728,6 @@ fn mesh_region(
     // v1.7 Track 3: the states a resource pack's models take over (empty
     // without packs), the cells holding them, and each cell's picked face
     // ranges (found on the +X pass, for the six passes).
-    let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
-    let sweep = Sweep::new(blocks, pack_states);
     let looks = Look::table();
     let mut pack_cells: Vec<usize> = Vec::new();
     let mut pack_ranges: Vec<(usize, u32, u32, bool)> = Vec::new();

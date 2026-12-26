@@ -2489,6 +2489,7 @@ impl World {
             .map(local_of)
             .collect();
         Box::new(MeshInput {
+            piston_bases: self.mesh_piston_bases(pos, &neighbors),
             neighbors,
             light: Box::new([0; REGION_VOLUME]),
             light_sources: Some(Box::new(sources)),
@@ -2499,6 +2500,52 @@ impl World {
             pack: crate::resource_pack::models::installed(),
             fluid_detail: self.fluid_detail,
         })
+    }
+
+    /// Capture only retracting sources in the job's padded box. Even a world
+    /// with many distant or unloaded pistons costs at most one region scan.
+    fn mesh_piston_bases(&self, pos: IVec3, neighbors: &Neighborhood) -> Vec<(IVec3, Block)> {
+        use redstone_blocks::MOVING;
+
+        let mut bases = Vec::new();
+        // The iterator knows the moving map's length. Skip even the palette
+        // checks when nothing is moving, including after a piston has landed.
+        if self.moving_piston_blocks(0.0).size_hint().1 == Some(0) {
+            return bases;
+        }
+        let span = |i: usize| {
+            let (_, start, len) = MESH_SEGMENTS[i % 3];
+            start..start + len
+        };
+        for (i, chunk) in neighbors.iter().enumerate() {
+            let Some(data) = chunk.as_deref() else { continue };
+            // Byte IDs cannot include MOVING. Skip palettes without it and
+            // inspect dense storage only within the rows the job reads.
+            let candidate = match data {
+                ChunkData::Bytes(_) => false,
+                ChunkData::Dense(_) => true,
+                _ => data.contains(MOVING),
+            };
+            if !candidate {
+                continue;
+            }
+            let offset = mesh_offset(i) * CHUNK_SIZE_I;
+            for y in span(i / 9) {
+                for z in span(i / 3) {
+                    for x in span(i) {
+                        if data.get(x, y, z) != MOVING {
+                            continue;
+                        }
+                        let local = offset + IVec3::new(x as i32, y as i32, z as i32);
+                        let p = pos * CHUNK_SIZE_I + local;
+                        if let Some(base) = self.block_with_piston_base(p).filter(|&b| b != MOVING) {
+                            bases.push((local, base));
+                        }
+                    }
+                }
+            }
+        }
+        bases
     }
 
     /// A light snapshot can affect corner samples in adjacent chunks. Bump
@@ -4370,6 +4417,113 @@ mod remesh_tests {
         w.center = Some(IVec3::ZERO);
         w.meshes_enabled = true;
         w
+    }
+
+    #[test]
+    fn queued_mesh_keeps_the_arm_behind_a_retracting_piston_across_a_chunk_border() {
+        use crate::resource_pack::models;
+        use block::Facing;
+        use redstone_blocks as r;
+
+        let files = models::tests::fence_pack().with(
+            "minecraft/blockstates/sticky_piston.json",
+            serde_json::json!({"variants": {"": {"model": "example:block/post"}}}),
+        );
+        let pack = Arc::new(models::bake_all(&files));
+        for (block, pack) in [
+            (Block::COBBLESTONE_WALL, None),
+            (Block::OAK_FENCE, None),
+            (Block::GLASS_PANE, None),
+            (Block::IRON_BARS, None),
+            (Block::OAK_FENCE, Some(pack)),
+        ] {
+            // Face the other way for the pack, so both signed margins are read.
+            let sticky = pack.is_some();
+            let (x, facing) = if sticky { (CHUNK_SIZE_I - 1, Facing::West) } else { (CHUNK_SIZE_I, Facing::East) };
+            let p = IVec3::new(x, 70, 8);
+            let behind = p - facing.offset();
+            let piston = |extended| r::piston(facing as u8, sticky, extended);
+            let mut w = lit_columns();
+            let mut region = Region::default();
+            let mut finish = |mut job: Box<MeshInput>| {
+                job.resolve_light();
+                job.pack = pack.clone();
+                mesh::build(&job, &mut region)
+            };
+            w.edit(behind, block, false);
+            w.update_block_light();
+            let alone = finish(w.mesh_job_input(chunk_of(behind)));
+            w.edit(p, piston(false), false);
+            w.edit(p + IVec3::Z, r::REDSTONE_BLOCK, false);
+            for _ in 0..3 {
+                w.tick_redstone();
+            }
+            w.edit(p + IVec3::Z, Block::AIR, false);
+            w.update_block_light();
+            assert_eq!(w.get_block(p), Some(piston(true)));
+            let extended = finish(w.mesh_job_input(chunk_of(behind)));
+            assert_ne!(extended.face_quads, alone.face_quads, "{block:?} must join the back face");
+            if let Some(pack) = &pack {
+                assert!(pack.blocks.model(piston(true)).is_some());
+                assert_eq!(extended.quads.len(), 12, "the pack's post and single rail");
+            }
+
+            w.tick_redstone();
+            w.update_block_light();
+            assert_eq!(w.get_block(p), Some(r::MOVING));
+            let job = w.mesh_job_input(chunk_of(behind));
+            let base_job = w.mesh_job_input(chunk_of(p));
+            // Workers can pick up both snapshots after the piston has landed.
+            w.tick_redstone();
+            w.tick_redstone();
+            assert_eq!(w.get_block(p), Some(piston(false)));
+            assert!(finish(base_job).is_empty(), "the moving renderer owns both piston parts");
+            let moving = finish(job);
+            assert_eq!(moving.face_quads, extended.face_quads, "{block:?}, {facing:?}");
+            assert_eq!(moving.quads, extended.quads, "{block:?}, {facing:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_back_of_the_retracting_source_joins_fences_in_its_chunk() {
+        use redstone_blocks as r;
+
+        let mut w = lit_columns();
+        let p = IVec3::new(8, 70, 8);
+        let east = block::Facing::East as u8;
+        let arm = p + IVec3::X;
+        let pushed = arm + IVec3::X;
+        let back = p - IVec3::X;
+        let fences = [back, p + IVec3::Z, arm - IVec3::Z, pushed + IVec3::Z];
+        for f in fences {
+            w.edit(f, Block::OAK_FENCE, false);
+        }
+        w.edit(p, r::piston(east, true, false), false);
+        w.edit(arm, Block::STONE, false);
+        w.edit(p - IVec3::Y, r::REDSTONE_BLOCK, false);
+        let faces = |m: &MeshData, f: IVec3| {
+            let [x, y, z] = local_of(f).as_uvec3().to_array();
+            m.quads.iter().filter(|q| (q[0] & 31, q[0] >> 6 & 31, q[0] >> 12 & 31) == (x, y, z)).count()
+        };
+        let mut region = Region::default();
+        w.tick_redstone();
+        w.update_block_light();
+        assert_eq!(w.moving_piston(pushed).unwrap().moved, Block::STONE);
+        let extending = mesh::build(&w.mesh_input(chunk_of(p)), &mut region);
+        let joined = faces(&extending, back);
+        assert!(joined > 6);
+        for &f in &fences[1..] {
+            assert_eq!(faces(&extending, f), 6, "only a post by the side, moving head or pushed stone at {f}");
+        }
+        w.tick_redstone();
+        w.tick_redstone();
+        w.edit(p - IVec3::Y, Block::AIR, false);
+        w.tick_redstone();
+        w.update_block_light();
+        assert_eq!(w.moving_piston(arm).unwrap().moved, Block::STONE);
+        let retracting = mesh::build(&w.mesh_input(chunk_of(p)), &mut region);
+        assert_eq!(faces(&retracting, back), joined);
+        assert_eq!(retracting.quads.len(), joined + 3 * 6, "three lone posts and no terrain copy of the piston");
     }
 
     #[test]
