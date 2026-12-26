@@ -62,6 +62,12 @@ fn a_trip_keeps_the_rectangle_and_only_one_stream_runs_per_viewed_level() {
             assert_eq!(g.followed_here().count(), if g.host_here() { 0 } else { 2 });
         });
         assert_eq!(visited, [Dimension::Overworld, Dimension::Nether]);
+        // As in the post-tick mesh sync, promote the destination
+        // before another frame can stream around the new arrival.
+        g.levels[index].set_viewed(true);
+        assert!(g.levels[index].world.loaded_chunks() > 0);
+        assert_eq!(g.levels[index].world.pending_jobs(), 0);
+        assert!(!g.levels[index].world.view_streamed());
         let distance = g.world.render_distance();
         g.settings.render_distance = 6;
         g.stream_viewed_levels();

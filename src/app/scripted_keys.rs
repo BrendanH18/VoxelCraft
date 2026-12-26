@@ -48,7 +48,12 @@ impl Game {
                 }
             }
         }
-        self.mouse_grabbed = grabbed;
+        // A held hand (or a single mining tap) still has work in the
+        // gameplay tick. Without the virtual grab it cancels item use and
+        // drops queued mining. A screen may already have freed the mouse.
+        if !self.body.left_held && !self.body.right_held && !self.body.mine_pressed {
+            self.mouse_grabbed = grabbed;
+        }
     }
 }
 

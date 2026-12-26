@@ -4,6 +4,7 @@
 use super::{Game, Place};
 use crate::app::STREAM_LIGHT_BUDGET;
 use crate::app::levels::Level;
+use crate::world::World;
 
 impl Game {
     fn visit_levels(&mut self, include: impl Fn(&Self, &Level) -> bool, mut visit: impl FnMut(&mut Self)) {
@@ -102,13 +103,21 @@ impl Game {
 
     /// A screenshot must see the seat's finished terrain too. Unviewed
     /// levels can be busy with ticket work for as long as they need.
-    pub(in crate::app) fn views_settled(&self) -> bool {
-        let ready = |world: &crate::world::World| world.loaded_chunks() > 0 && world.pending_jobs() == 0;
-        ready(&self.world)
+    fn all_views_ready(&self, ready: fn(&World) -> bool) -> bool {
+        self.arrival.is_none()
+            && ready(&self.world)
             && self.followed().all(|(name, _)| match self.place_of(name) {
                 Some(Place::Here) => true,
-                Some(Place::Level(i)) => !self.levels[i].world.is_background() && ready(&self.levels[i].world),
+                Some(Place::Level(i)) => ready(&self.levels[i].world),
                 _ => false,
             })
+    }
+
+    pub(in crate::app) fn views_streamed(&self) -> bool {
+        self.all_views_ready(World::view_streamed)
+    }
+
+    pub(in crate::app) fn views_settled(&self) -> bool {
+        self.all_views_ready(World::view_meshed)
     }
 }

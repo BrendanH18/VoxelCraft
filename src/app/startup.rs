@@ -656,7 +656,7 @@ impl Game {
             decor_scene: args.decor.clone(),
             brush_scene: args.brush.clone(),
             gateway_age: args.gateway_age,
-            turn: args.turn.map(|rate| (rate, None)),
+            turn: args.turn,
             projectile_scene: args.projectiles.clone(),
             open_block: args.open_block,
             drop: args.drop.clone(),

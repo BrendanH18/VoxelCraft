@@ -442,8 +442,8 @@ struct Game {
     brush_scene: Vec<(IVec3, IVec3, u8)>,
     /// R8b: `--gateway-age`, applied once the screenshot's world settles.
     gateway_age: Option<u64>,
-    /// `--turn`: degrees per second, and the yaw of the captured frame.
-    turn: Option<(f32, Option<f32>)>,
+    /// `--turn`: camera turn in degrees per second into the captured frame.
+    turn: Option<f32>,
     /// v1.0 gap Track 8c: `--projectile` arrows and tridents to stick in blocks.
     projectile_scene: Vec<(bool, IVec3, bool)>,
     /// `--open-block`: a container to open once placements are done.
@@ -2914,6 +2914,17 @@ impl Game {
         }
     }
 
+    /// Only the frame before the capture looks back by one frame's turn.
+    /// Keep the player's real aim throughout scripted clicks and item use.
+    fn capture_look(&self, look: glam::Vec3, elapsed: Duration) -> glam::Vec3 {
+        if self.screenshot_state == ScreenshotState::Ready
+            && let Some(rate) = self.turn
+        {
+            return glam::Mat3::from_rotation_y((rate * elapsed.as_secs_f32()).to_radians()) * look;
+        }
+        look
+    }
+
     /// Drives `--screenshot`: once streaming settles, capture a frame and
     /// report completion on the frame after.
     fn screenshot_done(&mut self) -> bool {
@@ -2931,7 +2942,9 @@ impl Game {
                 (g.age, g.cooldown) = (age, 0);
             }
         }
-        let settled = self.views_settled();
+        // Setup has its own bounded wait for flowing fluids. After the
+        // input tick, wait for its edits to reach the mesher as well.
+        let settled = if self.screenshot_state == Setup { self.views_streamed() } else { self.views_settled() };
         if self.open_trading
             && self.placed
             && self.mobs.waited()
@@ -2999,13 +3012,6 @@ impl Game {
                     }
                     log::info!("--gateway-age {age}: {} gateways after the scan", fight.gateway_entities.list.len());
                 }
-                // `--turn`: the frame before the capture looks back by about
-                // one frame's turn, and the capture turns into the pose.
-                if let Some((rate, from)) = &mut self.turn {
-                    let yaw = self.session.player.yaw;
-                    *from = Some(yaw);
-                    self.session.player.yaw = yaw - (*rate * self.last_frame.elapsed().as_secs_f32()).to_radians();
-                }
                 self.screenshot_state = if self.scripted_keys.is_empty() {
                     Ready
                 } else {
@@ -3029,6 +3035,11 @@ impl Game {
                 if settled {
                     self.screenshot_state = Ready;
                 }
+                false
+            }
+            // A seat can switch levels even on the last redraw.
+            Ready if !settled => {
+                self.screenshot_state = Settling;
                 false
             }
             // v0.18 Track 7: `--panorama`: the six faces first, one per frame.
@@ -3067,9 +3078,6 @@ impl Game {
             Ready if self.world_icon.as_ref().is_some_and(|i| !i.done()) => false,
             // Settled for one frame (uploads applied); capture on the next.
             Ready => {
-                if let Some((_, Some(yaw))) = self.turn {
-                    self.session.player.yaw = yaw;
-                }
                 self.renderer.request_capture(path);
                 self.screenshot_state = Requested;
                 false
@@ -3306,8 +3314,15 @@ impl Game {
     }
 
     fn simulation_paused(&self) -> bool {
+        use ScreenshotState::{Ready, Requested, Settling};
         let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
-        pauses_simulation(self.menu.pauses(), shared)
+        // Hold a private scene still while its final edits are meshed.
+        // Otherwise flowing water or a repeated use can dirty it again
+        // every frame. A traveller still needs ticks to finish arriving.
+        let hold = matches!(self.screenshot_state, Settling | Ready | Requested)
+            && self.arrival.is_none()
+            && self.player_trips.is_empty();
+        pauses_simulation(self.menu.pauses() || hold, shared)
     }
 
     /// What the window shows, for how soon it needs its next frame.
@@ -3477,7 +3492,10 @@ impl Game {
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
                 Some((lift, forward)) => (eye + lift, forward),
-                None => self.camera.view_at(&self.world, eye, self.view_look(&self.session, alpha as f32), distance),
+                None => {
+                    let look = self.capture_look(self.view_look(&self.session, alpha as f32), elapsed);
+                    self.camera.view_at(&self.world, eye, look, distance)
+                }
             };
         self.show_scripted();
         // v1.0 second gap round R5: the off-hand's stack and draw; v1.14

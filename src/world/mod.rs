@@ -1572,6 +1572,25 @@ impl World {
         self.gen_in_flight.len() + self.mesh_in_flight + usize::from(held)
     }
 
+    /// A reopened level may have all its columns in memory and no jobs,
+    /// but it has no meshes until the first stream around the new eye.
+    pub fn view_streamed(&self) -> bool {
+        !self.background
+            && self.center.is_some()
+            && !self.chunks.is_empty()
+            && (self.remote || self.load_cursor == self.load_list.len())
+            && self.pending_jobs() == 0
+    }
+
+    /// A tick after streaming can dirty a mesh before it has a worker
+    /// job. Don't wait for neighbours a non-loading eye can't request.
+    pub fn view_meshed(&self) -> bool {
+        self.view_streamed()
+            && (self.dirty.is_empty()
+                || (self.remote || self.spectator_view || !self.passive_views.is_empty())
+                    && self.dirty.iter().all(|&p| !self.mesh_columns_ready(p, |_| true)))
+    }
+
     pub fn mesh_stats(&self) -> MeshStats {
         self.mesh_stats
     }
@@ -2457,11 +2476,15 @@ impl World {
     /// loaded (skylight needs complete heightmaps) and their biome colours
     /// are known (v1.2 Track 9: Biome Blend reads into the neighbours).
     fn ready_to_mesh(&self, pos: IVec3) -> bool {
+        self.mesh_columns_ready(pos, |c| c.tints.is_some())
+    }
+
+    fn mesh_columns_ready(&self, pos: IVec3, ready: impl Fn(&Column) -> bool) -> bool {
         (-1..=1).all(|dz| {
             (-1..=1).all(|dx| {
                 self.columns
                     .get(&IVec2::new(pos.x + dx, pos.z + dz))
-                    .is_some_and(|c| c.loaded == self.column_chunks() && c.tints.is_some())
+                    .is_some_and(|c| c.loaded == self.column_chunks() && ready(c))
             })
         })
     }
@@ -3414,6 +3437,32 @@ mod tests {
     use super::*;
     use crate::player::{MoveInput, Player};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_capture_waits_for_loaded_neighbours_but_a_spectator_cannot_request_new_ones() {
+        let mut w = World::new(Arc::new(Generator::new(7)), Default::default(), 2);
+        let home = IVec3::new(0, 2, 0);
+        w.set_spectator_view(true);
+        w.load_test_column(IVec2::ZERO, 64);
+        w.update_block_light();
+        assert!(!w.view_streamed());
+        w.recenter(home);
+        assert!(w.chunks_awaiting_mesh() > 0);
+        assert!(w.view_meshed(), "no ticket for the neighbouring columns");
+        for x in -1..=1 {
+            for z in -1..=1 {
+                if (x, z) != (0, 0) {
+                    w.load_test_column(IVec2::new(x, z), 64);
+                }
+            }
+        }
+        w.update_block_light();
+        assert!(w.view_streamed());
+        assert!(!w.view_meshed(), "the centre can now be meshed");
+        w.set_background(true);
+        w.set_background(false);
+        assert!(!w.view_streamed(), "no stream since the view reopened");
+    }
 
     #[test]
     fn a_passive_split_eye_draws_loaded_chunks_without_extending_the_load_list() {

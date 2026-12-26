@@ -453,12 +453,15 @@ fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
     let start = game.session.player.pos;
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
+    // A combined --turn and --press must click from the actual pose.
+    game.turn = Some(180.);
     click_workshop_switch(&mut game);
 }
 
 fn stream_until_ready(game: &mut Game) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
+        game.update_arrival();
         game.stream_viewed_levels();
         if game.views_settled() {
             return;
@@ -471,8 +474,9 @@ fn stream_until_ready(game: &mut Game) {
 fn click_workshop_switch(game: &mut Game) {
     use crate::app::ScreenshotState;
     stream_until_ready(game);
-    game.update_arrival();
     check_crystal(game, false);
+    let aim = game.session.player.forward();
+    let dt = std::time::Duration::from_millis(100);
     // The scene has finished loading. Simulate several fast redraws
     // before the first tick that can run the click's advancement.
     game.screenshot_settled = Some(std::time::Instant::now() - crate::app::SCREENSHOT_FLUID_WAIT);
@@ -480,15 +484,80 @@ fn click_workshop_switch(game: &mut Game) {
         assert!(!game.screenshot_done());
         assert_eq!(game.screenshot_state, ScreenshotState::Pressed(game.client_ticks));
         assert!(game.scripted_keys.is_empty());
+        assert_eq!(game.session.player.forward(), aim);
+        assert_eq!(game.capture_look(aim, dt), aim);
     }
     game.client_ticks += 1;
     game.tick();
     assert!(!game.screenshot_done());
     assert_eq!(game.screenshot_state, ScreenshotState::Settling);
+    assert_eq!(game.capture_look(aim, dt), aim);
     stream_until_ready(game);
     assert!(!game.screenshot_done());
     assert_eq!(game.screenshot_state, ScreenshotState::Ready);
+    if game.turn.is_some() {
+        let mut before = crate::player::Player::new(game.session.player.pos);
+        before.pitch = game.session.player.pitch;
+        before.yaw = game.session.player.yaw - 18_f32.to_radians();
+        assert!(game.capture_look(aim, dt).abs_diff_eq(before.forward(), 0.00001));
+        assert_eq!(game.session.player.forward(), aim);
+        game.screenshot_state = ScreenshotState::Requested;
+        assert_eq!(game.capture_look(aim, dt), aim);
+    }
     check_crystal(game, true);
+}
+
+#[test]
+fn scripted_hands_survive_the_input_tick_and_a_late_edit_delays_capture() {
+    use crate::app::ScreenshotState;
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let at = IVec3::new(3, 65, 0);
+    for press in ["mouse.right+", "mouse.left+", "mouse.left"] {
+        let f = Folder::new("capture-hands");
+        let args = ["--creative", "--pose", "0.5,64,0.5,0,0", "--press", press];
+        let mut game = open(&f, &args, false, Arc::new(Installed::none()));
+        stream_until_ready(&mut game);
+        game.apply_placements();
+        let scope = press == "mouse.right+";
+        game.session.inventory.slots[game.body.actions.selected] = scope.then(|| Stack::new(Item::SPYGLASS, 1));
+        if !scope {
+            assert!(game.world.set_block(at, Block::STONE));
+        }
+        stream_until_ready(&mut game);
+        game.screenshot_settled = Some(std::time::Instant::now() - crate::app::SCREENSHOT_FLUID_WAIT);
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Pressed(game.client_ticks));
+        assert!(!game.simulation_paused());
+        game.client_ticks += 1;
+        game.tick();
+        if scope {
+            assert_eq!(game.session.scoping_ticks(), 1);
+        } else {
+            assert_eq!(game.world.get_block(at), Some(Block::AIR), "{press}");
+        }
+        assert!(!game.screenshot_done());
+        assert!(game.simulation_paused());
+        stream_until_ready(&mut game);
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Ready);
+
+        // Invalidate after the stream, before the picture is requested.
+        game.world.remesh_all();
+        assert_eq!(game.world.pending_jobs(), 0);
+        assert!(game.world.chunks_awaiting_mesh() > 0);
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Settling);
+        stream_until_ready(&mut game);
+        game.arrival = Some(Arrival::Command { pos: AT });
+        assert!(!game.simulation_paused());
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Settling);
+        stream_until_ready(&mut game);
+        assert!(!game.screenshot_done());
+        assert_eq!(game.screenshot_state, ScreenshotState::Ready);
+    }
 }
 
 fn check_crystal(g: &Game, lit: bool) {

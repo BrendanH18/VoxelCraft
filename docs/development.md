@@ -677,9 +677,11 @@ to `target/item_icons.png`.
 Use Java's key names. `--press f3+b` shows hitboxes, `--press f3+f6` opens
 Debug Options, `--press 1` opens a spectator's menu and `--press mouse.left`
 clicks. A final `+` keeps the keys held through the picture, as in
-`--press f3+f4+` for the game mode switcher. The capture waits for a
-tick to process the input unless the game is paused. It then waits for
-terrain jobs in all visible levels. For example, `--press mouse.right`
+`--press f3+f4+` for the game mode switcher or `--press mouse.right+`
+with a spyglass. The capture waits for a tick to process the input
+unless the game is paused. Once players arrive, a private game holds
+the scene still until the terrain in each view has finished meshing.
+For example, `--press mouse.right`
 in the [workshop](custom-dimensions.md#visit-both-levels-in-split-screen)
 runs the switch's reward before the picture is taken.
 
@@ -956,7 +958,8 @@ this player's line or `fishing_bobber:player`'s. `--turn <degrees per second>`
 (capture-only) turns the camera into the captured frame: the frame before
 it is drawn turned back by about one frame's turn, and the capture keeps
 the `--pose` view, so motion blur and temporal smoothing show a camera in
-motion (the `temporal` group).
+motion (the `temporal` group). Only the camera turns. A scripted click
+still aims along the pose.
 
 `python3 tools/compare_captures.py target/captures/<before> target/captures/<after>`
 puts each capture the two folders share side by side (before on the left)
