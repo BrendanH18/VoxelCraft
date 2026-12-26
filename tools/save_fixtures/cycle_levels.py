@@ -2,6 +2,7 @@
 
 Run with cycle-levels.sh under scripts/boat-check.sh. Both launches use the
 normal mods folder and a world pack. Only the first builds the rooms.
+Use --archives-only to export the ZIP files without a game build or display.
 """
 
 import argparse
@@ -40,6 +41,7 @@ def package(out, example, manifest):
         with zipfile.ZipFile(candidate, "w") as archive:
             for name, file in files.items():
                 info = zipfile.ZipInfo(name)
+                info.create_system = 3  # Unix permissions and fixed timestamps on every host.
                 info.external_attr = 0o100644 << 16
                 archive.writestr(info, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(candidate) as archive:
@@ -200,11 +202,15 @@ def cycle(binaries, data, first):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "target" / "level-examples")
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--archives-only", action="store_true", help="Write and check both ZIP files, then exit.")
+    args = parser.parse_args()
+    out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    binaries = Path(os.environ["CARGO_TARGET_DIR"]) / "ci"
     pack = package(out, "datapacks/workshop", "pack.mcmeta")
     mod = package(out, "mods/high_meadow", "mod.json")
+    if args.archives_only:
+        return
+    binaries = Path(os.environ["CARGO_TARGET_DIR"]) / "ci"
     subprocess.run([binaries / "voxelcraft", "--check-mod", mod], check=True, timeout=90)
     with tempfile.TemporaryDirectory() as temporary:
         data = Path(temporary)

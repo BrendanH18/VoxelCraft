@@ -52,6 +52,21 @@ The desktop also accepts `--dimension workshop:rooms/blue_floor` with
 `--pose 0.5,64,0.5,0,0`. An unknown dimension stops the launch before
 `--new` can replace any saved terrain.
 
+## Package both examples
+
+You can use the example folders directly. To share them as ZIPs, run
+this command from a source checkout with Python 3.9 or later.
+
+```sh
+python3 tools/save_fixtures/cycle_levels.py --archives-only
+```
+
+It writes `workshop.zip` and `high_meadow.zip` to `target/level-examples/`
+and checks each file against its source. The workshop goes in the
+world's `datapacks/` folder. High Meadow goes in the game's `mods/`
+folder. Leave the archives zipped and remove duplicate folder copies
+from those locations before opening the world.
+
 ## Make another level
 
 The path under `data/<namespace>/dimension/` supplies the level's name.
