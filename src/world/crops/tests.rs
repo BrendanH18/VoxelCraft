@@ -229,9 +229,22 @@ fn crop_recipes_match_java() {
 #[test]
 fn every_crop_state_survives_chunk_storage_round_trip() {
     let mut w = world();
-    let at = |id| IVec3::new(2 + (id - FIRST) as i32, 145, 8);
+    // A row of adjacent IDs would detach the east-facing stems while
+    // building the fixture. Give each attached stem its own fruit.
+    let at = |id| {
+        let i = i32::from(id - FIRST);
+        IVec3::new(2 + i % 8 * 3, 145, 2 + i / 8 * 3)
+    };
     for id in FIRST..=LAST {
-        w.edit_exact(at(id), Block(id), false);
+        let p = at(id);
+        assert!(w.set_block(p - IVec3::Y, Block::FARMLAND));
+        if let Some((fruit, _, Some(facing))) = stem(Block(id)) {
+            assert!(w.set_block(p + facing.offset(), fruit.block()));
+        }
+        assert!(w.set_block(p, Block(id)));
+    }
+    for id in FIRST..=LAST {
+        assert_eq!(w.get_block(at(id)), Some(Block(id)));
     }
     let dir = std::env::temp_dir().join(format!("voxelcraft-crops-{}", std::process::id()));
     let storage = Storage::new(&dir);
@@ -242,6 +255,9 @@ fn every_crop_state_survives_chunk_storage_round_trip() {
     }
     for id in FIRST..=LAST {
         assert_eq!(loaded.get_block(at(id)), Some(Block(id)));
+        if let Some((fruit, _, Some(facing))) = stem(Block(id)) {
+            assert_eq!(loaded.get_block(at(id) + facing.offset()), Some(fruit.block()));
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
