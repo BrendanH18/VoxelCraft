@@ -167,8 +167,13 @@ in that player's level.
 
 Click the floating crystal above the copper block. A star lights up the
 Workshop while the second player looks through the copper ring. Save
-and reopen the world, then join with the same controller to return to
-the two rooms.
+and reopen the world. Join again with the same controller to return to
+the two rooms. If the game can't identify a controller, it picks the
+first free profile. You can check the name on joining.
+
+To meet up in the workshop, run
+`/execute as Player2 run function workshop:visit`. The second player
+arrives on the blue floor with their own inventory.
 
 ## Limits and recovery
 
