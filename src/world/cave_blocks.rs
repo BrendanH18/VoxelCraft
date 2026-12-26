@@ -637,7 +637,7 @@ impl super::World {
             if faces & (1 << i) == 0 {
                 continue;
             }
-            if let Some(next) = supported_faces(state, |j| self.get_block(q + DIRS[j])) {
+            if let Some(next) = supported_faces(state, |j| self.block_with_piston_base(q + DIRS[j])) {
                 let next = next.unwrap_or(Block::AIR);
                 if next != state {
                     self.edit(q, next, true);

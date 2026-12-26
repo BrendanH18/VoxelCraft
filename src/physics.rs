@@ -9,7 +9,7 @@
 use glam::{DVec3, IVec3};
 
 use crate::world::World;
-use crate::world::block::{Block, Facing, RenderKind};
+use crate::world::block::{Block, Facing, RenderKind, Shaped};
 use crate::world::shape;
 
 /// Anything that can answer block queries (the world, or a test grid).
@@ -17,6 +17,12 @@ pub trait BlockSource {
     /// Block at a position; `None` if it isn't loaded. Air (Java's
     /// `void_air`) below and above the world, loaded or not.
     fn block(&self, p: IVec3) -> Option<Block>;
+
+    /// The neighbour at `p` for `block`'s collision and selection boxes.
+    /// A world can supply a stationary support face during a piston move.
+    fn shape_neighbour(&self, _block: Block, p: IVec3) -> Block {
+        self.block(p).unwrap_or(Block::AIR)
+    }
 
     /// `Level.getMinY`: the lowest block y of this world.
     fn min_y(&self) -> i32 {
@@ -61,6 +67,15 @@ impl BlockSource for World {
     #[inline]
     fn block(&self, p: IVec3) -> Option<Block> {
         self.block_or_void(p)
+    }
+
+    #[inline]
+    fn shape_neighbour(&self, block: Block, p: IVec3) -> Block {
+        match block.shaped() {
+            Some(Shaped::Wall | Shaped::Fence | Shaped::Pane) => self.block_with_piston_base(p),
+            _ => self.block_or_void(p),
+        }
+        .unwrap_or(Block::AIR)
     }
 
     #[inline]
@@ -406,9 +421,9 @@ fn cell_boxes_general<W: BlockSource + ?Sized>(
         Some(b) if !b.is_solid() || crate::world::petals::state(b).is_some() => {}
         Some(Block::HONEY_BLOCK) => f(lo + DVec3::new(1.0, 0.0, 1.0) / 16.0, lo + DVec3::splat(15.0 / 16.0)),
         Some(b) if b.kind() == RenderKind::Shaped => {
-            let neighbour = |side: Facing| world.block(p + side.offset()).unwrap_or(Block::AIR);
+            let neighbour = |side: Facing| world.shape_neighbour(b, p + side.offset());
             let below = world.block(p - IVec3::Y).unwrap_or(Block::AIR);
-            let above = shape::Above::read(b, |d| world.block(p + d).unwrap_or(Block::AIR));
+            let above = shape::Above::read(b, |d| world.shape_neighbour(b, p + d));
             for bx in shape::collision_with(b, neighbour, below, above).as_slice() {
                 let v = |c: [u8; 3]| DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) / 16.0;
                 f(lo + v(bx.min), lo + v(bx.max));
@@ -1062,7 +1077,7 @@ pub fn ray_shape<W: BlockSource + ?Sized>(world: &W, cell: IVec3, origin: DVec3,
             cell.as_dvec3() + DVec3::new(1.0, crate::world::frog_blocks::HEIGHT, 1.0),
         );
     }
-    let neighbour = |side: Facing| world.block(cell + side.offset()).unwrap_or(Block::AIR);
+    let neighbour = |side: Facing| world.shape_neighbour(b, cell + side.offset());
     // v1.0 gap track 6c: the outlines Java moves by the block's offset.
     let lo = cell.as_dvec3() + crate::world::offset::outline_offset(b, cell);
     if let Some((min, max)) = crate::world::offset::bamboo_outline(b) {
@@ -1087,7 +1102,7 @@ pub fn ray_shape<W: BlockSource + ?Sized>(world: &W, cell: IVec3, origin: DVec3,
     }
     let v = |c: [u8; 3]| DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) / 16.0;
     let below = world.block(cell - IVec3::Y).unwrap_or(Block::AIR);
-    let above = shape::Above::read(b, |d| world.block(cell + d).unwrap_or(Block::AIR));
+    let above = shape::Above::read(b, |d| world.shape_neighbour(b, cell + d));
     // R15d (AUT-02): a static head's shape reaches into the base's cell,
     // and Java's clip tests the whole of it from the head's cell.
     let arm = match crate::world::redstone_blocks::component(b) {

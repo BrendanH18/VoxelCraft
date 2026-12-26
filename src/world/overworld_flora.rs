@@ -618,7 +618,7 @@ impl World {
         let block = block.canonical();
         // v1.2 Track 8: `VineBlock.canSurvive`, a face keeping its support.
         if let Some(mask) = super::vines::faces(block) {
-            return Some(super::vines::survives(mask, &|o| self.get_block(at + o)));
+            return Some(super::vines::survives(mask, &|o| self.block_with_piston_base(at + o)));
         }
         // A turned small dripleaf places as the north one (R6c).
         let block = super::model_states::dripleaf_original(block).unwrap_or(block);

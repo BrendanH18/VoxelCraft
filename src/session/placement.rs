@@ -407,13 +407,13 @@ impl PlayerSession {
                         raw,
                         at,
                         crate::world::vines::looking_directions(ctx.look, ctx.face, at == ctx.clicked),
-                        |c| world.get_block(c),
+                        |c| world.block_with_piston_base(c),
                     ) {
                         // v1.2 Track 8: a vine takes the first free face
                         // with support, on a vine already there too.
                         placed.ok_or("block cannot survive here")?
                     } else if let Some(placed) =
-                        crate::world::cave_blocks::placed(raw, at, ctx.look, |c| world.get_block(c))
+                        crate::world::cave_blocks::placed(raw, at, ctx.look, |c| world.block_with_piston_base(c))
                     {
                         // Glow lichen and sculk veins take a face (`MultifaceBlock`).
                         placed.ok_or("block cannot survive here")?

@@ -1349,6 +1349,10 @@ impl<W: BlockSource + ?Sized> BlockSource for Wrapped<'_, W> {
         self.0.block(p)
     }
 
+    fn shape_neighbour(&self, block: Block, p: IVec3) -> Block {
+        self.0.shape_neighbour(block, p)
+    }
+
     fn min_y(&self) -> i32 {
         self.0.min_y()
     }

@@ -346,6 +346,77 @@ fn retracting_base_does_not_pulse_a_wall_observer() {
 }
 
 #[test]
+fn retracting_base_keeps_the_back_connection_solid_and_targetable() {
+    for block in [Block::COBBLESTONE_WALL, Block::OAK_FENCE, Block::GLASS_PANE, Block::IRON_BARS] {
+        for facing in 0..4 {
+            let mut w = world();
+            let front = r::direction(facing);
+            let back = O - front;
+            let power = O + IVec3::Y;
+            put(&mut w, O, r::piston(facing, false, false));
+            put(&mut w, back - front, Block::STONE);
+            put(&mut w, back, block);
+            put(&mut w, power, r::REDSTONE_BLOCK);
+            ticks(&mut w, 4);
+            assert_eq!(w.get_block(O), Some(r::piston(facing, false, true)));
+            // Aim at the arm one eighth of a block from the piston, clear of the post.
+            let eye = back.as_dvec3() + DVec3::new(0.5, 2.5, 0.5) + front.as_dvec3() * 0.375;
+            let sample = |world: &World| {
+                (
+                    physics::ray_collision(world, back, eye, DVec3::NEG_Y),
+                    world.raycast_hit(eye, DVec3::NEG_Y, 3.0),
+                    world.outline(back),
+                )
+            };
+            let expected = sample(&w);
+            assert!(expected.0.is_some());
+            assert_eq!(expected.1.map(|h| h.cell), Some(back));
+            put(&mut w, power, Block::AIR);
+            for tick in 1..=4 {
+                w.tick_redstone();
+                if tick == 1 {
+                    assert_eq!(w.get_block(O), Some(r::MOVING));
+                }
+                assert_eq!(sample(&w), expected, "{block:?} facing={facing} tick={tick}");
+            }
+            assert_eq!(w.get_block(O), Some(r::piston(facing, false, false)));
+        }
+    }
+}
+
+#[test]
+fn retracting_base_keeps_the_back_face_when_a_second_support_is_removed() {
+    use voxelcraft::world::{block::Facing, cave_blocks as cave, vines};
+
+    let east = vines::bit(Facing::East);
+    let mut cases = vec![(vines::vine(east | vines::UP).unwrap(), vines::vine(east).unwrap())];
+    for kind in [cave::Multiface::GlowLichen, cave::Multiface::SculkVein, cave::Multiface::ResinClump] {
+        let mask = |dir| 1 << cave::DIRS.iter().position(|&d| d == dir).unwrap();
+        let attached = |mask| cave::multiface(kind, mask, false);
+        cases.push((attached(mask(IVec3::X) | mask(IVec3::Y)), attached(mask(IVec3::X))));
+    }
+    for (both, side) in cases {
+        let mut w = world();
+        let back = O - IVec3::X;
+        put(&mut w, O, r::piston(EAST, false, false));
+        put(&mut w, back + IVec3::Y, Block::STONE);
+        put(&mut w, back, both);
+        put(&mut w, O + IVec3::Z, r::REDSTONE_BLOCK);
+        ticks(&mut w, 4);
+        assert_eq!(w.get_block(back), Some(both));
+        put(&mut w, O + IVec3::Z, Block::AIR);
+        ticks(&mut w, 1);
+        assert_eq!(w.get_block(O), Some(r::MOVING));
+        put(&mut w, back + IVec3::Y, Block::AIR);
+        assert_eq!(w.get_block(back), Some(side), "{both:?}");
+        ticks(&mut w, 3);
+        assert_eq!(w.get_block(back), Some(side));
+        put(&mut w, O, Block::AIR);
+        assert_eq!(w.get_block(back), Some(Block::AIR));
+    }
+}
+
+#[test]
 fn vacated_stairs_straighten_a_corner() {
     use voxelcraft::world::{block::Facing, slab_stair_states as steps};
 

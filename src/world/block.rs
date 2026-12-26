@@ -858,8 +858,7 @@ impl Block {
     /// A complete top face can support fire, even on glass; top slabs and
     /// upside-down stairs have one.
     pub fn supports_fire(self) -> bool {
-        (self.is_solid() && self.top_drop() == 0 && self.kind() != RenderKind::Shaped)
-            || super::slab_stair_states::sturdy_top(self)
+        super::mount_states::face_sturdy(self, glam::IVec3::Y)
     }
 
     pub const fn flowing_water(level: u8) -> Block {

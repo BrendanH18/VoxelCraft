@@ -3242,6 +3242,7 @@ impl World {
     /// Visit the boxes of the selection shape without flattening a stair,
     /// connected pane or fence into one rectangular prism.
     pub fn outline_parts(&self, p: IVec3, mut visit: impl FnMut(glam::Vec3, glam::Vec3)) {
+        use crate::physics::BlockSource;
         use glam::Vec3;
         let Some(b) = self.get_block(p) else { return visit(Vec3::ZERO, Vec3::ONE) };
         if b == frog_blocks::FROGSPAWN {
@@ -3268,9 +3269,9 @@ impl World {
                 return visit(a.as_vec3(), c.as_vec3());
             }
         }
-        let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
+        let neighbour = |f: block::Facing| self.shape_neighbour(b, p + f.offset());
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);
-        let above = shape::Above::read(b, |d| self.get_block(p + d).unwrap_or(Block::AIR));
+        let above = shape::Above::read(b, |d| self.shape_neighbour(b, p + d));
         let boxes = shape::outline_with(b, neighbour, below, above);
         if boxes.as_slice().is_empty() {
             visit(Vec3::ZERO, Vec3::ONE);

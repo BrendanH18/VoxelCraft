@@ -98,6 +98,10 @@ impl BlockSource for NoClip<'_> {
         self.world.block_or_void(p)
     }
 
+    fn shape_neighbour(&self, block: Block, p: IVec3) -> Block {
+        self.world.shape_neighbour(block, p)
+    }
+
     fn min_y(&self) -> i32 {
         self.world.min_y()
     }

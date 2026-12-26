@@ -261,7 +261,7 @@ impl World {
     }
 
     fn sturdy_fire_base(&self, p: IVec3) -> bool {
-        self.support_block(p - IVec3::Y).is_some_and(|b| super::mount_states::face_sturdy(b, IVec3::Y))
+        self.support_block(p - IVec3::Y).is_some_and(Block::supports_fire)
     }
 
     fn fire_supported(&self, p: IVec3) -> bool {

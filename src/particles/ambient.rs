@@ -789,7 +789,7 @@ impl System {
     /// a solid top, otherwise two puffs on each flammable face.
     fn fire_smoke(&mut self, world: &World, cell: IVec3, setting: Setting) {
         let base = cell.as_dvec3();
-        let below = world.get_block(cell - IVec3::Y).unwrap_or(Block::AIR);
+        let below = world.support_block(cell - IVec3::Y).unwrap_or(Block::AIR);
         if below.fire_odds().0 > 0 || below.supports_fire() {
             for _ in 0..3 {
                 let pos = base + DVec3::new(self.unit(), self.unit() * 0.5 + 0.5, self.unit());
@@ -1407,6 +1407,34 @@ mod tests {
         w.set_block(cell, Block::fire(0));
         system.animate_block(&w, cell, Setting::All);
         assert_eq!(system.pool.iter().filter(|p| p.style == Kind::LargeSmoke).count(), 2);
+    }
+
+    #[test]
+    fn fire_keeps_smoking_on_a_retracting_downward_piston() {
+        use crate::world::redstone_blocks as r;
+
+        let mut w = world();
+        let base = IVec3::new(2, 150, 2);
+        let down = 5;
+        w.set_block(base, r::piston(down, false, false));
+        w.set_block(base + IVec3::X, r::REDSTONE_BLOCK);
+        for _ in 0..4 {
+            w.tick_redstone();
+        }
+        assert_eq!(w.get_block(base), Some(r::piston(down, false, true)));
+        let fire = base + IVec3::Y;
+        assert!(w.ignite(fire));
+        let mut particles = System::new(3);
+        for moving in [false, true] {
+            if moving {
+                w.set_block(base + IVec3::X, Block::AIR);
+                w.tick_redstone();
+                assert_eq!(w.get_block(base), Some(r::MOVING));
+            }
+            particles.clear();
+            particles.animate_block(&w, fire, Setting::All);
+            assert_eq!(particles.pool.iter().filter(|p| p.style == Kind::LargeSmoke).count(), 3);
+        }
     }
 
     #[test]

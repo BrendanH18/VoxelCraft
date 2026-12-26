@@ -188,7 +188,7 @@ impl World {
     /// For support and wall shapes, a retracting source still has the
     /// extended base's sturdy back face. The stored state and the state
     /// sent to observers both remain `moving_piston`.
-    pub(in crate::world) fn block_with_piston_base(&self, p: IVec3) -> Option<Block> {
+    pub(crate) fn block_with_piston_base(&self, p: IVec3) -> Option<Block> {
         let block = self.get_block(p)?;
         if block == r::MOVING
             && let Some(base) = self.moving_piston(p).and_then(|m| m.stationary_base())
