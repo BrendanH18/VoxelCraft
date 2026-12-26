@@ -249,11 +249,9 @@ impl World {
                 continue;
             }
             // `FireBlock.tick` reschedules itself before `canSpreadFireAround`.
+            self.schedule_fire(p);
             if self.fire_may_spread(p) {
                 self.random_tick(p);
-            }
-            if self.get_block(p).is_some_and(|b| b.fire_age().is_some()) {
-                self.schedule_fire(p);
             }
         }
     }
@@ -1010,6 +1008,31 @@ mod tests {
         );
         // Nothing to put out: nothing happens.
         assert!(w.splash_water_on_block(AT - IVec3::Y, IVec3::Y, None).is_empty());
+    }
+
+    #[test]
+    fn changing_fire_age_preserves_idle_and_live_timers_until_a_real_on_place() {
+        let mut w = world();
+        w.edit(AT - IVec3::Y, Block::NETHERRACK, false);
+        assert!(w.place_by_command(AT, Block::FIRE, true));
+        assert!(w.place_by_command(AT, Block::fire(5), true));
+        assert!(!w.fire.pending.contains_key(&AT));
+        let mut reopened = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        reopened.load_redstone(&w.redstone_to_string());
+        for (chunk, data) in w.modified_chunks() {
+            reopened.insert_chunk(chunk, data, true);
+        }
+        assert_eq!(reopened.get_block(AT), Some(Block::fire(5)));
+        assert!(!reopened.fire.pending.contains_key(&AT), "the strict rewrite must still be idle");
+        // Debug-stick writes use flags 18. FireBlock.onPlace runs even
+        // when only AGE changed, but a scheduled tick wins over a new one.
+        assert!(reopened.set_debug_state(AT, Block::fire(6)));
+        let scheduled = reopened.fire.pending[&AT];
+        assert!((30..=39).contains(&scheduled.due));
+        assert!(reopened.set_debug_state(AT, Block::fire(7)));
+        assert!(reopened.place_by_command(AT, Block::fire(8), true));
+        assert_eq!(reopened.fire.pending[&AT], scheduled);
+        assert!(!reopened.tick_intentionally_idle(AT, Block::fire(8)));
     }
 
     #[test]

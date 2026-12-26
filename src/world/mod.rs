@@ -2176,6 +2176,10 @@ impl World {
             slot.modified = true;
             slot.unsaved = true;
             self.mods.block_changed(self.generator.dimension, p, old, block);
+            // A fire age edit can start a timer or change the exact state
+            // of an intentionally idle fire, even when its mesh is unchanged.
+            self.track_fire(p, old, block, on_place);
+            self.track_redstone(p, old, block, on_place);
         }
         // Fire ages are saved state, but all ages have identical geometry
         // and lighting: don't invalidate meshes or copy light snapshots.
@@ -2192,8 +2196,6 @@ impl World {
             self.navigation_updates.record(p);
         }
         self.light_block_changed(p, old, block, old_light);
-        self.track_fire(p, old, block, on_place);
-        self.track_redstone(p, old, block, on_place);
         self.track_lightning_rod(p, old, block, on_place);
         if on_place {
             self.track_frogspawn(p, old, block);
