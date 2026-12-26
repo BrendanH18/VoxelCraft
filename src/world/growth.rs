@@ -11,6 +11,7 @@ use super::block::Block;
 use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I};
 use super::noise::splitmix64;
 use super::random_ticks::{Ticking, marked};
+use super::redstone_order::{ShapeUpdate, flags};
 use crate::datapack::game_loot::Break;
 use crate::inventory::Stack;
 use crate::item::{Item, ToolKind};
@@ -794,11 +795,12 @@ impl World {
         }
     }
 
-    /// v1.14 Track 2: `updateShape` of a cactus, a dirt path, a bamboo shoot
-    /// or a stalk for its neighbour at `p + toward`. Returns whether `b` is
-    /// one of them.
-    pub(super) fn growth_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) -> bool {
+    /// `updateShape` of cactus, dirt paths, bamboo and attached stems.
+    /// Returns whether this block handles the update here.
+    pub(super) fn growth_shape_update(&mut self, p: IVec3, b: Block, update: ShapeUpdate) -> bool {
+        use super::crops::{stem, stem_block};
         use super::growth_states::{bamboo, cactus_age};
+        let ShapeUpdate { toward, neighbor, flags, limit } = update;
         if cactus_age(b).is_some() {
             if !self.cactus_survives(p) {
                 self.schedule_redstone(p, 1, 0);
@@ -811,8 +813,16 @@ impl World {
             if toward == IVec3::Y
                 && let Some(next) = self.bamboo_shape_update(p, b)
             {
-                let flags = flags & !super::redstone_order::flags::UPDATE_SUPPRESS_DROPS;
-                self.set_block_limited(p, next, flags, limit);
+                self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+            }
+        } else if let Some((fruit, _, Some(facing))) = stem(b) {
+            // AttachedStemBlock checks the state sent from its fruit side.
+            // A piston clears the fruit silently, then its moving block
+            // sends the update that turns the stem back to age seven.
+            if toward == facing.offset()
+                && neighbor.or_else(|| self.get_block(p + toward)).is_some_and(|n| n != fruit.block())
+            {
+                self.set_block_limited(p, stem_block(fruit, 7), flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
             }
         } else {
             return false;

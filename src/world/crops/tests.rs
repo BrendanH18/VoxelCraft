@@ -116,6 +116,36 @@ fn stem_fruiting_attachment_and_support_follow_java() {
     }
 }
 #[test]
+fn an_attached_stem_uses_the_queued_state_and_respects_the_shape_limit() {
+    use crate::world::redstone_order::{Traced, flags};
+    let mut w = world();
+    let q = P + IVec3::X;
+    let linked = attached(Fruit::Melon, Facing::East);
+    let mature = stem_block(Fruit::Melon, 7);
+    w.set_block(P - IVec3::Y, Block::FARMLAND);
+    w.set_block(q, Block::MELON);
+    w.set_block(P, linked);
+
+    // A new melon has already taken the place of the missing fruit
+    // when the stem receives the earlier shape update.
+    w.neighbor_shape_changed(P, IVec3::X, Block::AIR);
+    assert_eq!(w.get_block(P), Some(mature));
+    assert_eq!(w.get_block(q), Some(Block::MELON));
+    w.set_block(P, linked);
+    assert!(w.set_block_limited(q, Block::AIR, flags::UPDATE_CLIENTS, 0));
+    assert_eq!(w.get_block(P), Some(linked));
+
+    // A limit of one reaches the stem, then stops without a second
+    // wave of notifications from the mature stem.
+    w.trace_redstone(true);
+    assert!(w.set_block_limited(q, Block::STONE, flags::UPDATE_CLIENTS, 1));
+    assert_eq!(w.get_block(P), Some(mature));
+    let trace = w.take_redstone_trace();
+    assert!(trace.contains(&Traced::Shape(P, linked)));
+    assert!(!trace.iter().any(|t| matches!(t, Traced::Shape(at, _) | Traced::Neighbor(at, _) if *at == q)));
+}
+
+#[test]
 fn beetroot_random_ticks_use_two_thirds_and_bone_meal_can_do_nothing() {
     let mut w = world();
     w.set_block(P - IVec3::Y, Block::WET_FARMLAND);

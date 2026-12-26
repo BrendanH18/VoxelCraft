@@ -64,17 +64,43 @@ pub mod priority {
     pub const NORMAL: i8 = 0;
 }
 
+/// A queued `CollectingNeighborUpdater.ShapeUpdate` remembers the state
+/// that sent it. The same cell may change again before the queue drains.
+/// A direct `Block.updateFromNeighbourShapes` reads from the world instead.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ShapeUpdate {
+    pub toward: IVec3,
+    pub neighbor: Option<Block>,
+    pub flags: u16,
+    pub limit: u16,
+}
+
+impl ShapeUpdate {
+    pub(super) fn direct(toward: IVec3) -> Self {
+        Self { toward, neighbor: None, flags: flags::UPDATE_CLIENTS, limit: SHAPE_UPDATE_LIMIT }
+    }
+}
+
 /// One `CollectingNeighborUpdater.NeighborUpdates` entry.
 #[derive(Clone, Copy, Debug)]
 enum Update {
     /// `SimpleNeighborUpdate` / `FullNeighborUpdate`: `neighborChanged` at `pos`.
-    Neighbor { pos: IVec3, changed: Option<Block> },
+    Neighbor {
+        pos: IVec3,
+        changed: Option<Block>,
+    },
     /// `MultiNeighborUpdate`: `neighborChanged` around `source` in
     /// `UPDATE_ORDER`, skipping one direction.
-    Multi { source: IVec3, skip: Option<IVec3>, idx: u8, changed: Option<Block> },
-    /// `ShapeUpdate`: `updateShape` at `pos` for its neighbour at `pos +
-    /// toward`, with the flags and `updateLimit` its `updateOrDestroy` gets.
-    Shape { pos: IVec3, toward: IVec3, flags: u16, limit: u16 },
+    Multi {
+        source: IVec3,
+        skip: Option<IVec3>,
+        idx: u8,
+        changed: Option<Block>,
+    },
+    Shape {
+        pos: IVec3,
+        update: ShapeUpdate,
+    },
 }
 
 /// A queued `BlockEventData`: position, block family, and the two
@@ -225,9 +251,7 @@ impl World {
                         told = *changed;
                         (Some((*pos, None)), false)
                     }
-                    Update::Shape { pos, toward, flags, limit } => {
-                        (Some((*pos, Some((*toward, *flags, *limit)))), false)
-                    }
+                    Update::Shape { pos, update } => (Some((*pos, Some(*update))), false),
                     Update::Multi { source, skip, idx, changed } => {
                         told = *changed;
                         let d = UPDATE_ORDER[*idx as usize];
@@ -238,12 +262,12 @@ impl World {
                         (Some((*source + d, None)), (*idx as usize) < UPDATE_ORDER.len())
                     }
                 };
-                if let Some((pos, toward)) = step {
+                if let Some((pos, shape)) = step {
                     self.redstone.order.executed += 1;
                     self.redstone.order.changed = told;
-                    match toward {
+                    match shape {
                         None => self.run_neighbor_changed(pos),
-                        Some((toward, flags, limit)) => self.run_shape_update(pos, toward, flags, limit),
+                        Some(update) => self.run_shape_update(pos, update),
                     }
                 }
                 if !more {
@@ -284,10 +308,10 @@ impl World {
         self.redstone_update(p);
     }
 
-    fn run_shape_update(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
+    fn run_shape_update(&mut self, p: IVec3, update: ShapeUpdate) {
         let Some(b) = self.get_block(p) else { return };
         self.record(|_| Traced::Shape(p, b));
-        self.redstone_shape_update(p, b, toward, flags, limit);
+        self.redstone_shape_update(p, b, update);
     }
 
     /// `Level.setBlock(pos, state, flags, updateLimit)` from a shape update's
@@ -348,14 +372,15 @@ impl World {
     /// `Level.neighborShapeChanged`: `updateShape` at `p` because its
     /// neighbour at `p + toward` changed (`updateNeighbourShapes(level,
     /// pos, UPDATE_CLIENTS)`, the full limit).
-    pub(super) fn neighbor_shape_changed(&mut self, p: IVec3, toward: IVec3) {
-        self.neighbor_shape_changed_with(p, toward, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
+    pub(super) fn neighbor_shape_changed(&mut self, p: IVec3, toward: IVec3, neighbor: Block) {
+        self.neighbor_shape_changed_with(p, toward, neighbor, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT);
     }
 
     /// [`World::neighbor_shape_changed`] with the flags and `updateLimit`
     /// of the `setBlock` that sent it.
-    pub(super) fn neighbor_shape_changed_with(&mut self, p: IVec3, toward: IVec3, flags: u16, limit: u16) {
-        self.add_and_run(Update::Shape { pos: p, toward, flags, limit });
+    fn neighbor_shape_changed_with(&mut self, p: IVec3, toward: IVec3, neighbor: Block, flags: u16, limit: u16) {
+        let update = ShapeUpdate { toward, neighbor: Some(neighbor), flags, limit };
+        self.add_and_run(Update::Shape { pos: p, update });
     }
 
     /// `Level.updateNeighbourForOutputSignal`: comparators beside `p`, or
@@ -442,7 +467,7 @@ impl World {
                 let shape_flags = flags & !(UPDATE_NEIGHBORS | UPDATE_SUPPRESS_DROPS);
                 self.wire_indirect_shapes_with(p, old, shape_flags, limit - 1);
                 for d in UPDATE_SHAPE_ORDER {
-                    self.neighbor_shape_changed_with(p + d, -d, shape_flags, limit - 1);
+                    self.neighbor_shape_changed_with(p + d, -d, new, shape_flags, limit - 1);
                 }
                 self.wire_indirect_shapes_with(p, new, shape_flags, limit - 1);
             }
@@ -468,7 +493,8 @@ impl World {
             }
             for q in [p + d + DOWN, p + d + UP] {
                 if self.get_block(q).is_some_and(super::redstone::is_wire) {
-                    self.neighbor_shape_changed_with(q, -d, flags, limit);
+                    let neighbor = self.get_block(q - d).unwrap_or(Block::AIR);
+                    self.neighbor_shape_changed_with(q, -d, neighbor, flags, limit);
                 }
             }
         }

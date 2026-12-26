@@ -5,7 +5,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::Block;
-use super::redstone_order::{SHAPE_UPDATE_LIMIT, UPDATE_SHAPE_ORDER, flags};
+use super::redstone_order::{ShapeUpdate, UPDATE_SHAPE_ORDER, flags};
 use super::wood::entities::SignEntity;
 use super::workstations::BannerEntity;
 use crate::inventory::Stack;
@@ -99,7 +99,7 @@ impl World {
             if super::bubble::is_column(b) {
                 return self.column_shape_update(p, IVec3::NEG_Y);
             }
-            if !self.growth_shape_update(p, b, d, flags::UPDATE_CLIENTS, SHAPE_UPDATE_LIMIT) {
+            if !self.growth_shape_update(p, b, ShapeUpdate::direct(d)) {
                 return;
             }
         }

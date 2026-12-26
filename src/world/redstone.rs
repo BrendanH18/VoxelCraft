@@ -1922,14 +1922,15 @@ impl World {
     /// the change came from their support and it no longer holds them.
     /// `updateShape` of `b` at `p` for its neighbour at `p + toward`, with
     /// the shape update's flags and `updateLimit` for `updateOrDestroy`.
-    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, toward: IVec3, flags: u16, limit: u16) {
+    pub(super) fn redstone_shape_update(&mut self, p: IVec3, b: Block, update: order::ShapeUpdate) {
+        let order::ShapeUpdate { toward, flags, limit, .. } = update;
         if b == Block::WATER && toward == IVec3::NEG_Y {
             return self.start_water_column(p);
         }
         if super::bubble::is_column(b) {
             return self.column_shape_update(p, toward);
         }
-        if self.growth_shape_update(p, b, toward, flags, limit) {
+        if self.growth_shape_update(p, b, update) {
             return;
         }
         match r::component(b) {

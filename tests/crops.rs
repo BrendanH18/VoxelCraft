@@ -10,7 +10,7 @@ use voxelcraft::{
     session::{PlayerSession, placement::Outcome},
     world::{
         World,
-        block::{Block, Crop},
+        block::{Block, Crop, Facing},
         chunk::ChunkData,
         crops::{self, Fruit},
         loot,
@@ -22,6 +22,49 @@ fn scene() -> (World, PlayerSession) {
     w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
     (w, PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5)))
 }
+
+#[test]
+fn attached_stems_wait_for_a_shape_change_on_the_fruit_side() {
+    let p = IVec3::new(10, 140, 10);
+    for (fruit, other) in [(Fruit::Pumpkin, Block::MELON), (Fruit::Melon, Block::PUMPKIN)] {
+        for facing in Facing::ALL {
+            let (mut world, _) = scene();
+            let q = p + facing.offset();
+            let attached = crops::attached(fruit, facing);
+            let mature = crops::stem_block(fruit, 7);
+            world.set_block(p - IVec3::Y, Block::WET_FARMLAND);
+            world.set_block(q, fruit.block());
+            world.set_block_by_command(p, attached);
+            assert_eq!(world.get_block(p), Some(attached));
+
+            // A strict clear doesn't send a shape update. The next
+            // edit on the opposite side doesn't face the fruit either.
+            assert!(world.place_by_command(q, Block::AIR, true));
+            world.set_block(p - facing.offset(), Block::STONE);
+            assert_eq!(world.get_block(p), Some(attached));
+            // As with the moving piston after a harvest, the previous
+            // block is air. The stem must read the new neighbour.
+            world.set_block(q, other);
+            assert_eq!(world.get_block(p), Some(mature));
+
+            world.place_by_command(p, attached, true);
+            world.set_block(q, fruit.block());
+            assert_eq!(world.get_block(p), Some(attached));
+            world.set_block(q, Block::AIR);
+            assert_eq!(world.get_block(p), Some(mature));
+        }
+    }
+}
+
+#[test]
+fn ordinary_command_placement_checks_an_attached_stems_neighbours() {
+    let (mut world, _) = scene();
+    let p = IVec3::new(10, 140, 10);
+    world.set_block(p - IVec3::Y, Block::FARMLAND);
+    world.set_block_by_command(p, crops::attached(Fruit::Pumpkin, Facing::East));
+    assert_eq!(world.get_block(p), Some(crops::stem_block(Fruit::Pumpkin, 7)));
+}
+
 fn aim(s: &mut PlayerSession, eye: DVec3, point: DVec3) {
     let d = (point - eye).normalize();
     s.player.pos = eye - DVec3::Y * EYE_HEIGHT;

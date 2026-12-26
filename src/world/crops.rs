@@ -259,20 +259,6 @@ impl World {
         }
         Some(true)
     }
-    pub(super) fn detach_stems_beside(&mut self, p: IVec3, old: Block, new: Block, sync: bool) {
-        if old == new || !matches!(old, Block::MELON | Block::PUMPKIN) {
-            return;
-        }
-        for f in Facing::ALL {
-            let q = p - f.offset();
-            if let Some((fruit, _, Some(facing))) = self.get_block(q).and_then(stem)
-                && facing == f
-                && new != fruit.block()
-            {
-                self.edit(q, stem_block(fruit, 7), sync);
-            }
-        }
-    }
     pub(super) fn crop_drops(&mut self, b: Block, fortune: u64, out: &mut Vec<Stack>) {
         if let Some((fruit, age, _)) = stem(b) {
             let chance = (age as f32 + 1.0) / 15.0;

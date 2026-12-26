@@ -130,7 +130,7 @@ impl World {
         self.add_moving(p, moved, facing, false, true, flags::KNOWN);
         self.update_neighbors_from(p, r::MOVING);
         for d in UPDATE_SHAPE_ORDER {
-            self.neighbor_shape_changed(p + d, -d);
+            self.neighbor_shape_changed(p + d, -d, r::MOVING);
         }
         if sticky {
             let two = p + dir * 2;
@@ -220,7 +220,7 @@ impl World {
         for &(q, old) in &vacated {
             self.wire_indirect_shapes(q, old);
             for d in UPDATE_SHAPE_ORDER {
-                self.neighbor_shape_changed(q + d, -d);
+                self.neighbor_shape_changed(q + d, -d, Block::AIR);
             }
         }
         for &(q, old) in &destroyed {

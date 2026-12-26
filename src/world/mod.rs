@@ -2283,7 +2283,6 @@ impl World {
         self.reheight_and_remesh(p, old, block, sync);
         if update_shapes {
             self.reshape_stairs_beside(p, old, block, sync);
-            self.detach_stems_beside(p, old, block, sync);
             self.reshape_chests_beside(p, old, block, sync);
         }
         if update_shapes && walls == WallUpdates::Start {
