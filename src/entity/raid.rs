@@ -21,6 +21,7 @@ use crate::inventory::Stack;
 use crate::item::Item;
 use crate::simulation::difficulty::Difficulty;
 use crate::simulation::effects::Effect;
+use crate::world::heightmap::Heightmap;
 
 // ---------------------------------------------------------------- Raid
 
@@ -1959,8 +1960,8 @@ impl Entities {
         let effective = self.local_difficulty_at(spawn.as_dvec3());
         let size = effective.ceil() as i32 + 1;
         for i in 0..size {
-            let Some(top) = world.surface(spawn.x, spawn.z) else { break };
-            spawn.y = top + 1;
+            let Some(y) = world.loaded_heightmap(Heightmap::MotionBlockingNoLeaves, spawn.x, spawn.z) else { break };
+            spawn.y = y;
             let ok = self.spawn_patrol_member(world, spawn, i == 0);
             if i == 0 && !ok {
                 break;
@@ -2301,10 +2302,6 @@ impl Entities {
         events: &mut Vec<EntityEvent>,
     ) {
         let m = &self.mobs[i];
-        let open_sky = |p: DVec3| {
-            let cell = p.floor().as_ivec3();
-            world.exposed(cell) && world.surface(cell.x, cell.z).is_none_or(|top| top < cell.y)
-        };
         let Some(v) = &m.villager else { return };
         if stopped {
             if let Some(v) = &mut self.mobs[i].villager {
@@ -2312,17 +2309,25 @@ impl Entities {
             }
             return;
         }
-        if v.celebrate == 0 {
-            if !open_sky(m.pos) {
+        let pos = m.pos;
+        let open_sky = || {
+            let cell = pos.floor().as_ivec3();
+            // Java 26.4.1 MoveToSkySeeingSpot.hasNoBlocksAbove checks both
+            // skylight and MOTION_BLOCKING, which includes glass and leaves.
+            world.sky_light_level(cell).map_or_else(|| world.exposed(cell), |light| light == 15)
+                && world.motion_blocking_height(cell.x, cell.z) <= cell.y
+        };
+        let starting = v.celebrate == 0;
+        if starting {
+            if !open_sky() {
                 return;
             }
             self.mobs[i].villager.as_mut().unwrap().celebrate = CELEBRATION_TICKS;
         }
-        let pos = self.mobs[i].pos;
         if self.rng.next_int(100) == 0 {
             events.push(EntityEvent::Sound { sound: MobSound::Raid(Cue::VillagerCelebrate), pos });
         }
-        if self.rng.next_int(200) == 0 && open_sky(pos) {
+        if self.rng.next_int(200) == 0 && (starting || open_sky()) {
             let color = crate::color::DyeColor::ALL[self.rng.next_int(16) as usize];
             let flight = self.rng.next_int(3) as u8;
             let stack = crate::content::fireworks::rocket(

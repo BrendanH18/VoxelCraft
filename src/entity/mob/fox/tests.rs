@@ -43,6 +43,38 @@ fn prey(at: DVec3) -> Prey {
 }
 
 #[test]
+fn village_stroll_uses_the_no_leaves_heightmap_even_on_a_random_retry() {
+    use crate::world::{World, lighting::flat_test_world, redstone_order::flags::STRICT};
+
+    let mut world = flat_test_world([glam::IVec2::ZERO], 0);
+    // The neighbour has a floor but no upper rows. The first walk across
+    // the boundary must retry in a fully loaded column.
+    world.insert_chunk(IVec3::X, World::flat_test_chunk(0, 0), true);
+    for start_x in [8, 24] {
+        let start = IVec3::new(start_x, 1, 16);
+        let mut rolls = Rng::new(7);
+        let target = if start_x == 8 {
+            start + IVec3::X * 10
+        } else {
+            start + IVec3::new(rolls.next_int(16) as i32 - 8, 0, rolls.next_int(16) as i32 - 8)
+        };
+        for (roof, y) in [
+            (Block::GLASS, 7),
+            (Block::LEAVES, 1),
+            (Block::LEAVES.with_water(true), 7),
+            (Block::WATER, 7),
+            (Block::AIR, 1),
+        ] {
+            assert!(world.edit_exact_flags(target.with_y(6), roof, STRICT));
+            let mut fox = Mob::new(MobKind::Fox, start.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0);
+            fox.on_ground = true;
+            fox.village_stroll_tick(&world, &mut Rng::new(7), start + IVec3::X * 18);
+            assert_eq!(fox.nav.target(), Some(target.with_y(y)), "{start:?} under {roof:?}");
+        }
+    }
+}
+
+#[test]
 fn a_pounce_landing_in_snow_faceplants_the_fox_for_forty_ticks() {
     let mut grid = Grid::flat(1);
     grid.set(IVec3::new(0, 1, 0), crate::world::overworld_blocks::snow_layer(1));

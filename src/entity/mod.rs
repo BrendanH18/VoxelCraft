@@ -189,6 +189,7 @@ use glam::{DVec3, IVec3, Vec3};
 use crate::physics::{self, BlockSource};
 use crate::world::World;
 use crate::world::block::Block;
+use crate::world::heightmap::Heightmap;
 use crate::world::noise::splitmix64;
 use crate::world::terrain::Dimension;
 
@@ -1203,17 +1204,21 @@ pub trait MobWorld: BlockSource {
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.surface(x, z)
     }
-    /// `Level.getHeight(MOTION_BLOCKING)` for flight targets. Start at
-    /// the highest non-air block, including roofs well above the flyer.
+    /// Java 26.4.1 `Level.getHeight` for loaded ground targets. Return
+    /// the y above the highest match, or `None` for an incomplete column
+    /// or one without a matching block.
+    fn loaded_heightmap(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
+        let top = self.world_surface(x, z)?;
+        for y in (self.min_y()..=top).rev() {
+            if map.includes(self.block(IVec3::new(x, y, z))?) {
+                return Some(y + 1);
+            }
+        }
+        None
+    }
+    /// Flight targets use the level bottom for unloaded or empty columns.
     fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
-        let Some(top) = self.world_surface(x, z) else { return self.min_y() };
-        (self.min_y()..=top)
-            .rev()
-            .find(|&y| {
-                self.block(IVec3::new(x, y, z))
-                    .is_some_and(|b| crate::world::heightmap::Heightmap::MotionBlocking.includes(b))
-            })
-            .map_or(self.min_y(), |y| y + 1)
+        self.loaded_heightmap(Heightmap::MotionBlocking, x, z).unwrap_or_else(|| self.min_y())
     }
     /// `world_surface(x, z).is_some()`, which a world may answer faster.
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
@@ -1492,8 +1497,14 @@ impl MobWorld for World {
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.world_surface_height(x, z)
     }
-    fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
-        self.weather_surface(x, z).map_or(self.min_y(), |y| y + 1)
+    fn loaded_heightmap(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
+        // World::heightmap skips missing rows. Require the whole column
+        // before the one scan so a missing roof can't expose a lower floor.
+        if !self.column_loaded(x, z) {
+            return None;
+        }
+        let y = self.heightmap(map, x, z);
+        (y > self.min_y()).then_some(y)
     }
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
         World::has_world_surface(self, x, z)
@@ -5147,6 +5158,31 @@ mod tests {
         grid.set(roof - IVec3::Y * 30, Block::STONE);
         assert_eq!(grid.world_surface(-2, 3), Some(40));
         assert_eq!(grid.world_surface(-1, 3), Some(61));
+    }
+
+    #[test]
+    fn mob_heightmaps_require_a_complete_column_and_a_matching_block() {
+        use crate::world::{heightmap::Heightmap::MotionBlockingNoLeaves, redstone_order::flags::STRICT};
+
+        let column = glam::IVec2::new(-1, 0);
+        let mut w = crate::world::lighting::flat_test_world([column], crate::world::chunk::WORLD_MIN_Y - 1);
+        let bottom = IVec3::new(-2, w.min_y(), 3);
+        let ground = |w: &World| w.loaded_heightmap(MotionBlockingNoLeaves, bottom.x, bottom.z);
+        assert_eq!(ground(&w), None);
+        assert!(w.edit_exact_flags(bottom, Block::GLASS, STRICT));
+        let canopy = bottom.with_y(220);
+        assert!(w.edit_exact_flags(canopy, Block::LEAVES, STRICT));
+        assert_eq!(ground(&w), Some(bottom.y + 1));
+        assert_eq!(w.motion_blocking_height(-2, 3), 221);
+        assert!(w.edit_exact_flags(canopy, Block::LEAVES.with_water(true), STRICT));
+        assert_eq!(ground(&w), Some(221));
+        w.unload_test_column(column);
+        assert_eq!(ground(&w), None);
+        let chunk = crate::world::chunk::chunk_of(bottom);
+        w.insert_chunk(chunk, World::flat_test_chunk(chunk.y, bottom.y), true);
+        assert_eq!(w.heightmap(MotionBlockingNoLeaves, -2, 3), bottom.y + 1);
+        assert_eq!(ground(&w), None, "the floor alone cannot rule out a higher roof");
+        assert_eq!(w.motion_blocking_height(-2, 3), w.min_y());
     }
 
     /// v1.0 final F8: a named creeper gone in its own blast is still named
