@@ -817,7 +817,15 @@ bottom of the level where there is none.
 |---|---|
 | `level` | level |
 | `x`, `z` | whole numbers |
-| `map` | optional, which blocks count: `"motion_blocking"` (the default: what stops movement, and fluids), `"motion_blocking_no_leaves"`, `"ocean_floor"` (not fluids) or `"world_surface"` (all but air) |
+| `map` | Optional. Choose `"motion_blocking"` (default), `"motion_blocking_no_leaves"`, `"ocean_floor"` or `"world_surface"`. |
+
+In 1.15, `motion_blocking` and `ocean_floor` use the block tag
+`minecraft:blocks_motion_in_heightmap`. The former also counts fluids.
+`motion_blocking_no_leaves` uses the separate
+`minecraft:blocks_motion_in_heightmap_no_leaves` tag and also counts
+fluids, including water in a waterlogged block. A data pack can add a
+block to either tag independently. Collision shape does not determine
+membership. `world_surface` counts every non-air block.
 
 ```json
 {"op": "world.height", "level": "minecraft:overworld", "x": 10, "z": -3}

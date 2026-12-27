@@ -2269,6 +2269,14 @@ uses mob index 89, appended after Frostbite in `MobKind::ALL`. Custom dimension 
 are namespaced strings in saves. The built-in dimensions keep their names,
 folders and numeric codes.
 
+The [1.15 audit](verification/2026-12-27-v1.15-audit.md) appends four
+copper trumpet sounds at keys 2038–2041, in oxidation order. The
+previous 2,038 sound keys retain their meanings. New worlds use
+generation 13. The [terrain checks](../src/world/terrain/golden_v5.rs)
+keep the generation 12 baseline alongside the new mansion steps and
+heightmap placement rules. See [save compatibility](saves.md) for
+unfinished bubble columns and first trips through End gateways.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

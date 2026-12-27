@@ -128,6 +128,14 @@ start a timer as the chunk loads. The entry applies only to that exact
 state. Replacing it or scheduling a real tick clears the entry. Older
 saves without these entries keep the repair for missing ticks.
 
+Generated Nether fire also uses the idle marker. Lighting a new fire
+at the same position starts its own timer. The optional `bubble_edges`
+field in the level or a chunk record remembers a bubble column waiting
+for the next chunk above or below. Each `x,y,z,mask` entry identifies
+the start of a row and which of its 32 cells still need a check. A
+vertical bar separates entries. The field disappears once the work is
+done. The existing `fluid_ticks` format is unchanged.
+
 The same schedule now keeps pending ticks for sculk sensors, calibrated
 sensors, shriekers and catalysts. If an old save has already lost one of
 these ticks, the loader cannot tell it apart from intentional idle placement.
@@ -180,14 +188,26 @@ the search has found an exit portal outside the loaded area, `at`;
 the level file's entity keys and texts, as a region record's entity batch
 holds them. When that dimension next loads, each one arrives where its
 route leads and joins the level there (and its chunk's record when the
-chunk unloads); its mob uids, cart ids and merchant ids are the
-destination's next ones. A vehicle carrying the host while the host waits
+chunk unloads). A crossing between levels assigns the destination's next
+mob, cart and merchant IDs. A gateway trip within one level keeps
+the original IDs. A vehicle carrying the host while the host waits
 to arrive is saved the same way. Saves without the key load as before.
 A save from before F11 whose travellers wait for a dimension the player
 isn't in opens that dimension in the background when the world loads, and
 they arrive there then; so do portals owed to the Nether
 (`owed_nether_portals`) and pearls waiting with their owners in a level
 the owner isn't in.
+
+**Interrupted End gateway trips (1.15).** A first trip through a
+gateway can require an island and a return link. The `at` route
+stores the bottom centre of the actual exit in `pos`, the entry in
+`gateway_entry` and the island origin in `gateway_island` if needed.
+Already linked trips still use `linked_gateway`. A host on foot can
+have a separate `host_gateway` entry with `exit`, `vel` and the same
+link information. It disappears on arrival. In an older save, recovery
+requires a unique gateway on cooldown that matches the destination.
+Old on-foot saves cannot restore the original velocity. See the
+[interrupted first trips](../src/app/dimension/custom_tests/gateways/first_trip.rs).
 
 **Boats looking for their lead holder (1.15).** After a crossing,
 `portal_boat_leashes` accompanies the boat in the level file or its
@@ -465,6 +485,11 @@ generation 1), because unmodified chunks are never saved and a different
 generator would move the terrain around the player's builds. The host's game
 mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
 `previousPlayerGameType`) names the one before, for F3 + N to go back to.
+
+New 1.15 worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
+for mansion stairs and terrain height checks. Opening an existing
+world keeps its original generation, including where the player has
+yet to visit.
 
 **Water mobs' looks (v1.14).** A salmon keeps its size in `salmon_size`
 (`"small"`, `"medium"`, `"large"`), a tropical fish its variety in

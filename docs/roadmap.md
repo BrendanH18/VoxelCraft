@@ -107,10 +107,18 @@ partial writes from replacing an unreadable chunk. A map can give items
 with typed data and direct rewards and sounds to the player's current
 level. [Live save checks](verification/2026-12-26-v1.15-reliability.md#live-saves-and-the-book-editor)
 reopened all 85 saved chunks and restored two players in separate
-levels. The [next round](verification/2026-12-27-v1.15-audit.md) tracks
-the other 141 findings. It covers the difference between a mace smash
-and Wind Burst, how a data pack changes which sounds reach an allay,
-and how an open LAN world counts the host in `/list`.
+levels.
+
+The [second round](verification/2026-12-27-v1.15-audit.md) addresses
+140 of the other 141 findings. The [enchanting text](verification/2026-12-27-v1.15-audit.md#menus-and-enchanting)
+follows the reference's word counts and sequence of draws. Its words
+and glyphs remain original, so that finding is partial. Other changes
+cover the difference between a mace smash and Wind Burst, which sounds
+reach an allay, and how an open LAN world counts its host in `/list`.
+New worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
+for mansion stairs and heightmap placement. Worlds on generations
+1–12 keep their terrain. These are automated results. Owner play
+remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`

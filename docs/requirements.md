@@ -311,6 +311,12 @@ unchanged. Owner play remains open.
 adds regression coverage for recovery, player data and custom levels.
 No requirement changed state.
 
+**Updated 2026-12-27.** The [audit results](verification/2026-12-27-v1.15-audit.md)
+add evidence for combat, player input, packs, multiplayer, world
+generation and saves. The enchanting table retains original words
+and lettering. Recounting the 134 requirements left their states
+unchanged. The audit counts individual findings separately.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |
