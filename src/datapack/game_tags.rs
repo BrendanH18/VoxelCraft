@@ -406,6 +406,8 @@ tag_enum! {
         StrayImmuneTo => "stray_immune_to",
         WitherImmuneTo => "wither_immune_to",
         WitherSkeletonImmuneTo => "wither_skeleton_immune_to",
+        BlocksMotionInHeightmap => "blocks_motion_in_heightmap",
+        BlocksMotionInHeightmapNoLeaves => "blocks_motion_in_heightmap_no_leaves",
     }
 }
 

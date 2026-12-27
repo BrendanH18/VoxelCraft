@@ -681,19 +681,11 @@ impl Game {
     }
 
     /// `Entity.adjustSpawnLocation`: the world spawn's column, one above
-    /// its `MOTION_BLOCKING_NO_LEAVES` height (the highest block that
-    /// blocks motion or holds fluid, leaves aside), at its centre.
+    /// the highest `MOTION_BLOCKING_NO_LEAVES` block, at its centre.
     pub(super) fn spawn_top(&mut self) -> DVec3 {
         let s = self.adjusted_world_spawn();
-        let mut y = self.world.world_surface_height(s.x, s.z).unwrap_or(self.world.min_y() - 1);
-        while y >= self.world.min_y() {
-            let b = self.world.get_block(IVec3::new(s.x, y, s.z)).unwrap_or(Block::AIR);
-            if (b.is_solid() || b.is_fluid() || b.is_waterlogged()) && !b.is_leaves() {
-                break;
-            }
-            y -= 1;
-        }
-        DVec3::new(f64::from(s.x) + 0.5, f64::from(y + 1), f64::from(s.z) + 0.5)
+        let y = self.world.heightmap(crate::world::heightmap::Heightmap::MotionBlockingNoLeaves, s.x, s.z);
+        DVec3::new(f64::from(s.x) + 0.5, f64::from(y), f64::from(s.z) + 0.5)
     }
 
     /// A traveller's batch arrives (`addDuringTeleport`): a falling block
@@ -741,6 +733,29 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_entities_ignore_dry_leaves_but_land_above_water_in_them() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("return-height");
+        game.world_spawn = IVec3::new(8, 64, 8);
+        game.world.load_ground_now(game.world_spawn, 0);
+        for command in [
+            "setblock 8 240 8 stone strict",
+            "setblock 8 250 8 oak_leaves[waterlogged=true] strict",
+            "setblock 8 260 8 oak_leaves strict",
+            "setblock 8 270 8 snow[layers=8] strict",
+        ] {
+            game.run_console_command(command);
+        }
+        let mut route = Route::WorldSpawn { vel: DVec3::Z };
+        let (at, vel, _, _) = game.route_exit(&mut route, (0.6, 1.8), 0.0).unwrap();
+        assert_eq!(at, DVec3::new(8.5, 251.0, 8.5));
+        assert_eq!(vel, DVec3::Z);
+        game.run_console_command("setblock 8 250 8 oak_leaves[waterlogged=false] strict");
+        assert_eq!(game.spawn_top(), DVec3::new(8.5, 241.0, 8.5));
+        drop(game);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn waiting_travellers_round_trip_the_root_level_file() {

@@ -102,14 +102,7 @@ impl World {
                 let r = self.roll();
                 let x = c.x * size + (q % 2) * 16 + (r & 15) as i32;
                 let z = c.y * size + (q / 2) * 16 + (r >> 4 & 15) as i32;
-                // Java's `MOTION_BLOCKING` surface: the column heightmap
-                // holds light-blocking blocks, and a cauldron blocks none,
-                // so look for the highest solid block a little above it.
-                let Some(ground) = self.surface_height(x, z) else { continue };
-                let top = (ground + 1..ground + 24)
-                    .rev()
-                    .find(|&y| self.get_block(IVec3::new(x, y, z)).is_some_and(|b| b.is_solid() || b.is_fluid()))
-                    .unwrap_or(ground);
+                let Some(top) = self.weather_surface(x, z) else { continue };
                 let p = IVec3::new(x, top, z);
                 let Some(contents) = self.get_block(p).and_then(cauldron_of) else { continue };
                 let Some(line) = self.snow_line_at(x, z) else { continue };

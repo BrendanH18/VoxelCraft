@@ -79,7 +79,9 @@ fn generation_cell<W: MobWorld + ?Sized>(
 ) -> Option<IVec3> {
     let min = dimension.min_y();
     let mut top = world.world_surface(x, z)?;
-    if !matches!(dimension, Dimension::Custom(_)) {
+    use crate::world::{heightmap::Heightmap, terrain::Generation};
+    let generation = world.terrain_generation();
+    if generation < Generation::V13 && !matches!(dimension, Dimension::Custom(_)) {
         // Preserve the original Overworld heightmap for existing worlds.
         while top > min
             && world.block(IVec3::new(x, top, z)).is_some_and(|b| b.is_leaves() || (!b.is_solid() && !b.is_fluid()))
@@ -89,13 +91,15 @@ fn generation_cell<W: MobWorld + ?Sized>(
         return Some(IVec3::new(x, top + 1, z));
     }
     let leaves = matches!(kind, MobKind::Ocelot | MobKind::Parrot);
+    let map = if leaves { Heightmap::MotionBlocking } else { Heightmap::MotionBlockingNoLeaves };
     top = top.min(dimension.max_y() - 1);
     loop {
         if top < min {
             return None;
         }
         let b = world.block(IVec3::new(x, top, z))?;
-        if crate::world::precipitation::motion_blocking(b) && (leaves || !b.is_leaves() || b.holds_water()) {
+        // Custom levels already counted water held in leaves.
+        if map.generated(generation, b) || (generation < Generation::V13 && b.holds_water()) {
             break;
         }
         top -= 1;

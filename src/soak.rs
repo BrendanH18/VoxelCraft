@@ -221,7 +221,7 @@ fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, Strin
     if world.writes_records() {
         props.insert(crate::world::REGION_KEY.to_string(), world.region_chunks_to_string());
         props.insert(crate::world::GENERATION_KEY.to_string(), world.save_generation().to_string());
-        props.insert(crate::world::FLUID_TICKS_KEY.to_string(), world.fluid_ticks_to_string());
+        world.save_fluid_state(&mut props);
         props.insert("stored_index".to_string(), entities.stored_index_to_string());
         props.insert("entity_ids".to_string(), entities.entity_ids_to_string());
     }
@@ -323,9 +323,7 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     if let Some(v) = get("potent_sulfur") {
         world.load_potent_sulfur(v);
     }
-    if let Some(v) = get(crate::world::FLUID_TICKS_KEY) {
-        world.load_fluid_ticks(v);
-    }
+    world.load_fluid_state(props);
     entities.recover_ids(world);
     entities.fight = world.generator.end().map(|end| crate::entity::dragon::Fight::load(end, get("dragon")));
     entities.load_props(props);

@@ -16,6 +16,29 @@ fn registered() -> impl Iterator<Item = Block> {
 }
 
 #[test]
+fn snow_reaches_a_high_cauldron_but_not_one_beneath_a_distant_roof() {
+    use crate::world::{chunk::CHUNK_SIZE, redstone_order::flags::STRICT};
+    let mut w = world();
+    w.raining = true;
+    w.columns.get_mut(&glam::IVec2::ZERO).unwrap().snow = Some(Box::new([i16::MIN; CHUNK_SIZE * CHUNK_SIZE]));
+    for x in 0..32 {
+        for z in 0..32 {
+            w.edit_exact_flags(IVec3::new(x, 40, z), Block::STONE, STRICT);
+            w.edit_exact_flags(IVec3::new(x, 140, z), CAULDRON, STRICT);
+            if x >= 16 {
+                w.edit_exact_flags(IVec3::new(x, 240, z), Block::LEAVES.with_water(true), STRICT);
+            }
+        }
+    }
+    for _ in 0..2000 {
+        w.cauldron_precipitation();
+    }
+    let filled = |x| (0..32).any(|z| w.get_block(IVec3::new(x, 140, z)) != Some(CAULDRON));
+    assert!((0..16).any(filled));
+    assert!(!(16..32).any(filled));
+}
+
+#[test]
 fn every_state_is_registered_once_with_rules() {
     let states: Vec<Block> = registered().collect();
     // 8 cauldrons, 34 pots, a lodestone, 5 anchors, 64 campfires, 80 wall

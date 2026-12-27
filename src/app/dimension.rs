@@ -165,6 +165,7 @@ pub(super) const DIMENSION_KEYS: [&str; 78] = [
     // v1.0 Track 3b: region storage.
     "region_chunks",
     "fluid_ticks",
+    crate::world::BUBBLE_EDGES_KEY,
     "stored_index",
     "entity_ids",
     // v1.0 Track 7: dragons hatched from eggs.
@@ -525,9 +526,7 @@ pub(super) fn restore_contents(
     if let Some(t) = props.get(crate::world::INHABITED_KEY) {
         world.load_inhabited(t);
     }
-    if let Some(f) = props.get(crate::world::FLUID_TICKS_KEY) {
-        world.load_fluid_ticks(f);
-    }
+    world.load_fluid_state(props);
     // Entities in chunks that haven't streamed in yet move to per-chunk
     // storage on the first tick; ridden vehicles stay with their riders.
     // Ids saved after the level file in region records are reserved
@@ -696,7 +695,7 @@ impl Game {
         if self.world.writes_records() {
             props.insert(crate::world::REGION_KEY.to_string(), self.world.region_chunks_to_string());
             props.insert(crate::world::GENERATION_KEY.to_string(), self.world.save_generation().to_string());
-            props.insert(crate::world::FLUID_TICKS_KEY.to_string(), self.world.fluid_ticks_to_string());
+            self.world.save_fluid_state(&mut props);
             props.insert("stored_index".to_string(), self.mobs.entities.stored_index_to_string());
             props.insert("entity_ids".to_string(), self.mobs.entities.entity_ids_to_string());
         }
@@ -1717,6 +1716,7 @@ mod tests {
         for key in [
             crate::world::REGION_KEY,
             crate::world::FLUID_TICKS_KEY,
+            crate::world::BUBBLE_EDGES_KEY,
             crate::world::GENERATION_KEY,
             "stored_index",
             "entity_ids",

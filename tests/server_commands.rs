@@ -228,6 +228,19 @@ fn execute_moves_its_source() {
 }
 
 #[test]
+fn execute_positioned_over_counts_the_water_in_leaves_but_skips_thick_snow() {
+    let mut g = Game::new();
+    g.ok("setblock 8 143 8 stone");
+    g.ok("setblock 8 145 8 oak_leaves[waterlogged=true] strict");
+    g.ok("setblock 8 149 8 oak_leaves strict");
+    g.ok("setblock 8 155 8 snow[layers=8] strict");
+    g.ok("execute positioned over motion_blocking_no_leaves run setblock ~ ~ ~ glass");
+    assert_eq!(g.world.get_block(IVec3::new(8, 146, 8)), Some(Block::GLASS));
+    g.ok("execute positioned over motion_blocking run setblock ~ ~ ~ dirt");
+    assert_eq!(g.world.get_block(IVec3::new(8, 150, 8)), Some(Block::DIRT));
+}
+
+#[test]
 fn execute_tests_its_conditions() {
     let mut g = Game::new();
     g.ok("fill 10 150 8 11 150 8 stone");

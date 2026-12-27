@@ -549,7 +549,8 @@ impl World {
             if !self.border.contains_block(column) || !self.border.contains_block(column + dir) {
                 continue;
             }
-            let height = max_placeable.min(self.motion_blocking_height(column.x, column.z));
+            let height =
+                max_placeable.min(self.heightmap(super::heightmap::Heightmap::MotionBlocking, column.x, column.z));
             let mut y = height;
             while y >= min_y {
                 let here = IVec3::new(column.x, y, column.z);
@@ -614,19 +615,6 @@ impl World {
             }
         }
         Some(PortalRect { min: at, width: 2, height: 3 })
-    }
-
-    /// `Heightmap.Types.MOTION_BLOCKING`: one above the highest block that
-    /// blocks motion or holds a fluid in the column.
-    fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
-        let mut y = self.max_y() - 1;
-        while y >= self.min_y() {
-            if self.get_block(IVec3::new(x, y, z)).is_some_and(|b| b.is_solid() || b.is_fluid() || b.holds_water()) {
-                return y + 1;
-            }
-            y -= 1;
-        }
-        self.min_y()
     }
 }
 
@@ -1206,6 +1194,28 @@ mod tests {
         assert!(world.get_block(at + IVec3::new(0, -1, 1)).unwrap().is_solid(), "ground to step onto");
         assert_eq!(world.find_portal(at + IVec3::new(0, 2, 0), 4), Some(at + IVec3::new(0, 2, 0)));
         assert_eq!(world.portal_rect(at + IVec3::new(1, 1, 0)), (rect, true));
+    }
+
+    #[test]
+    fn portal_forcer_counts_the_canopy_but_skips_thick_snow() {
+        use crate::world::redstone_order::flags::STRICT;
+        let origin = IVec3::new(15, 221, 15);
+        for (floor, y) in [
+            (Block::LEAVES, 221),
+            (Block::LEAVES.with_water(true), 221),
+            (crate::world::overworld_blocks::snow_layer(8), 64),
+        ] {
+            let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+            w.load_test_column(glam::IVec2::ZERO, 63);
+            for dx in -1..=2 {
+                for dz in -1..=1 {
+                    let p = origin + IVec3::new(dx, -1, dz);
+                    assert!(w.edit_exact_flags(p, floor, STRICT));
+                }
+            }
+            let portal = w.create_portal(origin, true).unwrap();
+            assert_eq!(portal.min, origin.with_y(y), "{floor:?}");
+        }
     }
 
     #[test]

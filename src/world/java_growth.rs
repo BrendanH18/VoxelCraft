@@ -132,18 +132,25 @@ impl Level for Growing<'_> {
         }
     }
 
-    /// `MOTION_BLOCKING_NO_LEAVES`: one over the highest block that blocks
-    /// motion or holds a fluid and isn't leaves.
+    /// `MOTION_BLOCKING_NO_LEAVES`: one over the highest tagged block
+    /// or fluid (including water in leaves).
     fn ground_top(&mut self, x: i32, z: i32) -> i32 {
+        self.heightmap("MOTION_BLOCKING_NO_LEAVES", x, z)
+    }
+
+    fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
+        let map = super::heightmap::Heightmap::for_feature(kind);
+        if self.world.column_loaded(x, z) {
+            return self.world.heightmap(map, x, z);
+        }
+        // Growth treats unloaded cells as bedrock.
         let d = self.world.generator.dimension;
         let mut y = d.max_y() - 1;
         while y >= d.min_y() {
             let p = IVec3::new(x, y, z);
             match self.world.get_block(p) {
                 None => return y + 1,
-                Some(b) if !b.is_leaves() && (super::precipitation::motion_blocking(b) || b.is_water()) => {
-                    return y + 1;
-                }
+                Some(b) if map.includes(b) => return y + 1,
                 _ => {}
             }
             y -= 1;

@@ -32,14 +32,13 @@ const ADJACENCY: [u32; 24] = [
     6373424, 4358208, 12910976, 9044480, 9706496, 15216640, 13688832, 11763712, 8257536,
 ];
 
-/// The top of the motion-blocking column at `(x, z)` with leaves left out
-/// (`Heightmap.Types.MOTION_BLOCKING_NO_LEAVES`): the cell above the
-/// highest block with collision or fluid, scanning down from `top`.
+/// `Heightmap.Types.MOTION_BLOCKING_NO_LEAVES`: the cell above the
+/// highest tagged block or fluid, scanning down from `top`.
 /// `None` while the column isn't loaded.
 pub fn surface<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, top: i32, floor: i32) -> Option<i32> {
     for y in (floor..=top).rev() {
         let b = world.block(IVec3::new(x, y, z))?;
-        if (b.is_solid() || b.is_fluid()) && !b.is_leaves() {
+        if crate::world::heightmap::Heightmap::MotionBlockingNoLeaves.includes(b) {
             return Some(y + 1);
         }
     }

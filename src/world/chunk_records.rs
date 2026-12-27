@@ -50,6 +50,8 @@ use super::region::{ChunkRecord, Patch, Props, RegionStore, StateParts};
 pub const REGION_KEY: &str = "region_chunks";
 /// The level file key holding the loaded chunks' scheduled fluid ticks.
 pub const FLUID_TICKS_KEY: &str = "fluid_ticks";
+/// Unprocessed generated source water and bases at a vertical chunk seam.
+pub const BUBBLE_EDGES_KEY: &str = "bubble_edges";
 /// The level file key holding its save's generation (see the module
 /// documentation).
 pub const GENERATION_KEY: &str = "save_generation";
@@ -247,9 +249,12 @@ macro_rules! system {
 /// restored (the order `Game::restore_dimension` loads the level file in).
 /// Redstone and hopper scheduling (`redstone`, `automation`) stay in the
 /// level file: they are scheduled ticks with a world-wide clock.
-fn systems() -> [System; 24] {
+fn systems() -> [System; 25] {
     [
         System { key: "falling", take: take_falling, load: |w, text, _| load_falling(w, text) },
+        // Ordinary ticks have their own record fields. Only an incomplete
+        // pair of vertical rows can need the optional generation masks.
+        system!("bubble_edges", bubble_edges_to_string, load_bubble_edges(pos), [a b: fluids.bubble_edges]),
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
         system!("furnaces", furnaces_to_string, load_furnaces, [a b: furnaces]),
         system!("chests", chests_to_string, load_chests, [a b: chests, c d: chest_positions]),

@@ -7,7 +7,7 @@
 //! from the branch's base, before any of the changes:
 //!
 //! - generated chunks (block IDs and structure features) of generations 1
-//!   to 12 in all three dimensions on seeds 0 and 12345, around spawn and
+//!   to 13 in all three dimensions on seeds 0 and 12345, around spawn and
 //!   in a second area per dimension (the Overworld's is the v1.0 soak's
 //!   slow stretch of seed 12345), and generation 7 on the golden sets of
 //!   `golden_v5` (villages, cities, monuments and the rest);
@@ -34,7 +34,8 @@ use crate::world::terrain::{Dimension, Generation, Generator};
 
 /// Digests of the base, before any of the changes (`ae12ed6d` and
 /// `1e5c355f` with this probe give the same; generations 8 to 12 are from
-/// `effbbf52`); every one is checked.
+/// `effbbf52`). Generation 13 retains generation 12's digests for these
+/// areas, which don't include a mansion.
 const PINNED: &[(&str, u64)] = &[
     ("gen1.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
     ("gen1.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
@@ -84,6 +85,18 @@ const PINNED: &[(&str, u64)] = &[
     ("gen12.overworld.0.features", 0x25d5_e4b5_87b8_e817),
     ("gen12.overworld.12345.blocks", 0x30e5_1e27_dcd8_a19d),
     ("gen12.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("gen13.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen13.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen13.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen13.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen13.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen13.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen13.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen13.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen13.overworld.0.blocks", 0xf7ed_c403_c2b1_6f76),
+    ("gen13.overworld.0.features", 0x25d5_e4b5_87b8_e817),
+    ("gen13.overworld.12345.blocks", 0x30e5_1e27_dcd8_a19d),
+    ("gen13.overworld.12345.features", 0xaaae_1551_b950_3376),
     ("gen2.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
     ("gen2.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
     ("gen2.end.12345.blocks", 0xa61b_c090_094a_2a11),
@@ -382,6 +395,12 @@ fn probe_generation_11() {
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_12() {
     report(&generation_families(Generation::V12), &generation_digests(Generation::V12));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_13() {
+    report(&generation_families(Generation::V13), &generation_digests(Generation::V13));
 }
 
 /// Generation 7 on `golden_v5`'s sets (seeds 12345 and 42): the nearest

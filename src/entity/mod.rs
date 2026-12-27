@@ -1176,6 +1176,18 @@ pub trait MobWorld: BlockSource {
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.surface(x, z)
     }
+    /// `Level.getHeight(MOTION_BLOCKING)` for flight targets. Start at
+    /// the highest non-air block, including roofs well above the flyer.
+    fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
+        let Some(top) = self.world_surface(x, z) else { return self.min_y() };
+        (self.min_y()..=top)
+            .rev()
+            .find(|&y| {
+                self.block(IVec3::new(x, y, z))
+                    .is_some_and(|b| crate::world::heightmap::Heightmap::MotionBlocking.includes(b))
+            })
+            .map_or(self.min_y(), |y| y + 1)
+    }
     /// `world_surface(x, z).is_some()`, which a world may answer faster.
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
         self.world_surface(x, z).is_some()
@@ -1186,6 +1198,10 @@ pub trait MobWorld: BlockSource {
     /// The level for direct chunk-population calls outside the entity tick.
     fn generation_dimension(&self) -> Dimension {
         Dimension::Overworld
+    }
+    /// Preserve a saved world's choice of heightmaps for its initial herds.
+    fn terrain_generation(&self) -> crate::world::terrain::Generation {
+        crate::world::terrain::Generation::LATEST
     }
     /// SpawnPlacements checks the candidate block before centring a herd member.
     fn spawn_inside_border(&self, _cell: IVec3) -> bool {
@@ -1383,6 +1399,9 @@ impl MobWorld for World {
     fn generation_dimension(&self) -> Dimension {
         self.generator.dimension
     }
+    fn terrain_generation(&self) -> crate::world::terrain::Generation {
+        self.generator.generation
+    }
     fn spawn_inside_border(&self, cell: IVec3) -> bool {
         self.border.contains_block(cell)
     }
@@ -1445,6 +1464,9 @@ impl MobWorld for World {
     }
     fn world_surface(&self, x: i32, z: i32) -> Option<i32> {
         self.world_surface_height(x, z)
+    }
+    fn motion_blocking_height(&self, x: i32, z: i32) -> i32 {
+        self.weather_surface(x, z).map_or(self.min_y(), |y| y + 1)
     }
     fn has_world_surface(&self, x: i32, z: i32) -> bool {
         World::has_world_surface(self, x, z)

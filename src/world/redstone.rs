@@ -351,6 +351,10 @@ impl World {
         self.redstone.idle.get(&p) == Some(&b.0)
     }
 
+    pub(super) fn remember_idle_tick(&mut self, p: IVec3, b: Block) {
+        self.redstone.idle.insert(p, b.0);
+    }
+
     pub(super) fn forget_idle_tick(&mut self, p: IVec3) {
         self.redstone.idle.remove(&p);
     }
@@ -367,7 +371,7 @@ impl World {
                 missing_tick(new).is_some() && !self.redstone_tick_scheduled(p)
             };
             if idle {
-                self.redstone.idle.insert(p, new.0);
+                self.remember_idle_tick(p, new);
             }
         }
         if family(old) != family(new) {

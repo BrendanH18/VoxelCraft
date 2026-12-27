@@ -1190,19 +1190,12 @@ impl Arena<'_> {
         self.perch(world).floor().as_ivec3()
     }
 
-    /// The perch: on top of the exit portal's pillar (and egg), or with no
-    /// fight Java's `getHeightmapPos(MOTION_BLOCKING_NO_LEAVES,
-    /// getPodiumLocation(fightOrigin))`, the top of the origin's column.
+    /// The perch: the highest tagged block or fluid above the fight origin,
+    /// usually the exit portal's pillar (and egg).
     fn perch(&self, world: &(impl BlockSource + ?Sized)) -> DVec3 {
-        if !self.fight {
-            let y = path::surface(world, self.podium.x, self.podium.z, self.top, self.floor).unwrap_or(self.podium.y);
-            return DVec3::new(self.podium.x as f64 + 0.5, y as f64, self.podium.z as f64 + 0.5);
-        }
-        let mut top = self.podium + IVec3::Y * 4;
-        while world.block(top).is_some_and(|b| b != Block::AIR) && top.y < self.podium.y + 8 {
-            top.y += 1;
-        }
-        top.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
+        let y = path::surface(world, self.podium.x, self.podium.z, self.top, self.floor)
+            .unwrap_or(self.podium.y + if self.fight { 4 } else { 0 });
+        DVec3::new(self.podium.x as f64 + 0.5, y as f64, self.podium.z as f64 + 0.5)
     }
 }
 
@@ -1213,7 +1206,11 @@ impl Arena<'_> {
     fn death_target(&self, world: &(impl BlockSource + ?Sized)) -> DVec3 {
         let (x, z) = (self.podium.x, self.podium.z);
         let mut y = self.top;
-        while y > self.floor && world.block(IVec3::new(x, y - 1, z)).is_none_or(|b| !(b.is_solid() || b.is_fluid())) {
+        while y > self.floor
+            && world
+                .block(IVec3::new(x, y - 1, z))
+                .is_none_or(|b| !crate::world::heightmap::Heightmap::MotionBlocking.includes(b))
+        {
             y -= 1;
         }
         DVec3::new(x as f64 + 0.5, y as f64, z as f64 + 0.5)
@@ -3935,6 +3932,31 @@ mod tests {
         assert_eq!(first, 101);
     }
 
+    #[test]
+    fn a_dragon_ignores_dry_leaves_for_landing_but_counts_them_for_death() {
+        let arena = Arena {
+            fight: true,
+            alive_crystals: 0,
+            previously_killed: true,
+            podium: IVec3::new(0, 60, 0),
+            fireballs: &mut Vec::new(),
+            clouds: &mut Vec::new(),
+            top: 256,
+            floor: 0,
+            griefing: true,
+            recent_mob_hurt: &[],
+            body: Hit::Dragon(Part::Body),
+        };
+        let mut world = crate::physics::test_util::Grid::flat(60);
+        world.set(IVec3::Y * 63, Block::BEDROCK);
+        world.set(IVec3::Y * 92, Block::LEAVES);
+        world.set(IVec3::Y * 93, crate::world::overworld_blocks::snow_layer(8));
+        assert_eq!(arena.perch(&world).y, 64.0);
+        assert_eq!(arena.death_target(&world).y, 93.0);
+        world.set(IVec3::Y * 92, Block::LEAVES.with_water(true));
+        assert_eq!(arena.perch(&world).y, 93.0);
+    }
+
     /// v1.0 gap Track 4: `DragonLandingPhase` comes down on the bottom
     /// centre of the egg's cell and, within a block of it, resets the flame
     /// count and sits scanning (`SITTING_SCANNING`); with no one about it
@@ -3942,8 +3964,9 @@ mod tests {
     #[test]
     fn a_landing_dragon_sits_scanning_on_the_portal() {
         let end = EndGen::new(5);
-        let island = Island(*end.pillars());
         let (mut fight, mut crystals) = fresh(&end);
+        let mut island = crate::physics::test_util::Grid::flat(60);
+        island.set(fight.podium + IVec3::Y * 3, Block::BEDROCK);
         let mut rng = Rng::new(3);
         let mut events = Vec::new();
         fight.update(TICK, &island, &ctx(Vec::new()), &mut rng, &mut crystals, &mut events);
@@ -3961,7 +3984,7 @@ mod tests {
         assert_eq!(d.phase, Phase::SittingScanning);
         assert_eq!(d.flame_count, 0);
         // No snapping: it is where its flight took it, within a block of
-        // the perch (above the podium's pillar; this island stops at 60).
+        // the perch (above the podium's pillar).
         assert!(fight.podium.y + 4 >= 60);
         let perch = fight.podium.as_dvec3() + DVec3::new(0.5, 4.0, 0.5);
         assert!(d.previous_pos.distance_squared(perch) < 1.0, "{}", d.previous_pos);

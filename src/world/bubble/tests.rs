@@ -280,6 +280,141 @@ fn generated_water_over_magma_and_soul_sand_seeds_columns() {
 }
 
 #[test]
+fn natural_underwater_magma_turns_all_five_sources_in_the_next_row_into_a_column() {
+    use crate::world::terrain::{Dimension, Generation};
+    let p = IVec3::new(108, 31, 68);
+    let lower = chunk_of(p);
+    let upper = lower + IVec3::Y;
+    for generation in [Generation::V12, Generation::V13] {
+        let g = Arc::new(Generator::with_generation(12345, Dimension::Overworld, generation));
+        for [first, second] in [[lower, upper], [upper, lower]] {
+            let mut w = World::new_headless(g.clone(), Default::default(), 2);
+            assert!(w.load_chunk_now(first));
+            assert!(!w.fluids.bubbles.contains(&(p + IVec3::Y)));
+            assert!(w.load_chunk_now(second));
+            assert_eq!(w.get_block(p), Some(Block::MAGMA));
+            for i in 1..=5 {
+                assert_eq!(w.get_block(p + IVec3::Y * i), Some(Block::WATER));
+            }
+            let cap = w.get_block(p + IVec3::Y * 6).unwrap();
+            assert!(!can_exist_in(cap));
+            assert!(w.fluids.bubbles.contains(&(p + IVec3::Y)));
+            w.tick_fluids(0.25);
+            for i in 1..=5 {
+                assert_eq!(w.get_block(p + IVec3::Y * i), Some(DOWN));
+            }
+            assert_eq!(w.get_block(p + IVec3::Y * 6), Some(cap));
+        }
+    }
+}
+
+#[test]
+fn generated_bases_on_the_last_layer_seed_the_row_above_in_either_order() {
+    use crate::world::terrain::{Dimension, Generation};
+    use crate::world::world_type::{FlatSettings, Layer, StructureSets, WorldKind, WorldOptions};
+
+    let lower = IVec3::new(-2, -2, -1);
+    let upper = lower + IVec3::Y;
+    for (base, column) in [(Block::MAGMA, DOWN), (Block::SOUL_SAND, UP)] {
+        let settings = FlatSettings {
+            layers: vec![Layer::new(31, Block::STONE), Layer::new(1, base), Layer::new(2, Block::WATER)],
+            structures: Some(StructureSets::NONE),
+            ..Default::default()
+        };
+        let options = Arc::new(WorldOptions::new(WorldKind::Flat(settings)));
+        let g = Arc::new(Generator::with_options(7, Dimension::Overworld, Generation::LATEST, options));
+        for [first, second] in [[lower, upper], [upper, lower]] {
+            let mut w = World::new_headless(g.clone(), Default::default(), 2);
+            assert!(w.load_chunk_now(first));
+            w.tick_fluids(0.25);
+            assert!(w.fluids.bubbles.is_empty(), "no work queued for missing chunks");
+            assert!(w.load_chunk_now(second));
+            assert_eq!(w.fluids.bubbles.len(), 32 * 32);
+            w.tick_fluids(0.25);
+            for x in -64..-32 {
+                for z in -32..0 {
+                    let p = IVec3::new(x, -33, z);
+                    assert_eq!(w.get_block(p), Some(base));
+                    assert_eq!(w.get_block(p + IVec3::Y), Some(column));
+                    assert_eq!(w.get_block(p + IVec3::Y * 2), Some(column));
+                    assert_eq!(w.get_block(p + IVec3::Y * 3), Some(Block::AIR));
+                }
+            }
+            assert!(w.fluids.bubbles.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_column_reaching_a_late_row_only_continues_through_source_water() {
+    let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    let mut lower = ChunkData::Uniform(Block::STONE);
+    lower.set(0, 30, 31, Block::MAGMA);
+    lower.set(0, 31, 31, Block::WATER);
+    lower.set(1, 31, 31, Block::SOUL_SAND);
+    lower.set(2, 31, 31, Block::SOUL_SAND);
+    w.insert_chunk(IVec3::NEG_Y, Arc::new(lower), false);
+    w.tick_fluids(0.25);
+    let p = IVec3::new(0, 0, 31);
+    assert_eq!(w.get_block(p - IVec3::Y), Some(DOWN));
+    let mut upper = ChunkData::Uniform(Block::STONE);
+    upper.set(0, 0, 31, Block::WATER);
+    upper.set(0, 1, 31, Block::flowing_water(3));
+    upper.set(1, 0, 31, Block::flowing_water(2));
+    upper.set(2, 0, 31, Block::WATER);
+    w.insert_chunk(IVec3::ZERO, Arc::new(upper), false);
+    assert_eq!(w.fluids.bubbles.len(), 2);
+    w.tick_bubbles();
+    assert_eq!(w.get_block(p), Some(DOWN));
+    assert_eq!(w.get_block(p + IVec3::Y), Some(Block::flowing_water(3)));
+    assert_eq!(w.get_block(p + IVec3::X), Some(Block::flowing_water(2)));
+    assert_eq!(w.get_block(p + 2 * IVec3::X), Some(UP), "the unrelated base still seeds");
+}
+
+#[test]
+fn a_record_without_blocks_regenerates_but_strict_edits_before_the_next_row_stay_idle() {
+    use crate::world::{GeneratedChunk, InstallLight, redstone_order::flags::STRICT, region::ChunkRecord};
+    let p = IVec3::new(15, 0, 4);
+    for order in [[IVec3::NEG_Y, IVec3::ZERO], [IVec3::ZERO, IVec3::NEG_Y]] {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        for c in order {
+            let mut data = ChunkData::Uniform(Block::STONE);
+            let (y, b) = if c.y < 0 { (31, Block::MAGMA) } else { (0, Block::WATER) };
+            data.set(15, y, 4, b);
+            data.set(16, y, 4, b);
+            data.set(17, y, 4, b);
+            let generated = GeneratedChunk::new(&w.generator, c, data);
+            w.insert_generated(c, generated, Some(ChunkRecord::default()), InstallLight::Now);
+            assert!(w.chunks[&c].has_record);
+            if c == order[0] {
+                let touched = p + IVec3::X + c;
+                assert!(w.edit_exact_flags(touched, Block::AIR, STRICT));
+                assert!(w.edit_exact_flags(touched, b, STRICT));
+            }
+        }
+        assert_eq!(w.fluids.bubbles.len(), 2);
+        let late = p + IVec3::X * 2 + order[1];
+        let previous = w.get_block(late).unwrap();
+        assert!(w.edit_exact_flags(late, Block::AIR, STRICT));
+        assert!(w.edit_exact_flags(late, previous, STRICT));
+        assert_eq!(w.fluids.bubbles.iter().copied().collect::<Vec<_>>(), [p]);
+        w.tick_bubbles();
+        assert_eq!(w.get_block(p), Some(DOWN));
+        assert_eq!(w.get_block(p + IVec3::X), Some(Block::WATER));
+        assert_eq!(w.get_block(p + IVec3::X * 2), Some(Block::WATER));
+    }
+}
+
+#[test]
+fn generation_masks_only_belong_to_valid_lines_of_the_owning_row() {
+    let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    w.load_bubble_edges("0,0,3,1|32,0,3,1|0,32,3,1|0,31,32,1|0,2,3,4|1,31,2,3", IVec3::ZERO);
+    w.load_bubble_edges("0,-64,0,3|0,319,0,1|0,0,2,0|0,31,2,-1|0,31,2,1,0", IVec3::ZERO);
+    assert_eq!(w.bubble_edges_to_string(), "0,0,3,1");
+    assert_eq!(w.active_fluids(), 0);
+}
+
+#[test]
 fn columns_save_and_reload() {
     let mut w = pool(Block::SOUL_SAND, 2);
     w.edit(P + IVec3::X * 2, Block::MAGMA, false);

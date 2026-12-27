@@ -48,7 +48,7 @@ use crate::world::region::RegionStore;
 use crate::world::storage::{self, LevelInfo, Storage};
 use crate::world::terrain::{Dimension, Generation, Generator};
 use crate::world::world_type::WorldOptions;
-use crate::world::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
+use crate::world::{BUBBLE_EDGES_KEY, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY, World};
 
 /// Built-in dimensions in progress bar order. Custom dimensions follow.
 pub const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
@@ -110,6 +110,7 @@ pub const STATE_KEYS: [&str; 60] = [
     "crafters",
     REGION_KEY,
     FLUID_TICKS_KEY,
+    BUBBLE_EDGES_KEY,
     "stored_index",
     "entity_ids",
     "ender_dragons",
@@ -611,9 +612,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
             load(world, v);
         }
     }
-    if let Some(v) = get(FLUID_TICKS_KEY) {
-        world.load_fluid_ticks(v);
-    }
+    world.load_fluid_state(props);
     entities.recover_ids(world);
     entities.load_props(props);
     if let Some(t) = get("stored_index") {
@@ -675,7 +674,7 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     props.remove(crate::entity::portal_travel::DRAGON_FIREBALLS_KEY);
     props.insert(REGION_KEY.to_string(), world.region_chunks_to_string());
     props.insert(GENERATION_KEY.to_string(), world.save_generation().to_string());
-    props.insert(FLUID_TICKS_KEY.to_string(), world.fluid_ticks_to_string());
+    world.save_fluid_state(&mut props);
     props.insert("stored_index".to_string(), entities.stored_index_to_string());
     props.insert("entity_ids".to_string(), entities.entity_ids_to_string());
     props

@@ -386,7 +386,11 @@ impl Region<'_> {
             .rev()
             .find(|&y| {
                 let b = self.block(IVec3::new(x, y, z));
-                b.is_solid() || b.is_fluid()
+                if self.probe.generation() < super::terrain::Generation::V13 {
+                    b.is_solid() || b.is_fluid()
+                } else {
+                    super::heightmap::Heightmap::MotionBlocking.includes(b)
+                }
             })
             .map_or(0, |y| y + 1)
     }

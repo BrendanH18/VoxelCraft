@@ -100,6 +100,7 @@ pub(crate) mod growth;
 pub mod growth_states;
 pub mod hazards;
 pub mod heavy_core;
+pub mod heightmap;
 mod honey;
 pub mod ice_blocks;
 pub mod ice_calcite;
@@ -170,7 +171,7 @@ mod rule_tests;
 pub mod solid;
 #[cfg(test)]
 mod v12_track4_tests;
-pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
+pub use chunk_records::{BUBBLE_EDGES_KEY, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
 pub mod kept;
 pub mod scaffolding;
@@ -2217,6 +2218,14 @@ impl World {
         changed
     }
 
+    /// When the blocks will first go to disk, keep the generation state
+    /// that can't be inferred from the saved blocks alone.
+    fn first_chunk_edit(&mut self, cpos: IVec3) -> &mut ChunkSlot {
+        self.keep_generated_fires_idle(cpos);
+        self.remember_bubble_edges(cpos);
+        self.chunks.get_mut(&cpos).unwrap()
+    }
+
     fn edit_exact_inner(&mut self, p: IVec3, block: Block, sync: bool, walls: WallUpdates, flags: u16) -> bool {
         if !self.contains_y(p.y) {
             return false;
@@ -2240,9 +2249,11 @@ impl World {
         // the save and the memory it holds grew with the distance travelled.
         // Java's `LevelChunk.setBlockState` changes nothing in that case.
         if old != block {
+            let slot = if !slot.modified && !self.remote { self.first_chunk_edit(cpos) } else { slot };
             slot.set_block(l.x as usize, l.y as usize, l.z as usize, block);
             slot.modified = true;
             slot.unsaved = true;
+            self.forget_bubble_seed(p, l);
             self.mods.block_changed(self.generator.dimension, p, old, block);
             // A fire age edit can start a timer or change the exact state
             // of an intentionally idle fire, even when its mesh is unchanged.
@@ -2432,19 +2443,7 @@ impl World {
         if !self.column_loaded(x, z) {
             return None;
         }
-        let l = local_of(IVec3::new(x, 0, z));
-        for cy in self.generator.dimension.chunk_rows().rev() {
-            let slot = self.chunks.get(&IVec3::new(x >> chunk::CHUNK_BITS, cy, z >> chunk::CHUNK_BITS))?;
-            if slot.data.uniform() == Some(Block::AIR) {
-                continue;
-            }
-            for ly in (0..CHUNK_SIZE).rev() {
-                if slot.data.get(l.x as usize, ly, l.z as usize) != Block::AIR {
-                    return Some(cy * CHUNK_SIZE_I + ly as i32);
-                }
-            }
-        }
-        None
+        self.top_matching(x, z, |b| b != Block::AIR)
     }
 
     /// Whether [`World::world_surface_height`] is `Some`: the column is
@@ -3003,6 +3002,7 @@ impl World {
             self.falling.extend(blocks);
         }
         self.load_fluids(pos);
+        self.seed_bubble_edges(pos);
         if self.in_mesh_range(pos) {
             self.dirty.insert(pos);
         }

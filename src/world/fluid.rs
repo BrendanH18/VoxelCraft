@@ -53,6 +53,9 @@ pub(super) struct FluidState {
     pub(super) lava_pending: FxHashSet<IVec3>,
     /// Cells whose bubble column needs re-deriving (see `bubble`).
     pub(super) bubbles: FxHashSet<IVec3>,
+    /// A modified row's sources or bases still waiting for the other
+    /// row or the first generated bubble tick. One mask per line.
+    pub(super) bubble_edges: FxHashMap<IVec3, u32>,
     timer: f64,
     ticks: u32,
     /// Duration of the most recent tick, for the debug screen.
@@ -191,6 +194,36 @@ impl World {
         s.bubbles.extend(bubbles);
     }
 
+    /// Keep the existing schedule unchanged. Only a row edited before
+    /// bubble postprocessing completes can need the extra generation state.
+    pub fn save_fluid_state(&self, props: &mut std::collections::BTreeMap<String, String>) {
+        props.insert(super::FLUID_TICKS_KEY.into(), self.fluid_ticks_to_string());
+        if !self.fluids.bubble_edges.is_empty() {
+            props.insert(super::BUBBLE_EDGES_KEY.into(), self.bubble_edges_to_string());
+        } else {
+            props.remove(super::BUBBLE_EDGES_KEY);
+        }
+    }
+
+    pub fn load_fluid_state(&mut self, props: &std::collections::BTreeMap<String, String>) {
+        if let Some(ticks) = props.get(super::FLUID_TICKS_KEY) {
+            self.load_fluid_ticks(ticks);
+        }
+        if let Some(edges) = props.get(super::BUBBLE_EDGES_KEY) {
+            let mut seams = FxHashSet::default();
+            for entry in edges.split('|') {
+                if let Some(c) = self.load_bubble_edge(entry, None)
+                    && self.chunks.contains_key(&c)
+                {
+                    seams.insert(c);
+                }
+            }
+            for pos in seams {
+                self.seed_bubble_edges(pos);
+            }
+        }
+    }
+
     /// v1.0 Track 3b: the `fluid_ticks` level file text, the scheduled fluid
     /// ticks of the player-modified chunks, loaded or not (Java saves a
     /// chunk's fluid ticks with it). Generated chunks wake their own again.
@@ -259,7 +292,7 @@ impl World {
             .filter(|&&p| self.is_block_ticking(p))
             .count()
             .max(self.fluids.lava_pending.iter().filter(|&&p| self.is_block_ticking(p)).count())
-            .max(self.fluids.bubbles.iter().filter(|&&p| self.is_block_ticking(p)).count())
+            .max(self.fluids.bubbles.iter().filter(|&&p| self.bubble_ready(p)).count())
     }
 
     pub fn tick_fluids(&mut self, dt: f64) {

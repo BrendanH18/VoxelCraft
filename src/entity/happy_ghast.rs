@@ -398,7 +398,7 @@ impl Mob {
     /// the home that is air with a block within 15 in some direction;
     /// failing that the last try if it was inside the home, else a fresh
     /// one; above the `MOTION_BLOCKING` heightmap it is reflected down.
-    fn happy_ghast_float<W: BlockSource + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
+    fn happy_ghast_float<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
         let mut result = None;
         for _ in 0..64 {
             let mut r = || f64::from(rng.next_f32() * 2.0 - 1.0) * 16.0;
@@ -409,7 +409,9 @@ impl Mob {
                 .is_none_or(|(home, radius)| target.floor().as_ivec3().distance_squared(home) < radius * radius);
             result = inside.then_some(target);
             if result.is_some() && good_float_target(world, target) {
-                break;
+                self.move_ctl.wanted = result;
+                self.move_ctl.speed = 1.0;
+                return;
             }
         }
         let mut target = result.unwrap_or_else(|| {
@@ -417,9 +419,8 @@ impl Mob {
             self.pos + DVec3::new(r(), r(), r())
         });
         let cell = target.floor().as_ivec3();
-        if let Some(height) = surface_height(world, cell.x, cell.z, cell.y)
-            && height < cell.y
-        {
+        let height = world.motion_blocking_height(cell.x, cell.z);
+        if height > world.min_y() && height < cell.y {
             target.y = self.pos.y - (self.pos.y - target.y).abs();
         }
         self.move_ctl.wanted = Some(target);
@@ -651,26 +652,6 @@ fn good_float_target<W: BlockSource + ?Sized>(world: &W, target: DVec3) -> bool 
         (1..FLOAT_DISTANCE_TO_BLOCKS)
             .any(|i| world.block(cell + d * i).is_some_and(|b| b != crate::world::block::Block::AIR))
     })
-}
-
-/// The `MOTION_BLOCKING` height at a column: the cell above its highest
-/// solid or fluid block at or below `from + 64`.
-pub(super) fn surface_height<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, from: i32) -> Option<i32> {
-    let mut y = from + 64;
-    // v1.14 Track 3: an empty column's height is the world's bottom
-    // (`LevelChunk.getHeight`), not that of anything below it.
-    let bottom = world.min_y();
-    while y > from - 128 {
-        if y < bottom {
-            return Some(bottom);
-        }
-        let b = world.block(IVec3::new(x, y, z))?;
-        if b.is_solid() || b.is_fluid() {
-            return Some(y + 1);
-        }
-        y -= 1;
-    }
-    None
 }
 
 /// `GhastMoveControl.canReach` with `careful`: nothing in the swept path,

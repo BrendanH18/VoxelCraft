@@ -30,6 +30,272 @@ fn count(w: &World, name: &str) -> usize {
     w.diagnostics().into_iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no {name}")).1
 }
 
+#[test]
+fn generated_nether_fire_stays_idle_beside_a_relit_fire_with_a_saved_delay() {
+    use crate::world::{
+        storage::{LevelInfo, Storage},
+        terrain::{Dimension, Generation},
+    };
+    let dir = temp("nether-fire");
+    let level = Storage::new(&dir);
+    let open = |saved: Option<LevelInfo>| {
+        let g = Generator::with_generation(12345, Dimension::Nether, Generation::V13);
+        let mut w = World::new_headless(Arc::new(g), Default::default(), 2);
+        let (store, damage) = RegionStore::open(&dir, true).unwrap();
+        assert!(damage.is_empty());
+        if let Some(info) = saved {
+            let owned = World::parse_region_chunks(&info.props[REGION_KEY]);
+            w.attach_regions(store, Some(owned), info.props[GENERATION_KEY].parse().unwrap(), true);
+            w.load_redstone(&info.props["redstone"]);
+        } else {
+            w.attach_regions(store, Some(FxHashSet::default()), 0, true);
+        }
+        w
+    };
+    let reopen = |mut w: World| {
+        w.save_records(Vec::new());
+        w.flush_regions().unwrap();
+        let props = BTreeMap::from([
+            ("redstone".to_owned(), w.redstone_to_string()),
+            (REGION_KEY.to_owned(), w.region_chunks_to_string()),
+            (GENERATION_KEY.to_owned(), w.save_generation().to_string()),
+        ]);
+        level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
+        drop(w);
+        open(Some(level.load_level().unwrap()))
+    };
+    let c = IVec3::new(-3, 1, -3);
+    let column = IVec2::new(c.x, c.z);
+    let fire = IVec3::new(-87, 58, -77);
+    let relit = IVec3::new(-90, 59, -78);
+    let mut w = open(None);
+    assert!(w.load_chunk_now(c));
+    for p in [fire, relit] {
+        assert_eq!(w.get_block(p), Some(Block::FIRE));
+        assert_eq!(w.get_block(p - IVec3::Y), Some(Block::NETHERRACK));
+        assert!(!w.tick_intentionally_idle(p, Block::FIRE));
+    }
+    assert!(w.fire.pending.is_empty());
+    assert!(!w.chunks[&c].modified);
+    w.unload_test_column(column);
+    assert!(!w.redstone_to_string().contains("|i,"), "no markers for untouched terrain");
+    assert!(w.load_chunk_now(c));
+    let edit = c * 32 + IVec3::splat(4);
+    assert!(w.set_block(edit, Block::GLASS));
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    assert!(w.tick_intentionally_idle(relit, Block::FIRE));
+    // Saving with the chunk loaded keeps its state in the level file.
+    let mut w = reopen(w);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.get_block(edit), Some(Block::GLASS));
+    assert!(w.fire.pending.is_empty());
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    // On eviction the chunk's record also holds its live timers.
+    assert!(w.set_block(relit, Block::AIR));
+    assert!(w.ignite(relit));
+    assert!(!w.tick_intentionally_idle(relit, Block::FIRE));
+    w.tick_fire(0.5, relit.as_dvec3());
+    let delay = w.fire.pending[&relit].due - w.fire.tick;
+    assert!((20..=29).contains(&delay), "remaining delay {delay}");
+    w.unload_test_column(column);
+    w.flush_regions().unwrap();
+    let saved = w.regions().unwrap().read(c).unwrap();
+    assert!(saved.blocks.is_some());
+    assert_eq!(saved.fires, [(relit, delay as u32)]);
+    let mut w = reopen(w);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.get_block(edit), Some(Block::GLASS));
+    assert_eq!(w.fire.pending.len(), 1);
+    assert_eq!(w.fire.pending[&relit].due - w.fire.tick, delay);
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    for _ in 0..200 {
+        w.tick_fire(0.05, fire.as_dvec3());
+    }
+    assert_eq!(w.get_block(fire), Some(Block::FIRE));
+    assert!(!w.fire.pending.contains_key(&fire));
+    assert!(w.fire.pending.contains_key(&relit));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_edited_row_can_be_saved_before_its_other_bubble_column_half_arrives() {
+    use crate::world::{bubble::DOWN, chunk::ChunkData, redstone_order::flags::STRICT};
+    let water = IVec3::new(-1, 64, 12);
+    let upper = chunk_of(water);
+    let lower = upper - IVec3::Y;
+    let generated = |w: &mut World, c: IVec3| {
+        let (y, b) = if c == upper { (0, Block::WATER) } else { (31, Block::MAGMA) };
+        let mut data = ChunkData::Uniform(Block::STONE);
+        data.set(30, y, 12, b);
+        data.set(31, y, 12, b);
+        w.insert_chunk(c, Arc::new(data), false);
+    };
+    for [first, second] in [[lower, upper], [upper, lower]] {
+        for evict in [false, true] {
+            let dir = temp("half-seam");
+            let mut w = world(&dir, Some(FxHashSet::default()));
+            generated(&mut w, first);
+            let p = if first == upper { water } else { water - IVec3::Y };
+            let untouched = w.get_block(p).unwrap();
+            let touched = p - IVec3::X;
+            assert!(w.edit_exact_flags(touched, Block::AIR, STRICT));
+            assert!(w.edit_exact_flags(touched, untouched, STRICT));
+            assert_eq!(w.active_fluids(), 0);
+            let mask = format!("-32,{},12,2147483648", p.y);
+            assert_eq!(w.bubble_edges_to_string(), mask);
+            if evict {
+                w.unload_test_column(IVec2::new(-1, 0));
+                assert!(w.fluids.bubble_edges.is_empty());
+            }
+            w.save_records(Vec::new());
+            w.flush_regions().unwrap();
+            let owned = World::parse_region_chunks(&w.region_chunks_to_string());
+            let mut props = BTreeMap::new();
+            w.save_fluid_state(&mut props);
+            assert!(props[FLUID_TICKS_KEY].is_empty());
+            if evict {
+                assert!(!props.contains_key(BUBBLE_EDGES_KEY));
+                assert!(w.regions().unwrap().read(first).unwrap().state.contains(&(BUBBLE_EDGES_KEY.into(), mask)));
+            } else {
+                assert_eq!(props[BUBBLE_EDGES_KEY], mask);
+            }
+            drop(w);
+
+            let mut w = world(&dir, Some(owned));
+            w.load_fluid_state(&props);
+            if evict {
+                generated(&mut w, second);
+            }
+            assert!(w.load_chunk_now(first));
+            if !evict {
+                w.tick_bubbles();
+                generated(&mut w, second);
+            }
+            assert_eq!(w.fluids.bubble_edges.is_empty(), first == upper);
+            assert_eq!(w.fluids.bubbles.iter().copied().collect::<Vec<_>>(), [water]);
+            w.tick_bubbles();
+            assert_eq!(w.get_block(water), Some(DOWN));
+            assert_eq!(w.get_block(water - IVec3::X), Some(Block::WATER));
+            w.save_fluid_state(&mut props);
+            assert!(!props.contains_key(BUBBLE_EDGES_KEY));
+            drop(w);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_saved_base_rebuilds_the_unedited_water_rows_discarded_seed() {
+    use crate::world::{
+        bubble::DOWN,
+        redstone_order::flags::STRICT,
+        terrain::{Dimension, Generation},
+        world_type::{FlatSettings, Layer, StructureSets, WorldKind, WorldOptions},
+    };
+    let settings = FlatSettings {
+        layers: vec![Layer::new(31, Block::STONE), Layer::new(1, Block::MAGMA), Layer::new(1, Block::WATER)],
+        structures: Some(StructureSets::NONE),
+        ..Default::default()
+    };
+    let options = Arc::new(WorldOptions::new(WorldKind::Flat(settings)));
+    let g = Arc::new(Generator::with_options(7, Dimension::Overworld, Generation::V13, options));
+    let dir = temp("pending-seam");
+    let open = || {
+        let mut w = World::new_headless(g.clone(), Default::default(), 2);
+        let (store, damage) = RegionStore::open(&dir, true).unwrap();
+        assert!(damage.is_empty());
+        w.attach_regions(store, Some(FxHashSet::default()), 0, true);
+        w
+    };
+    let source = IVec3::new(12, -32, 17);
+    let upper = chunk_of(source);
+    let lower = upper - IVec3::Y;
+    for water_loaded in [false, true] {
+        let mut w = open();
+        assert!(w.load_chunk_now(lower));
+        if water_loaded {
+            assert!(w.load_chunk_now(upper));
+        }
+        // Only the support row will keep its blocks on disk.
+        assert!(w.edit_exact_flags(source - IVec3::Y * 2, Block::DIRT, STRICT));
+        assert!(w.load_chunk_now(upper));
+        assert_eq!(w.fluids.bubbles.len(), 1024);
+        assert!(!w.chunks[&upper].modified);
+        assert_eq!(w.fluids.bubble_edges.len(), 32);
+        assert!(w.fluid_ticks_to_string().is_empty());
+        w.unload_test_column(IVec2::ZERO);
+        w.flush_regions().unwrap();
+        drop(w);
+
+        let mut w = open();
+        assert!(w.load_chunk_now(upper));
+        w.tick_bubbles();
+        assert_eq!(w.get_block(source), Some(Block::WATER));
+        assert!(w.load_chunk_now(lower));
+        assert_eq!(w.fluids.bubbles.len(), 1024);
+        w.tick_bubbles();
+        assert_eq!(w.get_block(source), Some(DOWN));
+        assert!(w.fluids.bubble_edges.is_empty());
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn a_saved_bubble_seed_waits_for_the_base_and_never_refills_a_drained_column() {
+    use crate::world::{bubble::UP, chunk::ChunkData, redstone_order::flags::STRICT};
+    let dir = temp("bubble-seam");
+    let p = IVec3::new(8, 64, 12);
+    let upper = chunk_of(p);
+    let lower = upper - IVec3::Y;
+    let open = || world(&dir, Some(FxHashSet::default()));
+    let mut w = open();
+    for (c, y, b) in [(lower, 31, Block::SOUL_SAND), (upper, 0, Block::WATER)] {
+        let mut data = ChunkData::Uniform(Block::STONE);
+        data.set(8, y, 12, b);
+        data.set(9, y, 12, b);
+        w.insert_chunk(c, Arc::new(data), false);
+    }
+    // An unrelated edit in each row makes both sets of blocks persistent.
+    for c in [lower, upper] {
+        w.edit_exact_flags(c * 32 + IVec3::ONE, Block::DIRT, STRICT);
+    }
+    assert_eq!(w.fluid_ticks_to_string(), "b8,64,12|b9,64,12");
+    w.unload_test_column(IVec2::ZERO);
+    w.flush_regions().unwrap();
+    assert_eq!(w.regions().unwrap().read(upper).unwrap().bubbles, [p, p + IVec3::X]);
+    drop(w);
+    let mut w = open();
+    assert!(w.load_chunk_now(upper));
+    w.tick_bubbles();
+    assert_eq!(w.get_block(p), Some(Block::WATER));
+    assert_eq!(w.fluids.bubbles.len(), 2);
+    assert_eq!(w.active_fluids(), 0);
+    assert!(w.load_chunk_now(lower));
+    assert_eq!(w.active_fluids(), 2);
+    w.tick_bubbles();
+    assert!(w.fluids.bubbles.is_empty());
+    assert_eq!(w.get_block(p), Some(UP));
+    assert_eq!(w.get_block(p + IVec3::X), Some(UP));
+    assert!(w.edit_exact_flags(p, Block::AIR, STRICT));
+    assert!(w.edit_exact_flags(p + IVec3::X, Block::WATER, STRICT));
+    w.unload_test_column(IVec2::ZERO);
+    w.flush_regions().unwrap();
+    drop(w);
+    for order in [[lower, upper], [upper, lower]] {
+        let mut w = open();
+        for c in order {
+            assert!(w.load_chunk_now(c));
+            w.tick_bubbles();
+        }
+        assert!(w.fluids.bubbles.is_empty());
+        assert_eq!(w.get_block(p), Some(Block::AIR));
+        assert_eq!(w.get_block(p + IVec3::X), Some(Block::WATER));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A chest with diamonds, a spawner, a furnace, a sign, flowing water and
 /// a fire, all in column x = 1.
 fn furnish(w: &mut World) -> (IVec3, IVec3, IVec3) {

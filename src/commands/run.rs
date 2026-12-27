@@ -24,7 +24,6 @@ use crate::particles::Request;
 use crate::rules::GameMode;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::effects::Active;
-use crate::world::block::Block;
 use crate::world::terrain::{Biome, Dimension};
 
 const NOT_LOADED: &str = "That position is not loaded";
@@ -1569,21 +1568,7 @@ fn facing(at: &At, to: DVec3) -> [f64; 2] {
 /// `Level.getHeight`: over the highest block of `cell`'s column that `map`
 /// counts, or the world's lowest cell in an empty one.
 pub(super) fn column_top(world: &crate::world::World, map: Heightmap, cell: IVec3) -> i32 {
-    let top = (world.min_y()..world.max_y())
-        .rev()
-        .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(map, b)));
-    top.map_or(world.min_y(), |y| y + 1)
-}
-
-/// `Heightmap.Types.isOpaque`.
-fn blocks_map(map: Heightmap, b: Block) -> bool {
-    let solid = b.is_solid();
-    match map {
-        Heightmap::WorldSurface => b != Block::AIR,
-        Heightmap::OceanFloor => solid,
-        Heightmap::MotionBlocking => solid || b.is_fluid() || b.is_waterlogged(),
-        Heightmap::MotionBlockingNoLeaves => (solid || b.is_fluid() || b.is_waterlogged()) && !b.is_leaves(),
-    }
+    world.heightmap(map, cell.x, cell.z)
 }
 
 /// `AdvancementCommands.getAdvancements`.

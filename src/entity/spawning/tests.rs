@@ -77,6 +77,25 @@ impl MobWorld for Habitat {
 }
 
 #[test]
+fn generation_13_uses_each_builtin_herds_heightmap_and_counts_water_in_leaves() {
+    use crate::world::{World, terrain::Generation};
+    for generation in [Generation::V12, Generation::V13] {
+        let g = Generator::with_generation(7, Dimension::Overworld, generation);
+        let mut w = World::new_headless(Arc::new(g), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 63);
+        let p = IVec3::new(2, 70, 9);
+        let height = |world: &World, kind| generation_cell(world, Dimension::Overworld, kind, p.x, p.z).unwrap().y;
+        assert!(w.set_block(p, Block::LEAVES));
+        assert_eq!(height(&w, MobKind::Cow), 64);
+        for kind in [MobKind::Parrot, MobKind::Ocelot] {
+            assert_eq!(height(&w, kind), if generation == Generation::V12 { 64 } else { 71 });
+        }
+        assert!(w.set_block(p, Block::LEAVES.with_water(true)));
+        assert_eq!(height(&w, MobKind::Cow), if generation == Generation::V12 { 64 } else { 71 });
+    }
+}
+
+#[test]
 fn generation_heightmaps_and_roof_scan_follow_the_custom_level_type() {
     let open = level("overworld", "overworld", "plains");
     let ground = Habitat(open);

@@ -69,13 +69,7 @@ impl ItemTest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Heightmap {
-    WorldSurface,
-    MotionBlocking,
-    MotionBlockingNoLeaves,
-    OceanFloor,
-}
+pub use crate::world::heightmap::Heightmap;
 
 /// An `if`/`unless` condition.
 #[derive(Clone, Debug)]

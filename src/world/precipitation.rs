@@ -1,37 +1,6 @@
 //! Java 26.3 `ServerLevel.tickChunk/tickPrecipitation` snow accumulation.
-use super::{World, block::Block, overworld_blocks as snow};
+use super::{World, block::Block, heightmap::Heightmap, overworld_blocks as snow};
 use glam::{IVec2, IVec3};
-
-/// `Heightmap.Types.MOTION_BLOCKING`: [`blocks_motion`], or any fluid.
-pub(crate) fn motion_blocking(b: Block) -> bool {
-    b.holds_water() || b.is_lava() || blocks_motion(b)
-}
-
-/// 26.3 uses an explicit block tag (`#blocks_motion_in_heightmap`), not
-/// collision or light opacity. Resolve the reference names once and use
-/// bounded state lookups on sampled columns.
-pub(crate) fn blocks_motion(b: Block) -> bool {
-    static STATES: std::sync::OnceLock<Box<[bool; super::block::STATE_CAPACITY]>> = std::sync::OnceLock::new();
-    let states = STATES.get_or_init(|| {
-        crate::mods::content::seal();
-        let data: serde_json::Value =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/lightning_weather.min.json")))
-                .expect("pinned weather tags");
-        let names: rustc_hash::FxHashSet<&str> = data["motion_blocking"]
-            .as_array()
-            .expect("motion tag")
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        (0..super::block::STATE_CAPACITY)
-            .map(|i| names.contains(crate::content::mining::reference_name(Block(i as u16).base())))
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
-            .try_into()
-            .unwrap()
-    });
-    states.get(usize::from(b.0)).copied().unwrap_or(false)
-}
 
 /// The most collision slices queued between two [`World::take_block_pushes`].
 pub const MAX_BLOCK_PUSHES: usize = 4096;
@@ -78,8 +47,10 @@ impl World {
     /// MOTION_BLOCKING for the sampled weather column; bounded by the build
     /// height, and only queried after a rare weather roll succeeds.
     pub fn weather_surface(&self, x: i32, z: i32) -> Option<i32> {
-        let top = self.world_surface_height(x, z)?;
-        (self.min_y()..=top).rev().find(|&y| self.get_block(IVec3::new(x, y, z)).is_some_and(motion_blocking))
+        if !self.column_loaded(x, z) {
+            return None;
+        }
+        self.top_matching(x, z, |b| Heightmap::MotionBlocking.includes(b))
     }
     /// One attempt per random tick at 1/48 odds per Java 16×16 chunk.
     pub fn tick_precipitation(&mut self, random_tick_speed: u32) {

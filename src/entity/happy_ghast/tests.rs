@@ -474,6 +474,30 @@ fn tempt_goal_follows_a_snowball_waits_close_and_calms_down() {
     assert!(m.happy_ghast.as_ref().unwrap().running(Goal::Tempt));
 }
 
+/// `Ghast.RandomFloatAroundGoal` returns a suitable target immediately.
+/// Only the fallback can be reflected, and only over a nonempty column.
+#[test]
+fn a_floating_ghast_checks_the_full_height_only_for_its_fallback() {
+    let target = |w: &Grid| {
+        let mut m = Mob::new(MobKind::HappyGhast, DVec3::new(0., 120., 0.), 0.);
+        m.happy_ghast_float(w, &mut Rng::new(4));
+        m.move_ctl.wanted.unwrap().floor().as_ivec3()
+    };
+    // Seed 4's first try and 64th (final) try both go up.
+    let first = IVec3::new(-3, 132, 11);
+    let last = IVec3::new(-2, 127, -5);
+    let mut w = Grid::flat(48);
+    assert_eq!(target(&w), last.with_y(112), "reflected above the open plain");
+    assert_eq!(target(&Grid::flat(-64)), last, "no reflection above the void");
+    let roof = last.with_y(211);
+    w.set(roof, Block::LEAVES.with_water(true));
+    assert_eq!(target(&w), last, "the roof is more than 64 above the target");
+    w.set(roof, crate::world::overworld_blocks::snow_layer(8));
+    assert_eq!(target(&w), last.with_y(112), "thick snow is not in the tag");
+    w.set(first - IVec3::X, Block::STONE);
+    assert_eq!(target(&w), first, "a suitable first target isn't reflected");
+}
+
 /// `HappyGhastFloatGoal`: in water deeper than its jump threshold it jumps
 /// (`jumpInLiquid`) four ticks in five, but not on a still timeout.
 #[test]

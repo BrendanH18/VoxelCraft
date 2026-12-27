@@ -1072,9 +1072,8 @@ pub struct Layout {
     foundation: Vec<i16>,
     pub features: Vec<(IVec3, Feature)>,
     pub residents: Vec<(MobKind, IVec3)>,
-    /// R9: generation 7 lays the trap room's cobblestone at Java's cells as
-    /// infested cobblestone ([`rooms::INFESTED`]).
-    infested: bool,
+    /// Selects the trap room's infested blocks and the stair templates.
+    generation: Generation,
 }
 
 impl Layout {
@@ -1092,7 +1091,7 @@ impl Layout {
         let depth = bounds.max.z - bounds.min.z + 1;
         let mut floor = vec![false; (width * depth) as usize];
         for p in pieces.iter().filter(|p| p.bounds.min.y <= floor_y) {
-            let t = template(p.piece.template);
+            let t = rooms::for_generation(p.piece.template, g.generation);
             for z in p.bounds.min.z..=p.bounds.max.z {
                 for x in p.bounds.min.x..=p.bounds.max.x {
                     let w = IVec3::new(x, floor_y, z);
@@ -1127,7 +1126,7 @@ impl Layout {
         bounds.min.y = lowest;
         let v7 = g.generation >= Generation::V7;
         let (features, residents) = residents_and_features(g.seed, &start, &pieces, v7);
-        Layout { start, pieces, bounds, floor_y, foundation, features, residents, infested: v7 }
+        Layout { start, pieces, bounds, floor_y, foundation, features, residents, generation: g.generation }
     }
 
     /// Paints the part of the mansion inside the chunk at `base`.
@@ -1138,7 +1137,7 @@ impl Layout {
             return;
         }
         for p in self.pieces.iter().filter(|p| p.bounds.intersects(&chunk)) {
-            let t = template(p.piece.template);
+            let t = rooms::for_generation(p.piece.template, self.generation);
             let (lo, hi) = (p.bounds.min.max(base), p.bounds.max.min(top));
             for y in lo.y..=hi.y {
                 for z in lo.z..=hi.z {
@@ -1162,7 +1161,7 @@ impl Layout {
                 }
             }
             // R9: the trap room's infested cobblestone, at Java's cells.
-            if self.infested && p.piece.name() == rooms::INFESTED_ROOM {
+            if self.generation >= Generation::V7 && p.piece.name() == rooms::INFESTED_ROOM {
                 for &local in rooms::INFESTED {
                     let w = p.piece.world(IVec3::from(local));
                     if chunk.contains(w) {

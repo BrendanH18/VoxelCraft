@@ -437,7 +437,7 @@ fn markers_leave_room_for_their_mobs() {
     assert_eq!(m.block(piece.rotation), Block::CHEST.with_facing(Facing::North));
 }
 
-/// The first start found in `regions` of a generation 4 world.
+/// The first start found in `regions` of a world with mansions.
 fn find_start(g: &Generator) -> Start {
     for r in 0..40i32 {
         for z in -r..=r {
@@ -453,6 +453,96 @@ fn find_start(g: &Generator) -> Start {
         }
     }
     panic!("no woodland mansion near the origin of seed {}", g.seed);
+}
+
+/// Java 26.4.1's `MansionPiecePlacer.createMansion` sets its three
+/// floors at y offsets 0, 8 and 19. Exercise both original stair rooms
+/// through placement, including a rotated entrance and a mirrored room.
+#[test]
+fn generation_13_reaches_both_landings_and_only_changes_the_stair_ends() {
+    use crate::player::{MoveInput, Player};
+    use crate::world::chunk::{ChunkData, chunk_of, local_of};
+    use std::sync::Arc;
+    let stair = crate::java_registry::block("cobblestone_stairs", "").unwrap();
+    let floor = crate::java_registry::block("birch_planks", "").unwrap();
+    for (seed, upper, first_z, climb_z) in [(42, "1x2_d_stairs", 12, -1), (12345, "1x2_c_stairs", 1, 1)] {
+        let g = Arc::new(Generator::with_generation(seed, Dimension::Overworld, Generation::V13));
+        let mut world = crate::world::World::new_headless(g.clone(), Default::default(), 2);
+        let old = Generator::with_generation(seed, Dimension::Overworld, Generation::V12);
+        let start = find_start(&g);
+        assert_eq!(start, find_start(&old));
+        let pieces = pieces(seed, &start);
+        let mut checks = Vec::new();
+        let mut changes = BTreeMap::new();
+        let mut walks = Vec::new();
+        for (room, rise, width, x0, z0, dz) in [("entrance", 8, 3, 3, 3, 1), (upper, 11, 2, 1, first_z, climb_z)] {
+            let piece = pieces.iter().find(|p| p.name() == room).unwrap();
+            let low = if dz == 1 { Facing::North } else { Facing::South };
+            let expected = stair.with_facing(transform_facing(low, piece.mirror, piece.rotation));
+            let approach = piece.world(IVec3::new(x0 + 1, 1, z0 - dz));
+            let landing = piece.world(IVec3::new(x0 + 1, rise + 1, z0 + rise * dz));
+            walks.push((approach, landing));
+            for x in x0..x0 + width {
+                let foot = piece.world(IVec3::new(x, 0, z0));
+                changes.insert(foot.to_array(), (Block::COBBLESTONE, floor));
+                changes.insert((foot + IVec3::Y).to_array(), (Block::COBBLESTONE, expected));
+                for i in 0..rise {
+                    let p = piece.world(IVec3::new(x, i + 1, z0 + i * dz));
+                    checks.push((p, expected));
+                    checks.push((p + IVec3::Y, Block::AIR));
+                    checks.push((p + IVec3::Y * 2, Block::AIR));
+                    if rise == 11 && i == 10 {
+                        changes.insert(p.to_array(), (Block::AIR, expected));
+                    }
+                }
+            }
+        }
+        let mut chunks = BTreeSet::new();
+        for &(p, _) in &checks {
+            chunks.insert(chunk_of(p).to_array());
+        }
+        for &p in changes.keys() {
+            chunks.insert(chunk_of(IVec3::from_array(p)).to_array());
+        }
+        for &(approach, landing) in &walks {
+            chunks.insert(chunk_of(approach - IVec3::Y).to_array());
+            chunks.insert(chunk_of(landing).to_array());
+        }
+        assert_eq!(changes.len(), 12);
+        for c in chunks {
+            let c = IVec3::from_array(c);
+            let (before, after) = (old.generate(c), g.generate(c));
+            assert_eq!(old.structure_features(c), g.structure_features(c));
+            let get = |data: &ChunkData, l: IVec3| data.get(l.x as usize, l.y as usize, l.z as usize);
+            for &(p, expected) in &checks {
+                if chunk_of(p) == c {
+                    assert_eq!(get(&after, local_of(p)), expected, "seed {seed}, at {p}");
+                }
+            }
+            for (i, b) in ChunkData::diff(&before, &after, 12).expect("only stair endpoints changed") {
+                let i = i32::from(i);
+                let l = IVec3::new(i % 32, i / 1024, i / 32 % 32);
+                let p = c * CHUNK_SIZE_I + l;
+                assert_eq!(changes.remove(&p.to_array()), Some((get(&before, l), b)), "seed {seed}, at {p}");
+            }
+            world.insert_chunk(c, Arc::new(after), false);
+        }
+        assert!(changes.is_empty(), "seed {seed}: {changes:?}");
+        // Walk each generated flight with ordinary forward input. The
+        // player's 0.6-block step cannot climb a missing stair's full cube.
+        for (approach, landing) in walks {
+            let mut player = Player::new(approach.as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5));
+            let dir = (landing - approach).as_vec3();
+            player.yaw = dir.z.atan2(dir.x);
+            for _ in 0..80 {
+                player.tick(MoveInput { forward: 1.0, ..Default::default() }, &world);
+                if player.pos.floor().as_ivec3() == landing {
+                    break;
+                }
+            }
+            assert_eq!(player.pos.floor().as_ivec3(), landing, "seed {seed}, from {approach}, at {}", player.pos);
+        }
+    }
 }
 
 /// Mansions start only in generation 4, in dark forests and pale gardens,
@@ -593,7 +683,7 @@ fn generation_7_trap_rooms_hide_javas_infested_cobblestone() {
                     foundation: vec![i16::MAX; area],
                     features: Vec::new(),
                     residents: Vec::new(),
-                    infested,
+                    generation: if infested { Generation::V7 } else { Generation::V4 },
                 };
                 let mut found = 0;
                 let lo = b.min.div_euclid(IVec3::splat(CHUNK_SIZE_I));

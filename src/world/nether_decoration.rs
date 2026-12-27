@@ -192,6 +192,10 @@ pub(super) struct Probe<'a> {
 }
 
 impl<'a> Probe<'a> {
+    pub(super) fn generation(&self) -> super::terrain::Generation {
+        self.nether.generation
+    }
+
     pub(super) fn new(nether: &'a NetherGen, base: IVec3) -> Self {
         let lo = (IVec2::new(base.x, base.z) - WINDOW).div_euclid(IVec2::splat(STEP));
         let hi = (IVec2::new(base.x, base.z) + CHUNK_SIZE_I + WINDOW).div_euclid(IVec2::splat(STEP)) + 1;

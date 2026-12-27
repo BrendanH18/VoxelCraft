@@ -103,6 +103,43 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
 }
 
 #[test]
+fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_fluids() {
+    use voxelcraft::world::heightmap::Heightmap::*;
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "heightmaps");
+    pack(
+        &dir,
+        "heights",
+        &[
+            (
+                "data/minecraft/tags/block/blocks_motion_in_heightmap.json",
+                r#"{"replace":true,"values":["minecraft:torch"]}"#,
+            ),
+            (
+                "data/minecraft/tags/block/blocks_motion_in_heightmap_no_leaves.json",
+                r#"{"replace":true,"values":["minecraft:dirt"]}"#,
+            ),
+        ],
+    );
+    let mut manager = PackManager::open(Some(&dir), &DataPackConfig::default());
+    manager.install();
+    assert!(OceanFloor.includes(Block::TORCH));
+    assert!(MotionBlocking.includes(Block::TORCH));
+    assert!(!MotionBlockingNoLeaves.includes(Block::TORCH));
+    assert!(!MotionBlocking.includes(Block::DIRT));
+    assert!(MotionBlockingNoLeaves.includes(Block::DIRT));
+    for b in [Block::WATER, Block::LAVA, Block::LEAVES.with_water(true)] {
+        assert!(!OceanFloor.includes(b));
+        assert!(MotionBlocking.includes(b));
+        assert!(MotionBlockingNoLeaves.includes(b));
+    }
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert!(!MotionBlocking.includes(Block::TORCH));
+    assert!(OceanFloor.includes(Block::DIRT));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     let _held = lock();
     let dir = world_dir("pack-behaviour", "blocks");

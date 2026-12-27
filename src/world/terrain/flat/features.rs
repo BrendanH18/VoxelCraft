@@ -25,11 +25,11 @@ use super::overlay::Overlay;
 use super::{Flat, GroundColumn, foreign};
 use crate::world::block::Block;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, chunk_of, local_of};
+use crate::world::heightmap::Heightmap;
 use crate::world::java_feature::{self as jf, JavaRandom, Level};
 use crate::world::nether_biome_blocks::SOUL_FIRE;
 use crate::world::noise::{Perlin, hash3};
 use crate::world::overworld_blocks as ob;
-use crate::world::precipitation::{blocks_motion, motion_blocking};
 use crate::world::structure::Rng;
 use crate::world::terrain::Generator;
 use crate::world::terrain::java_placed::{count_of, height};
@@ -601,16 +601,13 @@ impl Level for FlatLevel<'_> {
     /// The `_WG` heightmaps are fixed before structures and features; the
     /// others follow every block set.
     fn heightmap(&mut self, kind: &str, x: i32, z: i32) -> i32 {
-        let found: fn(Block) -> bool = match kind {
+        let map = match kind {
             "OCEAN_FLOOR_WG" => return self.flat.ground + 1,
             "WORLD_SURFACE_WG" => return self.flat.surface + 1,
-            "WORLD_SURFACE" => |b| b != Block::AIR,
-            "OCEAN_FLOOR" => blocks_motion,
-            "MOTION_BLOCKING" => motion_blocking,
-            _ => |b| motion_blocking(b) && !b.is_leaves(),
+            _ => Heightmap::for_feature(kind),
         };
         let mut y = self.top(x, z);
-        while y >= WORLD_MIN_Y && !found(self.get(IVec3::new(x, y, z))) {
+        while y >= WORLD_MIN_Y && !map.generated(self.g.generation, self.get(IVec3::new(x, y, z))) {
             y -= 1;
         }
         y + 1

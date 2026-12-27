@@ -82,10 +82,12 @@ impl World {
         };
         // Emptied, it's an edit to save, or a structure's cage would have its
         // mob again with its chunk.
+        let cpos = super::chunk::chunk_of(p);
         if kind.is_none()
             && old.is_some()
-            && let Some(slot) = self.chunks.get_mut(&super::chunk::chunk_of(p))
+            && let Some(slot) = self.chunks.get_mut(&cpos)
         {
+            let slot = if !slot.modified && !self.remote { self.first_chunk_edit(cpos) } else { slot };
             (slot.modified, slot.unsaved) = (true, true);
         }
     }

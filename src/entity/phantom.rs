@@ -516,14 +516,7 @@ impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
             // an unloaded or empty column, as `Level.getHeightmapPos` does).
             Goal::Strategy => {
                 let a = self.s.anchor.floor().as_ivec3();
-                let surface = self.w.surface(a.x, a.z).map(|y| y + 1);
-                let scan = super::happy_ghast::surface_height(self.w, a.x, a.z, a.y);
-                let top = match (surface, scan) {
-                    (Some(s), Some(h)) => s.max(h),
-                    (Some(s), None) => s,
-                    (None, Some(h)) => h,
-                    (None, None) => self.w.min_y(),
-                };
+                let top = self.w.motion_blocking_height(a.x, a.z);
                 self.s.anchor.y = f64::from(top + 10 + self.rng.next_int(20) as i32);
             }
             Goal::Sweep => {
@@ -793,5 +786,21 @@ mod tests {
         let s = m.phantom.as_ref().unwrap();
         assert!(!s.running(Goal::Strategy));
         assert!((10.0..30.0).contains(&s.anchor.y), "above the ground's heightmap: {}", s.anchor.y);
+    }
+
+    #[test]
+    fn stopping_the_strategy_above_a_tall_roof_uses_the_tagged_height() {
+        let mut w = Grid::flat(0);
+        let mut m = Mob::new(MobKind::Phantom, DVec3::new(0., 90., 0.), 0.);
+        let mut c = context(90000);
+        let mut rng = Rng::new(9);
+        fly(&mut m, &w, &c, &mut rng, 22, &mut Vec::new());
+        let anchor = m.phantom.as_ref().unwrap().anchor.floor().as_ivec3();
+        w.set(anchor.with_y(207), crate::world::block::Block::LEAVES.with_water(true));
+        w.set(anchor.with_y(250), crate::world::overworld_blocks::snow_layer(8));
+        c.players[0].targetable = false;
+        fly(&mut m, &w, &c, &mut rng, 2, &mut Vec::new());
+        let y = m.phantom.as_ref().unwrap().anchor.y;
+        assert!((218.0..238.0).contains(&y), "10 to 29 above 208, got {y}");
     }
 }

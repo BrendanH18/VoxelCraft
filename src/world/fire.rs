@@ -8,8 +8,9 @@
 //! Java's collection order (`LevelTicks.drainContainers`): each container
 //! yields by trigger tick, then scheduling order (the sub-tick order), and the
 //! containers take turns by the sub-tick order of their next tick, at most
-//! [`MAX_TICKS_PER_TICK`] per game tick. Fire ticks are not saved: loading a
-//! chunk reschedules every fire in it, so saves are unchanged.
+//! [`MAX_TICKS_PER_TICK`] per game tick. Region records keep scheduled
+//! delays. The loader repairs missing timers except for deliberately
+//! idle blocks, including the fire in generated Nether patches.
 //!
 //! Reference: MinecraftForge's 1.21.1 FireBlock/LavaFluid patches at
 //! https://github.com/MinecraftForge/MinecraftForge/tree/1.21.1/patches/minecraft/net/minecraft/world/level
@@ -152,9 +153,7 @@ impl World {
         }
     }
 
-    /// Generated terrain contains no fire. Scan saved chunks once on load
-    /// to resume their fires, preserving ages stored in the block ids.
-    pub(super) fn load_fires(&mut self, cpos: IVec3, data: &ChunkData) {
+    fn visit_fires(cpos: IVec3, data: &ChunkData, mut visit: impl FnMut(IVec3, Block)) {
         if data.uniform().is_some_and(|b| b.fire_age().is_none()) {
             return;
         }
@@ -163,12 +162,36 @@ impl World {
             if b.fire_age().is_some() {
                 let l =
                     IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
-                let p = cpos * CHUNK_SIZE_I + l;
-                if !self.tick_intentionally_idle(p, b) {
-                    self.schedule_fire(p);
-                }
+                visit(cpos * CHUNK_SIZE_I + l, b);
             }
             i += 1;
+        });
+    }
+
+    /// Java 26.4.1's `patch_fire` places age-zero fire in a protochunk.
+    /// `SimpleBlockFeature.scheduleTick` is false and no `onPlace` runs.
+    /// Only when an edit makes the chunk persistent do we need to remember
+    /// this distinction. Untouched chunks leave nothing behind on unload.
+    pub(super) fn keep_generated_fires_idle(&mut self, cpos: IVec3) {
+        let data = &self.chunks[&cpos].data;
+        if !data.contains(Block::FIRE) {
+            return;
+        }
+        let data = data.clone();
+        Self::visit_fires(cpos, &data, |p, b| {
+            if !self.fire.pending.contains_key(&p) {
+                self.remember_idle_tick(p, b);
+            }
+        });
+    }
+
+    /// Resume fires in saved chunks, keeping explicit delays and the
+    /// missing-tick repair for saves from before idle markers.
+    pub(super) fn load_fires(&mut self, cpos: IVec3, data: &ChunkData) {
+        Self::visit_fires(cpos, data, |p, b| {
+            if !self.tick_intentionally_idle(p, b) {
+                self.schedule_fire(p);
+            }
         });
     }
 
