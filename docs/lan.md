@@ -590,8 +590,9 @@ while the host keeps the full stack and processes clicks against it.
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
 host tick. Polling limits bytes, frames and accepts. A desktop host admits at
-most eight joined guests; a dedicated server admits `max-players` (20 by
-default). Either accepts a few more connections than that, so a status
+most eight joined guests. The LAN advertisement and `/list` include the
+host for a total capacity of nine. A dedicated server admits
+`max-players` (20 by default). Either accepts a few more connections, so a status
 request or a refused player still gets an answer. These limits apply only to
 players online. Worlds keep past guests' profiles in the `agents` array in
 `level.txt` and load each session when that guest joins. Older builds read

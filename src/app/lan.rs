@@ -720,7 +720,8 @@ impl Drop for Lan {
         }
     }
 }
-/// The desktop host's refusal once eight guests play.
+/// One place in the LAN advertisement belongs to the desktop host.
+const LAN_GUESTS: usize = voxelcraft::lan::MAX_PLAYERS - 1;
 const LAN_FULL: &str = "LAN server is full (8 clients)";
 /// v1.11 Track 3: connections beyond the eight guests, for status pings.
 const STATUS_ROOM: usize = 4;
@@ -1501,7 +1502,7 @@ impl Game {
                 Some(server) => {
                     ((server.config.max_players as usize).saturating_add(8).min(1024), "The server is full!")
                 }
-                None => (8, "LAN server is full (8 clients)"),
+                None => (LAN_GUESTS, LAN_FULL),
             };
             for _ in 0..8 {
                 match host.accept() {
@@ -1632,7 +1633,7 @@ impl Game {
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
                         // A dedicated server's `max-players` is checked in
                         // `admit_guest` (v1.11 Track 2).
-                        if self.server.is_none() && joined + 1 >= voxelcraft::lan::MAX_PLAYERS {
+                        if self.server.is_none() && joined >= LAN_GUESTS {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;

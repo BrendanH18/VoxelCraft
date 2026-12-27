@@ -583,8 +583,8 @@ pub struct Server<'a> {
     /// v1.11 Track 0: a dedicated server has no host: `players[0]` is a
     /// guest like the others.
     pub no_host: bool,
-    /// v1.11 Track 2: a dedicated server's `max-players`, which `/list`
-    /// reports; `None` is the integrated server's 8.
+    /// Capacity for `/list`, including the host when open to LAN.
+    /// Dedicated servers use `max-players`. Unpublished worlds default to 8.
     pub max_players: Option<usize>,
     /// v1.12 Track 1: where each of `players` is, by place: its level
     /// (`ServerPlayer.level()`) and whether it is among that level's

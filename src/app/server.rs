@@ -2309,12 +2309,45 @@ pub(super) mod tests {
         game.lan.profile = "Host".into();
         let reply = game.run_server_command(None, PermissionLevel::All, "/list");
         assert_eq!(reply.feedback, ["There are 3 of a max of 9 players online: Host, Alex, Zed"]);
-        for i in 0..6 {
-            let name = format!("Guest{i}");
-            game.agents.insert(name.clone(), Agent::new(game.session.player.pos));
-            let bot = game.agents.players.get_mut(&name).unwrap();
-            bot.active = true;
-            bot.lan_guest = true;
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_lan_list_includes_the_host_and_matches_admission() {
+        let (mut game, dir) = open_test_server("full-lan-list");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        let address = game.lan.host.as_ref().unwrap().address;
+        let mut guests: Vec<_> = (0..8).map(|i| Connection::connect(address, &format!("Guest{i}")).unwrap()).collect();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() < guests.len() {
+            game.poll_lan();
+            for guest in &mut guests {
+                guest.poll().unwrap();
+            }
+            assert!(Instant::now() < deadline, "all eight guests join");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        check_guest_list(
+            &mut game,
+            &mut guests[0],
+            "/list",
+            "There are 9 of a max of 9 players online: Host, Guest0, Guest1, Guest2, Guest3, Guest4, Guest5, Guest6, Guest7",
+        );
+        let mut extra = Connection::connect(address, "Overflow").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            game.poll_lan();
+            if let Some(reason) = extra.poll().unwrap().into_iter().find_map(|p| match p {
+                Packet::Disconnect(reason) => Some(reason),
+                _ => None,
+            }) {
+                assert_eq!(reason, "LAN server is full (8 clients)");
+                break;
+            }
+            assert!(Instant::now() < deadline, "the ninth guest is refused");
+            std::thread::sleep(Duration::from_millis(5));
         }
         let reply = game.run_server_command(None, PermissionLevel::All, "/list uuids");
         assert!(reply.feedback[0].starts_with("There are 9 of a max of 9 players online: Host ("), "{reply:?}");
