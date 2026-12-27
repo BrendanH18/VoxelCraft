@@ -132,12 +132,16 @@ fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     c.audio.tap = Some(Vec::new());
     c.session.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 0.5);
     let target = c.session();
+    target.player.yaw = 0.;
+    target.player.animation.hurt_direction = 1.;
     target.player.vel = DVec3::new(4.0, 2.0, -8.0);
     target.vitals.attributes.set_base(attributes::by_id("knockback_resistance").unwrap(), 0.5);
     c.attack_button(true);
     let target = c.session();
     assert_eq!(target.vitals.health, 17.0);
-    // Java 26.4.1: #no_knockback excludes the default hurt push for a spear.
+    // Java 26.4.1: #no_knockback excludes both the default hurt push
+    // and its directional tilt. The stab still pushes the victim.
+    assert_eq!(target.player.animation.hurt_direction, 0.);
     // Half resistance leaves the two facing pushes at 4 and 7.5 blocks/s.
     assert!(target.player.vel.abs_diff_eq(DVec3::new(10.5, 8.0, -2.0), 1e-6), "{:?}", target.player.vel);
     // The same jab pierces a second player outside ordinary melee reach.
@@ -168,6 +172,7 @@ fn a_spear_jab_counts_only_health_lost_but_an_absorbed_or_resisted_hit_still_tri
         let target = c.session();
         assert_eq!(target.vitals.health, 20.);
         assert_eq!(target.vitals.hits_landed(), 1);
+        assert_eq!(target.inventory.armor[0].unwrap().damage, 3, "one for the hit and two for Thorns");
         assert!(target.vitals.burning());
         assert_eq!(c.session.vitals.hits_landed(), 1);
         assert!((15.0..=19.0).contains(&c.session.vitals.health));
@@ -257,6 +262,8 @@ fn a_spear_broken_on_a_mob_loses_its_enchantments_for_the_same_attacks_player_co
 fn a_controller_attack_while_charging_a_spear_cannot_jab_or_add_lunge_speed() {
     let mut c = arena("charge-jab");
     running_seat(&mut c);
+    c.session.player.yaw = 0.;
+    c.session.player.animation.hurt_direction = 1.;
     let spear = worn_spear(1);
     ready(c.session(), spear);
     c.audio.tap = Some(Vec::new());
@@ -267,6 +274,7 @@ fn a_controller_attack_while_charging_a_spear_cannot_jab_or_add_lunge_speed() {
     c.press_pad(true, true);
     c.drive_pads(0.05);
     assert_eq!(c.session.vitals.health, 12., "1 + floor(6 × 0.95) + Sharpness III");
+    assert_eq!(c.session.player.animation.hurt_direction, 0.);
     assert!(c.session().player.vel.abs_diff_eq(DVec3::new(3.6, -1., 1.2), 1e-9));
     assert_eq!(c.session().attack_strength(0, 0.), 1.);
     assert!(!c.session().charging_weapon());

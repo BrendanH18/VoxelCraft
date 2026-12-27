@@ -5173,14 +5173,11 @@ impl Game {
         }
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
         let cause = cause.by(Some(crate::entity::trident::Owner::Player(by)));
-        let mut hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
-        // A spear is in #no_knockback. Keep the source direction for
-        // Agent::hurt_knocked's shield check without a default shove.
-        if cause.is(DamageTag::NoKnockback)
-            && let Some(push) = &mut hit.pushes[0]
-        {
-            push.strength = 0.;
-        }
+        let hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
+        // A shield still needs the attack direction when #no_knockback
+        // suppresses the damage push and the tilt that comes with it.
+        let away = hit.away();
+        let hit = if cause.is(DamageTag::NoKnockback) { hit.without_default() } else { hit };
         let landed = match target {
             PlayerRef::Host => {
                 let toward = source - self.session.player.pos;
@@ -5193,7 +5190,7 @@ impl Game {
             }
             PlayerRef::Agent(name) => {
                 let bot = self.agents.players.get_mut(name)?;
-                bot.agent.hurt_knocked(amount, cause, &hit, &mut self.mobs.entities) > 0.0
+                bot.agent.hurt_knocked_from(amount, cause, &hit, away, &mut self.mobs.entities) > 0.0
             }
         };
         let s = self.player(target)?;
