@@ -60,8 +60,15 @@ impl Heightmap {
         }
     }
 
-    /// Whether this state contributes to the height of the column.
+    /// A running level uses the current packs' tags wherever they differ
+    /// from the built-in ones.
     pub fn includes(self, b: Block) -> bool {
+        self.includes_with(b, |b, no_leaves| {
+            game_tags::block_or(TAGS[usize::from(no_leaves)], b, || builtin_tagged(b, no_leaves))
+        })
+    }
+
+    fn includes_with(self, b: Block, tagged: impl FnOnce(Block, bool) -> bool) -> bool {
         match self {
             Self::WorldSurface => b != Block::AIR,
             Self::OceanFloor => tagged(b, false),
@@ -70,12 +77,14 @@ impl Heightmap {
         }
     }
 
-    /// Preserve the 26.3 weather table and the old leaf filter when
-    /// completing a world created by generations 1–12.
+    /// Unedited chunks regenerate for the life of a world. Use the same
+    /// built-in tags before and after a pack reload, including when a flat
+    /// world's base heights were cached before the reload.
     pub(crate) fn generated(self, generation: Generation, b: Block) -> bool {
         if generation >= Generation::V13 {
-            return self.includes(b);
+            return self.includes_with(b, builtin_tagged);
         }
+        // Generations 1–12 keep the 26.3 weather table and old leaf filter.
         match self {
             Self::WorldSurface => b != Block::AIR,
             Self::OceanFloor => legacy_blocks_motion(b),
@@ -85,24 +94,22 @@ impl Heightmap {
     }
 }
 
-fn tagged(b: Block, no_leaves: bool) -> bool {
-    const TAGS: [BlockTag; 2] = [BlockTag::BlocksMotionInHeightmap, BlockTag::BlocksMotionInHeightmapNoLeaves];
+const TAGS: [BlockTag; 2] = [BlockTag::BlocksMotionInHeightmap, BlockTag::BlocksMotionInHeightmapNoLeaves];
+
+fn builtin_tagged(b: Block, no_leaves: bool) -> bool {
     static STATES: OnceLock<Box<[[bool; 2]]>> = OnceLock::new();
-    let index = usize::from(no_leaves);
-    game_tags::block_or(TAGS[index], b, || {
-        let states = STATES.get_or_init(|| {
-            let names = TAGS.map(|tag| {
-                crate::commands::tags::builtin_tag_ids("block", tag.name()).into_iter().collect::<FxHashSet<_>>()
-            });
-            (0..STATE_CAPACITY)
-                .map(|i| {
-                    let id = crate::commands::blocks::state_java_id(Block(i as u16));
-                    std::array::from_fn(|j| id.is_some_and(|id| names[j].contains(id)))
-                })
-                .collect()
+    let states = STATES.get_or_init(|| {
+        let names = TAGS.map(|tag| {
+            crate::commands::tags::builtin_tag_ids("block", tag.name()).into_iter().collect::<FxHashSet<_>>()
         });
-        states.get(usize::from(b.0)).is_some_and(|tags| tags[index])
-    })
+        (0..STATE_CAPACITY)
+            .map(|i| {
+                let id = crate::commands::blocks::state_java_id(Block(i as u16));
+                std::array::from_fn(|j| id.is_some_and(|id| names[j].contains(id)))
+            })
+            .collect()
+    });
+    states.get(usize::from(b.0)).is_some_and(|tags| tags[usize::from(no_leaves)])
 }
 
 fn legacy_blocks_motion(b: Block) -> bool {
@@ -174,10 +181,15 @@ mod tests {
             (crate::world::ice_blocks::BRITTLE_ICE, true, true, true),
             (crate::world::ice_blocks::ICICLE, true, true, true),
         ] {
-            assert_eq!(WorldSurface.includes(b), b != Block::AIR);
-            assert_eq!(OceanFloor.includes(b), floor, "floor: {b:?}");
-            assert_eq!(MotionBlocking.includes(b), motion, "motion: {b:?}");
-            assert_eq!(MotionBlockingNoLeaves.includes(b), ground, "ground: {b:?}");
+            for (map, expected) in [
+                (WorldSurface, b != Block::AIR),
+                (OceanFloor, floor),
+                (MotionBlocking, motion),
+                (MotionBlockingNoLeaves, ground),
+            ] {
+                assert_eq!(map.includes(b), expected, "live {map:?} {b:?}");
+                assert_eq!(map.generated(Generation::V13, b), expected, "generated {map:?} {b:?}");
+            }
         }
     }
 

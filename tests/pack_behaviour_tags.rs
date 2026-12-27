@@ -102,13 +102,9 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_fluids() {
-    use voxelcraft::world::heightmap::Heightmap::*;
-    let _held = lock();
-    let dir = world_dir("pack-behaviour", "heightmaps");
+fn heightmap_pack(dir: &std::path::Path) {
     pack(
-        &dir,
+        dir,
         "heights",
         &[
             (
@@ -121,8 +117,25 @@ fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_flui
             ),
         ],
     );
-    let mut manager = PackManager::open(Some(&dir), &DataPackConfig::default());
-    manager.install();
+}
+
+#[test]
+fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_fluids() {
+    use voxelcraft::world::heightmap::Heightmap::*;
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "heightmaps");
+    heightmap_pack(&dir);
+    let mut blocks = ChunkData::Uniform(Block::AIR);
+    blocks.set(0, 1, 0, Block::DIRT);
+    blocks.set(0, 2, 0, Block::STONE);
+    blocks.set(0, 3, 0, Block::TORCH);
+    let mut world = World::new_remote(Arc::new(Generator::new(1)), 2);
+    world.receive_chunk(IVec3::ZERO, Arc::new(blocks));
+    let heights =
+        || [WorldSurface, OceanFloor, MotionBlocking, MotionBlockingNoLeaves].map(|m| world.heightmap(m, 0, 0));
+    assert_eq!(heights(), [4, 3, 3, 3]);
+    let mut manager = common::install(&dir);
+    assert_eq!(heights(), [4, 4, 4, 2]);
     assert!(OceanFloor.includes(Block::TORCH));
     assert!(MotionBlocking.includes(Block::TORCH));
     assert!(!MotionBlockingNoLeaves.includes(Block::TORCH));
@@ -134,8 +147,57 @@ fn the_two_heightmap_tags_can_be_replaced_independently_and_neither_removes_flui
         assert!(MotionBlockingNoLeaves.includes(b));
     }
     manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(heights(), [4, 3, 3, 3]);
     assert!(!MotionBlocking.includes(Block::TORCH));
     assert!(OceanFloor.includes(Block::DIRT));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn heightmap_pack_does_not_change_regenerated_chunks() {
+    use voxelcraft::world::terrain::Generation;
+    use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions};
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "generation-heights");
+    let mut manager = common::install(&dir);
+    let generator = |seed, dimension, kind| {
+        let options = Arc::new(WorldOptions { kind, structures: false });
+        Generator::with_options(seed, dimension, Generation::V13, options)
+    };
+
+    // Pale moss, Nether fungi and chorus all depend on placement heights.
+    // Use fresh generators so cached decorations cannot mask a difference.
+    let samples = [
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::PaleGarden.into()), IVec3::new(0, 2, 0)),
+        (31, Dimension::Nether, WorldKind::Default, IVec3::new(3, 2, 0)),
+        (0, Dimension::End, WorldKind::Default, IVec3::new(32, 1, 8)),
+    ];
+    let before = samples.each_ref().map(|(seed, dim, kind, at)| generator(*seed, *dim, kind.clone()).generate(*at));
+
+    let flat = || {
+        let settings = FlatSettings { biome: Biome::SnowyPlains.into(), features: true, ..Default::default() };
+        generator(42, Dimension::Overworld, WorldKind::Flat(settings))
+    };
+    let flat_pos = IVec3::new(0, -2, 0);
+    let original = flat();
+    let snowy = original.generate(flat_pos);
+    let spawn = original.find_spawn();
+    // This generator caches its layer heights now but first decorates
+    // and searches for spawn after the pack switch.
+    let cached = flat();
+
+    heightmap_pack(&dir);
+    manager.reload_with(&["vanilla", "file/heights"]).unwrap();
+    assert_eq!(game_tags::block(BlockTag::BlocksMotionInHeightmap, Block::GRASS), Some(false));
+    for ((seed, dim, kind, at), expected) in samples.into_iter().zip(before) {
+        let reopened = generator(seed, dim, kind);
+        assert!(ChunkData::diff(&expected, &reopened.generate(at), 0).is_some(), "{dim:?} at {at}");
+    }
+    for g in [&cached, &flat()] {
+        assert_eq!(g.column(0, 0).height, -61);
+        assert!(ChunkData::diff(&snowy, &g.generate(flat_pos), 0).is_some(), "flat at {flat_pos}");
+        assert_eq!(g.find_spawn(), spawn);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
