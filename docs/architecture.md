@@ -97,9 +97,11 @@ them back when a chunk installs, before its block entities register.
 `Entities::sync_chunk_entities` then stores the unloaded chunks' entities
 as batches of the level file's entity keys, appended to the record, and
 brings a loading chunk's batches back. Saves (`World::save_records`) queue
-only the loaded chunks whose blocks changed and the state the level file
-held for chunks that aren't loaded; the level file, written by the I/O
-thread after those records, holds the loaded chunks' state and names them
+changed blocks, live fire delays and the state the level file held for
+chunks that are no longer loaded. A fire snapshot carries its save
+generation so it can survive an interrupted write of the level file.
+The I/O thread then writes the level file with the loaded chunks' state
+and their names
 (`region_chunks`). Worlds without a region store (tests, benchmarks, LAN
 replicas) keep unloaded chunks in memory, as before.
 

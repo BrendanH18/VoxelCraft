@@ -84,10 +84,10 @@ adds the names of those blocks.
 **Writing.** Unloading a chunk queues its record; an I/O thread (Java's
 `IOWorker`) writes it, and a chunk read while its record waits gets the
 queued one. At most 4096 chunks wait; past that the game waits for the
-disk. Autosaves queue only the loaded chunks whose blocks changed since
-their record was written, and the I/O thread writes the level files after
-every record queued before them, so a level file never names a record that
-isn't on disk. Every save first brings back the entities of chunks that
+disk. Autosaves queue changed blocks and refresh running fire delays
+even when the fire's age has stayed the same. The I/O thread writes
+the level files after every record queued before them, so a level file
+never names a record that isn't on disk. Every save first brings back the entities of chunks that
 loaded since the last game tick (streaming goes on while the game is
 paused), so the level file that now holds those chunks holds their
 entities. Quitting, changing dimension, `/save` and the LAN host's
@@ -109,9 +109,9 @@ persists and the game exits, the pending change is lost.
 
 **The level file and the records.** The level file still holds the state
 of the chunks that were loaded when it was saved, in the keys it always
-used, and `region_chunks` lists those chunks. Their records keep only their
-blocks: the rest is older than the level file and is ignored when such a
-chunk loads, until it unloads and its whole record is written again. The
+used, and `region_chunks` lists those chunks. Loading one of those
+chunks reads its blocks and any current fire schedule from its record.
+The level file supplies the other state until the chunk unloads. The
 level file also holds `fluid_ticks` (the loaded chunks' scheduled fluid
 ticks, which before 1.0 were never saved), `stored_index` (the bed and job
 claims of villagers, and the heart-bound creakings, stored in records),
@@ -129,7 +129,15 @@ state. Replacing it or scheduling a real tick clears the entry. Older
 saves without these entries keep the repair for missing ticks.
 
 Generated Nether fire also uses the idle marker. Lighting a new fire
-at the same position starts its own timer. The optional `bubble_edges`
+at the same position starts its own timer. The optional region property
+`fire_state` stores `generation|index,age;...` for idle fire cells in
+chunk block order. The generation here counts saves, independently
+of the terrain generator version. Active fires still use the record's
+delay list. A snapshot as recent as the level file, or a newer one
+from an interrupted save, can restore the correct delays. Older records
+without this property keep the existing missing-tick repair.
+
+The optional `bubble_edges`
 field in the level or a chunk record remembers a bubble column waiting
 for the next chunk above or below. Each `x,y,z,mask` entry identifies
 the start of a row and which of its 32 cells still need a check. A
