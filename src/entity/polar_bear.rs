@@ -349,12 +349,11 @@ impl Entities {
                 shape: p.shape,
                 eye: p.eye_height(),
             }),
-            Foe::Mob(id) => self.mobs.iter().find(|m| m.uid == id && m.alive() && m.ticking()).map(|m| Aim {
-                foe,
-                pos: m.pos,
-                shape: m.shape(),
-                eye: m.eye_height(),
-            }),
+            Foe::Mob(id) => self
+                .mobs
+                .iter()
+                .find(|m| m.uid == id && m.kind.can_be_mob_target() && m.alive() && m.ticking())
+                .map(|m| Aim { foe, pos: m.pos, shape: m.shape(), eye: m.eye_height() }),
         }
     }
     pub(super) fn polar_sense<W: MobWorld + ?Sized>(&mut self, dt: f64, w: &W, ctx: &Ctx) {

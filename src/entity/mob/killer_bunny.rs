@@ -28,6 +28,7 @@ use super::goals::Foe;
 use super::selector::{self, Host, Spec, TARGET};
 use super::wolf::{FOLLOW_RANGE, View};
 use super::{Mob, MobKind, line_of_sight};
+use crate::entity::allies::{Ally, allied, allied_for_target};
 use crate::entity::{Ctx, Entities, MobWorld, Rng};
 
 const TARGET_SPECS: [Spec; 3] = [selector::spec(1, TARGET), selector::spec(2, TARGET), selector::spec(2, TARGET)];
@@ -35,10 +36,12 @@ const TARGET_SPECS: [Spec; 3] = [selector::spec(1, TARGET), selector::spec(2, TA
 const UNSEEN_MEMORY: i32 = 60;
 const HURT_UNSEEN_MEMORY: i32 = 300;
 
-/// A wolf the third goal may pick.
+/// A possible target. Only wolves qualify for the third goal.
 #[derive(Clone, Copy)]
 struct Cand {
     uid: u32,
+    kind: MobKind,
+    ally: Ally,
     view: View,
 }
 
@@ -53,21 +56,21 @@ struct Targets<'a, W: MobWorld + ?Sized> {
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
-    fn view_of(&self, foe: Foe) -> Option<View> {
+    /// A living target that passes `Mob.canAttack` and the goal's team check.
+    fn view_of(&self, foe: Foe, continuing: bool) -> Option<View> {
         match foe {
             Foe::Player(id) => {
-                let t = self.ctx.players.iter().find(|t| t.id == id)?;
+                let t = self
+                    .ctx
+                    .players
+                    .iter()
+                    .find(|t| t.id == id && t.alive && t.targetable && !self.peaceful && !self.m.allied_to(t))?;
                 Some(View { pos: t.pos, eye: t.eye_height(), shape: t.shape, alive: t.alive })
             }
-            Foe::Mob(uid) => self.cands.iter().find(|c| c.uid == uid).map(|c| c.view),
-        }
-    }
-
-    /// `Mob.canAttack`.
-    fn can_attack(&self, foe: Foe) -> bool {
-        match foe {
-            Foe::Player(id) => !self.peaceful && self.ctx.players.iter().any(|t| t.id == id && t.alive && t.targetable),
-            Foe::Mob(uid) => uid != self.m.uid && self.cands.iter().any(|c| c.uid == uid && c.view.alive),
+            Foe::Mob(uid) => {
+                let c = self.cands.iter().find(|c| c.uid == uid && c.view.alive)?;
+                (!allied_for_target(self.m.ally(self.ctx), c.ally, continuing)).then_some(c.view)
+            }
         }
     }
 
@@ -77,10 +80,7 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
 
     /// `TargetingConditions.test` for combat.
     fn conditions(&self, foe: Foe, range: Option<f64>, sight: bool) -> bool {
-        if !self.can_attack(foe) {
-            return false;
-        }
-        let Some(v) = self.view_of(foe) else { return false };
+        let Some(v) = self.view_of(foe, false) else { return false };
         if let Some(r) = range {
             let r = match foe {
                 Foe::Player(id) => self
@@ -134,7 +134,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 let pick = self
                     .cands
                     .iter()
-                    .filter(|c| self.conditions(Foe::Mob(c.uid), Some(FOLLOW_RANGE), true))
+                    .filter(|c| c.kind == MobKind::Wolf && self.conditions(Foe::Mob(c.uid), Some(FOLLOW_RANGE), true))
                     .min_by(|a, b| a.view.pos.distance_squared(eye).total_cmp(&b.view.pos.distance_squared(eye)))
                     .map(|c| Foe::Mob(c.uid));
                 self.m.wolf_ai_mut_pub().found = pick;
@@ -148,10 +148,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         let own = self.m.wolf_ai().and_then(|w| w.goal_target);
         let held = if goal == 0 { own } else { None };
         let Some(target) = self.m.wolf_target().or(held) else { return false };
-        if !self.can_attack(target) {
-            return false;
-        }
-        let Some(v) = self.view_of(target) else { return false };
+        let Some(v) = self.view_of(target, true) else { return false };
         if self.m.pos.distance_squared(v.pos) > FOLLOW_RANGE * FOLLOW_RANGE {
             return false;
         }
@@ -231,9 +228,15 @@ impl Entities {
             let hurt_uid = want(m.wolf_ai().and_then(|w| w.hurt_by.map(|(f, _)| f)));
             let mut cands: Vec<Cand> = Vec::new();
             let mut push = |c: &Mob, any: bool| {
-                if c.uid != uid && (any || c.kind == MobKind::Wolf) && !cands.iter().any(|k| k.uid == c.uid) {
+                if c.uid != uid
+                    && (any || c.kind == MobKind::Wolf)
+                    && c.kind.can_be_mob_target()
+                    && !cands.iter().any(|k| k.uid == c.uid)
+                {
                     cands.push(Cand {
                         uid: c.uid,
+                        kind: c.kind,
+                        ally: c.ally(ctx),
                         view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
                     });
                 }
@@ -255,12 +258,17 @@ impl Entities {
                 }
                 let mut sel = w.tsel;
                 let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, peaceful };
+                // An alert sets a target without starting a target goal.
+                if full && host.m.wolf_target().is_some_and(|foe| host.view_of(foe, true).is_none()) {
+                    host.m.set_wolf_target(None);
+                }
                 sel.tick(&TARGET_SPECS, full, &mut host);
                 self.mobs[i].wolf_ai_mut_pub().tsel = sel;
             }
             if let Some(foe) = self.mobs[i].goals.wolf.as_deref_mut().and_then(|w| w.alert.take()) {
                 let reach = DVec3::new(FOLLOW_RANGE, 10.0, FOLLOW_RANGE);
                 let (lo, hi) = (pos.floor() - reach, pos.floor() + DVec3::ONE + reach);
+                let foe_ally = self.foe_ally(foe, ctx);
                 for (j, o) in self.mobs.iter_mut().enumerate() {
                     let (a, b) = o.aabb();
                     if j != i
@@ -270,6 +278,7 @@ impl Entities {
                         && b.cmpgt(lo).all()
                         && o.wolf_target().is_none()
                         && foe != Foe::Mob(o.uid)
+                        && !foe_ally.is_some_and(|a| allied(o.ally(ctx), a))
                     {
                         o.set_wolf_target(Some(foe));
                     }

@@ -237,7 +237,12 @@ impl Entities {
         // pandas on the attacker's.
         let foe_team = match foe {
             Foe::Player(id) => self.player_team(id),
-            Foe::Mob(uid) => self.mobs.iter().find(|m| m.uid == uid).and_then(|m| m.team),
+            Foe::Mob(uid) => {
+                let Some(attacker) = self.mobs.iter().find(|m| m.uid == uid && m.kind.can_be_mob_target()) else {
+                    return;
+                };
+                attacker.team
+            }
         };
         let allied = |team: Option<u16>| team.is_some() && team == foe_team;
         if allied(victim.team) {

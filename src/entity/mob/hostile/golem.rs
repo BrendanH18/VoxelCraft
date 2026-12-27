@@ -480,23 +480,21 @@ impl crate::entity::Entities {
         // `doPush`.
         let mut near = Vec::new();
         self.golem_index.meeting(lo, hi, &mut near);
-        let pushed: Vec<u32> = near
-            .iter()
-            .map(|&j| &self.mobs[j])
-            .filter(|o| {
-                let (a, b) = o.aabb();
-                o.uid != uid
-                    && o.alive()
-                    && super::super::snow_golem::enemy(o.kind)
-                    && o.kind != MobKind::Creeper
-                    && a.cmplt(hi).all()
-                    && lo.cmplt(b).all()
-            })
-            .map(|o| o.uid)
-            .collect();
-        for o in pushed {
-            if rng.next_int(20) == 0 {
-                self.mobs[i].set_hostile_target(Some(Foe::Mob(o)));
+        for &j in &near {
+            let o = &self.mobs[j];
+            let (a, b) = o.aabb();
+            if o.uid != uid
+                && o.alive()
+                && super::super::snow_golem::enemy(o.kind)
+                && o.kind != MobKind::Creeper
+                && a.cmplt(hi).all()
+                && lo.cmplt(b).all()
+                && rng.next_int(20) == 0
+            {
+                // A ghast is an Enemy, so doPush still rolls. Mob.setTarget
+                // applies asValidTarget to the result of that roll.
+                let target = o.kind.can_be_mob_target().then_some(Foe::Mob(o.uid));
+                self.mobs[i].set_hostile_target(target);
             }
         }
         // `DefendVillageTargetGoal.canUse`'s scan.

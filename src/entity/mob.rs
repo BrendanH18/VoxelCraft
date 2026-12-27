@@ -665,6 +665,12 @@ impl MobKind {
         }
     }
 
+    /// The target type check in Java 26.4.1's base `Mob.canAttack`.
+    /// A ghast can still hurt or frighten a mob. A warden uses its own rule.
+    pub(super) fn can_be_mob_target(self) -> bool {
+        self != Self::Ghast
+    }
+
     /// Whether this kind belongs to the hostile spawning group, including neutral monsters.
     pub fn is_hostile(self) -> bool {
         matches!(
@@ -907,6 +913,11 @@ impl MobKind {
             MobKind::ZombifiedPiglin => (5.0, Cause::mob("was slain by a zombified piglin")),
             MobKind::Enderman => (7.0, Cause::mob("was slain by an enderman")),
             MobKind::Blaze => (6.0, Cause::mob("was slain by a blaze")),
+            // AbstractSkeleton inherits Monster's default attack damage.
+            MobKind::Skeleton => (2.0, Cause::mob("was slain by a skeleton")),
+            MobKind::Stray => (2.0, Cause::mob("was slain by a stray")),
+            MobKind::Bogged => (2.0, Cause::mob("was slain by a bogged")),
+            MobKind::Parched => (2.0, Cause::mob("was slain by a parched")),
             MobKind::WitherSkeleton => (8.0, Cause::mob("was slain by a wither skeleton")),
             MobKind::Husk => (3.0, Cause::mob("was slain by a husk")),
             MobKind::Drowned => (3.0, Cause::mob("was slain by a drowned")),
@@ -4846,6 +4857,8 @@ impl Mob {
     }
 }
 
+#[cfg(test)]
+mod combat_target_tests;
 #[cfg(test)]
 mod r11c_tests;
 #[cfg(test)]

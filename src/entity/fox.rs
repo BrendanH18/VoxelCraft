@@ -412,6 +412,7 @@ impl Targets<'_> {
                 .filter(|t| {
                     a != uid
                         && t.alive()
+                        && t.kind.can_be_mob_target()
                         && !m.allied_to_mob(ctx, t)
                         && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
                 })

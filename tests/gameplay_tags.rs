@@ -294,12 +294,13 @@ fn spears_gate_real_pickup_even_when_the_main_hand_is_empty() {
         |pack| {
             let w = world();
             let c = ctx();
-            for kind in [K::Skeleton, K::Stray, K::Bogged, K::WitherSkeleton, K::Drowned, K::Zombie] {
+            for kind in [K::Skeleton, K::Stray, K::Bogged, K::Parched, K::WitherSkeleton, K::Drowned, K::Zombie] {
                 for (item, refused) in [
                     (Item::STICK, pack),
                     (voxelcraft::weapons::spear(Tier::Iron), !pack),
                     (Item::tool(ToolKind::Sword, Tier::Iron), pack && kind == K::WitherSkeleton),
-                    (Item::BOW, false),
+                    (Item::BOW, !pack && kind == K::WitherSkeleton),
+                    (Item::CROSSBOW, !pack && kind == K::WitherSkeleton),
                 ] {
                     let mut e = Entities::new(1);
                     let p = IVec3::new(4, 1, 4);
@@ -312,6 +313,69 @@ fn spears_gate_real_pickup_even_when_the_main_hand_is_empty() {
                     let taken = kind == K::Zombie || !refused;
                     assert_eq!(e.items.is_empty(), taken, "{kind:?} {item:?} pack {pack}");
                     assert_eq!(e.mobs[0].equipment.main_hand().map(|s| s.item), taken.then_some(item));
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn preferred_weapons_change_actual_piglin_and_skeleton_pickup() {
+    use voxelcraft::entity::equipment::Slot;
+    with_tags(
+        "weapons",
+        &[("item/piglin_preferred_weapons", &["stick"]), ("item/skeleton_preferred_weapons", &["stick"])],
+        |pack| {
+            let w = world();
+            let mut c = ctx();
+            c.players.clear();
+            let gold = Item::tool(ToolKind::Sword, Tier::Gold);
+            let iron = Item::tool(ToolKind::Sword, Tier::Iron);
+            assert_eq!(voxelcraft::entity::mob_combat::prefers(K::Piglin, Item::CHARGED_CROSSBOW), Some(!pack));
+            for (kind, baby, held, dropped, replace) in [
+                (K::Piglin, false, gold, Item::STICK, pack),
+                (K::Piglin, false, gold, Item::CROSSBOW, !pack),
+                (K::Piglin, false, gold, iron, false),
+                (K::Piglin, false, Item::CROSSBOW, iron, pack),
+                (K::Piglin, true, gold, Item::STICK, false),
+                (K::PiglinBrute, false, gold, Item::STICK, false),
+                (K::Parched, false, iron, Item::BOW, !pack),
+                (K::Parched, false, Item::BOW, Item::STICK, pack),
+                (K::Parched, false, Item::BOW, iron, pack),
+                (K::WitherSkeleton, false, iron, Item::STICK, false),
+            ] {
+                // Piglins fetch items through their brain. CanPickUpLoot
+                // also enables the shared equipment pass before that pickup.
+                let flags: &[bool] = if kind == K::Piglin { &[false, true] } else { &[true] };
+                for &can_pick_up in flags {
+                    let mut e = Entities::new(1);
+                    let p = IVec3::new(4, 1, 4);
+                    e.spawn(kind, p.as_dvec3() + DVec3::new(0.5, 0., 0.5));
+                    let m = &mut e.mobs[0];
+                    m.baby = baby;
+                    m.can_pick_up_loot = can_pick_up;
+                    m.equipment.set(Slot::MainHand, Some(Stack::new(held, 1)));
+                    m.equipment.set_drop_chance(Slot::MainHand, 0.);
+                    // PiglinAi takes one weapon even from a stack.
+                    let count = if kind == K::Piglin && dropped == Item::STICK { 2 } else { 1 };
+                    e.drop_from_block(Stack::new(dropped, count), p);
+                    e.items[0].pickup_delay = 0.;
+                    e.update(0.05, &w, &c);
+                    let actual = e.mobs[0].main_hand().unwrap().item;
+                    assert_eq!(
+                        actual,
+                        if replace { dropped } else { held },
+                        "{kind:?} baby {baby} CanPickUpLoot {can_pick_up} {held:?} -> {dropped:?} pack {pack}"
+                    );
+                    assert_eq!(e.mobs[0].main_hand().unwrap().count, 1);
+                    assert_eq!(e.items.first().map_or(0, |i| i.stack.count), count - u8::from(replace));
+                    assert_eq!(e.mobs[0].equipment.is_preserved(Slot::MainHand), replace);
+                    if replace {
+                        let mut loaded = Entities::new(2);
+                        loaded.load_nether_mobs(&e.nether_mobs_to_string());
+                        assert_eq!(loaded.mobs[0].main_hand(), e.mobs[0].main_hand());
+                        assert!(loaded.mobs[0].equipment.is_preserved(Slot::MainHand));
+                    }
                 }
             }
         },

@@ -97,7 +97,8 @@ pub(crate) struct WolfAi {
     pub found: Option<Foe>,
     /// The running target goal's own target: `HurtByTargetGoal.targetMob`
     /// (`TargetGoal.canContinueToUse` falls back to it and sets it again),
-    /// or a `NearestAttackableTargetGoal`'s `target`.
+    /// or a `NearestAttackableTargetGoal`'s `target`. On a snow golem this
+    /// holds `RangedAttackGoal.target` independently of `Mob.target`.
     pub goal_target: Option<Foe>,
     /// The wolf's own `lastHurtByMob` and its timestamp (a hurt counter).
     pub hurt_by: Option<(Foe, u32)>,
@@ -505,7 +506,10 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                     && self.owner() != Some(id)
                     && self.ctx.players.iter().any(|t| t.id == id && t.alive && t.targetable)
             }
-            Foe::Mob(uid) => uid != self.m.uid && self.cands.iter().any(|c| c.uid == uid && c.view.alive),
+            Foe::Mob(uid) => {
+                uid != self.m.uid
+                    && self.cands.iter().any(|c| c.uid == uid && c.view.alive && c.kind.can_be_mob_target())
+            }
         }
     }
 

@@ -1345,7 +1345,7 @@ impl Entities {
             let cands: Vec<(u32, View)> = wanted
                 .into_iter()
                 .flatten()
-                .filter_map(|u| self.mobs.iter().find(|c| c.uid == u && c.uid != uid))
+                .filter_map(|u| self.mobs.iter().find(|c| c.uid == u && c.uid != uid && c.kind.can_be_mob_target()))
                 .map(|c| (c.uid, View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() }))
                 .collect();
             let allies: Vec<(u32, crate::entity::allies::Ally)> = cands

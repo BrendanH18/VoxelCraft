@@ -1723,7 +1723,7 @@ impl Entities {
             let target = m.llama_target();
             let mut seen = Vec::new();
             let push = |o: &Mob, seen: &mut Vec<super::mob::llama::Seen>| {
-                if o.uid != uid && !seen.iter().any(|s: &super::mob::llama::Seen| s.uid == o.uid) {
+                if o.uid != uid && o.kind.can_be_mob_target() && !seen.iter().any(|s| s.uid == o.uid) {
                     seen.push(super::mob::llama::Seen {
                         uid: o.uid,
                         kind: o.kind,
@@ -1731,6 +1731,7 @@ impl Entities {
                         eye: o.eye_height(),
                         alive: o.alive(),
                         tame: o.animal.as_ref().is_some_and(|a| a.owner.is_some()),
+                        ally: o.ally(ctx),
                     });
                 }
             };
@@ -1740,8 +1741,14 @@ impl Entities {
                     push(o, &mut seen);
                 }
             });
-            let ai = m.llama_ai();
-            let wanted = [target, ai.and_then(|a| a.hurt.map(|h| h.0)), ai.and_then(|a| a.trader_hurt.map(|h| h.0))];
+            // The leading trader's attacker may be outside the nearest-goal
+            // search. Include it on the same update that the defend goal runs.
+            let trader_hurt = m
+                .trader
+                .as_ref()
+                .filter(|_| m.led_by_trader())
+                .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
+            let wanted = [target, m.llama_ai().and_then(|a| a.hurt.map(|h| h.0)), trader_hurt.map(|h| h.0)];
             for foe in wanted.into_iter().flatten() {
                 if let super::mob::goals::Foe::Mob(u) = foe
                     && let Some(o) = self.mobs.iter().find(|o| o.uid == u)
@@ -1749,13 +1756,6 @@ impl Entities {
                     push(o, &mut seen);
                 }
             }
-            // The trader that leads a trader llama (`getLeashHolder() instanceof
-            // WanderingTrader`), and its last attacker.
-            let trader_hurt = m
-                .trader
-                .as_ref()
-                .filter(|_| m.led_by_trader())
-                .and_then(|t| self.trader_hurt_by.get(&t.leader).copied());
             let full = super::mob::selector::full_update(m.goals.ticks, uid);
             let mut rng =
                 crate::entity::Rng::new(u64::from(uid) << 32 ^ u64::from(m.goals.ticks) ^ 0x11A3_A5B1_7000_0001);

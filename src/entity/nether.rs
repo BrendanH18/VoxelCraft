@@ -1053,16 +1053,24 @@ impl Entities {
     /// what it was admiring, then a baby runs and alerts the adults while an
     /// adult fights back alongside the adults around it.
     pub(super) fn nether_hurt(&mut self, index: usize, foe: Foe) {
+        let Some(victim) = self.mobs.get(index).filter(|m| m.nether.is_some()) else { return };
+        // Damage can arrive before the first sensing pass.
         let seen = match foe {
-            Foe::Mob(a) => self.nether_view.iter().find(|s| s.uid == a).copied(),
+            Foe::Mob(a) => self
+                .nether_view
+                .iter()
+                .find(|s| s.uid == a)
+                .copied()
+                .or_else(|| self.mobs.iter().find(|m| m.uid == a).map(Seen::from)),
             Foe::Player(_) => None,
         };
         let attacker = seen.map(|s| s.kind);
         // v1.12 Track 5: `Sensor.isEntityAttackable` (the hoglin's
         // `maybeRetaliate`) and `isEntityAttackableIgnoringLineOfSight` (the
         // piglin's) refuse an attacker the mob `isAlliedTo`.
-        let attackable = self.mobs.get(index).is_some_and(|m| !self.nether_allied(m.team, foe));
-        let Some(m) = self.mobs.get_mut(index) else { return };
+        let valid_kind = attacker.is_none_or(MobKind::can_be_mob_target);
+        let attackable = valid_kind && !self.nether_allied(victim.team, foe);
+        let m = &mut self.mobs[index];
         let (kind, pos, baby, uid, alive) = (m.kind, m.pos, m.baby, m.uid, m.alive());
         let Some(n) = m.nether.as_mut() else { return };
         if foe == Foe::Mob(uid) {
@@ -1070,8 +1078,10 @@ impl Entities {
         }
         match kind {
             MobKind::Zoglin => {
-                n.anger(foe);
-                n.sense_timer = 0.0;
+                if valid_kind {
+                    n.anger(foe);
+                    n.sense_timer = 0.0;
+                }
                 return;
             }
             MobKind::Hoglin => {
@@ -1242,7 +1252,7 @@ impl Entities {
         // hand (pocketing a loved item it held there, throwing anything else).
         if baby || !is_barter_currency(stack.item) {
             let m = &self.mobs[index];
-            if let Some(slot) = piglin_equip_slot(m, &stack) {
+            if let Some(slot) = super::mob_combat::equip_slot(m, &stack) {
                 if let Some(old) = self.piglin_equip(index, slot, stack) {
                     self.items.push(ItemEntity::new(
                         old,
@@ -1333,14 +1343,21 @@ impl Entities {
         }) else {
             return;
         };
+        self.piglin_take_item(index, j, events);
+    }
+
+    /// `PiglinAi.pickUpItem` for an item the piglin wants. Returns true
+    /// when the entire item entity was taken and removed from the list.
+    pub(super) fn piglin_take_item(&mut self, index: usize, j: usize, events: &mut Vec<EntityEvent>) -> bool {
         let item = self.items[j].stack.item;
         let take = if item == Item::GOLD_NUGGET { self.items[j].stack.count } else { 1 };
         let carried = Stack { count: take, ..self.items[j].stack };
         // `PiglinAi.pickUpItem`: a loved item is admired, food eaten, and
         // anything else equipped if `equipItemIfPossible` takes it (R12:
         // armor; R12b: weapons and the rest), else pocketed.
-        let equip =
-            (!is_food(item) && !is_loved(item)).then(|| piglin_equip_slot(&self.mobs[index], &carried)).flatten();
+        let equip = (!is_food(item) && !is_loved(item))
+            .then(|| super::mob_combat::equip_slot(&self.mobs[index], &carried))
+            .flatten();
         let mut overflow = None;
         if let Some(slot) = equip {
             overflow = self.piglin_equip(index, slot, carried);
@@ -1348,7 +1365,7 @@ impl Entities {
         let thrower = self.items[j].thrower;
         let m = &mut self.mobs[index];
         m.took_thrown(thrower, self.items[j].stack);
-        let Some(n) = m.nether.as_mut() else { return };
+        let Some(n) = m.nether.as_mut() else { return false };
         if is_food(item) {
             n.ate = EAT_COOLDOWN;
         } else if is_loved(item) {
@@ -1366,7 +1383,8 @@ impl Entities {
 
         let pos = m.pos;
         let stack = &mut self.items[j].stack;
-        if stack.count <= take {
+        let removed = stack.count <= take;
+        if removed {
             self.items.swap_remove(j);
         } else {
             stack.count -= take;
@@ -1374,6 +1392,7 @@ impl Entities {
         if let Some(stack) = overflow {
             self.throw_from_mob(stack, pos, None);
         }
+        removed
     }
 
     /// `AbstractPiglin.finishConversion` and `Hoglin.finishConversion`.
@@ -1720,19 +1739,6 @@ fn pocket(n: &mut NetherMob, mut stack: Stack) -> Option<Stack> {
     }
 }
 
-/// v1.0 second gap round R12: `Mob.canReplaceEqualItem`: more
-/// enchantments, then less wear, then a custom name over none.
-fn replaces_equal(new: &Stack, current: &Stack) -> bool {
-    let (a, b) = (new.enchants.iter().count(), current.enchants.iter().count());
-    if a != b {
-        return a > b;
-    }
-    if new.damage != current.damage {
-        return new.damage < current.damage;
-    }
-    new.name.as_str().is_some() && current.name.as_str().is_none()
-}
-
 /// v1.0 second gap round R12: `Piglin.canReplaceCurrentItem` for an armor
 /// `stack` against what the piglin wears in its slot (`None` for anything
 /// that isn't armor); [`piglin_can_replace`] for every slot.
@@ -1742,10 +1748,10 @@ pub(super) fn piglin_replaces_armor(m: &Mob, stack: &Stack) -> Option<bool> {
     Some(piglin_can_replace(m, stack, super::equipment::Slot::of_piece(piece)))
 }
 
-/// `#piglin_preferred_weapons` (a crossbow, a golden spear), which
+/// `#piglin_preferred_weapons` (by default a crossbow or golden spear), which
 /// `Piglin.getPreferredWeaponType` names for adults only.
 fn piglin_preferred(m: &Mob, item: Item) -> bool {
-    m.kind == MobKind::Piglin && !m.baby && (item == Item::CROSSBOW || item == crate::weapons::spear(Tier::Gold))
+    m.kind == MobKind::Piglin && !m.baby && super::mob_combat::prefers(m.kind, item) == Some(true)
 }
 
 /// v1.0 second gap round R12b: `Piglin.canReplaceCurrentItem(new, current,
@@ -1755,8 +1761,8 @@ fn piglin_preferred(m: &Mob, item: Item) -> bool {
 /// `Mob.canReplaceCurrentItem`: an empty slot takes anything, armor by
 /// `compareArmor` (`armor`, then `armor_toughness`), the main hand by
 /// `compareWeapons` (the preferred weapon, then attack damage), ties by
-/// [`replaces_equal`]. A brute (an `AbstractPiglin`, not a `Piglin`) keeps
-/// `Mob`'s rule, with no preferred weapon.
+/// [`super::mob_combat::can_replace_equal`]. A brute keeps `Mob`'s rule,
+/// with no preferred weapon.
 pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::Slot) -> bool {
     let current = m.equipment.get(slot);
     if m.kind == MobKind::Piglin {
@@ -1776,28 +1782,7 @@ pub(super) fn piglin_can_replace(m: &Mob, new: &Stack, slot: super::equipment::S
     if slot != super::equipment::Slot::MainHand {
         return false;
     }
-    // `compareWeapons`.
-    if m.kind == MobKind::Piglin && !m.baby {
-        let (np, cp) = (piglin_preferred(m, new.item), piglin_preferred(m, current.item));
-        if np != cp {
-            return np;
-        }
-    }
-    let (na, ca) = (super::mob_combat::attack_modifier(new), super::mob_combat::attack_modifier(current));
-    if na != ca { na > ca } else { replaces_equal(new, current) }
-}
-
-/// `Mob.equipItemIfPossible` for a piglin: the slot `stack` goes in, or
-/// `None`. An armor piece its slot won't take goes in an empty main hand.
-pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipment::Slot> {
-    use super::equipment::Slot;
-    let mut slot = super::mob_combat::slot_for(m.kind, stack);
-    let mut replace = piglin_can_replace(m, stack, slot);
-    if slot.is_armor() && !replace {
-        slot = Slot::MainHand;
-        replace = m.equipment.get(slot).is_none();
-    }
-    replace.then_some(slot)
+    super::mob_combat::compare_weapons(new, current, |item| piglin_preferred(m, item))
 }
 
 /// `#piglin_repellents`: soul torches, soul lanterns and soul campfires.
@@ -2209,7 +2194,8 @@ fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         .iter()
         .filter(|s| {
             s.uid != uid
-                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper | MobKind::Ghast)
+                && s.kind.can_be_mob_target()
+                && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper)
                 // v1.12 Track 5: `Sensor.isEntityAttackable`'s `isAlliedTo`.
                 && !(team.is_some() && s.team == team)
                 && s.visible(world, pos, eye)
