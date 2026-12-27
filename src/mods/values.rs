@@ -10,7 +10,7 @@
 //!   slot is null. Where a mod gives one, `"minecraft:diamond_sword"` does too.
 //! - A player or an entity is its UUID.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{events, limits};
 use crate::commands::blocks::{BlockArg, BlockTest};
@@ -28,15 +28,7 @@ const MAX_NAME: usize = 1024;
 /// An item, or null for an empty slot.
 pub fn item_json(stack: Option<&Stack>) -> Value {
     let Some(stack) = stack.filter(|s| s.count > 0) else { return Value::Null };
-    let tag = entity_nbt::stack_tag(stack);
-    let mut out = Map::new();
-    out.insert("id".into(), tag.string("id").unwrap_or_default().into());
-    out.insert("count".into(), stack.count.into());
-    let components = stack_nbt::components_json(stack);
-    if !components.is_empty() {
-        out.insert("components".into(), components.into());
-    }
-    Value::Object(out)
+    stack_nbt::stack_json(stack)
 }
 
 /// The item a mod named: null and a count of 0 are an empty slot. A count

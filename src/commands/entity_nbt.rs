@@ -780,6 +780,9 @@ mod tests {
             assert_eq!(restored.charged_projectiles(), [projectile]);
             let restored = read_item(&item_json(Some(&loaded))).unwrap().unwrap();
             assert_eq!(restored.charged_projectiles(), [projectile]);
+            let bundle = Stack::new(crate::content::bundle::BUNDLE, 1)
+                .with_payload(crate::inventory::components::Payload::Bundle(vec![stack]));
+            assert_eq!(read_item(&item_json(Some(&bundle))), Ok(Some(bundle)));
         }
     }
 
@@ -884,6 +887,8 @@ mod tests {
         compass.lodestone = Some(crate::inventory::Lodestone {
             target: Some((glam::IVec3::new(1, -2, 3), crate::world::terrain::Dimension::Nether)),
         });
+        let json = crate::mods::values::item_json(Some(&compass));
+        assert_eq!(crate::mods::values::read_item(&json), Ok(Some(compass)));
         stacks.push(compass);
         let mut lost = Stack::new(Item::COMPASS, 1);
         lost.lodestone = Some(crate::inventory::Lodestone { target: None });

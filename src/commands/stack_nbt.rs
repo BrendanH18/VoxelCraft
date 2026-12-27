@@ -575,6 +575,11 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
             let d = dimension_from_id(t.string("dimension")?)?;
             match t.get("pos")? {
                 Tag::IntArray(p) if p.len() == 3 => Some((glam::IVec3::new(p[0], p[1], p[2]), d)),
+                // A JSON array (e.g. from a dialog or mod) has no NBT array type.
+                Tag::List(p) if p.len() == 3 => {
+                    let coord = |i: usize| i32::try_from(p[i].as_i64()?).ok();
+                    Some((glam::IVec3::new(coord(0)?, coord(1)?, coord(2)?), d))
+                }
                 _ => None,
             }
         });
