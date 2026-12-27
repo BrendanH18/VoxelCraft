@@ -6588,14 +6588,35 @@ mod tests {
 
     #[test]
     fn zombies_burn_in_daylight() {
+        use crate::simulation::{TICK_SECONDS, damage::Cause};
+
         let world = Grid::flat(10);
         let mut e = Entities::new(5);
         e.spawn(MobKind::Zombie, DVec3::new(0.5, 10.0, 0.5));
         let c = ctx(DVec3::new(30.0, 10.0, 0.0));
-        for _ in 0..60 * 12 {
-            e.update(1.0 / 60.0, &world, &c);
+        // Java 26.4.1's `Mob.burnUndead` only ignites. In continuous daylight
+        // this zombie loses one point to `on_fire` every 20 simulation ticks.
+        let starting_health = 20;
+        let ticks_per_hit = 20;
+        for tick in 1..=starting_health * ticks_per_hit {
+            e.update(TICK_SECONDS, &world, &c);
+            let zombie = &e.mobs[0];
+            let expected = starting_health - tick / ticks_per_hit;
+            assert_eq!(zombie.health, expected as f32, "tick {tick}");
+            if expected > 0 {
+                assert!(zombie.alive() && zombie.burning, "tick {tick}");
+            }
         }
-        assert!(e.mobs.is_empty(), "zombie should burn up");
+        assert!(!e.mobs[0].alive());
+        assert_eq!(e.mobs[0].last_cause, Some(Cause::ON_FIRE));
+
+        // `LivingEntity.tickDeath` removes the body on the twentieth tick.
+        for _ in 1..20 {
+            e.update(TICK_SECONDS, &world, &c);
+        }
+        assert_eq!(e.mobs.len(), 1);
+        e.update(TICK_SECONDS, &world, &c);
+        assert!(e.mobs.is_empty(), "the burned zombie should be removed");
     }
 
     #[test]
