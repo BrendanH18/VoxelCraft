@@ -81,7 +81,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Taking a potion from a brewing stand with a number key or the drop key never fires BREWED_POTION. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - Sculk shriekers never answer players in a level the host isn't in. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - A raised shield does not stop explosions for LAN guests, split-screen seats and CLI agents. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
-- A resource pack's replacement for a loud sound loses the sound's long range.
+- A resource pack's replacement for a loud sound loses the sound's long range. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - Loot and predicate contexts name a custom dimension `minecraft:<ns>:<path>`. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - /gamerule always returns 1 instead of the rule's value. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - books::wrap does not break an over-long word that follows another word. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
@@ -91,8 +91,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A still happy ghast snaps to a half turn, not a quarter turn.
 - A led boat can't be tied to a happy ghast (or any other mob).
 - Burning in sunlight deals 2 damage a second instead of Java's 1.
-- Wandering traders never flee vexes, pillagers, illusioners or zoglins.
-- A pig or strider can't be steered with the stick in the off hand.
+- Wandering traders never flee vexes, pillagers, illusioners or zoglins. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
+- A pig or strider can't be steered with the stick in the off hand. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Nautiluses' 0.3 knockback resistance is declared and tested but never applied. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - An arrow stuck for more than 10 seconds vanishes when its block is broken. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
@@ -126,7 +126,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Shearing a hive with off-hand shears plays the bottle sound.
 - Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns.
 - Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
-- Weapon sounds get a random pitch although their doc says Java plays them at pitch 1.
+- Weapon sounds get a random pitch although their doc says Java plays them at pitch 1. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - Replaying queued inputs runs the guest's horn and bundle prediction timers extra times.
 - Locator bar uses a 4-block third-person camera although the drawn camera may be farther back.
 - Some shield blocks are not reported for advancements.
@@ -147,8 +147,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Restoring a damaged world skips the newer-version and custom-dimension backup prompts. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Wither blasts do not mark players as blown by an explosion. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - Shift-clicking a stonecutter, loom or cartography input returns it to the wrong end of the inventory. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
-- A pack record's own volume is applied wrongly.
-- Parrots imitating a warden or the ender dragon play their own call.
+- A pack record's own volume is applied wrongly. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
+- Parrots imitating a warden or the ender dragon play their own call. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A command block's CustomName given as a text component is dropped, and an existing name is lost with it. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - /list on a full LAN world reports more players than its maximum. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - 'Function x returned n' is added to feedback without a matching entry in `said`, so operators are sent the wrong line. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
@@ -170,31 +170,31 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Decoration placement and support checks ignore moving pistons and raised shulker lids.
 - Dispensers ignore an armor stand's DisabledSlots and never fill its off hand.
 - A player's own firework rocket never hits them, because the two-tick owner grace is cancelled. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
-- Iron and snow golems can only be built upright.
-- A hatching dried ghast plays two sounds.
+- Iron and snow golems can only be built upright. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
+- A hatching dried ghast plays two sounds. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A lead takes a mob off another player's lead.
 - Leashing and unleashing a boat by hand is silent.
 - Punching a moving TNT minecart primes it on the first hit, with a fixed 20-tick fuse.
 - Explosion damage to boats and carts is neither added up nor shown.
-- Skeletons without a bow hit for 3 instead of Java's default 2.
+- Skeletons without a bow hit for 3 instead of Java's default 2. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Health Boost expiring over a weaker hidden Health Boost leaves a mob above its maximum health.
 - A riding zombie's melee reach ignores its mount's box.
-- Dolphins never follow a player riding a nautilus.
-- Fed baby dolphins' growth particles spread over twice the intended height.
+- Dolphins never follow a player riding a nautilus. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
+- Fed baby dolphins' growth particles spread over twice the intended height. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Frogs take full fall damage on beds and shelf mushrooms.
 - /attribute step_height is ignored for walking ravagers and copper golems.
 - /attribute safe_fall_distance and fall_damage_multiplier have no effect on frogs and wolves.
-- Mobs other than raiders and the 2b kinds retaliate against ghasts.
-- Killer bunnies and llamas ignore scoreboard teams when they pick and keep targets.
+- Mobs other than raiders and the 2b kinds retaliate against ghasts. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
+- Killer bunnies and llamas ignore scoreboard teams when they pick and keep targets. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - is_sand leaves out suspicious sand, against its own doc and the block tag. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
-- A snow golem keeps walking to where a dead target stood.
-- Parched is missing from the skeleton weapon preference and pickup rules.
-- Swimming striders play the hostile swim sound.
+- A snow golem keeps walking to where a dead target stood. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
+- Parched is missing from the skeleton weapon preference and pickup rules. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
+- Swimming striders play the hostile swim sound. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Primed TNT hops at half Java's upward speed.
 - An active conduit's cage, bob and eye move in tick steps because the partial tick is dropped.
 - Items held by villagers, wandering traders and witches don't tell item models who holds them.
-- Feeding cactus to an age-locked baby camel still makes it grow.
-- Piglin weapon preference ignores a data pack's #piglin_preferred_weapons.
+- Feeding cactus to an age-locked baby camel still makes it grow. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
+- Piglin weapon preference ignores a data pack's #piglin_preferred_weapons. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - A stacked passenger is left behind when its mount rides a cart or boat through a portal.
 - A leashed boat keeps its lead through a portal.
 - The critical arrow bonus can never reach Java's maximum. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
@@ -202,7 +202,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A villager egg's villager/variant is ignored when the egg makes a baby.
 - Player-thrown snowballs, eggs, ice balls and wind charges use uniform spread instead of Java's triangular shoot noise.
 - Snowballs, eggs and ice balls apply drag before gravity, the reverse of Java's ThrowableProjectile.tick.
-- Vault eject sound ignores the ejection progress.
+- Vault eject sound ignores the ejection progress. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A burning trident is recorded as not on fire in the loot context.
 - Hiding villagers can pick a different first bed than Java where a chunk section holds more than 12 beds.
 - A newborn villager can take a bed still held by a villager in another dimension.
@@ -223,7 +223,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A mod block's FacingMode::All breaks look-direction ties the opposite way from Java. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - SNBT \u escapes refuse surrogate pairs that Java accepts. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Lists of mixed tag types are written as corrupt binary NBT. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
-- Bubble column ambience plays about twice as often as in Java.
+- Bubble column ambience plays about twice as often as in Java. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A bee's falling nectar is drawn as a tiny hanging drop, unlike falling_nectar.
 - Falling fluid beside frosted ice is treated as against a solid face.
 - The fifth pip of the level V ominous bottle is drawn outside the bottle.
