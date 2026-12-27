@@ -274,7 +274,7 @@ pub fn uuid_text(v: &Value) -> Result<String, String> {
         Value::Array(ints) if ints.len() == 4 => {
             let mut words = [0u32; 4];
             for (w, i) in words.iter_mut().zip(ints) {
-                *w = i.as_i64().ok_or("Not an int array")? as i32 as u32;
+                *w = i.as_i64().and_then(|n| i32::try_from(n).ok()).ok_or("Not an int array")? as u32;
             }
             words
         }
@@ -1472,6 +1472,8 @@ mod tests {
         assert!(uuid_text(&json!("nope")).is_err());
         assert!(uuid_text(&json!("10000000000000000-2-3-4-5")).is_err());
         assert!(uuid_text(&json!("1-2-3-4-10000000000000000")).is_err());
+        assert!(uuid_text(&json!("8000000000000000-2-3-4-5")).is_err());
+        assert!(uuid_text(&json!([i64::from(i32::MAX) + 1, 0, 0, 0])).is_err());
         assert_eq!(uuid_text(&json!("ffffffff-ffff-ffff-ffff-ffffffffffff")), uuid_text(&json!([-1, -1, -1, -1])));
     }
 }

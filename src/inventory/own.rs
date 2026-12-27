@@ -836,8 +836,7 @@ fn template(v: &Value) -> Option<Stack> {
 }
 
 fn template_json(stack: &Stack) -> Value {
-    let tag = crate::commands::entity_nbt::stack_tag(stack);
-    crate::commands::stack_nbt::tag_json(&crate::nbt::Tag::Compound(tag))
+    crate::commands::stack_nbt::stack_json(stack)
 }
 
 /// The most projectiles a crossbow holds: Java's 1024 is more than one

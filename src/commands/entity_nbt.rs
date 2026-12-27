@@ -774,6 +774,12 @@ mod tests {
             let json = item_json(Some(&stack));
             assert_eq!(json["components"]["minecraft:fireworks"]["flight_duration"], flight);
             assert_eq!(read_item(&json), Ok(Some(stack)));
+            let projectile = rocket(Fireworks { flight, explosions: Vec::new() }, 1);
+            let loaded = Stack::new(Item::CROSSBOW, 1).with_bolt(Some(projectile));
+            let restored = stack_from_tag(&stack_tag(&loaded)).unwrap();
+            assert_eq!(restored.charged_projectiles(), [projectile]);
+            let restored = read_item(&item_json(Some(&loaded))).unwrap().unwrap();
+            assert_eq!(restored.charged_projectiles(), [projectile]);
         }
     }
 

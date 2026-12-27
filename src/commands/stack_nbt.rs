@@ -95,20 +95,56 @@ pub(crate) fn tag_json(t: &Tag) -> Value {
     }
 }
 
+// A negative byte is an unsigned duration only in a fireworks component.
+// Follow item stacks through containers and crossbows without rewriting
+// similarly named fields in arbitrary custom data.
+fn normalize_component(id: &str, value: &mut Value) {
+    match bare(id) {
+        "fireworks" => {
+            if let Some(flight) = value.get_mut("flight_duration")
+                && let Some(n @ -128..=-1) = flight.as_i64()
+            {
+                *flight = Value::from(n as u8);
+            }
+        }
+        "charged_projectiles" | "bundle_contents" | "container" => {
+            let Some(list) = value.as_array_mut() else { return };
+            for entry in list {
+                if bare(id) == "container" {
+                    if let Some(item) = entry.get_mut("item") {
+                        normalize_stack(item);
+                    }
+                } else {
+                    normalize_stack(entry);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn normalize_stack(item: &mut Value) {
+    if let Some(c) = item.get_mut("components").and_then(Value::as_object_mut) {
+        for (k, v) in c {
+            normalize_component(k, v);
+        }
+    }
+}
+
+pub(crate) fn stack_json(stack: &Stack) -> Value {
+    let mut value = tag_json(&Tag::Compound(stack_tag(stack)));
+    normalize_stack(&mut value);
+    value
+}
+
 /// v1.8 Track 3: the components `stack` carries beyond its item's
 /// defaults, by full id, as JSON (a resource pack's item definitions
 /// read them: `has_component`, `component`).
 pub fn components_json(stack: &Stack) -> serde_json::Map<String, Value> {
-    let tag = stack_tag(stack);
-    let Some(c) = tag.compound("components") else { return serde_json::Map::new() };
-    let mut out: serde_json::Map<_, _> = c.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect();
-    // JSON has no byte tag to carry the unsigned duration through a mod.
-    if let Some(rockets) = out.get_mut("minecraft:fireworks")
-        && let Some(Payload::Fireworks(f)) = stack.payload.map(|p| p.get())
-    {
-        rockets["flight_duration"] = f.flight.into();
+    match stack_json(stack)["components"].take() {
+        Value::Object(components) => components,
+        _ => serde_json::Map::new(),
     }
-    out
 }
 
 /// `Filterable`'s full form.
@@ -584,7 +620,11 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
     }
     // v1.14 Track 6: the components of `inventory::own`.
     for id in crate::inventory::own::KINDS {
-        let value = get(id).map(tag_json);
+        let value = get(id).map(|tag| {
+            let mut value = tag_json(tag);
+            normalize_component(id, &mut value);
+            value
+        });
         let gone = || c.get(&format!("!minecraft:{id}")).or_else(|| c.get(&format!("!{id}"))).is_some();
         if (value.is_some() || gone())
             && let Ok(with) = stack.with_own(id, value.as_ref())

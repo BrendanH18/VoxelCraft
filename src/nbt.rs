@@ -1604,7 +1604,7 @@ pub(crate) fn uuid_ints(text: &str) -> Option<[i32; 4]> {
     if parts.len() != 5 || parts.iter().any(|p| p.is_empty() || p.len() > 16) {
         return None;
     }
-    let n = |s: &str| u64::from_str_radix(s, 16).ok();
+    let n = |s: &str| i64::from_str_radix(s, 16).ok();
     let (a, b, c, d, e) = (n(parts[0])?, n(parts[1])?, n(parts[2])?, n(parts[3])?, n(parts[4])?);
     let most = (a << 32) | ((b & 0xFFFF) << 16) | (c & 0xFFFF);
     let least = ((d & 0xFFFF) << 48) | (e & 0xFFFF_FFFF_FFFF);

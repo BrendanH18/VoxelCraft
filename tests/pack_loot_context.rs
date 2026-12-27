@@ -516,7 +516,6 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     );
     let (manager, ..) = voxelcraft::datapack::PackManager::open_world(&dir, &Default::default(), &[]).unwrap();
     manager.install();
-    manager.dimensions.install();
     std::fs::write(
         dir.join(voxelcraft::lan::headless::PLAYERS_FILE),
         r#"[{"name":"Guest","dimension":"demo:rooms/studio"}]"#,
@@ -532,11 +531,10 @@ fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     saved.insert(IVec3::new(0, 4, 0), Arc::new(chunk));
     let world = World::new_headless(Arc::new(Generator::new(12345)), saved, 2);
     let spawn = DVec3::new(0.5, 151.0, 0.5);
-    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, GameMode::Survival)
-        .unwrap()
-        .with_saves(dir.clone())
-        .unwrap();
+    manager.dimensions.install();
+    let host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, GameMode::Survival);
     voxelcraft::world::custom_dimension::Registry::default().install();
+    let mut host = host.unwrap().with_saves(dir.clone()).unwrap();
     let mut client = Connection::connect(host.address(), "Guest").unwrap();
     let mut local = Connection::connect(host.address(), "Local").unwrap();
     let id = advancement::by_key("demo:prize").unwrap();
