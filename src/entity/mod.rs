@@ -4614,8 +4614,7 @@ impl Entities {
             + smash)
             * if critical { 1.5 } else { 1.0 };
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
-        let magic = crate::enchant::damage_bonus(enchants, kind.enchant_target())
-            + crate::weapons::impaling_bonus(enchants, kind);
+        let magic = crate::weapons::melee_enchantment_bonus(enchants, kind);
         let damage = base + magic * strength;
         let fire = crate::mining::weapon_extras(held).1;
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
@@ -4742,7 +4741,7 @@ impl Entities {
             })
             .collect();
         for i in near {
-            let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.enchant_target());
+            let bonus = crate::weapons::melee_enchantment_bonus(enchants, self.mobs[i].kind);
             let damage = match ratio {
                 Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
                 None => sweep_damage(base, level, bonus, strength),

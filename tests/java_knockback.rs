@@ -794,6 +794,25 @@ fn swept_victims_take_their_own_enchantment_bonus_scaled_by_the_charge() {
 }
 
 #[test]
+fn a_sweep_checks_impaling_against_each_victim() {
+    let (w, mut s, mut e) = scene();
+    // A command can put Impaling on a sword. Player.doSweepAttack
+    // evaluates damage for each neighbour, independently of the target.
+    s.inventory.slots[0] = Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Impaling, 2)]));
+    let target = spawn(&mut e, MobKind::Zombie, 6.5, 4.5);
+    let left = spawn(&mut e, MobKind::Nautilus, 6.5, 3.5);
+    let right = spawn(&mut e, MobKind::ZombieNautilus, 6.5, 5.5);
+    let other = spawn(&mut e, MobKind::Drowned, 5.5, 5.5);
+    aim(&mut s, &e, target);
+    charge(&mut s, 20);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { sweep: true, .. })));
+    for i in [left, right] {
+        assert_eq!(lost_kind(&e, i), 1.0 + 2.5 * 2.0, "{:?}", e.mobs[i].kind);
+    }
+    assert_eq!(lost_kind(&e, other), 1.0, "drowned are not in #aquatic");
+}
+
+#[test]
 fn sweeping_needs_a_strong_grounded_unsprinted_slow_sword_attack() {
     let sweeps = |setup: &dyn Fn(&mut PlayerSession), sprint: bool, ticks: u32| {
         let (w, mut s, mut e) = scene();

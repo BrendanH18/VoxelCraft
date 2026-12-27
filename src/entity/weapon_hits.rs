@@ -141,9 +141,7 @@ impl Entities {
         }
         let (kind, pos) = (target.kind, target.pos);
         let enchants = stab.held.active_enchants();
-        let magic = (crate::enchant::damage_bonus(enchants, kind.enchant_target())
-            + crate::weapons::impaling_bonus(enchants, kind))
-            * stab.strength;
+        let magic = crate::weapons::melee_enchantment_bonus(enchants, kind) * stab.strength;
         let fire = crate::mining::weapon_extras(Some(stab.held)).1;
         let mut out = Stabbed::default();
         let old_health = self.mobs[index].health;
