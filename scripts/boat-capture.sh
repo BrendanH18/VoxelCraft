@@ -17,7 +17,6 @@
 # Software rendering shows appearance only, never performance: frame times, FPS and timings
 # from these runs mean nothing. See docs/development.md#screenshots-on-boat.
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
 out="" name="" scenes=() game=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -25,11 +24,12 @@ while [ $# -gt 0 ]; do
         --scene) scenes+=("$2"); shift ;;
         --name) name=$2; shift ;;
         --) shift; game=("$@"); break ;;
-        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '1d; /^#/!q; s/^# \{0,1\}//p' "$0"; exit 0 ;;
         *) echo "boat-capture: unknown option $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
 done
+cd "$(git rev-parse --show-toplevel)"
 if [ ${#game[@]} -gt 0 ] && [ -z "$name" ]; then
     echo "boat-capture: give the capture a --name" >&2; exit 2
 fi

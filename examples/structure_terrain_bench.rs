@@ -69,10 +69,11 @@ fn probe_village() {
         let at = g.villages.nearest(&g, IVec3::ZERO).unwrap();
         let r = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * SPACING));
         let village = g.villages.get(&g, r).unwrap();
+        let templates = &village.library().templates;
         let mut chunks = std::collections::HashMap::new();
         let mut building = std::collections::HashSet::new();
         for p in &village.placed {
-            let t = &jigsaw::villages().templates[p.template as usize];
+            let t = &templates[p.template as usize];
             if t.projection != Projection::Rigid {
                 continue;
             }
@@ -98,7 +99,7 @@ fn probe_village() {
         let mut worst = (0, 0, 0, 0);
         let mut checked = 0;
         for p in &village.placed {
-            if jigsaw::villages().templates[p.template as usize].projection != Projection::Rigid {
+            if templates[p.template as usize].projection != Projection::Rigid {
                 continue;
             }
             let b = p.bounds;
