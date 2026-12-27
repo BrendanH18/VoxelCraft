@@ -734,6 +734,7 @@ impl Cause {
 
     // Players.
     pub const PLAYER_ATTACK: Cause = Cause::new(DamageType::PlayerAttack, "was slain by a player");
+    pub const PLAYER_SPEAR: Cause = Cause::new(DamageType::Spear, "was speared by a player");
     /// `death.attack.thorns` ("%1$s was killed while trying to hurt %2$s"),
     /// the Thorns wearer named (v1.0 gap Track 8f).
     pub const THORNS: Cause = Cause::new(DamageType::Thorns, "was killed while trying to hurt a player");
@@ -805,6 +806,7 @@ impl Cause {
         Cause::WARDEN,
         Cause::SONIC_BOOM,
         Cause::PLAYER_ATTACK,
+        Cause::PLAYER_SPEAR,
         Cause::THORNS,
     ];
 

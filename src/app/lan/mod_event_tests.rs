@@ -801,6 +801,36 @@ impl Play {
 }
 
 #[test]
+fn resisted_spear_hits_wear_armor_only_by_the_amount_that_landed() {
+    use voxelcraft::simulation::{damage::Cause, effects::Effect};
+
+    let mut p = Play::new("spear-resistance", json!({"events":["entity.hurt"]}), &[]);
+    let chestplate = Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Iron);
+    for who in EVERYONE {
+        let s = p.session(who);
+        s.vitals.effects.add(Effect::Resistance, 4, 200);
+        s.inventory.armor[1] = Some(Stack::new(chestplate, 1));
+        let hits = s.vitals.hits_landed();
+        for (amount, damage, count) in [(8., 2, 1), (8., 2, 1), (12., 3, 2)] {
+            let host = &mut *p.host;
+            let taken = match who {
+                Who::Host => host.damage_player_armored(amount, Cause::PLAYER_SPEAR),
+                _ => host.agents.players.get_mut(who.name()).unwrap().agent.hurt(
+                    amount,
+                    Cause::PLAYER_SPEAR,
+                    DVec3::ZERO,
+                    &mut host.mobs.entities,
+                ),
+            };
+            let s = p.session(who);
+            assert_eq!((taken, s.vitals.health), (0., 20.), "{who:?}");
+            assert_eq!(s.vitals.hits_landed(), hits + count, "{who:?}");
+            assert_eq!(s.inventory.armor[1].unwrap().damage, damage, "{who:?}");
+        }
+    }
+}
+
+#[test]
 fn a_refused_spear_hit_on_a_player_neither_pushes_nor_stops_the_attacker() {
     let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
     for veto in ["before.player.attack", "before.entity.hurt"] {

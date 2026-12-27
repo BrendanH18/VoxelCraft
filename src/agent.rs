@@ -1913,6 +1913,11 @@ impl Agent {
             return 0.0;
         }
         let (wear, taken) = self.damage_through(amount, cause, armored, entities);
+        // Armor takes the landed amount before Resistance. A rejected
+        // hit or one that bypasses armor already has zero wear.
+        if wear > 0.0 {
+            self.session.inventory.wear_armor_by(wear, cause.kind);
+        }
         if taken <= 0.0 {
             return 0.0;
         }
@@ -1924,12 +1929,6 @@ impl Agent {
             self.session.player.hurt_from(knockback);
             self.session.player.vel +=
                 simulation::survival::knockback_taken(knockback, self.session.knockback_resistance());
-        }
-        // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
-        // `hurtArmor` call) or a zero hit.
-        if wear > 0.0 {
-            // Fire spares netherite (`canBeHurtBy`, v1.0 second gap round R3).
-            self.session.inventory.wear_armor_by(wear, cause.kind);
         }
         self.session.sleeping = None;
         // v1.0 R2: `onMobHurt` at the hit (Infested's silverfish).

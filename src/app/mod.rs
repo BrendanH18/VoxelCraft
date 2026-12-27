@@ -1915,9 +1915,9 @@ impl Game {
     ) -> f32 {
         let cause = cause.into();
         let (wear, taken) = self.hurt_player(amount, cause, true);
-        // `hurtArmor` wears by what landed (a stronger hit's excess); fire
-        // spares netherite (v1.0 second gap round R3).
-        if taken > 0.0 && wear > 0.0 && self.session.mode.is_survival() {
+        // `hurtArmor` uses the landed amount (a stronger hit's excess)
+        // before Resistance, even when that effect prevents all damage.
+        if wear > 0.0 && self.session.mode.is_survival() {
             for item in self.session.inventory.wear_armor_by(wear, cause.kind) {
                 self.show_popup(&format!("{} broke", capitalize(item.name())));
                 self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, None, None);
