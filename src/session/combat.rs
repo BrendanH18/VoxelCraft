@@ -1078,7 +1078,7 @@ impl PlayerSession {
         let strength = self.attack_strength(slot, 0.5);
         let (eye, look) = (self.player.eye(), self.player.forward().as_dvec3());
         let range = crate::weapons::spear::player_range(self.mode.is_creative());
-        let along = look.dot(self.player.vel / knockback::TICK_RATE);
+        let (along, _) = self.spear_motion(entities, look);
         let block = self.spear_block_distance(world, eye, look, range.reach(along));
         let mut targets = entities.spear_targets(world, eye, look, range, along, block, None);
         entities.spear_mounts(&mut targets, self.player.vehicle);
@@ -1164,5 +1164,25 @@ impl PlayerSession {
             from: self.player.pos,
             reach,
         }
+    }
+
+    /// Motion along the look in blocks per tick for `getHitEntitiesAlong`
+    /// and blocks per second for `KineticWeapon.getMotion`. Both attacks
+    /// follow the vehicle while the seated player's own velocity is zero.
+    pub(super) fn spear_motion(&self, entities: &Entities, look: DVec3) -> (f64, f64) {
+        let speed = self.motion(entities);
+        let mut movement = speed / knockback::TICK_RATE;
+        // Java 26.4.1 OldMinecartBehavior.getKnownMovement limits each
+        // horizontal axis for reach alone. Boats share our cart storage.
+        const CART_LIMIT: f64 = 0.4;
+        if let Some(id) = self.player.vehicle
+            && id & crate::entity::mounts::MOB_VEHICLE == 0
+            && (movement.x.abs() > CART_LIMIT || movement.z.abs() > CART_LIMIT)
+            && entities.cart(id).is_some_and(|c| c.kind.is_minecart())
+        {
+            movement.x = movement.x.clamp(-CART_LIMIT, CART_LIMIT);
+            movement.z = movement.z.clamp(-CART_LIMIT, CART_LIMIT);
+        }
+        (look.dot(movement), look.dot(speed))
     }
 }

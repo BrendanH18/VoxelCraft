@@ -57,7 +57,7 @@ pub struct Stabbed {
 }
 
 impl Entities {
-    /// Mobs a spear reaches (`ProjectileUtil.getHitEntitiesAlong`): every live
+    /// Mobs a spear reaches (`ProjectileUtil.getHitEntitiesAlong`): every eligible
     /// mob whose box, grown by `margin`, crosses the segment from `eye +
     /// look * min` to `eye + look * (max + movement along the look)`, and
     /// nearer than `block` (the first block the ray from the eye hits), by
@@ -81,6 +81,15 @@ impl Entities {
             .iter()
             .enumerate()
             .filter(|(_, m)| m.alive() && Some(m.uid) != except)
+            .filter(|(_, m)| {
+                // PiercingWeapon.canHitEntity runs before damage, even for
+                // Creative. Trap protection is Entity.invulnerableTime,
+                // separate from the ordinary hurt cooldown. Primed sulfur
+                // cubes override isInvulnerableToPiercingWeapon.
+                let invulnerable =
+                    m.saved_flags().has(super::flags::Flag::Invulnerable) || m.undead_mount.protection > 0.;
+                !invulnerable || m.sulfur_cube.as_ref().is_some_and(|s| s.primed())
+            })
             .filter_map(|(i, m)| {
                 // v1.0 gap Track 2c: the margin's block check
                 // (`getManyEntityHitResult`).
@@ -116,7 +125,9 @@ impl Entities {
 
     /// v1.0 gap Track 2d: the dragon parts a spear reaches, as
     /// [`Entities::spear_targets`] does for mobs: each `EnderDragonPart` is
-    /// pickable (the dragon itself isn't), nearest the eye first.
+    /// pickable (the dragon itself isn't), nearest the eye first. Java
+    /// 26.4.1 `Level.getEntities` tests the parts individually. They don't
+    /// inherit the parent's invulnerability for `PiercingWeapon.canHitEntity`.
     #[allow(clippy::too_many_arguments)]
     pub fn spear_dragon_parts<W: crate::physics::BlockSource + ?Sized>(
         &self,

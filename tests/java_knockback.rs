@@ -626,6 +626,140 @@ fn spear_jab_and_charge_apply_attack_knockback_after_the_fixed_push() {
     }
 }
 
+fn spear_scene() -> (World, PlayerSession, Entities) {
+    let (w, mut s, e) = scene();
+    s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+    charge(&mut s, 20);
+    (w, s, e)
+}
+
+fn lower_wooden_spear(s: &mut PlayerSession, w: &World, e: &mut Entities) {
+    s.start_draw(0, w, e).unwrap();
+    for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+        assert!(s.tick_draw(0, true, w, e).is_none());
+    }
+}
+
+#[test]
+fn mounted_spear_jabs_extend_only_by_the_mounts_forward_movement() {
+    use voxelcraft::entity::mounts::MOB_VEHICLE;
+
+    for (velocity, extension) in [(DVec3::new(6., 0., 8.), 0.3), (-DVec3::X * 6., 0.), (DVec3::Z * 8., 0.)] {
+        let (w, mut s, mut e) = spear_scene();
+        e.spawn(MobKind::Horse, s.player.pos);
+        e.ensure_mob_ids();
+        e.mobs[0].mount.as_mut().unwrap().rider = Some(s.id);
+        e.mobs[0].vel = velocity;
+        s.player.vehicle = Some(MOB_VEHICLE | e.mobs[0].uid);
+        e.seat_player(&w, &mut s.player, s.id);
+        assert_eq!(s.player.vel, DVec3::ZERO);
+        // The skeleton's near face, even with the 0.125 margin, is beyond 4.5.
+        e.spawn(MobKind::Skeleton, s.player.pos + DVec3::X * 5.1);
+        let eye = s.player.eye();
+        let Outcome::Jab { hits, reach: Some(ray), .. } = s.attack(0, &w, &mut e, false).unwrap() else { panic!() };
+        near(ray.from, eye + DVec3::X * 2., 1e-8, "minimum reach");
+        near(ray.from + ray.span, eye + DVec3::X * (4.5 + extension), 1e-8, "jab endpoint");
+        assert_eq!(hits, u8::from(extension > 0.));
+        assert_eq!(e.mobs[1].health < MobKind::Skeleton.max_health(), extension > 0.);
+    }
+}
+
+#[test]
+fn spear_reach_caps_each_horizontal_axis_on_minecarts_only() {
+    use voxelcraft::entity::minecart::CartKind;
+
+    let diagonal = DVec3::new(1., 0., 1.);
+    for (kind, per_axis) in [(CartKind::Rideable, 0.4), (CartKind::Boat { wood: 0, chest: false }, 0.6)] {
+        let (w, mut s, mut e) = spear_scene();
+        s.player.vehicle = Some(e.spawn_cart(kind, s.player.pos));
+        s.player.yaw = std::f32::consts::FRAC_PI_4;
+        e.minecarts[0].rider = Some(s.id);
+        e.minecarts[0].vel = diagonal * 0.6;
+        e.seat_player(&w, &mut s.player, s.id);
+        let Outcome::Jab { reach: Some(jab), .. } = s.attack(0, &w, &mut e, false).unwrap() else { panic!() };
+        lower_wooden_spear(&mut s, &w, &mut e);
+        let (_, Some(charge)) = s.tick_draw_with_reach(0, true, &w, &mut e) else { panic!() };
+        // ProjectileUtil uses getKnownMovement. OldMinecartBehavior clamps
+        // horizontal components before projecting them onto the look.
+        near(jab.span, diagonal.normalize() * 2.5 + diagonal * per_axis, 1e-6, "jab span");
+        assert_eq!((jab.from, jab.span), (charge.from, charge.span));
+    }
+}
+
+#[test]
+fn spear_skips_invulnerable_mobs_even_in_creative_without_spending_a_contact() {
+    use voxelcraft::{entity::flags::Flag, rules::GameMode};
+
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        let (w, mut s, mut e) = spear_scene();
+        s.set_mode(mode);
+        let flagged = spawn(&mut e, MobKind::Skeleton, 7.5, 4.5);
+        let protected = spawn(&mut e, MobKind::Skeleton, 8.5, 4.5);
+        e.ensure_mob_ids();
+        e.mobs[flagged].flags.set(Flag::Invulnerable, true);
+        e.mobs[protected].undead_mount.protection = 3.;
+        s.player.vel = DVec3::X * 6.;
+        s.player.sprinting = true;
+        let jab = s.attack(0, &w, &mut e, true).unwrap();
+        assert!(matches!(jab, Outcome::Jab { hits: 0, hit: None, .. }), "{mode:?}: {jab:?}");
+        lower_wooden_spear(&mut s, &w, &mut e);
+        assert!(s.tick_draw(0, true, &w, &mut e).is_none());
+        assert!(s.player.sprinting);
+        assert_eq!(s.player.vel, DVec3::X * 6.);
+        assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+        assert!(e.mobs.iter().all(|m| m.vel == DVec3::ZERO && m.health == MobKind::Skeleton.max_health()));
+        // The same charge can hit on the very next tick after protection ends.
+        e.mobs[flagged].flags.set(Flag::Invulnerable, false);
+        e.mobs[protected].undead_mount.protection = 0.;
+        assert!(s.tick_draw(0, true, &w, &mut e).is_some());
+        assert!(e.mobs.iter().all(|m| m.health < MobKind::Skeleton.max_health()));
+    }
+}
+
+#[test]
+fn a_primed_sulfur_cube_is_still_a_spear_target() {
+    use voxelcraft::entity::flags::Flag;
+
+    let (w, mut s, mut e) = spear_scene();
+    let i = spawn(&mut e, MobKind::SulfurCube, 7.5, 4.5);
+    assert!(e.sulfur_swallow(i, Stack::new(Block::TNT, 1)));
+    e.mobs[i].flags.set(Flag::Invulnerable, true);
+    aim(&mut s, &e, i);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 0, .. })));
+    assert!(e.use_sulfur_cube(i, Some(Stack::new(Item::FLINT_AND_STEEL, 1))).is_some());
+    charge(&mut s, 20);
+    assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 1, .. })));
+}
+
+#[test]
+fn spear_checks_dragon_parts_before_the_parents_invulnerability() {
+    use voxelcraft::{entity::flags::Flag, rules::GameMode};
+
+    for mode in [GameMode::Survival, GameMode::Creative] {
+        for kinetic in [false, true] {
+            let (w, mut s, mut e) = spear_scene();
+            s.set_mode(mode);
+            s.player.vel = DVec3::X * 6.;
+            // Head and neck both cross the ray. Only the parent carries the flag.
+            e.wild_dragons.spawn(s.player.pos + DVec3::new(10., 2., 0.), -90.);
+            let dragon = &mut e.wild_dragons.dragons[0].dragon;
+            dragon.map_data.flags.set(Flag::Invulnerable, true);
+            let before = dragon.health;
+            let contacts = if kinetic {
+                lower_wooden_spear(&mut s, &w, &mut e);
+                assert!(s.tick_draw(0, true, &w, &mut e).is_some());
+                1
+            } else {
+                let jab = s.attack(0, &w, &mut e, false).unwrap();
+                assert!(matches!(jab, Outcome::Jab { hits: 2, .. }), "{jab:?}");
+                2
+            };
+            assert_eq!(s.inventory.get(0).unwrap().damage, if mode.is_creative() { 0 } else { contacts });
+            assert_eq!(e.wild_dragons.dragons[0].dragon.health < before, mode.is_creative());
+        }
+    }
+}
+
 #[test]
 fn riptide_uses_the_players_attack_knockback_before_bouncing_back() {
     let (w, mut s, mut e) = scene();

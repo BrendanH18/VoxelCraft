@@ -218,12 +218,11 @@ impl PlayerSession {
         }
         self.weapons.spear_event = None;
         let look = self.player.forward().as_dvec3();
-        let own_motion = self.motion(entities);
-        let along = look.dot(own_motion);
+        let (forward, along) = self.spear_motion(entities, look);
         let eye = self.player.eye();
         let range = spear::player_range(self.mode.is_creative());
-        let block = self.spear_block_distance(world, eye, look, range.reach(along / TICK_RATE));
-        let mut targets = entities.spear_targets(world, eye, look, range, along / TICK_RATE, block, None);
+        let block = self.spear_block_distance(world, eye, look, range.reach(forward));
+        let mut targets = entities.spear_targets(world, eye, look, range, forward, block, None);
         let mounts = entities.spear_mounts(&mut targets, self.player.vehicle);
         let mut affected = 0u8;
         let mut broken = None;
@@ -232,7 +231,7 @@ impl PlayerSession {
         // v1.1 Track 3: the same segment `spear_targets` tests, via
         // `spear::segment`, for the players along it.
         let mut reach =
-            spear::segment(eye, look, range, along / TICK_RATE, block).map(|(from, span)| super::combat::ChargeReach {
+            spear::segment(eye, look, range, forward, block).map(|(from, span)| super::combat::ChargeReach {
                 from,
                 span,
                 margin: range.margin,
@@ -281,7 +280,7 @@ impl PlayerSession {
         // A veto allows a retry next tick, never a second attempt on an
         // overlapping part of the same dragon in this tick.
         let mut checked = rustc_hash::FxHashSet::default();
-        for hit in entities.spear_dragon_parts(world, eye, look, range, along / TICK_RATE, block) {
+        for hit in entities.spear_dragon_parts(world, eye, look, range, forward, block) {
             let (target, body) = match hit {
                 Hit::Dragon(_) => (KineticTarget::Dragon, Hit::Dragon(Part::Body)),
                 Hit::Wild(id, _) => (KineticTarget::WildDragon(id), Hit::Wild(id, Part::Body)),
