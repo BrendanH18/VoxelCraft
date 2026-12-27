@@ -41,37 +41,78 @@ impl Game {
     }
 }
 
+// VoxelCraft's own words, retaining the original 24. Each slot has
+// the length of the corresponding 26.4.1 choice so the seed controls
+// word lengths as well as the number of words on each button.
+const RUNE_WORDS: [&str; 62] = [
+    "the",
+    "elder",
+    "scrolls",
+    "klaatu",
+    "berata",
+    "niktu",
+    "xyzzy",
+    "bless",
+    "curse",
+    "light",
+    "darkness",
+    "fire",
+    "air",
+    "earth",
+    "water",
+    "oak",
+    "sun",
+    "rune",
+    "ash",
+    "ignite",
+    "snuff",
+    "moonrise",
+    "imbue",
+    "enchant",
+    "crystal",
+    "sphere",
+    "starlit",
+    "beast",
+    "galvanize",
+    "whisper",
+    "moss",
+    "shimmer",
+    "frost",
+    "by",
+    "feather",
+    "spirit",
+    "copper",
+    "dusk",
+    "arch",
+    "pearl",
+    "root",
+    "fhtagn",
+    "obsidian",
+    "rain",
+    "summit",
+    "bloom",
+    "nightfall",
+    "cinder",
+    "canyon",
+    "amethyst",
+    "ember",
+    "lodestar",
+    "basalt",
+    "grove",
+    "thorn",
+    "lantern",
+    "seashell",
+    "thunder",
+    "coral",
+    "starfall",
+    "aurora",
+    "twilight",
+];
+
 /// Java 26.4.1 `EnchantmentScreen.extractBackground` seeds one stream per
 /// frame. `EnchantmentOptionButton` draws a name for each nonzero cost,
-/// including unaffordable offers. The vocabulary is VoxelCraft's original
-/// 24 words. Java draws from 62, so the text for a seed differs.
+/// including unaffordable offers.
 pub(super) fn rune_words(seed: i32, offers: [Offer; 3]) -> [String; 3] {
-    const WORDS: [&str; 24] = [
-        "the",
-        "elder",
-        "scrolls",
-        "klaatu",
-        "berata",
-        "niktu",
-        "xyzzy",
-        "bless",
-        "curse",
-        "light",
-        "darkness",
-        "fire",
-        "air",
-        "earth",
-        "water",
-        "ignite",
-        "snuff",
-        "imbue",
-        "galvanize",
-        "enchant",
-        "sphere",
-        "spirit",
-        "beast",
-        "fhtagn",
-    ];
     let mut rng = enchant::JavaRandom::new(i64::from(seed));
     offers.map(|offer| {
         if offer.cost == 0 {
@@ -84,7 +125,7 @@ pub(super) fn rune_words(seed: i32, offers: [Offer; 3]) -> [String; 3] {
             if i > 0 {
                 words.push(' ');
             }
-            words.push_str(WORDS[rng.next_bounded(WORDS.len() as i32) as usize]);
+            words.push_str(RUNE_WORDS[rng.next_bounded(RUNE_WORDS.len() as i32) as usize]);
         }
         words
     })
@@ -132,14 +173,30 @@ mod tests {
     #[test]
     fn rune_words_share_the_seeded_stream_and_skip_empty_offers() {
         let priced = Offer { cost: 3, clue: None };
-        // JDK 25 Random(-1), nextInt(2) + 3 then nextInt(24) per word:
-        // [17, 3, 23], [6, 21, 6, 13], [0, 8, 21].
+        // JDK 25 Random(-1), nextInt(2) + 3 then nextInt(62) per word:
+        // [55, 13, 31], [14, 29, 22, 25], [34, 6, 7].
         let names = rune_words(-1, [priced; 3]);
-        assert_eq!(names, ["imbue klaatu fhtagn", "xyzzy spirit xyzzy earth", "the curse spirit"]);
+        assert_eq!(names, ["lantern earth shimmer", "water whisper imbue sphere", "feather xyzzy bless"]);
         let empty = Offer::default();
         assert_eq!(rune_words(-1, [priced, empty, priced]), [names[0].as_str(), "", &names[1]]);
         assert_eq!(rune_words(-1, [empty, priced, priced]), ["", &names[0], &names[1]]);
-        assert_eq!(rune_words(5, [priced; 3])[0], "berata scrolls curse galvanize");
+        assert_eq!(rune_words(5, [priced; 3])[0], "aurora frost snuff coral");
+    }
+
+    #[test]
+    fn all_sixty_two_rune_choices_match_the_reference_word_lengths() {
+        // Only lengths from EnchantmentNames, in selection order.
+        assert_eq!(
+            RUNE_WORDS.map(str::len),
+            [
+                3, 5, 7, 6, 6, 5, 5, 5, 5, 5, 8, 4, 3, 5, 5, 3, 3, 4, 3, 6, 5, 8, 5, 7, 7, 6, 7, 5, 9, 7, 4, 7, 5, 2,
+                7, 6, 6, 4, 4, 5, 4, 6, 8, 4, 6, 5, 9, 6, 6, 8, 5, 8, 6, 5, 5, 7, 8, 7, 5, 8, 6, 8
+            ]
+        );
+        for (i, word) in RUNE_WORDS.iter().enumerate() {
+            assert!(!RUNE_WORDS[..i].contains(word));
+            assert!(word.chars().all(|c| RUNES.index(c).is_some()));
+        }
     }
 
     #[test]
