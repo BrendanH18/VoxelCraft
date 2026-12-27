@@ -127,10 +127,14 @@ pub fn multipart_picks<const N: usize>(x: i32, y: i32, z: i32, bounds: [u32; N])
     bounds.map(|b| next_int_pow2(&mut seeded(part), b))
 }
 
-/// v1.7 Track 3: `nextInt(bound)` for any bound of at least 1
+/// v1.7 Track 3: `nextInt(bound)` for any positive Java int
 /// (`BitRandomSource.nextInt`: the power-of-two shortcut, else rejection).
 fn next_int(state: &mut u64, bound: u32) -> u32 {
-    let bound = bound.max(1);
+    // Packs are checked when loaded. Also guard direct callers here, since
+    // a bound that becomes negative can reject every 31-bit draw.
+    if !(1..=i32::MAX as u32).contains(&bound) {
+        return 0;
+    }
     if bound.is_power_of_two() {
         return next_int_pow2(state, bound);
     }
@@ -147,7 +151,8 @@ fn next_int(state: &mut u64, bound: u32) -> u32 {
 
 /// v1.7 Track 3: a random seeded with `seed` (a position's
 /// [`block_seed`], or [`multipart_seed`]) drawing `nextInt(bound)`: a
-/// weighted list's pick (`WeightedList.getRandom`).
+/// weighted list's pick (`WeightedList.getRandom`). Returns zero for a
+/// bound outside the positive Java int range.
 pub fn next_int_seeded(seed: i64, bound: u32) -> u32 {
     next_int(&mut seeded(seed), bound)
 }
@@ -180,6 +185,28 @@ mod tests {
             assert_eq!(pick(x, y, z, 16), v[4] as u32, "{x} {y} {z} of 16");
             assert_eq!(multipart_picks(x, y, z, [2, 4]), [v[5] as u32, v[6] as u32], "{x} {y} {z} fire");
         }
+    }
+
+    #[test]
+    fn weighted_bounds_preserve_javas_seeded_picks() {
+        // Java 26.4.1 SingleThreadedRandomSource(0).nextInt(bound).
+        // 2^30 + 1 rejects the first draw, unlike a simple remainder.
+        assert_eq!(next_int_seeded(0, 1), 0);
+        assert_eq!(next_int_seeded(0, 19), 6);
+        assert_eq!(next_int_seeded(0, (1 << 30) + 1), 516_548_029);
+        assert_eq!(next_int_seeded(0, i32::MAX as u32), 1_569_741_360);
+    }
+
+    #[test]
+    fn invalid_weight_bounds_never_enter_rejection_sampling() {
+        // A regression at 2^31 + 1 would otherwise hang the test runner.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let picks = [0, 1 << 31, (1 << 31) + 1, u32::MAX].map(|bound| next_int_seeded(0, bound));
+            tx.send(picks).unwrap();
+        });
+        let picks = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("variant selection did not finish");
+        assert_eq!(picks, [0; 4]);
     }
 
     /// `chunk.wgsl`'s 64-bit helpers, word for word in wrapping `u32`s.

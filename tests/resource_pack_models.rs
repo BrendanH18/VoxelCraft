@@ -44,6 +44,55 @@ impl Drop for Folder {
 
 const META: &[u8] = br#"{"pack":{"min_format":[97,1],"max_format":[97,1],"description":"Models"}}"#;
 
+#[test]
+fn bad_weights_fall_back_per_file_and_recover_on_reload() {
+    use voxelcraft::world::block::tex;
+
+    let f = Folder::new("weights");
+    let stone = "assets/minecraft/blockstates/stone.json";
+    let fence = "assets/minecraft/blockstates/oak_fence.json";
+    let invalid = r#"[{"model":"block/stone","weight":2147483647},{"model":"block/dirt","weight":2}]"#;
+    let valid = r#"[{"model":"block/stone","weight":1073741824},{"model":"block/dirt","weight":1073741823}]"#;
+    let put = |list: &str| {
+        let variants = format!(r#"{{"variants":{{"":{list}}}}}"#);
+        let multipart =
+            format!(r#"{{"multipart":[{{"apply":{valid}}},{{"when":{{"north":"true"}},"apply":{list}}}]}}"#);
+        f.folder("weighted", &[("pack.mcmeta", META), (stone, variants.as_bytes()), (fence, multipart.as_bytes())]);
+    };
+    put(invalid);
+    f.folder(
+        "weighted",
+        &[("assets/minecraft/blockstates/dirt.json", br#"{"variants":{"":{"model":"block/stone"}}}"#)],
+    );
+    let mut repo = f.repo(&["vanilla", "file/weighted"]);
+    let broken = models::load(&Stack::open(&repo));
+    assert_eq!(broken.blocks.ids, ["dirt"]);
+    assert!(broken.blocks.model(Block::STONE).is_none());
+    assert!(broken.blocks.model_combo(Block::OAK_FENCE, 0).is_none());
+    assert_eq!(broken.warnings.len(), 2, "{:?}", broken.warnings);
+    for path in ["blockstates/stone.json", "blockstates/oak_fence.json"] {
+        assert!(broken.warnings.iter().any(|w| w.contains(path) && w.contains("weight")));
+    }
+
+    put(valid);
+    repo.reload();
+    let fixed = models::load(&Stack::open(&repo));
+    assert!(fixed.warnings.is_empty(), "{:?}", fixed.warnings);
+    let stone = fixed.blocks.model(Block::STONE).unwrap();
+    let fence = fixed.blocks.model_at(Block::OAK_FENCE, &|_| Block::OAK_FENCE).unwrap();
+    let layers = |model: &models::StateModel, pos| {
+        let mut layers = Vec::new();
+        model.pick(pos, |faces, _| layers.push(fixed.blocks.faces[faces.start].layer));
+        layers
+    };
+    // Java 26.4.1 nextInt(Integer.MAX_VALUE), seeded by Mth.getSeed
+    // for variants, then by nextLong() for each independent fence part.
+    assert_eq!(layers(stone, [0, 0, 0]), [tex::DIRT]);
+    assert_eq!(layers(stone, [5, 64, -3]), [tex::STONE]);
+    assert_eq!(layers(fence, [0, 0, 0]), [tex::STONE; 2]);
+    assert_eq!(layers(fence, [5, 64, -3]), [tex::DIRT; 2]);
+}
+
 /// A cobblestone "table": a top slab on a centre post, with the pack's
 /// own top texture and Java's cobblestone on the post.
 const TABLE: &[u8] = br##"{

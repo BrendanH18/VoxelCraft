@@ -255,6 +255,49 @@ fn blockstates_pick_variants_and_parts() {
 }
 
 #[test]
+fn blockstate_weights_must_fit_a_positive_java_int_per_list() {
+    for weight in [
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!("2"),
+        json!(null),
+        json!(true),
+        json!(2_147_483_648u64),
+        json!(4_294_967_297u64),
+        json!(u64::MAX),
+    ] {
+        let list = json!([{"model":"block/a"}, {"model":"block/b","weight":weight}]);
+        assert!(select(&json!({"variants":{"":list}}), &[]).is_none(), "{weight}");
+        assert!(select(&json!({"multipart":[{"apply":list}]}), &[]).is_none(), "{weight}");
+    }
+    for last in [1, 2, i32::MAX] {
+        let list = json!([{"model":"block/a","weight":i32::MAX}, {"model":"block/b","weight":last}]);
+        assert!(select(&json!({"variants":{"":list}}), &[]).is_none());
+    }
+    // These three entries together would wrap a u32 accumulator.
+    let overflow = json!([{"model":"a","weight":i32::MAX}, {"model":"b","weight":i32::MAX}, {"model":"c","weight":2}]);
+    assert!(select(&json!({"variants":{"":overflow}}), &[]).is_none());
+    assert!(select(&json!({"variants":{"":[]}}), &[]).is_none());
+    // The implicit weight of one counts too.
+    let too_much = json!([{"model":"a","weight":i32::MAX}, {"model":"b"}]);
+    assert!(select(&json!({"variants":{"":too_much}}), &[]).is_none());
+    // The local baking cap cannot hide an invalid total in the source file.
+    let mut long = vec![json!({"model":"a"}); MAX_CHOICES];
+    long.push(json!({"model":"b","weight":i32::MAX}));
+    assert!(select(&json!({"variants":{"":long}}), &[]).is_none());
+    let list = json!([{"model":"a","weight":i32::MAX - 1}, {"model":"b"}]);
+    let Some(Selected::Multipart(parts)) = select(&json!({"multipart":[{"apply":list},{"apply":list}]}), &[]) else {
+        panic!()
+    };
+    assert_eq!(parts.len(), 2);
+    assert_eq!((parts[0][0].weight, parts[0][1].weight), (2_147_483_646, 1));
+    // SingleVariant is an unweighted model, even with an extra weight key.
+    let def = json!({"variants":{"":{"model":"a","weight":0}}});
+    assert_eq!(select(&def, &[]).unwrap().choices().next().unwrap().weight, 1);
+}
+
+#[test]
 fn weighted_picks_follow_javas_random() {
     let one =
         Part { total: 4, choices: (0..4).map(|i| BakedChoice { weight: 1, start: i, len: 1, ao: true }).collect() };

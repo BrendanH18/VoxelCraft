@@ -874,8 +874,34 @@ fn quadrant(v: Option<&Value>) -> u8 {
     (deg / 90) as u8
 }
 
+/// Java 26.4.1 `BlockStateModel.Unbaked.ELEMENT_CODEC`: only a list
+/// entry has a weight. An omitted weight is one.
+fn weight(entry: &Value) -> Option<i32> {
+    let Some(w) = entry.get("weight") else { return Some(1) };
+    i32::try_from(w.as_u64()?).ok().filter(|&w| w > 0)
+}
+
+/// Check a definition once, before expanding it into states and neighbour
+/// combinations. Each list is a separate `WeightedRandom.getTotalWeight`
+/// and must fit the positive int bound of `BitRandomSource.nextInt`.
+fn check_weights(def: &Value) -> Result<(), &'static str> {
+    let variants = def.get("variants").and_then(Value::as_object).into_iter().flat_map(|v| v.values());
+    let parts = def.get("multipart").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.get("apply"));
+    for list in variants.chain(parts).filter_map(Value::as_array) {
+        let mut total = 0i32;
+        for entry in list {
+            let w = weight(entry).ok_or("variant weight must be a positive int")?;
+            total = total.checked_add(w).ok_or("sum of variant weights exceeds 2147483647")?;
+        }
+        if total == 0 {
+            return Err("weighted variant list is empty");
+        }
+    }
+    Ok(())
+}
+
 fn choices(v: &Value) -> Vec<Choice> {
-    let one = |o: &Value| {
+    let one = |o: &Value, weight| {
         Some(Choice {
             model: full_id(o.get("model")?.as_str()?),
             rot: Rotation {
@@ -884,12 +910,12 @@ fn choices(v: &Value) -> Vec<Choice> {
                 z: quadrant(o.get("z")),
                 uvlock: o.get("uvlock").and_then(Value::as_bool).unwrap_or(false),
             },
-            weight: o.get("weight").and_then(Value::as_u64).unwrap_or(1).max(1) as u32,
+            weight,
         })
     };
     match v {
-        Value::Array(a) => a.iter().filter_map(one).take(MAX_CHOICES).collect(),
-        o => one(o).into_iter().collect(),
+        Value::Array(a) => a.iter().filter_map(|o| one(o, weight(o)? as u32)).take(MAX_CHOICES).collect(),
+        o => one(o, 1).into_iter().collect(),
     }
 }
 
@@ -931,8 +957,13 @@ fn when_matches(w: &Value, props: &Properties) -> bool {
 }
 
 /// The models a blockstate definition gives a state with `props` (`None`
-/// when no variant matches).
+/// when no variant matches or the definition has invalid weights).
 pub fn select(def: &Value, props: &Properties) -> Option<Selected> {
+    check_weights(def).ok()?;
+    select_checked(def, props)
+}
+
+fn select_checked(def: &Value, props: &Properties) -> Option<Selected> {
     if let Some(variants) = def.get("variants").and_then(Value::as_object) {
         let (_, v) = variants.iter().find(|(key, _)| key_matches(key, props))?;
         let c = choices(v);
@@ -983,9 +1014,9 @@ impl JavaFaces {
     /// `None` where the state's look is put together from several parts.
     pub fn of(&mut self, b: Block) -> Option<([Option<String>; 6], u8)> {
         let id = crate::commands::blocks::state_java_id(b)?;
-        let file = || vanilla_json("minecraft", &format!("blockstates/{id}.json"));
+        let file = || vanilla_json("minecraft", &format!("blockstates/{id}.json")).filter(|d| check_weights(d).is_ok());
         let def = self.blockstates.entry(id).or_insert_with(file).as_ref()?;
-        let Selected::Variants(choices) = select(def, &state::stored(b))? else { return None };
+        let Selected::Variants(choices) = select_checked(def, &state::stored(b))? else { return None };
         let choice = choices.first()?;
         let model = self.resolver.resolve(&choice.model)?;
         let turn = choice.rot.matrix();
@@ -1489,10 +1520,12 @@ impl BlockBaker {
         };
         let mut parts = Vec::new();
         for list in &lists {
-            let mut part = Part { total: 0, choices: Vec::new() };
+            // `check_weights` bounded the entire list, including any
+            // entries omitted by MAX_CHOICES.
+            let total = list.iter().map(|c| c.weight).sum();
+            let mut part = Part { total, choices: Vec::with_capacity(list.len()) };
             for c in list {
                 let (start, len, ao) = self.bake(resolver, layers, files, b, sources, c).unwrap_or((0, 0, true));
-                part.total += c.weight;
                 part.choices.push(BakedChoice { weight: c.weight, start, len, ao });
             }
             parts.push(part);
@@ -1642,7 +1675,13 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
             .entry(id)
             .or_insert_with(|| {
                 let (ns, path) = split_id(id);
-                files.json(ns, &format!("blockstates/{path}.json")).map(|(v, p)| (Arc::new(v), p))
+                let file = format!("blockstates/{path}.json");
+                let (def, from_pack) = files.json(ns, &file)?;
+                if let Err(reason) = check_weights(&def) {
+                    resolver.warnings.push(format!("{ns}:{file}: {reason}"));
+                    return None;
+                }
+                Some((Arc::new(def), from_pack))
             })
             .clone()
         else {
@@ -1651,7 +1690,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         let mut props = state::stored(b);
         let sources = state::tint_sources(id, b);
         let Some(kind) = Derived::of(b) else {
-            let Some(selected) = select(&def, &props) else { continue };
+            let Some(selected) = select_checked(&def, &props) else { continue };
             let from_pack =
                 def_from_pack || selected.choices().any(|c| resolver.resolve(&c.model).is_some_and(|m| m.from_pack));
             if !from_pack {
@@ -1684,7 +1723,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         for combo in 0..kind.combos() {
             props.truncate(stored);
             kind.props(combo, &mut props);
-            let index = match select(&def, &props) {
+            let index = match select_checked(&def, &props) {
                 Some(selected) => blocks.state_model(&mut resolver, &mut layers, files, b, &sources, selected),
                 None => 0,
             };
