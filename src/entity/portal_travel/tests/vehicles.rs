@@ -202,12 +202,12 @@ fn a_boat_without_a_player_seats_even_a_deep_stack_on_the_first_ride_tick() {
     w.set_simulation_players_with_host(Some(exit), [], [false]);
     to.tick_minecarts(&mut w, &[]);
     to.position_mob_riders();
-    for m in &to.mobs {
+    for (index, m) in to.mobs.iter().enumerate() {
         let seat = match m.riding.unwrap() {
             r if r == id => to.cart(id).unwrap().mob_seat(0, m),
             r => rider_seat(to.mount(r).unwrap(), 0, 1, 0.),
         };
-        assert!(m.pos.abs_diff_eq(seat, 1e-9), "rider {} at {}, seat {}", m.uid, m.pos, seat);
+        assert!(m.pos.abs_diff_eq(seat, 1e-9), "rider at index {index} is at {}, seat {seat}", m.pos);
     }
 }
 

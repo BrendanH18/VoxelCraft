@@ -3828,7 +3828,8 @@ mod tests {
         assert!(!d.hurt_by(Part::Head, 50.0, true));
         // A save in the flight reloads it, still flying to the portal.
         let saved = fight.serialize(&crystals);
-        assert!(saved.starts_with("1,0,1,") && saved.contains(";death_flight"), "{saved}");
+        assert!(saved.starts_with("1,0,1,"));
+        assert!(saved.contains(";death_flight"));
         let mut fight = Fight::load(&end, Some(&saved));
         let d = fight.dragon.as_ref().unwrap();
         assert_eq!(d.pos, DVec3::new(80.0, 100.0, 30.0));
