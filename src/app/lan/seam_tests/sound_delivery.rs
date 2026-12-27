@@ -6,6 +6,36 @@ use crate::audio::{SoundSource, named_tests::Heard};
 use voxelcraft::event_cues::Cue;
 use voxelcraft::simulation::{damage::DamageType, effects::Effect};
 
+#[test]
+fn a_private_curse_can_be_the_only_sound_on_arrival() {
+    use crate::audio::mixer::Command;
+
+    let (dir, mut host, mut guest) = pair("curse-on-arrival");
+    send(&mut host, &mut guest);
+    let destination = guest.session.player.pos + 128. * DVec3::X;
+    alex(&mut host).player.pos = destination;
+    let ear = Ear::new(&mut guest.audio, None);
+    guest.sync_listeners();
+    guest.receive_lan_state(&json!({
+        "self": state(&host.agents.players[GUEST].agent, GUEST),
+        "elder_curse": true,
+    }));
+    let cue = Sound::Event(Cue::ElderGuardianCurse);
+    let mut near = false;
+    let heard = ear.heard_with(|cmd| match cmd {
+        Command::Listeners { count, ears } => {
+            near = ears[..usize::from(*count)]
+                .iter()
+                .any(|ear| DVec3::from(ear.pos.map(f64::from)).distance(destination) < 16.);
+        }
+        Command::Play { sound, .. } if *sound == cue => assert!(near, "still at the departure point"),
+        _ => {}
+    });
+    assert_eq!(heard.iter().filter(|s| s.sound == Some(cue)).count(), 1);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[track_caller]
 fn one(heard: &[Heard], sound: Sound, pos: DVec3, source: SoundSource, gain: f32) -> &Heard {
     let plays = heard.iter().filter(|s| s.sound == Some(sound)).collect::<Vec<_>>();

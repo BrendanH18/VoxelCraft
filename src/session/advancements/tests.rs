@@ -826,7 +826,7 @@ fn crossbows_shields_and_rods_earn_theirs() {
 
     // Only a blocked projectile counts.
     p.s.inventory.slots[0] = Some(item("shield"));
-    assert!(p.s.start_blocking(0));
+    assert!(p.s.start_blocking(0, &p.w));
     for _ in 0..crate::session::hands::SHIELD_DELAY {
         p.s.tick_blocking(0, true);
     }

@@ -4070,7 +4070,10 @@ impl Game {
         // A respawn or teleport can put the new sounds far outside the
         // previous frame's audible range. The mixer checks distance as
         // soon as it receives Play, before the next update_audio.
-        if snapshot["shown"].is_array() || snapshot["sounds"].as_array().is_some_and(|a| !a.is_empty()) {
+        if snapshot["shown"].is_array()
+            || snapshot["elder_curse"] == true
+            || snapshot["sounds"].as_array().is_some_and(|a| !a.is_empty())
+        {
             self.sync_listeners();
         }
         self.apply_shown(&snapshot["shown"]);
