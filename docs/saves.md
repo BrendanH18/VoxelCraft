@@ -138,6 +138,13 @@ Old records with neither ID remain separate. An End fight with a living
 dragon appends an optional `;flight` section to its existing entry. Missing
 or unreadable flight data uses the old starting position.
 
+In 1.15 a firework rocket or small fireball that has cleared its shooter
+records `left_owner`. Older records check for clearance again on the
+next tick. A launched fireball with changed acceleration can also carry
+`expires`, so a deflection preserves its lifetime limit. A summoned
+fireball with explicit acceleration can still wait indefinitely. See the
+[projectile checks](verification/2026-12-27-v1.15-audit.md#arrows-and-fireballs).
+
 **Save generations.** Each level file save is numbered (`save_generation`,
 one more each save), and every record the game writes, and the header of
 its region file, carries the number of the level file save it goes with:

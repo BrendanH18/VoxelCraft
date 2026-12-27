@@ -87,14 +87,14 @@ tracks the other 141. Each link gives the outcome and its limits.
 - books::wrap does not break an over-long word that follows another word. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - Link and signed-command confirmation screens show raw translation keys. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - The End fight's dragon loses its position, heading and phase on every save and reload. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
-- A blaze's fireball flies straight through mobs.
+- A blaze's fireball flies straight through mobs. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - A still happy ghast snaps to a half turn, not a quarter turn.
 - A led boat can't be tied to a happy ghast (or any other mob).
 - Burning in sunlight deals 2 damage a second instead of Java's 1.
 - Wandering traders never flee vexes, pillagers, illusioners or zoglins.
 - A pig or strider can't be steered with the stick in the off hand.
 - Nautiluses' 0.3 knockback resistance is declared and tested but never applied. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
-- An arrow stuck for more than 10 seconds vanishes when its block is broken.
+- An arrow stuck for more than 10 seconds vanishes when its block is broken. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29.
@@ -169,7 +169,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Any blast or mob spear stab destroys a mannequin outright.
 - Decoration placement and support checks ignore moving pistons and raised shulker lids.
 - Dispensers ignore an armor stand's DisabledSlots and never fill its off hand.
-- A player's own firework rocket never hits them, because the two-tick owner grace is cancelled.
+- A player's own firework rocket never hits them, because the two-tick owner grace is cancelled. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Iron and snow golems can only be built upright.
 - A hatching dried ghast plays two sounds.
 - A lead takes a mob off another player's lead.
@@ -197,7 +197,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Piglin weapon preference ignores a data pack's #piglin_preferred_weapons.
 - A stacked passenger is left behind when its mount rides a cart or boat through a portal.
 - A leashed boat keeps its lead through a portal.
-- The critical arrow bonus can never reach Java's maximum.
+- The critical arrow bonus can never reach Java's maximum. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - The raid centre ignores occupied bells and may count claims from another dimension.
 - A villager egg's villager/variant is ignored when the egg makes a baby.
 - Player-thrown snowballs, eggs, ice balls and wind charges use uniform spread instead of Java's triangular shoot noise.
