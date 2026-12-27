@@ -2093,7 +2093,9 @@ impl Entities {
         {
             s.jump_cooldown = m.nautilus.as_ref().map_or(0, |n| n.dash_cooldown);
             s.vehicle_on_ground = m.on_ground;
-            s.input(m.kind, player, input, inventory.get(selected).map(|s| s.item), None);
+            let main = inventory.get(selected).map(|stack| stack.item);
+            let off = inventory.offhand.map(|stack| stack.item);
+            s.input(m.kind, player, input, main, off);
         }
     }
     /// v1.1 Track 2 (PLY-02a): `LocalPlayer.jumpableVehicle() != null`:
@@ -2288,12 +2290,12 @@ impl Entities {
         } else if camel_like(kind)
             && let Some((heal, _, growth)) = held.and_then(|i| food(kind, i))
         {
-            if m.baby && !super::undead_mounts::undead(kind) {
-                m.age = (m.age + growth).min(0);
-                m.baby = m.age < 0;
+            // Camel.handleEating checks canAgeUp independently of healing.
+            let grew = m.baby && !m.age_locked && growth > 0;
+            if grew {
+                m.age_up(growth / 20, false);
                 consume = true;
             }
-            let grew = consume && growth > 0;
             if m.health < max_health {
                 m.health = (m.health + heal).min(max_health);
                 consume = true;
@@ -2392,7 +2394,8 @@ impl Entities {
         s.boost_total = total;
         s.boost_ticks = 0;
         if !creative && inventory.wear(selected, wear) {
-            inventory.slots[selected] = Some(Stack { enchants: stack.enchants, ..Stack::new(Item::FISHING_ROD, 1) });
+            *inventory.slot_mut(selected) =
+                Some(Stack { enchants: stack.enchants, ..Stack::new(Item::FISHING_ROD, 1) });
         }
         true
     }
@@ -2799,6 +2802,15 @@ mod tests {
         assert!(!e.boost_mount(PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(inv.get(0).unwrap().damage, 7);
         assert!((140..=700).contains(&e.mount(id).unwrap().mount.as_ref().unwrap().boost_total));
+
+        // FoodOnAStickItem leaves the rod in the hand whose stick broke.
+        e.mount_mut(id).unwrap().mount.as_mut().unwrap().boost_total = 0;
+        let mut worn = Stack::new(Item::CARROT_ON_A_STICK, 1);
+        worn.damage = worn.durability().unwrap() - 1;
+        inv.offhand = Some(worn);
+        assert!(e.boost_mount(PlayerId::HOST, &mut inv, crate::inventory::OFFHAND, false));
+        assert_eq!(inv.offhand, Some(Stack::new(Item::FISHING_ROD, 1)));
+        assert_eq!(inv.get(0).unwrap().damage, 7);
     }
     /// v1.9 Track 6 (Java 26.4 `ItemBasedSteering`): boosts last 7–35 s
     /// and save in `item_based_steering`; a mount not boosting saves as

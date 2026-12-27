@@ -315,6 +315,73 @@ fn use_on(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bool
 }
 
 #[test]
+fn pigs_and_striders_steer_and_boost_with_the_matching_stick_in_either_hand() {
+    let carrot = Item::CARROT_ON_A_STICK;
+    let fungus = Item::WARPED_FUNGUS_ON_A_STICK;
+    for (kind, stick, wrong, wear) in [(MobKind::Pig, carrot, fungus, 7), (MobKind::Strider, fungus, carrot, 1)] {
+        let (mut w, mut s, mut e) = session_scene();
+        e.spawn(kind, DVec3::new(6.0, 146.0, 4.5));
+        s.inventory.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+        assert_eq!(use_on(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+        assert!(matches!(use_on(&mut s, &mut w, &mut e, false), Some(Used::Mounted(_))));
+        let steers = |e: &mut Entities, s: &PlayerSession| {
+            e.mount_input(s.id, &s.player, forward(), &s.inventory, 0);
+            e.mobs[0].mount.as_ref().unwrap().controlled()
+        };
+        s.inventory.slots[0] = Some(Stack::new(wrong, 1));
+        s.inventory.slots[1] = Some(Stack::new(stick, 1));
+        assert!(!steers(&mut e, &s), "an unselected stick cannot steer {kind:?}");
+        s.inventory.swap_offhand(1);
+        assert!(steers(&mut e, &s), "off hand should steer {kind:?}");
+        let used = s
+            .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .unwrap()
+            .unwrap();
+        assert!(used.off_hand && used.used == Used::Boosted);
+        assert_eq!(s.inventory.offhand.unwrap().damage, wear);
+        assert_eq!(s.inventory.get(0), Some(Stack::new(wrong, 1)));
+        s.inventory.swap_offhand(0);
+        assert!(steers(&mut e, &s), "main hand should steer {kind:?}");
+        s.inventory.slots[0] = None;
+        assert!(!steers(&mut e, &s), "a boost alone cannot steer {kind:?}");
+    }
+}
+
+#[test]
+fn cactus_can_heal_but_never_grow_an_age_locked_camel_after_reload() {
+    use voxelcraft::particles::{Kind, Request};
+    let (mut w, mut s, mut e) = session_scene();
+    e.spawn(MobKind::Camel, DVec3::new(6.0, 146.0, 4.5));
+    e.mobs[0].baby = true;
+    e.mobs[0].age = -1000;
+    let cactus = Stack::new(Block::CACTUS, 2);
+    s.inventory.slots[0] = Some(cactus);
+    assert_eq!(use_on(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    assert_eq!(e.mobs[0].age, -800, "unlocked calves grow by ten seconds");
+    let sparkles = |e: &mut Entities| {
+        e.particles.drain().filter(|r| matches!(r, Request::Burst(b) if b.kind == Kind::HappyVillager)).count()
+    };
+    assert_eq!(sparkles(&mut e), 1);
+    s.inventory.slots[0] = Some(Stack::new(voxelcraft::world::gen5_blocks::GOLDEN_DANDELION, 1));
+    assert_eq!(use_on(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    let saved = e.nether_mobs_to_string();
+    let mut e = Entities::new(8);
+    e.load_nether_mobs(&saved);
+    assert!(e.mobs[0].age_locked && e.mobs[0].baby);
+    assert_eq!(e.mobs[0].age, -24000);
+    s.inventory.slots[0] = Some(cactus);
+    assert_eq!(use_on(&mut s, &mut w, &mut e, false), None);
+    assert_eq!(s.inventory.get(0), Some(cactus), "full health leaves the cactus alone");
+    let full = e.mobs[0].health;
+    e.mobs[0].health -= 3.0;
+    assert_eq!(use_on(&mut s, &mut w, &mut e, false), Some(Used::Animal));
+    assert_eq!(e.mobs[0].health, full - 1.0);
+    assert_eq!(s.inventory.get(0).unwrap().count, 1);
+    assert_eq!(e.mobs[0].age, -24000);
+    assert_eq!(sparkles(&mut e), 0);
+}
+
+#[test]
 fn the_nautilus_inventory_opens_like_a_horses_on_every_path() {
     let (mut w, mut s, mut e) = session_scene();
     e.spawn(MobKind::Nautilus, DVec3::new(6.0, 146.0, 4.5));

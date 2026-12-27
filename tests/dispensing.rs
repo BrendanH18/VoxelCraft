@@ -292,6 +292,40 @@ fn centre(cell: IVec3) -> DVec3 {
 }
 
 #[test]
+fn a_dispensed_pumpkin_completes_sideways_and_inverted_golems() {
+    for (kind, block, down) in
+        [(MobKind::SnowGolem, Block::SNOW, IVec3::X), (MobKind::IronGolem, Block::IRON_BLOCK, IVec3::Y)]
+    {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        let neck = FRONT + down;
+        let base = neck + down;
+        let mut body = vec![neck, base];
+        if kind == MobKind::IronGolem {
+            body.extend([neck - IVec3::Z, neck + IVec3::Z]);
+        }
+        for &at in &body {
+            w.set_block(at, block);
+        }
+        fire(&mut w, &mut e, Stack::new(Block::CARVED_PUMPKIN, 1), &mut []);
+        assert_eq!(w.get_block(FRONT), Some(Block::CARVED_PUMPKIN), "{kind:?}");
+        voxelcraft::entity::golem::finish_golems(&mut w, &mut e);
+        assert!(held(&w).is_none() && e.items.is_empty());
+        assert_eq!(e.mobs.len(), 1);
+        let m = &e.mobs[0];
+        assert_eq!(m.kind, kind);
+        assert!(m.built);
+        assert_eq!(m.pos, centre(base) + DVec3::Y * 0.05);
+        assert_eq!(m.yaw, std::f32::consts::FRAC_PI_2);
+        assert_eq!(m.body_yaw, m.yaw);
+        assert_eq!(m.previous_pose[0], m.yaw);
+        for at in body.into_iter().chain([FRONT]) {
+            assert_eq!(w.get_block(at), Some(Block::AIR));
+        }
+    }
+}
+
+#[test]
 fn equipment_goes_onto_stands_looting_mobs_and_players_or_pops_out() {
     // Nobody in front: the helmet pops out (`EquipmentDispenseItemBehavior`
     // falls back to the plain drop).

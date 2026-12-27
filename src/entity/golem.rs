@@ -3,9 +3,8 @@
 //! Summoning needs recent sleep, three panicking or five gossiping villagers,
 //! no recently detected golem, and a supported unobstructed spawn position.
 //!
-//! Player-built golems use Java's patterns (the pumpkin is placed last).
-//! Iron: a T of iron blocks under the pumpkin, arms on either horizontal
-//! axis. Snow: two snow blocks under the pumpkin. Jack o'lanterns count.
+//! Player-built golems use Java's patterns in any orientation. A carved
+//! pumpkin or jack o'lantern placed last completes the build.
 use crate::session::events::{To, Trigger};
 use glam::{DVec3, IVec3};
 
@@ -25,46 +24,56 @@ pub enum Pattern {
     Snow { yaw: f32, cells: [IVec3; 3] },
 }
 
-fn facing_yaw(facing: Facing) -> f32 {
-    match facing {
-        Facing::East => 0.0,
-        Facing::South => std::f32::consts::FRAC_PI_2,
-        Facing::West => std::f32::consts::PI,
-        Facing::North => -std::f32::consts::FRAC_PI_2,
-    }
-}
+/// For a one-block-wide pattern the head is the origin. BlockPattern.find
+/// tries perpendicular forward/up pairs in Direction.values order. These
+/// are the distinct body directions (-up) in order of first appearance.
+const BODY_DIRECTIONS: [IVec3; 6] = [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y];
 
 /// Java's build, if `pos` is a carved pumpkin or jack o'lantern placed last.
 pub fn pattern_at(world: &impl crate::physics::BlockSource, pos: IVec3) -> Option<Pattern> {
-    let head = world.block(pos)?;
-    if !pumpkin_blocks::is_head(head) {
+    if !pumpkin_blocks::is_head(world.block(pos)?) {
         return None;
     }
-    let yaw = facing_yaw(head.oriented().map_or(Facing::South, |(_, f)| f));
-    let neck = pos - IVec3::Y;
-    let hip = neck - IVec3::Y;
-    if world.block(neck) == Some(Block::IRON_BLOCK) && world.block(hip) == Some(Block::IRON_BLOCK) {
-        for (a, b) in [(IVec3::X, IVec3::NEG_X), (IVec3::Z, IVec3::NEG_Z)] {
-            if world.block(neck + a) == Some(Block::IRON_BLOCK)
-                && world.block(neck + b) == Some(Block::IRON_BLOCK)
-                && [pos + a, pos + b, hip + a, hip + b].into_iter().all(|p| world.block(p) == Some(Block::AIR))
-            {
-                return Some(Pattern::Iron { yaw, cells: [pos, neck, hip, neck + a, neck + b] });
-            }
+    // CarvedPumpkinBlock tries snow before iron, and spawns both facing
+    // south (Java yaw zero) regardless of the pumpkin's facing.
+    let yaw = std::f32::consts::FRAC_PI_2;
+    for down in BODY_DIRECTIONS {
+        let neck = pos + down;
+        let base = neck + down;
+        if world.block(neck) == Some(Block::SNOW) && world.block(base) == Some(Block::SNOW) {
+            return Some(Pattern::Snow { yaw, cells: [pos, neck, base] });
         }
     }
-    if world.block(neck) == Some(Block::SNOW) && world.block(hip) == Some(Block::SNOW) {
-        return Some(Pattern::Snow { yaw, cells: [pos, neck, hip] });
+    // With the pumpkin in the middle column, the possible top-left
+    // origins in BlockPos.betweenClosed order are +X, +Y and +Z. The
+    // right vector points back to the head, so down = arm × forward.
+    for arm in [IVec3::X, IVec3::Y, IVec3::Z] {
+        if world.block(pos + arm) != Some(Block::AIR) || world.block(pos - arm) != Some(Block::AIR) {
+            continue;
+        }
+        for forward in [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X] {
+            let down = arm.cross(forward);
+            let neck = pos + down;
+            let base = neck + down;
+            if down != IVec3::ZERO
+                && [neck, base, neck + arm, neck - arm].into_iter().all(|p| world.block(p) == Some(Block::IRON_BLOCK))
+                && world.block(base + arm) == Some(Block::AIR)
+                && world.block(base - arm) == Some(Block::AIR)
+            {
+                return Some(Pattern::Iron { yaw, cells: [pos, neck, base, neck + arm, neck - arm] });
+            }
+        }
     }
     None
 }
 
 /// Kind, yaw and feet position for a finished pattern.
 pub fn spawn_feet(pattern: &Pattern) -> (MobKind, f32, DVec3) {
-    match *pattern {
-        Pattern::Iron { yaw, cells } => (MobKind::IronGolem, yaw, cells[2].as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-        Pattern::Snow { yaw, cells } => (MobKind::SnowGolem, yaw, cells[2].as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-    }
+    let (kind, yaw, base) = match *pattern {
+        Pattern::Iron { yaw, cells } => (MobKind::IronGolem, yaw, cells[2]),
+        Pattern::Snow { yaw, cells } => (MobKind::SnowGolem, yaw, cells[2]),
+    };
+    (kind, yaw, base.as_dvec3() + DVec3::new(0.5, 0.05, 0.5))
 }
 
 /// Java rolls 7.5–21.5 raw damage. PlayerHit events carry unscaled
@@ -116,18 +125,15 @@ pub fn finish_golems(world: &mut crate::world::World, entities: &mut Entities) {
             continue;
         };
         let (kind, yaw, feet) = spawn_feet(&pattern);
-        let (cells, n) = match pattern {
-            Pattern::Iron { cells, .. } => (cells, 5),
-            Pattern::Snow { cells, .. } => ([cells[0], cells[1], cells[2], cells[0], cells[0]], 3),
+        let cells: &[IVec3] = match &pattern {
+            Pattern::Iron { cells, .. } => cells,
+            Pattern::Snow { cells, .. } => cells,
         };
-        for cell in cells.into_iter().take(n) {
+        for &cell in cells {
             world.set_block(cell, Block::AIR);
         }
-        entities.spawn(kind, feet);
-        if let Some(mob) = entities.mobs.last_mut() {
-            mob.yaw = yaw;
-            mob.built = true;
-        }
+        entities.spawn_facing(kind, feet, yaw);
+        entities.mobs.last_mut().unwrap().built = true;
         entities.report_summon(5.0);
     }
 }
@@ -141,14 +147,10 @@ fn finish_copper_pattern(world: &mut crate::world::World, entities: &mut Entitie
     };
     let Some(pumpkin) = world.get_block(head).filter(|b| pumpkin_blocks::is_head(*b)) else { return };
     let facing = pumpkin.oriented().map_or(Facing::South, |(_, facing)| facing);
-    let Some((at, source)) =
-        // BlockPattern.find tries forward/up in Direction.values order;
-        // the copper row is -up and parallel pairs are skipped.
-        [IVec3::Z, IVec3::NEG_Z, IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y].into_iter().find_map(|offset| {
-            let at = head + offset;
-            world.get_block(at).and_then(copper::state).filter(|c| c.family == Family::Block).map(|c| (at, c))
-        })
-    else {
+    let Some((at, source)) = BODY_DIRECTIONS.into_iter().find_map(|offset| {
+        let at = head + offset;
+        world.get_block(at).and_then(copper::state).filter(|c| c.family == Family::Block).map(|c| (at, c))
+    }) else {
         return;
     };
     let chest = copper::encode(Copper {
@@ -552,7 +554,7 @@ mod tests {
         let (kind, yaw, feet) = spawn_feet(&pattern);
         assert_eq!(kind, MobKind::IronGolem);
         assert!((yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
-        assert!((feet.y - 1.0).abs() < 1e-6);
+        assert!((feet.y - 1.05).abs() < 1e-6);
         g.set(head, Block::JACK_O_LANTERN);
         assert!(matches!(pattern_at(&g, head), Some(Pattern::Iron { .. })));
 
@@ -564,6 +566,65 @@ mod tests {
         snow.set(top - IVec3::Y * 2, Block::SNOW);
         assert!(matches!(pattern_at(&snow, top), Some(Pattern::Snow { .. })));
         assert!(pattern_at(&snow, top - IVec3::Y).is_none());
+    }
+
+    #[test]
+    fn golem_bodies_can_point_along_every_axis_with_both_perpendicular_arm_positions() {
+        let head = IVec3::new(0, 5, 0);
+        for pumpkin in [Block::CARVED_PUMPKIN, Block::JACK_O_LANTERN] {
+            for down in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+                let neck = head + down;
+                let base = neck + down;
+                let feet = base.as_dvec3() + DVec3::new(0.5, 0.05, 0.5);
+                let mut snow = Grid::flat(0);
+                snow.set(neck, Block::SNOW);
+                snow.set(base, Block::SNOW);
+                snow.set(head, pumpkin.with_facing(Facing::East));
+                let pattern = pattern_at(&snow, head).unwrap();
+                assert_eq!(spawn_feet(&pattern), (MobKind::SnowGolem, std::f32::consts::FRAC_PI_2, feet));
+                for arm in [IVec3::X, IVec3::Y, IVec3::Z] {
+                    if arm.dot(down) != 0 {
+                        continue;
+                    }
+                    let mut iron = Grid::flat(0);
+                    for p in [neck, base, neck - arm, neck + arm] {
+                        iron.set(p, Block::IRON_BLOCK);
+                    }
+                    iron.set(head, pumpkin.with_facing(Facing::North));
+                    let pattern = pattern_at(&iron, head).unwrap();
+                    assert_eq!(spawn_feet(&pattern), (MobKind::IronGolem, std::f32::consts::FRAC_PI_2, feet));
+                    for corner in [head - arm, head + arm, base - arm, base + arm] {
+                        iron.set(corner, Block::WATER);
+                        assert!(pattern_at(&iron, head).is_none(), "blocked corner {corner} for {down}, {arm}");
+                        iron.set(corner, Block::AIR);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn competing_patterns_use_snow_first_then_java_origin_and_direction_order() {
+        let mut g = Grid::flat(0);
+        let head = IVec3::new(0, 5, 0);
+        g.set(head, Block::CARVED_PUMPKIN);
+        for down in [IVec3::Y, IVec3::NEG_Y] {
+            let neck = head + down;
+            for at in [neck, neck + down, neck + IVec3::X, neck - IVec3::X, neck + IVec3::Z, neck - IVec3::Z] {
+                g.set(at, Block::IRON_BLOCK);
+            }
+        }
+        // With the origin east of the pumpkin, north-facing patterns
+        // (body above the pumpkin) precede south-facing ones.
+        let Some(Pattern::Iron { cells, .. }) = pattern_at(&g, head) else { panic!() };
+        assert_eq!(cells[2], head + IVec3::Y * 2);
+        assert!(cells.contains(&(head + IVec3::Y + IVec3::X)), "east origin precedes south");
+        for down in [IVec3::NEG_Z, IVec3::Z] {
+            g.set(head + down, Block::SNOW);
+            g.set(head + down * 2, Block::SNOW);
+        }
+        let Some(Pattern::Snow { cells, .. }) = pattern_at(&g, head) else { panic!() };
+        assert_eq!(cells[2], head + IVec3::Z * 2);
     }
 
     #[test]
