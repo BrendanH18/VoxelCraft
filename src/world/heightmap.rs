@@ -154,7 +154,7 @@ mod tests {
             ids.dedup();
             assert_eq!(ids.len(), count, "{tag:?}");
             let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-            for byte in ids.iter().flat_map(|id| id.bytes().chain([b'\n'])) {
+            for byte in ids.iter().flat_map(|id| id.bytes().chain(std::iter::once(b'\n'))) {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
             assert_eq!(hash, expected, "{tag:?}");
