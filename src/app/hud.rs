@@ -974,20 +974,48 @@ fn item_cooldown(vitals: &survival::Vitals, shield: f32, stack: &Stack) -> f32 {
     own.max(vitals.cooldowns.share(stack)).clamp(0.0, 1.0)
 }
 
-/// The player's slots in an open inventory use the same model and timer as
-/// the hotbar. Other icons (recipes, tabs, etc.) don't represent held items.
-pub(super) fn draw_player_slot(
-    ui: &mut Ui,
-    (x, y): (f32, f32),
-    stack: Stack,
-    counts: bool,
-    dial: crate::item::Dial,
-    used: Option<u16>,
-    session: &voxelcraft::session::PlayerSession,
-) {
-    draw_slot_model(ui, (x, y), stack, dial, used);
-    let cooldown = item_cooldown(&session.vitals, session.shield_cooldown_fraction(), &stack);
-    draw_decorations_with_cooldown(ui, x, y, stack, counts, cooldown);
+/// The player viewing a menu supplies the timers, even for a shared chest.
+pub(super) struct MenuItems<'a> {
+    pub session: &'a voxelcraft::session::PlayerSession,
+    pub container: Container,
+    pub dial: crate::item::Dial,
+}
+
+impl MenuItems<'_> {
+    fn cooldown(&self, slot: Option<SlotRef>, stack: &Stack) -> f32 {
+        // The catalogue, offers and recipe buttons are pictures. A mod
+        // can also use a chest slot as a picture or a button.
+        if matches!(
+            slot,
+            Some(SlotRef::Palette(_) | SlotRef::Trade(_) | SlotRef::CutRecipe(_) | SlotRef::LoomChoice(_))
+        ) {
+            return 0.0;
+        }
+        let cooldown = item_cooldown(&self.session.vitals, self.session.shield_cooldown_fraction(), stack);
+        if cooldown > 0.0
+            && let (Container::Mod(id), Some(SlotRef::Chest(i))) = (self.container, slot)
+            && !self.session.mod_menu_as(id).and_then(|m| m.rule(i)).is_some_and(|rule| rule.may_pickup())
+        {
+            return 0.0;
+        }
+        cooldown
+    }
+
+    /// Java 26.4.1's `SlotWidget` decorates the displayed stack, including
+    /// a drag preview. `extractFloatingItem` does the same for the cursor
+    /// (`slot` is `None`).
+    pub(super) fn draw(
+        &self,
+        ui: &mut Ui,
+        (x, y): (f32, f32),
+        slot: Option<SlotRef>,
+        stack: Stack,
+        counts: bool,
+        used: Option<u16>,
+    ) {
+        draw_slot_model(ui, (x, y), stack, self.dial, used);
+        draw_decorations_with_cooldown(ui, x, y, stack, counts, self.cooldown(slot, &stack));
+    }
 }
 
 fn draw_slot_model(ui: &mut Ui, (x, y): (f32, f32), stack: Stack, dial: crate::item::Dial, used: Option<u16>) {
@@ -1068,11 +1096,7 @@ fn draw_decorations_with_cooldown(ui: &mut Ui, x: f32, y: f32, stack: Stack, cou
         ui.rect(x + 2.0, y + 14.0, 13.0, 2.0, [0.0, 0.0, 0.0, 1.0]);
         ui.rect(x + 2.0, y + 14.0, w as f32, 1.0, [r, g, b, 1.0]);
     }
-    if cooldown > 0.0 {
-        let top = (16.0 * (1.0 - cooldown)).floor();
-        let height = (16.0 * cooldown).ceil();
-        ui.rect(x + 1.0, y + 1.0 + top, 16.0, height, [1.0, 1.0, 1.0, 127.0 / 255.0]);
-    }
+    draw_cooldown(ui, x, y, cooldown);
     if counts && stack.count > 1 {
         let digits = [b'0' + stack.count / 100, b'0' + stack.count / 10 % 10, b'0' + stack.count % 10];
         let start = if stack.count >= 100 {
@@ -1084,6 +1108,14 @@ fn draw_decorations_with_cooldown(ui: &mut Ui, x: f32, y: f32, stack: Stack, cou
         };
         let n = std::str::from_utf8(&digits[start..]).expect("decimal digits");
         ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, WHITE);
+    }
+}
+
+fn draw_cooldown(ui: &mut Ui, x: f32, y: f32, cooldown: f32) {
+    if cooldown > 0.0 {
+        let top = (16.0 * (1.0 - cooldown)).floor();
+        let height = (16.0 * cooldown).ceil();
+        ui.rect(x + 1.0, y + 1.0 + top, 16.0, height, [1.0, 1.0, 1.0, 127.0 / 255.0]);
     }
 }
 
@@ -1562,6 +1594,11 @@ impl Game {
         let (sw, sh) = ui.size();
         let hovered = self.slot_under_cursor();
         let mount = self.mount_screen();
+        let items = MenuItems {
+            session: &self.session,
+            container: self.body.container,
+            dial: self.dial_of(&self.session.player),
+        };
         for (r, x, y) in self.inventory_slots((sw, sh)) {
             // v0.18 Track 2: Java's slot frame, and the bigger frame of a
             // crafting or furnace result.
@@ -1599,30 +1636,23 @@ impl Game {
                 // v1.0 gap track 6: a hovered bundle holds up its selection.
                 let chosen = (hovered == Some(r)).then(|| self.bundle_selected_stack(r, &stack)).flatten();
                 if let Some(chosen) = chosen {
-                    let dial = self.dial_of(&self.session.player);
-                    super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
-                } else if matches!(r, SlotRef::Inventory(_) | SlotRef::Offhand) && dragged.is_none() {
-                    let used = self.used_slot_icon(r);
+                    super::bundles::draw_open_bundle(ui, x, y, stack, chosen, items.dial);
+                    draw_cooldown(ui, x, y, items.cooldown(Some(r), &stack));
+                } else if dragged.is_some_and(|(.., full)| *full)
+                    && !matches!(self.body.container, Container::Trading(_))
+                {
+                    // v1.0 second gap round R5: a share cut to the slot's
+                    // limit shows its count in yellow (`renderSlot`).
+                    items.draw(ui, (x, y), Some(r), stack, false, None);
+                    let n = stack.count.to_string();
+                    ui.text(x + 17.0 - Ui::text_width(&n), y + 9.0, &n, YELLOW);
+                } else {
+                    let used = if dragged.is_none() { self.used_slot_icon(r) } else { None };
+                    // Merchant and mod menu counts can be prices, even in Creative.
                     let counts = used.is_some()
                         || self.session.mode.is_survival()
                         || matches!(self.body.container, Container::Trading(_) | Container::Mod(_));
-                    let dial = self.dial_of(&self.session.player);
-                    draw_player_slot(ui, (x, y), stack, counts, dial, used, &self.session);
-                } else if matches!(self.body.container, Container::Trading(_)) {
-                    draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
-                } else if dragged.is_some_and(|(.., full)| *full) {
-                    // v1.0 second gap round R5: a share cut to the slot's
-                    // limit shows its count in yellow (`renderSlot`).
-                    draw_model(ui, x, y, stack, self.dial_of(&self.session.player));
-                    draw_decorations(ui, x, y, stack, false);
-                    let n = stack.count.to_string();
-                    ui.text(x + 17.0 - Ui::text_width(&n), y + 9.0, &n, YELLOW);
-                } else if matches!(self.body.container, Container::Mod(_)) {
-                    // v1.13 Track 4: its counts can be prices, so they show
-                    // in Creative too.
-                    draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
-                } else {
-                    self.stack_ui(ui, x, y, stack);
+                    items.draw(ui, (x, y), Some(r), stack, counts, used);
                 }
             }
             if self.shows_search()
@@ -1703,13 +1733,12 @@ impl Game {
         };
         // v1.9 Track 8: eased toward the keyboard focus while the keyboard is in use.
         if let Some(stack) = cursor {
-            let (x, y) = self.carried_origin(ui.scale);
-            self.stack_ui(ui, x, y, stack);
+            items.draw(ui, self.carried_origin(ui.scale), None, stack, self.session.mode.is_survival(), None);
         } else if let (Some(held), Some((_, 0))) = (self.session.inventory.cursor, &self.screen_mouse.preview) {
-            // v1.0 second gap round R5: a drag that uses the whole stack
-            // leaves the cursor's item with a yellow "0" (`render`).
+            // Keep the yellow "0" hint. Java 26.4.1's `extractCarriedItem`
+            // passes an empty stack at zero, so there are no decorations.
             let (x, y) = self.carried_origin(ui.scale);
-            draw_model(ui, x, y, held, self.dial_of(&self.session.player));
+            draw_model(ui, x, y, held, items.dial);
             ui.text(x + 17.0 - Ui::text_width("0"), y + 9.0, "0", YELLOW);
         }
     }
@@ -2195,6 +2224,100 @@ mod tests {
         assert_eq!(hands.len(), 1);
         let [_, top, _, bottom] = hands[0];
         assert_eq!(bottom - top, 4.0);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chest_drag_and_carried_stacks_keep_the_viewers_cooldown() {
+        use crate::app::clicks::ScreenDrag;
+        use crate::app::pad_menu::{Menu, Tab};
+        use crate::inventory::clicks::Drag;
+        use crate::world::block::Block;
+
+        let (mut game, dir) = crate::app::server::tests::open_test_server("chest-cooldowns");
+        game.server = None;
+        game.session.mode = GameMode::Survival;
+        game.session.inventory = Default::default();
+        game.session.player.pos = glam::DVec3::new(4.5, 64.0, 6.5);
+        let chest = glam::IVec3::new(4, 64, 4);
+        game.world.load_test_column(glam::IVec2::ZERO, 63);
+        assert!(game.world.set_block(chest, Block::CHEST));
+        let pearls = |n| Some(Stack::new(Item::ENDER_PEARL, n));
+        assert!(game.world.set_chest_slot(chest, 0, pearls(15)));
+        game.open_chest(chest);
+        game.cursor_px = (80.0, 60.0);
+        game.session.inventory.cursor = pearls(5);
+        game.session.vitals.pearl_cooldown = 0.5;
+        let (x, y, _) = game.panel((512.0, 256.0));
+        let y = y + game.search_h();
+        let stored = [x + 8.0, y + 27.0, x + 24.0, y + 35.0];
+        let carried = [72.0, 60.0, 88.0, 68.0];
+        assert_eq!(veils(|ui| game.slots_ui(ui, x, y)), [stored, carried]);
+
+        // The two shares are capped at 16 in the chest and uncapped in
+        // the inventory. The two pearls left on the cursor still cool.
+        game.screen_mouse.drag = Some(ScreenDrag {
+            button: winit::event::MouseButton::Left,
+            kind: Drag::Even,
+            slots: vec![SlotRef::Chest(0), SlotRef::Inventory(9)],
+        });
+        game.screen_mouse.preview = game.drag_preview();
+        let dragged = veils(|ui| {
+            game.slots_ui(ui, x, y);
+            let veil = ui.verts.iter().position(|v| v.color == [1.0, 1.0, 1.0, 127.0 / 255.0]).unwrap();
+            let yellow = ui.verts.iter().position(|v| v.color == YELLOW).unwrap();
+            assert!(veil < yellow, "the capped count must be on top");
+        });
+        let inventory = [x + 8.0, y + 95.0, x + 24.0, y + 103.0];
+        assert_eq!(dragged, [stored, inventory, carried]);
+        game.session.inventory.cursor = pearls(2);
+        game.screen_mouse.preview = game.drag_preview();
+        assert_eq!(veils(|ui| game.slots_ui(ui, x, y)), [stored, inventory], "empty cursor");
+
+        // The same chest and a copy of the cursor in the other view.
+        game.lan.profile = "Host".into();
+        game.virtual_pad("none");
+        let name = game.pads.names().next().unwrap().to_owned();
+        let menu = Menu::Items { tab: Tab::Chest(chest), col: 1, row: 0 };
+        let seat = |game: &Game| veils(|ui| game.pad_menu_ui(ui, &name, menu));
+        assert!(seat(&game).is_empty());
+        game.agents.players.get_mut(&name).unwrap().agent.session.vitals.pearl_cooldown = 0.25;
+        assert_eq!(seat(&game), [[176.0, 79.0, 192.0, 83.0], [200.0, 85.0, 216.0, 89.0]]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mod_menu_items_show_group_cooldowns_but_buttons_and_pictures_do_not() {
+        use voxelcraft::entity::PlayerId;
+        use voxelcraft::session::menus::{MenuSpec, Rule, Slot};
+
+        let (mut game, dir) = crate::app::server::tests::open_test_server("mod-menu-cooldowns");
+        game.server = None;
+        game.session.inventory = Default::default();
+        game.lan.profile = "Host".into();
+        game.virtual_pad("none");
+        let name = game.pads.names().next().unwrap().to_owned();
+        let id = game.agents.players[&name].id;
+        let stick = Stack::new(Item::STICK, 1);
+        let slots = Rule::ALL.map(|rule| Slot::new(rule, stick)).to_vec();
+        let spec = MenuSpec { owner: "shop".into(), name: "shop".into(), rows: 1, slots, ..Default::default() };
+        let menu = game.mod_menus.create(spec).unwrap();
+        game.open_mod_menu(id, menu).unwrap();
+        let seat = game.pad_menu(&name).unwrap();
+        let timers = &mut game.agents.players.get_mut(&name).unwrap().agent.session.vitals.cooldowns;
+        timers.start(&stick, 20);
+        timers.tick(0.75);
+        let items = veils(|ui| game.pad_menu_ui(ui, &name, seat));
+        assert_eq!(items, [[176.0, 97.0, 192.0, 101.0], [194.0, 97.0, 210.0, 101.0]]);
+
+        game.open_mod_menu(PlayerId::HOST, menu).unwrap();
+        game.session.vitals.cooldowns.start(&stick, 20);
+        let (x, y, _) = game.panel((512.0, 256.0));
+        let items = veils(|ui| game.slots_ui(ui, x, y));
+        assert_eq!(items, [[x + 8.0, y + 19.0, x + 24.0, y + 35.0], [x + 26.0, y + 19.0, x + 42.0, y + 35.0]]);
+        assert!(veils(|ui| game.stack_ui(ui, 0.0, 0.0, stick)).is_empty(), "decorative icons");
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

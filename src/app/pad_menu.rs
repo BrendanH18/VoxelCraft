@@ -17,7 +17,7 @@
 use glam::IVec3;
 
 use super::gui::{self, style};
-use super::hud::{SlotRef, draw_stack};
+use super::hud::{MenuItems, SlotRef, draw_stack};
 use super::tooltips::Tip;
 use super::{Container, Game};
 use crate::inventory::Stack;
@@ -1130,6 +1130,7 @@ impl Game {
             // the keyboard over it).
             Menu::Screens | Menu::Keys { .. } => return,
         };
+        let items = MenuItems { session: &bot.agent.session, container: tab.container(), dial };
         let crafts = if tab == Tab::Crafting { self.pad_crafts(name) } else { Vec::new() };
         let lists = self.pad_lists_with_crafts(name, tab, crafts.len());
         let palette = tab.palette(lists.catalogue);
@@ -1328,10 +1329,13 @@ impl Game {
                 if let Some(stack) = stack {
                     let pos = (x - 0.5, y - 0.5);
                     match cell {
-                        Slot::Ref(s @ (SlotRef::Inventory(_) | SlotRef::Offhand)) => {
-                            let index = if let SlotRef::Inventory(i) = s { Some(i) } else { None };
-                            let used = bot.hand.slot_icon(inv, bot.agent.selected, index);
-                            super::hud::draw_player_slot(ui, pos, stack, true, dial, used, &bot.agent.session);
+                        Slot::Ref(slot) => {
+                            let used = match slot {
+                                SlotRef::Inventory(i) => bot.hand.slot_icon(inv, bot.agent.selected, Some(i)),
+                                SlotRef::Offhand => bot.hand.slot_icon(inv, bot.agent.selected, None),
+                                _ => None,
+                            };
+                            items.draw(ui, pos, Some(slot), stack, true, used);
                         }
                         _ => draw_stack(ui, pos.0, pos.1, stack, true, dial),
                     }
@@ -1418,7 +1422,7 @@ impl Game {
                 self.bundle_tooltip_at(ui, stack, selected, &Tip::of_item(&stack, lines), (x + 18.0, y + 6.0), dial);
             }
             if let Some(held) = inv.cursor {
-                draw_stack(ui, x + 6.0, y + 6.0, held, true, dial);
+                items.draw(ui, (x + 6.0, y + 6.0), None, held, true, None);
             } else if stack.is_some_and(|s| voxelcraft::content::bundle::is_bundle(s.item)) {
                 // Its tooltip above names it.
             } else if let Some((e, level)) = clue {
