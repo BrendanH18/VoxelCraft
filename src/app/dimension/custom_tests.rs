@@ -442,6 +442,12 @@ fn capture_scene(f: &Folder, name: &str, installed: Arc<Installed>) -> Game {
     open(f, &options, false, installed)
 }
 
+/// The workshop's crystal stands in the chunk beside the player's, and the
+/// pack's commands need it loaded.
+fn load_crystal(game: &mut Game) {
+    super::reload_tests::load(game, DVec3::new(3., 64., 0.));
+}
+
 #[test]
 fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
     if !crate::app::isolated_pack_test() {
@@ -451,6 +457,7 @@ fn the_workshop_capture_reaches_the_switch_with_a_right_click() {
     workshop(&f);
     let mut game = capture_scene(&f, "workshop-lit", Arc::new(Installed::none()));
     let start = game.session.player.pos;
+    load_crystal(&mut game);
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
     // A combined --turn and --press must click from the actual pose.
@@ -1356,6 +1363,7 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     let mut game = capture_scene(&f, "split-workshop", installed.clone());
     assert_eq!(game.split.capture_dimension.unwrap().id(), "high_meadow:observatory");
     let start = game.session.player.pos;
+    load_crystal(&mut game);
     super::reload_tests::load(&mut game, start);
     game.apply_placements();
     arrive_at_observatory(&mut game);
@@ -1375,11 +1383,12 @@ fn a_pack_switch_and_a_mod_observatory_share_one_window_and_reopen_apart() {
     assert!((player.yaw - pose.1).abs() < 0.0001 && (player.pitch - pose.2).abs() < 0.0001);
     assert!(game.allow_commands);
     super::reload_tests::load(&mut game, pose.0);
-    game.mobs.entities.sync_chunk_entities(&mut game.world);
     game.virtual_pad("none");
     arrive_at_observatory(&mut game);
     assert_eq!(game.split.follow, ["Player2"]);
     stream_until_ready(&mut game);
+    // The crystal's chunk isn't the player's, so it may be the last to load.
+    game.mobs.entities.sync_chunk_entities(&mut game.world);
     assert_eq!(game.viewports().len(), 2);
     assert_eq!(check_observatory_guest(&mut game), id);
     let rim = IVec3::new(12, 73, 8);

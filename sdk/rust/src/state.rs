@@ -25,7 +25,7 @@ pub struct State(pub u16);
 /// }
 /// ```
 pub fn block_get(level: Level, pos: BlockPos) -> Option<State> {
-    u16::try_from(raw::block_get(level.number(), pos.into())).ok().map(State)
+    u16::try_from(raw::block_get(level.number()?, pos.into())).ok().map(State)
 }
 
 /// Puts a block at a place. True if that changed something, and `None` where
@@ -40,7 +40,7 @@ pub fn block_get(level: Level, pos: BlockPos) -> Option<State> {
 /// }
 /// ```
 pub fn block_set(level: Level, pos: BlockPos, state: State) -> Option<bool> {
-    match raw::block_set(level.number(), pos.into(), i32::from(state.0)) {
+    match raw::block_set(level.number()?, pos.into(), i32::from(state.0)) {
         0 => Some(false),
         1 => Some(true),
         _ => None,

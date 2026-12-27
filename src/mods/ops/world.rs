@@ -23,6 +23,7 @@ pub static GROUP: Group = Group {
         op("set_block", set_block),
         op("fill", fill),
         op("state_id", state_id).any_time(),
+        op("level_number", level_number).any_time(),
         op("block_data", block_data),
         op("set_block_data", set_block_data),
         op("biome", biome),
@@ -105,6 +106,13 @@ fn block(ctx: &mut Ctx, args: &Args) -> OpResult {
 fn state_id(ctx: &mut Ctx, args: &Args) -> OpResult {
     ctx.charge(BLOCK_READ_FUEL)?;
     Ok(values::read_block(&args.value("block")).map_err(|e| wrong("block", e))?.0.into())
+}
+
+/// `world.level_number {level}`: the number `block_get` and `block_set` use
+/// for a level while the game runs.
+fn level_number(ctx: &mut Ctx, args: &Args) -> OpResult {
+    ctx.charge(BLOCK_READ_FUEL)?;
+    Ok(crate::mods::runtime::level_number(args.level("level")?).into())
 }
 
 /// `world.set_block {level, pos, block, mode?, data?}`: whether anything

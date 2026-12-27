@@ -103,7 +103,7 @@ pub use random::{chance, random, random_below, random_float};
 pub use run::{Answer, Handlers, Outcome};
 pub use serde_json::{Value, json};
 pub use state::{State, block_get, block_set};
-pub use types::{Block, BlockPos, Face, Hand, Item, Level, Rotation, Uuid, Vec3};
+pub use types::{Block, BlockPos, CustomLevel, Face, Hand, Item, Level, Rotation, Uuid, Vec3};
 
 /// The version of the mod interface this crate speaks: `api` in `mod.json`.
 pub const API: i32 = 1;

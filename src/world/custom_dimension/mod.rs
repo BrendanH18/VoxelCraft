@@ -57,6 +57,15 @@ impl Custom {
     pub fn definition(self) -> &'static Definition {
         DEFINITIONS[usize::from(self.0)].get().expect("published dimension")
     }
+
+    /// The handle as a number, for mods to name a level by while the game runs.
+    pub(crate) fn index(self) -> u16 {
+        self.0
+    }
+
+    pub(crate) fn from_index(index: u16) -> Option<Self> {
+        DEFINITIONS.get(usize::from(index))?.get().map(|_| Self(index))
+    }
 }
 
 static DEFINITIONS: [OnceLock<Box<Definition>>; CAPACITY + DORMANT] = [const { OnceLock::new() }; CAPACITY + DORMANT];

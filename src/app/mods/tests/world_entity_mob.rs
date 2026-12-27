@@ -357,6 +357,7 @@ const REQUESTS: &[(&str, &[&str])] = &[
     ("world.set_block", &["level", "pos", "block", "mode", "data"]),
     ("world.fill", &["level", "from", "to", "block", "mode", "filter"]),
     ("world.state_id", &["block"]),
+    ("world.level_number", &["level"]),
     ("world.block_data", &["level", "pos", "as"]),
     ("world.set_block_data", &["level", "pos", "data"]),
     ("world.biome", &["level", "pos"]),
@@ -525,6 +526,22 @@ fn odd_requests_leave_the_game_running_and_the_world_whole() {
             // Those that must be there mostly are.
             if n <= least || dice.below(3) > 0 {
                 request[*arg] = odd(&mut dice, arg, at, &ids);
+            }
+        }
+        // Few blocks keep data, so half the time one is put there first.
+        if name == "world.set_block_data" && (i / REQUESTS.len()).is_multiple_of(2) {
+            let chest =
+                json!({"op": "world.set_block", "level": request["level"], "pos": request["pos"], "block": "chest"});
+            let _ = run(&mut game, chest);
+        }
+        // Most of the mobs those requests know of are soon dead, so half the
+        // time these get living ones.
+        if matches!(name, "entity.ride" | "mob.intent") && (i / REQUESTS.len()).is_multiple_of(2) {
+            for (arg, mob) in [("entity", "pig"), ("vehicle", "horse")] {
+                if takes.contains(&arg) {
+                    let summon = json!({"op": "entity.summon", "level": HERE, "pos": stand, "type": mob});
+                    request[arg] = run(&mut game, summon).unwrap_or_default();
+                }
             }
         }
         let shown = request.to_string();

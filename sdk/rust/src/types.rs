@@ -1,16 +1,17 @@
 //! Blocks, items, places, levels and players, in the forms events and
 //! operations use.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::{Add, Mul, Sub};
 use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::Error;
+use crate::{Error, raw};
 
 /// A block with its properties.
 ///
@@ -364,28 +365,68 @@ pub enum Hand {
     Off,
 }
 
-/// One of the world's three levels.
+/// One of the world's levels: the game's own three, or one that a data pack
+/// or a player made.
 ///
 /// ```
 /// use voxelcraft_mod::{Level, json};
 /// assert_eq!(json!(Level::Nether), json!("minecraft:the_nether"));
+///
+/// let rooms: Level = "workshop:rooms/blue_floor".parse().unwrap();
+/// assert_eq!(rooms.id(), "workshop:rooms/blue_floor");
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
     /// `minecraft:overworld`
     #[default]
-    #[serde(rename = "minecraft:overworld")]
     Overworld,
     /// `minecraft:the_nether`
-    #[serde(rename = "minecraft:the_nether")]
     Nether,
     /// `minecraft:the_end`
-    #[serde(rename = "minecraft:the_end")]
     End,
+    /// Any other, made by parsing its id.
+    Custom(CustomLevel),
+}
+
+/// The id of a level that isn't one of the game's own: [`Level::Custom`].
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CustomLevel(&'static str);
+
+impl fmt::Debug for CustomLevel {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Debug::fmt(self.0, f)
+    }
+}
+
+impl CustomLevel {
+    /// Each id is kept once for as long as the mod runs, so a level is as
+    /// cheap to copy as a number. A world has few.
+    fn named(id: &str) -> CustomLevel {
+        static IDS: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+        let mut ids = IDS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = ids.get(id) {
+            return CustomLevel(known);
+        }
+        let kept: &'static str = Box::leak(id.into());
+        ids.insert(kept);
+        CustomLevel(kept)
+    }
+
+    /// The game's number for it, asked once. `None` if there is no such level.
+    fn number(self) -> Option<i32> {
+        static NUMBERS: Mutex<BTreeMap<&'static str, i32>> = Mutex::new(BTreeMap::new());
+        let mut numbers = NUMBERS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&n) = numbers.get(self.0) {
+            return Some(n);
+        }
+        let n = raw::level_number(self.0)?;
+        numbers.insert(self.0, n);
+        Some(n)
+    }
 }
 
 impl Level {
-    /// All three.
+    /// The game's own three.
     pub const ALL: [Level; 3] = [Level::Overworld, Level::Nether, Level::End];
 
     /// Its id, such as `minecraft:overworld`.
@@ -394,17 +435,53 @@ impl Level {
             Level::Overworld => "minecraft:overworld",
             Level::Nether => "minecraft:the_nether",
             Level::End => "minecraft:the_end",
+            Level::Custom(level) => level.0,
         }
     }
 
-    pub(crate) const fn number(self) -> i32 {
-        self as i32
+    /// What [`block_get`](crate::block_get) and
+    /// [`block_set`](crate::block_set) name it by.
+    pub(crate) fn number(self) -> Option<i32> {
+        match self {
+            Level::Overworld => Some(0),
+            Level::Nether => Some(1),
+            Level::End => Some(2),
+            Level::Custom(level) => level.number(),
+        }
     }
 }
 
 impl fmt::Display for Level {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(self.id())
+    }
+}
+
+impl FromStr for Level {
+    type Err = Error;
+
+    /// Reads a whole id, such as `minecraft:the_end`. Whether the world has
+    /// such a level only shows when it is used.
+    fn from_str(id: &str) -> Result<Level, Error> {
+        if let Some(level) = Level::ALL.into_iter().find(|l| l.id() == id) {
+            return Ok(level);
+        }
+        match id.split_once(':') {
+            Some((space, path)) if !space.is_empty() && !path.is_empty() => Ok(Level::Custom(CustomLevel::named(id))),
+            _ => Err(Error::new(format!("\"{id}\" is no level's id"))),
+        }
+    }
+}
+
+impl Serialize for Level {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for Level {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Level, D::Error> {
+        String::deserialize(d)?.parse().map_err(D::Error::custom)
     }
 }
 

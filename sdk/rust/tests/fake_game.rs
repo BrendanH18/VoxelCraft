@@ -330,8 +330,8 @@ fn forms_read_what_the_game_writes() {
         assert!(bad.parse::<Uuid>().is_err(), "{bad}");
     }
     assert_eq!(ALEX.to_uppercase().parse::<Uuid>(), ALEX.parse());
-    for (i, level) in Level::ALL.into_iter().enumerate() {
-        assert_eq!((json!(level), level as usize), (json!(level.id()), i));
+    for level in Level::ALL {
+        assert_eq!(json!(level), json!(level.id()));
     }
 }
 
