@@ -1166,6 +1166,64 @@ fn a_spear_asks_mods_before_attacking_a_dragon() {
 }
 
 #[test]
+fn a_dragon_hurt_veto_prevents_spear_wear_and_allows_a_charge_retry() {
+    use voxelcraft::entity::dragon::{Fight, MAX_HEALTH};
+    for in_fight in [true, false] {
+        for charge in [true, false] {
+            let events = json!({"events": ["before.entity.hurt", "entity.hurt"]});
+            let mut p = Play::new("dragon-veto", events, &["before.entity.hurt"]);
+            p.ready_spear();
+            let feet = p.feet(Who::Host);
+            p.look(Who::Host, feet + DVec3::new(0., 1.62, -3.));
+            let speed = DVec3::NEG_Z * 10.;
+            p.host.session.player.vel = speed;
+            let e = &mut p.host.mobs.entities;
+            e.wild_dragons.spawn(feet + DVec3::new(0., 2., -10.), 180.);
+            if in_fight {
+                let mut fight = Fight::new(&crate::world::end::EndGen::new(5));
+                fight.dragon = Some(e.wild_dragons.dragons.pop().unwrap().dragon);
+                e.fight = Some(fight);
+            }
+            e.tell_mods(false);
+            let health = |p: &Play| {
+                let e = &p.host.mobs.entities;
+                if in_fight {
+                    e.fight.as_ref().unwrap().dragon.as_ref().unwrap().health
+                } else {
+                    e.wild_dragons.dragons[0].dragon.health
+                }
+            };
+            if charge {
+                p.start_charge();
+            } else {
+                p.jab();
+            }
+            let heard = p.heard();
+            assert_eq!(names(&heard), ["before.entity.hurt"], "fight={in_fight}, charge={charge}");
+            assert_eq!(heard[0]["type"], "minecraft:ender_dragon");
+            assert_eq!(health(&p), MAX_HEALTH);
+            let s = &p.host.session;
+            assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+            assert_eq!(s.player.vel, speed);
+            assert!(s.player.sprinting);
+            assert_eq!(s.ticks_since_kinetic_hit(), None);
+            if charge {
+                p.allow("before.entity.hurt");
+                p.charge_tick();
+                assert_eq!(names(&p.heard()), ["before.entity.hurt", "entity.hurt"]);
+                assert!(health(&p) < MAX_HEALTH);
+                assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
+                assert_eq!(p.host.session.ticks_since_kinetic_hit(), Some(0));
+                p.host.session.player.vel = speed;
+                p.charge_tick();
+                assert!(p.heard().is_empty());
+                assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn dropping_and_picking_up_items() {
     let events = json!({"events": [
         "before.item.dropped", "item.dropped", "before.item.picked_up", "item.picked_up"

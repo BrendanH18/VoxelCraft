@@ -100,6 +100,9 @@ impl Entities {
             if let Some(d) = self.fight.as_mut().and_then(|f| f.dragon.as_mut()) {
                 d.meet_mods(&self.mods, level);
             }
+            for wild in &mut self.wild_dragons.dragons {
+                wild.dragon.meet_mods(&self.mods, level);
+            }
         }
         self.tell_mob_deaths();
         for i in 0..self.mobs.len() {

@@ -1660,23 +1660,26 @@ impl Targets<'_> {
     /// (`hurtServer`'s result: arrows bounce off a perched or dying
     /// dragon). Any hit breaks an End crystal.
     pub fn strike(&mut self, hit: Hit, blow: Blow, by: Option<PlayerId>) -> bool {
+        self.try_strike(hit, blow, by).unwrap_or(false)
+    }
+
+    /// A mod veto cancels the entire attack, including any effects of
+    /// contact that would still apply to an ordinary failed damage roll.
+    pub(super) fn try_strike(&mut self, hit: Hit, blow: Blow, by: Option<PlayerId>) -> Option<bool> {
         let blow = Blow { by, ..blow };
         match hit {
             Hit::Crystal(id) => {
                 let other = blow.blame.map_or(CrystalBlow::Other, CrystalBlow::Mob);
                 let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: blow.creative });
-                self.crystals.hit(id, blow)
+                Some(self.crystals.hit(id, blow))
             }
-            Hit::Dragon(_) | Hit::Wild(..) => {
-                let landed = self.dragon(hit).is_some_and(|d| d.phase != Phase::Dying)
-                    && match hit {
-                        Hit::Wild(id, part) => self.wild.strike(id, part, blow),
-                        _ => self.fight.as_deref_mut().is_some_and(|f| f.strike(hit, blow)),
-                    };
+            Hit::Dragon(part) | Hit::Wild(_, part) => {
+                let Some(dragon) = self.dragon(hit) else { return Some(false) };
+                let landed = dragon.try_hurt(part, blow)?;
                 if let Some(by) = by.filter(|_| landed) {
-                    self.credit(hit, by);
+                    dragon.credit = Some((by, dragon.ticks));
                 }
-                landed
+                Some(landed)
             }
         }
     }
@@ -2088,6 +2091,10 @@ impl Dragon {
     /// not whether it took health: only a player's hits and explosions do.
     /// Nothing lands on a dying dragon or through its fire immunity.
     pub(super) fn hurt(&mut self, part: Part, blow: Blow) -> bool {
+        self.try_hurt(part, blow).unwrap_or(false)
+    }
+
+    fn try_hurt(&mut self, part: Part, blow: Blow) -> Option<bool> {
         use crate::simulation::damage::{DamageTag, DamageType};
         if self.map_data.has(super::flags::Flag::Invulnerable)
             && !blow.creative
@@ -2096,17 +2103,17 @@ impl Dragon {
             || self.phase == Phase::Dying
             || self.health <= 0.0
         {
-            return false;
+            return Some(false);
         }
         let damage = if blow.perch_proof && self.phase.deflects_arrows() { 0.0 } else { blow.damage };
         if part_damage(part, damage) < 0.01 {
-            return false;
+            return Some(false);
         }
         if blow.player || blow.explosion {
             // v1.13 Track 5: a mod is asked about what would take health.
             let waits = self.immune.0 > 0 && part_damage(part, damage) <= self.immune.1;
             if !waits && self.mods_refuse_blow(blow) {
-                return false;
+                return None;
             }
             let before = self.health;
             if self.hurt_by(part, damage, true) {
@@ -2117,7 +2124,7 @@ impl Dragon {
                 self.slain = Some((blow.by, blow.by.or(credit.map(|(player, _)| player))));
             }
         }
-        true
+        Some(true)
     }
 
     /// v1.4 Track 5: `/kill`: it dies where it is.

@@ -4245,17 +4245,21 @@ impl Entities {
     /// [`Entities::strike`] by a player who may be in Creative (whose hits
     /// get through the ritual crystals' invulnerability).
     pub fn strike_as(&mut self, hit: dragon::Hit, damage: f32, by: PlayerId, creative: bool) -> bool {
-        match hit {
-            dragon::Hit::Crystal(id) => self.crystals.hit(id, crystal::Blow::Player { id: by, creative }),
-            _ => {
-                let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
-                dragon::Targets { fight, wild, crystals }.strike(
-                    hit,
-                    dragon::Blow { creative, ..dragon::Blow::melee(damage) },
-                    Some(by),
-                )
-            }
-        }
+        self.try_strike_as(hit, damage, by, creative).unwrap_or(false)
+    }
+
+    /// Like [`Self::strike_as`], retaining a mod's veto as `None` for
+    /// weapons whose contact effects are independent of damage.
+    pub(crate) fn try_strike_as(
+        &mut self,
+        hit: dragon::Hit,
+        damage: f32,
+        by: PlayerId,
+        creative: bool,
+    ) -> Option<bool> {
+        let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
+        let blow = dragon::Blow { creative, ..dragon::Blow::melee(damage) };
+        dragon::Targets { fight, wild, crystals }.try_strike(hit, blow, Some(by))
     }
 
     /// v0.16 Track G: `EndCrystalItem.useOn` on the block `clicked`. Places

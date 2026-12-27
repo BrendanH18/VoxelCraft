@@ -296,10 +296,17 @@ impl PlayerSession {
             if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
                 continue;
             }
-            self.weapons.remember_stabbed(target);
             let held = self.inventory.get(slot);
-            let hurt = contact.damage
-                && entities.strike_as(body, contact.amount + spear_bonus(held), self.id, self.mode.is_creative());
+            let hurt = if contact.damage {
+                let damage = contact.amount + spear_bonus(held);
+                let Some(hurt) = entities.try_strike_as(body, damage, self.id, self.mode.is_creative()) else {
+                    continue;
+                };
+                hurt
+            } else {
+                false
+            };
+            self.weapons.remember_stabbed(target);
             if hurt || contact.knockback {
                 affected = affected.saturating_add(1);
                 sprint_cancelled |= contact.knockback;

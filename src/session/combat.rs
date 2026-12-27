@@ -1103,7 +1103,7 @@ impl PlayerSession {
         // v1.0 gap Track 2d: the dragon's parts in reach (`EnderDragonPart`
         // is pickable): `stabAttack` hurts them with the spear's damage and
         // its Sharpness (`hurtOrSimulate`, the dragon's part damage), and its
-        // knockback lands too, so a stab always counts.
+        // knockback still counts unless a mod cancels the attack.
         for hit in entities.spear_dragon_parts(world, eye, look, range, along, block) {
             // PiercingWeapon calls stabAttack on each part it reaches.
             if self.mods.is_on() {
@@ -1114,7 +1114,9 @@ impl PlayerSession {
             }
             let held = self.inventory.get(slot);
             let damage = base + super::weapons::spear_bonus(held) * strength;
-            entities.strike_as(hit, damage, self.id, self.mode.is_creative());
+            if entities.try_strike_as(hit, damage, self.id, self.mode.is_creative()).is_none() {
+                continue;
+            }
             hits = hits.saturating_add(1);
             let extra = self.melee_knockback(held, false);
             tool_broken = self.after_stab(slot, true, extra).or(tool_broken);
