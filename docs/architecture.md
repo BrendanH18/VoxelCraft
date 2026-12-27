@@ -101,8 +101,8 @@ changed blocks, live fire delays and the state the level file held for
 chunks that are no longer loaded. A fire snapshot carries its save
 generation so it can survive an interrupted write of the level file.
 The I/O thread then writes the level file with the loaded chunks' state
-and their names
-(`region_chunks`). Worlds without a region store (tests, benchmarks, LAN
+and their coordinates in `region_chunks`.
+Worlds without a region store (tests, benchmarks, LAN
 replicas) keep unloaded chunks in memory, as before.
 
 Chunk files (`chunks.bin`, before 1.0, and the blocks inside region

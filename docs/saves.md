@@ -87,8 +87,8 @@ queued one. At most 4096 chunks wait; past that the game waits for the
 disk. Autosaves queue changed blocks and refresh running fire delays
 even when the fire's age has stayed the same. The I/O thread writes
 the level files after every record queued before them, so a level file
-never names a record that isn't on disk. Every save first brings back the entities of chunks that
-loaded since the last game tick (streaming goes on while the game is
+never names a record that isn't on disk. Every save first brings back
+the entities of chunks that loaded since the last game tick (streaming goes on while the game is
 paused), so the level file that now holds those chunks holds their
 entities. Quitting, changing dimension, `/save` and the LAN host's
 save wait until everything is written before the world closes. A failed
@@ -137,8 +137,8 @@ delay list. A snapshot as recent as the level file, or a newer one
 from an interrupted save, can restore the correct delays. Older records
 without this property keep the existing missing-tick repair.
 
-The optional `bubble_edges`
-field in the level or a chunk record remembers a bubble column waiting
+The optional `bubble_edges` field in the level or a chunk record
+remembers a bubble column waiting
 for the next chunk above or below. Each `x,y,z,mask` entry identifies
 the start of a row and which of its 32 cells still need a check. A
 vertical bar separates entries. The field disappears once the work is
