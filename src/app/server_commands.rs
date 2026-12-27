@@ -232,6 +232,9 @@ impl Game {
         if let Some((max_players, function_level)) = limits {
             server.max_players = Some(max_players);
             server.function_level = function_level;
+        } else if self.lan.host.is_some() {
+            // Include the host, as the LAN advertisement does.
+            server.max_players = Some(voxelcraft::lan::MAX_PLAYERS);
         }
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);

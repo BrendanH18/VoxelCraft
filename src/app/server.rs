@@ -1026,9 +1026,14 @@ pub(super) mod tests {
     /// on a free local port.
     #[track_caller]
     pub(in crate::app) fn open_test_server(name: &str) -> (Game, PathBuf) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Two tests may exercise the same scenario concurrently. A label
+        // and the process id alone would make them clear each other's saves.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let run = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-servers")
-            .join(format!("{name}-{}", std::process::id()));
+            .join(format!("{name}-{}-{run}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         (start_test_server(&dir), dir)
     }
@@ -2303,7 +2308,16 @@ pub(super) mod tests {
         game.server = None;
         game.lan.profile = "Host".into();
         let reply = game.run_server_command(None, PermissionLevel::All, "/list");
-        assert_eq!(reply.feedback, ["There are 3 of a max of 8 players online: Host, Alex, Zed"]);
+        assert_eq!(reply.feedback, ["There are 3 of a max of 9 players online: Host, Alex, Zed"]);
+        for i in 0..6 {
+            let name = format!("Guest{i}");
+            game.agents.insert(name.clone(), Agent::new(game.session.player.pos));
+            let bot = game.agents.players.get_mut(&name).unwrap();
+            bot.active = true;
+            bot.lan_guest = true;
+        }
+        let reply = game.run_server_command(None, PermissionLevel::All, "/list uuids");
+        assert!(reply.feedback[0].starts_with("There are 9 of a max of 9 players online: Host ("), "{reply:?}");
         drop(game);
         let _ = std::fs::remove_dir_all(&dir);
     }

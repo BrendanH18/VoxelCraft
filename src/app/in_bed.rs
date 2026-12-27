@@ -286,7 +286,7 @@ mod tests {
     /// stays the draft.
     #[test]
     fn the_beds_chat_has_what_was_left_unsent() {
-        let (mut game, dir) = crate::app::server::tests::open_test_server("bed-draft");
+        let (mut game, dir) = crate::app::server::tests::open_test_server("bed-chat-unsent");
         game.settings.chat.drafts = true;
         game.open_console(true);
         game.console.input = "hello".into();

@@ -1632,7 +1632,7 @@ impl Game {
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
                         // A dedicated server's `max-players` is checked in
                         // `admit_guest` (v1.11 Track 2).
-                        if self.server.is_none() && joined >= 8 {
+                        if self.server.is_none() && joined + 1 >= voxelcraft::lan::MAX_PLAYERS {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;

@@ -1141,7 +1141,9 @@ impl Game {
             bot.agent.session.sleeping = None;
             bot.view.arrive();
             if let Some(reply) = bot.reply.take() {
-                let _ = reply.send(json!({"ok":false,"error":"host changed dimension; observe before continuing"}));
+                let _ = reply.send(json!({
+                    "version": VERSION, "ok": false, "error": "host changed dimension; observe before continuing"
+                }));
             }
         }
     }
@@ -1149,6 +1151,8 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn the_catalog_lists_javas_creative_tabs() {
         let tabs = super::catalog_reply("tabs").unwrap();
@@ -1170,7 +1174,29 @@ mod tests {
         assert!(voxelcraft::agent::Command::parse("hotbar load 10").is_err());
     }
 
-    use super::*;
+    #[test]
+    fn host_travel_interrupts_a_timed_action_with_a_versioned_reply() {
+        use crate::app::server::tests::{open_test_server, start_cli_request};
+
+        let (mut game, dir) = open_test_server("cli-host-travel");
+        game.server = None;
+        game.agents.insert("Agent".into(), Agent::new(game.session.player.pos));
+        let response = start_cli_request(&mut game, "wait 40");
+        let bot = game.agents.players.get_mut("Agent").unwrap();
+        assert!(bot.reply.is_some());
+        assert_eq!(bot.agent.remaining, 40);
+        bot.follows_host = true;
+        game.relocate_agents();
+        let reply = response();
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["version"], VERSION);
+        assert_eq!(reply["error"], "host changed dimension; observe before continuing");
+        assert!(game.agents.players["Agent"].reply.is_none());
+        assert_eq!(game.agents.players["Agent"].agent.remaining, 0);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn debug_stick_cli_click_checks_current_access_and_replies_once() {
         use crate::app::server::tests::{cli_request, open_test_server, start_cli_request};
