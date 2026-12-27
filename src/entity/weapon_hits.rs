@@ -194,9 +194,6 @@ impl Entities {
         use crate::enchant::Enchantment;
 
         let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return Some(Stabbed::default()) };
-        if target.allay.as_ref().is_some_and(|s| s.player == Some(stab.owner)) {
-            return Some(Stabbed::default());
-        }
         let (kind, pos, old_health) = (target.kind, target.pos, target.health);
         let enchants = stab.held.map_or(Default::default(), |s| s.active_enchants());
         let magic = crate::weapons::melee_enchantment_bonus(enchants, kind) * stab.strength;
@@ -231,6 +228,10 @@ impl Entities {
             dismounted = true;
         }
         out.affected = out.hurt || stab.knockback || dismounted;
+        if out.affected {
+            // Player.stabAttack calls setLastHurtMob even on a shove alone.
+            self.animals_owner_attack(index, stab.owner);
+        }
         if out.hurt {
             // Player.itemAttackInteraction runs victim equipment effects
             // before the attacking stack's effects, only on wasHurt.
@@ -269,6 +270,11 @@ impl Entities {
         use crate::simulation::damage::{Cause, DamageTag};
 
         let mob = &mut self.mobs[index];
+        // Allay.hurtServer refuses its liked player's damage. The allay
+        // remains a valid target for the spear's pushes and dismount.
+        if mob.allay.as_ref().is_some_and(|s| s.player == Some(stab.owner)) {
+            return Some((None, false));
+        }
         // Creaking.hurtServer accepts the first hit on a heart's protector
         // without losing health, then refuses hits for its eight-tick animation.
         if mob.creaking.as_ref().is_some_and(|s| s.home.is_some() && s.hit_cooldown > 0.0) {
@@ -292,7 +298,6 @@ impl Entities {
             if refused {
                 return None;
             }
-            self.animals_owner_attack(index, stab.owner);
             if let Some(push) = hurt {
                 self.stab_push(index, stab, damage, push, false);
             }
@@ -301,7 +306,6 @@ impl Entities {
         if mob.refused_by_mods(damage, cause.kind.id(), cause.by) {
             return None;
         }
-        self.animals_owner_attack(index, stab.owner);
         self.guardian_spikes(index, stab.owner);
         self.mobs[index].hit_cause = Some(cause);
         self.mobs[index].blow = Some(Blow { weapon: stab.held, ..Blow::new(cause.kind.id(), "player") });

@@ -797,6 +797,30 @@ fn a_spear_still_pushes_on_hurt_cooldown_and_during_the_withers_charge() {
 }
 
 #[test]
+fn a_liked_players_spear_pushes_the_allay_without_hurting_or_igniting_it() {
+    for charging in [false, true] {
+        for liked in [false, true] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(
+                weapons::spear(Tier::Wood),
+                &[(Enchantment::Knockback, 1), (Enchantment::FireAspect, 1)],
+            ));
+            let i = spawn(&mut e, MobKind::Allay, 7.5, 4.5);
+            e.mobs[i].pos.y = s.player.eye().y - e.mobs[i].shape().height * 0.5;
+            let allay = e.mobs[i].allay.as_mut().unwrap();
+            allay.liked = Some(Stack::new(Item::STICK, 1));
+            allay.player = Some(if liked { s.id } else { PlayerId(9) });
+            stab(&mut s, &w, &mut e, charging, 6.0);
+            assert_eq!(e.mobs[i].health < MobKind::Allay.max_health(), !liked);
+            assert_eq!(e.mobs[i].burning, !liked);
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+            near(mob_motion(&e, i), DVec3::new(knockback::DEFAULT_STRENGTH / 2.0 + 0.5, 0.4, 0.0), 1e-9, "allay");
+            near(s.player.vel, DVec3::X * (6.0 * 0.6 * 0.6), 1e-9, "attacker");
+        }
+    }
+}
+
+#[test]
 fn a_damage_only_spear_charge_has_no_hurt_push() {
     let (w, mut s, mut e) = scene();
     s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::Knockback, 2)]));
