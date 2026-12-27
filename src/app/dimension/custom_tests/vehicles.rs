@@ -285,13 +285,13 @@ fn cross_levels(reopen_during_trip: bool) {
     assert!(game.owed_portals.is_empty());
     assert!(!game.update_arrival());
     assert!(game.portal_arrivals.is_empty() && game.carried_vehicle.is_none());
-    let check = |game: &Game| {
+    let check = |game: &mut Game| {
         assert_eq!(game.dimension, Dimension::Nether);
+        let key = crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY;
+        assert!(game.dimension_props().contains_key(key), "the new boat still has a saved fence lookup");
         let e = &game.mobs.entities;
         let boat = e.cart(game.session.player.vehicle.unwrap()).unwrap();
         assert_eq!((boat.uuid, boat.rider, boat.leash), (ids[0], Some(PlayerId::HOST), None));
-        let key = crate::entity::portal_travel::PORTAL_BOAT_LEASHES_KEY;
-        assert!(game.dimension_props().contains_key(key), "the new boat still has a saved fence lookup");
         assert_eq!((boat.passengers, boat.portal_cooldown), (2, 10));
         assert!(boat.seat_for(PlayerId::HOST).unwrap().abs_diff_eq(game.session.player.pos, 1e-5));
         let cow = e.mobs.iter().find(|m| m.uuid == ids[1]).unwrap();
@@ -300,14 +300,14 @@ fn cross_levels(reopen_during_trip: bool) {
         assert_eq!(chicken.riding, Some(MOB_VEHICLE | cow.uid));
         assert_eq!((e.minecarts.len(), e.mobs.len()), (1, 3));
     };
-    check(&game);
+    check(&mut game);
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
     let mut game = start(&["--profile", "Host"]);
     game.world.load_test_column(IVec2::ZERO, 63);
     game.mobs.entities.sync_chunk_entities(&mut game.world);
-    check(&game);
+    check(&mut game);
     let end = game.open_level(Dimension::End);
     game.with_level(end, |g| {
         g.world.load_test_column(IVec2::ZERO, 63);
