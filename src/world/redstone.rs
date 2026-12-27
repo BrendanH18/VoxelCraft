@@ -529,9 +529,21 @@ impl World {
         }
     }
 
+    /// ShulkerBoxBlock.getShape uses the block entity's current progress:
+    /// a raised lid extends beyond the unit cube, so it no longer conducts.
+    #[inline]
+    pub(crate) fn redstone_conductor_at(&self, p: IVec3, b: Block) -> bool {
+        conductor(b) && (!super::shulker_box::owns(b.0) || self.shulker_lid(p, 1.0) == 0.0)
+    }
+
+    #[inline]
+    pub(super) fn conducts(&self, p: IVec3) -> bool {
+        self.get_block(p).is_some_and(|b| self.redstone_conductor_at(p, b))
+    }
+
     pub(super) fn signal_from(&self, p: IVec3, toward: IVec3, wires: bool) -> u8 {
         let direct = self.emitted_signal(p, toward, false, wires);
-        if !self.get_block(p).is_some_and(conductor) {
+        if !self.conducts(p) {
             return direct;
         }
         SIDES.into_iter().map(|d| self.emitted_signal(p + d, -d, true, wires)).max().unwrap_or(0).max(direct)
@@ -548,7 +560,10 @@ impl World {
     /// 0 absent, 1 flat connection, 2 wire climbing a solid side.
     /// Java completes isolated/single-ended wires to crosses/straight lines.
     pub fn wire_connections(&self, p: IVec3) -> [u8; 4] {
-        r::connections(|d| self.get_block(p + d).unwrap_or(Block::AIR))
+        r::connections_with(
+            |d| self.get_block(p + d).unwrap_or(Block::AIR),
+            |d, b| self.redstone_conductor_at(p + d, b),
+        )
     }
 
     fn wire_target(&self, p: IVec3) -> u8 {
@@ -559,9 +574,8 @@ impl World {
         let mut adjacent = 0;
         for f in Facing::ALL {
             let q = p + f.offset();
-            let n = self.get_block(q).unwrap_or(Block::AIR);
-            let step = if conductor(n) {
-                if self.get_block(p + IVec3::Y).is_some_and(conductor) { None } else { Some(q + IVec3::Y) }
+            let step = if self.conducts(q) {
+                if self.conducts(p + IVec3::Y) { None } else { Some(q + IVec3::Y) }
             } else {
                 Some(q - IVec3::Y)
             };
@@ -663,7 +677,7 @@ impl World {
         };
         if let Some(value) = signal(self, rear) {
             input = value;
-        } else if input < 15 && self.get_block(rear).is_some_and(conductor) {
+        } else if input < 15 && self.conducts(rear) {
             // `ComparatorBlock.getInputSignal`: through a conductor, the larger
             // of the block behind it and an item frame hung on its far side.
             let far = rear - facing.offset();
@@ -1838,7 +1852,7 @@ impl World {
         }
         for d in HORIZONTAL {
             let target = p + d;
-            if self.get_block(target).is_some_and(conductor) {
+            if self.conducts(target) {
                 self.check_corner_change_at(target + IVec3::Y);
             } else {
                 self.check_corner_change_at(target - IVec3::Y);
@@ -2635,6 +2649,52 @@ mod tests {
     }
 
     #[test]
+    fn a_powered_support_only_relays_through_a_conductor() {
+        let mut w = world();
+        // Set up the same strong input without ticking the piston or TNT.
+        w.edit_exact_flags(AT + IVec3::Y, r::lever(0, true), flags::STRICT);
+        for (block, expected) in [
+            (Block::STONE, 15),
+            (Block::BARRIER, 15),
+            (Block::SOUL_SAND, 15),
+            (crate::world::overworld_blocks::MUD, 15),
+            (Block::GLOWSTONE, 0),
+            (crate::world::overworld_blocks::SEA_LANTERN, 0),
+            (Block::TNT, 0),
+            (r::OBSERVER, 0),
+            (r::PISTON, 0),
+            (r::STICKY_PISTON, 0),
+        ] {
+            w.edit_exact_flags(AT, block, flags::STRICT);
+            assert_eq!(w.signal_from(AT, IVec3::X, true), expected, "{}", block.name());
+        }
+        // Its own weak signal survives even though the block cannot relay.
+        w.edit_exact_flags(AT, r::REDSTONE_BLOCK, flags::STRICT);
+        assert!(!w.conducts(AT));
+        assert_eq!(w.signal_from(AT, IVec3::X, true), 15);
+    }
+
+    #[test]
+    fn wire_shape_and_wire_power_use_different_positions_for_the_block_above() {
+        let mut w = world();
+        let lid = AT + IVec3::Y;
+        let step = AT + IVec3::X;
+        w.edit_exact_flags(AT - IVec3::Y, Block::STONE, flags::STRICT);
+        w.edit_exact_flags(AT, r::WIRE, flags::STRICT);
+        w.edit_exact_flags(step, Block::STONE, flags::STRICT);
+        w.edit_exact_flags(step + IVec3::Y, r::wire(10), flags::STRICT);
+        w.edit_exact_flags(lid, crate::world::shulker_box::item_state(None), flags::STRICT);
+        assert_eq!(w.wire_target(AT), 0);
+        w.set_shulker_viewers(&[lid]);
+        w.tick_shulker_boxes();
+        // Reinstall the input after the opening box's neighbour updates.
+        w.edit_exact_flags(step + IVec3::Y, r::wire(10), flags::STRICT);
+        assert!(!w.conducts(lid));
+        assert_eq!(w.wire_target(AT), 9);
+        assert_ne!(w.wire_connections(AT)[Facing::East as usize], 2);
+    }
+
+    #[test]
     fn slime_blocks_conduct_like_solid_blocks() {
         let mut w = world();
         put(&mut w, AT, crate::world::stone_blocks::SLIME_BLOCK);
@@ -2897,6 +2957,12 @@ mod tests {
         w.refresh_frame_signals([(frame, 4)]);
         ticks(&mut w, 3);
         assert_eq!(w.redstone_power(AT + IVec3::X), 4);
+        put(&mut w, AT - IVec3::X, Block::GLOWSTONE);
+        ticks(&mut w, 3);
+        assert_eq!(w.redstone_power(AT + IVec3::X), 0, "no frame reading through glowstone");
+        put(&mut w, AT - IVec3::X, Block::BARRIER);
+        ticks(&mut w, 3);
+        assert_eq!(w.redstone_power(AT + IVec3::X), 4, "a transparent barrier conducts");
         // The larger of the frame and a container behind it.
         put(&mut w, frame.0, Block::CHEST);
         w.chest_mut(frame.0).unwrap().slots.fill(Some(Stack::new(Item::DIAMOND, 64)));

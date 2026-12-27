@@ -205,9 +205,43 @@ fn hoppers_fill_the_first_half_then_the_second_and_comparators_read_both() {
     assert_eq!(w.container_signal(p), Some(0));
     w.set_block(p + IVec3::X + IVec3::Y, Block::GLASS);
     assert!(w.chest_opens(p), "glass isn't a conductor");
+    for above in [Block::GLOWSTONE, crate::world::overworld_blocks::SEA_LANTERN, r::REDSTONE_BLOCK] {
+        w.set_block(p + IVec3::X + IVec3::Y, above);
+        assert!(w.chest_opens(p) && w.chest_opens(p + IVec3::X), "{}", above.name());
+        assert_eq!(w.container_signal(p), Some(8));
+    }
     // Nor is any chest: stacked chests still open.
     w.set_block(p + IVec3::X + IVec3::Y, crate::world::utilities::TRAPPED_CHEST);
     assert!(w.chest_opens(p), "a trapped chest on top doesn't block it");
+}
+
+#[test]
+fn chest_lids_and_ender_chests_follow_the_upper_shulkers_collision_shape() {
+    use crate::world::{shulker_box, utilities};
+    let mut w = world();
+    let p = IVec3::new(8, 80, 8);
+    let above = p + IVec3::Y;
+    for chest in [Block::CHEST, utilities::ENDER_CHEST] {
+        let opens = |w: &World| {
+            if chest == Block::CHEST { w.chest_opens(p) } else { utilities::ender_chest_opens(w, p) }
+        };
+        w.set_block(p, chest);
+        w.set_block(above, Block::GLOWSTONE);
+        assert!(opens(&w));
+        w.set_block(above, shulker_box::item_state(None));
+        assert!(!opens(&w));
+        w.set_shulker_viewers(&[above]);
+        assert!(!opens(&w), "the lid has not moved yet");
+        for _ in 0..10 {
+            w.tick_shulker_boxes();
+            assert!(opens(&w));
+        }
+        w.set_shulker_viewers(&[]);
+        for _ in 0..10 {
+            w.tick_shulker_boxes();
+        }
+        assert!(!opens(&w));
+    }
 }
 
 #[test]

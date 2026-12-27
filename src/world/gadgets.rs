@@ -1,7 +1,7 @@
 //! Note blocks (1507..=1556) and tripwire (hooks 1557..=1572, string 1573..=1580).
 //!
 //! A note block stores pitch 0..=24 and whether it is powered. The instrument
-//! comes from the block below, as in Java. Tripwire string is placed by the
+//! comes from a head on top or the block below. Tripwire string is placed by the
 //! string item; hooks span up to 40 intervening string blocks.
 
 use glam::{DVec3, IVec3, Vec3};
@@ -58,10 +58,16 @@ pub enum Instrument {
     Dragon,
     WitherSkeleton,
     Piglin,
+    /// Copper, in oxidation order. Append after the existing head events.
+    Trumpet,
+    TrumpetExposed,
+    TrumpetWeathered,
+    TrumpetOxidized,
 }
 
 impl Instrument {
-    /// Saved/event instrument identifier.
+    /// Original sixteen voices, also used by the jukebox. Their notes and
+    /// disc sounds each occupy a contiguous range in the sound bank.
     pub const ALL: [Self; 16] = [
         Self::Harp,
         Self::Bass,
@@ -80,6 +86,41 @@ impl Instrument {
         Self::Banjo,
         Self::Pling,
     ];
+
+    pub const TRUMPETS: [Self; 4] =
+        [Self::Trumpet, Self::TrumpetExposed, Self::TrumpetWeathered, Self::TrumpetOxidized];
+
+    /// Java 26.4.1 `NoteBlockInstrument.getSerializedName`.
+    pub const fn java_name(self) -> &'static str {
+        match self {
+            Self::Harp => "harp",
+            Self::Bass => "bass",
+            Self::Snare => "snare",
+            Self::Hat => "hat",
+            Self::BassDrum => "basedrum",
+            Self::Bell => "bell",
+            Self::Flute => "flute",
+            Self::Chime => "chime",
+            Self::Guitar => "guitar",
+            Self::Xylophone => "xylophone",
+            Self::IronXylophone => "iron_xylophone",
+            Self::CowBell => "cow_bell",
+            Self::Didgeridoo => "didgeridoo",
+            Self::Bit => "bit",
+            Self::Banjo => "banjo",
+            Self::Pling => "pling",
+            Self::Zombie => "zombie",
+            Self::Skeleton => "skeleton",
+            Self::Creeper => "creeper",
+            Self::Dragon => "dragon",
+            Self::WitherSkeleton => "wither_skeleton",
+            Self::Piglin => "piglin",
+            Self::Trumpet => "trumpet",
+            Self::TrumpetExposed => "trumpet_exposed",
+            Self::TrumpetWeathered => "trumpet_weathered",
+            Self::TrumpetOxidized => "trumpet_oxidized",
+        }
+    }
 
     pub fn from_u8(v: u8) -> Self {
         match v {
@@ -104,6 +145,10 @@ impl Instrument {
             19 => Self::Dragon,
             20 => Self::WitherSkeleton,
             21 => Self::Piglin,
+            22 => Self::Trumpet,
+            23 => Self::TrumpetExposed,
+            24 => Self::TrumpetWeathered,
+            25 => Self::TrumpetOxidized,
             _ => Self::Harp,
         }
     }
@@ -252,57 +297,33 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
     None
 }
 
-/// Java's note-block instrument table, limited to blocks this world has.
+/// Java 26.4.1 `NoteBlock.setInstrument` uses the exact block's registered
+/// instrument, even for stairs, walls and slabs. Only tunable voices work
+/// below the note block. A head below it therefore plays the default harp.
 pub fn instrument(below: Block) -> Instrument {
-    // v1.9 Track 1: the 26.4 ice, snow and calcite blocks and calcite's forms.
-    if let Some(i) = super::ice_calcite::instrument(below) {
-        return i;
-    }
-    let below = below.stairs_base().or_else(|| below.slab_base()).unwrap_or(below).base();
-    // Specific substrates must precede the broad material families (glowstone
-    // is a pling, not stone; pumpkin is a didgeridoo, not wood).
-    match below {
-        Block::GOLD_BLOCK => Instrument::Bell,
-        Block::CLAY => Instrument::Flute,
-        BONE_BLOCK => Instrument::Xylophone,
-        PACKED_ICE => Instrument::Chime,
-        // v1.9 Track 2: Java 26.4's icicle, ice crystal and brittle ice.
-        b if super::ice_blocks::registered(b.0) => Instrument::Chime,
-        Block::IRON_BLOCK => Instrument::IronXylophone,
-        Block::SOUL_SAND => Instrument::CowBell,
-        Block::PUMPKIN => Instrument::Didgeridoo,
-        Block::EMERALD_BLOCK => Instrument::Bit,
-        Block::HAY_BALE => Instrument::Banjo,
-        Block::GLOWSTONE => Instrument::Pling,
-        b if b == Block::WOOL || b.wool_color().is_some() => Instrument::Guitar,
-        b if b.is_log()
-            || b.is_planks()
-            || super::nether_biome_blocks::is_nether_wood(b)
-                && !matches!(
-                    super::redstone_blocks::component(b),
-                    Some(super::redstone_blocks::Component::Button { .. })
-                )
-            || b.is_door()
-            || is_note(b)
-            || crate::world::forms::planks_of(b).is_some()
-            || matches!(b, Block::BOOKSHELF | Block::CRAFTING_TABLE | Block::CHEST | Block::SMITHING_TABLE) =>
-        {
-            Instrument::Bass
+    use super::block::STATE_CAPACITY;
+    use crate::commands::blocks::state_java_id;
+    static BY_STATE: std::sync::LazyLock<Box<[Instrument]>> = std::sync::LazyLock::new(|| {
+        let mut by_id = rustc_hash::FxHashMap::default();
+        for row in include_str!(concat!(env!("OUT_DIR"), "/note_instruments.txt")).lines() {
+            let (name, ids) = row.split_once(' ').unwrap();
+            let mut tunable = Instrument::ALL.into_iter().chain(Instrument::TRUMPETS);
+            let voice = tunable.find(|i| i.java_name() == name).expect("registered tunable instrument");
+            by_id.extend(ids.split_whitespace().map(|id| (id, voice)));
         }
-        b if b == Block::SAND || b == Block::RED_SAND || b == Block::GRAVEL || b.concrete_powder_color().is_some() => {
-            Instrument::Snare
-        }
-        // v0.16 Track F: `Blocks.CONDUIT` has `instrument(HAT)`.
-        b if b == Block::GLASS || b.stained_glass_color().is_some() || super::conduit::owns(b.0) => Instrument::Hat,
-        b if b == Block::STONE
-            || b == Block::COBBLESTONE
-            || b == Block::BEDROCK
-            || b.is_opaque() && b.name().contains("stone") =>
-        {
-            Instrument::BassDrum
-        }
-        _ => Instrument::Harp,
-    }
+        (0..STATE_CAPACITY as u16)
+            .map(|id| {
+                let b = Block(id);
+                match state_java_id(b) {
+                    Some(name) => by_id.get(name).copied().unwrap_or(Instrument::Harp),
+                    // Keep the original sound of VoxelCraft-only smooth stone stairs.
+                    None if b.stairs_base() == Some(Block::SMOOTH_STONE) => Instrument::BassDrum,
+                    None => Instrument::Harp,
+                }
+            })
+            .collect()
+    });
+    BY_STATE[usize::from(below.0)]
 }
 
 /// Semitone pitch around note 12, matching Java's `2^((note-12)/12)`.
@@ -840,6 +861,73 @@ mod tests {
         for (block, expected) in blocks.into_iter().zip(Instrument::ALL) {
             assert_eq!(instrument(block), expected, "{}", block.name());
         }
+    }
+
+    #[test]
+    fn transient_instrument_codes_keep_the_existing_voice_and_head_ranges() {
+        use Instrument::*;
+        let heads = [Zombie, Skeleton, Creeper, Dragon, WitherSkeleton, Piglin];
+        let voices = Instrument::ALL.into_iter().chain(heads).chain(Instrument::TRUMPETS);
+        for (code, voice) in voices.enumerate() {
+            assert_eq!(voice as usize, code);
+            assert_eq!(Instrument::from_u8(code as u8), voice);
+        }
+        assert_eq!(instrument(crate::world::forms::stone_id(9, 0)), BassDrum);
+    }
+
+    #[test]
+    fn striking_a_note_uses_the_registered_instrument_of_the_exact_substrate() {
+        let mut w = world();
+        let p = IVec3::new(4, 140, 4);
+        w.set_block(p, note(17, false));
+        for (b, voice) in [
+            (Block::OBSIDIAN, Instrument::BassDrum),
+            (Block::BRICKS, Instrument::BassDrum),
+            (Block::COBBLESTONE_WALL, Instrument::BassDrum),
+            (Block::slab_of(Block::STONE).unwrap(), Instrument::BassDrum),
+            (Block::GLASS_PANE, Instrument::Hat),
+            (crate::world::redstone_blocks::IRON_DOOR, Instrument::Harp),
+            (crate::world::redstone_blocks::REDSTONE_BLOCK, Instrument::Harp),
+        ] {
+            w.edit_exact_flags(p - IVec3::Y, b, crate::world::redstone_order::flags::STRICT);
+            assert!(w.strike_note(p));
+            assert_eq!(w.notes.pop(), Some((p, 17, voice as u8)), "{}", b.name());
+        }
+    }
+
+    #[test]
+    fn copper_timbres_follow_oxidation_and_a_standing_head_takes_precedence() {
+        use crate::world::copper::{self, Family, Stage};
+        use crate::world::skulls::{self, Kind};
+        let mut w = world();
+        let p = IVec3::new(4, 140, 4);
+        let below = p - IVec3::Y;
+        let above = p + IVec3::Y;
+        w.set_block(p, note(8, false));
+        for (stage, voice) in Stage::ALL.into_iter().zip(Instrument::TRUMPETS) {
+            w.set_block(below, copper::block(Family::Block, stage, 0));
+            assert!(w.strike_note(p));
+            assert_eq!(w.notes.pop(), Some((p, 8, voice as u8)));
+            assert!(w.wax_copper(below));
+            assert!(w.strike_note(p));
+            assert_eq!(w.notes.pop(), Some((p, 8, voice as u8)));
+            assert_eq!(instrument(copper::block(Family::Bulb, stage, 0)), Instrument::Harp);
+        }
+        let head = skulls::floor(Kind::Zombie, 3);
+        w.set_block(above, head);
+        w.strike_note(p);
+        assert_eq!(w.notes.pop(), Some((p, 12, Instrument::Zombie as u8)));
+        w.edit_exact_flags(
+            above,
+            skulls::wall(Kind::Zombie, Facing::East),
+            crate::world::redstone_order::flags::STRICT,
+        );
+        w.strike_note(p);
+        assert!(w.notes.is_empty(), "a wall head obstructs the note");
+        w.set_block(above, Block::AIR);
+        w.set_block(below, head);
+        w.strike_note(p);
+        assert_eq!(w.notes.pop(), Some((p, 8, Instrument::Harp as u8)));
     }
 
     #[test]

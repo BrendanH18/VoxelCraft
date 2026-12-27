@@ -1165,6 +1165,26 @@ mod tests {
     }
 
     #[test]
+    fn mushrooms_and_brewing_stands_light_only_their_own_cell() {
+        let c = IVec3::new(0, 4, 0);
+        let mut w = world(&[c]);
+        let p = IVec3::new(16, 144, 16);
+        w.set_block(p - IVec3::Y, Block::STONE);
+        for b in std::iter::once(Block::BROWN_MUSHROOM).chain((0..8).map(crate::world::model_states::brewing_stand)) {
+            w.edit_exact(p, b, true);
+            w.update_block_light();
+            assert_eq!(w.get_block(p), Some(b));
+            assert_eq!(w.block_light(p), 1, "{b:?}");
+            assert_eq!(w.block_light(p + IVec3::X), 0);
+            assert_eq!(rebuilt(&w).block_light(p), 1, "{b:?} on reload");
+        }
+        w.set_block(p, Block::RED_MUSHROOM);
+        w.update_block_light();
+        assert_eq!(w.block_light(p), 0);
+        assert!(w.chunks[&c].block_light.is_none());
+    }
+
+    #[test]
     fn map_blocks_pass_skylight_dry_and_light_emits_through_water() {
         let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| IVec2::new(x, z)));
         let mut w = flat_test_world(columns, 63);

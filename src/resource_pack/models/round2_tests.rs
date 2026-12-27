@@ -85,6 +85,32 @@ fn a_fence_draws_the_arms_its_neighbours_give_it() {
 }
 
 #[test]
+fn note_models_use_the_same_substrate_and_head_as_playback() {
+    use crate::world::{copper, gadgets, skulls};
+    let pack = MemoryPack::default()
+        .with(
+            "minecraft/blockstates/note_block.json",
+            json!({"multipart": [
+                {"apply": {"model":"example:block/base"}},
+                {"when": {"instrument":"trumpet_exposed"}, "apply": {"model":"example:block/copper"}},
+                {"when": {"instrument":"creeper"}, "apply": {"model":"example:block/head"}}
+            ]}),
+        )
+        .with("example/models/block/base.json", cuboid([0, 0, 0], [16, 8, 16], "minecraft:block/stone"))
+        .with("example/models/block/copper.json", cuboid([0, 8, 0], [16, 12, 16], "minecraft:block/stone"))
+        .with("example/models/block/head.json", cuboid([0, 8, 0], [16, 16, 16], "minecraft:block/stone"));
+    let baked = bake_all(&pack);
+    assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
+    let copper = copper::block(copper::Family::Block, copper::Stage::Exposed, 0);
+    let head = skulls::item_block(skulls::Kind::Creeper);
+    for (below, above, height) in [(Block::AIR, Block::AIR, 8), (copper, Block::AIR, 12), (copper, head, 16)] {
+        let model = baked.blocks.model_at(gadgets::NOTE, &|d| if d.y == 1 { above } else { below }).unwrap();
+        let top = faces_of(&baked, model).iter().flat_map(|f| f.pos.map(|p| p[1])).max().unwrap();
+        assert_eq!(top, height * 256);
+    }
+}
+
+#[test]
 fn walls_panes_and_wire_read_their_sides() {
     let side = |facing: &str, value: &str, model: &str, y: u32| json!({"when": {facing: value}, "apply": {"model": model, "y": y}});
     let pack = MemoryPack::default()

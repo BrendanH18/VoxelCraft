@@ -17,7 +17,9 @@ use glam::IVec3;
 use crate::world::biome_tint::TintKind;
 use crate::world::block::{Block, Facing, Shaped};
 use crate::world::end_blocks::Dir;
+use crate::world::gadgets::{self, Instrument};
 use crate::world::shape;
+use crate::world::skulls;
 
 /// A state's Java properties as `name=value` pairs.
 pub type Props = Vec<(&'static str, String)>;
@@ -81,13 +83,18 @@ pub enum Derived {
     Door,
     /// `PistonHeadRenderer` selects `short` from interpolated progress.
     PistonHead,
+    /// `NoteBlock`: a standing head above or the instrument of the block below.
+    Note,
 }
 
 const WALL_SIDES: [&str; 3] = ["none", "low", "tall"];
 const WIRE_SIDES: [&str; 3] = ["none", "side", "up"];
+// A player head has a pack event rather than a built-in sound. Its model
+// combination follows the instruments and is never stored in the world.
+const CUSTOM_HEAD: usize = Instrument::TrumpetOxidized as usize + 1;
 
 impl Derived {
-    pub const ALL: [Derived; 9] = [
+    pub const ALL: [Derived; 10] = [
         Derived::Fence,
         Derived::Pane,
         Derived::Wall,
@@ -97,6 +104,7 @@ impl Derived {
         Derived::Chorus,
         Derived::Door,
         Derived::PistonHead,
+        Derived::Note,
     ];
 
     /// The names of the properties it gives.
@@ -106,6 +114,7 @@ impl Derived {
             Derived::Chorus => &["down", "up", "north", "south", "west", "east"],
             Derived::Door => &["facing", "open", "hinge"],
             Derived::PistonHead => &["short"],
+            Derived::Note => &["instrument"],
             _ => &["south", "north", "east", "west"],
         }
     }
@@ -127,8 +136,11 @@ impl Derived {
             Some(Component::PistonHead { .. }) => return Some(Derived::PistonHead),
             _ => {}
         }
-        if crate::world::gadgets::wire_state(d).is_some() {
+        if gadgets::wire_state(d).is_some() {
             return Some(Derived::Tripwire);
+        }
+        if gadgets::is_note(d) {
+            return Some(Derived::Note);
         }
         (d == crate::world::end_blocks::CHORUS_PLANT).then_some(Derived::Chorus)
     }
@@ -140,6 +152,7 @@ impl Derived {
             Derived::Wall | Derived::Wire => 81,
             Derived::Gate | Derived::PistonHead => 2,
             Derived::Chorus => 64,
+            Derived::Note => CUSTOM_HEAD + 1,
         }
     }
 
@@ -161,6 +174,11 @@ impl Derived {
             }
             Derived::Gate => out.push(("in_wall", flag(combo != 0))),
             Derived::PistonHead => out.push(("short", flag(combo != 0))),
+            Derived::Note => {
+                let name =
+                    if combo == CUSTOM_HEAD { "custom_head" } else { Instrument::from_u8(combo as u8).java_name() };
+                out.push(("instrument", name.into()));
+            }
             Derived::Door => {
                 // The game's facing is the side the closed door is on.
                 out.push(("facing", facing_name(Facing::ALL[combo & 3].opposite()).into()));
@@ -203,14 +221,13 @@ impl Derived {
                 let c = crate::world::redstone_blocks::connections(|d| at(d).canonical());
                 base3(&|f| usize::from(c[f as usize].min(2)))
             }
-            Derived::Tripwire => {
-                use crate::world::gadgets;
-                bits(&|f| {
-                    let n = side(f);
-                    gadgets::is_tripwire(n)
-                        || gadgets::hook_state(n).is_some_and(|(facing, _, _)| facing == f.opposite())
-                })
-            }
+            Derived::Tripwire => bits(&|f| {
+                let n = side(f);
+                gadgets::is_tripwire(n) || gadgets::hook_state(n).is_some_and(|(facing, _, _)| facing == f.opposite())
+            }),
+            Derived::Note => skulls::note_instrument(at(IVec3::Y))
+                .unwrap_or_else(|| Some(gadgets::instrument(at(IVec3::NEG_Y))))
+                .map_or(CUSTOM_HEAD, |i| i as usize),
             Derived::Gate => {
                 let Some(Shaped::Gate { facing, .. }) = b.shaped() else { return 0 };
                 let wall = |f: Facing| matches!(side(f).shaped(), Some(Shaped::Wall));

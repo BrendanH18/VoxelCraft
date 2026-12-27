@@ -25,6 +25,24 @@ fn parse(text: &str) -> Result<Block, String> {
     BlockArg::parse(&mut Reader::new(text, &[])).map(|b| b.0).map_err(|e| e.message)
 }
 
+#[test]
+fn note_predicates_use_the_instrument_at_the_block() {
+    use crate::world::{gadgets, skulls};
+    let b = gadgets::note(17, false);
+    let predicate = BlockTest::parse(&mut Reader::new("note_block[instrument=basedrum,note=17]", &[])).unwrap();
+    assert_eq!(predicate.answer(b), Answer::AskNeighbours);
+    for (above, expected) in [
+        (Block::AIR, "basedrum"),
+        (skulls::item_block(skulls::Kind::Skeleton), "skeleton"),
+        (skulls::item_block(skulls::Kind::Player), "custom_head"),
+        (skulls::wall(skulls::Kind::Player, world::block::Facing::East), "basedrum"),
+    ] {
+        let beside = |d| if d == IVec3::Y { above } else { Block::OBSIDIAN };
+        assert_eq!(predicate.matches_at(b, &beside), expected == "basedrum");
+        assert!(properties_at(b, &beside).contains(&("instrument", expected.into())));
+    }
+}
+
 /// Each property a state is said to keep is one Java's block has, with a
 /// value it can have.
 #[test]

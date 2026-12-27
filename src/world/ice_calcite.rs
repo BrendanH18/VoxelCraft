@@ -320,23 +320,12 @@ fn material(b: Block) -> Option<Block> {
 /// (8) for the snow bricks, `TERRACOTTA_WHITE` (36) for calcite and
 /// `WARPED_STEM` (56) for chiseled soulshale.
 pub fn map_color(b: Block) -> Option<u8> {
-    Some(match material(b)? {
-        PACKED_ICE_BRICKS | CHISELED_PACKED_ICE => 5,
-        SNOW_BRICKS => 8,
-        CHISELED_SOULSHALE => 56,
-        _ => 36,
-    })
+    material(b).map(|_| super::maps::block_color(b))
 }
 
-/// Java 26.4's note-block instrument: chime under packed ice bricks,
-/// bass drum under calcite, harp (the default) under the rest.
+/// The instrument of this family's full blocks and forms.
 pub fn instrument(b: Block) -> Option<super::gadgets::Instrument> {
-    use super::gadgets::Instrument;
-    Some(match material(b)? {
-        PACKED_ICE_BRICKS | CHISELED_PACKED_ICE => Instrument::Chime,
-        SNOW_BRICKS | CHISELED_SOULSHALE => Instrument::Harp,
-        _ => Instrument::BassDrum,
-    })
+    material(b).map(|_| super::gadgets::instrument(b))
 }
 
 /// The game's calcite stairs, slab and wall (`forms::stone_id(8, _)`),

@@ -319,12 +319,17 @@ pub fn placed(
     Some(state.map(|mount| encode(Skull { kind, mount, powered })))
 }
 
-/// The note block instrument a head above a note block sets
+/// The note block instrument a standing head above a note block sets
 /// (`NoteBlockInstrument`'s mob-head entries); the player head is
 /// `CUSTOM_HEAD`, which plays only a profile's `note_block_sound`.
 pub fn note_instrument(b: Block) -> Option<Option<crate::world::gadgets::Instrument>> {
     use crate::world::gadgets::Instrument as I;
     let s = decode(b)?;
+    // Java 26.4.1 registers wall heads with the default (harp) instrument.
+    // They block the space above a note, like any other non-air block.
+    if matches!(s.mount, Mount::Wall(_)) {
+        return None;
+    }
     Some(match s.kind {
         Kind::Skeleton => Some(I::Skeleton),
         Kind::WitherSkeleton => Some(I::WitherSkeleton),

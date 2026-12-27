@@ -391,7 +391,7 @@ impl World {
             let Some(b) = self.get_block(q) else { continue };
             if super::redstone::is_comparator(b) {
                 self.neighbor_changed_at(q);
-            } else if super::redstone_blocks::conductor(b)
+            } else if self.redstone_conductor_at(q, b)
                 && self.get_block(q + d).is_some_and(super::redstone::is_comparator)
             {
                 self.neighbor_changed_at(q + d);
@@ -483,9 +483,10 @@ impl World {
         if !super::redstone::is_wire(state) {
             return;
         }
-        let sides = super::redstone_blocks::connections(|d| {
-            if d == IVec3::ZERO { state } else { self.get_block(p + d).unwrap_or(Block::AIR) }
-        });
+        let sides = super::redstone_blocks::connections_with(
+            |d| if d == IVec3::ZERO { state } else { self.get_block(p + d).unwrap_or(Block::AIR) },
+            |d, b| self.redstone_conductor_at(p + d, b),
+        );
         for d in HORIZONTAL {
             let f = super::block::Facing::from_offset(d).expect("horizontal");
             if sides[f as usize] == 0 || self.get_block(p + d).is_some_and(super::redstone::is_wire) {

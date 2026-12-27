@@ -1210,6 +1210,27 @@ mod tests {
     }
 
     #[test]
+    fn level_one_sources_neither_grow_adjacent_crops_nor_prevent_mushroom_spread() {
+        let mut world = growth_world(true);
+        let p = IVec3::new(16, 64, 16);
+        let crop = p + IVec3::X;
+        let target = p - IVec3::X;
+        world.set_block(crop - IVec3::Y, Block::WET_FARMLAND);
+        world.set_block(crop, Block::wheat(0));
+        for source in [Block::BROWN_MUSHROOM, Block::BREWING_STAND] {
+            world.set_block(p, source);
+            assert!(!world.grows_here(crop));
+            assert!(world.mushroom_can_spread_to(target));
+            assert_eq!(world.block_light(p), 1);
+            assert_eq!(world.block_light(crop), 0);
+            assert_eq!(world.block_light(target), 0);
+        }
+        world.set_block(p, Block::GLOWSTONE);
+        assert!(world.grows_here(crop));
+        assert!(!world.mushroom_can_spread_to(target));
+    }
+
+    #[test]
     fn covered_crops_need_nine_block_light_and_saplings_sample_above() {
         let mut world = growth_world(true);
         let crop = IVec3::new(16, 64, 16);

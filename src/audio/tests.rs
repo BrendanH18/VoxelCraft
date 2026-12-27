@@ -571,6 +571,32 @@ fn mixer_is_cheap() {
 }
 
 #[test]
+fn copper_notes_have_their_own_keys_events_and_timbres() {
+    let bank = bank();
+    let last = Sound::Environment(*voxelcraft::env_cues::Cue::ALL.last().unwrap()).key();
+    let mut previous = f32::INFINITY;
+    let events = ["trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"];
+    for (index, (voice, event)) in Instrument::TRUMPETS.into_iter().zip(events).enumerate() {
+        let sound = Sound::Note(voice);
+        assert_eq!(sound.key(), last + 1 + index);
+        assert_eq!(Sound::from_key(sound.key()), Some(sound));
+        assert_eq!(sound.java_event(), Some(format!("block.note_block.{event}")));
+        assert_eq!(sound.source(), SoundSource::Records);
+        assert_eq!(sound.java_loudness(), 3.0);
+        assert_eq!(sound.java_range(), 48.0);
+        let (first, count) = bank.variants(sound);
+        assert_eq!(count, 1);
+        // Adjacent-sample differences weight the high harmonics more.
+        // Normalise by total energy so a volume change alone cannot pass.
+        let buf = &bank.buffers[first][..samples_ms(100)];
+        let high: f32 = buf.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum();
+        let brightness = high / buf.iter().map(|s| s * s).sum::<f32>();
+        assert!(brightness > 0.0 && brightness < previous, "{voice:?}: {brightness}");
+        previous = brightness;
+    }
+}
+
+#[test]
 fn every_sound_round_trips_through_its_key() {
     for sound in Sound::all() {
         assert_eq!(Sound::from_key(sound.key()), Some(sound));

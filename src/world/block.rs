@@ -1177,7 +1177,7 @@ impl Block {
 
     /// A brewing stand, whatever bottles it shows (v1.0 second gap round
     /// R6b's `has_bottle_*` states).
-    pub fn is_brewing_stand(self) -> bool {
+    pub const fn is_brewing_stand(self) -> bool {
         super::model_states::bottles(self).is_some()
     }
 
@@ -4400,8 +4400,13 @@ static EMISSION: StateTable<u8> = StateTable::new({
 /// Per-state emission for [`EMISSION`]. A BLD-04f partner glows like its
 /// original, except dry sea pickles (`SeaPickleBlock.isDead`), which don't.
 const fn emission_of(i: usize) -> u8 {
-    if let Some(level) = Block(i as u16).light_level() {
+    let b = Block(i as u16);
+    if let Some(level) = b.light_level() {
         return level;
+    }
+    // Java 26.4.1 Blocks: all eight bottle combinations have the same light.
+    if b.0 == Block::BROWN_MUSHROOM.0 || b.is_brewing_stand() {
+        return 1;
     }
     let canonical = super::waterlog::canonical(i as u16) as usize;
     if canonical != i {
@@ -4757,7 +4762,7 @@ mod tests {
                 Block::NETHER_PORTAL => 11,
                 Block::END_PORTAL | Block::END_GATEWAY => 15,
                 // Java: all frame states glow faintly, with or without an eye.
-                Block::END_PORTAL_FRAME | Block::DRAGON_EGG => 1,
+                Block::END_PORTAL_FRAME | Block::DRAGON_EGG | Block::BROWN_MUSHROOM | Block::BREWING_STAND => 1,
                 Block::ENCHANTING_TABLE => 7,
                 b if b.is_lava() => 15,
                 b if b.is_fire() => 15,

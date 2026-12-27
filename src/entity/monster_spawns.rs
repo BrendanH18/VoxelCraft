@@ -26,7 +26,6 @@
 use super::category::{self, MobCategory};
 use super::custom::spawning::{self as custom, Entry};
 use super::*;
-use crate::world::block::StateSet;
 use crate::world::terrain::Biome;
 
 /// Monsters named by Java's Overworld biome lists.
@@ -334,39 +333,6 @@ fn full_collision(b: Block) -> bool {
     crate::world::mount_states::collision_is_full(b)
 }
 
-/// Java's `isRedstoneConductor`. The default is `isCollisionShapeFullBlock`;
-/// `Blocks` overrides it with `never` for glass, ice, leaves, pistons and a few
-/// others, and `always` for soul sand and mud (fixture `redstone_conductor`).
-pub(super) fn is_redstone_conductor(b: Block) -> bool {
-    // Asked of the first cell of every spawn attempt, so the names are
-    // compared once for each state.
-    static CONDUCTORS: std::sync::LazyLock<StateSet> = std::sync::LazyLock::new(|| {
-        StateSet::of(|b| conductor_override(b.name()).unwrap_or_else(|| full_collision(b)))
-    });
-    CONDUCTORS.has(b)
-}
-
-/// The registered override for a block name; the list covers the fixture's
-/// `never`/`always` fields plus its stained glass, copper grate/bulb and leaves families.
-fn conductor_override(name: &str) -> Option<bool> {
-    match name {
-        "mud" | "soul sand" => Some(true),
-        "glass" | "tinted glass" | "ice" | "frosted ice" | "glowstone" | "sea lantern" | "redstone block" | "tnt"
-        | "beacon" | "observer" | "piston" | "sticky piston" | "moving piston" | "bamboo" | "scaffolding"
-        | "powder snow" | "chorus flower" | "pointed dripstone" | "sulfur spike" => Some(false),
-        // v1.9 Track 2 (Java 26.4).
-        "icicle" | "ice crystal" | "brittle ice" => Some(false),
-        n if n.ends_with("stained glass")
-            || n.ends_with("leaves")
-            || n.contains("copper grate")
-            || n.contains("copper bulb") =>
-        {
-            Some(false)
-        }
-        _ => None,
-    }
-}
-
 /// Java's default `isValidSpawn`: a sturdy top face (a collision box
 /// covering the whole top of the cell) and emission below 14.
 fn sturdy_top(b: Block) -> bool {
@@ -585,7 +551,7 @@ fn drowned_spot_ok<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRul
     else {
         return false;
     };
-    if !at.holds_water() || is_redstone_conductor(above) || !below.holds_water() {
+    if !at.holds_water() || world.redstone_conductor_at(cell + IVec3::Y, above) || !below.holds_water() {
         return false;
     }
     let can_spawn = dark_enough(world, cell, rules.dimension, rules.light.monster_darken, rng);
@@ -708,7 +674,7 @@ impl Entities {
         structures: &[std::sync::Arc<crate::world::temples::Built>],
     ) {
         // Java's `isRedstoneConductor`: a conducting start cell ends the attempt.
-        if world.block(start).is_none_or(is_redstone_conductor) {
+        if world.block(start).is_none_or(|b| world.redstone_conductor_at(start, b)) {
             return;
         }
         let mut spawned = 0;
@@ -1079,21 +1045,21 @@ mod tests {
 
     #[test]
     fn redstone_conductor_start_cells_follow_the_reference_predicates() {
+        use crate::world::redstone_blocks::conductor as is_redstone_conductor;
         let f = fixture();
         let conductor = &f["redstone_conductor"];
         assert_eq!(conductor["default"], "BlockStateBase.isCollisionShapeFullBlock");
         assert_eq!(conductor["call_sites_found"], 26);
-        let mut checked = 0;
+        let states: rustc_hash::FxHashMap<_, _> = (0..crate::world::block::STATE_CAPACITY as u16)
+            .map(Block)
+            .filter_map(|b| Some((crate::commands::blocks::state_java_id(b)?, b)))
+            .collect();
         for (rule, expected) in [("never", false), ("always", true)] {
             for name in conductor[rule].as_array().unwrap() {
                 let name = name.as_str().unwrap();
-                // Several overrides name blocks VoxelCraft has not added yet.
-                let Some(b) = Block::from_name(name) else { continue };
-                assert_eq!(is_redstone_conductor(b), expected, "{rule} {name}");
-                checked += 1;
+                assert_eq!(is_redstone_conductor(states[name]), expected, "{rule} {name}");
             }
         }
-        assert!(checked >= 12, "{checked}");
         // Registered families: every dye color and the leaves helper.
         for name in ["white stained glass", "lime stained glass", "oak leaves", "birch leaves"] {
             let b = Block::from_name(name).unwrap_or_else(|| panic!("no block {name}"));
@@ -1104,10 +1070,10 @@ mod tests {
         assert!(is_redstone_conductor(Block::STONE));
         assert!(!is_redstone_conductor(Block::slab_of(Block::STONE).unwrap()));
         assert!(!is_redstone_conductor(Block::AIR) && !is_redstone_conductor(Block::WATER));
-        // `always` overrides Java's 14/16 shapes (VoxelCraft's soul sand and mud
-        // collision is still a full cube, so the override is checked directly).
-        assert_eq!(conductor_override("soul sand"), Some(true));
-        assert_eq!(conductor_override("mud"), Some(true));
+        // The explicit overrides conduct despite their lower collision boxes.
+        for b in [Block::SOUL_SAND, crate::world::overworld_blocks::MUD] {
+            assert!(!full_collision(b) && is_redstone_conductor(b));
+        }
     }
 
     #[test]
@@ -1131,6 +1097,13 @@ mod tests {
         assert_eq!(spawn_count(&world), 0, "soul sand is registered as always conducting");
         world.set_block(start, Block::GLASS);
         assert!(spawn_count(&world) > 0, "glass is registered as never conducting");
+        world.set_block(start, crate::world::redstone_blocks::REDSTONE_BLOCK);
+        assert!(spawn_count(&world) > 0, "the block of redstone never conducts");
+        world.set_block(start, crate::world::shulker_box::item_state(None));
+        assert_eq!(spawn_count(&world), 0, "a closed shulker box fills the cell");
+        world.set_shulker_viewers(&[start]);
+        world.tick_shulker_boxes();
+        assert!(spawn_count(&world) > 0, "a raised lid extends beyond the cell");
     }
 
     #[test]

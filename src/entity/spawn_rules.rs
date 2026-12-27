@@ -49,14 +49,14 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
     // `AbstractNautilus.checkNautilusSpawnRules` (`IN_WATER`, then `isUnobstructed`).
     if kind == MobKind::Nautilus {
         return at.holds_water()
-            && !monster_spawns::is_redstone_conductor(above)
+            && !world.redstone_conductor_at(cell + IVec3::Y, above)
             && super::nautilus::spawn_ok(at, below, above, cell.y, world.sea_level())
             && !physics::overlaps_solid(world, pos, kind.shape());
     }
     if kind.is_aquatic() && kind != MobKind::Turtle {
         // IN_WATER permits a solid clay floor (axolotls), and checks the
         // conductor above; it does not require water below for every species.
-        if !at.holds_water() || monster_spawns::is_redstone_conductor(above) {
+        if !at.holds_water() || world.redstone_conductor_at(cell + IVec3::Y, above) {
             return false;
         }
         let rules_ok = match kind {

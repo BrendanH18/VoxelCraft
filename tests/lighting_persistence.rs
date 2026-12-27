@@ -50,6 +50,10 @@ fn lighting_worker() {
     let mut world = World::new_remote(Arc::new(Generator::for_dimension(7, dimension)), 2);
     let shaft = IVec3::new(20, 63, 16);
     let probe = IVec3::new(24, 40, 16);
+    let dim_sources = [
+        (IVec3::new(22, 64, 24), Block::BROWN_MUSHROOM),
+        (IVec3::new(25, 64, 24), voxelcraft::world::model_states::brewing_stand(5)),
+    ];
     if std::env::var("VOXELCRAFT_LIGHT_RESTART_PHASE").unwrap() == "write" {
         let mut chunks = FxHashMap::default();
         for z in -1..=1 {
@@ -89,6 +93,10 @@ fn lighting_worker() {
             world.set_block(p, b);
         }
         world.set_block(IVec3::new(5, 80, 8), Block::TORCH);
+        for (p, b) in dim_sources {
+            assert!(world.set_block(p, b));
+            assert_eq!(world.block_light(p), 1);
+        }
         std::fs::write(std::path::Path::new(&path).join("expected-light.bin"), centre_arrays(&world)).unwrap();
         chunks.extend(world.modified_chunks());
         let chunks: Vec<_> = chunks.into_iter().collect();
@@ -103,6 +111,11 @@ fn lighting_worker() {
         assert_eq!(centre_arrays(&world), expected, "two complete chunks of sky/block arrays after restart");
         assert_eq!(world.get_block(shaft), Some(Block::GLASS));
         assert_eq!(world.get_block(probe), Some(Block::TORCH));
+        for (p, b) in dim_sources {
+            assert_eq!(world.get_block(p), Some(b));
+            assert_eq!(world.block_light(p), 1);
+            assert_eq!(world.block_light(p + IVec3::X), 0);
+        }
         assert_eq!(world.sky_light(probe), Some(11));
         assert_eq!(world.block_light(probe), 14);
         // Subsequent edits must remove restored paths and relight surviving ones.

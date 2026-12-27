@@ -438,7 +438,11 @@ impl Sound {
     const BUILDING_END: usize = Self::COMBAT_END + super::building::Cue::ALL.len();
     const LEAD_END: usize = Self::BUILDING_END + crate::entity::leash::Cue::ALL.len();
     const EVENT_END: usize = Self::LEAD_END + voxelcraft::event_cues::Cue::ALL.len();
-    pub const COUNT: usize = Self::EVENT_END + voxelcraft::env_cues::Cue::ALL.len();
+    const ENVIRONMENT_END: usize = Self::EVENT_END + voxelcraft::env_cues::Cue::ALL.len();
+    // Sound keys travel over LAN. New notes follow the entire old bank,
+    // leaving the original sixteen note and disc keys in their own ranges.
+    const TRUMPET_END: usize = Self::ENVIRONMENT_END + Instrument::TRUMPETS.len();
+    pub const COUNT: usize = Self::TRUMPET_END;
 
     /// Dense index in `0..COUNT`.
     pub fn key(self) -> usize {
@@ -486,6 +490,9 @@ impl Sound {
             Sound::Lead(c) => Self::BUILDING_END + c as usize,
             Sound::Event(c) => Self::LEAD_END + c.index(),
             Sound::Environment(c) => Self::EVENT_END + c as usize,
+            Sound::Note(i) if Instrument::TRUMPETS.contains(&i) => {
+                Self::ENVIRONMENT_END + (i as usize - Instrument::Trumpet as usize)
+            }
             Sound::Note(i) => 3 * M + 27 + Voice::ALL.len() * CALLS + i as usize,
             Sound::Thunder => Self::BASE_COUNT - 1,
             Sound::Bell => Self::BASE_COUNT - 4,
@@ -636,6 +643,7 @@ impl Sound {
             .chain(crate::entity::leash::Cue::ALL.map(Sound::Lead))
             .chain(voxelcraft::event_cues::Cue::ALL.iter().map(|&c| Sound::Event(c)))
             .chain(voxelcraft::env_cues::Cue::ALL.map(Sound::Environment))
+            .chain(Instrument::TRUMPETS.map(Sound::Note))
     }
 
     /// Stable sound name used when exporting or identifying samples.
@@ -2119,6 +2127,15 @@ fn note_sound(instrument: Instrument, rng: &mut Rng) -> Vec<f32> {
             Bit => phase.sin().signum() + 0.15 * (phase * 0.5).sin().signum(),
             Banjo => phase.sin() + 0.7 * (phase * 2.0).sin() * (-t * 12.0).exp() + 0.2 * (phase * 4.0).sin(),
             Pling => phase.sin() + 0.4 * (phase * 2.0).sin() + 0.3 * (phase * 4.0).sin(),
+            Trumpet | TrumpetExposed | TrumpetWeathered | TrumpetOxidized => {
+                // Original brass tone. The upper partials bloom after the
+                // attack and fade first, more muted with each oxidation.
+                let stage = instrument as usize - Trumpet as usize;
+                let brightness = [1.0, 0.73, 0.46, 0.2][stage] * (1.0 - (-90.0 * t).exp()) * (-2.0 * t).exp();
+                let brass = (2.0 * phase).sin() + 0.8 * (3.0 * phase).sin() + 0.55 * (4.0 * phase).sin();
+                let edge = 0.45 * (5.0 * phase).sin() + 0.32 * (6.0 * phase).sin() + 0.21 * (7.0 * phase).sin();
+                phase.sin() + brightness * (brass + brightness * edge)
+            }
             // v0.16 Track C's mob-head instruments play their mob's own
             // sound (`Game::play_notes`), never a note voice.
             Zombie | Skeleton | Creeper | Dragon | WitherSkeleton | Piglin => phase.sin(),
@@ -2128,9 +2145,15 @@ fn note_sound(instrument: Instrument, rng: &mut Rng) -> Vec<f32> {
             Snare | BassDrum => 20.0,
             Xylophone | Banjo => 9.0,
             Flute | Didgeridoo => 2.5,
+            Trumpet | TrumpetExposed | TrumpetWeathered | TrumpetOxidized => 4.0,
             _ => 5.0,
         };
-        let attack = if matches!(instrument, Flute | Didgeridoo) { (t * 35.0).min(1.0) } else { (t * 500.0).min(1.0) };
+        let attack = match instrument {
+            Flute | Didgeridoo => 35.0,
+            Trumpet | TrumpetExposed | TrumpetWeathered | TrumpetOxidized => 80.0,
+            _ => 500.0,
+        };
+        let attack = (t * attack).min(1.0);
         *sample = tone * attack * (-t * decay).exp();
     }
     dsp::finish(out, 0.65)

@@ -1248,6 +1248,11 @@ pub trait MobWorld: BlockSource {
     fn redstone_signal(&self, _p: IVec3) -> u8 {
         0
     }
+    /// Java's position-sensitive conduction predicate. Only an open
+    /// shulker box needs information beyond the state.
+    fn redstone_conductor_at(&self, _p: IVec3, b: Block) -> bool {
+        crate::world::redstone_blocks::conductor(b)
+    }
     /// Java moon brightness; clients set this from their saved day count.
     /// Inside a Nether fortress piece, where fortress mobs spawn.
     fn in_fortress(&self, _p: IVec3) -> bool {
@@ -1312,6 +1317,9 @@ impl MobWorld for World {
 
     fn redstone_signal(&self, p: IVec3) -> u8 {
         self.redstone_power(p)
+    }
+    fn redstone_conductor_at(&self, p: IVec3, b: Block) -> bool {
+        World::redstone_conductor_at(self, p, b)
     }
     fn chest_open_count(&self, p: IVec3) -> u8 {
         self.chest_viewers(self.chest_halves(p).0)

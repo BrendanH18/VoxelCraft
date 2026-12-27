@@ -446,9 +446,7 @@ impl World {
     /// chest shut and its comparator output at 0, and so does a cat sitting
     /// on either (`isCatSittingOnChest`, R4).
     pub fn chest_opens(&self, p: IVec3) -> bool {
-        let blocked = |q: IVec3| {
-            self.get_block(q + IVec3::Y).is_some_and(super::redstone_blocks::conductor) || self.cat_sits_on(q)
-        };
+        let blocked = |q: IVec3| self.conducts(q + IVec3::Y) || self.cat_sits_on(q);
         let (first, second) = self.chest_halves(p);
         !blocked(first) && !second.is_some_and(blocked)
     }

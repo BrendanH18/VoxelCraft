@@ -344,28 +344,13 @@ fn material_event(m: Material) -> &'static str {
 fn note_event(i: Instrument) -> &'static str {
     use Instrument::*;
     match i {
-        Harp => "harp",
-        Bass => "bass",
-        Snare => "snare",
-        Hat => "hat",
-        BassDrum => "basedrum",
-        Bell => "bell",
-        Flute => "flute",
-        Chime => "chime",
-        Guitar => "guitar",
-        Xylophone => "xylophone",
-        IronXylophone => "iron_xylophone",
-        CowBell => "cow_bell",
-        Didgeridoo => "didgeridoo",
-        Bit => "bit",
-        Banjo => "banjo",
-        Pling => "pling",
         Zombie => "imitate.zombie",
         Skeleton => "imitate.skeleton",
         Creeper => "imitate.creeper",
         Dragon => "imitate.ender_dragon",
         WitherSkeleton => "imitate.wither_skeleton",
         Piglin => "imitate.piglin",
+        _ => i.java_name(),
     }
 }
 
