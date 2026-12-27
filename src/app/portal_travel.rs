@@ -18,6 +18,7 @@
 
 use glam::{DVec3, IVec3};
 
+use crate::entity::Entities;
 use crate::entity::portal_travel::{Departure, PortalBatch, PortalMove};
 use crate::world::block::Block;
 use crate::world::portal::{PortalKind, PortalTrip};
@@ -125,6 +126,27 @@ pub(super) struct PortalArrival {
     pub height: f64,
     pub yaw: f32,
     pub batch: PortalBatch,
+}
+
+impl PortalArrival {
+    /// Gateways stay in their level. A trip out of the End can be
+    /// redirected back there by /setworldspawn while it waits.
+    fn keeps_ids_in(&self, level: Dimension) -> bool {
+        match self.route {
+            Route::At { .. } => self.to == level,
+            Route::WorldSpawn { .. } => level == Dimension::End,
+            _ => false,
+        }
+    }
+}
+
+/// A save without region records has no `entity_ids` counters. Reserve
+/// the queue's local IDs before the host can reclaim the last batch or
+/// another entity can spawn while the exit loads.
+pub(super) fn reserve_arrival_ids(arrivals: &[PortalArrival], level: Dimension, entities: &mut Entities) {
+    for arrival in arrivals.iter().filter(|a| a.keeps_ids_in(level)) {
+        entities.reserve_portal_ids(&arrival.batch);
+    }
 }
 
 fn v3(v: DVec3) -> serde_json::Value {
@@ -300,20 +322,25 @@ impl Game {
     /// runs, which would otherwise release its seats. Only a saved seat on
     /// the root in the host's own level can resume a trip.
     pub(super) fn restore_carried_vehicle(&mut self) {
-        use crate::entity::{Entities, PlayerId};
+        use crate::entity::PlayerId;
         let Some(a) = self.portal_arrivals.last().filter(|a| a.to == self.dimension) else { return };
         let mut saved = Entities::new(0);
         saved.load_props(&a.batch.iter().cloned().collect());
         let host = PlayerId::HOST;
         let Some(id) = saved.claim_rider(host).or_else(|| saved.mount_for_player(host)) else { return };
-        let Some(v) = saved.portal_vehicle(id).filter(|_| !saved.vehicle_has_other_riders(id, host)) else {
+        let Some(mut v) = saved.portal_vehicle(id).filter(|_| !saved.vehicle_has_other_riders(id, host)) else {
             return;
         };
         let a = self.portal_arrivals.pop().unwrap();
         let (kind, arrival) = match a.route {
             Route::Nether(t) => (PortalKind::Nether, Arrival::Portal(t)),
             Route::NetherAt(at, t) => (PortalKind::Nether, Arrival::PortalAt(at, t)),
-            Route::EndSpawn { vel } => (PortalKind::End, Arrival::EndSpawn { vel }),
+            Route::EndSpawn { vel } => {
+                // The host's route stores the motion before the turn to
+                // face west. A trader llama's own record omits motion.
+                v.vel = vel;
+                (PortalKind::End, Arrival::EndSpawn { vel })
+            }
             Route::WorldSpawn { vel } => (PortalKind::End, Arrival::SpawnTop { vel }),
             Route::At { pos, gateway: GatewayKind::Exact, .. } if pos.abs_diff_eq(v.pos, 1e-6) => {
                 // The source save in switch_dimension precedes the trip.
@@ -657,11 +684,8 @@ impl Game {
             return Some(false);
         };
         self.portal_arrivals.remove(i);
-        let travel = match route {
-            Route::At { .. } => PortalMove::WithinLevel,
-            Route::WorldSpawn { .. } if self.dimension == Dimension::End => PortalMove::WithinLevel,
-            _ => PortalMove::AcrossLevels { turn },
-        };
+        let travel =
+            if a.keeps_ids_in(self.dimension) { PortalMove::WithinLevel } else { PortalMove::AcrossLevels { turn } };
         self.arrive_batch(&a.batch, pos, Some(vel), travel);
         match (ticket_at, a.route) {
             (Some(at), _) => self.place_portal_ticket(at),

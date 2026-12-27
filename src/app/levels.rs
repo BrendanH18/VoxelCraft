@@ -328,7 +328,8 @@ impl Game {
         self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, &self.agents.offline, d))
     }
 
-    pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
+    pub(super) fn add_level(&mut self, (mut level, notice): (Level, Option<String>)) -> usize {
+        super::portal_travel::reserve_arrival_ids(&self.portal_arrivals, level.dimension, &mut level.entities);
         let i = self.levels.len();
         self.levels.push(level);
         if let Some(notice) = notice {

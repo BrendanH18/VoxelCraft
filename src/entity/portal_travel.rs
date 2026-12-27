@@ -773,6 +773,23 @@ impl Entities {
         self.arrive_entities(&mut scratch, pos, vel, PortalMove::AcrossLevels { turn }, keep_riders)
     }
 
+    /// A waiting same-level batch still owns its IDs. Use the ordinary
+    /// readers so the root and every passenger count, including villagers.
+    pub fn reserve_portal_ids(&mut self, batch: &PortalBatch) {
+        let mut waiting = Self::new(0);
+        for (key, text) in batch.iter() {
+            match key.as_str() {
+                "minecarts" => waiting.load_minecarts(text),
+                "villagers" => waiting.load_villagers(text),
+                "nether_mobs" => waiting.load_nether_mobs(text),
+                _ => {}
+            }
+        }
+        self.next_cart = self.next_cart.max(waiting.next_cart);
+        self.next_uid = self.next_uid.max(waiting.next_uid);
+        self.next_villager_id = self.next_villager_id.max(waiting.next_villager_id);
+    }
+
     /// Like [`Self::arrive`], also handling a move within this level.
     pub fn arrive_via(
         &mut self,

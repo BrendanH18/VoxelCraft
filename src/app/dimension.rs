@@ -718,6 +718,7 @@ impl Game {
 
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>, resume_host: bool) {
+        super::portal_travel::reserve_arrival_ids(&self.portal_arrivals, self.dimension, &mut self.mobs.entities);
         restore_contents(&mut self.world, &mut self.mobs.entities, &mut self.tickets, props, &self.mods.server);
         self.update_level_environment();
         self.restore_rides(resume_host);
@@ -986,8 +987,9 @@ impl Game {
     /// passengers ride it again on arrival). A trip whose save failed puts
     /// it back.
     pub(super) fn depart(&mut self, to: Dimension, arrival: Arrival) -> bool {
-        if let Some(id) = self.session.player.vehicle
-            && self.lan.client.is_none()
+        // An exit back into the End skips the usual level cleanup.
+        if self.lan.client.is_none()
+            && let Some(id) = self.session.player.vehicle.take()
         {
             self.carried_vehicle = self.mobs.entities.take_vehicle(id);
         }
