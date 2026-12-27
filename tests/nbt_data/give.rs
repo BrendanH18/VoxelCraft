@@ -143,6 +143,23 @@ fn bucket_data_and_swallowed_items_keep_their_own_tags() {
 }
 
 #[test]
+fn swallowed_rockets_keep_unsigned_flight_in_mod_json() {
+    use voxelcraft::mods::values::{item_json, read_item};
+    let bucket = item_argument::parse(
+        r#"sulfur_cube_bucket[sulfur_cube_content={id:"minecraft:firework_rocket",components:{
+        "minecraft:fireworks":{flight_duration:-56b},"minecraft:custom_data":{flight_duration:-56b}}}]"#,
+    )
+    .unwrap();
+    let json = item_json(Some(&bucket));
+    let reloaded = read_item(&json).unwrap().unwrap();
+    for value in [json, item_json(Some(&reloaded))] {
+        let parts = &value["components"]["minecraft:sulfur_cube_content"]["components"];
+        assert_eq!(parts["minecraft:fireworks"]["flight_duration"], 200);
+        assert_eq!(parts["minecraft:custom_data"]["flight_duration"], -56);
+    }
+}
+
+#[test]
 fn typed_arrays_reach_component_codecs_and_nested_stacks() {
     let components = given_components(
         r#"bundle[bundle_contents=[{id:"minecraft:compass",components:{

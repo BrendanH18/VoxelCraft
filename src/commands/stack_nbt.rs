@@ -100,7 +100,7 @@ pub(crate) fn tag_json(t: &Tag) -> Value {
 /// string form of CustomData and NbtPredicate inside it, so another
 /// stack's arbitrary data survives that JSON and subsequent saves.
 pub(crate) fn template_json(mut tag: Tag) -> Value {
-    template_data(&mut tag, flatten_data);
+    template_data(&mut tag, Some(flatten_data));
     tag_json(&tag)
 }
 
@@ -114,19 +114,24 @@ fn flatten_data(data: &mut Tag) {
 /// including its reserved `voxelcraft` data. Plain objects use [`json_tag`].
 pub(crate) fn template_tag(v: &Value) -> Tag {
     let mut tag = json_tag(v);
-    template_data(&mut tag, |data| {
-        if let Tag::String(text) = data
-            && let Ok(compound @ Tag::Compound(_)) = crate::nbt::parse(text)
-        {
-            *data = compound;
-        }
-    });
+    template_data(
+        &mut tag,
+        Some(|data| {
+            if let Tag::String(text) = data
+                && let Ok(compound @ Tag::Compound(_)) = crate::nbt::parse(text)
+            {
+                *data = compound;
+            }
+        }),
+    );
     tag
 }
 
 /// Visit only the fields of the known component codecs. A key
 /// named `custom_data` in free-form data or a text component is unrelated.
-fn template_data(tag: &mut Tag, visit: fn(&mut Tag)) {
+/// A template converts opaque compounds to or from SNBT. Public JSON
+/// leaves them as objects and still visits every embedded stack.
+fn template_data(tag: &mut Tag, visit: Option<fn(&mut Tag)>) {
     match tag {
         Tag::List(items) => {
             for item in items {
@@ -140,11 +145,11 @@ fn template_data(tag: &mut Tag, visit: fn(&mut Tag)) {
             }
             if let Some(Tag::Compound(parts)) = c.get_mut("components") {
                 for (id, value) in parts.iter_mut() {
-                    match bare(id) {
+                    match (bare(id), visit) {
                         // An unsigned byte is signed in NBT but must remain
                         // positive in JSON, even in nested stacks. The reverse
                         // path reads JSON integers as Int, never as Byte.
-                        "fireworks" => {
+                        ("fireworks", _) => {
                             if let Tag::Compound(f) = value
                                 && let Some(duration) = f.get_mut("flight_duration")
                                 && let Tag::Byte(n) = *duration
@@ -152,11 +157,12 @@ fn template_data(tag: &mut Tag, visit: fn(&mut Tag)) {
                                 *duration = Tag::Int(i32::from(n as u8));
                             }
                         }
-                        "custom_data" | "bucket_entity_data" | "sulfur_cube_content" => visit(value),
-                        "charged_projectiles" | "use_remainder" | "bundle_contents" | "container" => {
+                        ("custom_data" | "bucket_entity_data" | "sulfur_cube_content", Some(convert)) => convert(value),
+                        ("sulfur_cube_content", None)
+                        | ("charged_projectiles" | "use_remainder" | "bundle_contents" | "container", _) => {
                             template_data(value, visit);
                         }
-                        "can_break" | "can_place_on" => predicate_data(value, visit),
+                        ("can_break" | "can_place_on", Some(convert)) => predicate_data(value, convert),
                         _ => {}
                     }
                 }
@@ -191,7 +197,7 @@ pub(crate) fn own_json(id: &str, t: &Tag) -> Value {
 /// An item for resource packs or mods, where custom data stays an object.
 pub(crate) fn stack_json(stack: &Stack) -> Value {
     let mut tag = Tag::Compound(stack_tag(stack));
-    template_data(&mut tag, |_| {});
+    template_data(&mut tag, None);
     tag_json(&tag)
 }
 
