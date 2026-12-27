@@ -17,7 +17,7 @@ use voxelcraft::{
     },
     simulation::{
         damage::Cause,
-        effects::{Active, Effect},
+        effects::{Active, Effect, Effects, INFINITE},
         lighting::SpawnLight,
     },
     world::{World, block::Block, chunk::ChunkData, terrain::Dimension, terrain::Generator},
@@ -192,6 +192,43 @@ fn a_stick_can_be_a_snack() {
     // An apple that is no food can't be eaten.
     s.inventory.slots[0] = Some(give("apple[!food,!consumable]"));
     assert!(s.tick_consumption(0, true, &mut e).is_err());
+}
+
+/// `SuspiciousStewEffects.Entry` defaults to 160 ticks only for an
+/// omitted duration. `MobEffectInstance` uses -1 for an infinite effect.
+#[test]
+fn infinite_stew_is_distinct_from_an_eight_second_stew() {
+    let finite = give(r#"suspicious_stew[suspicious_stew_effects=[{id:"jump_boost"}]]"#);
+    let infinite = give(r#"suspicious_stew[suspicious_stew_effects=[{id:"jump_boost",duration:-1}]]"#);
+    assert_eq!(finite.stew_effects(), [(Effect::JumpBoost, 160)]);
+    assert_eq!(infinite.stew_effects(), [(Effect::JumpBoost, INFINITE)]);
+    assert!(!infinite.stacks_with(&finite));
+
+    let (_, mut s, mut e) = scene();
+    s.inventory.offhand = Some(infinite);
+    s.vitals.hunger.food = 10.;
+    for _ in 0..s.consumption_duration_either(0).unwrap() {
+        s.tick_consumption_either(0, true, &mut e).unwrap();
+    }
+    assert_eq!(s.vitals.effects.get(Effect::JumpBoost).unwrap().java_duration(), -1);
+    let restored = Effects::deserialize(&s.vitals.effects.serialize());
+    assert!(restored.get(Effect::JumpBoost).unwrap().is_infinite());
+    assert_eq!(s.inventory.offhand, Some(Stack::new(Item::BOWL, 1)));
+}
+
+/// `Items.DRAGON_BREATH` sets only a crafting remainder. A pack can
+/// independently give it a consumable and a use remainder.
+#[test]
+fn consumable_dragon_breath_only_leaves_an_explicit_use_remainder() {
+    assert_eq!(Item::DRAGON_BREATH.crafting_remainder(), Some(Item::GLASS_BOTTLE));
+    for (patch, left) in [("", None), (r#",use_remainder={id:"bowl"}"#, Some(Stack::new(Item::BOWL, 1)))] {
+        let (_, mut s, mut e) = scene();
+        let stack = give(&format!("dragon_breath[consumable={{consume_seconds:0.05}}{patch}]"));
+        s.inventory.slots[3] = Some(stack);
+        assert!(s.tick_consumption_either(3, true, &mut e).unwrap().completed.is_some());
+        assert_eq!(s.inventory.get(3), left);
+        assert_eq!(s.inventory.find(Item::GLASS_BOTTLE), None);
+    }
 }
 
 /// `LivingEntity.checkTotemDeathProtection`.

@@ -33,6 +33,54 @@ fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bo
 }
 
 #[test]
+fn a_main_hand_charge_or_spyglass_takes_priority_over_an_offhand_brush() {
+    use voxelcraft::weapons::{TRIDENT, spear};
+
+    for main in [TRIDENT, spear(Tier::Iron), Item::SPYGLASS] {
+        let (mut w, mut s, mut e) = scene(Some(main));
+        s.inventory.offhand = Some(Stack::new(Item::BRUSH, 1));
+        // The agent's held-use command goes straight to start_brushing.
+        let mut agent = Agent::new(s.player.pos);
+        agent.session = s;
+        assert!(agent.execute(Command::Eat, &mut w, &mut e, &[]).is_err(), "{main:?}");
+        assert!(!agent.session.brushing());
+        // The shared click must also leave the main hand free to start its use.
+        assert!(agent.execute(Command::Place, &mut w, &mut e, &[]).is_err(), "{main:?}");
+        let s = &mut agent.session;
+        assert!(!s.brushing());
+        if main == Item::SPYGLASS {
+            assert!(s.start_scoping(0));
+        } else {
+            assert!(s.start_draw(0, &w, &mut e).is_some());
+        }
+    }
+}
+
+#[test]
+fn a_trident_that_cannot_charge_leaves_the_offhand_brush_available() {
+    use voxelcraft::{enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let dry = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for (main, cooling) in [(worn, false), (dry, false), (trident, true)] {
+        let (mut w, mut s, mut e) = scene(None);
+        s.inventory.slots[0] = Some(main);
+        s.inventory.offhand = Some(Stack::new(Item::BRUSH, 1));
+        if cooling {
+            s.vitals.cooldowns.start(&main, 20);
+        }
+        assert!(s.start_draw(0, &w, &mut e).is_none());
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::BrushStarted));
+        s.cancel_brushing();
+        let mut agent = Agent::new(s.player.pos);
+        agent.session = s;
+        agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+        assert!(agent.session.brushing());
+    }
+}
+
+#[test]
 fn containers_report_screens_and_sneaking_builds_against_them() {
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
     w.set_block(WALL, Block::CRAFTING_TABLE);

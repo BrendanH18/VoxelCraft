@@ -45,7 +45,7 @@ impl PlayerSession {
         self.record_death(world);
         let dimension = world.generator.dimension;
         let inventory = &mut self.inventory;
-        for stack in inventory.slots.iter_mut().chain(inventory.armor.iter_mut()).flatten() {
+        for stack in inventory.slots.iter_mut().chain(&mut inventory.armor).chain([&mut inventory.offhand]).flatten() {
             if let Some(Lodestone { target: Some((pos, d)) }) = stack.lodestone
                 && d == dimension
                 && world.is_loaded(pos)

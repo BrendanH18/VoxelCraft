@@ -121,8 +121,13 @@ pub fn use_bucket(
     };
     match held {
         Item::GLASS_BOTTLE => {
-            // `BottleItem.use`: any water source fills it, including the
-            // water a waterlogged block holds; the water stays.
+            // BottleItem.use checks nearby breath before tracing for water.
+            // Both use ItemUtils.createFilledResult, including the last bottle.
+            if entities.collect_dragon_breath(player.pos, player.collision_shape()) {
+                super::exchange(inventory, slot, Item::DRAGON_BREATH, creative, entities, player);
+                return Some(Effect::BottleFilled { at: player.pos.floor().as_ivec3() });
+            }
+            // Any water source fills it, including a waterlogged block.
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
             if !may_interact(world, at) || !waterlog::holds_source(world.get_block(at)?) {
                 return None;

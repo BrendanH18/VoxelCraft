@@ -75,14 +75,7 @@ impl PlayerSession {
         }
         let main = self.inventory.get(slot).map(|s| s.item);
         let off = main != Some(Item::BRUSH);
-        if off
-            && (self.inventory.offhand.map(|s| s.item) != Some(Item::BRUSH)
-                || self.inventory.get(slot).is_some_and(|s| {
-                    s.blocks_attacks().is_some()
-                        || self.consumes(&s)
-                        || matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW)
-                }))
-        {
+        if off && (self.inventory.offhand.map(|s| s.item) != Some(Item::BRUSH) || self.main_holds_use(slot, world)) {
             return false;
         }
         if self.block_target(world).is_none_or(|(pos, _)| self.spawn_protects(pos))

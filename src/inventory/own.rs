@@ -1432,19 +1432,15 @@ impl Stack {
                     return Ok(self.without_own(id));
                 }
             }
-            ("suspicious_stew_effects", v) => {
-                let code = match v.as_ref().and_then(|v| v.as_array()).map(Vec::as_slice) {
-                    _ if self.item != Item::SUSPICIOUS_STEW => None,
-                    Some([one]) => {
-                        let ticks = one.get("duration").and_then(Value::as_u64).unwrap_or(160);
-                        one["id"].as_str().and_then(|id| crate::entity::mooshroom::stew_code(id, ticks as u32))
-                    }
+            ("suspicious_stew_effects", _) if self.item == Item::SUSPICIOUS_STEW => {
+                // Use the decoded ticks. In the JSON, -1 means infinite and
+                // only an omitted duration means 160 ticks.
+                let code = match own.as_ref().and_then(|o| o.stew.as_deref()) {
+                    Some([(effect, ticks)]) => crate::entity::mooshroom::stew_code(effect.id(), *ticks),
                     Some([]) | None => Some(0),
                     _ => None,
                 };
-                if self.item == Item::SUSPICIOUS_STEW {
-                    self.entity_data = code.unwrap_or(0);
-                }
+                self.entity_data = code.unwrap_or(0);
                 if code.is_some() {
                     return Ok(self.without_own(id));
                 }

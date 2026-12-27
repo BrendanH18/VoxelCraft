@@ -1063,7 +1063,7 @@ impl Agent {
             let used = inventory.get(slot)?;
             grid.cells[i] = Some(Stack { count: 1, ..used });
             inventory.take_one(slot);
-            if let Some(rest) = used.item.remainder() {
+            if let Some(rest) = used.item.crafting_remainder() {
                 remainders.push(Stack::new(rest, 1));
             }
         }
@@ -3281,12 +3281,27 @@ mod tests {
         let lone = b.inventory.get(0).unwrap();
         assert_eq!((lone.count, lone.display_name()), (1, "lodestone compass"));
         assert!(b.inventory.slots[1..].iter().all(Option::is_none));
+        // EntityEquipment.tick also checks the off hand, independently of
+        // the selected slot. A target in another level is left alone.
+        let slot = a.inventory.slots.iter().position(|s| *s == Some(locked)).unwrap();
+        a.inventory.swap_offhand(slot);
+        a.tick(&mut world, &mut entities);
+        assert_eq!(a.inventory.offhand, Some(locked));
+        let mut nether = World::new_remote(Arc::new(Generator::for_dimension(1, Dimension::Nether)), 2);
+        nether.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        a.tick_lodestones(&nether);
+        assert_eq!(a.inventory.offhand, Some(locked));
         // `LodestoneTracker.tick`: with the lodestone gone it loses its target.
         world.set_block(pos, Block::AIR);
         b.tick_lodestones(&world);
         let lost = b.inventory.get(0).unwrap();
         assert_eq!(lost.lodestone.map(|l| l.target), Some(None));
         assert_eq!(stack_from_str(&stack_to_string(Some(lost))), Some(Some(lost)));
+        a.tick(&mut world, &mut entities);
+        let off = a.inventory.offhand.unwrap();
+        assert_eq!(off.lodestone, lost.lodestone);
+        assert_eq!(off.display_name(), "Home");
+        assert_eq!(Inventory::deserialize(&a.inventory.serialize()).unwrap().offhand, Some(off));
     }
 
     #[test]

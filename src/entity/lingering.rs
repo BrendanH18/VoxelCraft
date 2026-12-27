@@ -596,6 +596,52 @@ mod tests {
         assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 2.5);
     }
     #[test]
+    fn the_last_glass_bottle_becomes_dragons_breath_in_the_hand_that_used_it() {
+        use crate::{
+            agent::{Agent, Command},
+            entity::dragon::{BreathCloud, Fight},
+            world::{World, block::Block, chunk::ChunkData, end::EndGen, terrain::Generator},
+        };
+        use std::sync::Arc;
+
+        let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        world.receive_chunk(glam::IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let pos = DVec3::new(4.5, 145., 4.5);
+        let mut e = Entities::new(7);
+        let mut fight = Fight::new(&EndGen::new(7));
+        fight.clouds.push(BreathCloud::new(pos, 3., 0., 200, 3.));
+        e.fight = Some(fight);
+        let breath = Stack::new(Item::DRAGON_BREATH, 1);
+        for off in [false, true] {
+            let mut agent = Agent::new(pos);
+            agent.selected = 4;
+            agent.inventory.slots[1] = Some(breath);
+            agent.inventory.slots[4] = Some(Stack::new(Item::GLASS_BOTTLE, 1));
+            if off {
+                agent.inventory.swap_offhand(4);
+            }
+            agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+            assert_eq!(agent.inventory.get(4), (!off).then_some(breath));
+            assert_eq!(agent.inventory.offhand, off.then_some(breath));
+            assert_eq!(agent.inventory.get(1), Some(breath), "do not merge away the last bottle");
+        }
+        assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 2.);
+
+        // BottleItem.use checks the cloud before a water source. A spare
+        // bottle stays in hand and Creative only gains the result once.
+        world.set_block(glam::IVec3::new(6, 146, 4), Block::WATER);
+        let mut agent = Agent::new(pos);
+        agent.inventory.slots[0] = Some(Stack::new(Item::GLASS_BOTTLE, 2));
+        agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+        assert_eq!(agent.inventory.get(0), Some(Stack::new(Item::GLASS_BOTTLE, 1)));
+        assert_eq!(agent.inventory.get(1), Some(breath));
+        agent.set_mode(crate::rules::GameMode::Creative);
+        let before = agent.inventory.serialize();
+        agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+        assert_eq!(agent.inventory.serialize(), before);
+        assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 1.);
+    }
+    #[test]
     fn immune_mobs_do_not_use_up_a_poison_cloud() {
         let mut c = Cloud::new(DVec3::ZERO, Potion::from_id("poison").unwrap(), None);
         let mut ctx = context();

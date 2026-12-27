@@ -652,8 +652,7 @@ impl PlayerSession {
         };
         // Java tries the off-hand when the main hand's use passes; a held use
         // the main hand starts (eating, a bow, a shield) is not passed over.
-        let main_holds_use = self.shield_hand(slot) == Some(super::hands::Hand::Main)
-            || self.inventory.get(slot).is_some_and(|s| self.consumes(&s) || self.starts_draw(s.item));
+        let main_holds_use = used.is_none() && self.main_holds_use(slot, world);
         // An empty off-hand can still interact with a copper golem. Preserve
         // ordinary item/block errors if that entity use also passes.
         if used.is_none()
@@ -1042,9 +1041,18 @@ impl PlayerSession {
         }
     }
 
-    /// Items whose right-click starts drawing (bows and crossbows).
-    fn starts_draw(&self, item: Item) -> bool {
-        matches!(item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW)
+    /// `Minecraft.startUseItem` tries the other hand only after the main
+    /// hand's use passes. A trident one hit from breaking or a Riptide
+    /// trident out of water and rain cannot start a charge.
+    pub(super) fn main_holds_use(&self, slot: usize, world: &World) -> bool {
+        let Some(stack) = self.inventory.get(slot) else { return false };
+        if self.stack_cooling_down(Some(stack)) {
+            return false;
+        }
+        if stack.item == crate::weapons::TRIDENT {
+            return self.can_charge_weapon(slot, world);
+        }
+        super::hands::claims_use(&stack, self.consumes(&stack))
     }
 
     fn use_entity(
@@ -1422,17 +1430,6 @@ impl PlayerSession {
                 self.inventory.take_one(slot);
             }
             return Ok(Some(Used::PearlThrown { from: eye }));
-        }
-        if held == Item::GLASS_BOTTLE && entities.collect_dragon_breath(p.pos, p.collision_shape()) {
-            if survival {
-                self.inventory.take_one(slot);
-            }
-            let bottle = crate::inventory::Stack::new(Item::DRAGON_BREATH, 1);
-            if (!creative || self.inventory.find(Item::DRAGON_BREATH).is_none()) && self.inventory.add_stack(bottle) > 0
-            {
-                entities.throw(bottle, eye, dir);
-            }
-            return Ok(Some(Used::Bucket(bucket::Effect::BottleFilled { at: p.pos.floor().as_ivec3() })));
         }
         let lingering = held == Item::LINGERING_POTION;
         if (lingering || held.as_splash_potion().is_some())

@@ -293,7 +293,7 @@ fn brewing_scenarios_match_java_tick_for_tick() {
                             brews += 1;
                             // `World::tick_brewing` drops a remainder while
                             // some ingredient is left.
-                            if let Some(rest) = s.ingredient.and_then(|i| i.item.remainder()) {
+                            if let Some(rest) = s.ingredient.and_then(|i| i.item.crafting_remainder()) {
                                 dropped.push(rest);
                             }
                         }

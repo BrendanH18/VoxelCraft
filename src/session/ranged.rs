@@ -249,12 +249,7 @@ impl PlayerSession {
         if !matches!(off, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW) || self.drawing() {
             return None;
         }
-        let holds = self.inventory.get(main).is_some_and(|s| {
-            matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS)
-                || s.blocks_attacks().is_some()
-                || self.consumes(&s)
-        });
-        if holds || self.can_charge_weapon(main, world) {
+        if self.main_holds_use(main, world) {
             return None;
         }
         self.ranged.main = Some(main);

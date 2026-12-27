@@ -1834,12 +1834,8 @@ impl Item {
         }
     }
 
-    /// What using the item up leaves (`usingConvertsTo`, and the dragon's
-    /// breath bottle the game's older paths returned).
+    /// What using the item up leaves (`usingConvertsTo`).
     pub fn remainder(self) -> Option<Item> {
-        if self == Self::DRAGON_BREATH {
-            return Some(Self::GLASS_BOTTLE);
-        }
         match self {
             Self::MILK_BUCKET => Some(Self::BUCKET),
             Self::HONEY_BOTTLE => Some(Self::GLASS_BOTTLE),

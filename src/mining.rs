@@ -331,6 +331,7 @@ pub fn ore_xp(block: Block, rng: &mut crate::entity::Rng) -> u32 {
         return xp;
     }
     let (lo, hi) = match block.as_stone_ore() {
+        crate::world::gen5_blocks::NETHER_GOLD_ORE => (0, 1),
         Block::COAL_ORE => (0, 2),
         Block::DIAMOND_ORE | Block::EMERALD_ORE => (3, 7),
         Block::REDSTONE_ORE => (1, 5),
