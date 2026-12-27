@@ -68,6 +68,7 @@ fn reference_durations_complete_at_the_same_tick_through_cli_and_shared_executio
 #[test]
 fn an_offhand_burp_follows_the_food_component_even_when_the_animation_is_a_drink() {
     use voxelcraft::agent::item_argument::parse;
+    let world = world();
     for (stack, burps) in [
         (r#"stick[consumable={consume_seconds:0.05,animation:"drink"},food={nutrition:1,saturation:0.0}]"#, true),
         ("apple[!food,consumable={consume_seconds:0.05}]", false),
@@ -75,7 +76,7 @@ fn an_offhand_burp_follows_the_food_component_even_when_the_animation_is_a_drink
         let mut s = session(Item::STICK);
         let mut e = Entities::new(7);
         s.inventory.offhand = Some(parse(stack).unwrap());
-        assert!(s.tick_consumption_either(0, true, &mut e).unwrap().completed.is_some());
+        assert!(s.tick_consumption_either(0, true, &world, &mut e).unwrap().completed.is_some());
         let expected = burps.then_some((s.player.pos, PlayerSound::Event(Cue::PlayerBurp)));
         assert_eq!(e.take_player_sounds(), expected.as_slice(), "{stack}");
     }

@@ -364,7 +364,7 @@ fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     host.session.player.yaw = std::f32::consts::PI;
     host.body.actions.selected = 0;
     host.session.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
-    assert!(host.session.start_blocking(0));
+    assert!(host.session.start_blocking(0, &host.world));
     for _ in 0..SHIELD_DELAY {
         host.session.tick_blocking(0, true);
     }
