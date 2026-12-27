@@ -835,12 +835,17 @@ mod tests {
             DataPackConfig { enabled: vec!["vanilla".into(), "file/a".into()], disabled: vec!["file/b".into()] };
         let choice = PackChoice { dir: dir.clone(), config: config.clone(), mods: Vec::new() };
         let mut screen = DataPacksScreen::new(Rc::default(), choice);
+        let mut poll = |screen: &mut DataPacksScreen| {
+            screen.watcher.elapse_interval();
+            screen.tick(&mut host);
+        };
         screen.search.set("amber");
         assert!(screen.shown(true).is_empty() && screen.shown(false).is_empty());
         for (name, selected) in [("b", false), ("a", true)] {
             edit(name, "amber", 1_600_000_010);
-            screen.watcher.elapse_interval();
-            screen.tick(&mut host);
+            poll(&mut screen);
+            assert!(screen.shown(selected).is_empty(), "wait for the write to finish");
+            poll(&mut screen);
             let shown = screen.shown(selected);
             assert_eq!(shown.len(), 1);
             assert_eq!(shown[0].id, format!("file/{name}"));
@@ -849,15 +854,26 @@ mod tests {
         }
         // A coarse filesystem can give two writes the same timestamp.
         edit("b", "Amber", 1_600_000_010);
-        screen.watcher.elapse_interval();
-        screen.tick(&mut host);
+        poll(&mut screen);
+        poll(&mut screen);
         assert_eq!(screen.shown(false)[0].description, "Amber");
         assert_eq!(screen.model.borrow().config(), config);
         edit("b", "dark amber", 1_600_000_010);
-        screen.watcher.elapse_interval();
-        screen.tick(&mut host);
+        poll(&mut screen);
+        poll(&mut screen);
         assert_eq!(screen.shown(false)[0].description, "dark amber");
         assert_eq!(screen.shown(true)[0].description, "amber");
+        assert_eq!(screen.model.borrow().config(), config);
+
+        // The writer truncates the selected pack just before a poll.
+        std::fs::write(dir.join("a/pack.mcmeta"), []).unwrap();
+        poll(&mut screen);
+        assert_eq!(screen.model.borrow().config(), config);
+        edit("a", "light amber", 1_600_000_011);
+        poll(&mut screen);
+        assert_eq!(screen.shown(true)[0].description, "amber");
+        poll(&mut screen);
+        assert_eq!(screen.shown(true)[0].description, "light amber");
         assert_eq!(screen.model.borrow().config(), config);
         let _ = std::fs::remove_dir_all(&dir);
     }

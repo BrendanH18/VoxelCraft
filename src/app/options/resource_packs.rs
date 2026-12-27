@@ -55,8 +55,8 @@ const INCOMPATIBLE_FILL: u32 = 0xFF77_0000;
 const DARK_RED: Color = [0.667, 0.0, 0.0, 1.0];
 /// The icon's hover fill (-1601138544).
 const HOVER_FILL: u32 = 0xA090_9090;
-/// Java's `PackSelectionScreen.Watcher` is checked each tick and reloads 20 ticks
-/// after a change; the folder's listing is compared once a second here.
+/// Java reloads 20 ticks after the last change. We poll once a second
+/// and reload on the first quiet interval after an edit.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -139,6 +139,7 @@ pub(in crate::app) fn rect_part(r: ui::ImageRect) -> [f32; 4] {
 pub(in crate::app) struct PackWatcher {
     listing: Vec<PackFile>,
     checked: Instant,
+    pending: bool,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -173,7 +174,7 @@ impl PackFile {
 
 impl PackWatcher {
     pub(in crate::app) fn new(dir: Option<&Path>) -> Self {
-        let mut watcher = Self { listing: Vec::new(), checked: Instant::now() };
+        let mut watcher = Self { listing: Vec::new(), checked: Instant::now(), pending: false };
         let Some(entries) = dir.and_then(|dir| std::fs::read_dir(dir).ok()) else { return watcher };
         for entry in entries.flatten() {
             let Ok(meta) = entry.metadata() else { continue };
@@ -196,10 +197,13 @@ impl PackWatcher {
         if self.checked.elapsed() < WATCH_EVERY {
             return false;
         }
-        let next = Self::new(dir);
-        let changed = self.listing != next.listing;
+        // In-place saves can truncate pack.mcmeta before rewriting it.
+        // Rescanning that intermediate file would drop the selection.
+        let mut next = Self::new(dir);
+        next.pending = self.listing != next.listing;
+        let reload = self.pending && !next.pending;
         *self = next;
-        changed
+        reload
     }
 
     #[cfg(test)]
