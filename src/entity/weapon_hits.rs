@@ -93,14 +93,23 @@ impl Entities {
 
     /// PiercingWeapon.canHitEntity excludes the player's entire vehicle
     /// tree, including the mount itself and riders on other passengers.
-    pub(crate) fn exclude_fellow_passengers(&self, targets: &mut Vec<usize>, vehicle: Option<u32>) {
-        let Some(vehicle) = vehicle.filter(|_| !targets.is_empty()) else { return };
+    /// Keep the same snapshot for the charge's speed comparison.
+    pub(crate) fn spear_mounts(
+        &self,
+        targets: &mut Vec<usize>,
+        vehicle: Option<u32>,
+    ) -> super::passengers::VehicleRoots {
+        if targets.is_empty() || (vehicle.is_none() && targets.iter().all(|&i| self.mobs[i].riding.is_none())) {
+            return Default::default();
+        }
         let roots = self.vehicle_roots();
+        let Some(vehicle) = vehicle else { return roots };
         let root = roots.root(vehicle);
         targets.retain(|&i| {
             let uid = self.mobs[i].uid;
             uid == 0 || roots.root(super::mounts::MOB_VEHICLE | uid) != root
         });
+        roots
     }
 
     /// v1.0 gap Track 2d: the dragon parts a spear reaches, as

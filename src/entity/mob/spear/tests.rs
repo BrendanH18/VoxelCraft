@@ -239,6 +239,36 @@ fn mob_spears_stab_mobs_in_the_way_but_not_their_mount() {
 }
 
 #[test]
+fn a_nested_passenger_uses_the_boats_speed_and_skips_its_other_riders() {
+    use crate::entity::minecart::CartKind;
+    let world = Grid::flat(0);
+    let at = DVec3::new(2.3, 0.0, 0.5);
+    let mut player = Target::new(PlayerId(1), at, true);
+    player.passenger = true;
+    let c = ctx(vec![player], Dimension::Overworld);
+    let mut e = Entities::new(4);
+    let z = charging_zombie(&mut e, at + DVec3::Y * 1.6);
+    let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, DVec3::ZERO);
+    e.minecarts[0].vel = DVec3::X * 0.3;
+    e.minecarts[0].rider = Some(PlayerId(1));
+    e.mobs.push(Mob::new(MobKind::ZombieHorse, DVec3::ZERO, 0.0));
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+    e.mobs.push(Mob::new(MobKind::Skeleton, at, 0.0));
+    e.ensure_mob_ids();
+    e.mobs[z].vel = DVec3::ZERO;
+    e.mobs[z].riding = Some(MOB_VEHICLE | e.mobs[1].uid);
+    e.mobs[1].riding = Some(boat);
+    e.mobs[2].riding = Some(boat);
+    let mut events = Vec::new();
+    e.mob_spear_stabs(&world, &c, &mut events);
+    // One outsider. Base 3 plus floor(6 * 0.95).
+    assert!(
+        matches!(events.as_slice(), [EntityEvent::MobStab(s)] if s.target == e.mobs[3].uid && s.damage == Some(8.)),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_mob_stab_passes_its_damage_to_a_mannequin_even_without_griefing() {
     use crate::entity::decor::{Decor, Kind};
     let world = Grid::flat(0);
@@ -420,18 +450,21 @@ fn the_margin_hit_checks_blocks_toward_the_box() {
 /// the contact cooldown, but takes no health: `EnderDragon.hurt` hurts only
 /// for players and explosions.
 #[test]
-fn mob_spears_reach_dragon_parts_and_do_nothing() {
-    use crate::entity::dragon::Hit;
+fn a_mob_spear_remembers_the_moving_parent_dragon_without_taking_health() {
+    use crate::entity::dragon::{Hit, Part};
     let world = Grid::flat(-64);
     let c = ctx(Vec::new(), Dimension::Overworld);
     let mut e = Entities::new(4);
-    let id = e.wild_dragons.spawn(DVec3::new(0.5, 20.0, 0.5), 0.0);
+    let pos = DVec3::new(0.5, 20.0, 0.5);
+    let id = e.wild_dragons.spawn(pos, 0.0);
+    e.wild_dragons.dragons[0].dragon.previous_pos = pos + DVec3::X * 0.3;
     let (_, min, max) = e.wild_dragons.dragons[0].dragon.parts()[0];
     let centre = (min + max) * 0.5;
     let mut m = Mob::new(MobKind::Zombie, centre - DVec3::new(2.0, 1.74, 0.0), 0.0);
     m.persistent = true;
     m.equipment.set(crate::entity::equipment::Slot::MainHand, Some(iron_spear()));
-    m.vel = DVec3::new(4.0, 0.0, 0.0);
+    // Only the approaching dragon contributes to the relative speed.
+    m.vel = DVec3::ZERO;
     m.spear_use = Some(SpearCharge { used: 12, stabbed: Vec::new() });
     m.set_look_at(centre, SPEAR_GOAL_TURN, SPEAR_GOAL_TURN);
     m.look_tick();
@@ -441,10 +474,7 @@ fn mob_spears_reach_dragon_parts_and_do_nothing() {
     let mut events = Vec::new();
     e.mob_spear_stabs(&world, &c, &mut events);
     let charge = e.mobs[0].spear_use.as_ref().unwrap();
-    assert!(
-        charge.stabbed.iter().any(|s| matches!(s.0, Stabbed::Dragon(Hit::Wild(d, _)) if d == id)),
-        "{:?}",
-        charge.stabbed
-    );
+    assert_eq!(charge.stabbed, [(Stabbed::Dragon(Hit::Wild(id, Part::Body)), 12)]);
+    assert!(e.mobs[0].attack_anim > 0.0);
     assert_eq!(e.wild_dragons.dragons[0].dragon.health, health, "a mob's stab takes no health");
 }

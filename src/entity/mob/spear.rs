@@ -64,7 +64,8 @@ pub(crate) enum Stabbed {
     Cart(u32),
     Decor([i32; 3]),
     Crystal(u32),
-    /// v1.0 gap Track 2d: one of a dragon's parts (each an entity in Java).
+    /// KineticWeapon remembers the living dragon, even on a head hit.
+    /// Its body represents the parent for both identity and hurtServer.
     Dragon(crate::entity::dragon::Hit),
 }
 
@@ -154,7 +155,7 @@ impl Mob {
 #[derive(Clone, Copy, Debug)]
 struct StabView {
     uid: u32,
-    /// The mob at the bottom of its vehicle stack (its own uid when on foot).
+    /// The root vehicle, or this mob's vehicle ID when on foot.
     root: u32,
     /// `getMotion`: the root vehicle's motion, blocks a second.
     motion: DVec3,
@@ -162,17 +163,6 @@ struct StabView {
 }
 
 impl Entities {
-    /// The index of the mob at the bottom of mob `i`'s vehicle stack (its
-    /// own when on foot; carts count as no mob vehicle).
-    fn stab_root(&self, mut i: usize, uids: &rustc_hash::FxHashMap<u32, usize>) -> usize {
-        for _ in 0..8 {
-            let Some(v) = self.mobs[i].riding.filter(|v| v & crate::entity::mounts::MOB_VEHICLE != 0) else { break };
-            let Some(&j) = uids.get(&(v & !crate::entity::mounts::MOB_VEHICLE)) else { break };
-            i = j;
-        }
-        i
-    }
-
     /// One tick of every lowered mob spear (`LivingEntity.updatingUsingItem`
     /// → `KineticWeapon.damageEntities`), before the mobs move, as Java's
     /// `LivingEntity.tick` runs it before `aiStep`.
@@ -186,17 +176,15 @@ impl Entities {
             return;
         }
         self.ensure_mob_ids();
-        let uids: rustc_hash::FxHashMap<u32, usize> = self.mobs.iter().enumerate().map(|(i, m)| (m.uid, i)).collect();
-        let views: Vec<StabView> = (0..self.mobs.len())
-            .map(|i| {
-                let root = self.stab_root(i, &uids);
-                let m = &self.mobs[i];
-                StabView {
-                    uid: m.uid,
-                    root: self.mobs[root].uid,
-                    motion: self.mobs[root].vel,
-                    riding: m.riding.is_some(),
-                }
+        let roots = self.vehicle_roots();
+        let views: Vec<StabView> = self
+            .mobs
+            .iter()
+            .map(|m| StabView {
+                uid: m.uid,
+                root: roots.root(crate::entity::mounts::MOB_VEHICLE | m.uid),
+                motion: roots.mob_motion(m),
+                riding: m.riding.is_some(),
             })
             .collect();
         for i in 0..self.mobs.len() {
@@ -249,7 +237,8 @@ impl Entities {
                 // Players (`canHitEntity`: alive and not spectating).
                 for t in ctx.players.iter().filter(|t| t.alive && !t.spectator) {
                     let half = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
-                    if !crosses(t.pos - half, t.pos + half + DVec3::Y * t.shape.height)
+                    if roots.of(crate::entity::trident::Owner::Player(t.id)) == Some(me.root)
+                        || !crosses(t.pos - half, t.pos + half + DVec3::Y * t.shape.height)
                         || !fresh(&mut charge, Stabbed::Player(t.id))
                     {
                         continue;
@@ -320,17 +309,12 @@ impl Entities {
                 // decorations and End crystals. `stabAttack` only hurts them
                 // (knockback and `hurtEnemy` are for living targets); the
                 // mob's own cart is its vehicle (`isPassengerOfSameVehicle`).
-                let own_cart = self.mobs[i].riding.filter(|v| v & crate::entity::mounts::MOB_VEHICLE == 0);
                 for c in &self.minecarts {
                     let (min, max) = c.aabb();
                     // A cushion (`BlockAttachedEntity`) refuses a mob's damage
                     // without mobGriefing.
                     let refused = c.kind.cushion().is_some() && !self.villager_griefing;
-                    if Some(c.id) == own_cart
-                        || refused
-                        || !crosses(min, max)
-                        || !fresh(&mut charge, Stabbed::Cart(c.id))
-                    {
+                    if c.id == me.root || refused || !crosses(min, max) || !fresh(&mut charge, Stabbed::Cart(c.id)) {
                         continue;
                     }
                     // Carts keep blocks a tick; mob speeds here are a second's.
@@ -372,18 +356,28 @@ impl Entities {
                         others.push((Other::Crystal(c.id), contact.amount + sharpness));
                     }
                 }
-                // v1.0 gap Track 2d: the dragon's parts (`EnderDragonPart` is
-                // pickable; the dragon itself isn't). A mob's stab lands on
-                // them and does nothing (`EnderDragon.hurt` takes health only
-                // from players and explosions).
+                // Java 26.4.1 KineticWeapon.damageEntities resolves a
+                // pickable part to the parent before checking speed and
+                // cooldown. A mob's hit lands but takes no dragon health.
                 for hit in self.spear_dragon_parts(world, eye, head, range, forward, block) {
-                    if !fresh(&mut charge, Stabbed::Dragon(hit)) {
+                    use crate::entity::dragon::{Hit, Part};
+                    let parent = match hit {
+                        Hit::Dragon(_) => Hit::Dragon(Part::Body),
+                        Hit::Wild(id, _) => Hit::Wild(id, Part::Body),
+                        Hit::Crystal(_) => continue,
+                    };
+                    if !fresh(&mut charge, Stabbed::Dragon(parent)) {
                         continue;
                     }
-                    let Some(contact) = kinetic.contact(used, along, 0.0, base, false) else { continue };
+                    let Some((_, dragon)) = self.dragon_parent(parent) else { continue };
+                    let speed = body.dot(dragon.pos - dragon.previous_pos) * TICK_RATE;
+                    let Some(contact) = kinetic.contact(used, along, speed, base, false) else { continue };
                     affected |= contact.damage || contact.knockback;
+                    if contact.knockback {
+                        knocked += 1 + usize::from(extra > 0.0);
+                    }
                     if contact.damage {
-                        others.push((Other::Dragon(hit), contact.amount + sharpness));
+                        others.push((Other::Dragon(parent), contact.amount + sharpness));
                     }
                 }
             }

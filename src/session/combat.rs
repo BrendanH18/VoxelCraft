@@ -1023,7 +1023,7 @@ impl PlayerSession {
         let along = look.dot(self.player.vel / knockback::TICK_RATE);
         let block = self.spear_block_distance(world, eye, look, range.reach(along));
         let mut targets = entities.spear_targets(world, eye, look, range, along, block, None);
-        entities.exclude_fellow_passengers(&mut targets, self.player.vehicle);
+        entities.spear_mounts(&mut targets, self.player.vehicle);
         // `getAttributeValue(ATTACK_DAMAGE)` scaled by the charge, as an attack
         // with the hand not in use.
         let base = self.attack_damage(Some(stack)) * (0.2 + strength * strength * 0.8);

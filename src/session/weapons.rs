@@ -202,7 +202,7 @@ impl PlayerSession {
         let range = spear::player_range(self.mode.is_creative());
         let block = self.spear_block_distance(world, eye, look, range.reach(along / TICK_RATE));
         let mut targets = entities.spear_targets(world, eye, look, range, along / TICK_RATE, block, None);
-        entities.exclude_fellow_passengers(&mut targets, self.player.vehicle);
+        let mounts = entities.spear_mounts(&mut targets, self.player.vehicle);
         let clock = self.weapons.clock;
         let mut affected = 0u8;
         let yaw = crate::knockback::java_yaw_degrees(self.player.yaw);
@@ -226,7 +226,7 @@ impl PlayerSession {
             if !self.weapons.remember_contact(KineticTarget::Mob(m.uid), kinetic.contact_cooldown) {
                 continue;
             }
-            let target_along = look.dot(m.vel);
+            let target_along = look.dot(mounts.mob_motion(m));
             let Some(contact) = kinetic.contact(used, along, target_along, 1.0, true) else { continue };
             // v1.13 Track 5: a mod can spare it from this contact.
             if self.attack_refused(entities, super::mod_events::Struck::Entity(Key::Mob(i)), slot) {
@@ -455,14 +455,14 @@ impl PlayerSession {
         }
     }
 
-    /// The player's motion in blocks per second, or its vehicle's
-    /// (`KineticWeapon.getMotion` takes a passenger's root vehicle).
+    /// The player's known motion in blocks per second. A player follows
+    /// the direct vehicle (`ServerPlayer.getKnownSpeed`).
     pub fn motion(&self, entities: &Entities) -> DVec3 {
         match self.player.vehicle {
             Some(id) => entities
                 .mount(id)
                 .map(|m| m.vel)
-                .or_else(|| entities.cart(id).map(|c| c.vel))
+                .or_else(|| entities.cart(id).map(|c| c.vel * TICK_RATE))
                 .unwrap_or(self.player.vel),
             None => self.player.vel,
         }
@@ -984,6 +984,37 @@ mod tests {
                     .iter()
                     .any(|e| matches!(e, PlayerEvent::Trigger(f) if f.trigger == Trigger::SpearMobs && f.count == 1))
             );
+        }
+    }
+
+    #[test]
+    fn a_charge_compares_cart_speeds_in_blocks_per_second() {
+        use crate::entity::minecart::CartKind;
+        let w = world();
+        for (same_cart, target_speed, damage) in [(false, 0., 5.), (false, 0.3, 0.), (true, 0., 0.)] {
+            let mut e = Entities::new(5);
+            let mut s = session(Stack::new(weapons::spear(Tier::Wood), 1));
+            let attacker = e.spawn_cart(CartKind::Rideable, s.player.pos);
+            e.minecarts[0].vel = DVec3::X * 0.3;
+            s.player.vehicle = Some(attacker);
+            let at = s.player.pos + DVec3::X * 3.;
+            let target = if same_cart {
+                attacker
+            } else {
+                let id = e.spawn_cart(CartKind::Rideable, at);
+                e.minecarts[1].vel = DVec3::X * target_speed;
+                id
+            };
+            e.spawn(MobKind::Zombie, at);
+            e.ensure_mob_ids();
+            e.mobs[0].equipment = Default::default();
+            e.mobs[0].riding = Some(target);
+            s.start_draw(0, &w, &mut e).unwrap();
+            for _ in 0..17 {
+                s.tick_draw(0, true, &w, &mut e);
+            }
+            assert_eq!(e.mobs[0].health, MobKind::Zombie.max_health() - damage);
+            assert_eq!(s.inventory.get(0).unwrap().damage, u16::from(!same_cart));
         }
     }
 

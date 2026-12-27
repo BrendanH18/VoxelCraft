@@ -24,7 +24,7 @@ use rustc_hash::FxHashMap;
 /// Java 26.4.1 Entity.getRootVehicle. The same group check applies to
 /// piercing weapons and to shots which haven't cleared their owner.
 #[derive(Default)]
-pub struct VehicleRoots(FxHashMap<Owner, u32>);
+pub struct VehicleRoots(FxHashMap<Owner, (u32, DVec3)>);
 
 impl VehicleRoots {
     pub(super) fn new(mobs: &[Mob], carts: &[Minecart]) -> Self {
@@ -49,14 +49,15 @@ impl VehicleRoots {
         // Walk down from loaded roots. Each passenger list is removed
         // once. A broken link or cycle in a save cannot join two groups
         // through an absent vehicle or keep the walk running.
-        let roots = mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()).map(|m| MOB_VEHICLE | m.uid);
-        for root in roots.chain(carts.iter().map(|c| c.id)) {
+        let roots = mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()).map(|m| (MOB_VEHICLE | m.uid, m.vel));
+        let carts = carts.iter().map(|c| (c.id, c.vel * crate::knockback::TICK_RATE));
+        for (root, velocity) in roots.chain(carts) {
             let Some(mut pending) = riders.remove(&root) else { continue };
             if root & MOB_VEHICLE != 0 {
-                vehicles.0.insert(Owner::Mob(root & !MOB_VEHICLE), root);
+                vehicles.0.insert(Owner::Mob(root & !MOB_VEHICLE), (root, velocity));
             }
             while let Some(rider) = pending.pop() {
-                vehicles.0.insert(rider, root);
+                vehicles.0.insert(rider, (root, velocity));
                 if let Owner::Mob(uid) = rider
                     && let Some(children) = riders.remove(&(MOB_VEHICLE | uid))
                 {
@@ -68,7 +69,13 @@ impl VehicleRoots {
     }
 
     pub(super) fn of(&self, rider: Owner) -> Option<u32> {
-        self.0.get(&rider).copied()
+        self.0.get(&rider).map(|&(root, _)| root)
+    }
+
+    /// KineticWeapon.getMotion takes the root's speed for a mob passenger.
+    /// A cart stores blocks per tick, a mob already stores blocks per second.
+    pub(crate) fn mob_motion(&self, mob: &Mob) -> DVec3 {
+        self.0.get(&Owner::Mob(mob.uid)).map_or(mob.vel, |&(_, velocity)| velocity)
     }
 
     /// A cart, unmounted mob or unresolved link has no parent.
