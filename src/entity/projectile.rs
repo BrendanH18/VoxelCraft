@@ -389,12 +389,12 @@ impl Arrow {
 
     /// A mob arrow's damage at `speed` blocks a second: Java's
     /// `ceil(speed per tick * base damage)` for [`Arrow::mob_shot`] arrows.
-    fn mob_damage(&self, speed: f64) -> f32 {
+    fn mob_damage(&self, speed: f64) -> u32 {
         match self.java_base {
             Some(base) => (speed / crate::knockback::TICK_RATE * base * self.power_factor())
                 .clamp(0., f64::from(i32::MAX))
-                .ceil() as f32,
-            None => (speed / SPEED * 3.0 * self.power_factor()).ceil() as f32,
+                .ceil() as u32,
+            None => (speed / SPEED * 3.0 * self.power_factor()).ceil() as u32,
         }
     }
 
@@ -408,15 +408,16 @@ impl Arrow {
     /// `AbstractArrow.onHitEntity`: a command's base damage is per block
     /// per tick. Use it against living targets and vehicles alike.
     fn hit_damage(&self, speed: f64, rng: &mut Rng) -> f32 {
-        let mut damage = if self.java_base.is_some() || self.mob_shot_damage() {
+        let damage = if self.java_base.is_some() || self.mob_shot_damage() {
             self.mob_damage(speed)
         } else {
-            (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as f32
-        };
-        if self.critical {
-            damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
+            (speed / BOW_SPEED * BOW_DAMAGE * self.power_factor()).ceil() as u32
         }
-        damage.min(i32::MAX as f32)
+        .min(i32::MAX as u32);
+        // Java 26.4.1 rolls through half the rounded damage plus one,
+        // inclusive, then caps the sum at Integer.MAX_VALUE.
+        let bonus = if self.critical { rng.next_int(damage / 2 + 2) } else { 0 };
+        (damage + bonus).min(i32::MAX as u32) as f32
     }
 
     /// Power's or Punch's level, which count only on a projectile in
@@ -454,9 +455,11 @@ impl Arrow {
             // `applyEffectsFromBlocks` each tick in the ground: the part of
             // its box out of the block can touch fire, lava or water.
             self.touch_blocks(world, self.pos, self.pos);
-            // Arrows fall out when the block they're in is broken.
+            // AbstractArrow.startFalling resets life. The time in the
+            // block must not count toward the next flight's limit.
             if !world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
                 self.stuck = false;
+                self.age = 0.0;
                 self.vel = DVec3::ZERO;
                 return true;
             }
@@ -828,7 +831,7 @@ impl Arrow {
                     (damage, DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 * punch + DVec3::Y * 3.0)
                 } else {
                     (
-                        self.mob_damage(self.vel.length()),
+                        self.mob_damage(self.vel.length()) as f32,
                         DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 + DVec3::Y * 3.0,
                     )
                 };
@@ -1077,9 +1080,11 @@ pub(super) fn refuses_arrow(mob: &mut Mob, amount: f32, source: crate::simulatio
 
 pub(super) fn arrow_cause(owner: Option<super::PlayerId>, ctx: &super::Ctx) -> crate::simulation::damage::Cause {
     use crate::simulation::damage::Cause;
-    let creative_player =
-        owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.invulnerable && !p.spectator));
-    Cause { creative_player, ..Cause::ARROW }
+    Cause { creative_player: creative_owner(owner, ctx), ..Cause::ARROW }
+}
+
+pub(super) fn creative_owner(owner: Option<super::PlayerId>, ctx: &super::Ctx) -> bool {
+    owner.is_some_and(|id| ctx.players.iter().any(|p| p.id == id && p.invulnerable && !p.spectator))
 }
 
 pub(super) fn lights(b: crate::world::block::Block) -> bool {
@@ -1323,6 +1328,27 @@ pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<sup
     mob.map(Owner::Mob).or(player.map(Owner::Player))
 }
 
+/// Java 26.4.1 Projectile.isOutsideOwnerCollisionRange checks the box
+/// swept over one tick, expanded by one block in every direction. Once
+/// clear, the projectile can hit its owner even if it comes back.
+pub(super) fn outside_owner(
+    (min, max): (DVec3, DVec3),
+    movement: DVec3,
+    owner: Option<super::trident::Owner>,
+    mobs: &[Mob],
+    players: &[super::Target],
+) -> bool {
+    use super::trident::Owner;
+    let min = min + movement.min(DVec3::ZERO) - DVec3::ONE;
+    let max = max + movement.max(DVec3::ZERO) + DVec3::ONE;
+    let overlaps = |(lo, hi): (DVec3, DVec3)| min.cmplt(hi).all() && max.cmpgt(lo).all();
+    match owner {
+        Some(Owner::Player(id)) => !players.iter().any(|p| p.id == id && p.alive && overlaps(p.aabb())),
+        Some(Owner::Mob(uid)) => !mobs.iter().any(|m| m.uid == uid && m.alive() && overlaps(m.aabb())),
+        None => true,
+    }
+}
+
 /// v1.0 gap Track 8d: a projectile's `remainingFireTicks` over a tick's
 /// move from `from` to `to` with a box `half` wide either way and `height`
 /// tall: `applyEffectsFromBlocks` (fire 8 seconds, lava 15, water and rain
@@ -1391,6 +1417,62 @@ mod tests {
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;
     use glam::IVec3;
+
+    /// Java 26.4.1 AbstractArrow.startFalling resets life, even for an
+    /// arrow saved in the block for longer than our flight limit.
+    #[test]
+    fn an_old_arrow_falls_and_sticks_again_when_its_block_breaks() {
+        let mut world = Grid::flat(10);
+        let block = IVec3::new(0, 12, 0);
+        world.set(block, Block::STONE);
+        let ctx = Ctx::overworld(vec![], 1.0);
+        let mut rng = Rng::new(1);
+        let mut tick = |a: &mut Arrow, world: &Grid| {
+            a.update(
+                &mut ProjectileTick::at(world, &ctx, &mut [], &Default::default(), &mut rng, &mut Vec::new()),
+                &[],
+                None,
+            )
+        };
+        let mut arrow = Arrow::shot(DVec3::new(0.5, 15.0, 0.5), DVec3::NEG_Y, 1.0, true);
+        for _ in 0..241 {
+            assert!(tick(&mut arrow, &world));
+        }
+        assert!(arrow.takeable() && arrow.age > MAX_FLIGHT);
+        assert_eq!(arrow.pos.floor().as_ivec3(), block);
+        let mut arrow = Arrow::load(&arrow.save()).unwrap();
+        world.set(block, Block::AIR);
+        assert!(tick(&mut arrow, &world));
+        assert!(!arrow.is_stuck());
+        let released = arrow.pos;
+        assert!(tick(&mut arrow, &world), "time in the block must not expire its flight");
+        assert!(arrow.pos.y < released.y);
+        for _ in 0..20 {
+            assert!(tick(&mut arrow, &world));
+        }
+        assert!(arrow.takeable());
+        assert_eq!(arrow.pos.floor().as_ivec3(), IVec3::new(0, 9, 0));
+    }
+
+    /// Java 26.4.1 AbstractArrow.onHitEntity rolls an integer bonus after
+    /// rounding the damage up. A six-damage hit can reach ten.
+    #[test]
+    fn critical_arrow_damage_includes_the_full_bonus() {
+        let mut arrow = Arrow::shot(DVec3::ZERO, DVec3::X, 1.0, true);
+        let mut rng = Rng::new(5);
+        for (base, speed, expected) in [(None, BOW_SPEED, 6..=10), (Some(4.5), 20.0, 5..=8), (Some(0.0), 20.0, 0..=1)] {
+            arrow.java_base = base;
+            let mut rolls: Vec<_> = (0..128).map(|_| arrow.hit_damage(speed, &mut rng) as u32).collect();
+            rolls.sort_unstable();
+            rolls.dedup();
+            assert_eq!(rolls, expected.collect::<Vec<_>>());
+        }
+        arrow.java_base = Some(f64::MAX);
+        assert_eq!(arrow.hit_damage(20.0, &mut rng), i32::MAX as f32);
+        arrow.critical = false;
+        arrow.java_base = None;
+        assert_eq!(arrow.hit_damage(BOW_SPEED, &mut rng), 6.0);
+    }
 
     /// v1.0 R15b (ENV-01a): `Projectile`'s bubble column handlers add to
     /// the vertical speed for every column cell the move touches, once each

@@ -2,7 +2,7 @@
 use super::projectile_tick::ProjectileTick;
 use super::*;
 use crate::particles::{Event, Kind, Request, about_body};
-use crate::session::events::{Blow, Fact, Subject, Trigger};
+use crate::session::events::{Fact, Subject, Trigger};
 impl Entities {
     /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s particles for a body
     /// `width` across entering water at `pos` with `movement` (blocks a
@@ -845,27 +845,17 @@ impl Entities {
         // once); their hits are applied once they have all moved.
         let boss = super::dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals);
         self.update_wither_skulls(world, ctx, &boss, &mut events);
-        // v1.4: the mobs a deflected fireball hit (`LargeFireball.onHitEntity`).
-        let mut fireball_hits: Vec<(usize, PlayerId)> = Vec::new();
-        {
-            let (mobs, sculk) = (&self.mobs, &mut self.sculk);
-            let carts: Vec<(u32, DVec3, DVec3)> = if self.fireballs.is_empty() {
-                Vec::new()
-            } else {
-                self.minecarts.iter().map(|c| (c.id, c.aabb().0, c.aabb().1)).collect()
-            };
-            let hits = &mut fireball_hits;
-            self.fireballs.retain_mut(|f| {
+        if !self.fireballs.is_empty() {
+            let carts: Vec<_> = self.minecarts.iter().map(|c| (c.id, c.aabb().0, c.aabb().1)).collect();
+            let mut fireballs = std::mem::take(&mut self.fireballs);
+            fireballs.retain_mut(|f| {
                 if !world.entity_ticking(f.pos.floor().as_ivec3()) {
                     return true;
                 }
                 let before = f.pos;
                 let from = events.len();
-                sculk.flies(if f.large { "fireball" } else { "small_fireball" }, Default::default());
-                let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
-                if let (Some(i), Some(super::trident::Owner::Player(by))) = (f.struck.take(), f.owner) {
-                    hits.push((i, by));
-                }
+                self.sculk.flies(if f.large { "fireball" } else { "small_fireball" }, Default::default());
+                let keep = f.update(dt, world, ctx, &self.mobs, &carts, &boss, &mut events);
                 // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
                 let source = match f.owner {
                     Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
@@ -873,23 +863,17 @@ impl Entities {
                     None => sculk_events::Sculk::projectile_source(None, None),
                 };
                 // v1.1 Track 6: an entity hit posts at its hit location.
-                if sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
-                    sculk.land(world, f.pos, f.pos - before, source);
+                if self.sculk.land_on_entities(&mut events, from, source) == 0 && !keep {
+                    self.sculk.land(world, f.pos, f.pos - before, source);
+                }
+                if let Some(i) = f.struck.take() {
+                    self.fireball_hit_mob(f, i, ctx, &mut events);
+                    self.react_to_shulker_hits(world, &mut events);
                 }
                 keep
             });
-        }
-        for (i, by) in fireball_hits {
-            let mob = &mut self.mobs[i];
-            // `Ghast.hurtServer`: a reflected fireball's hit is 1000.
-            let damage = if mob.kind == MobKind::Ghast { 1000.0 } else { super::fireball::LARGE_HIT };
-            mob.player_hit_by(by);
-            mob.blow = Some(Blow::new("fireball", "fireball"));
-            let (kind, pos, burning) = (mob.kind, mob.pos, mob.burning);
-            if mob.damage(damage, Some(DVec3::ZERO), &mut self.rng) {
-                self.drop_loot_with_fire(kind, pos, 0, burning, true);
-            }
-            self.react_to_shulker_hits(world, &mut events);
+            fireballs.append(&mut self.fireballs);
+            self.fireballs = fireballs;
         }
         if self.arrows.iter().any(|a| a.piercing()) {
             self.ensure_mob_ids();

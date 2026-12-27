@@ -9,8 +9,7 @@
 //! only when it carries stars. A burst with stars hurts the holder by
 //! `5 + 2 * stars` and every other living thing within five blocks it can
 //! see by that times `sqrt((5 - distance) / 5)` (`fireworks`, an explosion
-//! type). Rockets aren't saved: each lives under four seconds, as evoker
-//! fangs.
+//! type). A saved rocket keeps its owner and remaining flight.
 
 use glam::{DVec3, Vec3};
 
@@ -77,9 +76,10 @@ pub struct Rocket {
     pub attached: Option<PlayerId>,
     pub shot_at_angle: bool,
     horizontal_collision: bool,
-    /// v1.0 Track 6: the mob that launched it (a celebrating villager),
-    /// which it never hits (`Projectile.canHitEntity` skips the owner).
+    /// The mob that launched it (a celebrating villager).
     pub shooter: Option<u32>,
+    /// Projectile.LeftOwner, independent of the rocket's fuse.
+    left_owner: bool,
     /// v1.0 gap Track 8d: `remainingFireTicks` (it applies block effects,
     /// `FireworkRocketEntity.tick`). Saved (v1.0 gap Track 8e), as Java's `Fire`.
     pub(crate) fire: u16,
@@ -108,7 +108,7 @@ impl Rocket {
     /// `attachedToEntity` either.
     pub(super) fn save(&self) -> Option<serde_json::Value> {
         use super::saved_projectiles::{owner_json, v3};
-        Some(serde_json::json!({
+        let mut data = serde_json::json!({
             "item": crate::inventory::stack_to_string(Some(self.shown())),
             "pos": v3(self.pos),
             "motion": v3(self.vel),
@@ -119,7 +119,11 @@ impl Rocket {
             "fire": self.fire,
             "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
-        }))
+        });
+        if self.left_owner {
+            data["left_owner"] = true.into();
+        }
+        Some(data)
     }
 
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
@@ -141,6 +145,7 @@ impl Rocket {
             shot_at_angle: v["shot_at_angle"].as_bool().unwrap_or(false),
             horizontal_collision: false,
             shooter: s::mob_of(owner),
+            left_owner: v["left_owner"].as_bool().unwrap_or(false),
             fire: s::read_fire(v),
             identity: super::objects::Identity::load(&v["identity"]),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
@@ -171,6 +176,7 @@ impl Rocket {
             shot_at_angle: false,
             horizontal_collision: false,
             shooter: None,
+            left_owner: false,
             fire: 0,
             identity: Default::default(),
             portal_cooldown: 0,
@@ -217,6 +223,7 @@ impl Rocket {
             shot_at_angle: true,
             horizontal_collision: false,
             shooter: None,
+            left_owner: false,
             fire: 0,
             identity: Default::default(),
             portal_cooldown: 0,
@@ -245,9 +252,9 @@ fn first_hit(
     to: DVec3,
     mobs: &[super::Mob],
     players: &[super::Target],
-    skip: Option<PlayerId>,
-    shooter: Option<u32>,
+    skip: Option<super::trident::Owner>,
 ) -> Option<(f64, super::trident::Owner)> {
+    use super::trident::Owner;
     let dir = to - from;
     let grow = DVec3::splat(SHAPE.half_width);
     let mut best = None;
@@ -259,13 +266,13 @@ fn first_hit(
             best = Some((t, who));
         }
     };
-    for m in mobs.iter().filter(|m| m.alive() && Some(m.uid) != shooter) {
+    for m in mobs.iter().filter(|m| m.alive() && Some(Owner::Mob(m.uid)) != skip) {
         let (min, max) = m.aabb();
-        consider(min, max, super::trident::Owner::Mob(m.uid));
+        consider(min, max, Owner::Mob(m.uid));
     }
-    for p in players.iter().filter(|p| p.alive && !p.spectator && Some(p.id) != skip) {
+    for p in players.iter().filter(|p| p.alive && !p.spectator && Some(Owner::Player(p.id)) != skip) {
         let (min, max) = p.shape.aabb(p.pos);
-        consider(min, max, super::trident::Owner::Player(p.id));
+        consider(min, max, Owner::Player(p.id));
     }
     best
 }
@@ -336,6 +343,13 @@ impl Entities {
         let mut rockets = std::mem::take(&mut self.fireworks);
         rockets.retain_mut(|r| {
             r.previous_pos = r.pos;
+            // FireworkRocketEntity.tick calls Projectile.tick before it
+            // changes speed. A slow launch can overlap the owner for many ticks.
+            let owner = super::projectile::owner_of(r.owner, r.shooter);
+            if !r.left_owner {
+                r.left_owner =
+                    super::projectile::outside_owner(SHAPE.aabb(r.pos), r.vel, owner, &self.mobs, &ctx.players);
+            }
             let mut burst = false;
             if let Some(holder) = r.attached {
                 // `isAttachedToEntity`: follow the holder and push it along
@@ -353,14 +367,13 @@ impl Entities {
                     r.vel = DVec3::new(r.vel.x * h, r.vel.y + VERTICAL_ACCELERATION, r.vel.z * h);
                 }
                 let movement = r.vel;
-                let skip = (r.life < 2).then_some(r.owner).flatten();
+                let skip = owner.filter(|_| !r.left_owner);
                 // v1.0 gap Track 4c: an End crystal or a dragon part stops it
                 // too (`onHitEntity` explodes; its blast reaches only the
                 // living, so a crystal stands).
-                let entity_hit =
-                    first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, skip.or(r.owner), r.shooter)
-                        .map(|(_, who)| Some(who))
-                        .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| None));
+                let entity_hit = first_hit(r.pos, r.pos + movement, &self.mobs, &ctx.players, skip)
+                    .map(|(_, who)| Some(who))
+                    .or_else(|| boss.raycast(r.pos, movement, 1.0, true).map(|_| None));
                 let (mut pos, mut vel) = (r.pos, movement);
                 let hit = crate::physics::move_box(world, &mut pos, &mut vel, movement, SHAPE);
                 let block_hit = hit.on_ground || hit.ceiling || hit.horizontal;
@@ -389,7 +402,7 @@ impl Entities {
                             pos,
                             r.burning(),
                             r.shooter.is_some(),
-                            super::projectile::owner_of(r.owner, r.shooter),
+                            owner,
                             crate::datapack::game_tags::impact_projectile("firework_rocket", true),
                         ));
                     }
@@ -576,6 +589,62 @@ impl Entities {
 mod tests {
     use super::*;
     use crate::physics::test_util::Grid;
+
+    /// Java 26.4.1 Projectile.checkLeftOwner and FireworkRocketEntity.onHitEntity.
+    /// A slow rocket stays safe through launch but can hit on its way back.
+    #[test]
+    fn a_rocket_can_hit_its_owner_only_after_leaving_them() {
+        let world = Grid::flat(10);
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        let id = PlayerId(7);
+        let ctx = super::super::Ctx::overworld(vec![super::super::Target::new(id, feet, true)], 1.0);
+        let stack = fw::rocket(fw::Fireworks { flight: 3, explosions: vec![fw::Explosion::default_small_ball()] }, 1);
+        let mut e = Entities::new(1);
+        let mut events = Vec::new();
+        let mut tick = |e: &mut Entities| e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        let rocket = Rocket::shot(feet + DVec3::Y, &stack, Some(id), DVec3::X, 0.1, 0.0, &mut e.rng);
+        let launch = rocket.save().unwrap();
+        assert!(launch.get("left_owner").is_none());
+        e.fireworks.push(Rocket::load(&launch).unwrap());
+        for _ in 0..17 {
+            tick(&mut e);
+            assert_eq!(e.fireworks.len(), 1, "the launch can take longer than two ticks");
+        }
+        // Turn back and save once it is inside the owner's launch area again.
+        e.fireworks[0].vel = -DVec3::X * 0.5;
+        tick(&mut e);
+        tick(&mut e);
+        let saved = e.fireworks[0].save().unwrap();
+        assert_eq!(saved["left_owner"], true);
+        e.fireworks[0] = Rocket::load(&saved).unwrap();
+        tick(&mut e);
+        assert!(e.fireworks.is_empty(), "the owner is now a valid collision target");
+        assert!(events.iter().any(|e| matches!(e, EntityEvent::PlayerFirework { player, .. } if *player == id)));
+    }
+
+    #[test]
+    fn a_rocket_checks_the_whole_move_before_leaving_its_mob_owner() {
+        let world = Grid::flat(10);
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        let mut e = Entities::new(9);
+        e.spawn(crate::entity::MobKind::Villager, feet);
+        e.ensure_mob_ids();
+        let stack = fw::rocket(fw::Fireworks { flight: 1, explosions: vec![] }, 1);
+        let start = feet + DVec3::Y + DVec3::X * 2.0;
+        let mut r = Rocket::shot(start, &stack, None, DVec3::NEG_X, 2.0, 0.0, &mut e.rng);
+        r.shooter = Some(e.mobs[0].uid);
+        e.fireworks.push(r);
+        let ctx = super::super::Ctx::overworld(vec![], 1.0);
+        let tick = |e: &mut Entities| e.update_fireworks(&world, &ctx, &Default::default(), &mut Vec::new());
+        tick(&mut e);
+        assert!(!e.fireworks[0].left_owner, "the movement still intersects the owner");
+        tick(&mut e);
+        tick(&mut e);
+        assert!(e.fireworks[0].left_owner);
+        e.fireworks[0].vel = DVec3::X * 4.0;
+        tick(&mut e);
+        assert!(e.fireworks.is_empty());
+    }
 
     #[test]
     fn lifetimes_and_damage_follow_java() {

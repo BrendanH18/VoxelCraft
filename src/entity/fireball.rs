@@ -1,13 +1,13 @@
 //! Blaze fireballs, like Java's small fireballs: they speed up along their
-//! heading toward 1.9 blocks a tick, set the player they hit alight for
-//! 5 s after 5 damage, and light a fire where they hit a block.
+//! heading toward 1.9 blocks a tick, set a target they hurt alight for
+//! 5 s, and light a fire where they hit a block.
 
 use glam::{DVec3, Vec3};
 
-use super::{Ctx, EntityEvent};
+use super::{Ctx, EntityEvent, trident::Owner};
 use crate::physics::BlockSource;
 
-/// Damage to the player hit by a blaze fireball, and seconds they burn.
+/// Damage to the target hit by a blaze fireball, and seconds they burn.
 pub const DAMAGE: f32 = 5.0;
 /// v1.0 final F8: a ghast fireball's direct hit (`LargeFireball.onHitEntity`).
 pub const LARGE_HIT: f32 = 6.0;
@@ -37,15 +37,22 @@ pub struct Fireball {
     pub large: bool,
     /// `LargeFireball.ExplosionPower`, in blocks.
     pub power: u8,
-    /// A command can set a different acceleration from a mob's launch.
+    /// A command or a deflection can change the acceleration.
     pub acceleration: Option<f64>,
+    /// Launched shots time out even if a deflection changes their acceleration.
+    /// A summoned fireball can wait indefinitely.
+    expires: bool,
     /// A player punched this fireball, so the blast counts as their kill.
     deflected: bool,
     /// v1.0 gap Track 8e: its owner (`Projectile.owner`): the blaze or ghast
     /// that shot it, the player who punched it back (`deflect` hands it to
     /// them), none from a dispenser. TNT it primes or sets off names them.
-    pub owner: Option<super::trident::Owner>,
-    /// v1.4: the mob a ghast's fireball just hit, by index; taken by the caller.
+    pub owner: Option<Owner>,
+    /// A small fireball can hit its shooter only after clearing them.
+    left_owner: bool,
+    /// The last mob to turn it back (`Projectile.lastDeflectedBy`), not saved.
+    deflector: Option<u32>,
+    /// The mob this fireball just hit, by index; taken by the caller.
     pub(super) struck: Option<usize>,
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
@@ -80,6 +87,12 @@ impl Fireball {
             "identity": self.identity.save(),
             "portal_cooldown": self.portal_cooldown,
         });
+        if self.left_owner {
+            data["left_owner"] = true.into();
+        }
+        if self.expires && self.acceleration.is_some() {
+            data["expires"] = true.into();
+        }
         super::brew::save(self.own, &mut data);
         data
     }
@@ -87,6 +100,7 @@ impl Fireball {
     pub(super) fn load(v: &serde_json::Value) -> Option<Self> {
         use super::saved_projectiles as s;
         let pos = s::read_v3(&v["pos"])?;
+        let acceleration = v["acceleration"].as_f64().filter(|a| a.is_finite()).map(|a| a.clamp(-10., 10.));
         Some(Self {
             pos,
             previous_pos: pos,
@@ -95,9 +109,12 @@ impl Fireball {
             age: s::read_f32(v, "age", 0.0).clamp(0.0, LIFETIME),
             large: v["large"].as_bool().unwrap_or(false),
             power: v["power"].as_u64().unwrap_or(1).min(127) as u8,
-            acceleration: v["acceleration"].as_f64().filter(|a| a.is_finite()).map(|a| a.clamp(-10., 10.)),
+            acceleration,
+            expires: v["expires"].as_bool().unwrap_or(acceleration.is_none()),
             deflected: v["deflected"].as_bool().unwrap_or(false),
             owner: s::read_owner(&v["owner"]),
+            left_owner: v["left_owner"].as_bool().unwrap_or(false),
+            deflector: None,
             struck: None,
             identity: super::objects::Identity::load(&v["identity"]),
             own: super::brew::saved(v),
@@ -123,8 +140,11 @@ impl Fireball {
             large: false,
             power: 1,
             acceleration: None,
+            expires: true,
             deflected: false,
             owner: None,
+            left_owner: false,
+            deflector: None,
             struck: None,
             identity: Default::default(),
             own: None,
@@ -139,8 +159,14 @@ impl Fireball {
     }
 
     pub(super) fn stationary(feet: DVec3, large: bool) -> Self {
-        let mut f =
-            Self { large, vel: DVec3::ZERO, dir: DVec3::ZERO, acceleration: Some(0.1), ..Self::new(feet, DVec3::X) };
+        let mut f = Self {
+            large,
+            vel: DVec3::ZERO,
+            dir: DVec3::ZERO,
+            acceleration: Some(0.1),
+            expires: false,
+            ..Self::new(feet, DVec3::X)
+        };
         f.pos.y += f.size() * 0.5;
         f.previous_pos = f.pos;
         f
@@ -173,6 +199,24 @@ impl Fireball {
         self.age = 0.0;
     }
 
+    /// ProjectileUtil.getEntityHitResult checks the whole move once.
+    /// Its margin grows from zero after tick two to 0.3 at tick eight.
+    fn small_mob_hit(&self, mobs: &[super::Mob], delta: DVec3) -> Option<(usize, f64)> {
+        let grow = DVec3::splat(f64::from((self.age - 0.1).clamp(0.0, 0.3)));
+        mobs.iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.alive() && self.deflector != Some(m.uid) && (self.left_owner || self.owner != Some(Owner::Mob(m.uid)))
+            })
+            .filter_map(|(i, m)| {
+                let (min, max) = m.aabb();
+                let t = crate::physics::ray_aabb(self.pos, delta, min - grow, max + grow)?;
+                // AABB.clip needs an entry face strictly inside this move.
+                (t > 0.0 && t < 1.0).then_some((i, t))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// Moves the fireball; returns `false` once it has hit something or
     /// burnt out.
     #[allow(clippy::too_many_arguments)]
@@ -198,8 +242,12 @@ impl Fireball {
         let keep = 0.95f64.powf(dt * 20.0);
         let top = self.acceleration.map_or(if self.large { LARGE_TOP_SPEED } else { TOP_SPEED }, |a| a * 380.);
         self.vel = self.vel * keep + self.dir * top * (1.0 - keep);
-        let delta = self.vel * dt;
+        let movement = self.vel * dt;
         let start = self.pos;
+        // Stop at the first mob unless a block or another target is closer.
+        let hit = if self.large { None } else { self.small_mob_hit(mobs, movement) };
+        let delta = hit.map_or(movement, |(_, t)| movement * t);
+        let can_hit = |id| self.large || self.left_owner || self.owner != Some(Owner::Player(id));
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;
@@ -225,7 +273,7 @@ impl Fireball {
                 super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
             };
             self.pos = next;
-            if let Some(hit) = ctx.players.iter().find(|t| t.targetable && t.contains(next)) {
+            if let Some(hit) = ctx.players.iter().find(|t| t.targetable && can_hit(t.id) && t.contains(next)) {
                 events.push(at(hit.aabb()).on_player(hit.id));
                 self.impact(Some(hit), events);
                 return false;
@@ -233,7 +281,10 @@ impl Fireball {
             // v1.0 gap Track 8d: a creative player is hit too and refuses it
             // (`SmallFireball.onHitEntity` puts their fire back); the
             // fireball is spent all the same, and a ghast's bursts there.
-            if let Some(t) = ctx.players.iter().find(|t| t.invulnerable && t.alive && !t.spectator && t.contains(next))
+            if let Some(t) = ctx
+                .players
+                .iter()
+                .find(|t| t.invulnerable && t.alive && !t.spectator && can_hit(t.id) && t.contains(next))
             {
                 events.push(at(t.aabb()).on_player(t.id));
                 if self.large {
@@ -292,9 +343,28 @@ impl Fireball {
                 return false;
             }
         }
+        // AbstractHurtingProjectile.tick checks LeftOwner after the move.
+        let size = self.size();
+        if !self.large && !self.left_owner {
+            let bounds = crate::physics::Shape::new(size * 0.5, size).aabb(self.pos);
+            self.left_owner = super::projectile::outside_owner(bounds, movement, self.owner, mobs, &ctx.players);
+        }
+        if let Some((i, _)) = hit {
+            let mob = &mobs[i];
+            if super::breeze::deflects(mob.kind, false) {
+                self.vel *= -0.5;
+                self.dir = -self.dir;
+                self.acceleration = Some(self.acceleration.unwrap_or(0.1) * 0.5);
+                self.deflector = Some(mob.uid);
+                super::breeze::deflect_sound(mob.kind, mob.pos, events);
+                return true;
+            }
+            events.push(super::projectile::landed(self.pos).on_mob(mob));
+            self.struck = Some(i);
+            return false;
+        }
         // v1.0 R15b (ENV-01a): `AbstractHurtingProjectile.tick`'s
         // `applyEffectsFromBlocks`: `Projectile`'s bubble column pushes.
-        let size = self.size();
         if let Some(dy) =
             super::projectile::bubble_columns(world, start, self.pos, size / 2.0, size, self.vel.y / 20.0, false)
         {
@@ -304,7 +374,7 @@ impl Fireball {
         if let Some(slide) = super::projectile::honey(world, self.pos, size / 2.0, size, self.vel / 20.0) {
             self.vel = slide * 20.0;
         }
-        (self.acceleration.is_some() || self.age < LIFETIME) && !crate::physics::below_world(world, self.pos)
+        (!self.expires || self.age < LIFETIME) && !crate::physics::below_world(world, self.pos)
     }
 
     /// Blaze fireballs burn whoever they touch. Ghast fireballs explode.
@@ -376,15 +446,215 @@ impl Fireball {
     }
 }
 
+impl super::Entities {
+    pub(super) fn fireball_hit_mob(&mut self, f: &Fireball, i: usize, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+        use super::loot_context::{Direct, Shot, Striker};
+        use crate::session::events::Blow;
+        use crate::simulation::damage::{Cause, DamageTag};
+        let mob = &mut self.mobs[i];
+        if f.large {
+            let Some(Owner::Player(by)) = f.owner else { return };
+            // Ghast.hurtServer: a reflected large fireball's hit is 1000.
+            let damage = if mob.kind == super::MobKind::Ghast { 1000.0 } else { LARGE_HIT };
+            mob.player_hit_by(by);
+            mob.blow = Some(Blow::new("fireball", "fireball"));
+            let (kind, pos, burning) = (mob.kind, mob.pos, mob.burning);
+            if mob.damage(damage, Some(DVec3::ZERO), &mut self.rng) {
+                self.drop_loot_with_fire(kind, pos, 0, burning, true);
+            }
+            return;
+        }
+
+        // SmallFireball.onHitEntity restores the previous fire on a
+        // refused hit. Check acceptance before lighting the target, so a
+        // lethal hit still drops cooked loot.
+        let owner = super::saved_projectiles::player_of(f.owner);
+        let mut cause =
+            if f.owner.is_some() { Cause::BLAZE_FIREBALL.by(f.owner) } else { Cause::UNATTRIBUTED_FIREBALL };
+        cause.creative_player = super::projectile::creative_owner(owner, ctx);
+        if mob.fire_immune() && cause.is(DamageTag::IsFire) {
+            return;
+        }
+        if super::projectile::dodges_projectiles(mob) && cause.is(DamageTag::IsProjectile) {
+            mob.teleport_pending = true;
+            return;
+        }
+        mob.hit_cause = Some(cause);
+        mob.expect_hit(cause.kind.id(), f.owner);
+        if mob.turns_hit_away(DAMAGE, true) {
+            mob.hit_cause = None;
+            return;
+        }
+        let push = crate::knockback::Push::projectile(f.vel / crate::knockback::TICK_RATE);
+        mob.ignite(BURN);
+        if let Some(player) = owner {
+            mob.player_hit_by(player);
+        }
+        mob.blow = Some(Blow::new(cause.kind.id(), "small fireball"));
+        let shot = Shot { pos: f.pos, velocity: f.vel, on_fire: true };
+        mob.striker = Some(Striker {
+            attacker: f.owner,
+            direct: Some(Direct::Projectile("small fireball", Some(shot))),
+            damage: cause.kind.id(),
+            weapon: None,
+        });
+        let killed = mob.damage_pushed(DAMAGE, &[push], &mut self.rng);
+        mob.hit_cause = None;
+        events.push(EntityEvent::MobShot {
+            kind: mob.kind,
+            pos: mob.pos,
+            killed,
+            burning: mob.burning,
+            player_kill: owner.is_some(),
+            owner,
+        });
+        if let Some(Owner::Mob(uid)) = f.owner
+            && uid != mob.uid
+            && !killed
+        {
+            self.hurt_by_mob(i, uid, false);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{PlayerId, Target};
+    use crate::entity::{Entities, MobKind, PlayerId, Target, flags::Flag};
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
 
     fn ctx(players: Vec<Target>) -> Ctx {
         Ctx { dimension: Dimension::Nether, ..Ctx::overworld(players, 0.0) }
+    }
+
+    /// Java 26.4.1 SmallFireball.onHitEntity consumes the shot on the
+    /// first mob, even if hurtServer refuses the fire damage.
+    #[test]
+    fn a_blaze_fireball_hits_the_first_mob_after_leaving_its_shooter() {
+        use crate::entity::mob::goals::Foe;
+        use crate::simulation::{damage::Cause, effects::Effect};
+        let world = Grid::flat(10);
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        let c = ctx(vec![Target::new(PlayerId::HOST, feet + DVec3::X * 8.0, true)]);
+        for (kind, resistant) in [(MobKind::Cow, false), (MobKind::Cow, true), (MobKind::Blaze, false)] {
+            let mut e = Entities::new(3);
+            e.spawn(MobKind::Blaze, feet);
+            e.spawn(kind, feet + DVec3::X * 4.0);
+            e.ensure_mob_ids();
+            for m in &mut e.mobs {
+                m.flags.set(Flag::NoAi, true);
+            }
+            if resistant {
+                e.mobs[1].effects.add(Effect::FireResistance, 0, 200);
+            }
+            let shooter = e.mobs[0].uid;
+            let mut ball = Fireball::new(feet + DVec3::Y, DVec3::X);
+            ball.owner = Some(Owner::Mob(shooter));
+            e.fireballs.push(ball);
+            let mut events = Vec::new();
+            for _ in 0..25 {
+                events.extend(e.update(0.05, &world, &c));
+                if e.fireballs.is_empty() {
+                    break;
+                }
+            }
+            assert!(e.fireballs.is_empty());
+            assert!(
+                !events.iter().any(|e| matches!(
+                    e,
+                    EntityEvent::PlayerHit { .. } | EntityEvent::IgniteBlock { .. } | EntityEvent::Explosion { .. }
+                )),
+                "a mob shields the player behind it: {events:?}"
+            );
+            let victim = &e.mobs[1];
+            if resistant || kind == MobKind::Blaze {
+                assert_eq!(victim.health, kind.max_health());
+                assert!(!victim.burning);
+                assert!(victim.hurt_by.is_none());
+            } else {
+                assert_eq!(victim.health, kind.max_health() - 5.0);
+                assert!(victim.burning && victim.vel.x > 0.0);
+                assert_eq!(victim.last_cause, Some(Cause::BLAZE_FIREBALL.by(ball.owner)));
+                assert_eq!(victim.hurt_by.map(|(foe, _)| foe), Some(Foe::Mob(shooter)));
+                assert_eq!(victim.credit_player(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fast_small_fireball_stops_at_a_wall_or_the_nearest_mob_and_cooks_its_drop() {
+        use crate::item::Item;
+        use crate::world::block::Block;
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        for wall in [true, false] {
+            let mut world = Grid::flat(10);
+            if wall {
+                world.set(glam::IVec3::new(2, 10, 0), Block::STONE);
+            }
+            let mut e = Entities::new(4);
+            e.spawn(MobKind::Cow, feet + DVec3::X * 6.0);
+            e.spawn(MobKind::Chicken, feet + DVec3::X * 3.0);
+            for m in &mut e.mobs {
+                m.flags.set(Flag::NoAi, true);
+            }
+            let mut ball = Fireball::new(feet + DVec3::Y * 0.4, DVec3::X);
+            ball.set_motion(DVec3::X * 8.0);
+            e.fireballs.push(ball);
+            let events = e.update(0.05, &world, &ctx(vec![]));
+            assert!(e.fireballs.is_empty());
+            assert_eq!(e.mobs[0].health, MobKind::Cow.max_health());
+            assert_eq!(events.iter().any(|ev| matches!(ev, EntityEvent::IgniteBlock { .. })), wall);
+            assert_eq!(
+                events.iter().any(|ev| matches!(
+                    ev,
+                    EntityEvent::MobShot {
+                        kind: MobKind::Chicken,
+                        killed: true,
+                        burning: true,
+                        player_kill: false,
+                        ..
+                    }
+                )),
+                !wall
+            );
+            assert_eq!(e.items.iter().any(|drop| drop.stack.item == Item::COOKED_CHICKEN), !wall);
+        }
+    }
+
+    #[test]
+    fn a_breeze_returns_a_small_fireball_without_taking_ownership() {
+        use crate::entity::Mob;
+        let world = Grid::flat(10);
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        let mut mobs = [Mob::new(MobKind::Blaze, feet, 0.0), Mob::new(MobKind::Breeze, feet + DVec3::X * 5.0, 0.0)];
+        mobs[0].uid = 7;
+        mobs[1].uid = 8;
+        let mut ball = Fireball::new(feet + DVec3::Y, DVec3::X);
+        ball.owner = Some(Owner::Mob(7));
+        let mut ball = Fireball::load(&ball.save()).unwrap();
+        assert!(!ball.left_owner);
+        let c = ctx(vec![]);
+        let tick = |f: &mut Fireball| f.update(0.05, &world, &c, &mobs, &[], &Default::default(), &mut Vec::new());
+        for _ in 0..20 {
+            assert!(tick(&mut ball));
+            if ball.vel.x < 0.0 {
+                break;
+            }
+        }
+        assert_eq!(ball.deflector, Some(8));
+        assert!(ball.struck.is_none() && ball.vel.x < 0.0);
+        assert!(tick(&mut ball));
+        let mut ball = Fireball::load(&ball.save()).unwrap();
+        assert!(ball.left_owner && ball.expires);
+        assert_eq!(ball.owner, Some(Owner::Mob(7)));
+        assert_eq!(ball.acceleration, Some(0.05));
+        for _ in 0..20 {
+            if !tick(&mut ball) {
+                break;
+            }
+        }
+        assert_eq!(ball.struck, Some(0));
     }
 
     #[test]
