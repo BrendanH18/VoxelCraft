@@ -212,7 +212,7 @@ pub struct AttributeEntry {
     id: String,
     attribute: &'static str,
     operation: crate::entity::attributes::Operation,
-    amount: Float,
+    pub(super) amount: Float,
     /// One is drawn each time.
     slots: Vec<own::SlotGroup>,
 }

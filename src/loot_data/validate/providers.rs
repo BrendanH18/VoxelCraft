@@ -204,6 +204,11 @@ impl Validator<'_> {
             Kind::SetCount(n, _) => self.int(&format!("{path}.count"), n),
             Kind::EnchantedCountIncrease(_, n, _) => self.float(&format!("{path}.count"), n),
             Kind::SetDamage(n, _) => self.float(&format!("{path}.damage"), n),
+            Kind::SetAttributes(modifiers, _) => {
+                for (i, modifier) in modifiers.iter().enumerate() {
+                    self.float(&format!("{path}.modifiers[{i}].amount"), &modifier.amount);
+                }
+            }
             Kind::EnchantWithLevels(n, _) => self.int(&format!("{path}.levels"), n),
             Kind::SetOminousBottleAmplifier(n) => self.int(&format!("{path}.amplifier"), n),
             Kind::LimitCount(limit) => self.bounds(&format!("{path}.limit"), &limit.0, &limit.1, Self::int),

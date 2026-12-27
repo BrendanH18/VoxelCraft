@@ -584,7 +584,12 @@ fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data
     assert_eq!(game.ok("reload"), "Reloading!");
     let generation = datapack::generation();
     const T: &str = "data/demo/loot_table/t.json";
+    const ATTRIBUTES: &str = r#"{"type":"set_attributes","modifiers":[
+        {"id":"demo:first","attribute":"max_health","operation":"add_value","amount":2,"slot":"mainhand"},
+        {"id":"demo:second","attribute":"attack_damage","operation":"add_value","amount":"demo:bonus","slot":"offhand"}
+    ]}"#;
     let bad: &[&[(&str, &str)]] = &[
+        &[("data/demo/item_modifier/gear.json", ATTRIBUTES)],
         &[(T, r#"{"type":"chest","pools":[{"rolls":"demo:n","entries":[]}]}"#)],
         &[(T, r#"{"type":"chest","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#)],
         &[(
@@ -624,6 +629,8 @@ fn reload_checks_nested_providers_and_slot_sources_before_replacing_working_data
         "broken",
         &[
             (T, r#"{"type":"block","pools":[{"rolls":1,"entries":[{"type":"slots","slot_source":"demo:tool"}]}]}"#),
+            ("data/demo/item_modifier/gear.json", ATTRIBUTES),
+            ("data/demo/context_float_provider/bonus.json", r#"{"type":"constant","value":1.5}"#),
             (
                 "data/demo/loot_table/guard.json",
                 r#"{"type":"chest","pools":[{"rolls":"demo:n","condition":{"type":"match_tool"},"entries":[]}]}"#,
