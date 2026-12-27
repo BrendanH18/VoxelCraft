@@ -325,6 +325,7 @@ impl Entities {
         // The projectile and its owner may be heading for different
         // region records. Capture their UUID while both are still here.
         self.capture_mob_references();
+        self.capture_boat_holders(None);
         let mobs = self.mobs.len();
         self.store_unloaded(world);
         if restored || self.mobs.len() != mobs {

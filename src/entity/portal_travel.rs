@@ -564,6 +564,7 @@ impl Entities {
         // parent's list keeps each passenger in exactly one batch.
         let mut passengers = if roots.iter().any(|(root, ..)| matches!(root, Root::Mob(_) | Root::Cart(_))) {
             self.ensure_mob_ids();
+            self.capture_boat_holders(None);
             PassengerIndex::new(&self.mobs)
         } else {
             PassengerIndex::default()
@@ -576,7 +577,6 @@ impl Entities {
                     (m.pos, m.vel, m.yaw, m.aabb(), (m.uid != 0).then_some(MOB_VEHICLE | m.uid))
                 }
                 Root::Cart(i) => {
-                    self.capture_boat_holder(i, None);
                     let c = &self.minecarts[i];
                     (c.pos, c.vel, c.yaw, c.aabb(), Some(c.id))
                 }
@@ -871,9 +871,7 @@ impl Entities {
         scratch.game_time = from.game_time;
         scratch.minecarts = parked.minecarts;
         scratch.mobs = parked.mobs;
-        for i in 0..scratch.minecarts.len() {
-            scratch.capture_boat_holder(i, Some(from));
-        }
+        scratch.capture_boat_holders(Some(from));
         scratch.tag_departing_memories(from.dimension);
         scratch.reload_parked_mobs();
         self.arrive_entities(&mut scratch, pos, Some(vel), PortalMove::AcrossLevels { turn }, true)
@@ -957,10 +955,6 @@ impl Entities {
         let mut uids: FxHashMap<u32, u32> = FxHashMap::default();
         let mut vehicle = None;
         for c in &mut scratch.minecarts {
-            // A same-level trip kept the original connection.
-            if c.leash.is_some() {
-                c.portal_leash = None;
-            }
             let id = if local { c.id } else { self.next_cart };
             self.next_cart = self.next_cart.max(id.saturating_add(1));
             carts.insert(c.id, id);

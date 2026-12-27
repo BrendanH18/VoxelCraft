@@ -325,7 +325,8 @@ pub struct Minecart {
     /// v1.0 Track 6: a boat's lead (`AbstractBoat implements Leashable`),
     /// saved after the riders.
     pub leash: Option<super::leash::Leash>,
-    /// The saved holder to look up on the first leash tick in a new level.
+    /// A local mob or boat lead keeps its holder's UUID when the two
+    /// separate. Only while `leash` is absent is this a pending lookup.
     pub(super) portal_leash: Option<super::portal_travel::PortalLeash>,
     /// Ticks the lead's holder has been missing; never saved.
     pub(crate) leash_wait: u16,
@@ -1647,14 +1648,12 @@ impl super::Entities {
                 self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
             }
         }
-        // `AbstractBoat.remove`: a destroyed boat drops its lead.
-        let lead = cart.leash.take().map(|_| cart.pos);
         let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
         let name = cart.map_data.name;
         let contents = std::mem::take(&mut cart.slots);
-        if let Some(at) = lead.filter(|_| self.entity_drops) {
-            self.scatter(Stack::new(Item::LEAD, 1), at);
-        }
+        // Java 26.4.1 AbstractBoat.remove checks isLeashed: a delayed
+        // lookup alone doesn't drop a lead when the boat is destroyed.
+        self.drop_boat_leash(index, true);
         if !self.entity_drops {
             return;
         }

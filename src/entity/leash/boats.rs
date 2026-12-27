@@ -74,9 +74,9 @@ impl Entities {
         if held != Some(Item::LEAD) {
             return None;
         }
-        if leash.is_some() {
-            self.drop_boat_leash(i, true);
-        }
+        // LeashData.setLeashHolder clears an unresolved saved lookup
+        // immediately. Only a resolved attachment drops a replaced lead.
+        self.drop_boat_leash(i, true);
         self.minecarts[i].leash = Some(Leash::Player(player));
         if !silent {
             self.lead_sound(Cue::Tied, at);
@@ -101,14 +101,13 @@ impl Entities {
 
     pub(in crate::entity) fn drop_boat_leash(&mut self, index: usize, drop: bool) {
         let cart = &mut self.minecarts[index];
-        if cart.leash.take().is_none() {
-            return;
-        }
+        let attached = cart.leash.take().is_some();
+        cart.portal_leash = None;
         cart.leash_wait = 0;
         cart.leash_spin = 0.0;
         (cart.leash_pos, cart.rope) = Default::default();
         let pos = cart.pos;
-        if drop && self.entity_drops {
+        if attached && drop && self.entity_drops {
             self.scatter(Stack::new(Item::LEAD, 1), pos);
         }
     }
@@ -139,7 +138,7 @@ impl Entities {
             if (boat.leash.is_none() && boat.portal_leash.is_none()) || !w.entity_ticking(boat.pos.floor().as_ivec3()) {
                 continue;
             }
-            if boat.portal_leash.is_some() {
+            if boat.leash.is_none() {
                 self.restore_portal_boat_leash(i, ctx);
             }
             let Some(leash) = self.minecarts[i].leash else { continue };

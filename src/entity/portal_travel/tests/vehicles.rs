@@ -3,6 +3,8 @@
 use super::*;
 use crate::entity::{camel_husk::rider_seat, holder::Uuid, leash::Leash, minecart::CartKind};
 
+mod boat_leads;
+
 #[test]
 fn a_cart_and_a_living_mount_take_their_whole_passenger_trees() {
     let mut w = world();

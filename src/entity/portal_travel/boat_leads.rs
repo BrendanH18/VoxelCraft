@@ -49,21 +49,44 @@ impl PortalLeash {
 }
 
 impl Entities {
-    fn holder_uuid(&mut self, leash: Leash) -> Option<Uuid> {
-        let key = match leash {
-            Leash::Mob(id) => Key::Mob(self.mobs.iter().position(|m| m.uid == id && id != 0)?),
-            Leash::Boat(id) => Key::Cart(self.minecarts.iter().position(|c| c.id == id && c.kind.boat().is_some())?),
-            _ => return None,
-        };
-        self.give_uuid(key)
-    }
-
-    /// Before draining a level, or moving an already parked party from
-    /// `source`, remember the holder even if it travels in a separate batch.
-    pub(super) fn capture_boat_holder(&mut self, i: usize, source: Option<&mut Self>) {
-        let Some(l @ (Leash::Mob(_) | Leash::Boat(_))) = self.minecarts[i].leash else { return };
-        let uuid = self.holder_uuid(l).or_else(|| source?.holder_uuid(l)).unwrap_or_default();
-        self.minecarts[i].portal_leash = Some(PortalLeash::Entity(uuid));
+    /// Remember the holder before either end parks, unloads or leaves.
+    /// A parked party gets one more chance if its holder has since loaded
+    /// in `source`. Never replace a confirmed UUID with a reused local ID.
+    pub(in crate::entity) fn capture_boat_holders(&mut self, mut source: Option<&mut Self>) {
+        // Chunk sync runs every tick. Index each live list at most once
+        // and only when a boat still needs that kind of holder.
+        let mut mobs = None;
+        let mut boats = None;
+        for i in 0..self.minecarts.len() {
+            let c = &self.minecarts[i];
+            let Some(leash @ (Leash::Mob(_) | Leash::Boat(_))) = c.leash else { continue };
+            if matches!(c.portal_leash, Some(PortalLeash::Entity(uuid)) if uuid.is_some()) {
+                continue;
+            }
+            let level = source.as_deref_mut().unwrap_or(self);
+            let key = match leash {
+                Leash::Mob(id) if id != 0 => mobs
+                    .get_or_insert_with(|| {
+                        level.mobs.iter().enumerate().map(|(j, m)| (m.uid, Key::Mob(j))).collect::<FxHashMap<_, _>>()
+                    })
+                    .get(&id),
+                Leash::Boat(id) => boats
+                    .get_or_insert_with(|| {
+                        level
+                            .minecarts
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| c.kind.boat().is_some())
+                            .map(|(j, c)| (c.id, Key::Cart(j)))
+                            .collect::<FxHashMap<_, _>>()
+                    })
+                    .get(&id),
+                _ => None,
+            };
+            if let Some(uuid) = key.and_then(|&key| level.give_uuid(key)) {
+                self.minecarts[i].portal_leash = Some(PortalLeash::Entity(uuid));
+            }
+        }
     }
 
     pub(super) fn detach_portal_boat_leashes(&mut self) {
@@ -88,9 +111,6 @@ impl Entities {
     /// the ordinary distance and break checks in this same tick.
     pub(in crate::entity) fn restore_portal_boat_leash(&mut self, i: usize, ctx: &Ctx) {
         let Some(lookup) = self.minecarts[i].portal_leash.take() else { return };
-        if self.minecarts[i].leash.is_some() {
-            return;
-        }
         let holder = match lookup {
             PortalLeash::Player(p) => ctx.players.iter().any(|t| t.id == p).then_some(Leash::Player(p)),
             PortalLeash::Fence(at) => Some(Leash::Fence(at)),
@@ -153,7 +173,13 @@ impl Entities {
             .collect();
         for cart in &mut self.minecarts {
             if cart.kind.boat().is_some() {
-                cart.portal_leash = lookups.remove(&cart.id);
+                cart.portal_leash = match (cart.leash, lookups.remove(&cart.id)) {
+                    (None, lookup) => lookup,
+                    (Some(Leash::Mob(_) | Leash::Boat(_)), Some(PortalLeash::Entity(uuid))) if uuid.is_some() => {
+                        Some(PortalLeash::Entity(uuid))
+                    }
+                    _ => None,
+                };
             }
         }
     }
