@@ -3,10 +3,14 @@
 //! table. The offers come from the player's enchantment seed, so they stay
 //! the same until something is enchanted.
 
+use std::sync::LazyLock;
+
 use glam::IVec3;
+use voxelcraft::font::{self, Font, Glyph};
 
 use crate::enchant::{self, Offer};
 use crate::inventory::Stack;
+use crate::render::ui::Ui;
 
 use super::{Container, Game};
 
@@ -37,9 +41,11 @@ impl Game {
     }
 }
 
-/// Java's enchanting screen shows each offer as a few words in the
-/// standard galactic alphabet; these are its words, picked by the seed.
-pub fn rune_words(seed: i32, slot: usize) -> String {
+/// Java 26.4.1 `EnchantmentScreen.extractBackground` seeds one stream per
+/// frame. `EnchantmentOptionButton` draws a name for each nonzero cost,
+/// including unaffordable offers. The vocabulary is VoxelCraft's original
+/// 24 words. Java draws from 62, so the text for a seed differs.
+pub(super) fn rune_words(seed: i32, offers: [Offer; 3]) -> [String; 3] {
     const WORDS: [&str; 24] = [
         "the",
         "elder",
@@ -66,9 +72,57 @@ pub fn rune_words(seed: i32, slot: usize) -> String {
         "beast",
         "fhtagn",
     ];
-    let mut rng = enchant::JavaRandom::new(seed as i64 ^ (slot as i64 * 0x9E37));
-    let n = 2 + rng.next_bounded(2) as usize;
-    (0..n).map(|_| WORDS[rng.next_bounded(WORDS.len() as i32) as usize]).collect::<Vec<_>>().join(" ")
+    let mut rng = enchant::JavaRandom::new(i64::from(seed));
+    offers.map(|offer| {
+        if offer.cost == 0 {
+            return String::new();
+        }
+        // EnchantmentNames.getRandomName draws every word before clipping.
+        let count = 3 + rng.next_bounded(2);
+        let mut words = String::with_capacity(40);
+        for i in 0..count {
+            if i > 0 {
+                words.push(' ');
+            }
+            words.push_str(WORDS[rng.next_bounded(WORDS.len() as i32) as usize]);
+        }
+        words
+    })
+}
+
+/// A private alphabet for these names, in place of Java's alt font.
+static RUNES: LazyLock<Font> =
+    LazyLock::new(|| Font::parse(include_str!("../../assets/font/runes.txt")).expect("enchanting runes parse"));
+
+/// `EnchantmentOptionButton.extractContents` reserves the cost's full
+/// advance from the 86 pixels to the right of the badge.
+fn name_width(cost: &str) -> i32 {
+    86 - font::width(cost)
+}
+
+/// `StringSplitter.headByWidth` keeps a prefix, including a partial word,
+/// and counts the last glyph's trailing gap.
+fn fitted_runes(name: &str, width: i32) -> impl Iterator<Item = (i32, &'static Glyph)> {
+    let mut pen = 0;
+    name.chars().map_while(move |c| {
+        let glyph = RUNES.glyph(c);
+        let x = pen;
+        pen += glyph.advance();
+        (pen <= width).then_some((x, glyph))
+    })
+}
+
+pub(super) fn draw_label(ui: &mut Ui, (x, y): (f32, f32), name: &str, cost: u32, usable: bool) {
+    let cost = cost.to_string();
+    let width = name_width(&cost);
+    let ink = if usable { [0.42, 0.36, 0.25, 1.0] } else { [0.4, 0.37, 0.33, 1.0] };
+    for (at, glyph) in fitted_runes(name, width) {
+        for (dx, dy, len) in glyph.runs() {
+            ui.rect(x + 20.0 + (at + dx) as f32, y + 2.0 + dy as f32, len as f32, 1.0, ink);
+        }
+    }
+    let colour = if usable { [0.5, 1.0, 0.13, 1.0] } else { [0.25, 0.4, 0.13, 1.0] };
+    ui.text(x + 20.0 + width as f32, y + 9.0, &cost, colour);
 }
 
 #[cfg(test)]
@@ -76,8 +130,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rune_words_are_stable() {
-        assert_eq!(rune_words(5, 0), rune_words(5, 0));
-        assert!(rune_words(5, 1).split(' ').count() >= 2);
+    fn rune_words_share_the_seeded_stream_and_skip_empty_offers() {
+        let priced = Offer { cost: 3, clue: None };
+        // JDK 25 Random(-1), nextInt(2) + 3 then nextInt(24) per word:
+        // [17, 3, 23], [6, 21, 6, 13], [0, 8, 21].
+        let names = rune_words(-1, [priced; 3]);
+        assert_eq!(names, ["imbue klaatu fhtagn", "xyzzy spirit xyzzy earth", "the curse spirit"]);
+        let empty = Offer::default();
+        assert_eq!(rune_words(-1, [priced, empty, priced]), [names[0].as_str(), "", &names[1]]);
+        assert_eq!(rune_words(-1, [empty, priced, priced]), ["", &names[0], &names[1]]);
+        assert_eq!(rune_words(5, [priced; 3])[0], "berata scrolls curse galvanize");
+    }
+
+    #[test]
+    fn names_fit_the_space_left_by_the_level_cost() {
+        for c in 'a'..='z' {
+            assert!(RUNES.index(c).is_some());
+            assert!((1..=5).contains(&RUNES.glyph(c).width()));
+        }
+        // Twelve full and two narrow runes occupy exactly 80 pixels.
+        let name = "aaaaaaaaaaaaiia";
+        assert_eq!(fitted_runes(name, name_width("9")).count(), 14);
+        assert_eq!(fitted_runes(name, name_width("30")).count(), 12);
+        assert_eq!(fitted_runes("a i", 14).count(), 3);
+        assert_eq!(fitted_runes("a i", 13).count(), 2);
     }
 }

@@ -24,6 +24,20 @@ use crate::app::gui::{Key, Nav, Screen, Size, Stack, inside};
 use crate::world::storage::{Storage, VERSION_KEY};
 
 #[test]
+fn title_splashes_follow_the_players_day_except_in_captures() {
+    use voxelcraft::{resource_pack::splash, special_dates};
+
+    let scripted = pick_splash(true);
+    for date in [(12, 24), (1, 1), (10, 31)] {
+        special_dates::set_today(Some(date));
+        let (normal, capture) = (pick_splash(false), pick_splash(true));
+        special_dates::set_today(None);
+        assert_eq!(normal, splash::pick(date.0, date.1, None, |_| unreachable!()));
+        assert_eq!(capture, scripted);
+    }
+}
+
+#[test]
 fn visible_world_icon_survives_an_atlas_wrap_in_the_same_frame() {
     let host = Host::new("icon-atlas-wrap");
     let mut icons = Icons::default();

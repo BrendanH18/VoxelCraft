@@ -430,27 +430,6 @@ impl Game {
             let sx = x0 + 1.0 + i as f32 * slot;
             if let Some(stack) = hud.inventory.get(i) {
                 self.slot_ui(ui, hud, i, (sx + 1.0, y0 + 2.0), stack);
-                // Java's item cooldown: a pale veil that drains downward.
-                let cooling = if stack.item == crate::world::trial::WIND_CHARGE {
-                    hud.vitals.wind_charge_cooldown / (voxelcraft::entity::wind::COOLDOWN_TICKS as f32 * 0.05)
-                } else if stack.item == voxelcraft::content::chorus::CHORUS_FRUIT {
-                    hud.vitals.chorus_cooldown / voxelcraft::content::chorus::COOLDOWN
-                } else if voxelcraft::content::goat_horn::instrument(stack.item).is_some() {
-                    hud.vitals.horn_cooldown / voxelcraft::content::goat_horn::cooldown_seconds()
-                } else {
-                    hud.vitals.pearl_cooldown / crate::entity::pearl::COOLDOWN
-                };
-                if (matches!(
-                    stack.item,
-                    Item::ENDER_PEARL | crate::world::trial::WIND_CHARGE | voxelcraft::content::chorus::CHORUS_FRUIT
-                ) || voxelcraft::content::goat_horn::instrument(stack.item).is_some())
-                    && cooling > 0.0
-                {
-                    let h = (16.0 * cooling).ceil();
-                    ui.rect(sx + 2.0, y0 + 3.0 + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
-                }
-                cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 2.0, y0 + 3.0);
-                shield_veil(ui, stack, hud.shield_cooldown, sx + 2.0, y0 + 3.0);
             }
         }
         // The selected slot's 24 x 24 frame, over its neighbours' frames.
@@ -463,8 +442,6 @@ impl Game {
             hotbar_strip(ui, sx, y0, slot + 2.0, slot + 2.0);
             style::outline(ui, [sx + 1.0, y0 + 1.0, slot, slot], style::veil(token::SLOT, 0.6));
             self.slot_ui(ui, hud, super::view::Pops::OFFHAND, (sx + 2.0, y0 + 2.0), stack);
-            cooldown_veil(ui, hud.vitals.cooldowns.share(&stack), sx + 3.0, y0 + 3.0);
-            shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
         // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
         // above the hotbar: the jump bar, the experience bar or the
@@ -500,12 +477,11 @@ impl Game {
     fn slot_ui(&self, ui: &mut Ui, hud: &HudPlayer, slot: usize, (x, y): (f32, f32), stack: Stack) {
         let start = ui.verts.len();
         let of = (slot != super::view::Pops::OFFHAND).then_some(slot);
-        match hud.hand.slot_icon(hud.inventory, hud.selected, of) {
-            Some(layer) => draw_flat(ui, (x, y), 16.0, &stack, layer),
-            None => draw_model(ui, x, y, stack, hud.dial),
-        }
+        let used = hud.hand.slot_icon(hud.inventory, hud.selected, of);
+        draw_slot_model(ui, (x, y), stack, hud.dial, used);
         hud.pops.squash(slot, self.clock.alpha() as f32, ui, start, (x + 1.0, y + 1.0));
-        draw_decorations(ui, x, y, stack, hud.survival);
+        let cooldown = item_cooldown(hud.vitals, hud.shield_cooldown, &stack);
+        draw_decorations_with_cooldown(ui, x, y, stack, hud.survival, cooldown);
     }
 
     /// v1.14 Track 7: `extractSelectedItemName`: 37 pixels over the hotbar,
@@ -851,23 +827,10 @@ fn brewing_ui(ui: &mut Ui, b: &crate::world::brewing::BrewingStand, px: f32, py:
     }
 }
 
-/// `text` cut to fit `width` UI pixels.
-fn clip_text(text: &str, width: f32) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        out.push(c);
-        if Ui::text_width(&out) > width {
-            out.pop();
-            break;
-        }
-    }
-    out
-}
-
 /// Where enchanting offer `i`'s button sits (x, y, width, height) on a
 /// panel whose top section starts at `(px, py)`.
 pub(super) fn enchant_offer_rect(px: f32, py: f32, i: usize) -> (f32, f32, f32, f32) {
-    (px + 60.0, py + 13.0 + 19.0 * i as f32, 108.0, 19.0)
+    (px + 60.0, py + 14.0 + 19.0 * i as f32, 108.0, 19.0)
 }
 
 /// Java's status effect icons in the top right corner
@@ -993,24 +956,49 @@ pub(super) fn spectator_strip(ui: &mut Ui, x: f32, y: f32, selected: Option<usiz
     ui.verts[first..].iter_mut().for_each(|v| v.color[3] *= alpha);
 }
 
+/// `Hud.extractSlot` uses the same decoration for both hands. The simulation
+/// keeps item timers and component groups separately. Draw a single veil.
+fn item_cooldown(vitals: &survival::Vitals, shield: f32, stack: &Stack) -> f32 {
+    use voxelcraft::content::{chorus, goat_horn};
+    let own = match stack.item {
+        Item::ENDER_PEARL => vitals.pearl_cooldown / crate::entity::pearl::COOLDOWN,
+        crate::world::trial::WIND_CHARGE => {
+            vitals.wind_charge_cooldown
+                / (crate::entity::wind::COOLDOWN_TICKS as f32 * crate::simulation::TICK_SECONDS as f32)
+        }
+        chorus::CHORUS_FRUIT => vitals.chorus_cooldown / chorus::COOLDOWN,
+        Item::SHIELD => shield,
+        item if goat_horn::instrument(item).is_some() => vitals.horn_cooldown / goat_horn::cooldown_seconds(),
+        _ => 0.0,
+    };
+    own.max(vitals.cooldowns.share(stack)).clamp(0.0, 1.0)
+}
+
+/// The player's slots in an open inventory use the same model and timer as
+/// the hotbar. Other icons (recipes, tabs, etc.) don't represent held items.
+pub(super) fn draw_player_slot(
+    ui: &mut Ui,
+    (x, y): (f32, f32),
+    stack: Stack,
+    counts: bool,
+    dial: crate::item::Dial,
+    used: Option<u16>,
+    session: &voxelcraft::session::PlayerSession,
+) {
+    draw_slot_model(ui, (x, y), stack, dial, used);
+    let cooldown = item_cooldown(&session.vitals, session.shield_cooldown_fraction(), &stack);
+    draw_decorations_with_cooldown(ui, x, y, stack, counts, cooldown);
+}
+
+fn draw_slot_model(ui: &mut Ui, (x, y): (f32, f32), stack: Stack, dial: crate::item::Dial, used: Option<u16>) {
+    match used {
+        Some(layer) => draw_flat(ui, (x, y), 16.0, &stack, layer),
+        None => draw_model(ui, x, y, stack, dial),
+    }
+}
+
 /// Item icon, durability bar and (when `counts`) stack size in an 18x18
 /// slot at (x, y).
-/// A disabled shield's cooldown: the pale veil that drains downward.
-fn shield_veil(ui: &mut Ui, stack: Stack, cooldown: f32, x: f32, y: f32) {
-    if stack.item == Item::SHIELD {
-        cooldown_veil(ui, cooldown, x, y);
-    }
-}
-
-/// Java's item cooldown (`GuiGraphics.renderItemCooldown`) with `share` of
-/// it left.
-fn cooldown_veil(ui: &mut Ui, share: f32, x: f32, y: f32) {
-    if share > 0.0 {
-        let h = (16.0 * share).ceil();
-        ui.rect(x, y + 16.0 - h, 16.0, h, [1.0, 1.0, 1.0, 0.5]);
-    }
-}
-
 pub(super) fn draw_stack(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool, dial: crate::item::Dial) {
     draw_model(ui, x, y, stack, dial);
     draw_decorations(ui, x, y, stack, counts);
@@ -1058,21 +1046,15 @@ pub(super) fn draw_flat(ui: &mut Ui, (x, y): (f32, f32), size: f32, stack: &Stac
 
 /// A stack's bars and count over its model (`GuiGraphics.itemDecorations`).
 pub(super) fn draw_decorations(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool) {
-    draw_decorations_coloured(ui, x, y, stack, counts, WHITE);
+    draw_decorations_with_cooldown(ui, x, y, stack, counts, 0.0);
 }
 
 /// `ChatFormatting.YELLOW`, for a drag's counts cut to a slot's limit.
 const YELLOW: crate::render::ui::Color = [1.0, 1.0, 0.33, 1.0];
 
-/// [`draw_decorations`] with the count in `colour`.
-fn draw_decorations_coloured(
-    ui: &mut Ui,
-    x: f32,
-    y: f32,
-    stack: Stack,
-    counts: bool,
-    colour: crate::render::ui::Color,
-) {
+/// `GuiGraphicsExtractor.itemDecorations` puts the cooldown over the
+/// durability bar and under the count.
+fn draw_decorations_with_cooldown(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool, cooldown: f32) {
     if let Some(wear) = stack.wear() {
         // Minecraft's bar: green when new, through yellow to red.
         let w = (13.0 * wear).round().max(1.0);
@@ -1086,6 +1068,11 @@ fn draw_decorations_coloured(
         ui.rect(x + 2.0, y + 14.0, 13.0, 2.0, [0.0, 0.0, 0.0, 1.0]);
         ui.rect(x + 2.0, y + 14.0, w as f32, 1.0, [r, g, b, 1.0]);
     }
+    if cooldown > 0.0 {
+        let top = (16.0 * (1.0 - cooldown)).floor();
+        let height = (16.0 * cooldown).ceil();
+        ui.rect(x + 1.0, y + 1.0 + top, 16.0, height, [1.0, 1.0, 1.0, 127.0 / 255.0]);
+    }
     if counts && stack.count > 1 {
         let digits = [b'0' + stack.count / 100, b'0' + stack.count / 10 % 10, b'0' + stack.count % 10];
         let start = if stack.count >= 100 {
@@ -1096,7 +1083,7 @@ fn draw_decorations_coloured(
             2
         };
         let n = std::str::from_utf8(&digits[start..]).expect("decimal digits");
-        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, colour);
+        ui.text(x + 17.0 - Ui::text_width(n), y + 9.0, n, WHITE);
     }
 }
 
@@ -1614,9 +1601,13 @@ impl Game {
                 if let Some(chosen) = chosen {
                     let dial = self.dial_of(&self.session.player);
                     super::bundles::draw_open_bundle(ui, x, y, stack, chosen, dial);
-                } else if let Some(layer) = self.used_slot_icon(r).filter(|_| dragged.is_none()) {
-                    draw_flat(ui, (x, y), 16.0, &stack, layer);
-                    draw_decorations(ui, x, y, stack, true);
+                } else if matches!(r, SlotRef::Inventory(_) | SlotRef::Offhand) && dragged.is_none() {
+                    let used = self.used_slot_icon(r);
+                    let counts = used.is_some()
+                        || self.session.mode.is_survival()
+                        || matches!(self.body.container, Container::Trading(_) | Container::Mod(_));
+                    let dial = self.dial_of(&self.session.player);
+                    draw_player_slot(ui, (x, y), stack, counts, dial, used, &self.session);
                 } else if matches!(self.body.container, Container::Trading(_)) {
                     draw_stack(ui, x, y, stack, true, self.dial_of(&self.session.player));
                 } else if dragged.is_some_and(|(.., full)| *full) {
@@ -1831,8 +1822,9 @@ impl Game {
     /// taken. Hovering one shows its clue and price.
     fn enchanting_ui(&self, ui: &mut Ui, px: f32, py: f32) {
         let offers = self.enchant_offers();
+        let names = super::enchanting::rune_words(self.session.vitals.xp.seed, offers);
         let hovered = self.slot_under_cursor();
-        for (i, offer) in offers.into_iter().enumerate() {
+        for (i, (offer, name)) in offers.into_iter().zip(names).enumerate() {
             let (x, y, w, h) = enchant_offer_rect(px, py, i);
             let usable = self.can_take_offer(i, offer);
             let lit = usable && hovered == Some(SlotRef::EnchantOffer(i));
@@ -1852,12 +1844,7 @@ impl Game {
             for p in 0..=i {
                 ui.rect(x + 4.0 + 4.0 * p as f32, y + 8.0, 3.0, 3.0, [0.85, 0.9, 1.0, 1.0]);
             }
-            let words = super::enchanting::rune_words(self.session.vitals.xp.seed, i);
-            let ink = if usable { [0.42, 0.36, 0.25, 1.0] } else { [0.4, 0.37, 0.33, 1.0] };
-            ui.text_flat(x + 20.0, y + 6.0, &clip_text(&words, w - 44.0), ink);
-            let cost = offer.cost.to_string();
-            let colour = if usable { [0.5, 1.0, 0.13, 1.0] } else { [0.25, 0.4, 0.13, 1.0] };
-            ui.text(x + w - 3.0 - Ui::text_width(&cost), y + 9.0, &cost, colour);
+            super::enchanting::draw_label(ui, (x, y), &name, offer.cost, usable);
         }
     }
 
@@ -2107,4 +2094,108 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     let faint = [0.0, 0.0, 0.0, 0.35];
     ui.rect(cx - r * 0.25, cy, r * 0.5, 1.0, faint);
     ui.rect(cx, cy - r * 0.25, 1.0, r * 0.5, faint);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxelcraft::content::chorus::CHORUS_FRUIT;
+    use voxelcraft::world::trial::WIND_CHARGE;
+
+    /// Bounds of cooldown quads in UI pixels, with a 512 by 256 HUD.
+    fn veils(draw: impl FnOnce(&mut Ui)) -> Vec<[f32; 4]> {
+        let mut ui = Ui::with_scale(512.0, 256.0, 1.0);
+        draw(&mut ui);
+        let x = |v: &UiVertex| (1.0 + v.pos[0]) * 256.0;
+        let y = |v: &UiVertex| (1.0 - v.pos[1]) * 128.0;
+        let (quads, _) = ui.verts.as_chunks::<6>();
+        quads
+            .iter()
+            .filter(|q| q[0].layer == crate::render::ui::SOLID && q[0].color == [1.0, 1.0, 1.0, 127.0 / 255.0])
+            .map(|q| [x(&q[0]), y(&q[0]), x(&q[2]), y(&q[2])])
+            .collect()
+    }
+
+    #[test]
+    fn both_hands_show_the_items_own_timer_on_either_side_of_the_hotbar() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("hud-cooldowns");
+        game.server = None;
+        game.session.inventory = Default::default();
+        let bar = |game: &Game| veils(|ui| game.hotbar_ui(ui, Instant::now()));
+        game.session.vitals.pearl_cooldown = 0.5;
+        game.session.vitals.wind_charge_cooldown = 0.125;
+        game.session.vitals.chorus_cooldown = 1.0;
+        game.session.vitals.horn_cooldown = 5.25;
+        for (item, height) in [
+            (Item::ENDER_PEARL, 8.0),
+            (WIND_CHARGE, 4.0),
+            (CHORUS_FRUIT, 16.0),
+            (Item::GOAT_HORN, 12.0),
+            (Item(Item::GOAT_HORN.0 + 7), 12.0),
+        ] {
+            let stack = Some(Stack::new(item, 1));
+            game.session.inventory.slots[0] = stack;
+            game.session.inventory.offhand = stack;
+            for (left, off) in [(false, 144.0), (true, 352.0)] {
+                game.settings.left_handed = left;
+                let top = 251.0 - height;
+                assert_eq!(bar(&game), [[168.0, top, 184.0, 251.0], [off, top, off + 16.0, 251.0]], "{item:?}");
+            }
+        }
+        let stick = Stack::new(Item::STICK, 1);
+        game.session.inventory.slots[0] = None;
+        game.session.inventory.offhand = Some(stick);
+        assert!(bar(&game).is_empty());
+        game.session.vitals.cooldowns.start(&stick, 20);
+        game.session.vitals.cooldowns.tick(0.5);
+        assert_eq!(bar(&game), [[352.0, 243.0, 368.0, 251.0]]);
+        game.session.vitals.cooldowns.tick(0.5);
+        assert!(bar(&game).is_empty());
+
+        // A shared group and the pearl's own timer can overlap. Draw one
+        // veil for the larger fraction, rounding a partial row up.
+        let pearl = Stack::new(Item::ENDER_PEARL, 3);
+        game.session.inventory.offhand = Some(pearl);
+        game.session.vitals.cooldowns.start(&pearl, 20);
+        game.session.vitals.cooldowns.tick(0.4);
+        assert_eq!(bar(&game), [[352.0, 241.0, 368.0, 251.0]]);
+        game.session.vitals.cooldowns.tick(0.5);
+        assert_eq!(bar(&game), [[352.0, 243.0, 368.0, 251.0]]);
+        let shield = Stack::new(Item::SHIELD, 1);
+        assert_eq!(item_cooldown(&game.session.vitals, 0.75, &shield), 0.75);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn offhand_in_each_open_inventory_uses_its_own_players_timer() {
+        let (mut game, dir) = crate::app::server::tests::open_test_server("inventory-cooldowns");
+        game.server = None;
+        game.session.mode = GameMode::Survival;
+        game.session.inventory = Default::default();
+        game.session.inventory.offhand = Some(Stack::new(Item::ENDER_PEARL, 3));
+        game.session.vitals.pearl_cooldown = 0.5;
+        game.body.container = Container::Inventory;
+        game.toggle_inventory();
+        let (x, y, _) = game.panel((512.0, 256.0));
+        let y = y + game.search_h();
+        let hands = veils(|ui| game.slots_ui(ui, x, y));
+        assert_eq!(hands, [[x + 77.0, y + 70.0, x + 93.0, y + 78.0]]);
+
+        // Split screen copies the inventory here, but each seat has its own
+        // timers. The host's active cooldown mustn't reach the other view.
+        game.lan.profile = "Host".into();
+        game.virtual_pad("inventory");
+        let name = game.pads.names().next().unwrap().to_owned();
+        let menu = game.pad_menu(&name).unwrap();
+        let seat = |game: &Game| veils(|ui| game.pad_menu_ui(ui, &name, menu));
+        assert!(seat(&game).is_empty());
+        game.agents.players.get_mut(&name).unwrap().agent.session.vitals.pearl_cooldown = 0.25;
+        let hands = seat(&game);
+        assert_eq!(hands.len(), 1);
+        let [_, top, _, bottom] = hands[0];
+        assert_eq!(bottom - top, 4.0);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

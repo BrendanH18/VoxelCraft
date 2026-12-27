@@ -397,6 +397,31 @@ fn a_controller_throws_a_wind_charge_from_its_players_eye() {
     assert_eq!(c.session().inventory.get(0), Some(Stack::new(WIND_CHARGE, 1)));
 }
 
+#[test]
+fn opening_either_half_of_a_double_chest_starts_on_the_seats_hotbar() {
+    use crate::world::block::Facing;
+    use crate::world::double_chest::{ChestState, ChestType, Kind, block, connected};
+
+    let mut c = Couch::new("double-chest-cursor");
+    let half = |ty| block(ChestState { kind: Kind::Plain, facing: Facing::North, ty, wet: false });
+    for ty in [ChestType::Left, ChestType::Right] {
+        stand_before(&mut c, Dimension::Overworld, half(ty));
+        let other = CELL + connected(Facing::North, ty).offset();
+        assert!(c.world.set_block(other, half(ty.opposite())));
+        assert_eq!(c.world.container_slots(CELL), 54);
+        let stack = Some(Stack::new(Item::DIAMOND, 3));
+        c.session().inventory.slots[0] = stack;
+        use_block(&mut c);
+        c.press(Nav::A);
+        assert_eq!(c.session().inventory.cursor, stack, "{ty:?}");
+        assert_eq!(c.session().inventory.slots[0], None);
+        c.press(Nav::Down);
+        c.press(Nav::A);
+        assert_eq!(c.world.chest_slot(CELL, 0), stack, "wrap to the first chest slot");
+        c.press(Nav::B);
+    }
+}
+
 /// The host's action bar, then the seat's, forgetting both.
 fn bars(c: &mut Couch) -> (String, String) {
     let name = c.name.clone();

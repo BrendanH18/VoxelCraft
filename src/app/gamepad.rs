@@ -1785,11 +1785,17 @@ impl Game {
     /// or they lie down.
     fn pad_use_block(&mut self, i: usize, pos: IVec3) {
         let Some(block) = self.world.get_block(pos) else { return };
+        if crate::world::chest::is_chest(block) {
+            // Either half opens six rows (`ChestMenu.sixRows`), with the
+            // controller's starting hotbar below all six.
+            let tab = Tab::Chest(pos);
+            let lists = self.pad_lists(&self.pads.seats[i].name, tab);
+            self.pads.seats[i].open(Menu::items_with_lists(tab, lists));
+            return;
+        }
         let seat = &mut self.pads.seats[i];
         if block == Block::CRAFTING_TABLE {
             seat.open(Menu::items(Tab::Crafting));
-        } else if crate::world::chest::is_chest(block) {
-            seat.open(Menu::items(Tab::Chest(pos)));
         } else if crate::world::furnace::is_furnace(block) {
             seat.open(Menu::items(Tab::Furnace(pos)));
         } else if block.is_brewing_stand() {

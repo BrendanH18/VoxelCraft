@@ -70,12 +70,12 @@ pub(super) const TITLE_MENUS: [&str; 16] = [
     "mods-differ",
 ];
 
-/// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
-/// opens. Scripted runs (captures) take the first line and no date's.
+/// `SplashManager.getSplash` uses the local calendar (`SpecialDates.dayNow`)
+/// when the title opens. Scripted captures always take the first pack line.
 fn pick_splash(scripted: bool) -> Option<String> {
     use voxelcraft::resource_pack::splash;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let (month, day) = if scripted { (0, 0) } else { splash::utc_date(now.as_secs()) };
+    let (month, day) = if scripted { (0, 0) } else { voxelcraft::special_dates::today() };
     let mut seed = now.as_nanos() as u64 | 1;
     splash::pick(month, day, None, |n| {
         if scripted {
