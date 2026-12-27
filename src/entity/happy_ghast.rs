@@ -515,13 +515,10 @@ impl Mob {
             self.move_ctl.wanted = None;
             self.move_ctl.look = None;
         } else if alive && still {
-            // `GhastMoveControl`: WAIT and `stopInPlace`; the look control
-            // snaps the body to the nearest quarter turn.
+            // `GhastMoveControl`: WAIT and `stopInPlace`. The look control
+            // already turned the ghast and its head together.
             *dm = DVec3::ZERO;
             self.move_ctl.wanted = None;
-            let yrot = self.yrot();
-            let snapped = yrot - wrap_degrees_90(yrot);
-            self.set_yrot(snapped);
         } else if alive && !self.baby {
             if let Some(wanted) = self.move_ctl.wanted {
                 self.move_ctl.float_duration -= 1;
@@ -635,10 +632,11 @@ impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
     }
 }
 
-/// `Mth.wrapDegrees90`.
-fn wrap_degrees_90(a: f32) -> f32 {
-    let a = a.rem_euclid(180.0);
-    if a >= 90.0 { a - 180.0 } else { a }
+/// Java 26.4.1 `Mth.wrapDegrees90`: the signed offset from the nearest
+/// quarter turn, in [-45, 45).
+pub(super) fn wrap_degrees_90(a: f32) -> f32 {
+    let a = a.rem_euclid(90.0);
+    if a >= 45.0 { a - 90.0 } else { a }
 }
 
 /// `isGoodTarget(level, target, 16)`: air, with a non-air block within 15

@@ -76,10 +76,19 @@ pub struct ItemUse<'a> {
 /// a carrot breeds a saddled pig and a name tag names a tamed horse instead of seating you.
 pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
     let targets = reach.targets(item_use.player, world, entities);
-    use_animal_at(item_use, world, entities, targets)
+    let sneaking = item_use.player.sneaking;
+    use_animal_at(item_use, world, entities, targets, sneaking)
 }
 
-pub(crate) fn use_animal_at(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, targets: Targets) -> bool {
+/// A session supplies the sneak input for this click, which can precede
+/// the player's next movement tick.
+pub(crate) fn use_animal_at(
+    item_use: ItemUse<'_>,
+    world: &World,
+    entities: &mut Entities,
+    targets: Targets,
+    sneaking: bool,
+) -> bool {
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
     if !spare_block
@@ -90,28 +99,23 @@ pub(crate) fn use_animal_at(item_use: ItemUse<'_>, world: &World, entities: &mut
         // item's, and a knot already there is an entity.
         && (entities.has_fence_knot(p)
             || held.is_some_and(|s| s.item == Item::LEAD)
-            || !crate::content::interaction::skips_block_use(inventory, slot, player.sneaking))
-        && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, player.sneaking, p)
+            || !crate::content::interaction::skips_block_use(inventory, slot, sneaking))
+        && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, sneaking, p)
     {
         return true;
     }
     let Some(index) = targets.mob else { return false };
     // v1.0 Track 6: `Entity.interact`'s leash rules come before the mob's
-    // own use: a sneaking player ties the mobs they lead to it, and shears
-    // cut every lead on it.
-    if player.sneaking && entities.tie_led_mobs_to(index, owner) {
-        return true;
-    }
-    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_leashes(index, Some(owner)) {
-        if !creative {
+    // own use: a sneaking player ties their mobs and boats to it, and
+    // shears cut every lead on it.
+    if let Some(cut) = entities.transfer_or_cut_leads(index, owner, held, sneaking) {
+        if cut && !creative {
             inventory.wear(slot, 1);
         }
         return true;
     }
     // v1.2 Track 6 (FOO-04c): then `Mob.attemptToShearEquipment` on mounts.
-    if held.is_some_and(|s| s.item == Item::SHEARS)
-        && entities.shear_mount_gear(index, owner, player.sneaking, creative)
-    {
+    if held.is_some_and(|s| s.item == Item::SHEARS) && entities.shear_mount_gear(index, owner, sneaking, creative) {
         if !creative {
             inventory.wear(slot, 1);
         }
@@ -257,6 +261,7 @@ pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, re
         world,
         entities,
         targets,
+        player.sneaking,
     ) {
         return true;
     }

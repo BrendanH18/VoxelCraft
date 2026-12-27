@@ -1465,6 +1465,16 @@ impl Mob {
             return;
         }
         self.look_ready();
+        // A player standing on a happy ghast suspends even a rider's
+        // steering. `HappyGhastLookControl.tick` turns the heading and
+        // head together, leaving the body to its own control below.
+        if self.kind == MobKind::HappyGhast && !self.baby && self.happy_ghast.as_ref().is_some_and(|h| h.still()) {
+            let yaw = self.yrot();
+            self.set_yrot(yaw - crate::entity::happy_ghast::wrap_degrees_90(yaw));
+            self.look.head = self.yrot();
+            self.look.pitch = 0.0;
+            return;
+        }
         // A rider steering by hand sets the head to the body
         // (`tickRidden`: `yHeadRot = yBodyRot = yRot`).
         if self.mount.as_ref().is_some_and(|s| s.controlled()) {
@@ -1490,16 +1500,11 @@ impl Mob {
         let mut l = self.look;
         match control(self.kind, self.baby) {
             Control::HappyGhast => {
-                let still = self.happy_ghast.as_ref().is_some_and(|h| h.still());
-                // Its move code already turned `yRot` toward the request,
-                // the quarter turn or the movement.
-                if still || l.cooldown > 0 {
-                    l.cooldown = l.cooldown.saturating_sub(u8::from(!still));
-                    self.body_yaw = self.yaw;
+                // Both a look request and `faceMovementDirection` set the body.
+                self.body_yaw = self.yaw;
+                if l.cooldown > 0 {
+                    l.cooldown -= 1;
                     l.head = self.yrot();
-                } else {
-                    // `faceMovementDirection`: `yBodyRot = yRot`.
-                    self.body_yaw = self.yaw;
                 }
                 l.pitch = 0.0;
             }

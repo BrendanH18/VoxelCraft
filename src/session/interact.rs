@@ -1079,6 +1079,21 @@ impl PlayerSession {
         super::hands::claims_use(&stack, self.consumes(&stack))
     }
 
+    /// A successful transfer or hand release uses no item. Attaching a
+    /// fresh lead consumes it, and cutting any number of leads wears once.
+    fn use_leash_item(&mut self, slot: usize, tool_broken: &mut Option<Item>) {
+        if self.mode.is_creative() {
+            return;
+        }
+        if self.inventory.get(slot).is_some_and(|s| s.item == Item::SHEARS) {
+            if self.inventory.wear(slot, 1) {
+                *tool_broken = Some(Item::SHEARS);
+            }
+        } else {
+            self.inventory.take_one(slot);
+        }
+    }
+
     fn use_entity(
         &mut self,
         slot: usize,
@@ -1144,6 +1159,16 @@ impl PlayerSession {
         if let Some(id) = entities.vehicle_container(eye, dir, reach)
             && (ctx.sneaking || entities.cart(id).is_some_and(|c| c.kind.boat().is_none()))
         {
+            // `Entity.interact` handles leads before a tame mount or a
+            // chest boat opens its inventory on secondary use.
+            if ctx.sneaking
+                && let Some(used) = entities.use_vehicle_leash(id, self.id, self.inventory.get(slot), creative)
+            {
+                if used {
+                    self.use_leash_item(slot, tool_broken);
+                }
+                return Ok(Some(Used::Animal));
+            }
             return Ok(Some(Used::OpenVehicle(id)));
         }
         // `MinecartFurnace.interact` always succeeds: coal or charcoal fuels
@@ -1191,6 +1216,7 @@ impl PlayerSession {
             world,
             entities,
             targets,
+            ctx.sneaking,
         );
         entities.return_sequences(world);
         if used {
@@ -1223,8 +1249,8 @@ impl PlayerSession {
         // v1.0 Track 6: a boat's lead (`Entity.interact`) before boarding it.
         let held = self.inventory.get(slot).map(|s| s.item);
         if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative, ctx.sneaking) {
-            if used && !creative {
-                self.inventory.take_one(slot);
+            if used {
+                self.use_leash_item(slot, tool_broken);
             }
             return Ok(Some(Used::Animal));
         }
