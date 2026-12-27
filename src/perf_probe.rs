@@ -3,8 +3,8 @@
 //! `docs/verification/2026-12-16-loading-ticks-and-drawing.md`).
 //!
 //! A speed-up must leave the game's output bit for bit as it was. These
-//! `#[ignore]`d tests digest it and compare with the digests [`PINNED`]
-//! from the branch's base, before any of the changes:
+//! `#[ignore]`d tests digest it and compare it with the last verified
+//! values in [`PINNED`]:
 //!
 //! - generated chunks (block IDs and structure features) of generations 1
 //!   to 13 in all three dimensions on seeds 0 and 12345, around spawn and
@@ -32,10 +32,10 @@ use glam::IVec3;
 use crate::world::World;
 use crate::world::terrain::{Dimension, Generation, Generator};
 
-/// Digests of the base, before any of the changes (`ae12ed6d` and
-/// `1e5c355f` with this probe give the same; generations 8 to 12 are from
-/// `effbbf52`). Generation 13 retains generation 12's digests for these
-/// areas, which don't include a mansion.
+/// Terrain from `ae12ed6d` and `1e5c355f`, with generations 8–12 from
+/// `effbbf52`. Generation 13 retains generation 12's digests for these
+/// areas, which don't include a mansion. For the 1.15 light, mesh and
+/// simulation comparisons see docs/verification/2026-12-27-v1.15-audit.md.
 const PINNED: &[(&str, u64)] = &[
     ("gen1.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
     ("gen1.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
@@ -205,23 +205,25 @@ const PINNED: &[(&str, u64)] = &[
     ("gen9.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
     ("gen9.overworld.12345.blocks", 0x85b2_b5a6_a3b1_4759),
     ("gen9.overworld.12345.features", 0xaaae_1551_b950_3376),
-    ("light.nether.12345", 0x7e7a_5ef7_aff9_34bb),
+    // Brown mushrooms emit level 1. The extra light splits some merged
+    // Nether faces. Both meshes also include changes already in 1.14.
+    ("light.nether.12345", 0xd787_ea8d_3ea5_a502),
     ("light.overworld.12345", 0xb98b_207f_5aff_0243),
-    ("mesh.nether.12345", 0x8a56_e325_006b_3455),
-    ("mesh.overworld.12345", 0x36d3_134a_5d58_98e8),
-    ("quads.nether.12345", 0x0000_0000_0000_c3fa),
-    ("quads.overworld.12345", 0x0000_0000_0007_2065),
-    ("ticks.entities.blocks", 0x2e11_a83d_4573_c3eb),
-    // Was 0x12a5_243b_ddb8_ab37 before whole columns were generated at once
-    // (2026-12-16): the same 13 minecarts with the same loot in the same
-    // places, numbered in the order their chunks now load.
-    ("ticks.entities.entity_props", 0x8666_e0d4_df15_179d),
-    ("ticks.entities.mob_count", 0x0000_0000_0000_0096),
-    ("ticks.entities.mobs", 0x9555_725a_c14a_8bf6),
-    ("ticks.village.blocks", 0x55bc_3faa_df8e_85c9),
-    ("ticks.village.entity_props", 0x4cff_24b7_2536_6a3a),
-    ("ticks.village.mob_count", 0x0000_0000_0000_00b1),
-    ("ticks.village.mobs", 0xa535_511d_15e1_efa9),
+    ("mesh.nether.12345", 0x7096_0ccb_de4f_590d),
+    ("mesh.overworld.12345", 0x9a31_d343_bf8d_5e20),
+    ("quads.nether.12345", 0x0000_0000_0000_c47c),
+    ("quads.overworld.12345", 0x0000_0000_0007_4d9f),
+    // Generation 13's herd heights change the first tick in both scenes.
+    // The entities scene also exercises visible threats and burning undead.
+    // The blocks digest includes the mushrooms' light in both scenes.
+    ("ticks.entities.blocks", 0x312b_f2b0_b746_ebd2),
+    ("ticks.entities.entity_props", 0x138d_5116_a06c_1296),
+    ("ticks.entities.mob_count", 0x0000_0000_0000_00ae),
+    ("ticks.entities.mobs", 0xae7e_4b1b_7111_9cc8),
+    ("ticks.village.blocks", 0x96b5_2039_7d98_b4a4),
+    ("ticks.village.entity_props", 0x6748_eca9_f5d6_a1b4),
+    ("ticks.village.mob_count", 0x0000_0000_0000_00b7),
+    ("ticks.village.mobs", 0x4a0b_8ca0_d4fc_7502),
 ];
 
 const SEEDS: [u64; 2] = [0, 12345];

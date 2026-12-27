@@ -107,9 +107,17 @@ or decoding it fails, the writer keeps the record intact and queues the
 update for the next save. A missing slot can start empty. If the problem
 persists and the game exits, the pending change is lost.
 
+After a read error the game can display regenerated terrain while
+the original record is unreadable. Until the blocks change, autosave
+and eviction preserve the original record's edits. If the record
+held the chunk's state, it also keeps its block entities, mobs and
+fire delays. If the level file held the state, eviction transfers
+that state when the writer can read the record again. Editing the
+regenerated blocks can still replace the unread blocks.
+
 **The level file and the records.** The level file still holds the state
-of the chunks that were loaded when it was saved, in the keys it always
-used, and `region_chunks` lists those chunks. Loading one of those
+of the chunks loaded successfully when it was saved, in the keys it
+always used, and `region_chunks` lists those chunks. Loading one of those
 chunks reads its blocks and any current fire schedule from its record.
 The level file supplies the other state until the chunk unloads. The
 level file also holds `fluid_ticks` (the loaded chunks' scheduled fluid
@@ -498,9 +506,11 @@ mode is `mode`; once it has changed, `previous_mode` (v1.14, Java's
 `previousPlayerGameType`) names the one before, for F3 + N to go back to.
 
 New 1.15 worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
-for mansion stairs and terrain height checks. Opening an existing
-world keeps its original generation, including where the player has
-yet to visit.
+for mansion stairs and terrain height checks. When an unedited row
+is built again, its heightmaps and placement of plants, snow and
+soul fire use the built-in tags. A pack reload can still change
+what a player can plant. Opening an existing world keeps its original
+generation, including where the player has yet to visit.
 
 **Water mobs' looks (v1.14).** A salmon keeps its size in `salmon_size`
 (`"small"`, `"medium"`, `"large"`), a tropical fish its variety in

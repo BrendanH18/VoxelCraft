@@ -116,9 +116,12 @@ and glyphs remain original, so that finding is partial. Other changes
 cover the difference between a mace smash and Wind Burst, which sounds
 reach an allay, and how an open LAN world counts its host in `/list`.
 New worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
-for mansion stairs and heightmap placement. Worlds on generations
-1–12 keep their terrain. These are automated results. Owner play
-remains open.
+for mansion stairs and heightmap placement. A pack reload leaves the
+terrain generator's height and support rules intact. Existing worlds
+retain their generation. The [save runs](verification/2026-12-27-v1.15-audit.md#save-and-upgrade-checks)
+reopened all 81 records in a new world and checked both example levels
+and inventories. The 1.14 upgrade kept the Overworld build, player
+inventory and generation 12 across two opens. Owner play remains open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`

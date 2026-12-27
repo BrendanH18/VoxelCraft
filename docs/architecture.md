@@ -2276,7 +2276,9 @@ copper trumpet sounds at keys 2038–2041, in oxidation order. The
 previous 2,038 sound keys retain their meanings. New worlds use
 generation 13. The [terrain checks](../src/world/terrain/golden_v5.rs)
 keep the generation 12 baseline alongside the new mansion steps and
-heightmap placement rules. See [save compatibility](saves.md) for
+heightmap placement rules. Regenerating an unedited row uses built-in
+heightmap and support tags in generation 13, even after a pack reload.
+See [save compatibility](saves.md) for
 unfinished bubble columns and first trips through End gateways.
 
 ## Assessment branch ID reservations

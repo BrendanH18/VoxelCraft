@@ -498,6 +498,9 @@ and 400 ticks of the `entities` and `village` scenes loaded with one
 worker so they repeat). The digests were pinned before the 2026-11-30
 work and, for generations 8 to 12, before the 2026-12-16 work.
 Generation 13 keeps generation 12's digests for the sampled areas.
+The [1.15 output comparison](verification/2026-12-27-v1.15-audit.md#output-digests)
+separates earlier changes in the meshes and simulation from the effects
+of mushroom light, herd placement and mob behaviour in this build.
 Separate [mansion tests](../src/world/mansion/tests.rs) cover the stair
 changes outside those areas. The `time_*` tests compare timings one
 process per run, alternating the two builds. `time_play_*`
