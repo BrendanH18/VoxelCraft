@@ -1,6 +1,7 @@
 //! Actor-owned continuous brushing, used by desktop/controller/LAN/CLI.
 use super::PlayerSession;
 use super::events::{Fact, Trigger};
+use super::hands::Hand;
 use crate::{inventory::HOTBAR_SLOTS, item::Item, world::World};
 /// One brush stroke (Java `BrushItem.onUseTick` at use ticks 5, 15, ...):
 /// the targeted cell, its block before the stroke, and whether the stroke
@@ -16,7 +17,7 @@ const DUST_PARTICLES: usize = 9;
 #[derive(Default)]
 pub(super) struct State {
     slot: Option<usize>,
-    pub(super) off: bool,
+    off: bool,
     ticks: u32,
 }
 impl PlayerSession {
@@ -73,19 +74,31 @@ impl PlayerSession {
         if slot >= HOTBAR_SLOTS || !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
             return false;
         }
-        let main = self.inventory.get(slot).map(|s| s.item);
-        let off = main != Some(Item::BRUSH);
-        if off && (self.inventory.offhand.map(|s| s.item) != Some(Item::BRUSH) || self.main_holds_use(slot, world)) {
+        let Some((hand, _)) = self.hand_for_use(slot, world, |s| s.item == Item::BRUSH) else {
             return false;
+        };
+        self.brush_in_hand(slot, world, self.player.sneaking, hand == Hand::Off)
+    }
+
+    /// The click chain has already chosen the hand. Use its sneak state
+    /// even when the player's next movement tick hasn't run yet.
+    pub(super) fn brush_in_hand(&mut self, slot: usize, world: &World, sneaking: bool, off: bool) -> bool {
+        if self.brushing() {
+            return true;
         }
-        if self.block_target(world).is_none_or(|(pos, _)| self.spawn_protects(pos))
-            || self.block_takes_use(slot, world, self.player.sneaking)
-        {
+        if !self.can_brush(slot, world, sneaking) {
             return false;
         }
         self.brushing = State { slot: Some(slot), off, ticks: 0 };
         true
     }
+
+    /// `BrushItem.useOn` needs a block. In air the other hand gets its turn.
+    pub(super) fn can_brush(&self, slot: usize, world: &World, sneaking: bool) -> bool {
+        self.block_target(world).is_some_and(|(pos, _)| !self.spawn_protects(pos))
+            && !self.block_takes_use(slot, world, sneaking)
+    }
+
     pub fn cancel_brushing(&mut self) {
         self.brushing = State::default();
     }

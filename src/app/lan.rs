@@ -604,13 +604,18 @@ impl Lan {
     ) -> LanUse {
         let eating = self.sample_eating(session, world, input, pressed);
         let slot = usize::from(input.selected).min(8);
-        // v1.0 gap track 6: `BundleItem.use` in the main hand, or in the
-        // off hand behind an empty one; it runs while use stays held.
-        use voxelcraft::content::bundle::is_bundle;
+        // Only a new press chooses a hand. A main-hand cooldown ending
+        // doesn't interrupt the off-hand bundle already being emptied.
+        use voxelcraft::{content::bundle::is_bundle, session::hands::Hand};
         let main = session.inventory.get(slot);
-        let holds_bundle = main.is_some_and(|s| is_bundle(s.item))
-            || main.is_none() && session.inventory.offhand.is_some_and(|s| is_bundle(s.item));
         let sneaking = input.buttons & 2 != 0;
+        let holds_bundle = if pressed {
+            session.bundle_hand(slot, world).is_some_and(|(hand, _)| {
+                hand == Hand::Main || session.use_swing_hand(slot, world, sneaking) == Some(Hand::Off)
+            })
+        } else {
+            [main, session.inventory.offhand].into_iter().flatten().any(|s| is_bundle(s.item))
+        };
         self.predicted_bundle = match self.predicted_bundle {
             _ if input.buttons & 16 == 0 || !holds_bundle => None,
             Some((s, ticks)) if !pressed && s == slot => {
@@ -5783,6 +5788,40 @@ mod tests {
         assert!(lan.sample_use(&session, &world, &input, true).eating);
         session.vitals.cooldowns.start(&session.inventory.offhand.unwrap(), 20);
         assert!(!lan.sample_use(&session, &world, &input, true).eating);
+    }
+
+    #[test]
+    fn guest_predicts_a_bundle_only_when_its_hand_can_start_use() {
+        use voxelcraft::{
+            content::bundle::BUNDLE, enchant::Enchantment, entity::PlayerId, inventory::Stack, item::Item,
+            session::PlayerSession, weapons::TRIDENT,
+        };
+        let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+        let bundle = Stack::new(BUNDLE, 1);
+        let mut trident = Stack::new(TRIDENT, 1);
+        trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+        let input = Input { buttons: 16, ..Input::default() };
+        let mut lan = Lan::default();
+        session.inventory.offhand = Some(bundle);
+        session.inventory.slots[0] = Some(Stack::new(Item::STICK, 1));
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = Some(Stack::new(Item::SNOWBALL, 1));
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = Some(trident);
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.player.in_water = true;
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.vitals.cooldowns.start(&trident, 20);
+        assert!(lan.sample_use(&session, &world, &input, true).bundle);
+        session.vitals.cooldowns.tick(1.);
+        assert!(lan.sample_use(&session, &world, &input, false).bundle);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.slots[0] = None;
+        session.vitals.cooldowns.start(&bundle, 20);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
+        session.inventory.swap_offhand(0);
+        assert!(!lan.sample_use(&session, &world, &input, true).bundle);
     }
 
     #[test]

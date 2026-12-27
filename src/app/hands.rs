@@ -313,14 +313,14 @@ impl Actor<'_> {
     }
 
     /// v1.14 Track 7: a click that starts using an item doesn't swing the
-    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does. One that
-    /// nothing answered (`did`) is a meal's, which starts in [`Self::eat`].
+    /// arm: `Item.use` answers `CONSUME`. A bundle's `SUCCESS` does. When
+    /// nothing answered, a meal may start in [`Self::eat`] or fail to start.
     fn keep_still(&mut self, did: bool) {
         use voxelcraft::content::item_use::UseAnimation;
         let slot = self.body.actions.selected;
         let using = self.session.using(slot);
         if using.is_some_and(|u| u.animation != UseAnimation::Bundle)
-            || !did && self.session.held_up_by_use(slot, self.world, self.sneaking)
+            || !did && self.session.use_swing_hand(slot, self.world, self.sneaking).is_none()
         {
             self.hand.take_back_swing();
         }

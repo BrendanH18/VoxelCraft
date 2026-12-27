@@ -10,13 +10,13 @@
 //! button is let go. A throw is `Player.drop(stack, true)`, the same toss
 //! as dropping the selected item. Using a bundle counts as using an item
 //! (the movement slow-down) and posts `item_interact_start` and `_finish`.
-use super::PlayerSession;
+use super::{PlayerSession, hands::Hand};
 use crate::{
     content::bundle,
     entity::Entities,
     inventory::{HOTBAR_SLOTS, Stack},
     item::Item,
-    world::vibration::GameEvent,
+    world::{World, vibration::GameEvent},
 };
 
 /// `BundleItem.getUseDuration`.
@@ -57,34 +57,24 @@ impl PlayerSession {
         self.bundle_use.slot.map(|slot| (slot, self.bundle_use.off, self.bundle_use.ticks))
     }
 
-    fn bundle_hand(&self, slot: usize) -> Option<(bool, Item)> {
-        let main = self.inventory.get(slot).map(|s| s.item);
-        if let Some(item) = main.filter(|&i| bundle::is_bundle(i)) {
-            return Some((false, item));
+    /// Which bundle can start use after the block passes, also for a guest
+    /// predicting the movement slowdown before its host replies.
+    pub fn bundle_hand(&self, slot: usize, world: &World) -> Option<(Hand, Item)> {
+        if slot >= HOTBAR_SLOTS || !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
+            return None;
         }
-        // The off hand's bundle is used only when the main hand's item has
-        // no use of its own that comes first (as for the brush).
-        let off = self.inventory.offhand.map(|s| s.item).filter(|&i| bundle::is_bundle(i))?;
-        let main_uses = self.inventory.get(slot).is_some_and(|s| {
-            s.blocks_attacks().is_some()
-                || self.consumes(&s)
-                || matches!(s.item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::BRUSH)
-        });
-        (!main_uses).then_some((true, off))
+        self.hand_for_use(slot, world, |s| bundle::is_bundle(s.item)).map(|(hand, stack)| (hand, stack.item))
     }
 
     /// `BundleItem.use`: starts using the bundle in the main hand, or the off
     /// hand's when the main hand's item takes no use first. Returns whether
     /// one is now in use.
-    pub fn start_bundle_use(&mut self, slot: usize, entities: &mut Entities) -> bool {
+    pub fn start_bundle_use(&mut self, slot: usize, world: &World, entities: &mut Entities) -> bool {
         if self.bundle_in_use() {
             return true;
         }
-        if slot >= HOTBAR_SLOTS || !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
-            return false;
-        }
-        let Some((off, item)) = self.bundle_hand(slot) else { return false };
-        self.bundle_use = State { slot: Some(slot), off, ticks: 0, item: Some(item) };
+        let Some((hand, item)) = self.bundle_hand(slot, world) else { return false };
+        self.bundle_use = State { slot: Some(slot), off: hand == Hand::Off, ticks: 0, item: Some(item) };
         self.use_vibration(entities, GameEvent::ItemInteractStart);
         true
     }
@@ -147,6 +137,8 @@ impl PlayerSession {
 mod tests {
     use super::*;
     use crate::inventory::components::Payload;
+    use crate::world::terrain::Generator;
+    use std::sync::Arc;
 
     fn session_with(bundle: Stack) -> PlayerSession {
         let mut s = PlayerSession::new(crate::entity::PlayerId(1), glam::DVec3::new(0.5, 70.0, 0.5));
@@ -169,8 +161,9 @@ mod tests {
         let bundle = filled(100);
         let contents = bundle.bundle_contents().to_vec();
         let mut s = session_with(bundle);
+        let w = World::new_remote(Arc::new(Generator::new(42)), 2);
         let mut e = Entities::new(42);
-        assert!(s.start_bundle_use(0, &mut e));
+        assert!(s.start_bundle_use(0, &w, &mut e));
         assert!(s.using_item(), "using a bundle slows like any held use");
         let mut thrown = Vec::new();
         for tick in 0..USE_TICKS + 5 {
@@ -193,27 +186,28 @@ mod tests {
     #[test]
     fn letting_go_or_switching_stops_and_an_off_hand_bundle_is_used() {
         let mut s = session_with(filled(4));
+        let w = World::new_remote(Arc::new(Generator::new(42)), 2);
         let mut e = Entities::new(42);
-        assert!(s.start_bundle_use(0, &mut e));
+        assert!(s.start_bundle_use(0, &w, &mut e));
         assert!(s.tick_bundle_use(0, true, &mut e).is_some());
         assert!(s.tick_bundle_use(0, false, &mut e).is_none());
         assert!(!s.bundle_in_use());
-        assert!(s.start_bundle_use(0, &mut e));
+        assert!(s.start_bundle_use(0, &w, &mut e));
         assert!(s.tick_bundle_use(1, true, &mut e).is_none(), "another slot");
         assert!(!s.bundle_in_use());
         // An empty hand leaves the use to the off hand's bundle.
         s.inventory.offhand = s.inventory.slots[0].take();
-        assert!(s.start_bundle_use(0, &mut e));
+        assert!(s.start_bundle_use(0, &w, &mut e));
         let out = s.tick_bundle_use(0, true, &mut e).expect("the off hand's bundle throws");
         assert_eq!(s.inventory.offhand.unwrap().bundle_contents().len(), 2);
         assert_eq!(out.at, s.player.pos);
         s.stop_bundle_use(&mut e);
         // A shield in the main hand comes first.
         s.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
-        assert!(!s.start_bundle_use(0, &mut e));
+        assert!(!s.start_bundle_use(0, &w, &mut e));
         // An empty bundle is still used, throwing nothing.
         s.inventory.slots[0] = Some(Stack::new(bundle::BUNDLE, 1));
-        assert!(s.start_bundle_use(0, &mut e));
+        assert!(s.start_bundle_use(0, &w, &mut e));
         assert!(s.tick_bundle_use(0, true, &mut e).is_none());
         assert!(s.bundle_in_use());
     }

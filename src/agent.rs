@@ -434,7 +434,7 @@ impl Agent {
             Command::Eat => {
                 let duration = if self.session.start_brushing(self.selected, world) {
                     200
-                } else if self.session.start_bundle_use(self.selected, entities) {
+                } else if self.session.start_bundle_use(self.selected, world, entities) {
                     // v1.0 gap track 6: holding use empties a bundle.
                     crate::session::bundles::USE_TICKS
                 } else {

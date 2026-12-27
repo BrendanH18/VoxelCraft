@@ -48,6 +48,8 @@ fn use_button_tries_the_offhand_when_a_trident_cannot_charge() {
                 requests: Vec::new(),
             };
             actor.use_button(true);
+            assert_eq!(actor.hand.swing_time(), None, "{main:?}, {off:?}, cooling={cooling}");
+            assert_eq!(actor.hand.off_swing_time(), None);
             actor.act(true, 0.05, false);
             let using = actor.session.using(0).unwrap_or_else(|| panic!("{main:?}, {off:?}, cooling={cooling}"));
             let expected = if passes { UseAnimation::of(off) } else { UseAnimation::Trident };
@@ -59,6 +61,73 @@ fn use_button_tries_the_offhand_when_a_trident_cannot_charge() {
             actor.use_button(false);
             assert_eq!(actor.session.using(0), None);
             assert_eq!(actor.session.inventory.get(0), Some(main));
+        }
+    }
+}
+
+#[test]
+fn a_passenger_and_a_player_on_foot_swing_only_the_hand_that_acts() {
+    use voxelcraft::{
+        content::{
+            bundle::BUNDLE,
+            item_use::UseAnimation::{Brush, Bundle, Eat},
+        },
+        session::hands::Hand::{Main, Off},
+    };
+
+    let mut audio = Audio::new(true, 0., "");
+    let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    let target = IVec3::new(10, 145, 8);
+    world.set_block(target, Block::STONE);
+    let stone = Item::from_block(Block::STONE);
+    for riding in [true, false] {
+        for (main, off, food, cooling, swing, using) in [
+            (Item::STICK, Item::BREAD, 8., false, None, Some(Eat)),
+            (Item::BRUSH, Item::BREAD, 8., true, None, Some(Eat)),
+            (Item::BRUSH, Item::BREAD, 8., false, None, Some(Brush)),
+            (Item::STICK, Item::BREAD, 20., false, None, None),
+            (Item::BREAD, BUNDLE, 20., false, Some(Off), Some(Bundle)),
+            (Item::BRUSH, BUNDLE, 8., true, Some(Off), Some(Bundle)),
+            (Item::SNOWBALL, Item::BREAD, 8., false, Some(Main), None),
+            (Item::SNOWBALL, Item::BREAD, 8., true, None, Some(Eat)),
+            (stone, Item::BREAD, 8., false, (!riding).then_some(Main), riding.then_some(Eat)),
+        ] {
+            world.set_block(target - IVec3::X, Block::AIR);
+            let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(8.5, 144., 8.5));
+            session.player.vehicle = riding.then_some(1);
+            session.vitals.hunger.food = food;
+            let stack = Stack::new(main, 1);
+            session.inventory.slots[0] = Some(stack);
+            session.inventory.offhand = Some(Stack::new(off, 1));
+            if cooling {
+                session.vitals.cooldowns.start(&stack, 20);
+            }
+            let mut actor = Actor {
+                session: &mut session,
+                body: &mut Body::default(),
+                hand: &mut HandAnim::default(),
+                world: &mut world,
+                entities: &mut Entities::new(7),
+                audio: &mut audio,
+                gamerules: &GameRules::default(),
+                sneaking: false,
+                sprinting: false,
+                others: &[],
+                requests: Vec::new(),
+            };
+            let what = format!("{main:?}, {off:?}, food={food}, cooling={cooling}, riding={riding}");
+            actor.use_button(true);
+            assert_eq!(actor.hand.swing_time().is_some(), swing == Some(Main), "{what}");
+            assert_eq!(actor.hand.off_swing_time().is_some(), swing == Some(Off), "{what}");
+            actor.act(true, 0.05, false);
+            assert_eq!(actor.session.using(0).map(|u| u.animation), using, "{what}");
+            assert_eq!(actor.session.consuming_offhand(), using == Some(Eat), "{what}");
+            assert_eq!(
+                actor.world.get_block(target - IVec3::X) == Some(Block::STONE),
+                main == stone && !riding,
+                "{what}"
+            );
         }
     }
 }

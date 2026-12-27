@@ -45,6 +45,15 @@ pub enum Hand {
     Off,
 }
 
+/// `Minecraft.startUseItem` only swings on a successful use that requests
+/// one. Failing to start a held use leaves the next hand free to act.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PredictedUse {
+    Hold,
+    Swing(Hand),
+    Unavailable,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     raised: Option<Hand>,
@@ -115,16 +124,67 @@ pub(super) fn claims_use(stack: &Stack, consumes: bool) -> bool {
         || crate::weapons::is_spear(item)
 }
 
+/// A guest has no result from the host yet. Preserve the swing for an
+/// immediate item use or placement before trying the other hand.
+fn swings_on_use(stack: &Stack, passenger: bool) -> bool {
+    let item = stack.item;
+    stack.equip_piece().is_some()
+        // `place_held` skips ordinary placement while riding. A passenger
+        // can still open a chest or use a projectile or bucket.
+        || !passenger && (item.places().is_some() || item.bed_color().is_some())
+        || crate::entity::decor::Kind::from_item(item).is_some()
+        || crate::entity::minecart::CartKind::from_item(item).is_some()
+        || crate::entity::thrown::Kind::from_item(item).is_some()
+        || crate::survival_items::bucket::handles(item)
+        || crate::content::spawn_egg::spawns(item).is_some()
+        || item.as_splash_potion().is_some()
+        || matches!(
+            item,
+            Item::ENDER_PEARL
+                | Item::EYE_OF_ENDER
+                | Item::FISHING_ROD
+                | Item::LINGERING_POTION
+                | Item::WRITABLE_BOOK
+                | Item::WRITTEN_BOOK
+                | Item::MAP
+                | Item::FLINT_AND_STEEL
+                | Item::FIRE_CHARGE
+                | Item::BONE_MEAL
+                | crate::content::fireworks::FIREWORK_ROCKET
+                | crate::entity::crystal::END_CRYSTAL
+        )
+}
+
 impl PlayerSession {
+    /// A ready stack's held use. Java's item-specific overrides run before
+    /// `Item.use`, which tries a consumable before equipping or blocking.
+    pub(super) fn stack_holds_use(&self, slot: usize, stack: &Stack, world: &World, sneaking: bool) -> bool {
+        match UseAnimation::of(stack.item) {
+            UseAnimation::Trident => self.can_charge_weapon(slot, world),
+            UseAnimation::Brush => self.can_brush(slot, world, sneaking),
+            UseAnimation::Bundle | UseAnimation::TootHorn => true,
+            _ if crate::content::consumption::meal(stack).is_some() => self.consumes(stack),
+            _ => stack.equip_piece().is_none() && claims_use(stack, false),
+        }
+    }
+
     /// `Minecraft.startUseItem` tries each hand in order. A cooling stack
     /// passes even when both hands hold the same kind of item.
-    fn hand_for_use(&self, slot: usize, world: &World, accepts: impl Fn(&Stack) -> bool) -> Option<Hand> {
-        let eligible = |i| self.inventory.get(i).is_some_and(|s| accepts(&s)) && !self.item_cooling_down(i);
-        if eligible(slot) {
-            Some(Hand::Main)
-        } else {
-            (eligible(OFFHAND) && !self.main_holds_use(slot, world)).then_some(Hand::Off)
+    pub(super) fn hand_for_use(
+        &self,
+        slot: usize,
+        world: &World,
+        accepts: impl Fn(&Stack) -> bool,
+    ) -> Option<(Hand, Stack)> {
+        if self.player.hands_busy {
+            return None;
         }
+        let eligible = |i| self.inventory.get(i).filter(|s| accepts(s) && !self.item_cooling_down(i));
+        if let Some(main) = eligible(slot) {
+            return Some((Hand::Main, main));
+        }
+        let off = eligible(OFFHAND)?;
+        (!self.main_holds_use(slot, world)).then_some((Hand::Off, off))
     }
 
     /// The hand whose shield a right-click raises: a shield in the main hand, else one in the off-hand
@@ -133,8 +193,9 @@ impl PlayerSession {
         // `Item.use` tries `consumable`, then `equippable`, before
         // `blocks_attacks`.
         self.hand_for_use(slot, world, |s| {
-            s.blocks_attacks().is_some() && !self.consumes(s) && s.equip_piece().is_none()
+            s.blocks_attacks().is_some() && crate::content::consumption::meal(s).is_none() && s.equip_piece().is_none()
         })
+        .map(|(hand, _)| hand)
     }
 
     /// Starts raising a shield after a right-click nothing else answered.
@@ -190,15 +251,14 @@ impl PlayerSession {
         if self.hands.scoping.is_some() || self.vitals.is_dead() || !self.mode.can_interact() {
             return false;
         }
-        let Some(hand) = self.hand_for_use(slot, world, |s| s.item == Item::SPYGLASS) else {
+        let Some((hand, glass)) = self.hand_for_use(slot, world, |s| s.item == Item::SPYGLASS) else {
             return false;
         };
         let off = hand == Hand::Off;
-        let glass = if off { self.inventory.offhand } else { self.inventory.get(slot) };
-        if self.refuses_item(glass, off, None) {
+        if self.refuses_item(Some(glass), off, None) {
             return false;
         }
-        self.tell_item_used(glass, off, None, true);
+        self.tell_item_used(Some(glass), off, None, true);
         self.hands.scoping = Some((hand, 0));
         self.record(super::events::PlayerEvent::Used(Item::SPYGLASS));
         true
@@ -679,35 +739,53 @@ impl PlayerSession {
         self.hands.shown = using;
     }
 
-    /// v1.14 Track 7: whether the use button holds an item up
-    /// (`InteractionResult.CONSUME`) rather than swinging an arm, as far as
-    /// the click alone tells, here and on a LAN guest: the selected stack, or
-    /// the off-hand's behind an empty hand, a sword or a tool that leaves the
-    /// click to it.
+    /// Whether either hand would start holding up an item (`CONSUME`).
     pub fn held_up_by_use(&self, selected: usize, world: &World, sneaking: bool) -> bool {
-        use crate::item::ToolKind;
-        if self.block_takes_use(selected, world, sneaking) {
-            return false;
+        self.predict_use(selected, world, sneaking) == PredictedUse::Hold
+    }
+
+    /// The guest predicts the swing before the host answers. Locally, use
+    /// the actual click result first, and consult this only if it passed.
+    pub fn use_swing_hand(&self, selected: usize, world: &World, sneaking: bool) -> Option<Hand> {
+        match self.predict_use(selected, world, sneaking) {
+            PredictedUse::Swing(hand) => Some(hand),
+            PredictedUse::Hold | PredictedUse::Unavailable => None,
         }
-        // `Item.use`: `consumable`, then an `equippable` to put on (a swing),
-        // then `blocks_attacks` and `kinetic_weapon`. A bow and the like
-        // answer for themselves.
-        let held_up = |s: Stack| match UseAnimation::of_stack(&s) {
-            _ if crate::content::consumption::meal(&s).is_some() => true,
-            UseAnimation::Block | UseAnimation::Spear => s.equip_piece().is_none(),
-            animation => !matches!(animation, UseAnimation::None | UseAnimation::Bundle),
-        };
-        let main = self.inventory.get(selected).filter(|s| {
-            if s.item == crate::weapons::TRIDENT {
-                self.main_holds_use(selected, world)
-            } else {
-                !self.item_cooling_down(selected)
+    }
+
+    fn predict_use(&self, selected: usize, world: &World, sneaking: bool) -> PredictedUse {
+        if self.player.hands_busy {
+            return PredictedUse::Unavailable;
+        }
+        if self.block_takes_use(selected, world, sneaking) {
+            return PredictedUse::Swing(Hand::Main);
+        }
+        // Keep the existing empty-click animation unless an item refused
+        // use. A later success always chooses its own hand.
+        let mut fallback = PredictedUse::Swing(Hand::Main);
+        for (slot, hand) in [(selected, Hand::Main), (OFFHAND, Hand::Off)] {
+            let Some(stack) = self.inventory.get(slot) else { continue };
+            if self.item_cooling_down(slot) {
+                fallback = PredictedUse::Unavailable;
+                continue;
             }
-        });
-        let passes = main
-            .is_none_or(|s| matches!(s.item.as_tool(), Some((ToolKind::Sword | ToolKind::Pickaxe | ToolKind::Axe, _))));
-        main.is_some_and(held_up)
-            || passes && self.inventory.offhand.is_some_and(held_up) && !self.item_cooling_down(OFFHAND)
+            // A bundle starts using with SUCCESS. A water bottle can act
+            // on the block before it can be drunk.
+            if crate::content::bundle::is_bundle(stack.item) || self.water_potion_makes_mud(slot, world) {
+                return PredictedUse::Swing(hand);
+            }
+            if self.stack_holds_use(slot, &stack, world, sneaking) {
+                return PredictedUse::Hold;
+            }
+            // `Consumable.startConsuming` at full hunger and a trident
+            // that cannot charge both fail without a swing of their own.
+            if stack.item == crate::weapons::TRIDENT || crate::content::consumption::meal(&stack).is_some() {
+                fallback = PredictedUse::Unavailable;
+            } else if swings_on_use(&stack, self.player.vehicle.is_some()) {
+                return PredictedUse::Swing(hand);
+            }
+        }
+        fallback
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's

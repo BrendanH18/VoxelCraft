@@ -3184,11 +3184,16 @@ impl Game {
         if self.lan.client.is_some() {
             self.body.right_held = pressed;
             self.lan_button_edge(false, pressed);
-            // v1.14 Track 7: an item that is held up is used without a
-            // swing; the host's state shows it in use a moment later.
+            // A held or refused use swings no arm. The host's state
+            // shows what was used a moment later.
             let (slot, sneaking) = (self.body.actions.selected, self.sneak_building());
-            if pressed && !self.session.held_up_by_use(slot, &self.world, sneaking) {
-                self.hand.swing();
+            if pressed {
+                use voxelcraft::session::hands::Hand;
+                match self.session.use_swing_hand(slot, &self.world, sneaking) {
+                    Some(Hand::Main) => self.hand.swing(),
+                    Some(Hand::Off) => self.hand.swing_off(),
+                    None => {}
+                }
             }
             return;
         }

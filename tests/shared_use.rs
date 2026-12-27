@@ -81,8 +81,103 @@ fn a_trident_that_cannot_charge_leaves_the_offhand_brush_available() {
 }
 
 #[test]
-fn agent_block_and_eat_only_pass_a_trident_that_cannot_charge() {
-    use voxelcraft::{enchant::Enchantment, weapons::TRIDENT};
+fn a_cooling_brush_or_bundle_cannot_start_in_either_hand() {
+    for item in [Item::BRUSH, voxelcraft::content::bundle::BUNDLE] {
+        for off in [false, true] {
+            let (mut w, mut s, mut e) = scene(None);
+            let stack = Stack::new(item, 1);
+            s.inventory.slots[0] = (!off).then_some(stack);
+            s.inventory.offhand = off.then_some(stack);
+            s.vitals.cooldowns.start(&stack, 20);
+            assert_eq!(use_held(&mut s, &mut w, &mut e, false), None, "{item:?}, off={off}");
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            assert!(agent.execute(Command::Eat, &mut w, &mut e, &[]).is_err(), "{item:?}, off={off}");
+            assert!(agent.using(0).is_none());
+            agent.vitals.cooldowns.tick(1.);
+            agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+            assert_eq!(agent.using(0).unwrap().off, off);
+        }
+    }
+}
+
+#[test]
+fn a_brush_needs_a_block_that_leaves_the_click_to_the_item() {
+    let (mut w, mut s, mut e) = scene(Some(Item::BRUSH));
+    s.inventory.offhand = Some(Stack::new(voxelcraft::content::bundle::BUNDLE, 1));
+    w.set_block(WALL, Block::AIR);
+    assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::BundleStarted));
+    assert!(s.using(0).unwrap().off);
+    s.stop_bundle_use(&mut e);
+    w.set_block(WALL, Block::CHEST);
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Screen { .. })));
+    assert_eq!(use_held(&mut s, &mut w, &mut e, true), Some(Used::BrushStarted));
+    assert!(!s.using(0).unwrap().off);
+}
+
+#[test]
+fn brushes_and_bundles_choose_the_same_ready_hand_on_a_click_and_a_cli_hold() {
+    use voxelcraft::{agent::item_argument::parse, content::bundle::BUNDLE};
+
+    for item in ["brush", "bundle"] {
+        let main = parse(&format!(r#"{item}[use_cooldown={{seconds:1,cooldown_group:"test:main"}}]"#)).unwrap();
+        for off in [Item::BRUSH, BUNDLE] {
+            for cooling in [false, true] {
+                let (mut w, mut s, mut e) = scene(None);
+                s.inventory.slots[0] = Some(main);
+                s.inventory.offhand = Some(Stack::new(off, 1));
+                if cooling {
+                    s.vitals.cooldowns.start(&main, 20);
+                }
+                let expected = if cooling { off } else { main.item };
+                let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+                let done = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
+                let what = format!("{item}, off={off:?}, cooling={cooling}");
+                assert_eq!(done.off_hand, cooling, "{what}");
+                assert_eq!(done.used, if expected == BUNDLE { Used::BundleStarted } else { Used::BrushStarted });
+                assert_eq!(s.using(0).unwrap().off, cooling, "{what}");
+                s.cancel_brushing();
+                s.stop_bundle_use(&mut e);
+                let mut agent = Agent::new(s.player.pos);
+                agent.session = s;
+                agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+                assert_eq!(agent.using(0).unwrap().off, cooling, "{what}");
+                assert_eq!(agent.item_in_use(0).unwrap().0.item, expected, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cli_hold_only_empties_the_offhand_bundle_when_the_main_use_passes() {
+    use voxelcraft::{content::bundle::BUNDLE, enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let dry = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for main in
+        [trident, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1), Stack::new(Item::SPYGLASS, 1), worn, dry]
+    {
+        for cooling in [false, true] {
+            let (mut w, mut s, mut e) = scene(None);
+            s.inventory.slots[0] = Some(main);
+            s.inventory.offhand = Some(Stack::new(BUNDLE, 1));
+            if cooling {
+                s.vitals.cooldowns.start(&main, 20);
+            }
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            let passes = cooling || main == worn || main == dry;
+            let result = agent.execute(Command::Eat, &mut w, &mut e, &[]);
+            assert_eq!(result.is_ok(), passes, "{main:?}, cooling={cooling}: {result:?}");
+            assert_eq!(agent.bundle_in_use(), passes);
+        }
+    }
+}
+
+#[test]
+fn agent_block_and_eat_only_pass_a_main_hand_that_cannot_start_use() {
+    use voxelcraft::{content::bundle::BUNDLE, enchant::Enchantment, weapons::TRIDENT};
 
     let trident = Stack::new(TRIDENT, 1);
     let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
@@ -93,6 +188,8 @@ fn agent_block_and_eat_only_pass_a_trident_that_cannot_charge() {
         (riptide, true, false, false),
         (riptide, false, false, true),
         (trident, false, true, true),
+        (Stack::new(Item::BRUSH, 1), false, true, true),
+        (Stack::new(BUNDLE, 1), false, true, true),
     ] {
         for (off, command) in [(Item::SHIELD, Command::Block(6)), (Item::BREAD, Command::Eat)] {
             let (mut w, mut s, mut e) = scene(None);

@@ -696,9 +696,6 @@ impl PlayerSession {
             let result = self.use_chain(slot, world, entities, ctx, &mut tool_broken);
             self.clicks.off = false;
             self.inventory.swap_offhand(slot);
-            if result.as_ref().is_ok_and(|u| *u == Some(Used::BrushStarted)) {
-                self.brushing.off = true;
-            }
             if result.as_ref().is_ok_and(|u| *u == Some(Used::BundleStarted)) {
                 self.bundle_use.off = true;
             }
@@ -785,8 +782,11 @@ impl PlayerSession {
         if used.is_none()
             && !ctx.spare_block
             && !self.clicks.missed
-            && self.inventory.get(slot).is_some_and(|s| s.item == Item::BRUSH)
-            && self.start_brushing(slot, world)
+            // A click runs the chain once per hand. Leave a second, ready
+            // brush to its own turn so the result names the correct hand.
+            && held == Some(Item::BRUSH)
+            && !self.item_cooling_down(slot)
+            && self.brush_in_hand(slot, world, ctx.sneaking, self.clicks.off)
         {
             used = Some(Used::BrushStarted);
         }
@@ -1076,10 +1076,7 @@ impl PlayerSession {
         if self.stack_cooling_down(Some(stack)) {
             return false;
         }
-        if stack.item == crate::weapons::TRIDENT {
-            return self.can_charge_weapon(slot, world);
-        }
-        super::hands::claims_use(&stack, self.consumes(&stack))
+        self.stack_holds_use(slot, &stack, world, self.player.sneaking)
     }
 
     /// A successful transfer or hand release uses no item. Attaching a
@@ -1425,7 +1422,7 @@ impl PlayerSession {
         // v1.0 gap track 6: `BundleItem.use` starts using the bundle; held
         // use then throws its contents out (`session::bundles`).
         if self.inventory.get(slot).is_some_and(|s| crate::content::bundle::is_bundle(s.item))
-            && self.start_bundle_use(slot, entities)
+            && self.start_bundle_use(slot, world, entities)
         {
             return Ok(Some(Used::BundleStarted));
         }

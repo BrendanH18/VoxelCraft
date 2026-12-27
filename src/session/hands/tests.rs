@@ -630,6 +630,7 @@ fn each_hand_checks_its_own_cooldown_before_starting_use() {
     s.vitals.cooldowns.start(&other, 20);
     assert!(!s.start_scoping(0, &w));
     assert!(!s.held_up_by_use(0, &w, false));
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "neither cooldown swings an arm");
     s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
     assert_eq!(s.shield_hand(0, &w), Some(Hand::Off));
     s.inventory.offhand = Some(Stack::new(Item::MILK_BUCKET, 1));
@@ -638,6 +639,84 @@ fn each_hand_checks_its_own_cooldown_before_starting_use() {
     assert_eq!(s.consumable_in_hands(0, &w), None);
     assert!(s.start_scoping(0, &w));
     assert!(!s.using(0).unwrap().off);
+}
+
+#[test]
+fn a_failed_held_use_neither_swings_nor_hides_an_offhand_action() {
+    let mut w = world();
+    w.set_block(P + IVec3::new(2, 1, 0), Block::STONE);
+    let mut s = session();
+    let trident = Stack::new(crate::weapons::TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let riptide = Stack { enchants: trident.enchants.with(enchant::Enchantment::Riptide, 1), ..trident };
+    s.vitals.hunger.food = 20.;
+    for unavailable in [give("bread"), give("bread[blocks_attacks={}]"), worn, riptide] {
+        for off in [false, true] {
+            s.inventory.slots[0] = (!off).then_some(unavailable);
+            s.inventory.offhand = off.then_some(unavailable);
+            assert!(!s.held_up_by_use(0, &w, false), "{unavailable:?}, off={off}");
+            assert_eq!(s.use_swing_hand(0, &w, false), None, "{unavailable:?}, off={off}");
+        }
+        s.inventory.slots[0] = Some(unavailable);
+        for other in ["stone", "bundle", "ender_pearl", "snowball"] {
+            s.inventory.offhand = Some(give(other));
+            assert!(!s.held_up_by_use(0, &w, false), "{unavailable:?}, {other}");
+            assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Off), "{unavailable:?}, {other}");
+        }
+        s.inventory.offhand = Some(give("shield"));
+        assert_eq!(s.shield_hand(0, &w), Some(Hand::Off));
+        assert!(s.held_up_by_use(0, &w, false));
+        assert_eq!(s.use_swing_hand(0, &w, false), None);
+    }
+    s.inventory.slots[0] = Some(give("stick"));
+    s.inventory.offhand = Some(riptide);
+    s.player.in_water = true;
+    assert!(s.held_up_by_use(0, &w, false));
+    s.vitals.cooldowns.start(&riptide, 20);
+    assert!(!s.held_up_by_use(0, &w, false));
+    assert_eq!(s.use_swing_hand(0, &w, false), None);
+}
+
+#[test]
+fn a_passengers_noninteractive_stack_passes_to_an_offhand_meal() {
+    let mut w = world();
+    let mut s = session();
+    s.player.vehicle = Some(1);
+    s.vitals.hunger.food = 8.;
+    s.inventory.offhand = Some(give("bread"));
+    for main in ["stick", "iron_ingot", "mace", "bread[!consumable]", "stone"] {
+        s.inventory.slots[0] = Some(give(main));
+        assert!(s.held_up_by_use(0, &w, false), "{main}");
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{main}");
+    }
+    for main in ["bundle", "ender_pearl", "snowball", "wind_charge", "iron_helmet", "writable_book"] {
+        s.inventory.slots[0] = Some(give(main));
+        assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "{main}");
+    }
+    s.vitals.pearl_cooldown = 1.;
+    s.vitals.wind_charge_cooldown = 1.;
+    s.vitals.chorus_cooldown = 1.;
+    s.vitals.horn_cooldown = 1.;
+    s.hands.cooldown = 20;
+    for main in [
+        Item::ENDER_PEARL,
+        crate::world::trial::WIND_CHARGE,
+        crate::content::chorus::CHORUS_FRUIT,
+        Item::GOAT_HORN,
+        Item::SHIELD,
+    ] {
+        s.inventory.slots[0] = Some(Stack::new(main, 1));
+        assert_eq!(s.consumable_in_hands(0, &w), Some(Item::BREAD), "{main:?}");
+        assert!(s.held_up_by_use(0, &w, false), "{main:?}");
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{main:?}");
+    }
+    w.set_block(P + IVec3::new(2, 1, 0), Block::CHEST);
+    assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "a passenger can still open a chest");
+    assert!(s.held_up_by_use(0, &w, true), "sneaking skips the chest");
+    s.player.hands_busy = true;
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "steering prevents the click");
+    s.inventory.slots[0] = Some(give("bundle"));
+    assert_eq!(s.bundle_hand(0, &w), None);
 }
 
 /// `Item.getUseAnimation`: a stack's `consumable` says how it is held up,
