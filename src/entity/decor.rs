@@ -935,16 +935,22 @@ impl Entities {
     /// broken entries once it is safe to change the decoration indices.
     fn hit_decor_from(&mut self, i: usize, damage: f32, cause: Cause, source: EventSource) -> Effect {
         let health = self.decor[i].health;
-        let effect = self.damage_decor(i, cause.creative_player, damage, cause);
+        let effect = self.apply_decor_hit(i, damage, cause);
         if effect == Effect::Wobbled && cause.is(DamageTag::IsFire) && self.decor[i].health == health {
             return effect;
         }
-        let Some(event) = effect.damage_event() else { return effect };
+        if let Some(event) = effect.damage_event() {
+            self.post_decor_event(i, event, source);
+        }
+        effect
+    }
+
+    fn apply_decor_hit(&mut self, i: usize, damage: f32, cause: Cause) -> Effect {
+        let effect = self.damage_decor(i, cause.creative_player, damage, cause);
         if effect == Effect::Broken(Kind::Stand) && !self.decor[i].map_data.has(Flag::Silent) {
             let sound = super::MobSound::DecorBroken(Kind::Stand);
             self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: self.decor[i].pos });
         }
-        self.post_decor_event(i, event, source);
         effect
     }
 
@@ -1320,6 +1326,7 @@ impl Entities {
         center: DVec3,
         power: f32,
         breaks_blocks: bool,
+        source: EventSource,
     ) {
         let reach = f64::from(power) * 2.;
         for i in (0..self.decor.len()).rev() {
@@ -1342,8 +1349,24 @@ impl Entities {
                 let resistance = (0.15 * f64::from(protection)).min(1.);
                 self.decor[i].vel += (eye - center).normalize_or_zero() * (impact * (1. - resistance));
             }
-            if self.decor_hazard(i, damage, Cause::EXPLOSION) {
+            let effect = self.apply_decor_hit(i, damage, Cause::EXPLOSION);
+            if let Effect::Broken(kind) = effect {
+                // Java 26.4.1: kill/die name the decoration itself. It has
+                // no EntityRef here. A warden ignores stands and dying
+                // living entities, even for actuallyHurt's preceding event.
+                let target = EventSource { untargetable: !self.decor[i].is_hanging(), ..EventSource::NONE };
+                if mannequin {
+                    self.sculk.post(pos, GameEvent::EntityDamage, target, None);
+                }
+                self.sculk.post(pos, GameEvent::EntityDie, target, None);
+                if matches!(kind, Kind::Frame { .. }) {
+                    // ItemFrame.dropItem posts even with entity_drops off.
+                    self.sculk.post(pos, GameEvent::BlockChange, source, None);
+                }
                 self.decor.swap_remove(i);
+            } else if effect == Effect::HurtMannequin {
+                // A surviving mannequin also posts its own damage.
+                self.sculk.post(pos, GameEvent::EntityDamage, EventSource::NONE, None);
             }
         }
     }

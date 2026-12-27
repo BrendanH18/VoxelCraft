@@ -2338,6 +2338,7 @@ impl super::Entities {
         power: f32,
         cause: Cause,
         indirect: Option<Owner>,
+        source: crate::world::vibration::EventSource,
     ) {
         use crate::world::vibration::{EventSource, GameEvent};
         // VehicleEntity.ignoreExplosion checks the indirect source. A TNT
@@ -2345,11 +2346,6 @@ impl super::Entities {
         if matches!(indirect, Some(Owner::Mob(_))) && !self.villager_griefing {
             return;
         }
-        let source = match crate::simulation::death_message::attacker(cause) {
-            Some(Owner::Mob(uid)) => EventSource::mob(uid),
-            Some(Owner::Player(id)) => EventSource::player(id, false),
-            None => EventSource::NONE,
-        };
         let mut i = 0;
         while i < self.minecarts.len() {
             let cart = &self.minecarts[i];
@@ -2366,10 +2362,14 @@ impl super::Entities {
             };
             let vehicle = cart.kind.cushion().is_none();
             if !cart.map_data.has(Flag::Invulnerable) {
-                if vehicle {
-                    self.sculk.post(cart.pos, GameEvent::EntityDamage, source, None);
+                let pos = cart.pos;
+                if vehicle && cart.pending_blast.is_none() {
+                    self.sculk.post(pos, GameEvent::EntityDamage, source, None);
                 }
                 if self.hit_cart(i, damage, cause, None) {
+                    // Entity.kill posts from the removed vehicle or cushion
+                    // itself, after ejecting any controlling passenger.
+                    self.sculk.post(pos, GameEvent::EntityDie, EventSource::NONE, None);
                     continue;
                 }
             }
@@ -3207,6 +3207,7 @@ mod tests {
 
     #[test]
     fn wither_blasts_obey_griefing_and_invulnerability_only_stops_damage() {
+        use crate::world::vibration::{EventSource, GameEvent};
         let w = world();
         let pos = DVec3::new(8.5, 140., 8.5);
         let center = pos - DVec3::Z;
@@ -3215,15 +3216,43 @@ mod tests {
         let cart = e.spawn_cart(CartKind::Rideable, pos);
         let tnt = e.spawn_cart(CartKind::Tnt, pos);
         e.cart_mut(cart).unwrap().map_data.flags.set(Flag::Invulnerable, true);
-        e.wither_blast_mobs_by(&w, center, 2., false, Some(31), &mut Vec::new());
+        e.spawn_wither(center, 0.);
+        let uid = e.mobs.last().unwrap().uid;
+        let source = e.wither_blast_source(2., Some(uid));
+        e.wither_blast_mobs_by(&w, center, 2., false, source, &mut Vec::new());
         assert!(e.minecarts.iter().all(|c| c.vel == DVec3::ZERO && c.hurt_time == 0));
         assert_eq!(e.cart(tnt).unwrap().ignition_source, None);
-        e.wither_blast_mobs_by(&w, center, 2., true, Some(31), &mut Vec::new());
-        assert_eq!(e.cart(tnt).unwrap().ignition_source.unwrap().by, Some(Owner::Mob(31)));
+        assert!(e.sculk.events.is_empty());
+        e.wither_blast_mobs_by(&w, center, 2., true, source, &mut Vec::new());
+        assert_eq!(e.cart(tnt).unwrap().ignition_source.unwrap().by, Some(Owner::Mob(uid)));
         assert!(e.cart(boat).is_none());
+        assert_eq!(
+            e.sculk.events,
+            [
+                (pos, GameEvent::EntityDamage, EventSource::mob(uid), None),
+                (pos, GameEvent::EntityDie, EventSource::NONE, None),
+                (pos, GameEvent::EntityDamage, EventSource::mob(uid), None),
+            ]
+        );
         let c = e.cart(cart).unwrap();
         assert_eq!((c.damage, c.hurt_time), (0., 0));
         assert!((c.vel.length() - 0.75).abs() < 1e-8 && c.vel.z > 0. && c.vel.y > 0.);
+    }
+
+    #[test]
+    fn a_blast_only_posts_a_cushions_death_and_skips_a_detonated_cart() {
+        use crate::entity::PlayerId;
+        use crate::world::vibration::{EventSource, GameEvent};
+        let w = world();
+        let pos = DVec3::new(8.5, 140., 8.5);
+        let mut e = super::super::Entities::new(7);
+        let tnt = e.spawn_cart(CartKind::Tnt, pos + DVec3::X);
+        e.cart_mut(tnt).unwrap().pending_blast = Some(0.);
+        let cushion = e.spawn_cart(CartKind::Cushion { colour: 0 }, pos);
+        e.explode_by(&w, pos, 2., (true, true), Some(Owner::Player(PlayerId(6))));
+        assert!(e.cart(cushion).is_none());
+        assert_eq!(e.cart(tnt).unwrap().pending_blast, Some(0.));
+        assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDie, EventSource::NONE, None)]);
     }
 
     #[test]

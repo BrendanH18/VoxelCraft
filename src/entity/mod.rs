@@ -192,6 +192,7 @@ use crate::world::block::Block;
 use crate::world::heightmap::Heightmap;
 use crate::world::noise::splitmix64;
 use crate::world::terrain::Dimension;
+use crate::world::vibration::EventSource;
 
 pub use item::ItemEntity;
 pub use loot_context::{effect_views, player_handle};
@@ -2824,12 +2825,20 @@ impl Entities {
         cause: crate::simulation::damage::Cause,
         origin: BlastOrigin,
     ) {
+        // DamageSource.getEntity supplies the source of item and vehicle
+        // damage and a broken frame's block change, even for a TNT cart
+        // whose Explosion.getIndirectSourceEntity is null.
+        let source = match crate::simulation::death_message::attacker(cause) {
+            Some(trident::Owner::Mob(uid)) => EventSource::mob(uid),
+            Some(trident::Owner::Player(id)) => EventSource::player(id, false),
+            None => EventSource::NONE,
+        };
         // Java gathers the entities before hurting any, so drops from what
         // this blast breaks or kills are spared.
-        self.blast_drops(world, center, power, breaks_blocks);
+        self.blast_drops(world, center, power, breaks_blocks, source);
+        self.blast_carts(world, center, power, cause, origin.indirect_source(cause), source);
+        self.blast_decor(world, center, power, breaks_blocks, source);
         let by = cause.by;
-        self.blast_carts(world, center, power, cause, origin.indirect_source(cause));
-        self.blast_decor(world, center, power, breaks_blocks);
         // A cart ignited by an ownerless arrow names the arrow, so its
         // damage type can be player_explosion even without a living attacker.
         let cart = origin.direct_cart();
@@ -2941,7 +2950,14 @@ impl Entities {
     /// orbs: each takes the blast's damage from its 5 health and is pushed
     /// away from `center`. Items ignore blasts that break no blocks
     /// (`ItemEntity.ignoreExplosion`); orbs never do.
-    fn blast_drops<W: BlockSource + ?Sized>(&mut self, world: &W, center: DVec3, power: f32, items: bool) {
+    fn blast_drops<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        center: DVec3,
+        power: f32,
+        items: bool,
+        source: EventSource,
+    ) {
         let reach = f64::from(power) * 2.0;
         let hit = |pos: DVec3, (min, max): (DVec3, DVec3), eye: f64| {
             if pos.distance(center) > reach {
@@ -2969,8 +2985,7 @@ impl Entities {
                 Some((damage, push)) => {
                     item.vel += push;
                     // v1.0 Track 9: `ItemEntity.hurtServer` posts `entity_damage`.
-                    let none = crate::world::vibration::EventSource::NONE;
-                    sculk.post(item.pos, crate::world::vibration::GameEvent::EntityDamage, none, None);
+                    sculk.post(item.pos, crate::world::vibration::GameEvent::EntityDamage, source, None);
                     let alive = item.hurt(damage);
                     if !alive {
                         destroyed.push(*item);
@@ -7795,6 +7810,7 @@ mod tests {
 
     #[test]
     fn explosions_destroy_dropped_items_and_orbs_near_them() {
+        use crate::world::vibration::GameEvent;
         let world = Grid::flat(10);
         let center = DVec3::new(0.5, 10.5, 0.5);
         let mut e = Entities::new(9);
@@ -7809,7 +7825,12 @@ mod tests {
             e.orbs.push(orb::XpOrb::new(3, DVec3::new(x, 10.0, 0.5), &mut rng));
             e.orbs.last_mut().unwrap().vel = DVec3::ZERO;
         }
-        e.explode(&world, center, 4.0);
+        let by = PlayerId(6);
+        e.explode_by(&world, center, 4.0, (true, true), Some(trident::Owner::Player(by)));
+        let source = EventSource::player(by, false);
+        // ItemEntity posts even on the fatal hit. ExperienceOrb posts nothing.
+        let events = [1.0, 7.9].map(|x| (DVec3::new(x, 10., 0.5), GameEvent::EntityDamage, source, None));
+        assert_eq!(e.sculk.events, events);
         assert_eq!(e.items.len(), 1, "the near item is gone");
         assert_eq!(e.items[0].health, 1);
         assert!(e.items[0].vel.x > 0.0, "and the far one pushed away");
@@ -7831,6 +7852,7 @@ mod tests {
         e.orbs.push(orb::XpOrb::new(3, DVec3::new(1.0, 10.0, 0.5), &mut rng));
         e.explode_by(&world, center, 4.0, (false, false), None);
         assert_eq!((e.items.len(), e.items[0].health, e.orbs.len()), (1, 5, 0));
+        assert!(e.sculk.events.is_empty());
     }
 
     /// v1.0 second gap round R15 (ENV-03): a bolt destroys a dropped

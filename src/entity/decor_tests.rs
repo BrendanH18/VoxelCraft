@@ -821,6 +821,77 @@ fn mannequins_take_fall_damage_without_an_armor_stand_landing_sound() {
 }
 
 #[test]
+fn a_blast_names_the_damage_source_only_for_the_frames_block_change() {
+    use crate::entity::{BlastOrigin, PlayerId, trident::Owner};
+    let world = Grid::flat(0);
+    let player = PlayerId(6);
+    let ordinary = BlastOrigin::Ordinary;
+    let cart = BlastOrigin::Cart { spares_rails: true };
+    let mob = Cause::PLAYER_EXPLOSION.by(Some(Owner::Mob(8)));
+    for (cause, origin, source) in [
+        (Cause::TNT.by(Some(Owner::Player(player))), ordinary, EventSource::player(player, false)),
+        (mob, ordinary, EventSource::mob(8)),
+        (Cause::EXPLOSION, ordinary, EventSource::NONE),
+        // End crystals and TNT carts can have an explicit damage source
+        // even though the explosion itself has no indirect source.
+        (Cause::PLAYER_EXPLOSION.naming(player), ordinary, EventSource::player(player, false)),
+        (mob, cart, EventSource::mob(8)),
+    ] {
+        for (glow, drops) in [(false, true), (true, false)] {
+            let mut e = Entities::new(1);
+            e.entity_drops = drops;
+            let mut frame = Decor::new(Kind::Frame { glow }, IVec3::Y, IVec3::X);
+            if glow {
+                frame.item = Some(Stack::new(Item::DIAMOND, 1));
+            }
+            e.decor.push(frame);
+            let mut fixed = Decor::new(Kind::Frame { glow }, IVec3::Y + IVec3::Z, IVec3::X);
+            fixed.settings_mut().fixed = true;
+            e.decor.push(fixed);
+            let at = DVec3::new(0.03125, 1.5, 0.5);
+            e.explode_from(&world, at + DVec3::X, 1., (false, true), cause, origin);
+            assert!(e.decor.len() == 1 && e.decor[0].settings().fixed);
+            assert_eq!(e.items.len(), usize::from(drops));
+            assert_eq!(
+                e.sculk.events,
+                [(at, GameEvent::EntityDie, EventSource::NONE, None), (at, GameEvent::BlockChange, source, None)]
+            );
+        }
+    }
+}
+
+#[test]
+fn decorations_emit_their_own_blast_damage_and_death_events() {
+    use crate::entity::{PlayerId, trident::Owner};
+    let world = Grid::flat(0);
+    let by = Some(Owner::Player(PlayerId(6)));
+    let dead = EventSource { untargetable: true, ..EventSource::NONE };
+    for kind in [Kind::Mannequin, Kind::Stand, Kind::Painting(0)] {
+        let mut e = Entities::new(1);
+        let d = Decor::new(kind, IVec3::Y, IVec3::X);
+        let pos = if d.is_hanging() { DVec3::new(0.03125, 1.5, 0.5) } else { d.pos };
+        e.decor.push(d);
+        if kind == Kind::Mannequin {
+            for _ in 0..2 {
+                e.explode_by(&world, pos + DVec3::X, 1., (true, true), by);
+            }
+            assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDamage, EventSource::NONE, None)]);
+            e.sculk.events.clear();
+        }
+        e.explode_by(&world, pos, 3., (true, true), by);
+        assert!(e.decor.is_empty());
+        match kind {
+            Kind::Mannequin => assert_eq!(
+                e.sculk.events,
+                [(pos, GameEvent::EntityDamage, dead, None), (pos, GameEvent::EntityDie, dead, None)]
+            ),
+            Kind::Stand => assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDie, dead, None)]),
+            _ => assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDie, EventSource::NONE, None)]),
+        }
+    }
+}
+
+#[test]
 fn blasts_use_a_mannequins_feet_and_exposure_and_do_not_drop_its_equipment() {
     let mut w = Grid::flat(0);
     let mut e = Entities::new(1);

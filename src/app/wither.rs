@@ -5,6 +5,7 @@ use glam::{DVec3, IVec3};
 use crate::audio::sounds::Sound;
 use crate::world::block::Block;
 use voxelcraft::entity::wither;
+use voxelcraft::world::vibration::GameEvent;
 use voxelcraft::world::wither_rose::WITHER_ROSE;
 
 use super::Game;
@@ -55,12 +56,8 @@ impl Game {
         if self.mods_refuse_blast(center, power, source, wither::BLAST_CAUSE.by(by), find) {
             return;
         }
-        self.world.emit_game_event(
-            center,
-            crate::world::vibration::GameEvent::Explode,
-            crate::world::vibration::EventSource::NONE,
-            None,
-        );
+        let source = self.mobs.entities.wither_blast_source(power, owner);
+        self.world.emit_game_event(center, GameEvent::Explode, source.direct, None);
         let cells = find(&mut self.world);
         // v1.14 Track 8: a blast that leaves the blocks throws out as much.
         let reached = match cells.is_empty() {
@@ -69,7 +66,7 @@ impl Game {
         };
         self.mobs.entities.particles.push(crate::particles::blast(center, power, reached));
         let mut events = Vec::new();
-        self.mobs.entities.wither_blast_mobs_by(&self.world, center, power, blast.destroys_blocks, owner, &mut events);
+        self.mobs.entities.wither_blast_mobs_by(&self.world, center, power, blast.destroys_blocks, source, &mut events);
         let cause = wither::BLAST_CAUSE;
         // ServerExplosion reports the direct source, including a projectile
         // even when the Wither that fired it is no longer alive.
@@ -156,5 +153,58 @@ impl Game {
         if !placed {
             self.mobs.entities.scatter(voxelcraft::inventory::Stack::new(WITHER_ROSE, 1), pos);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::server::tests::open_test_server;
+    use voxelcraft::world::vibration::{EntityRef, EventSource};
+    use voxelcraft::{entity::minecart::CartKind, inventory::Stack, item::Item};
+
+    #[test]
+    fn wither_blasts_distinguish_the_exploding_entity_from_the_damage_source() {
+        let (mut game, dir) = open_test_server("wither-blast-events");
+        game.world.load_test_column(glam::IVec2::ZERO, 60);
+        let center = DVec3::new(8.5, 80.5, 8.5);
+        let wall = IVec3::new(6, 80, 8);
+        game.world.set_block(wall, Block::OBSIDIAN);
+        game.world.set_entity_listeners(true);
+        game.mobs.entities.entity_drops = false;
+        game.mobs.entities.spawn_wither(center - DVec3::Y * wither::WITHER_EYE, 0.);
+        let uid = game.mobs.entities.mobs.last().unwrap().uid;
+        let boss = EventSource::mob(uid);
+        let skull = EventSource::projectile(Some(EntityRef::Mob(uid)));
+        let none = EventSource::NONE;
+        for (power, owner, direct, cause) in [
+            (wither::SPAWN_POWER, Some(uid), boss, boss),
+            (wither::SKULL_POWER, Some(uid), skull, boss),
+            (wither::SKULL_POWER, Some(uid + 1), none, none),
+            (wither::SKULL_POWER, None, none, none),
+        ] {
+            let e = &mut game.mobs.entities;
+            e.spawn_cart(CartKind::Rideable, center + DVec3::X);
+            e.scatter(Stack::new(Item::STICK, 1), center);
+            e.place_decor(&game.world, Item::ITEM_FRAME, wall, IVec3::X, 0., &[]).unwrap().unwrap();
+            game.wither_explode(center, power, false, owner, false);
+            game.mobs.entities.flush_sculk_events(&mut game.world);
+            let events = game.world.take_entity_game_events();
+            let posted: Vec<_> = events.iter().map(|e| (e.pos, e.event, e.source)).collect();
+            let frame = DVec3::new(7.03125, 80.5, 8.5);
+            assert_eq!(
+                posted,
+                [
+                    (center, GameEvent::Explode, direct),
+                    (center + DVec3::Y, GameEvent::EntityDamage, cause),
+                    (center + DVec3::X, GameEvent::EntityDamage, cause),
+                    (center + DVec3::X, GameEvent::EntityDie, none),
+                    (frame, GameEvent::EntityDie, none),
+                    (frame, GameEvent::BlockChange, cause),
+                ]
+            );
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
