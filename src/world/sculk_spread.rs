@@ -8,12 +8,16 @@
 //! `RandomSource`, so the same death spreads differently; the rules and odds
 //! are Java's.
 
+use std::sync::LazyLock;
+
 use glam::IVec3;
+use rustc_hash::FxHashSet;
 use serde_json::{Value, json};
 
 use super::World;
-use super::block::Block;
+use super::block::{Block, StateSet};
 use super::cave_blocks::{self as cb, DIRS, Multiface, Phase};
+use crate::datapack::game_tags::{BlockTag, block_or};
 use crate::particles::{Event, Request};
 
 /// `SculkSpreader.MAX_CHARGE`.
@@ -73,55 +77,17 @@ pub fn add_cursors(cursors: &mut Vec<Cursor>, start: IVec3, mut charge: i32) {
     }
 }
 
-/// `#minecraft:sculk_replaceable`: overworld and Nether base stone, the
-/// overworld substrates (dirt, mud, moss and grass blocks), terracotta,
-/// nylium, sands, gravel, soul sand and soil, calcite, smooth basalt, clay,
-/// dripstone, end stone and sandstones.
+/// Java 26.4.1 `SculkSpreader.createLevelSpreader` and
+/// `SculkVeinBlock.hasSubstrateAccess` both use `#sculk_replaceable`.
+/// Resolve its nested tags once for all states, including snowy ground
+/// and turned pillars. Pack changes still take precedence per state.
 pub fn replaceable(b: Block) -> bool {
-    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SculkReplaceable, b) {
-        return v;
-    }
-    let b = super::turned_blocks::plain(b.canonical());
-    if matches!(
-        b,
-        Block::STONE
-            | Block::GRANITE
-            | Block::DIORITE
-            | Block::ANDESITE
-            | Block::DEEPSLATE
-            | Block::DIRT
-            | Block::GRASS
-            | Block::SAND
-            | Block::GRAVEL
-            | Block::CALCITE
-            | Block::CLAY
-            | Block::TUFF
-    ) {
-        return true;
-    }
-    let name = b.name();
-    (name.contains("terracotta") && !name.contains("glazed"))
-        || matches!(
-            name,
-            "coarse dirt"
-                | "rooted dirt"
-                | "mud"
-                | "moss block"
-                | "pale moss block"
-                | "crimson nylium"
-                | "warped nylium"
-                | "netherrack"
-                | "basalt"
-                | "blackstone"
-                | "red sand"
-                | "soul sand"
-                | "soul soil"
-                | "smooth basalt"
-                | "dripstone block"
-                | "end stone"
-                | "red sandstone"
-                | "sandstone"
-        )
+    const TAG: BlockTag = BlockTag::SculkReplaceable;
+    static SUBSTRATES: LazyLock<StateSet> = LazyLock::new(|| {
+        let ids: FxHashSet<_> = crate::commands::tags::builtin_tag_ids("block", TAG.name()).into_iter().collect();
+        StateSet::of(|b| crate::commands::blocks::state_java_id(b).is_some_and(|id| ids.contains(id)))
+    });
+    block_or(TAG, b, || SUBSTRATES.has(b))
 }
 
 /// Which `SculkBehaviour` a block has.

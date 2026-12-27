@@ -595,8 +595,13 @@ fn dispensed_shears_shear_snow_golem_and_save() {
 }
 
 #[test]
-fn dispenser_emits_smoke_on_success_not_fail() {
-    // Empty dispenser: fail sound, no smoke burst.
+fn dispenser_puffs_once_per_item_attempt_even_on_failure_but_not_when_empty() {
+    use voxelcraft::{
+        event_cues::Cue,
+        particles::{Event, Request, side_data},
+    };
+
+    let center = P.as_dvec3() + DVec3::splat(0.5);
     let mut w = world();
     let mut e = Entities::new(1);
     w.set_block(P, r::dispenser(EAST, false));
@@ -605,11 +610,31 @@ fn dispenser_emits_smoke_on_success_not_fail() {
         w.tick_redstone();
         w.tick_automation_entities(&mut e);
     }
-    assert!(w.particles.pop().is_none(), "empty dispenser emits no smoke");
+    assert_eq!(w.take_cue_sounds(), [(center, Cue::DispenserFail)]);
+    assert!(w.particles.is_empty(), "empty dispenser emits no smoke");
 
-    // Successful dispense: emits smoke burst (level event 2000).
-    let mut w = world();
-    let mut e = Entities::new(1);
-    fire(&mut w, &mut e, Stack::new(Item::STICK, 1), &mut []);
-    assert!(w.particles.pop().is_some(), "successful dispense emits smoke burst");
+    // An unsuccessful search for a target still plays level event 2000.
+    for (item, cue) in [
+        (Item::STICK, Cue::DispenserDispense),
+        (Item::SADDLE, Cue::DispenserDispense),
+        (Item::SHEARS, Cue::DispenserFail),
+        (Item::BRUSH, Cue::DispenserFail),
+    ] {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        let stack = Stack::new(item, 1);
+        fire(&mut w, &mut e, stack, &mut []);
+        assert_eq!(w.take_cue_sounds(), [(center, cue)]);
+        assert_eq!(held(&w), (cue == Cue::DispenserFail).then_some(stack));
+        // Removing the power block also produces break particles.
+        let smoke: Vec<_> = w
+            .particles
+            .drain()
+            .filter_map(|r| match r {
+                Request::Event { pos, event: Event::Dispense, data } => Some((pos, data)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(smoke, [(center, side_data(IVec3::X))], "{item:?}");
+    }
 }

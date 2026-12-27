@@ -389,8 +389,6 @@ enum Outcome {
     Keep,
     /// One item was used up.
     Consume,
-    /// One item was used up, leaving `remainder` (`consumeWithRemainder`).
-    Remainder(Item),
     /// The tool took this much wear (`hurtAndBreak`).
     Wear(u16),
     /// The item popped out as a plain drop.
@@ -668,25 +666,24 @@ impl World {
                         }
                     }
                     Behaviour::GlassBottle => {
-                        if self.harvest_dispensed_hive(entities, front) {
-                            Outcome::Remainder(Item::HONEY_BOTTLE)
-                        } else if self.get_block(front).is_some_and(|b| b.holds_water()) {
-                            Outcome::Remainder(Item::potion(crate::potion::Potion::WATER))
-                        } else {
-                            Outcome::Drop
-                        }
+                        // Java 26.4.1 dispense_behavior/glass_bottle.json.
+                        // Share the pickup event, fill sound and fallback with pack entries.
+                        use super::dispense_behavior::Step;
+                        const STEPS: &[Step] = &[Step::FillBottle, Step::DropItem];
+                        self.run_dispense_steps(entities, players, p, facing, slot, STEPS);
+                        continue;
                     }
                     _ => Outcome::Drop,
                 };
-            // R16c: the optional behaviours' 1000 or 1001, plus level event
-            // 2000 smoke puff on success (v1.3 Track 4, AUT-03).
+            // DispenseBehavior.dispense plays level event 2000 even
+            // when the last behaviour fails and the item stays.
             let cue = if matches!(outcome, Outcome::Keep) {
                 crate::event_cues::Cue::DispenserFail
             } else {
-                self.dispense_smoke(p, facing);
                 crate::event_cues::Cue::DispenserDispense
             };
             self.block_cue_sound(p, cue);
+            self.dispense_smoke(p, facing);
             match outcome {
                 Outcome::Keep => {}
                 Outcome::Consume => self.set_container_stack(
@@ -694,7 +691,6 @@ impl World {
                     slot,
                     (stack.count > 1).then(|| Stack { count: stack.count - 1, ..stack }),
                 ),
-                Outcome::Remainder(item) => self.consume_with_remainder(p, facing, slot, item),
                 Outcome::Wear(amount) => self.wear_dispensed(p, slot, amount),
                 Outcome::Drop => {
                     self.set_container_stack(

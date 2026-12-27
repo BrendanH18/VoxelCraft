@@ -999,7 +999,7 @@ impl World {
     /// with no behaviour left the dispenser plays 1001 and its smoke
     /// (`DispenseBehavior.dispense`).
     /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
-    /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
+    /// ten smoke puffs out of the nozzle even when an item action fails.
     pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
         use crate::particles::{Event, Request, side_data};
         self.particles.push(Request::event(p, Event::Dispense, side_data(r::direction(facing))));
