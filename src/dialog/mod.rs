@@ -56,14 +56,6 @@ pub enum AfterAction {
 }
 
 impl AfterAction {
-    pub fn name(self) -> &'static str {
-        match self {
-            AfterAction::Close => "close",
-            AfterAction::None => "none",
-            AfterAction::WaitForResponse => "wait_for_response",
-        }
-    }
-
     /// `willUnpause`.
     pub fn unpauses(self) -> bool {
         matches!(self, AfterAction::Close | AfterAction::WaitForResponse)
@@ -83,18 +75,6 @@ pub enum Kind {
     ServerLinks { exit_action: Option<Button>, columns: u32, button_width: u32 },
     /// `dialog_list`: a button for each dialog of a set.
     DialogList { dialogs: DialogSet, exit_action: Option<Button>, columns: u32, button_width: u32 },
-}
-
-impl Kind {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Kind::Notice { .. } => "notice",
-            Kind::Confirmation { .. } => "confirmation",
-            Kind::MultiAction { .. } => "multi_action",
-            Kind::ServerLinks { .. } => "server_links",
-            Kind::DialogList { .. } => "dialog_list",
-        }
-    }
 }
 
 /// `ActionButton` (`CommonButtonData` and an optional action).

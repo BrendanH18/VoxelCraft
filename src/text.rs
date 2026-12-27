@@ -352,11 +352,6 @@ impl Style {
         Self { italic: Some(true), ..Self::default() }
     }
 
-    pub fn with_color(mut self, rgb: u32) -> Self {
-        self.color = Some(rgb);
-        self
-    }
-
     pub fn with_bold(mut self, on: bool) -> Self {
         self.bold = Some(on);
         self
@@ -409,18 +404,6 @@ impl Style {
 
     pub fn is_obfuscated(&self) -> bool {
         self.obfuscated == Some(true)
-    }
-
-    /// Whether drawing with this style differs from drawing with none
-    /// (events and insertions don't show).
-    pub fn draws_plain(&self) -> bool {
-        self.color.is_none()
-            && self.shadow_color.is_none()
-            && !self.is_bold()
-            && !self.is_italic()
-            && !self.is_underlined()
-            && !self.is_strikethrough()
-            && !self.is_obfuscated()
     }
 
     /// `Style.applyTo`: this style over `parent`, whose parts show where
@@ -683,11 +666,6 @@ impl Text {
     /// Whether any run has a style or is a key bind.
     pub fn is_styled(&self) -> bool {
         !self.runs.is_empty()
-    }
-
-    /// Whether some run has a click event, a hover event or an insertion.
-    pub fn is_active(&self) -> bool {
-        self.runs.iter().any(|r| r.style.click.is_some() || r.style.hover.is_some() || r.style.insertion.is_some())
     }
 
     pub fn has_keybinds(&self) -> bool {

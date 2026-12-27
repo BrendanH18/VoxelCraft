@@ -9,7 +9,6 @@ use crate::physics::{self, BlockSource, Shape};
 use crate::session::events::{Blow, Fact, Subject, Trigger};
 use crate::simulation::damage::Cause;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 use super::{Ctx, EntityEvent, MobSound, MobWorld, Rng, path};
 
@@ -23,7 +22,6 @@ mod creaking;
 pub(crate) mod dolphin;
 pub(crate) mod door_break;
 mod drowned;
-mod endermite;
 pub(crate) mod equine;
 mod eyes;
 pub(crate) mod feline;
@@ -106,8 +104,6 @@ const ATTACK_RANGE: f64 = 1.2;
 const ATTACK_COOLDOWN: f32 = 1.0;
 /// Zombies and skeletons burn in sunlight above this daylight level.
 const BURN_DAYLIGHT: f32 = 0.45;
-/// Spiders only hunt when it's darker than this (or after being hit).
-const SPIDER_CALM_DAYLIGHT: f32 = 0.45;
 /// Seconds a hit spider stays hostile in daylight.
 pub(super) const PROVOKED_TIME: f32 = 12.0;
 /// Seconds zombified piglins stay angry after one of them is hit.
@@ -117,28 +113,6 @@ pub const PIGLIN_ANGER_TIME: f32 = 30.0;
 /// [`hostile`]).
 pub const FUSE_TIME: f32 = 1.5;
 pub const CREEPER_POWER: f32 = 3.0;
-/// Seconds an enderman stays angry after a stare or a hit (refreshed
-/// while its target stays near).
-pub(super) const ENDERMAN_ANGER_TIME: f32 = 30.0;
-/// Seconds of eye contact before an enderman turns on you (Java's 5 ticks).
-const STARE_TIME: f32 = 0.25;
-/// Endermen notice stares from this far, freeze while watched within
-/// `FREEZE_DIST`, flee a stare closer than `FLEE_DIST`, and teleport after
-/// targets farther than `FREEZE_DIST`.
-const STARE_RANGE: f64 = 64.0;
-const FREEZE_DIST: f64 = 16.0;
-const FLEE_DIST: f64 = 4.0;
-/// Blazes notice players this far away (Java's follow range).
-const BLAZE_RANGE: f64 = 48.0;
-/// Seconds a blaze charges (glowing) before a burst, between the burst's
-/// three fireballs, and resting after it (Java's 60, 6 and 100 ticks).
-const BLAZE_CHARGE: f32 = 3.0;
-const BLAZE_VOLLEY: f32 = 0.3;
-const BLAZE_REST: f32 = 5.0;
-/// Ghasts notice players this far (Java's follow range).
-const GHAST_RANGE: f64 = 100.0;
-/// Enderman eye height (Java's 2.55).
-const ENDERMAN_EYE: f64 = 2.55;
 /// Seconds `getLastDamageSource` remembers a hit (40 ticks), during which
 /// `PanicGoal` keeps choosing new spots.
 const PANIC_MEMORY: f32 = 2.0;
@@ -773,196 +747,6 @@ impl MobKind {
     /// Hurt by water and rain, like Java's endermen and blazes.
     pub fn hurt_by_water(self) -> bool {
         matches!(self, MobKind::Enderman | MobKind::Blaze | MobKind::Strider)
-    }
-
-    /// Whether this kind spawns naturally in `dimension`.
-    pub fn spawns_in(self, dimension: Dimension) -> bool {
-        match self {
-            MobKind::Enderman => true,
-            MobKind::Sniffer
-            | MobKind::Warden
-            | MobKind::Mule
-            | MobKind::Bee
-            | MobKind::Phantom
-            | MobKind::CopperGolem
-            | MobKind::Creaking
-            | MobKind::Allay
-            // Only from trial spawners.
-            | MobKind::Breeze => false,
-            // Only from spawners and inside fortresses (`fortress_spawn`).
-            MobKind::Blaze
-            | MobKind::WitherSkeleton
-            | MobKind::Villager
-            | MobKind::ZombieVillager
-            | MobKind::IronGolem
-            | MobKind::SnowGolem
-            | MobKind::WanderingTrader
-            | MobKind::TraderLlama => false,
-            // Only from stronghold spawners (and infested blocks, later).
-            MobKind::Silverfish | MobKind::CaveSpider => false,
-            // No biome lists it; only landed ender pearls make them.
-            MobKind::Endermite => false,
-            // Only End city and ship markers and duplication make them.
-            MobKind::Shulker => false,
-            // Command only. No biome spawns giants.
-            MobKind::Giant => false,
-            // No biome lists illagers: raids, patrols and mansions bring them
-            // (later v0.15 tracks), vexes come only from evokers and
-            // illusioners only from commands.
-            MobKind::Vindicator | MobKind::Evoker | MobKind::Vex | MobKind::Ravager | MobKind::Illusioner => false,
-            // Dried ghasts hatch happy ghasts; camel husks come with husks
-            // and zombie nautiluses with drowned (`Husk`/`Drowned.finalizeSpawn`).
-            MobKind::HappyGhast | MobKind::CamelHusk | MobKind::ZombieNautilus => false,
-            // Only built from soul sand and wither skeleton skulls (v0.16 Track C).
-            MobKind::Wither => false,
-            // Only generated with bastions (`nether::populate_bastions`).
-            MobKind::PiglinBrute | MobKind::Zoglin | MobKind::ElderGuardian | MobKind::Cat | MobKind::Pillager => false,
-            // Picked by the Nether biome spawn lists (`world::nether_biome`).
-            MobKind::Piglin
-            | MobKind::Hoglin
-            | MobKind::Strider
-            | MobKind::MagmaCube
-            | MobKind::ZombifiedPiglin
-            | MobKind::Ghast => dimension == Dimension::Nether,
-            _ => dimension == Dimension::Overworld,
-        }
-    }
-
-    /// Chance that a spawn attempt for this kind goes ahead in `dimension`:
-    /// Java's spawn weights make endermen a rare sight except in the End.
-    pub fn spawn_chance(self, dimension: Dimension) -> f32 {
-        match (self, dimension) {
-            (MobKind::Enderman, Dimension::Overworld) => 0.1,
-            (MobKind::Enderman, Dimension::Nether) => 0.02,
-            // Nether wastes weight 2 against zombified piglins at 100.
-            // Basalt deltas (weight 100) are not a biome here; fortresses
-            // use the separate weighted list.
-            (MobKind::MagmaCube, Dimension::Nether) => 0.02,
-            // Nether wastes weight 50 against zombified piglins at 100.
-            (MobKind::Ghast, Dimension::Nether) => 0.5,
-            _ => 1.0,
-        }
-    }
-
-    /// Chance a surface spawn attempt for this kind goes ahead in `biome`
-    /// (Java's biome spawn lists: deserts spawn husks in place of most zombies,
-    /// drowned only in rivers and oceans, and witches mostly in swamps).
-    pub fn biome_chance(self, biome: crate::world::terrain::Biome) -> f32 {
-        use crate::world::terrain::Biome;
-        match (self, biome) {
-            (MobKind::Horse, Biome::Plains | Biome::Savanna | Biome::SavannaPlateau) => 0.5,
-            (MobKind::Donkey, Biome::Plains | Biome::Savanna | Biome::Meadow) => 0.25,
-            // Java: llamas in windswept hills and savanna plateaus; camels only come with desert villages.
-            (MobKind::Llama, Biome::WindsweptHills | Biome::WindsweptGravellyHills | Biome::WindsweptForest) => 0.5,
-            (MobKind::Llama, Biome::SavannaPlateau | Biome::WindsweptSavanna) => 0.5,
-            (MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::Llama | MobKind::Camel, _) => 0.,
-            (MobKind::Husk, Biome::Desert) => 1.0,
-            (MobKind::Husk, _) => 0.0,
-            // Java lists parched only in deserts (`monster_spawns::DESERT`).
-            (MobKind::Parched, Biome::Desert) => 1.0,
-            (MobKind::Parched, _) => 0.0,
-            // v0.16 Track D: Java lists the sulfur cube only in sulfur caves
-            // (`monster_spawns::SULFUR_CAVES`).
-            (MobKind::SulfurCube, Biome::SulfurCaves) => 1.0,
-            (MobKind::SulfurCube, _) => 0.0,
-            // v1.9 Track 4: Java 26.4 lists the frostbite only in the
-            // frozen biomes and ice caves (`monster_spawns::monster_list`).
-            (MobKind::Frostbite, b) if super::frostbite::spawn_biome(b) => 1.0,
-            (MobKind::Frostbite, _) => 0.0,
-            (MobKind::Zombie, Biome::Desert) => 0.2,
-            (MobKind::Zombie, b) if b.is_watery() => 0.2,
-            (MobKind::Drowned, b) if b.is_watery() => 1.0,
-            (MobKind::Drowned, _) => 0.0,
-            // Mushroom fields spawn no monsters at all.
-            (_, Biome::MushroomFields) if self.is_hostile() => 0.0,
-            // Java's weight 5 against 100 for most monsters; swamp huts keep
-            // swamps full of them.
-            (MobKind::Witch, b) if b.is_swamp() => 0.25,
-            (MobKind::Witch, _) => 0.05,
-            // Java: turtles spawn on beaches only (weight 5).
-            (
-                MobKind::Wolf,
-                Biome::Forest
-                | Biome::OldGrowthBirchForest
-                | Biome::Taiga
-                | Biome::SnowyTaiga
-                | Biome::OldGrowthPineTaiga
-                | Biome::OldGrowthSpruceTaiga
-                | Biome::Grove
-                | Biome::SavannaPlateau
-                | Biome::WindsweptForest
-                | Biome::SparseJungle
-                | Biome::WoodedBadlands,
-            ) => 0.5,
-            (
-                MobKind::Fox,
-                Biome::Taiga
-                | Biome::SnowyTaiga
-                | Biome::OldGrowthPineTaiga
-                | Biome::OldGrowthSpruceTaiga
-                | Biome::Grove,
-            ) => 0.5,
-            (MobKind::Parrot, Biome::Jungle | Biome::BambooJungle | Biome::SparseJungle) => 0.4,
-            (
-                MobKind::Rabbit,
-                Biome::Desert
-                | Biome::SnowyPlains
-                | Biome::SnowyTaiga
-                | Biome::Grove
-                | Biome::Meadow
-                | Biome::FlowerForest
-                | Biome::Taiga
-                | Biome::CherryGrove,
-            ) => 0.4,
-            (MobKind::Goat, Biome::FrozenPeaks | Biome::JaggedPeaks | Biome::SnowySlopes) => 0.5,
-            (MobKind::Wolf | MobKind::Fox | MobKind::Parrot | MobKind::Rabbit | MobKind::Goat, _) => 0.0,
-            (MobKind::Turtle, Biome::Beach) => 0.4,
-            (MobKind::Turtle, _) => 0.0,
-            (MobKind::GlowSquid | MobKind::Axolotl | MobKind::Guardian, _) => 1.0,
-            (
-                MobKind::TropicalFish,
-                Biome::LushCaves
-                | Biome::MangroveSwamp
-                | Biome::WarmOcean
-                | Biome::LukewarmOcean
-                | Biome::DeepLukewarmOcean,
-            ) => 1.0,
-            (MobKind::Pufferfish, Biome::WarmOcean | Biome::LukewarmOcean | Biome::DeepLukewarmOcean) => 1.0,
-            (MobKind::Cod, b) if b.is_ocean() && b != Biome::WarmOcean => 1.0,
-            (MobKind::Salmon, b)
-                if b.is_river()
-                    || matches!(
-                        b,
-                        Biome::ColdOcean | Biome::DeepColdOcean | Biome::FrozenOcean | Biome::DeepFrozenOcean
-                    ) =>
-            {
-                1.0
-            }
-            (MobKind::Squid, b)
-                if (b.is_ocean() || b.is_river())
-                    && !matches!(b, Biome::FrozenOcean | Biome::DeepFrozenOcean | Biome::FrozenRiver) =>
-            {
-                1.0
-            }
-            (MobKind::Dolphin, b) if b.is_ocean() && !matches!(b, Biome::FrozenOcean | Biome::DeepFrozenOcean) => 0.2,
-            (k, _) if k.is_aquatic() => 0.0,
-            _ => 1.0,
-        }
-    }
-
-    /// Most mobs of this kind that spawn naturally around the player.
-    pub fn spawn_cap(self, dimension: Dimension) -> usize {
-        match self {
-            MobKind::Zombie => 4,
-            MobKind::Witch => 1,
-            MobKind::Ghast => 4,
-            MobKind::ZombifiedPiglin => 8,
-            MobKind::Piglin | MobKind::Hoglin => 4,
-            MobKind::Enderman if dimension == Dimension::End => 12,
-            MobKind::Enderman => 1,
-            k if k.is_hostile() => 3,
-            _ => 4,
-        }
     }
 
     /// v1.7 Track 2: [`MobKind::creature`] for Smite's and Bane of
@@ -1767,23 +1551,15 @@ pub struct Mob {
     /// v1.0 second gap round R12d: the block an enderman carries
     /// (`DATA_CARRY_STATE`, saved as `carried_block`).
     pub carried_block: Option<Block>,
-    /// Endermen: seconds a player has been looking it in the eye.
-    stare: f32,
-    /// Endermen: seconds spent far from the target, and since the last
-    /// time it turned on someone.
-    teleport_timer: f32,
-    since_anger: f32,
-    /// Blazes: glowing while charging a burst; which shot of the burst is
-    /// next; rising to stay `height_offset` above the target's eyes.
+    /// Blazes: glowing while charging a burst; rising to stay
+    /// `height_offset` above the target's eyes.
     pub charged: bool,
     pub lightning_charged: bool,
     pub undead_mount: super::undead_mounts::State,
     /// Java ConversionTracker water exposure and conversion countdown, in ticks.
     pub water_conversion: super::lightning::WaterConversion,
-    attack_step: u8,
     lift: bool,
     height_offset: f32,
-    offset_timer: f32,
     /// Feet of whatever this mob is walking toward (a villager, monster, or player).
     pub(super) hunt: Option<DVec3>,
     /// The eye height of what `hunt` follows (Track 2d; 1 for a place).
@@ -1848,12 +1624,11 @@ pub struct Mob {
     /// The `mobGriefing` rule, refreshed before each update.
     pub(crate) griefing: bool,
     /// v1.0 gap Track 2: the shared chase's `TargetGoal` target and its
-    /// unseen full updates, `MeleeAttackGoal`, the zombie goal selector,
+    /// unseen full updates, `MeleeAttackGoal`,
     /// `SpearUseGoal` and a lowered spear (none saved, as in Java).
     pub(crate) chase_target: Option<super::PlayerId>,
     pub(crate) chase_unseen: i32,
     pub(crate) melee: chase::Melee,
-    pub(crate) chase_goals: selector::Selector,
     pub(crate) spear: Option<chase::SpearUse>,
     pub(crate) spear_use: Option<chase::SpearCharge>,
     /// v1.0 gap Track 2c: Java's `yHeadRot` and `xRot` and the
@@ -2108,17 +1883,12 @@ impl Mob {
             illusion: None,
             teleport_pending: false,
             carried_block: None,
-            stare: 0.0,
-            teleport_timer: 0.0,
-            since_anger: 1e3,
             charged: false,
             lightning_charged: false,
             undead_mount: Default::default(),
             water_conversion: Default::default(),
-            attack_step: 0,
             lift: false,
             height_offset: 0.5,
-            offset_timer: 0.0,
             hunt: None,
             hunt_eye: 1.0,
             strike: false,
@@ -2158,7 +1928,6 @@ impl Mob {
             chase_target: None,
             chase_unseen: 0,
             melee: Default::default(),
-            chase_goals: Default::default(),
             spear: None,
             spear_use: None,
             look: Default::default(),
@@ -2439,6 +2208,18 @@ impl Mob {
     /// Whether a neutral mob is currently hostile (hit, or angered by a neighbour's hit).
     pub fn is_provoked(&self) -> bool {
         self.provoked > 0.0 || self.bee.is_some_and(|s| s.anger > 0)
+    }
+
+    /// Seconds of anger an enderman holds (any hit raises it).
+    pub(super) fn provocation(&self) -> f32 {
+        self.provoked
+    }
+
+    /// Puts back an enderman's anger after a bite from the endermite it
+    /// hunts: its `HurtByTargetGoal` picks that endermite, which it already
+    /// targets, rather than a player.
+    pub(super) fn set_provocation(&mut self, seconds: f32) {
+        self.provoked = seconds;
     }
 
     /// Turns a neutral mob hostile for `secs`.
@@ -3815,7 +3596,7 @@ impl Mob {
         // v1.0 gap Track 2c: the idle look goals and brain look behaviours,
         // after the mob's other goals took their flags.
         if self.dying.is_none() && !self.no_ai() {
-            self.head_goals(world, ctx, rng, wish.is_some());
+            self.head_goals(world, ctx, rng);
             // v1.0 gap Track 2f: `HarvestFarmland` breaking a ripe crop;
             // Track 2g: planting, bone meal, composting and items.
             let villager = self.uid;
@@ -4048,15 +3829,6 @@ impl Mob {
             }
             return wish;
         }
-        // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
-        if climb_snow::climbs(self.kind) {
-            self.climb_snow_tick(world, rng);
-        }
-        if self.endermite.is_some()
-            && let Some(wish) = self.endermite_think(dt, world, ctx, rng, events)
-        {
-            return wish;
-        }
         if self.kind == MobKind::Bat {
             self.bat_sense(world, ctx);
             return (None, 0.0);
@@ -4214,7 +3986,7 @@ impl Mob {
             return self.frog_steer(dt, world, ctx, rng);
         }
         if self.kind.is_aquatic() {
-            return super::aquatic::steer(self, dt, world, ctx, rng, events);
+            return super::aquatic::steer(self, world, ctx, rng, events);
         }
         if matches!(self.kind, MobKind::Villager | MobKind::WanderingTrader)
             && let Some(v) = &self.villager
@@ -4275,12 +4047,6 @@ impl Mob {
                 return wish;
             }
         }
-        // An enderman hunting an endermite still notices stares: its
-        // `EndermanLookForPlayerGoal` (target priority 1) outranks the
-        // endermite goal (3).
-        if self.kind == MobKind::Enderman && self.hunt.is_some() && self.enderman_anger(dt, world, ctx, rng, events) {
-            self.hunt = None;
-        }
         // R12b: the zombies' table runs its attack goal on the hunt.
         if !chase::zombie::registered(self.kind)
             && let Some(wish) = self.hunt_step(world, rng)
@@ -4302,220 +4068,51 @@ impl Mob {
         {
             return wish;
         }
-        if self.kind == MobKind::Ghast {
-            return self.ghast_think(dt, world, ctx, rng, events);
-        }
-        if self.kind == MobKind::Blaze
-            && let Some(wish) = self.blaze_think(dt, world, ctx, rng, events)
-        {
-            return wish;
-        }
         self.ai_timer -= dt;
-        let target = if self.kind.is_zombie() {
-            self.zombie_target(ctx)
-        } else if matches!(self.kind, MobKind::Enderman | MobKind::ZombifiedPiglin) && self.provoked > 0.0 {
-            // `NeutralMob.isAngryAt`: an angry one goes only for its persistent
-            // target (`neutral` picks one under `universal_anger`).
-            self.angry_player.and_then(|id| {
-                ctx.players.iter().find(|t| {
-                    t.id == id
-                        && t.targetable
-                        && t.alive
-                        && t.pos.distance_squared(self.pos)
-                            <= t.detection_range_for(self.target_range(CHASE_RANGE), self.kind).powi(2)
-                })
-            })
-        } else if self.kind.is_hostile() && self.nether.is_none() {
-            let range = match self.kind {
-                MobKind::CaveSpider | MobKind::Slime | MobKind::MagmaCube => 16.,
-                _ => CHASE_RANGE,
-            };
-            ctx.nearest_detectable_target(self.pos, self.target_range(range))
-        } else {
-            ctx.nearest_target(self.pos)
-        };
-        // v1.0 gap Track 2: the shared hostile chase follows Java's target
-        // goal scheduling (`chase::chase_schedule`).
-        let mut full = false;
-        let target = if self.kind.is_hostile()
-            && self.nether.is_none()
-            && self.kind != MobKind::Blaze
-            && self.kind != MobKind::Endermite
-            && (self.illager.is_none() || self.kind == MobKind::Witch)
-        {
-            full = self.chase_full();
-            let aggressive = match self.kind {
-                MobKind::Spider | MobKind::CaveSpider => ctx.daylight < SPIDER_CALM_DAYLIGHT || self.provoked > 0.0,
-                MobKind::ZombifiedPiglin => self.provoked > 0.0,
-                MobKind::Enderman => self.enderman_anger(dt, world, ctx, rng, events),
-                _ => true,
-            };
-            let (range, height) = match self.kind {
-                // Slimes' and magma cubes' target predicate: 4 blocks up or down.
-                MobKind::CaveSpider | MobKind::Slime | MobKind::MagmaCube => (16.0, 4.0),
-                // `NearestAttackableTargetGoal` searches the follow range.
-                k if k.is_zombie() => (self.follow_range(), f64::INFINITY),
-                _ => (CHASE_RANGE, f64::INFINITY),
-            };
-            // A reinforcement's `setTarget` and a hit (`HurtByTargetGoal`)
-            // set the target outside the goal, at once.
-            let sent = self.reinforce_target;
-            let forced = target.filter(|t| sent == Some(t.id) || self.provoked > 0.0);
-            let range = if self.kind.is_zombie() { range } else { self.target_range(range) };
-            self.chase_schedule(world, ctx, forced, aggressive, range, height, full, rng)
-        } else {
-            target
-        };
-        // A lowered spear stabs every tick (`updatingUsingItem`) in
-        // `Entities::mob_spear_stabs`, before the mobs move; the flagless
-        // door goal runs beside everything else.
-        if self.kind != MobKind::Vindicator && self.has_door_goal() {
-            self.door_goal(world, full, rng, events);
-        } else {
-            self.door_break = None;
-        }
-        let to_player = target.map_or(DVec3::ZERO, |t| t.pos - self.pos);
-        let flat = DVec3::new(to_player.x, 0.0, to_player.z);
-        let hdist = flat.length();
-
-        if self.ai != Ai::Chase {
-            self.fuse = (self.fuse - dt).max(0.0);
-            self.swelling = false;
-            self.lift = false;
-            self.charged = false;
-            self.attack_step = 0;
-        }
-
         // v1.0 second gap round R12b: the zombies' whole goal table on the
         // shared selector; a stroll's path falls through to `Ai::Wander`.
         if chase::zombie::registered(self.kind) {
+            // v1.0 gap Track 2: Java's target goal scheduling.
+            let full = self.chase_full();
+            // A reinforcement's `setTarget` and a hit (`HurtByTargetGoal`)
+            // set the target outside the goal, at once.
+            let (forced, aggressive, range) = if self.kind == MobKind::ZombifiedPiglin {
+                // `NeutralMob.isAngryAt`: an angry one goes only for its
+                // persistent target (`neutral` picks one under
+                // `universal_anger`).
+                let range = self.target_range(CHASE_RANGE);
+                let angry = self.provoked > 0.0;
+                let target = self.angry_player.filter(|_| angry).and_then(|id| {
+                    ctx.players.iter().find(|t| {
+                        t.id == id
+                            && t.targetable
+                            && t.alive
+                            && t.pos.distance_squared(self.pos) <= t.detection_range_for(range, self.kind).powi(2)
+                    })
+                });
+                (target, angry, range)
+            } else {
+                let target = self.zombie_target(ctx);
+                let sent = self.reinforce_target;
+                // `NearestAttackableTargetGoal` searches the follow range.
+                (target.filter(|t| sent == Some(t.id) || self.provoked > 0.0), true, self.follow_range())
+            };
+            let target = self.chase_schedule(world, ctx, forced, aggressive, range, full, rng);
+            // The flagless door goal runs beside everything else.
+            if self.has_door_goal() {
+                self.door_goal(world, full, rng, events);
+            } else {
+                self.door_break = None;
+            }
             let speed = self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 };
             if let Some(wish) = self.zombie_table_tick(world, ctx, target, speed, full, rng, events) {
                 return wish;
             }
-            if self.ai == Ai::Chase {
-                return (None, 0.0);
-            }
         }
 
         match self.ai {
-            Ai::Chase => {
-                let Some(&target) = target else { return (None, 0.0) };
-                // The attack goals look at the target's eyes:
-                // `setLookAt(target, 30, 30)`.
-                self.set_look_at(
-                    target.pos + DVec3::Y * head::player_eye(&target),
-                    head::ATTACK_LOOK,
-                    head::ATTACK_LOOK,
-                );
-                let dir = if hdist > 1e-6 { flat / hdist } else { DVec3::X };
-                if self.kind == MobKind::Enderman && self.enderman_tactics(dt, world, &target, rng, events) {
-                    return (None, 0.0);
-                }
-                match self.kind {
-                    // v1.0 gap Track 2: Java's `MeleeAttackGoal` (the
-                    // zombies' table runs above since R12b).
-                    k if chase::java_melee(k) => {
-                        let speed = self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 };
-                        return self.chase_melee(world, &target, speed, full, rng, events);
-                    }
-                    _ => {
-                        let reach = if self.kind.is_cube() { 0.6 * self.size as f64 } else { ATTACK_RANGE };
-                        let can_hurt = self.kind != MobKind::Slime || self.size > 1;
-                        if can_hurt && hdist <= reach && to_player.y.abs() < 1.6 && self.attack_cooldown <= 0.0 {
-                            self.attack_cooldown = ATTACK_COOLDOWN;
-                            self.attack_anim = 0.35;
-                            let knockback = dir * 6.0 + DVec3::Y * 5.0;
-                            let (damage, cause) = if self.kind.is_cube() {
-                                (
-                                    self.size as f32 + if self.kind == MobKind::MagmaCube { 2.0 } else { 0.0 },
-                                    Cause::mob(if self.kind == MobKind::MagmaCube {
-                                        "was slain by a magma cube"
-                                    } else {
-                                        "was slain by a slime"
-                                    }),
-                                )
-                            } else {
-                                self.melee_attack()
-                            };
-                            // `Mob.doHurtTarget`: `hurtServer`'s push away from the mob, then
-                            // `getKnockback` (the attack_knockback attribute over two) along its facing.
-                            let extra = crate::knockback::attack_strength(self.attack_knockback(), 0, false);
-                            let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
-                            events.push(EntityEvent::PlayerHit {
-                                java: Some(crate::knockback::Hit::melee(self.pos, target.pos, yaw, extra)),
-                                player: target.id,
-                                damage,
-                                knockback: knockback.as_vec3(),
-                                cause,
-                            });
-                            events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
-                            // R16: `AbstractCubeMob.dealDamage`'s `SLIME_ATTACK`.
-                            if matches!(self.kind, MobKind::Slime | MobKind::MagmaCube) {
-                                let cue = super::mob_steps::StepCue::SlimeAttack;
-                                events
-                                    .push(EntityEvent::Sound { sound: MobSound::Step(self.kind, cue), pos: self.pos });
-                            }
-                            // MOB-02d: the held weapon's Fire Aspect.
-                            let fire = self.weapon_fire_seconds();
-                            if fire > 0.0 {
-                                events.push(EntityEvent::Ignite { player: target.id, secs: fire });
-                            }
-                            if let Some(secs) = self.zombie_fire_spread(rng) {
-                                events.push(EntityEvent::Ignite { player: target.id, secs });
-                            }
-                            if self.kind == MobKind::Husk && self.weapon_item().is_none() {
-                                // `Husk.doHurtTarget`: 140 ticks times the whole part of the
-                                // local effective difficulty, with an empty main hand.
-                                let scale = self.local_difficulty as u32;
-                                if scale > 0 {
-                                    events.push(EntityEvent::PlayerEffect {
-                                        player: target.id,
-                                        effect: crate::simulation::effects::Effect::Hunger,
-                                        amplifier: 0,
-                                        ticks: 140 * scale,
-                                    });
-                                }
-                            }
-                            if self.kind == MobKind::WitherSkeleton {
-                                events.push(EntityEvent::PlayerEffect {
-                                    player: target.id,
-                                    effect: crate::simulation::effects::Effect::Wither,
-                                    amplifier: 0,
-                                    ticks: 200,
-                                });
-                            }
-                            if self.kind == MobKind::CaveSpider {
-                                let ticks = match self.difficulty {
-                                    crate::simulation::difficulty::Difficulty::Normal => 140,
-                                    crate::simulation::difficulty::Difficulty::Hard => 300,
-                                    _ => 0,
-                                };
-                                if ticks > 0 {
-                                    events.push(EntityEvent::PlayerEffect {
-                                        player: target.id,
-                                        effect: crate::simulation::effects::Effect::Poison,
-                                        amplifier: 0,
-                                        ticks,
-                                    });
-                                }
-                            }
-                            self.thorns_response(&target, knockback, rng, events);
-                        }
-                    }
-                }
-                // Stop just short so we don't stand inside the player.
-                if hdist <= 0.8 {
-                    return (None, 0.0);
-                }
-                // Java's `MeleeAttackGoal`: walk a path to the target, planned
-                // again as it moves. Only spiders follow unseen targets.
-                let speed = self.kind.chase_speed() * if self.baby { 1.5 } else { 1.0 };
-                let eye = self.look_eye();
-                let sees = matches!(self.kind, MobKind::Spider | MobKind::CaveSpider)
-                    || line_of_sight(world, eye, target.eye());
-                (self.pursue(world, target.pos, speed, sees, true, rng), speed)
-            }
+            // Only the zombies' table still chases here, and it ran above.
+            Ai::Chase => (None, 0.0),
             Ai::Panic => {
                 self.panic_teleport_to_owner(world, ctx, rng);
                 let pathing = self.path_move && self.kind.walks_paths();
@@ -4581,14 +4178,7 @@ impl Mob {
                 } else if self.kind.walks_paths() {
                     // `RandomStrollGoal`: a 1-in-`interval` chance a tick (1 in
                     // half the interval per goal update, every other tick).
-                    // Track 2d: a running idle look goal holding `MOVE` at a
-                    // better priority keeps the stroll from starting.
-                    let stroll = goals::table(self.kind).iter().find(|e| matches!(e.goal, goals::Goal::Stroll));
-                    let allowed = stroll.is_none_or(|e| self.idle_look_allows(e.priority, false));
-                    if allowed
-                        && rng.chance(dt * 20.0 / self.kind.stroll_interval())
-                        && self.try_stroll(world, ctx, rng)
-                    {
+                    if rng.chance(dt * 20.0 / self.kind.stroll_interval()) && self.try_stroll(world, ctx, rng) {
                         self.path_move = true;
                     }
                 } else if self.ai_timer <= 0.0 {
@@ -4605,29 +4195,18 @@ impl Mob {
         }
     }
 
-    /// The pursuit of a mob target the entity pass assigned (`hunt`: an iron
-    /// golem's monster, a zombie's villager, an enderman's endermite): look
-    /// at it, swing when in reach, walk at it. `None` once on top of it.
+    /// The pursuit of a mob target the entity pass assigned (`hunt`: a
+    /// zombie's villager): look at it, swing when in reach, walk at it. `None` once on top of it.
     pub(super) fn hunt_step<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> Option<(Option<DVec3>, f64)> {
         let goal = self.hunt?;
         let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
         let dist = flat.length();
         if dist > 1e-4 {
-            let reach = match self.kind {
-                MobKind::IronGolem => 2.4,
-                MobKind::Enderman => super::endermite::ENDERMAN_REACH,
-                _ => 1.5,
-            };
             // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
             self.set_look_at(goal + DVec3::Y * self.hunt_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
-            let golem = self.kind == MobKind::IronGolem;
-            if dist <= reach
-                && self.attack_cooldown <= 0.0
-                && (golem || self.kind.is_zombie() || self.kind == MobKind::Enderman)
-            {
-                self.attack_cooldown = if golem { 1.2 } else { ATTACK_COOLDOWN };
-                // `IronGolem.doHurtTarget`: `attackAnimationTick = 10`.
-                self.attack_anim = if golem { 10.0 * super::motion::TICK } else { 0.4 };
+            if dist <= 1.5 && self.attack_cooldown <= 0.0 && self.kind.is_zombie() {
+                self.attack_cooldown = ATTACK_COOLDOWN;
+                self.attack_anim = 0.4;
                 self.strike = true;
             }
             if dist <= 0.9 {
@@ -4636,8 +4215,6 @@ impl Mob {
             let speed = if super::undead_mounts::undead(self.kind) {
                 let charge = if self.hunt_charge && self.kind == MobKind::ZombieHorse { 1.4 } else { 1.0 };
                 self.mount.as_ref().map_or(2.2, |s| s.speed * 43.17) * charge
-            } else if self.kind == MobKind::IronGolem {
-                1.5
             } else {
                 self.kind.chase_speed()
             };
@@ -4681,7 +4258,7 @@ impl Mob {
             if keep && full {
                 c.unseen = if sees(t) { 0 } else { c.unseen + 1 };
             }
-            if keep && c.unseen <= c.unseen_limit.max(30) {
+            if keep && c.unseen <= chase::UNSEEN_UPDATES {
                 return Some(t);
             }
             c.target = None;
@@ -4704,17 +4281,7 @@ impl Mob {
         let c = &mut self.move_ctl;
         c.target = found.map(|t| t.id);
         c.unseen = 0;
-        c.unseen_limit = 30;
         found
-    }
-
-    /// `HurtByTargetGoal.start`: target the attacker, remembered unseen for
-    /// `reducedTickDelay(300)` updates.
-    fn hurt_by_target(&mut self, player: super::PlayerId) {
-        let c = &mut self.move_ctl;
-        c.target = Some(player);
-        c.unseen = 0;
-        c.unseen_limit = selector::reduced(300);
     }
 
     /// Selector bookkeeping for kinds without a goal table: counts
@@ -4723,342 +4290,6 @@ impl Mob {
         let full = self.goals.full(self.uid);
         self.goals.ticks = self.goals.ticks.wrapping_add(1);
         full
-    }
-
-    /// The blaze's 26.3 goals: `NearestAttackableTargetGoal` (follow range
-    /// 48), `BlazeAttackGoal` and the `customServerAiStep` height offset.
-    /// Within 2 blocks and in sight it hits every 20 ticks and walks at the
-    /// target; farther, while in sight, it holds still and charges for 60
-    /// ticks, fires three small fireballs 6 ticks apart with Java's
-    /// spread, and rests 100 ticks; out of sight it heads for the target for
-    /// 5 ticks. It rises while the target's eyes are more than
-    /// `allowedHeightOffset` above its own. `None` without a target leaves it
-    /// to `WaterAvoidingRandomStrollGoal`.
-    fn blaze_think<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> Option<(Option<DVec3>, f64)> {
-        let full = self.selector_full();
-        let ticks = self.goal_ticks(dt);
-        // R16c: `Blaze.aiStep`: one tick in 24 the client plays `BLAZE_BURN`
-        // half a block off its feet (`1 + r`, `0.3 + r × 0.7`), from its own
-        // sound stream.
-        for _ in 0..ticks {
-            if self.sound_roll(24) == 0 {
-                let sound = MobSound::Event(crate::event_cues::Cue::BlazeBurn);
-                events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::splat(0.5) });
-            }
-        }
-        // `nextHeightOffsetChangeTick`: a new offset every 100 ticks.
-        self.offset_timer -= dt;
-        if self.offset_timer <= 0.0 {
-            self.offset_timer = 5.0;
-            self.height_offset = rng.triangle(0.5, 6.891) as f32;
-        }
-        let Some(&target) = self.java_target(world, ctx, rng, self.target_range(BLAZE_RANGE), full, |_| true) else {
-            if self.ai == Ai::Chase {
-                // `BlazeAttackGoal.stop`.
-                self.ai = Ai::Idle;
-                self.ai_timer = 1.0;
-                self.charged = false;
-                self.move_ctl.last_seen = 0;
-                self.stop_navigation();
-            }
-            self.lift = false;
-            return None;
-        };
-        if self.ai != Ai::Chase {
-            // `BlazeAttackGoal.start`.
-            self.ai = Ai::Chase;
-            self.attack_step = 0;
-            self.path_move = false;
-            self.stop_navigation();
-        }
-        let eye = self.look_eye();
-        let target_eye = target.eye();
-        self.lift = target_eye.y > eye.y + self.height_offset as f64;
-        let to = target.pos - self.pos;
-        // `BlazeAttackGoal.tick`: `setLookAt(target, 10, 10)`.
-        self.set_look_at(target_eye, 10.0, 10.0);
-        let sees = line_of_sight(world, eye, target_eye);
-        self.move_ctl.last_seen = if sees { 0 } else { self.move_ctl.last_seen + ticks as i32 };
-        let toward = (Some((to * DVec3::new(1.0, 0.0, 1.0)).normalize_or(DVec3::X)), path::ground_speed(0.23));
-        let d2 = to.length_squared();
-        if d2 < 4.0 {
-            if !sees {
-                return Some((None, 0.0));
-            }
-            if self.attack_cooldown <= 0.0 {
-                self.attack_cooldown = 1.0;
-                self.attack_anim = 0.35;
-                let (damage, cause) = self.melee_attack();
-                let dir = (to * DVec3::new(1.0, 0.0, 1.0)).normalize_or(DVec3::X);
-                let knockback = dir * 6.0 + DVec3::Y * 5.0;
-                let extra = crate::knockback::attack_strength(self.attack_knockback(), 0, false);
-                let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
-                events.push(EntityEvent::PlayerHit {
-                    java: Some(crate::knockback::Hit::melee(self.pos, target.pos, yaw, extra)),
-                    player: target.id,
-                    damage,
-                    knockback: knockback.as_vec3(),
-                    cause,
-                });
-                events.push(EntityEvent::OwnerHurt { player: target.id, attacker: self.uid });
-                self.thorns_response(&target, knockback, rng, events);
-            }
-            return Some(toward);
-        }
-        if d2 < self.target_range(BLAZE_RANGE).powi(2) && sees {
-            if self.attack_cooldown <= 0.0 {
-                self.attack_step += 1;
-                match self.attack_step {
-                    1 => {
-                        self.attack_cooldown = BLAZE_CHARGE;
-                        self.charged = true;
-                    }
-                    2..=4 => self.attack_cooldown = BLAZE_VOLLEY,
-                    _ => {
-                        self.attack_cooldown = BLAZE_REST;
-                        self.attack_step = 0;
-                        self.charged = false;
-                    }
-                }
-                if self.attack_step > 1 {
-                    // Aimed from the middle of the blaze at the middle of the target.
-                    let mid = self.pos.y + self.shape().height * 0.5;
-                    let (xd, yd, zd) = (to.x, target.pos.y + target.shape.height * 0.5 - mid, to.z);
-                    let spread = d2.sqrt().sqrt() * 0.5 * 2.297;
-                    let dir = DVec3::new(rng.triangle(xd, spread), yd, rng.triangle(zd, spread)).normalize_or(DVec3::X);
-                    let from = DVec3::new(self.pos.x, mid + 0.5, self.pos.z);
-                    events.push(EntityEvent::Fireball { from, dir, large: false, shooter: self.uid });
-                    events.push(EntityEvent::Sound { sound: MobSound::Fireball, pos: eye });
-                }
-            }
-            return Some((None, 0.0));
-        }
-        if self.move_ctl.last_seen < 5 {
-            return Some(toward);
-        }
-        Some((None, 0.0))
-    }
-
-    /// The ghast's 26.3 goals: `RandomFloatAroundGoal` on each full update
-    /// whatever else it does, `NearestAttackableTargetGoal` (follow range
-    /// 100, within 4 blocks vertically), `GhastLookGoal` facing a target
-    /// within 64 blocks, and `GhastShootFireballGoal`: charging while it sees
-    /// a target within 64 blocks, warning at 10 ticks and firing at 20 from 4
-    /// blocks in front, then waiting 40 ticks; out of sight the charge drains.
-    fn ghast_think<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        let full = self.selector_full();
-        let ticks = self.goal_ticks(dt);
-        if full {
-            self.ghast_float(rng);
-        }
-        let y = self.pos.y;
-        let target = self
-            .java_target(world, ctx, rng, self.target_range(GHAST_RANGE), full, |t| (t.pos.y - y).abs() <= 4.0)
-            .copied();
-        let Some(target) = target else {
-            if self.ai == Ai::Chase {
-                self.ai = Ai::Idle;
-                self.charged = false;
-            }
-            self.move_ctl.look = None;
-            self.move_ctl.charge = 0;
-            return (None, 0.0);
-        };
-        self.ai = Ai::Chase;
-        let mid = self.pos + DVec3::Y * (self.shape().height * 0.5);
-        let target_mid = target.pos + DVec3::Y * (target.shape.height * 0.5);
-        let close = target.pos.distance_squared(self.pos) < 4096.0;
-        self.move_ctl.look = Some(target.pos);
-        if close {
-            let to = target.pos - self.pos;
-            self.yaw = (to.z as f32).atan2(to.x as f32);
-        }
-        let sees = close && ticks > 0 && line_of_sight(world, mid, target_mid);
-        let c = &mut self.move_ctl;
-        // `GhastShootFireballGoal.tick` once per simulated tick.
-        for _ in 0..ticks {
-            if sees {
-                c.charge += 1;
-                // R16c: level events 1015 (`GHAST_WARN`) and 1016
-                // (`GHAST_SHOOT`) at the ghast's block, volume 10 (its
-                // ambient call and the blaze's shot stood in).
-                let block = self.pos.floor() + DVec3::splat(0.5);
-                if c.charge == 10 {
-                    events.push(EntityEvent::Sound {
-                        sound: MobSound::Event(crate::event_cues::Cue::GhastWarn),
-                        pos: block,
-                    });
-                }
-                if c.charge == 20 {
-                    let view = yaw_dir(self.yaw);
-                    let from = DVec3::new(self.pos.x + view.x * 4.0, mid.y + 0.5, self.pos.z + view.z * 4.0);
-                    let aim = DVec3::new(target.pos.x - from.x, target_mid.y - (0.5 + mid.y), target.pos.z - from.z);
-                    events.push(EntityEvent::Fireball {
-                        from,
-                        dir: aim.normalize_or(view),
-                        large: true,
-                        shooter: self.uid,
-                    });
-                    events.push(EntityEvent::Sound {
-                        sound: MobSound::Event(crate::event_cues::Cue::GhastShoot),
-                        pos: block,
-                    });
-                    c.charge = -40;
-                }
-            } else if c.charge > 0 {
-                c.charge -= 1;
-            }
-        }
-        self.charged = self.move_ctl.charge > 10;
-        (None, 0.0)
-    }
-
-    /// Where an enderman's eyes are.
-    fn eye(&self) -> DVec3 {
-        self.pos + DVec3::Y * ENDERMAN_EYE
-    }
-
-    /// Java's `isLookingAtMe`: `target` looks within a narrowing cone of
-    /// this enderman's eyes, with nothing in between.
-    fn watched_by<W: MobWorld + ?Sized>(&self, world: &W, target: &super::Target) -> bool {
-        let from = target.eye();
-        let to = self.eye() - from;
-        let d = to.length();
-        target.look != DVec3::ZERO
-            && d > 1e-3
-            && d < STARE_RANGE
-            && target.look.dot(to / d) > 1.0 - 0.025 / d
-            && line_of_sight(world, from, self.eye())
-    }
-
-    /// Updates an enderman's anger: a long enough stare from a targetable
-    /// player sets it off with a scream; a near target keeps it going; and
-    /// in daylight under the open sky a calm one wanders off by teleporting.
-    /// Returns whether it is angry.
-    fn enderman_anger<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> bool {
-        self.since_anger += dt;
-        let starer = ctx.players.iter().find(|t| t.targetable && self.watched_by(world, t)).map(|t| t.id);
-        self.stare = if starer.is_some() { self.stare + dt } else { 0.0 };
-        if self.stare >= STARE_TIME && self.provoked <= 0.0 {
-            self.provoked = ENDERMAN_ANGER_TIME;
-            // `EndermanLookForPlayerGoal` targets the starer, and
-            // `updatePersistentAnger` makes it the persistent target.
-            self.angry_player = starer;
-            self.neutral_universal = false;
-            self.since_anger = 0.0;
-            events.push(EntityEvent::Sound { sound: MobSound::Scream, pos: self.eye() });
-        }
-        if self.provoked > 0.0 && ctx.nearest_target(self.pos).is_some_and(|t| t.pos.distance(self.pos) < 32.0) {
-            self.provoked = self.provoked.max(5.0);
-        }
-        let head = self.eye().floor().as_ivec3();
-        if ctx.bright_for_goals() && self.since_anger > 30.0 && world.exposed(head) {
-            // Java: random * 30 < (brightness - 0.4) * 2, each tick.
-            if rng.chance(dt * 20.0 * (ctx.daylight - 0.4) * 2.0 / 30.0) {
-                self.provoked = 0.0;
-                self.teleport_pending = true;
-            }
-        }
-        self.provoked > 0.0
-    }
-
-    /// An angry enderman freezes while its target watches it (and flees a
-    /// stare up close), and teleports toward a target that keeps its
-    /// distance. Returns whether it should stand still this tick.
-    fn enderman_tactics<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        target: &super::Target,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> bool {
-        let dist = target.pos.distance(self.pos);
-        if self.watched_by(world, target) {
-            self.teleport_timer = 0.0;
-            if dist < FLEE_DIST {
-                self.teleport(world, rng, None, events);
-            }
-            return dist < FREEZE_DIST;
-        }
-        if dist > FREEZE_DIST {
-            self.teleport_timer += dt;
-            if self.teleport_timer >= 1.5 {
-                self.teleport_timer = 0.0;
-                self.teleport(world, rng, Some(target.pos), events);
-            }
-        }
-        false
-    }
-
-    /// Java's enderman teleport: a random spot up to 32 blocks away (or,
-    /// `toward` a target, near the side of it facing this enderman), dropped
-    /// onto the ground below, dry and with room to stand. Tries a few spots.
-    pub fn teleport<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        rng: &mut Rng,
-        toward: Option<DVec3>,
-        events: &mut Vec<EntityEvent>,
-    ) -> bool {
-        let shape = self.shape();
-        for _ in 0..16 {
-            let mut r = || rng.range(-0.5, 0.5) as f64;
-            let goal = match toward {
-                Some(t) => {
-                    let back = (self.pos - t).normalize_or(DVec3::X);
-                    self.pos + DVec3::new(r() * 8.0, r() * 16.0, r() * 8.0) - back * 16.0
-                }
-                None => self.pos + DVec3::new(r() * 64.0, r() * 64.0, r() * 64.0),
-            };
-            let (x, z) = (goal.x.floor() as i32, goal.z.floor() as i32);
-            let Some(ground) = (goal.y.floor() as i32 - 32..=goal.y.floor() as i32).rev().find(|&y| {
-                world.block(IVec3::new(x, y, z)).is_some_and(|b| b.is_solid())
-                    && !world.block(IVec3::new(x, y + 1, z)).is_some_and(|b| b.is_solid())
-            }) else {
-                continue;
-            };
-            let to = DVec3::new(x as f64 + 0.5, ground as f64 + 1.0, z as f64 + 0.5);
-            let loaded = world.loaded(to.floor().as_ivec3());
-            let dry = !physics::touches_block(world, to, shape, |b| b.holds_water() || b.is_lava());
-            if loaded && dry && !physics::overlaps_solid(world, to, shape) {
-                // `Enderman.teleport`: `teleport` where it left.
-                events.push(EntityEvent::Vibration {
-                    pos: self.pos,
-                    event: crate::world::vibration::GameEvent::Teleport,
-                    source: crate::world::vibration::EventSource::mob(self.uid),
-                });
-                events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: self.pos + DVec3::Y });
-                events.push(EntityEvent::Sound { sound: MobSound::Teleport, pos: to + DVec3::Y });
-                self.teleported = Some(self.pos);
-                self.pos = to;
-                self.previous_pos = to;
-                self.vel = DVec3::ZERO;
-                return true;
-            }
-        }
-        false
     }
 
     /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s sound for this mob at
@@ -5794,15 +5025,10 @@ mod equipment_effect_tests {
         let before = m.health;
         let c = crate::entity::Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![crate::entity::Target::new(
-                crate::entity::PlayerId::HOST,
-                DVec3::new(60.5, 10.0, 0.5),
-                false,
-            )],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..crate::entity::Ctx::overworld(
+                vec![crate::entity::Target::new(crate::entity::PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)],
+                0.0,
+            )
         };
         m.update(0.05, &world, &c, &mut Rng::new(1), &mut Vec::new());
         assert!((before - m.health - 0.4).abs() < 1e-6, "{}", before - m.health);
@@ -5811,22 +5037,13 @@ mod equipment_effect_tests {
 
 impl super::Entities {
     /// The target selector's `HurtByTargetGoal` after a player hurt mob
-    /// `index`: dolphins and blazes turn on them and alert their kind.
+    /// `index`: a dolphin turns on them and alerts its kind.
     /// A player hurt mob `index`. Its `HurtByTargetGoal` decides on the next
     /// update, as Java's does on the next selector update, about the latest
     /// attacker only (`getLastHurtByMob`).
     pub(super) fn hurt_by_player_target(&mut self, index: usize, player: super::PlayerId) {
         if self.mobs.get(index).is_some_and(|m| {
-            matches!(
-                m.kind,
-                MobKind::Dolphin
-                    | MobKind::Blaze
-                    | MobKind::Bee
-                    | MobKind::PolarBear
-                    | MobKind::Panda
-                    | MobKind::Armadillo
-                    | MobKind::Endermite
-            ) || m.illager.is_some()
+            matches!(m.kind, MobKind::Dolphin | MobKind::Bee | MobKind::PolarBear | MobKind::Panda | MobKind::Armadillo)
                 || super::neutral::is_neutral(m.kind)
         }) {
             self.ensure_mob_ids();
@@ -5875,12 +5092,9 @@ impl super::Entities {
             }
             match self.mobs[index].kind {
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
-                MobKind::Blaze => self.blaze_hurt_by(index, player),
                 MobKind::PolarBear => self.polar_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Panda => self.panda_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Armadillo => self.armadillo_hurt(index, super::nether::Foe::Player(player)),
-                MobKind::Endermite => self.endermite_hurt(index, super::nether::Foe::Player(player)),
-                _ if self.mobs[index].illager.is_some() => self.illager_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Wolf | MobKind::IronGolem | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                     self.neutral_hurt_by(index, player)
                 }
@@ -5891,20 +5105,6 @@ impl super::Entities {
                     self.mobs[index].wolf_hurt_by(goals::Foe::Player(player), stamp);
                 }
                 _ => {}
-            }
-        }
-    }
-
-    /// `Blaze`'s `HurtByTargetGoal(this).setAlertOthers()`: the attacker
-    /// becomes the target of the blaze and of every blaze without one within
-    /// its 48-block follow range (10 up and down).
-    fn blaze_hurt_by(&mut self, index: usize, player: super::PlayerId) {
-        let Some(pos) = self.mobs.get(index).filter(|m| m.alive()).map(|m| m.pos) else { return };
-        for (j, m) in self.mobs.iter_mut().enumerate() {
-            let d = m.pos - pos;
-            let near = (-48.0..49.0).contains(&d.x) && (-48.0..49.0).contains(&d.z) && (-10.0..11.0).contains(&d.y);
-            if m.kind == MobKind::Blaze && m.alive() && (j == index || near && m.move_ctl.target.is_none()) {
-                m.hurt_by_target(player);
             }
         }
     }
@@ -5919,14 +5119,7 @@ mod motion_tests {
     use crate::physics::test_util::Grid;
 
     fn ctx(player: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, player, false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, false)], 1.0)
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -6027,11 +5220,7 @@ mod hurt_cooldown_tests {
     fn ctx() -> Ctx {
         Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(60.5, 10.0, 0.5), false)], 0.0)
         }
     }
 

@@ -4,7 +4,6 @@ use glam::IVec2;
 use serde_json::json;
 
 use super::*;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::chunk::ChunkData;
 use crate::world::custom_dimension::Registry;
 use crate::world::terrain::{Biome, Generator};
@@ -114,14 +113,7 @@ fn custom_herds_read_the_source_at_build_height_and_populate_once() {
     let lava = level("the_nether", "nether", "nether_wastes");
     for dimension in [land, lava] {
         let w = Habitat(dimension);
-        let ctx = Ctx {
-            players: Vec::new(),
-            daylight: 1.,
-            spawn_light: SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension,
-        };
+        let ctx = Ctx { dimension, ..Ctx::overworld(Vec::new(), 1.) };
         let mut e = Entities::new(2);
         e.update(0.05, &w, &ctx);
         assert_eq!(e.generation_populated.len(), 144);

@@ -301,7 +301,7 @@ impl Game {
         let screen = (w as f32 / scale, h as f32 / scale);
         let pointer = self.pointer_px();
         let mouse = (pointer.0 / scale, pointer.1 / scale);
-        let menu = self.book_menu()?;
+        self.book_menu()?;
         if self.book_open() {
             let l = self.book_layout(screen);
             if let Some(i) = self.book_overlay().and_then(|o| o.buttons.iter().position(|r| r.contains(mouse))) {
@@ -338,7 +338,6 @@ impl Game {
         {
             return Some(Control::Toggle);
         }
-        let _ = menu;
         None
     }
 

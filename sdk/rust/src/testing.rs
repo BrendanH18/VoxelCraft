@@ -35,6 +35,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -305,7 +306,8 @@ impl Game {
 
     /// Loads a place, with a block in it.
     pub fn put_block(&mut self, level: Level, pos: BlockPos, state: State) {
-        with(|f| f.blocks.insert((level.number(), pos.into()), i32::from(state.0)));
+        let number = level.number().expect("every level has a number here");
+        with(|f| f.blocks.insert((number, pos.into()), i32::from(state.0)));
     }
 }
 
@@ -432,6 +434,17 @@ pub(crate) mod raw {
             Some(here) => i32::from(std::mem::replace(here, state) != state),
             None => -1,
         })
+    }
+
+    /// Every custom level there is a test for exists, and has its own number.
+    pub fn level_number(id: &str) -> Option<i32> {
+        static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = seen.iter().position(|s| s == id).unwrap_or_else(|| {
+            seen.push(id.to_owned());
+            seen.len() - 1
+        });
+        i32::try_from(Level::ALL.len() + n).ok()
     }
 
     /// The game's own generator, from a seed of 0.

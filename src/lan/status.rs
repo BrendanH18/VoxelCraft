@@ -246,11 +246,6 @@ impl Exchange {
             _ => Answer::Join,
         }
     }
-
-    /// Whether this connection is a status exchange, never a player.
-    pub fn is_status(&self) -> bool {
-        self.requested
-    }
 }
 
 /// Why a ping found nothing.

@@ -14,7 +14,7 @@
 //! what shows through and adds what the air gives. It reads the depth with
 //! the translucent world drawn, so the air ends at water and glass.
 
-use super::{Input, Kit, Layout, Phase, Recording, Stage};
+use super::{Input, Kit, Layout, Phase, Recording, Stage, half};
 
 pub(super) const WGSL: &str =
     view_shader!("passes", "scene", "fullscreen", "sun", "color", "lightmap", "hue", "mist_sun", "mist");
@@ -148,21 +148,8 @@ impl Mist {
     }
 }
 
-/// Half of a view, with a column or row for an odd pixel.
-fn half(size: [u32; 2]) -> [u32; 2] {
-    size.map(|n| n.div_ceil(2).max(1))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn half_size_covers_every_pixel() {
-        assert_eq!(half([1280, 720]), [640, 360]);
-        assert_eq!(half([1281, 1]), [641, 1]);
-    }
-
     /// The march staggers its start in the light shafts' order, which their
     /// blur averages away (`shafts::tests`); this blur is the same.
     #[test]

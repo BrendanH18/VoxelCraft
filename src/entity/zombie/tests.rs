@@ -4,7 +4,6 @@ use super::*;
 use crate::{
     entity::{Target, mob::Ai},
     physics::BlockSource,
-    simulation::lighting::SpawnLight,
     world::block::Block,
 };
 
@@ -46,14 +45,7 @@ impl MobWorld for Flat {
 const DARK: Flat = Flat { floor: 63, water_top: 0, sky: 0 };
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: true,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx { spawning: true, ..Ctx::overworld(players, 0.0) }
 }
 
 fn player_at(x: f64, z: f64) -> Target {

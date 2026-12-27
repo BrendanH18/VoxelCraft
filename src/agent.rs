@@ -379,7 +379,7 @@ impl Agent {
         match command {
             Command::Run(input, n, mine) => {
                 // v1.1 Track 5: Adventure breaks only what the main hand's
-                // `can_break` names (`PlayerSession::may_break_block`,
+                // `can_break` names (`PlayerSession::may_break_block_at`,
                 // checked each tick against the block in view).
                 let can_break = self
                     .session
@@ -532,11 +532,7 @@ impl Agent {
                 }
             }
             Command::Effect(change) => {
-                let (damage, _) = change.apply(&mut self.session.vitals, "Player")?;
-                self.damage(damage, Cause::MAGIC);
-                if self.session.vitals.is_dead() {
-                    self.drop_everything(entities);
-                }
+                change.apply(&mut self.session.vitals, "Player")?;
             }
             Command::Mode(mode) => self.set_mode(mode),
             Command::Teleport(pos, turn) => {
@@ -1202,21 +1198,6 @@ impl Agent {
             })
             .collect();
         json!({"known":book.known_count(),"new":book.highlighted_count(),"settings":settings})
-    }
-
-    /// Every result that `craft` would make right now, once each, in recipe
-    /// book order.
-    pub fn craftable(&self, world: &World) -> Vec<Stack> {
-        let at_table = self.at_crafting_table(world);
-        let mut out: Vec<Stack> = Vec::new();
-        for recipe in crafting::recipes() {
-            if !out.iter().any(|s| s.item == recipe.result.item)
-                && let Some((_, _, result, _)) = self.crafted(recipe, at_table)
-            {
-                out.push(result);
-            }
-        }
-        out
     }
 
     /// Advance physics/survival/mining once. All sessions tick before the shared world systems.
@@ -2854,7 +2835,7 @@ mod tests {
         // (`addEffect`); it heals or hurts on the ticks it lasts, not at once.
         let mut vitals = Vitals::default();
         vitals.health = 10.0;
-        assert_eq!(EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap().0, 0.0);
+        EffectChange::Give(Effect::InstantDamage, 1, 0, true).apply(&mut vitals, "Player").unwrap();
         assert!(vitals.effects.has(Effect::InstantDamage));
         EffectChange::Give(Effect::InstantHealth, 1, 1, true).apply(&mut vitals, "Player").unwrap();
         assert_eq!(vitals.health, 10.0);
@@ -2937,7 +2918,6 @@ mod tests {
         a.inventory.slots[0] = Some(armor);
         a.inventory.slots[1] = Some(Stack::new(DyeColor::Blue.dye(), 5));
         let expected = wolf_armor::dye(armor, &[DyeColor::Blue]).unwrap();
-        assert_eq!(a.craftable(&world).iter().find(|s| s.item == Item::WOLF_ARMOR).copied(), Some(expected));
         a.execute(Command::Craft(Item::WOLF_ARMOR), &mut world, &mut entities, &[]).unwrap();
         assert_eq!(a.inventory.get(0), Some(expected));
         assert_eq!(a.inventory.get(1).unwrap().count, 4);
@@ -3159,12 +3139,8 @@ mod tests {
                 a.execute(Command::Chest(true, 0), &mut world, &mut entities, &[]).unwrap();
             }
             let ctx = Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-                players: vec![Target { gold_armor: true, ..Target::new(a.id, a.player.pos, true) }],
-                spawning: false,
                 dimension: Dimension::Nether,
-                daylight: 0.0,
-                raining: false,
+                ..Ctx::overworld(vec![Target { gold_armor: true, ..Target::new(a.id, a.player.pos, true) }], 0.0)
             };
             assert!(
                 entities
@@ -3508,14 +3484,7 @@ mod village_agent_tests {
         e.refuse_trade(id);
         assert_eq!(unhappy(&e), UNHAPPY_TICKS);
         // `Villager.tick` counts it down to the end of the shake.
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(vec![], 1.0);
         let mut rng = crate::entity::Rng::new(1);
         for _ in 0..UNHAPPY_TICKS {
             e.mobs[0].update(0.05, &w, &ctx, &mut rng, &mut Vec::new());

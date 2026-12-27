@@ -574,7 +574,6 @@ fn a_lan_guest_builds_the_hosts_pack_recipes_and_advancements() {
     assert_eq!(grid(&[(0, one("dirt"))]).result(), Some(one("stick")));
     // The book shows the replacing recipe under the built-in id.
     let stick = RecipeId::from_name("stick").unwrap();
-    assert!(stick.replaced());
     assert_eq!(stick.recipe().map(|r| r.ingredients.clone()), Some(vec![vec![item("dirt")]]));
     assert_eq!(advancement::all().len(), host_advancements);
     assert!(advancement::by_key("demo:root").is_some());

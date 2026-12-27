@@ -778,12 +778,6 @@ pub fn dimension_dir(world: &Path, d: super::terrain::Dimension) -> PathBuf {
     }
 }
 
-/// An error if writing this dimension's files would go through a link.
-/// A linked world merely named like a built-in dimension is still allowed.
-pub fn refuse_linked(dir: &Path) -> io::Result<()> {
-    Storage::new(dir).refuse_linked()
-}
-
 /// Whether `dir` is a world's dimension folder and a symbolic link.
 fn is_linked_dimension(dir: &Path) -> bool {
     dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d))

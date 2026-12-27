@@ -51,13 +51,6 @@ pub fn alerts_same_type(kind: MobKind) -> bool {
     matches!(kind, MobKind::Bee | MobKind::Wolf | MobKind::ZombifiedPiglin)
 }
 
-/// The anger timer in ticks, where the game uses Java's
-/// `PERSISTENT_ANGER_TIME` (`rangeOfSeconds(20, 39)`). `None` marks a kind
-/// whose existing timer still differs (see the EFX-RULE-21 record).
-pub fn persistent_anger_ticks(kind: MobKind) -> Option<(u32, u32)> {
-    matches!(kind, MobKind::Bee | MobKind::PolarBear).then_some((400, 780))
-}
-
 impl Mob {
     /// `getPersistentAngerTarget` when it is a player.
     pub fn anger_target(&self) -> Option<PlayerId> {

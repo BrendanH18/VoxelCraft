@@ -31,7 +31,6 @@ use super::equipment::Slot;
 use super::{Mob, MobKind, Rng};
 use crate::item::{ArmorMaterial, Item};
 use crate::simulation::difficulty::Difficulty;
-use crate::world::terrain::Biome;
 
 /// `Frostbite.createAttributes`: `MAX_HEALTH` 24.
 pub const MAX_HEALTH: f32 = 24.0;
@@ -79,23 +78,6 @@ pub fn is_ice_ball(item: Item) -> bool {
 /// of the time.
 pub fn roll_ice_ball(rng: &mut Rng) -> Option<Item> {
     (rng.next_f32() > ICE_BALL_CHANCE).then_some(ICE_BALL)
-}
-
-/// The biomes whose 26.4 monster lists hold the frostbite
-/// (`monster_spawns::monster_list`); and v1.9 Track 5's ice caves.
-pub fn spawn_biome(b: Biome) -> bool {
-    matches!(
-        b,
-        Biome::SnowyPlains
-            | Biome::IceSpikes
-            | Biome::FrozenOcean
-            | Biome::DeepFrozenOcean
-            | Biome::FrozenRiver
-            | Biome::FrozenPeaks
-            | Biome::SnowySlopes
-            | Biome::JaggedPeaks
-            | Biome::IceCaves
-    )
 }
 
 /// `Frostbite.getRangedAttackIntervalMin` and `Max` in ticks:

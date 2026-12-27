@@ -257,10 +257,6 @@ impl Screen<Game> for JigsawEdit {
         Step::Stay
     }
 
-    fn pauses(&self) -> bool {
-        true
-    }
-
     fn back(&mut self, _: &mut Game) -> Step<Game> {
         Step::Close
     }
@@ -305,7 +301,7 @@ impl Game {
 
     pub(super) fn show_jigsaw(&mut self, opened: Edit) {
         if let Some(screen) = self.jigsaw_editor(opened, Editor::Local) {
-            self.open_block_editor(screen);
+            self.open_game_screen(screen);
         }
     }
 

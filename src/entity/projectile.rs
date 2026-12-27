@@ -167,44 +167,14 @@ impl Arrow {
         let spread = DVec3::new(rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64);
         let vel = (aim.normalize_or(DVec3::X) + spread * 0.03) * SPEED;
         Self {
-            watch: super::targets::next_watch(),
-            uuid: Default::default(),
-            tags: Default::default(),
-            map_data: Default::default(),
-            shake: 0.0,
-            previous_dir: Vec3::ZERO,
-            portal_cooldown: 0,
-            tipped: false,
-            potion: None,
-            own: None,
-            custom_effect: None,
-            spectral: false,
-            spectral_duration: crate::simulation::effects::SPECTRAL_GLOWING_TICKS,
-            creative_only: false,
             pos: from,
             previous_pos: from,
             vel,
             dir: vel.normalize().as_vec3(),
-            age: 0.0,
-            stuck: false,
             from_player: false,
             owner: None,
-            shooter: None,
-            origin_uuid: Default::default(),
-            deflector: None,
-            pvp: false,
             cause: cause.into(),
-            pickup: false,
-            critical: false,
-            enchants: Default::default(),
-            fire: 0,
-            doused: false,
-            rot: None,
-            pierced: Vec::new(),
-            killed: Vec::new(),
-            pierced_other: Vec::new(),
-            java_base: None,
-            crossbow: false,
+            ..Self::shot(from, vel, 0.0, false)
         }
     }
 
@@ -1455,14 +1425,7 @@ mod tests {
     #[test]
     fn mob_arrows_hit_other_mobs_skip_the_shooter_and_keep_mob_credit() {
         let world = Grid::flat(0);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx = Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![], 1.) };
         let mut e = crate::entity::Entities::new(3);
         e.spawn(MobKind::Piglin, DVec3::new(0.5, 1., 0.5));
         e.spawn(MobKind::Cow, DVec3::new(5.5, 1., 0.5));
@@ -1498,14 +1461,7 @@ mod tests {
     #[test]
     fn entity_hits_land_where_the_move_met_each_box() {
         let world = Grid::flat(0);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![], 1.);
         let landings = |pierce: u8| {
             let mut mobs = [
                 Mob::new(MobKind::Cow, DVec3::new(5.5, 1.0, 0.5), 0.0),
@@ -1601,14 +1557,7 @@ mod tests {
         let mut arrow = Arrow::shot(from, (to - from).normalize(), 1.0, true);
         arrow.pos = from;
         arrow.vel = (to - from) / dt + DVec3::Y * GRAVITY * dt;
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)], 1.0);
         let mut events = Vec::new();
         assert!(arrow.update(
             &mut ProjectileTick {
@@ -1627,14 +1576,7 @@ mod tests {
     #[test]
     fn only_a_flame_arrow_lights_the_candle_it_hits() {
         use crate::world::colour_blocks::candle;
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)], 1.0);
         // Two candles leave a gap at the block's centre between their bodies,
         // but Java's collision box for them covers it.
         for (flame, count) in [(false, 1), (true, 1), (true, 2)] {
@@ -1672,18 +1614,10 @@ mod tests {
             assert!((arrow.vel.length() - 22.0).abs() < 0.001);
             let mut mobs =
                 if player { Vec::new() } else { vec![Mob::new(MobKind::Cow, DVec3::new(2.0, 10.0, 0.5), 0.0)] };
-            let ctx = Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![Target::new(
-                    PlayerId::HOST,
-                    DVec3::new(if player { 2.0 } else { 50.0 }, 10.0, 0.5),
-                    true,
-                )],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: Dimension::Overworld,
-            };
+            let ctx = Ctx::overworld(
+                vec![Target::new(PlayerId::HOST, DVec3::new(if player { 2.0 } else { 50.0 }, 10.0, 0.5), true)],
+                1.0,
+            );
             let mut events = Vec::new();
             let mut rng = Rng::new(7);
             for _ in 0..20 {
@@ -1716,14 +1650,7 @@ mod tests {
         for (invulnerable, last_hurt) in [(true, None), (false, Some(10.0)), (false, None)] {
             let mut arrow = Arrow::dispensed(DVec3::new(0.5, 11.0, 0.5), DVec3::X * 22.0);
             let player = Target { invulnerable, last_hurt, ..Target::new(PlayerId::HOST, at, !invulnerable) };
-            let ctx = Ctx {
-                spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-                players: vec![player],
-                daylight: 1.0,
-                spawning: false,
-                raining: false,
-                dimension: Dimension::Overworld,
-            };
+            let ctx = Ctx::overworld(vec![player], 1.0);
             let (mut events, mut rng) = (Vec::new(), Rng::new(7));
             let mut bounced = false;
             for _ in 0..3 {
@@ -1750,14 +1677,7 @@ mod tests {
         let mut arrow = Arrow::shot(DVec3::new(0.5, 11.5, 0.5), DVec3::X, 1.0, true);
         arrow.owner = Some(PlayerId::HOST);
         let mut mobs = vec![Mob::new(MobKind::Pillager, DVec3::new(3.0, 10.0, 0.5), 0.0)];
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(-50.0, 10.0, 0.5), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(-50.0, 10.0, 0.5), true)], 1.0);
         let mut events = Vec::new();
         let mut rng = Rng::new(7);
         for _ in 0..20 {
@@ -1851,14 +1771,7 @@ mod tests {
     }
 
     fn sky_ctx() -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(50.0, 10.0, 0.0), true)], 1.0)
     }
 
     /// A test world where rain falls everywhere.
@@ -2140,14 +2053,7 @@ mod tests {
         a.age = 29.9;
         a.potion = crate::potion::Potion::from_id("poison");
         a.tipped = true;
-        let ctx = Ctx {
-            players: Vec::new(),
-            spawning: false,
-            daylight: 0.,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        };
+        let ctx = Ctx::overworld(Vec::new(), 0.);
         let w = Grid::flat(10);
         let mut rng = Rng::new(5);
         let mut events = Vec::new();

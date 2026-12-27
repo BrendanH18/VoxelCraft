@@ -38,6 +38,7 @@ use rustc_hash::FxHashMap;
 
 use super::World;
 use super::block::{Block, RenderKind};
+use super::loot::mix;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
 
@@ -192,10 +193,8 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
         return flurry_icon(x, y);
     }
     let h = |s: u64| {
-        let mut z = (x as u64) << 32 ^ (y as u64) << 8 ^ layer as u64 ^ s.wrapping_mul(0x9E37_79B9);
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) & 0xFFFF) as f32 / 65535.0
+        let z = (x as u64) << 32 ^ (y as u64) << 8 ^ layer as u64 ^ s.wrapping_mul(0x9E37_79B9);
+        (mix(z) & 0xFFFF) as f32 / 65535.0
     };
     let shade = |c: [u8; 3], f: f32| {
         [
@@ -975,12 +974,6 @@ impl World {
 /// position is filled in by the caller).
 fn note(instrument: crate::world::gadgets::Instrument, pitch: i32, gain: f32) -> RecordNote {
     RecordNote { pos: IVec3::ZERO, instrument: instrument as u8, pitch: pitch.clamp(0, 24) as u8, gain }
-}
-
-fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 /// The notes song `index` sounds at `tick` (0-based from the song's start).

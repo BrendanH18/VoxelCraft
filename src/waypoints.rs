@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use crate::entity::PlayerId;
 use crate::entity::attributes::{self, Attributes, Operation};
 use crate::entity::holder::Uuid;
+use crate::knockback::wrap_degrees;
 use crate::scoreboard::TeamColor;
 
 /// `WaypointStyleAssets.DEFAULT` and `BOWTIE`.
@@ -546,11 +547,6 @@ impl ServerWaypoints {
         self.connections.retain(|&(p, _), _| p != player);
     }
 
-    /// Forgets everything (the level changed).
-    pub fn clear(&mut self) {
-        self.connections.clear();
-    }
-
     /// What a receiver is tracking, for tests and for a late joiner's
     /// first frame.
     pub fn tracked(&self, player: PlayerId) -> Vec<(Uuid, Kind)> {
@@ -603,10 +599,6 @@ impl ClientWaypoints {
         !self.map.is_empty()
     }
 
-    pub fn clear(&mut self) {
-        self.map.clear();
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = (&Uuid, &Tracked)> {
         self.map.iter()
     }
@@ -636,18 +628,6 @@ pub enum Pitch {
     None,
     Up,
     Down,
-}
-
-/// `Mth.wrapDegrees`.
-fn wrap_degrees(a: f32) -> f32 {
-    let mut a = a % 360.0;
-    if a >= 180.0 {
-        a -= 360.0;
-    }
-    if a < -180.0 {
-        a += 360.0;
-    }
-    a
 }
 
 /// The yaw from the camera to a point, as the three waypoint types
@@ -922,10 +902,6 @@ impl Styles {
     /// texture.
     pub fn get(&self, id: &str) -> Option<&Style> {
         self.map.get(id)
-    }
-
-    pub fn ids(&self) -> impl Iterator<Item = &str> {
-        self.map.keys().map(String::as_str)
     }
 
     /// Every sprite id the styles name, once each, in order.

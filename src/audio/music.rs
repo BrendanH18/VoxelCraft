@@ -253,8 +253,7 @@ impl Track {
 }
 
 /// Primary player's situation. Split-screen shares this selection and one
-/// stream, just as it shares the device. Future Nether biome/credits callers
-/// can supply those situations directly through `MusicStream::set_situation`.
+/// stream, just as it shares the device.
 #[derive(Clone, Copy, Debug)]
 pub struct Context {
     pub title: bool,

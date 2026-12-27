@@ -30,6 +30,7 @@ use super::ops::{self, Access, Ctx};
 use super::storage::Storage;
 use super::{Extensions, Mod, Side, WorldInfo, limits};
 use crate::world::block::{Block, STATE_CAPACITY};
+use crate::world::custom_dimension::Custom;
 use crate::world::terrain::Dimension;
 
 /// The module every import comes from.
@@ -215,11 +216,7 @@ impl Me {
 
     /// `SplittableRandom`'s generator (splitmix64).
     fn random(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        crate::world::noise::splitmix64(&mut self.rng)
     }
 
     pub(super) fn begin_tick(&mut self) {
@@ -383,12 +380,23 @@ fn bytes_at<'a>(caller: &'a Caller<Host>, ptr: u32, len: u32) -> Result<&'a [u8]
     data.get(range(ptr, len as usize)).ok_or_else(|| stop("it passed the game a pointer outside its memory"))
 }
 
-fn dimension(level: i32) -> Option<Dimension> {
-    match level {
-        0 => Some(Dimension::Overworld),
-        1 => Some(Dimension::Nether),
-        2 => Some(Dimension::End),
-        _ => None,
+/// The level `block_get` and `block_set` call `level`: a built-in's code, or
+/// a custom level's handle after them.
+pub(super) fn dimension(level: i32) -> Option<Dimension> {
+    let level = u16::try_from(level).ok()?;
+    match Dimension::BUILTINS.get(usize::from(level)) {
+        Some(&d) => Some(d),
+        None => Custom::from_index(level - Dimension::BUILTINS.len() as u16).map(Dimension::Custom),
+    }
+}
+
+/// The number [`dimension`] reads as `d`.
+pub(super) fn level_number(d: Dimension) -> i32 {
+    match d {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+        Dimension::End => 2,
+        Dimension::Custom(c) => Dimension::BUILTINS.len() as i32 + i32::from(c.index()),
     }
 }
 

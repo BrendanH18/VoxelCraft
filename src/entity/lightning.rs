@@ -518,12 +518,7 @@ mod bolt_tests {
     use super::*;
     use crate::{
         entity::{Ctx, Entities},
-        world::{
-            World,
-            block::Block,
-            chunk::ChunkData,
-            terrain::{Dimension, Generator},
-        },
+        world::{World, block::Block, chunk::ChunkData, terrain::Generator},
     };
     use glam::IVec3;
     use std::sync::Arc;
@@ -536,14 +531,7 @@ mod bolt_tests {
         w
     }
     fn ctx() -> Ctx {
-        Ctx {
-            players: vec![],
-            daylight: 0.,
-            raining: false,
-            spawning: false,
-            dimension: Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        }
+        Ctx::overworld(vec![], 0.)
     }
     #[test]
     fn summon_strikes_converts_charges_and_saves_the_results() {

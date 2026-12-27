@@ -1180,6 +1180,7 @@ impl Vitals {
 
         if !creative {
             let peaceful = difficulty == Difficulty::Peaceful;
+            let max_health = self.max_health();
             let h = &mut self.hunger;
             h.peaceful = peaceful;
             let per_block = if env.in_water {
@@ -1193,7 +1194,6 @@ impl Vitals {
             if env.jumped {
                 h.exhaust(if env.sprinting { EXHAUST_SPRINT_JUMP } else { EXHAUST_JUMP });
             }
-            let max_health = MAX_HEALTH + self.effects.max_health_bonus();
             let (heal, starve) = h.tick(dt, (self.health, max_health), difficulty, natural_regeneration);
             self.health = (self.health + heal).min(max_health);
             hurts.starve = starve;
@@ -1362,6 +1362,25 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `FoodData.tick` heals up to `getMaxHealth`, `/attribute` included.
+    #[test]
+    fn natural_regeneration_follows_the_max_health_attribute() {
+        let env = Env { y: 1.0, on_ground: true, ..Default::default() };
+        let after = |base: f64, health: f32, ticks: u32| {
+            let mut v = Vitals::default();
+            v.attributes.set_base(crate::entity::attributes::by_id("max_health").unwrap(), base);
+            v.health = health;
+            for _ in 0..ticks {
+                v.tick_rules(0.05, &env, false, Difficulty::Normal, true);
+            }
+            (v.health, v.hunger.food, v.hunger.saturation)
+        };
+        let (_, food, saturation) = after(20.0, 20.0, 0);
+        assert_eq!(after(40.0, 40.0, 1).0, 40.0, "health over 20 stays");
+        assert!(after(40.0, 19.0, 400).0 > 20.0, "and heals past it");
+        assert_eq!(after(10.0, 10.0, 1200), (10.0, food, saturation), "full health costs no food");
+    }
 
     /// v1.10 Track 5: a snowball's hit of 0 (`LivingEntity.hurtServer`):
     /// it lands outside the hurt cooldown, restarting it (the flash) and

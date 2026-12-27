@@ -50,16 +50,7 @@ pub fn placed(block: Block, normal: glam::IVec3) -> Block {
     }
     let base = block.base();
     if matches!(base, Block::BASALT | Block::POLISHED_BASALT | Block::CHAIN) {
-        Block(
-            base.0
-                + if normal.x != 0 {
-                    1
-                } else if normal.z != 0 {
-                    2
-                } else {
-                    0
-                },
-        )
+        Block(base.0 + super::block::axis_of(normal))
     } else {
         block
     }

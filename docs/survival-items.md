@@ -11,8 +11,8 @@ Animals persist across saves, including per-animal state and age (see
 clouds and skeleton conversion clocks. Other natural hostile saves retain
 their existing limits.
 
-Recipes are checked against the recipe facts extracted from the Java 26.3
-jar (`tests/fixtures/java/26.3/recipes.json`, compared by
+Recipes are checked against the recipe facts extracted from the Java 26.4
+jar (`tests/fixtures/java/26.4/recipes.json`, compared by
 `tests/java_recipes.rs`). The repository holds no copies of Minecraft's own
 recipe files. Java references:
 - https://raw.githubusercontent.com/mahtomedi/minecraft/main/src/main/java/net/minecraft/world/item/ShearsItem.java

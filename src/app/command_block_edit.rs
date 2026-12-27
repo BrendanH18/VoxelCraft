@@ -355,11 +355,6 @@ impl Screen<Game> for CommandBlockEdit {
         Some(Id::Command)
     }
 
-    /// `isInGameUi`, and Java's screens pause an unshared world.
-    fn pauses(&self) -> bool {
-        true
-    }
-
     /// `tick`: the screen closes when the block or cart is gone, and (v1.6
     /// Track 6) when its player's game has moved to another dimension.
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
@@ -426,10 +421,12 @@ impl Game {
     /// Opens the edit screen (Java's `openCommandBlock` and
     /// `openMinecartCommandBlock`).
     pub(super) fn open_command_block_edit(&mut self, opened: Opened) {
-        self.open_block_editor(CommandBlockEdit::new(opened));
+        self.open_game_screen(CommandBlockEdit::new(opened));
     }
 
-    pub(super) fn open_block_editor(&mut self, screen: impl Screen<Game>) {
+    /// Opens a book or block editor over the game: the inventory and any menu
+    /// close, and held keys and actions stop.
+    pub(super) fn open_game_screen(&mut self, screen: impl Screen<Game>) {
         if self.inventory_open {
             self.toggle_inventory();
         }

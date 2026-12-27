@@ -160,27 +160,8 @@ impl Mob {
         vertical: i32,
         valid: impl Fn(&W, IVec3) -> bool,
     ) -> Option<IVec3> {
-        let base = self.pos.floor().as_ivec3();
-        let next = |v: i32| if v > 0 { -v } else { 1 - v };
-        let mut y = start;
-        while y <= vertical {
-            for r in 0..range {
-                let mut x = 0;
-                while x <= r {
-                    let mut z = if x < r && x > -r { r } else { 0 };
-                    while z <= r {
-                        let p = base + IVec3::new(x, y - 1, z);
-                        if self.within_home(p) && valid(w, p) {
-                            return Some(p);
-                        }
-                        z = next(z);
-                    }
-                    x = next(x);
-                }
-            }
-            y = next(y);
-        }
-        None
+        let origin = self.pos.floor().as_ivec3();
+        super::nether_ai::nearest_block(origin, range, start, vertical, |p| self.within_home(p) && valid(w, p))
     }
 
     /// `MoveToBlockGoal.canUse`: every `nextStartTick` (200 to 399 ticks,

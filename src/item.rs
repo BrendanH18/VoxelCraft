@@ -1658,9 +1658,6 @@ impl Item {
         if self == Self::WARPED_FUNGUS_ON_A_STICK {
             return Some(100);
         }
-        if self == Self::SHEARS {
-            return Some(238);
-        }
         if self == Self::SHIELD {
             return Some(SHIELD_DURABILITY);
         }

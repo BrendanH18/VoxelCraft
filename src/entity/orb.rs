@@ -362,14 +362,7 @@ mod tests {
     use glam::IVec3;
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players,
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        }
+        Ctx::overworld(players, 1.0)
     }
 
     fn run(orb: &mut XpOrb, world: &Grid, ctx: &Ctx, secs: f64) -> bool {

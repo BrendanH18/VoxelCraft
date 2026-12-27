@@ -413,18 +413,7 @@ pub const fn is_pillar(block: Block) -> bool {
 
 /// `RotatedPillarBlock.getStateForPlacement`: the axis of the clicked face.
 pub fn axis_placed(block: Block, normal: glam::IVec3) -> Option<Block> {
-    is_pillar(block).then(|| {
-        Block(
-            QUARTZ_PILLAR.0
-                + if normal.x != 0 {
-                    1
-                } else if normal.z != 0 {
-                    2
-                } else {
-                    0
-                },
-        )
-    })
+    is_pillar(block).then(|| Block(QUARTZ_PILLAR.0 + super::block::axis_of(normal)))
 }
 
 /// Hardness, preferred tool and pickaxe tier for the full blocks (Java

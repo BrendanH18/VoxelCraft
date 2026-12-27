@@ -99,7 +99,6 @@ impl Mob {
         let difficulty = ctx_difficulty(self);
         let pos = self.pos;
         let uid = self.uid;
-        let eye = pos + DVec3::Y * 1.3452;
         let s = self.breeze.as_mut().unwrap();
         let dec = |n: &mut u32| *n = n.saturating_sub(1);
         dec(&mut s.shoot);
@@ -152,10 +151,8 @@ impl Mob {
             }
             return (None, 0.0);
         };
-        let to_target = t.pos - pos;
         // v1.0 gap Track 2c: `LOOK_TARGET` on the attack target, which
         // `LookAtTargetSink` follows at the breeze's own speeds.
-        let _ = to_target;
         self.look_toward(t.pos + DVec3::Y * super::head::player_eye(t));
         let s = self.breeze.as_mut().unwrap();
 
@@ -188,18 +185,13 @@ impl Mob {
 
         // LongJump, already running: inhale, launch, land.
         if s.pose == Pose::Inhaling || s.pose == Pose::LongJumping {
-            if in_water && !s.leaving_water && s.pose == Pose::LongJumping {
-                // `isFinishedJumping` in water without the leaving flag.
-            }
             if s.pose == Pose::Inhaling {
                 s.inhaling = s.inhaling.saturating_sub(1);
                 if s.inhaling == 0 {
                     let target = s.jump_target;
                     let jump = target.and_then(|at| {
                         let mut angles = b::JUMP_ANGLES;
-                        for n in (1..angles.len()).rev() {
-                            angles.swap(n, rng.next_int(n as u32 + 1) as usize);
-                        }
+                        crate::world::loot::shuffle(&mut angles, rng);
                         let at = DVec3::new(at.x, at.y, at.z);
                         angles
                             .into_iter()
@@ -322,7 +314,6 @@ impl Mob {
                 }
             });
             self.breeze_start_slide(goal, rng, events);
-            let _ = eye;
         }
         (None, 0.0)
     }

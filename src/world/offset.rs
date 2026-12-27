@@ -138,16 +138,9 @@ pub fn kind(b: Block) -> Option<Kind> {
     Kind::from_u8(KINDS.get(b.0 as usize).copied().unwrap_or(0))
 }
 
-/// `Mth.getSeed(x, 0, z)`: Java's `x * 3129871` is an int product (it
-/// wraps), the rest long arithmetic.
-pub fn seed(x: i32, z: i32) -> i64 {
-    let mut seed = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781);
-    seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11));
-    seed >> 16
-}
-
-/// v1.0 gap track 6d: `Mth.getSeed(x, y, z)`, the seed of a block's model
-/// choice (`BlockState.getSeed`).
+/// `Mth.getSeed(x, y, z)`: Java's `x * 3129871` is an int product (it wraps),
+/// the rest long arithmetic. The seed of a block's model choice
+/// (`BlockState.getSeed`) and of the structure processors.
 pub fn block_seed(x: i32, y: i32, z: i32) -> i64 {
     let mut seed = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781) ^ i64::from(y);
     seed = seed.wrapping_mul(seed).wrapping_mul(42_317_861).wrapping_add(seed.wrapping_mul(11));
@@ -197,7 +190,8 @@ pub fn bamboo_model(x: i32, y: i32, z: i32) -> u8 {
 /// offset function computes it (float division, double arithmetic, clamped
 /// to the kind's limit).
 pub fn offset_of(kind: Kind, x: i32, z: i32) -> DVec3 {
-    let seed = seed(x, z);
+    // `Mth.getSeed(x, 0, z)`.
+    let seed = block_seed(x, 0, z);
     let max = f64::from(kind.max_horizontal());
     let side = |bits: i64| ((((bits & 15) as f32) / 15.0) as f64 - 0.5) * 0.5;
     let y = match kind {
@@ -353,7 +347,7 @@ mod tests {
     #[test]
     fn javas_seed_and_offsets() {
         // `Mth.getSeed(0, 0, 0)` is 0: the centre step nearest the middle.
-        assert_eq!(seed(0, 0), 0);
+        assert_eq!(block_seed(0, 0, 0), 0);
         let o = offset_of(Kind::Xz, 0, 0);
         assert!((o.x + 0.25).abs() < 1e-9 && (o.z + 0.25).abs() < 1e-9 && o.y == 0.0, "{o}");
         // Every offset is a sixteenth-step of Java's grid, within its limit.

@@ -5,19 +5,10 @@ use crate::entity::leash::Leash;
 use crate::entity::{Ctx, PlayerId, Target};
 use crate::inventory::StackName;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 use glam::DVec3;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 /// A merchant, mob 0, and the grown llama it leads, mob 1, on y = 0.

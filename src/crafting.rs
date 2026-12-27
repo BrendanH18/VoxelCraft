@@ -1500,7 +1500,10 @@ const fn color_ingredients(family: u8) -> [[Item; 1]; 16] {
             1 => Item::from_block(Block::wool(c)),
             2 => Item::from_block(Block::carpet(c)),
             4 => Item::from_block(Block::stained_glass(c)),
-            5 => Item::from_block(Block::stained_pane(c)),
+            5 => Item::from_block(crate::world::colour_blocks::family_slab(i)),
+            6 => Item::from_block(crate::world::colour_blocks::family_stairs(i)),
+            7 => Item::cushion(c),
+            8 => crate::content::harness::harness(c),
             _ => c.bed(),
         };
         i += 1;

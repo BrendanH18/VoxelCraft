@@ -384,14 +384,7 @@ mod tests {
     use crate::world::terrain::Dimension;
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players,
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        }
+        Ctx { dimension: Dimension::Nether, ..Ctx::overworld(players, 0.0) }
     }
 
     #[test]

@@ -574,11 +574,6 @@ pub struct Server<'a> {
     /// v1.11 Track 2: a dedicated server's `max-players`, which `/list`
     /// reports; `None` is the integrated server's 8.
     pub max_players: Option<usize>,
-    /// Online players outside `players`, including those between levels.
-    /// Only `/list` reads these names. They are not selector targets.
-    /// v1.12 Track 1: the game lends every online player as one of
-    /// `players` ([`Server::player_levels`]), so it leaves this empty.
-    pub list_elsewhere: Vec<&'a str>,
     /// v1.12 Track 1: where each of `players` is, by place: its level
     /// (`ServerPlayer.level()`) and whether it is among that level's
     /// players (`ServerLevel.players()`; false between levels, on a trip
@@ -708,7 +703,6 @@ impl<'a> Server<'a> {
             players,
             no_host: false,
             max_players: None,
-            list_elsewhere: Vec::new(),
             player_levels: Vec::new(),
             function_level: PermissionLevel::Gamemasters,
             dimension,
@@ -1110,12 +1104,6 @@ impl<'a> Server<'a> {
                 self.levels[l].world.falling_blocks()[i].identity.tags
             }
             Target::Entity(l, k) => self.levels[l].entities.target_tags(k).unwrap_or_default(),
-        }
-    }
-
-    pub fn shuffle(&mut self, list: &mut [Target]) {
-        for i in (1..list.len()).rev() {
-            list.swap(i, self.rng.next_int(i as u32 + 1) as usize);
         }
     }
 

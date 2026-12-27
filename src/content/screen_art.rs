@@ -11,9 +11,10 @@
 
 use std::sync::{Arc, RwLock};
 
+use crate::world::climate::smoothstep;
+
 /// Block texture layer of the water tile (5690 to 5694 are the track's).
 pub const UNDERWATER: u16 = 5690;
-pub const TEX_END: u16 = UNDERWATER + 1;
 
 /// Cells across and down a full-screen picture.
 pub const GRID: [usize; 2] = [64, 36];
@@ -113,11 +114,6 @@ fn smooth(image: &crate::resource_pack::textures::Image, u: f32, v: f32) -> [f32
     }
     let a = sum[3].max(1e-6);
     [sum[0] / a, sum[1] / a, sum[2] / a, sum[3]]
-}
-
-fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
-    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// How far (x, y) is inside a triangle pointing up (`tall` positive) or

@@ -1,8 +1,5 @@
-//! v1.0 second gap round R12b: the silverfish's and endermite's jump goals
-//! on the shared [`selector`](super::selector): `FloatGoal` and
-//! `ClimbOnTopOfPowderSnowGoal`, both registered at 1 with `JUMP` (and
-//! updated every tick), in that order. Their other goals keep their own
-//! scheduling (`entity::silverfish`, [`super::endermite`]).
+//! `ClimbOnTopOfPowderSnowGoal`, which the silverfish's and endermite's
+//! hostile tables ([`super::hostile`]) and the foxes and rabbits share.
 //!
 //! `ClimbOnTopOfPowderSnowGoal.canUse`: the mob was or is in powder snow
 //! (`wasInPowderSnow || isInPowderSnow`), is in
@@ -10,45 +7,11 @@
 //! or has no collision; `tick` jumps (`getJumpControl().jump()`), so a
 //! silverfish or endermite buried in powder snow climbs out on top of it,
 //! which it can walk on.
-use super::selector::{Host, JUMP, Spec, every_tick};
 use super::{Mob, MobKind, MobWorld};
-
-const SPECS: [Spec; 2] = [every_tick(1, JUMP), every_tick(1, JUMP)];
-const FLOAT: usize = 0;
-const CLIMB: usize = 1;
 
 /// Kinds that register `ClimbOnTopOfPowderSnowGoal`.
 pub(crate) fn climbs(kind: MobKind) -> bool {
     matches!(kind, MobKind::Silverfish | MobKind::Endermite)
-}
-
-struct Jumps<'a, W: MobWorld + ?Sized> {
-    m: &'a mut Mob,
-    world: &'a W,
-    rng: &'a mut super::Rng,
-}
-
-impl<W: MobWorld + ?Sized> Host for Jumps<'_, W> {
-    fn can_use(&mut self, goal: usize) -> bool {
-        match goal {
-            FLOAT => self.m.float_can_use(self.world),
-            _ => self.m.climb_snow_can_use(self.world),
-        }
-    }
-    fn can_continue(&mut self, goal: usize) -> bool {
-        self.can_use(goal)
-    }
-    fn start(&mut self, _goal: usize) {}
-    fn stop(&mut self, _goal: usize) {}
-    fn tick(&mut self, goal: usize) {
-        if goal == FLOAT {
-            if self.rng.next_f32() < 0.8 {
-                self.m.jump = true;
-            }
-        } else if goal == CLIMB {
-            self.m.jump = true;
-        }
-    }
 }
 
 impl Mob {
@@ -66,16 +29,6 @@ impl Mob {
     pub(super) fn in_powder_snow<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
         crate::physics::touches_block(world, self.pos, self.shape(), |b| b == crate::world::scaffolding::POWDER_SNOW)
     }
-
-    /// One tick of the jump goals (before the mob's other goals, on the
-    /// selector's full update `full`), then `wasInPowderSnow` for the next.
-    pub(super) fn climb_snow_tick<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut super::Rng) {
-        let full = self.goals.full(self.uid);
-        let mut sel = self.goals.sel;
-        sel.tick(&SPECS, full, &mut Jumps { m: self, world, rng });
-        self.goals.sel = sel;
-        self.was_in_powder_snow = self.in_powder_snow(world);
-    }
 }
 
 #[cfg(test)]
@@ -85,9 +38,8 @@ mod tests {
     use super::*;
     use crate::physics::test_util::Grid;
 
-    /// A silverfish buried in powder snow jumps (its climb goal holds
-    /// `JUMP`) while the cell above is powder snow or open; one standing on
-    /// top doesn't; a zombie never registers the goal.
+    /// A silverfish or endermite buried in powder snow climbs out on top of
+    /// it; its goal is over once it stands there. A zombie has no such goal.
     #[test]
     fn silverfish_and_endermites_climb_out_of_powder_snow() {
         let snow = crate::world::scaffolding::POWDER_SNOW;
@@ -96,18 +48,19 @@ mod tests {
             world.set(IVec3::new(0, y, 0), snow);
         }
         for kind in [MobKind::Silverfish, MobKind::Endermite] {
-            let mut rng = crate::entity::Rng::new(1);
             let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
-            m.climb_snow_tick(&world, &mut rng);
-            assert!(m.goals.sel.running(CLIMB) && m.jump, "{kind:?} buried: climbs");
-            assert_eq!(m.goals.sel.holder(JUMP), Some(CLIMB));
-            m.jump = false;
+            assert!(m.climb_snow_can_use(&world), "{kind:?} buried: climbs");
             // On top of the snow (feet on the top block's surface).
             m.pos = DVec3::new(0.5, 2.0, 0.5);
-            m.was_in_powder_snow = false;
-            m.climb_snow_tick(&world, &mut rng);
-            m.climb_snow_tick(&world, &mut rng);
-            assert!(!m.goals.sel.running(CLIMB) && !m.jump, "{kind:?} on top: no");
+            assert!(!m.climb_snow_can_use(&world), "{kind:?} on top: no");
+            let mut e = crate::entity::Entities::new(1);
+            e.spawn(kind, DVec3::new(0.5, 0.0, 0.5));
+            let ctx = crate::entity::Ctx::overworld(Vec::new(), 0.0);
+            let out = (0..200).any(|_| {
+                e.update(0.05, &world, &ctx);
+                e.mobs[0].pos.y >= 2.0
+            });
+            assert!(out, "{kind:?} got out: {:?}", e.mobs[0].pos);
         }
         assert!(!climbs(MobKind::Zombie) && climbs(MobKind::Silverfish));
     }

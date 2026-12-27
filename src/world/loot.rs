@@ -88,7 +88,8 @@ pub struct Xoroshiro {
     pub lo: u64,
     pub hi: u64,
 }
-fn mix(mut z: u64) -> u64 {
+/// `RandomSupport.mixStafford13`.
+pub(crate) fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
     z ^ (z >> 31)
@@ -496,11 +497,17 @@ fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
         }
     }
 }
+/// The enchantments `options` names. A pack may name one the game doesn't
+/// have, which can't be rolled.
 fn enchant_options(v: &serde_json::Value) -> Vec<&str> {
+    fn known(e: &serde_json::Value) -> Option<&str> {
+        let name = e.as_str()?.trim_start_matches("minecraft:");
+        facts()["enchantments"].get(name).map(|_| name)
+    }
     if let Some(options) = v.as_array() {
-        options.iter().filter_map(|e| e.as_str().map(|s| s.trim_start_matches("minecraft:"))).collect()
-    } else if let Some(single) = v.as_str().filter(|s| !s.starts_with('#')) {
-        vec![single.trim_start_matches("minecraft:")]
+        options.iter().filter_map(known).collect()
+    } else if v.as_str().is_some_and(|s| !s.starts_with('#')) {
+        known(v).into_iter().collect()
     } else {
         facts()["enchantment_order"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect()
     }
@@ -1166,6 +1173,29 @@ mod pool_modifier_tests {
         let potion = crate::potion::Potion::from_id("water_breathing").unwrap();
         let chest = table(42, "buried_treasure");
         assert!(chest.slots.iter().flatten().any(|s| s.item == crate::item::Item::potion(potion)));
+    }
+    /// A pack may name an enchantment the game doesn't have.
+    #[test]
+    fn an_unknown_enchantment_is_never_rolled() {
+        for id in ["mypack:foo", "minecraft:sharpnes"] {
+            for options in [serde_json::json!([id]), serde_json::json!(id)] {
+                // `EnchantmentHelper.enchantItem` swaps the book before it knows
+                // what was drawn; `enchant_randomly` returns the stack as it was.
+                for (name, by_cost) in [("book", "enchanted_book"), ("diamond_sword", "diamond_sword")] {
+                    let plain = |name| Stack::new(crate::item::Item::from_name(name).unwrap(), 1);
+                    let mut stack = plain(name);
+                    let modifier = serde_json::json!({"options": options, "only_compatible": false});
+                    enchant_random(&mut stack, name, &modifier, &mut LootRandom::new(1));
+                    assert_eq!(stack, plain(name), "{options} on {name}");
+                    enchant_with_cost(&mut stack, name, 30, &options, &mut LootRandom::new(1));
+                    assert_eq!(stack, plain(by_cost), "{options} on {name}");
+                }
+            }
+        }
+        let known = serde_json::json!(["mypack:foo", "minecraft:sharpness"]);
+        let mut book = Stack::new(crate::item::Item::BOOK, 1);
+        enchant_random(&mut book, "book", &serde_json::json!({"options": known}), &mut LootRandom::new(1));
+        assert!(book.enchants.level(crate::enchant::Enchantment::Sharpness) > 0);
     }
     #[test]
     fn a_single_enchantment_option_is_not_the_random_loot_tag() {

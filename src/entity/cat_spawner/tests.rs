@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     entity::{PlayerId, Target},
     physics::{BlockSource, test_util::Grid},
-    simulation::{difficulty::Difficulty, lighting::SpawnLight},
+    simulation::difficulty::Difficulty,
     world::{block::Block, terrain::Biome},
 };
 use std::sync::Arc;
@@ -43,14 +43,7 @@ fn world() -> Habitat {
     Habitat { grid: Grid::flat(1), pois: vec![], hut: None, available: true }
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 0.5), true)],
-        daylight: 0.0,
-        spawning: true,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: SpawnLight::NIGHT,
-    }
+    Ctx { spawning: true, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 0.5), true)], 0.0) }
 }
 fn village(e: &mut Entities, w: &mut Habitat, count: usize) {
     for n in 0..count {

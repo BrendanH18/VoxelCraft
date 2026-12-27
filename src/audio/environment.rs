@@ -73,13 +73,6 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             bubbles(&mut out, rng, 30, 1.0, 200.0, 650.0, 0.15);
             dsp::finish(out, 0.55)
         }
-        Cue::AnvilUse => {
-            // A hammer on the anvil's face, twice.
-            let mut out = vec![0.0; samples(0.9)];
-            strike(&mut out, rng, 0.0, 980.0, 0.25, 0.8);
-            strike(&mut out, rng, 0.22, 1010.0, 0.2, 0.55);
-            dsp::finish(out, 0.6)
-        }
         Cue::AnvilLand => {
             // A heavy iron block dropped on stone.
             let mut out = vec![0.0; samples(1.0)];
@@ -98,27 +91,10 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             }
             dsp::finish(out, 0.65)
         }
-        Cue::EnchantmentTableUse => {
-            // A shimmer of soft bells rising over a breath of air.
-            let mut out = vec![0.0; samples(1.6)];
-            swell(&mut out, rng, 1.4, 1800.0, 0.6, 0.2);
-            for (i, f) in [880.0, 1108.7, 1318.5, 1760.0].into_iter().enumerate() {
-                let at = 0.05 + i as f32 * 0.12;
-                add_mode(&mut out, samples(at), Mode { freq: f, amp: 0.25, tau: 0.5, glide: 1.0, glide_tau: 1.0 });
-            }
-            dsp::finish(out, 0.5)
-        }
         Cue::GrindstoneUse => {
             let mut out = vec![0.0; samples(0.9)];
             rasp(&mut out, rng, 0.8, 1300.0, 0.8);
             add_mode(&mut out, 0, Mode { freq: 95.0, amp: 0.3, tau: 0.4, glide: 1.0, glide_tau: 1.0 });
-            dsp::finish(out, 0.55)
-        }
-        Cue::SmithingTableUse => {
-            // A hammer on a small iron fitting, then wood under it.
-            let mut out = vec![0.0; samples(0.7)];
-            strike(&mut out, rng, 0.0, 1400.0, 0.12, 0.7);
-            add_mode(&mut out, 0, Mode { freq: 180.0, amp: 0.6, tau: 0.06, glide: 0.8, glide_tau: 0.05 });
             dsp::finish(out, 0.55)
         }
         Cue::StonecutterSelectRecipe | Cue::LoomSelectPattern => {
@@ -127,39 +103,6 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             let f = if cue == Cue::LoomSelectPattern { 1700.0 } else { 1200.0 };
             add_mode(&mut out, 0, Mode { freq: f, amp: 0.6, tau: 0.02, glide: 1.0, glide_tau: 1.0 });
             dsp::finish(out, 0.35)
-        }
-        Cue::StonecutterTakeResult => {
-            // The saw's whine biting into stone.
-            let mut out = vec![0.0; samples(0.7)];
-            rasp(&mut out, rng, 0.55, 2600.0, 0.7);
-            add_mode(&mut out, 0, Mode { freq: 1900.0, amp: 0.25, tau: 0.25, glide: 0.92, glide_tau: 0.2 });
-            dsp::finish(out, 0.55)
-        }
-        Cue::LoomTakeResult => {
-            // The shuttle clacking through the warp.
-            let mut out = vec![0.0; samples(0.6)];
-            for i in 0..3 {
-                let at = i as f32 * 0.11;
-                add_mode(&mut out, samples(at), Mode { freq: 420.0, amp: 0.5, tau: 0.03, glide: 0.9, glide_tau: 0.02 });
-            }
-            flick(&mut out, rng, 0.1, 0.3, 0.3);
-            dsp::finish(out, 0.5)
-        }
-        Cue::CartographyTakeResult => {
-            // A pen scratching across paper.
-            let mut out = vec![0.0; samples(0.7)];
-            let mut scratch = dsp::crackle(rng, samples(0.55), (0.2, 0.6), |t| 1400.0 * dsp::ad(t, 0.05, 0.3));
-            Biquad::bandpass(4200.0, 1.0).run(&mut scratch);
-            mix_into(&mut out, &scratch, 0.6, 0);
-            flick(&mut out, rng, 0.45, 0.2, 0.3);
-            dsp::finish(out, 0.45)
-        }
-        Cue::BookPut => {
-            // A book set down on wood.
-            let mut out = vec![0.0; samples(0.4)];
-            add_mode(&mut out, 0, Mode { freq: 210.0, amp: 0.8, tau: 0.05, glide: 0.85, glide_tau: 0.04 });
-            flick(&mut out, rng, 0.0, 0.15, 0.25);
-            dsp::finish(out, 0.5)
         }
         Cue::BookPageTurn => {
             let mut out = vec![0.0; samples(0.45)];

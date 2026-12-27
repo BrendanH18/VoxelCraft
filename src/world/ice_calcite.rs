@@ -122,31 +122,13 @@ pub const fn is_pillar(b: Block) -> bool {
 
 /// `RotatedPillarBlock.getStateForPlacement`: the axis of the clicked face.
 pub fn axis_placed(b: Block, normal: glam::IVec3) -> Option<Block> {
-    is_pillar(b).then(|| Block(CALCITE_PILLAR.0 + axis_of(normal)))
-}
-
-fn axis_of(normal: glam::IVec3) -> u16 {
-    if normal.x != 0 {
-        1
-    } else if normal.z != 0 {
-        2
-    } else {
-        0
-    }
+    is_pillar(b).then(|| Block(CALCITE_PILLAR.0 + super::block::axis_of(normal)))
 }
 
 /// The placed state of a held calcite pillar clicked on face `normal`;
 /// every other block unchanged.
 pub fn placed(raw: Block, normal: glam::IVec3) -> Block {
     axis_placed(raw, normal).unwrap_or(raw)
-}
-
-/// `Rotation.rotate` of a pillar: a quarter turn swaps the x and z axes.
-pub fn rotated(b: Block, turns: u8) -> Block {
-    match pillar_axis(b) {
-        Some(axis @ 1..=2) if turns % 2 == 1 => Block(CALCITE_PILLAR.0 + 3 - axis),
-        _ => b,
-    }
 }
 
 // ---- Registry ---------------------------------------------------------------
@@ -357,11 +339,6 @@ pub fn instrument(b: Block) -> Option<super::gadgets::Instrument> {
     })
 }
 
-/// Java's slipperiness: none of these is slippery. Packed ice bricks and
-/// snow bricks keep `BlockBehaviour.Properties`' default friction 0.6,
-/// unlike packed ice's 0.98.
-pub const FRICTION: f32 = 0.6;
-
 /// The game's calcite stairs, slab and wall (`forms::stone_id(8, _)`),
 /// which Java 26.4 added as `calcite_stairs`, `calcite_slab` and
 /// `calcite_wall`.
@@ -406,15 +383,12 @@ mod tests {
     }
 
     #[test]
-    fn pillars_take_the_clicked_axis_and_turn() {
+    fn pillars_take_the_clicked_axis() {
         use glam::IVec3;
         assert_eq!(placed(CALCITE_PILLAR, IVec3::Y), CALCITE_PILLAR);
         assert_eq!(placed(CALCITE_PILLAR, IVec3::NEG_X), Block(CALCITE_PILLAR.0 + 1));
         assert_eq!(placed(CALCITE_PILLAR, IVec3::Z), Block(CALCITE_PILLAR.0 + 2));
         assert_eq!(placed(POLISHED_CALCITE, IVec3::X), POLISHED_CALCITE);
-        assert_eq!(rotated(Block(CALCITE_PILLAR.0 + 1), 1), Block(CALCITE_PILLAR.0 + 2));
-        assert_eq!(rotated(Block(CALCITE_PILLAR.0 + 1), 2), Block(CALCITE_PILLAR.0 + 1));
-        assert_eq!(rotated(CALCITE_PILLAR, 1), CALCITE_PILLAR);
     }
 
     fn fixture() -> serde_json::Value {

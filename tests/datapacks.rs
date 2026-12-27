@@ -931,29 +931,6 @@ fn datapack_and_reload_commands() {
     let _ = std::fs::remove_dir_all(&world);
 }
 
-#[test]
-fn reload_hooks_hear_every_install() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    static RECIPES: AtomicUsize = AtomicUsize::new(0);
-    fn hook(packs: &datapack::DataPacks) {
-        CALLS.fetch_add(1, Ordering::SeqCst);
-        RECIPES.store(packs.files("recipe").len(), Ordering::SeqCst);
-    }
-    let _held = lock();
-    let world = world_dir("datapacks", "hooks");
-    pack(&world, "p", &[("data/demo/recipe/x.json", "{}"), ("data/demo/function/hello.mcfunction", "say hi")]);
-    datapack::on_reload(hook);
-    datapack::on_reload(hook);
-    let before = CALLS.load(Ordering::SeqCst);
-    let manager = PackManager::open(Some(&world), &DataPackConfig::default());
-    manager.install();
-    assert_eq!(CALLS.load(Ordering::SeqCst), before + 1, "registered once");
-    assert_eq!(RECIPES.load(Ordering::SeqCst), 1);
-    assert_eq!(manager.packs().files("function"), [("demo:hello".to_string(), b"say hi".to_vec())]);
-    let _ = std::fs::remove_dir_all(&world);
-}
-
 /// v1.6 integration: a pack's functions and function tags reach the
 /// function library the world runs, through `DataPacks::files`.
 #[test]

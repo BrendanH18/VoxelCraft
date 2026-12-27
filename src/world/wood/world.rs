@@ -52,11 +52,7 @@ impl World {
                     continue;
                 }
                 if !signs::survives(s, at, &|q| self.get_block(q)) {
-                    self.edit(at, if s.wet { Block::WATER } else { Block::AIR }, true);
-                    self.spill_block(at, b);
-                    self.post_destroyed(at, b);
-                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                    self.destroy_effects(at, b);
+                    self.break_unsupported(at, b, if s.wet { Block::WATER } else { Block::AIR });
                     work.push(at);
                 }
             }

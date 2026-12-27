@@ -8,19 +8,10 @@ use crate::entity::{Entities, EntityEvent, MobSound, PlayerId, Target, illager::
 use crate::physics::BlockSource;
 use crate::physics::test_util::Grid;
 use crate::simulation::difficulty::Difficulty;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::block::{Block, Facing, Shaped};
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 /// A zombie that can break doors, pressed against the closed oak door in

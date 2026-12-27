@@ -271,16 +271,7 @@ pub const fn base(id: u16) -> Option<Block> {
 /// Stems, hyphae and bone blocks take the axis of the clicked face, like logs in Java.
 pub fn axis_placed(block: Block, normal: IVec3) -> Option<Block> {
     let base = axial(block.0)?;
-    Some(Block(with_axis(
-        base,
-        if normal.x != 0 {
-            1
-        } else if normal.z != 0 {
-            2
-        } else {
-            0
-        },
-    )))
+    Some(Block(with_axis(base, super::block::axis_of(normal))))
 }
 
 /// Java places a vine head with a random age below the maximum.

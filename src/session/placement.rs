@@ -77,17 +77,8 @@ impl PlayerSession {
     /// v1.1 Track 5: `Abilities.mayBuild`, or for an Adventure player
     /// `ItemStack.canPlaceOnBlockInAdventureMode` (`ItemStack.useOn`'s and
     /// `Player.mayUseItemAt`'s test): `stack`'s `can_place_on` names the
-    /// clicked block.
-    pub fn may_use_item_on(&self, stack: Option<Stack>, clicked: Block) -> bool {
-        self.mode.can_build()
-            || (self.mode == crate::rules::GameMode::Adventure
-                && stack
-                    .and_then(|s| s.extra)
-                    .is_some_and(|e| e.can_place_on.as_ref().is_some_and(|p| p.test(clicked))))
-    }
-
-    /// v1.10 Track 6 (ENV-01b): [`Self::may_use_item_on`] for the block at
-    /// `pos`, whose block entity a predicate's `nbt` reads.
+    /// clicked block at `pos`, whose block entity a predicate's `nbt` reads
+    /// (v1.10 Track 6, ENV-01b).
     pub fn may_use_item_on_at(&self, stack: Option<Stack>, world: &crate::world::World, pos: IVec3) -> bool {
         self.mode.can_build()
             || (self.mode == crate::rules::GameMode::Adventure
@@ -101,17 +92,8 @@ impl PlayerSession {
     /// `can_break` names, a spectator nothing.
     /// Game master blocks only for an operator in Creative
     /// (`ServerPlayerGameMode.destroyBlock`'s `GameMasterBlock` check).
-    pub fn may_break_block(&self, block: Block, main_hand: Option<Stack>) -> bool {
-        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
-            return false;
-        }
-        self.mode.can_build()
-            || (self.mode == crate::rules::GameMode::Adventure
-                && main_hand.and_then(|s| s.extra).is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test(block))))
-    }
-
-    /// v1.10 Track 6 (ENV-01b): [`Self::may_break_block`] for the block at
-    /// `pos`, whose block entity a predicate's `nbt` reads.
+    /// The predicate's `nbt` reads the block entity at `pos` (v1.10 Track 6,
+    /// ENV-01b).
     pub fn may_break_block_at(&self, world: &crate::world::World, pos: IVec3, main_hand: Option<Stack>) -> bool {
         let Some(block) = world.get_block(pos) else { return false };
         if block.is_game_master_block() && !self.can_use_game_master_blocks() {
@@ -620,6 +602,7 @@ impl PlayerSession {
         }
         world.restore_shulker_box_item(cell, &held);
         world.restore_pot_item(cell, &held);
+        world.restore_banner_item(cell, &held);
         world.name_copper_golem_statue(cell, held.name);
         // v1.1 Track 5: names, locks and head profiles.
         world.apply_item_components(cell, &held);
@@ -703,5 +686,32 @@ mod tests {
         }
         let merging = session.place_context(hit, slab, Item::from_block(slab), cell + IVec3::Y);
         assert_eq!(merging.at, cell, "a matching slab clicked from above merges into its own cell");
+    }
+
+    /// `BannerBlockEntity.applyImplicitComponents`, from the hand.
+    #[test]
+    fn a_banner_placed_by_hand_keeps_its_patterns_and_name() {
+        use crate::color::DyeColor;
+        use crate::content::banner_patterns as bp;
+        use crate::inventory::Stack;
+        use crate::inventory::components::BannerPattern;
+        use crate::world::chunk::ChunkData;
+        use crate::world::terrain::Generator;
+        use std::sync::Arc;
+        let plain = Stack::new(bp::banner_item(DyeColor::Blue), 1);
+        let dye = Stack::new(DyeColor::Yellow.dye(), 1);
+        let flag = bp::loom_result(plain, dye, BannerPattern::from_name("cross").unwrap()).unwrap();
+        for item in [plain, flag.with_name("Flag").unwrap()] {
+            let mut w = World::new_remote(Arc::new(Generator::new(7)), 2);
+            w.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+            for p in [IVec3::new(4, 144, 4), IVec3::new(7, 146, 4), IVec3::new(6, 145, 4)] {
+                w.set_block(p, Block::STONE);
+            }
+            let mut s = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145.0, 4.5));
+            s.player.on_ground = true;
+            s.inventory.slots[0] = Some(item);
+            let Ok(Outcome::Placed { cell, .. }) = s.place_held(0, &mut w, &[]) else { panic!("not placed") };
+            assert_eq!(w.banner_item_at(cell), Some(item));
+        }
     }
 }

@@ -73,7 +73,6 @@ mod tests {
     use crate::entity::dragon::Phase;
     use crate::entity::{Ctx, Entities, PlayerId, Target};
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
     use glam::DVec3;
 
     #[test]
@@ -109,14 +108,7 @@ mod tests {
         e.wild_dragons.spawn_for_capture(at, 90.0, 0);
         e.wild_dragons.spawn_for_capture(at, 90.0, 70);
         e.still = Some(DVec3::new(2.5, 12.0, -8.0));
-        let c = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(2.5, 10.0, -8.0), false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(2.5, 10.0, -8.0), false)], 1.0);
         for _ in 0..100 {
             e.snapshot_positions();
             e.update(0.05, &Grid::flat(10), &c);

@@ -24,7 +24,7 @@
 
 use super::*;
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
-use crate::world::climate::amplified;
+use crate::world::climate::{amplified, lerp};
 
 const NODE_XZ: i32 = 4;
 const NODE_Y: i32 = 8;
@@ -140,11 +140,6 @@ fn run_down(held: &Bits, solid: &Bits) -> Bits {
 }
 
 pub(super) type Masks = Box<[u64; CHUNK_SIZE * CHUNK_SIZE]>;
-
-#[inline]
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
 
 /// Generation 1's badlands terraces, applied to a height.
 #[inline]

@@ -8,9 +8,7 @@
 //   maps `FireBlock.bootStrap` fills, read through `getIgniteOdds` and
 //   `getBurnOdds` on the default state, and on the waterlogged state when the
 //   block has one), and `BlockStateBase.ignitedByLava()`;
-// - `water`: whether the block's states carry `WATERLOGGED`, and whether the
-//   block is a `SimpleWaterloggedBlock`, `BucketPickup` or
-//   `LiquidBlockContainer`;
+// - `water`: whether the block's states carry `WATERLOGGED`;
 // - `connect`: for every block, which sides an oak fence, a nether brick
 //   fence, a cobblestone wall and a glass pane join it on, as
 //   `FenceBlock.connectsTo`, `WallBlock.connectsTo` and
@@ -47,11 +45,9 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.BucketPickup;
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.FireBlock;
 import net.minecraft.world.level.block.IronBarsBlock;
-import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.SimpleWaterloggedBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -195,8 +191,6 @@ public class JavaBuildingBlockVectors {
             water.addProperty("block", name(block));
             water.addProperty("waterlogged", wet);
             water.addProperty("simple_waterlogged", block instanceof SimpleWaterloggedBlock);
-            water.addProperty("bucket_pickup", block instanceof BucketPickup);
-            water.addProperty("liquid_container", block instanceof LiquidBlockContainer);
             System.out.println(water);
 
             List<BlockState> states = block.getStateDefinition().getPossibleStates();

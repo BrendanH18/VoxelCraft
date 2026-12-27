@@ -594,14 +594,7 @@ mod tests {
     /// from its feet, doesn't.
     #[test]
     fn a_firework_blast_reaches_the_dragon_from_its_feet() {
-        let ctx = super::super::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = super::super::Ctx::overworld(Vec::new(), 1.0);
         let stack = fw::rocket(fw::Fireworks { flight: 1, explosions: vec![fw::Explosion::default_small_ball()] }, 1);
         let world = Grid::flat(10);
         for (offset, hurt) in [(DVec3::new(-2.0, 0.5, 0.0), true), (DVec3::new(0.0, 0.5, -9.0), false)] {
@@ -632,14 +625,7 @@ mod tests {
         let world = Grid::flat(10);
         let mut e = Entities::new(1);
         e.fireworks.push(r);
-        let ctx = super::super::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = super::super::Ctx::overworld(Vec::new(), 1.0);
         let mut events = Vec::new();
         for _ in 0..5 {
             e.update_fireworks(&world, &ctx, &Default::default(), &mut events);

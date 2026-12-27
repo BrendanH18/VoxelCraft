@@ -690,14 +690,7 @@ fn a_cloud_gives_off_the_colour_of_its_own_contents() {
     let mut w = world();
     let floor = HERE.floor().as_ivec3() - IVec3::Y;
     w.set_block(floor, Block::STONE);
-    let ctx = Ctx {
-        players: Vec::new(),
-        daylight: 0.0,
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(Vec::new(), 0.0);
     let pink = [255, 0, 255];
     let healing = crate::potion::Potion::from_id("healing").unwrap().colour();
     for (contents, colour) in [

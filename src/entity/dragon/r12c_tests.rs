@@ -9,14 +9,7 @@ use crate::inventory::Stack;
 use crate::item::Item;
 
 fn ctx() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players: Vec::new(),
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::End,
-    }
+    Ctx { dimension: crate::world::terrain::Dimension::End, ..Ctx::overworld(Vec::new(), 0.0) }
 }
 
 #[test]

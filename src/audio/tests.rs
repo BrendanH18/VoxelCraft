@@ -498,32 +498,6 @@ fn fades_and_finish() {
 #[test]
 fn synthesis_is_fast() {
     let start = std::time::Instant::now();
-    let bank = Bank::synthesize();
-    let ms = start.elapsed().as_secs_f64() * 1000.0;
-    println!(
-        "synthesized {} buffers ({:.1} s of audio, {:.1} MB) in {ms:.1} ms",
-        bank.buffers.len(),
-        bank.total_samples() as f32 / RATE,
-        bank.total_samples() as f32 * 4.0 / 1e6
-    );
-    let block_samples: usize = Sound::all()
-        .filter(|s| matches!(s, Sound::Block(..)) && super::block_sounds::shares(*s).is_none())
-        .map(|s| {
-            let (first, count) = bank.variants(s);
-            bank.buffers[first..first + count].iter().map(|b| b.len()).sum::<usize>()
-        })
-        .sum();
-    println!("of which the blocks' own sounds: {:.1} s", block_samples as f32 / RATE);
-    // v0.18 built this whole bank on the audio thread at startup (0.55 s on
-    // a Boat sandbox, 1.6 s on CI's Windows runner beside the other tests).
-    // Since v1.0 Track 3 startup builds only `Bank::startup`, bounded below,
-    // and the blocks' own sounds on first use, so the whole bank is reported,
-    // not bounded: on Windows CI it ran 3.1 s beside
-    // `lazy_block_sounds_are_the_eager_banks_bits`, which builds it too.
-    // Round 2's sounds took the startup bank to 3.9 s there; the Java
-    // events, environment cues, mob voices, warden and horns then joined
-    // the lazy sounds ([`Bank::lazy`]).
-    let start = std::time::Instant::now();
     let startup = Bank::startup();
     let startup_ms = start.elapsed().as_secs_f64() * 1000.0;
     println!(

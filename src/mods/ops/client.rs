@@ -113,13 +113,6 @@ pub struct Place {
     pub target_entity: Option<(String, String)>,
 }
 
-impl Scene {
-    /// The number of a player's seat.
-    pub fn seat_of(&self, name: &str) -> Option<usize> {
-        self.seats.iter().position(|s| s.name == name)
-    }
-}
-
 /// The one seat a request names with `seat` or `player`, if it does.
 pub(super) fn named_seat(ctx: &Ctx, args: &Args) -> Result<Option<(Arc<Scene>, usize)>, OpError> {
     let (seat, player) = (args.get("seat"), args.opt_str("player")?);

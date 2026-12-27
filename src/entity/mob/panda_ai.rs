@@ -255,10 +255,7 @@ impl Mob {
     }
 
     pub(crate) fn panda_in_reach(&self, pos: DVec3, shape: crate::physics::Shape) -> bool {
-        // `Mob.isWithinMeleeAttackRange`: the box grown by
-        // `DEFAULT_ATTACK_REACH` (sqrt(2.04) - 0.6) across.
-        let reach = 2.0399999618530273_f64.sqrt() - 0.6000000238418579;
-        crate::entity::panda::in_box(self.pos, self.shape(), pos, shape, reach, 0.0)
+        crate::entity::endermite::within_melee(self.pos, self.shape(), pos, shape)
     }
 
     /// Which own goal holds `MOVE`, if one does.

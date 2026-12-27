@@ -526,37 +526,37 @@ pub mod effect_feedback {
 
 impl EffectChange {
     /// Applies the change to the player named `target`, as Java's
-    /// `EffectCommands` does: instant damage for the caller to deal and the
-    /// success line, or the failure Java throws when nothing changed.
-    pub fn apply(self, vitals: &mut Vitals, target: &str) -> Result<(f32, String), String> {
+    /// `EffectCommands` does: the success line, or the failure Java throws
+    /// when nothing changed.
+    pub fn apply(self, vitals: &mut Vitals, target: &str) -> Result<String, String> {
         use effect_feedback::*;
         match self {
             EffectChange::Give(effect, ticks, amp, particles) => {
                 let instance = effects::Active::new(effect, amp, ticks.max(1)).with_flags(false, particles, particles);
                 // v1.0 R2: `addEffect` keeps an instantaneous effect too; it
                 // heals or hurts on each tick it lasts.
-                let (damage, changed) = if effect.is_instant() {
-                    (0.0, !vitals.is_dead() && vitals.effects.add_lasting(instance))
+                let changed = if effect.is_instant() {
+                    !vitals.is_dead() && vitals.effects.add_lasting(instance)
                 } else {
-                    vitals.give_effect(instance)
+                    vitals.give_effect(instance).1
                 };
                 if !changed {
                     return Err(GIVE_FAILED.into());
                 }
-                Ok((damage, fill(GIVE_SUCCESS, &[effect.name(), target])))
+                Ok(fill(GIVE_SUCCESS, &[effect.name(), target]))
             }
             EffectChange::Clear(Some(effect)) => {
                 if !vitals.effects.remove(effect) {
                     return Err(CLEAR_SPECIFIC_FAILED.into());
                 }
-                Ok((0.0, fill(CLEAR_SPECIFIC_SUCCESS, &[effect.name(), target])))
+                Ok(fill(CLEAR_SPECIFIC_SUCCESS, &[effect.name(), target]))
             }
             EffectChange::Clear(None) => {
                 if vitals.effects.is_empty() {
                     return Err(CLEAR_EVERYTHING_FAILED.into());
                 }
                 vitals.effects.clear();
-                Ok((0.0, fill(CLEAR_EVERYTHING_SUCCESS, &[target])))
+                Ok(fill(CLEAR_EVERYTHING_SUCCESS, &[target]))
             }
         }
     }

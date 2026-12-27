@@ -139,20 +139,13 @@ mod tests {
     use super::*;
     use crate::entity::{Ctx, Entities, PlayerId, Target};
     use crate::physics::test_util::Grid;
-    use crate::simulation::{TICK_SECONDS, lighting::SpawnLight};
-    use crate::world::{block::Block, terrain::Dimension};
+    use crate::simulation::TICK_SECONDS;
+    use crate::world::block::Block;
     use glam::IVec3;
 
     /// A day in the Overworld, with its one player out of everybody's way.
     fn day() -> Ctx {
-        Ctx {
-            spawn_light: SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(-20.0, 0.0, 20.0), false)],
-            daylight: 1.0,
-            raining: false,
-            spawning: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(-20.0, 0.0, 20.0), false)], 1.0)
     }
 
     /// Nobody was hurt, and nobody is in a wall.

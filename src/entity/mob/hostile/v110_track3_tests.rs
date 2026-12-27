@@ -14,18 +14,9 @@ use crate::inventory::Stack;
 use crate::item::{Item, Tier, ToolKind};
 use crate::physics::test_util::Grid;
 use crate::simulation::effects::Effect;
-use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 fn spawn(e: &mut Entities, kind: MobKind, pos: DVec3) -> usize {

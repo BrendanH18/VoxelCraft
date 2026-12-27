@@ -39,18 +39,11 @@ use crate::{
     entity::Target,
     item::Item,
     physics::test_util::Grid,
-    simulation::{difficulty::Difficulty, lighting::SpawnLight},
+    simulation::difficulty::Difficulty,
     world::terrain::{Dimension, Generator},
 };
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(2., 10., 0.), false)],
-        daylight: 1.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: SpawnLight::DAY,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(2., 10., 0.), false)], 1.)
 }
 fn collector() -> Entities {
     let mut e = Entities::new(1);
@@ -71,9 +64,6 @@ fn java_attributes_regeneration_flight_and_no_loot_or_natural_spawn() {
     assert_eq!(m.shape(), MobKind::Allay.shape());
     assert_eq!(m.health, 20.);
     assert!(m.persistent && m.kind.leashable() && !m.kind.is_hostile());
-    for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
-        assert!(!m.kind.spawns_in(d));
-    }
     assert!(m.kind.loot().is_empty());
     assert_eq!(m.kind.xp(&mut Rng::new(1)), 0);
     e.mobs[0].health = 7.;

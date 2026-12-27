@@ -146,12 +146,8 @@ impl Entities {
     /// `cell` whose leash comes off, or that is ready for shearing
     /// (sheep, mooshrooms, bogged, sulfur cubes holding a block, copper
     /// golems wearing a poppy). Returns whether one was.
-    pub fn shear_dispensed(&mut self, cell: IVec3) -> bool {
-        self.shear_dispensed_with(cell, Stack::new(Item::SHEARS, 1))
-    }
-
-    /// [`Entities::shear_dispensed`] with the dispensed shears, the
-    /// shearing tables' `TOOL` (v1.8 Track 1).
+    /// `tool` is the dispensed shears, the shearing tables' `TOOL` (v1.8
+    /// Track 1).
     pub fn shear_dispensed_with(&mut self, cell: IVec3, tool: Stack) -> bool {
         // A lead tied to a fence in the cell comes off too.
         if self.shear_fence_knot(cell) {

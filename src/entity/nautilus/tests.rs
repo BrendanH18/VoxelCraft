@@ -4,8 +4,7 @@ use crate::{
     entity::{Target, category::MobCategory},
     inventory::Inventory,
     physics::test_util::Grid,
-    simulation::lighting::SpawnLight,
-    world::{block::Block, terrain::Dimension},
+    world::block::Block,
 };
 use glam::IVec3;
 use serde_json::Value;
@@ -20,14 +19,7 @@ fn names(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect()
 }
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 /// A pool of water 121 blocks along X and 21 across and deep, above stone.
 fn ocean() -> Grid {
@@ -389,6 +381,4 @@ fn nautiluses_spawn_in_javas_ocean_lists_and_depths() {
     assert!(!spawn_ok(water, water, water, SEA_LEVEL - 4, SEA_LEVEL));
     assert!(!spawn_ok(water, water, water, SEA_LEVEL - 26, SEA_LEVEL));
     assert!(!spawn_ok(water, Block::SAND, water, SEA_LEVEL - 10, SEA_LEVEL));
-    assert!(MobKind::Nautilus.spawns_in(Dimension::Overworld));
-    assert!(!MobKind::ZombieNautilus.spawns_in(Dimension::Overworld));
 }

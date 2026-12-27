@@ -509,7 +509,6 @@ struct Node {
     pos: IVec3,
     heap_idx: i32,
     g: f32,
-    h: f32,
     f: f32,
     came_from: u32,
     closed: bool,
@@ -524,7 +523,6 @@ impl Node {
             pos,
             heap_idx: -1,
             g: 0.0,
-            h: 0.0,
             f: 0.0,
             came_from: NONE,
             closed: false,
@@ -1323,7 +1321,6 @@ pub fn find_path<W: BlockSource + ?Sized>(
         let h = best_h(&s, from, &mut best);
         let n = &mut s.nodes[from as usize];
         n.g = 0.0;
-        n.h = h;
         n.f = h;
     }
     s.heap_insert(from);
@@ -1363,7 +1360,6 @@ pub fn find_path<W: BlockSource + ?Sized>(
                 let node = &mut s.nodes[n as usize];
                 node.came_from = current;
                 node.g = g;
-                node.h = h;
                 if in_open {
                     s.change_cost(n, g + h);
                 } else {

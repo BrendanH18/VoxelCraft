@@ -1476,11 +1476,8 @@ impl Game {
                 self.workstation_title()
             }
             // A mod's styled title is drawn below.
-            (Container::Trading(_) | Container::Mod(_), _) => "",
-            (Container::Inventory, GameMode::Survival) => "Inventory",
-            (Container::Inventory, GameMode::Creative) => "Creative",
-            (Container::Inventory, GameMode::Adventure) => "Adventure Inventory",
-            (Container::Inventory, GameMode::Spectator) => "Spectator",
+            // The inventory only labels its crafting grid.
+            (Container::Trading(_) | Container::Mod(_) | Container::Inventory, _) => "",
         };
         if self.shows_armor() {
             // `InventoryScreen`: only the crafting grid is labelled, at (97, 8).

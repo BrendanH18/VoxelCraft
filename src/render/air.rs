@@ -9,6 +9,7 @@ use crate::world::{
     terrain::{Dimension, SEA_LEVEL, options::FLAT_SEA_LEVEL},
 };
 use voxelcraft::atmosphere::{self, Medium};
+use voxelcraft::world::climate::smoothstep;
 
 /// The height of the sea the Overworld's air is laid over.
 pub(super) fn sea_level(p: &FrameParams) -> f64 {
@@ -59,12 +60,8 @@ pub(super) fn mist(p: &FrameParams) -> f32 {
     if p.sun_dir.x <= 0.0 {
         return 0.0;
     }
-    let smooth = |from: f32, to: f32, v: f32| {
-        let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let dawn = smooth(-0.30, -0.02, p.sun_dir.y) * (1.0 - smooth(0.10, 0.36, p.sun_dir.y));
-    let above = smooth(-14.0, -2.0, (p.camera.y - sea_level(p)) as f32);
+    let dawn = smoothstep(-0.30, -0.02, p.sun_dir.y) * (1.0 - smoothstep(0.10, 0.36, p.sun_dir.y));
+    let above = smoothstep(-14.0, -2.0, (p.camera.y - sea_level(p)) as f32);
     dawn * above * (1.0 - p.rain.clamp(0.0, 1.0))
 }
 

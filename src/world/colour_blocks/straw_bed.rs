@@ -29,16 +29,9 @@ pub fn partner_offset(facing: Facing, head: bool) -> glam::IVec3 {
     if head { -facing.offset() } else { facing.offset() }
 }
 
-/// `box` drawn for a bed facing south, turned to face `facing`.
+/// A box drawn for a bed facing south, turned to face `facing`.
 fn turned(min: [u8; 3], max: [u8; 3], facing: Facing) -> Box16 {
-    let (x0, z0, x1, z1) = match facing {
-        Facing::South => (min[0], min[2], max[0], max[2]),
-        Facing::North => (16 - max[0], 16 - max[2], 16 - min[0], 16 - min[2]),
-        // South (+Z) turned to east (+X): (x, z) -> (z, 16 - x).
-        Facing::East => (min[2], 16 - max[0], max[2], 16 - min[0]),
-        Facing::West => (16 - max[2], min[0], 16 - min[2], max[0]),
-    };
-    Box16 { min: [x0, min[1], z0], max: [x1, max[1], z1] }
+    Box16 { min, max }.turned(facing)
 }
 
 /// `StrawBedBlock.getShape`: a 4-high mattress; the head adds a 5-high

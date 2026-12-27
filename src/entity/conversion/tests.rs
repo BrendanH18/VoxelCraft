@@ -7,8 +7,8 @@ use crate::item::Item;
 use crate::nbt::{Compound, Tag};
 use crate::physics::test_util::Grid;
 use crate::scoreboard::Criterion;
-use crate::simulation::{difficulty::Difficulty, effects::Effect, lighting::SpawnLight};
-use crate::world::{block::Block, terrain::Dimension};
+use crate::simulation::{difficulty::Difficulty, effects::Effect};
+use crate::world::block::Block;
 use glam::{DVec3, IVec3};
 
 mod references;
@@ -17,14 +17,7 @@ const AT: DVec3 = DVec3::new(0.5, 1., 0.5);
 const OLD: Uuid = Uuid(0x123456789abcdef);
 
 fn ctx() -> Ctx {
-    Ctx {
-        spawn_light: SpawnLight::NIGHT,
-        players: vec![Target::new(PlayerId::HOST, AT + 10. * DVec3::X, true)],
-        daylight: 0.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, AT + 10. * DVec3::X, true)], 0.)
 }
 
 fn name() -> StackName {

@@ -332,10 +332,7 @@ pub fn layout(seed: u64, chunk: IVec2) -> Layout {
     }
     g.update_openings(roof);
     // `Util.shuffle`.
-    for i in (2..=defs.len()).rev() {
-        let to = rng.next_bounded(i as i32) as usize;
-        defs.swap(i - 1, to);
-    }
+    super::loot::shuffle(&mut defs, &mut rng);
     let mut scan = 1;
     for &def in &defs {
         let (mut closed, mut attempts) = (0, 0);

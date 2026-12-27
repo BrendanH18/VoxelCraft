@@ -248,8 +248,10 @@ fn comparators_read_the_success_count() {
 
 #[test]
 fn only_operators_in_creative_place_break_and_open_them() {
+    let mut game = Game::new();
     let mut s = PlayerSession::new(PlayerId::HOST, P.as_dvec3());
     let block = cb::IMPULSE;
+    game.world.set_block(P, block);
     for (operator, mode, allowed) in [
         (false, GameMode::Creative, false),
         (true, GameMode::Survival, false),
@@ -259,7 +261,7 @@ fn only_operators_in_creative_place_break_and_open_them() {
         (s.operator, s.mode) = (operator, mode);
         assert_eq!(s.can_use_game_master_blocks(), allowed, "{operator} {mode:?}");
         if mode != GameMode::Adventure {
-            assert_eq!(s.may_break_block(block, None), allowed, "{operator} {mode:?}");
+            assert_eq!(s.may_break_block_at(&game.world, P, None), allowed, "{operator} {mode:?}");
         }
     }
     // Unbreakable by digging, and nothing drops (`noLootTable`).

@@ -234,10 +234,6 @@ impl Entities {
             self.mobs[i].strike = false;
             let pos = self.mobs[i].pos;
             let kind = self.mobs[i].kind;
-            if kind == MobKind::Enderman {
-                self.enderman_strike(i, events);
-                continue;
-            }
             if kind.is_zombie() {
                 let bitten = self.mob_index.nearest(&self.mobs, pos, 1.5, |m| m.kind == MobKind::Villager);
                 if let Some(j) = bitten {
@@ -475,43 +471,9 @@ mod tests {
     use crate::entity::{Mob, Rng, Target};
     use crate::physics::BlockSource;
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
 
     fn ctx(player: DVec3, targetable: bool) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, player, targetable)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
-    }
-
-    struct Beds {
-        grid: Grid,
-        beds: Vec<IVec3>,
-    }
-    impl BlockSource for Beds {
-        fn block(&self, p: IVec3) -> Option<Block> {
-            self.grid.block(p)
-        }
-    }
-    impl MobWorld for Beds {
-        fn loaded(&self, _: IVec3) -> bool {
-            true
-        }
-        fn surface(&self, _: i32, _: i32) -> Option<i32> {
-            Some(0)
-        }
-        fn exposed(&self, _: IVec3) -> bool {
-            true
-        }
-        fn village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
-            for p in &self.beds {
-                visit(*p, Block::BED_HEAD);
-            }
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, player, targetable)], 1.0)
     }
 
     #[test]
@@ -608,7 +570,6 @@ mod tests {
     fn iron_golem_has_one_hundred_health_and_drops_iron_and_poppies() {
         assert_eq!(MobKind::IronGolem.max_health(), 100.0);
         assert_eq!(MobKind::SnowGolem.max_health(), 4.0);
-        assert!(!MobKind::IronGolem.spawns_in(Dimension::Overworld));
         let mut rng = Rng::new(3);
         let mut iron = false;
         let mut poppy = false;
@@ -752,9 +713,8 @@ mod tests {
         assert!((11.25..=32.25).contains(&Difficulty::Hard.mob_damage(raw)));
     }
     #[test]
-    fn panicking_villagers_summon_one_golem_beside_enough_beds() {
-        let world =
-            Beds { grid: Grid::flat(0), beds: vec![IVec3::new(1, 1, 0), IVec3::new(2, 1, 0), IVec3::new(3, 1, 0)] };
+    fn panicking_villagers_summon_one_golem() {
+        let world = Grid::flat(0);
         let mut e = Entities::new(2);
         for x in 0..3 {
             e.spawn(MobKind::Villager, DVec3::new(x as f64 + 0.5, 1.0, 0.5));
@@ -781,7 +741,7 @@ mod tests {
 
     #[test]
     fn distant_villages_summon_independently_and_remember_detected_golems() {
-        let world = Beds { grid: Grid::flat(0), beds: vec![] };
+        let world = Grid::flat(0);
         let mut e = Entities::new(2);
         for offset in [0.0, 80.0] {
             for x in 0..3 {
@@ -875,23 +835,14 @@ mod tests {
     }
 
     #[test]
-    fn some_zombies_near_villagers_spawn_as_zombie_villagers() {
+    fn a_new_zombie_villager_has_a_profession() {
         let mut e = Entities::new(2);
-        e.spawn(MobKind::Villager, DVec3::new(0.5, 1.0, 0.5));
-        let mut converted = 0;
-        for _ in 0..200 {
+        for _ in 0..50 {
             e.spawn(MobKind::Zombie, DVec3::new(2.0, 1.0, 0.5));
-            e.note_zombie_villager(MobKind::Zombie);
-            let mob = e.mobs.last().unwrap();
-            if mob.kind == MobKind::ZombieVillager {
-                converted += 1;
-                assert_ne!(mob.villager.as_ref().unwrap().profession, Profession::None);
-            }
-            e.mobs.pop();
+            e.make_zombie_villager();
+            let mob = e.mobs.pop().unwrap();
+            assert_eq!(mob.kind, MobKind::ZombieVillager);
+            assert_ne!(mob.villager.unwrap().profession, Profession::None);
         }
-        assert!((2..40).contains(&converted), "{converted}");
-        e.spawn(MobKind::Zombie, DVec3::new(200.0, 1.0, 0.5));
-        e.note_zombie_villager(MobKind::Zombie);
-        // Natural variants are also allowed far from villages.
     }
 }

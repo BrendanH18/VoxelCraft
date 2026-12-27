@@ -56,11 +56,7 @@ impl World {
                 let behind = self.get_block(q - super::ice_blocks::DIRECTIONS[dir as usize])?;
                 super::ice_blocks::crystal_supported(b, behind.canonical())
             }) {
-                self.edit(q, Block::AIR, true);
-                self.spill_block(q, b);
-                self.post_destroyed(q, b);
-                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                self.destroy_effects(q, b);
+                self.break_unsupported(q, b, Block::AIR);
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
@@ -83,11 +79,7 @@ impl World {
                     .map(|h| super::plant_ages::plain(h.canonical()))
                     .filter(|h| ob::hangs_from(*h, Block::STONE).is_some())
                 {
-                    self.edit(at, Block::AIR, true);
-                    self.spill_block(at, h);
-                    self.post_destroyed(at, h);
-                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                    self.destroy_effects(at, h);
+                    self.break_unsupported(at, h, Block::AIR);
                     at -= IVec3::Y;
                 }
                 continue;
@@ -95,11 +87,7 @@ impl World {
             if let Some(wall) = ob::wall_of(b)
                 && let Some(false) = self.get_block(q + wall.offset()).and_then(|w| ob::wall_ok(b, w.canonical()))
             {
-                self.edit(q, Block::AIR, true);
-                self.spill_block(q, b);
-                self.post_destroyed(q, b);
-                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                self.destroy_effects(q, b);
+                self.break_unsupported(q, b, Block::AIR);
                 continue;
             }
             if let Some((lower, upper)) = ob::double_of(b) {
@@ -216,11 +204,7 @@ impl World {
         }
         let mut at = q;
         while let Some(stem) = self.get_block(at).filter(|b| stem_of(*b).is_some()) {
-            self.edit(at, Block::AIR, true);
-            self.spill_block(at, stem);
-            self.post_destroyed(at, stem);
-            // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-            self.destroy_effects(at, stem);
+            self.break_unsupported(at, stem, Block::AIR);
             at -= IVec3::Y;
         }
     }

@@ -4,10 +4,6 @@ use crate::enchant::{AnvilResult, Enchants};
 use crate::inventory::Stack;
 use crate::item::Item;
 
-pub fn accepts(item: Item) -> bool {
-    item.durability().is_some() || item == Item::ENCHANTED_BOOK
-}
-
 /// Grindstone slots accept damageable items and stacks with actual
 /// enchantments (including stored ones). An empty enchanted book won't do.
 pub fn accepts_stack(stack: &Stack) -> bool {

@@ -4,7 +4,7 @@
 //! with its stable ID, recipe book category, group and notification flag,
 //! and the criteria of the advancement under
 //! `data/minecraft/advancement/recipes/` that unlocks it
-//! (`tests/fixtures/java/26.3/recipe_book.json`, with the shapes from
+//! (`tests/fixtures/java/26.4/recipe_book.json`, with the shapes from
 //! `recipes.json`), embedded by `build.rs`. Java item names resolve to
 //! VoxelCraft items once; a recipe the game can't make yet (an unregistered
 //! result or ingredient) is still learnable and saved, but not shown.
@@ -321,13 +321,6 @@ impl RecipeId {
         table.by_id.get(self.0 as usize).copied().flatten().map(|i| &table.recipes[i as usize])
     }
 
-    /// A data pack replaced or broke this built-in recipe.
-    pub fn replaced(self) -> bool {
-        self.is_builtin()
-            && active::read(active::RECIPES, |a| Some(a.recipes.replaced.contains(self.builtin_name())))
-                .unwrap_or(false)
-    }
-
     /// `show_notification`: whether unlocking shows the toast.
     pub fn notify(self) -> bool {
         match self.pack() {
@@ -390,11 +383,6 @@ impl BookRecipe {
             Kind::Shapeless | Kind::Transmute | Kind::Dye => self.ingredients.len() <= size * size,
             _ => false,
         }
-    }
-
-    /// The book type that shows this recipe, if any.
-    pub fn book(&self) -> Option<BookType> {
-        BookType::ALL.into_iter().find(|b| b.categories().contains(&self.category))
     }
 
     /// Whether the grid's items make this recipe (`Recipe.matches`).
@@ -879,10 +867,6 @@ pub fn page(
 
 /// The recipe search: the result's name or Java ID contains every word
 /// (Java's recipe search tree indexes result names and item IDs).
-pub fn matches_query(id: RecipeId, query: &str) -> bool {
-    id.recipe().is_some_and(|r| result_matches(&r, query))
-}
-
 fn result_matches(recipe: &BookRecipe, query: &str) -> bool {
     let item = recipe.result.item;
     let name = recipe.result.display_name().to_lowercase();

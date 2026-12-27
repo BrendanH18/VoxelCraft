@@ -67,7 +67,8 @@ impl Mob {
         // `MeleeAttackGoal.tick`: `setLookAt(target, 30, 30)`.
         self.set_look_at(target.pos + DVec3::Y * target.eye, super::head::ATTACK_LOOK, super::head::ATTACK_LOOK);
         let sees = line_of_sight(w, self.look_eye(), target.pos + DVec3::Y * target.eye);
-        let can_attack = polar_melee(self.pos, self.shape(), target.pos, target.shape) && sees;
+        let can_attack =
+            crate::entity::endermite::within_melee(self.pos, self.shape(), target.pos, target.shape) && sees;
         let s = self.polar_bear.as_mut().unwrap();
         if can_attack && self.attack_cooldown <= 0.0 {
             self.attack_cooldown = 1.0;
@@ -184,13 +185,6 @@ impl Mob {
         true
     }
 }
-fn polar_melee(pos: DVec3, s: Shape, other: DVec3, o: Shape) -> bool {
-    let reach = 2.0399999618530273_f64.sqrt() - 0.6000000238418579;
-    (pos.x - other.x).abs() < s.half_width + o.half_width + reach
-        && (pos.z - other.z).abs() < s.half_width + o.half_width + reach
-        && pos.y < other.y + o.height
-        && pos.y + s.height > other.y
-}
 
 #[cfg(test)]
 mod tests {
@@ -229,14 +223,7 @@ mod tests {
         let mut rng = Rng::new(2);
         let mut events = Vec::new();
         // R11b: the bear's selector starts `PolarBearMeleeAttackGoal` first.
-        let ctx = crate::entity::Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = crate::entity::Ctx::overworld(Vec::new(), 1.0);
         assert_eq!(m.polar_think(&w, &mut rng, &mut events), None, "not before the goal starts");
         m.run_goals(&w, &ctx, &mut rng);
         assert!(m.slot_running(super::super::registered::Slot::PolarMelee));

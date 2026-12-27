@@ -146,19 +146,6 @@ pub(crate) fn client_ticks(b: Block) -> bool {
     b == Block::SPAWNER || campfire_of(b).is_some() || trial::spawner(b).is_some() || trial::vault(b).is_some()
 }
 
-/// Fire damage a lit campfire deals to whoever stands in it (Java's
-/// `fireDamage`: 1 for a campfire, 2 for a soul campfire).
-pub fn damage(b: Block) -> Option<f32> {
-    campfire_of(b).filter(|c| c.lit).map(|c| if c.soul { 2.0 } else { 1.0 })
-}
-
-/// The fire damage of the hottest lit campfire whose cell `player`'s body
-/// overlaps (0 when none).
-pub fn contact_damage(world: &World, player: &crate::player::Player) -> f32 {
-    let (min, max) = player.collision_shape().aabb(player.pos);
-    crate::world::hazards::touching(world, min, max).campfire
-}
-
 impl World {
     /// The cooking slots of the campfire at `p`.
     pub fn campfire_slots(&self, p: IVec3) -> Option<&Slots> {

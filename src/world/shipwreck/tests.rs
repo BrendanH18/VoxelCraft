@@ -79,7 +79,7 @@ fn position_seed_overflows_like_java() {
     let x = 1000i32.wrapping_mul(3_129_871) as i64;
     let s = x ^ (7i64 * 116_129_781) ^ 64;
     let want = s.wrapping_mul(s).wrapping_mul(42_317_861).wrapping_add(s.wrapping_mul(11)) >> 16;
-    assert_eq!(position_seed(IVec3::new(1000, 64, 7)), want);
+    assert_eq!(block_seed(1000, 64, 7), want);
 }
 
 /// Shipwrecks generated over real generation 5 terrain: ocean wrecks use the

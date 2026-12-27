@@ -313,14 +313,7 @@ mod tests {
         physics::test_util::Grid,
     };
     fn ctx() -> Ctx {
-        Ctx {
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(3., 10., 0.5), true)],
-            spawning: false,
-            daylight: 0.,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3., 10., 0.5), true)], 0.)
     }
     /// v1.14 Track 8: a guest's copy of a spectral, critical or tipped arrow
     /// keeps what its trail comes from; one without a place is dropped.

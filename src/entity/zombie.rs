@@ -10,8 +10,6 @@
 //! `max_health`, `follow_range`, `knockback_resistance`) are computed from
 //! them with Java's operation order and ranges.
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, monster_spawns};
-#[cfg(test)]
-use crate::world::terrain::Dimension;
 use crate::{physics, simulation::difficulty::Difficulty};
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};

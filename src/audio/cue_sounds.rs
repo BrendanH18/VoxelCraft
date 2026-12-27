@@ -4,32 +4,10 @@
 //! the game's own voices ([`super::voices`]) made over, or from the small
 //! generators R16 wrote ([`super::event_sounds`]) and a few of its own.
 
-use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, samples};
+use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, pad, resample, samples};
 use super::event_sounds::{blip, knock, pour, scrape, swish, warp};
 use super::voices::{Call, Voice};
 use voxelcraft::event_cues::Cue;
-
-/// Silence before a sound starts, so no buffer begins on a click.
-fn pad(mut out: Vec<f32>) -> Vec<f32> {
-    let mut v = vec![0.0; samples(0.004)];
-    v.append(&mut out);
-    v
-}
-
-/// `src` played back `rate` times as fast (above 1 is higher and shorter).
-fn resample(src: &[f32], rate: f32) -> Vec<f32> {
-    let len = ((src.len() as f32) / rate) as usize;
-    (0..len)
-        .map(|i| {
-            let x = i as f32 * rate;
-            let j = x as usize;
-            let f = x - j as f32;
-            let a = src.get(j).copied().unwrap_or(0.0);
-            let b = src.get(j + 1).copied().unwrap_or(0.0);
-            a + (b - a) * f
-        })
-        .collect()
-}
 
 /// The game's voice `name` making `call`, played `rate` times as fast.
 fn voice(rng: &mut Rng, name: &str, call: Call, rate: f32) -> Vec<f32> {

@@ -6,7 +6,7 @@ skulls and targeting), its skulls (`WitherSkull` on
 `AbstractHurtingProjectile`), the wither rose, mob heads (`Items` rarities
 and `loweredMobVisibility`, `Blocks` strengths, note block instruments) and
 beacons (`BeaconBlockEntity`'s powers, levels, cadence and ranges), with the
-data files they read: tags, recipes and loot tables.
+data files they read: tags and loot tables.
 
 Requires javap. Each number is read from a named place in the bytecode
 (the constant pushed before a known call or field), and an unrecognized
@@ -41,15 +41,12 @@ DATA = {
     "loot_tables": [
         "entities/wither",
         "entities/wither_skeleton",
-        "charged_creeper/root",
         "charged_creeper/creeper",
         "charged_creeper/piglin",
         "charged_creeper/skeleton",
         "charged_creeper/wither_skeleton",
         "charged_creeper/zombie",
         "blocks/beacon",
-        "blocks/wither_rose",
-        "blocks/potted_wither_rose",
         "blocks/skeleton_skull",
         "blocks/wither_skeleton_skull",
         "blocks/player_head",
@@ -58,7 +55,6 @@ DATA = {
         "blocks/dragon_head",
         "blocks/piglin_head",
     ],
-    "recipes": ["beacon", "creeper_banner_pattern"],
     "item_tags": ["beacon_payment_items", "noteblock_top_instruments", "skulls"],
     "block_tags": [
         "beacon_base_blocks",
@@ -232,7 +228,6 @@ def extract(server):
         loot = {name: read(f"data/minecraft/loot_table/{name}.json") for name in DATA["loot_tables"]}
         for table in loot.values():
             table.pop("random_sequence", None)
-        recipes = {name: read(f"data/minecraft/recipe/{name}.json") for name in DATA["recipes"]}
         tags = {
             "item": {name: tag("item", name) for name in DATA["item_tags"]},
             "block": {name: tag("block", name) for name in DATA["block_tags"]},
@@ -251,7 +246,7 @@ def extract(server):
             "BeaconBlockEntity (constants, BEACON_EFFECTS, tick, applyEffects), BeaconMenu.PaymentSlot",
             "Items and Blocks static init (head, Nether star, beacon and wither rose properties)",
             "NoteBlockInstrument",
-            "data/minecraft/loot_table, recipe, tags",
+            "data/minecraft/loot_table, tags",
         ],
         "entity_types": entity_types,
         "wither": wither,
@@ -264,7 +259,6 @@ def extract(server):
         "block_strength": strengths,
         "note_block_instruments": [i.lower() for i in instruments],
         "loot_tables": loot,
-        "recipes": recipes,
         "tags": tags,
     }
 

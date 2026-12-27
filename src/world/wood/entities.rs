@@ -119,12 +119,6 @@ impl SignText {
         Some(())
     }
 
-    /// A resolved text has runs, without an authored root. Never promote
-    /// one of those runs to a sign action.
-    pub fn set_line_text(&mut self, i: usize, text: &Text) {
-        self.set_message(i, crate::text::to_json(text));
-    }
-
     pub(crate) fn set_filtered(&mut self, messages: [Value; 4]) {
         self.filtered = (messages.iter().all(|v| from_value(v, &[], 0).is_ok())
             && messages.iter().enumerate().any(|(i, m)| self.message(i) != *m))

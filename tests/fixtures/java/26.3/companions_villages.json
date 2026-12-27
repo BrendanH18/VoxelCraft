@@ -1,7 +1,7 @@
 {
   "source": {
     "server_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
-    "read": "server-26.3.jar data/minecraft: tags/item, loot_table/entities, worldgen/structure"
+    "read": "server-26.3.jar data/minecraft: tags/item, loot_table/entities"
   },
   "tags": {
     "cow_food": [
@@ -166,114 +166,5 @@
         ]
       }
     ]
-  },
-  "spawn_overrides": {
-    "swamp_hut": {
-      "creature": {
-        "bounding_box": "piece",
-        "spawns": [
-          "cat"
-        ]
-      },
-      "monster": {
-        "bounding_box": "piece",
-        "spawns": [
-          "witch"
-        ]
-      }
-    },
-    "monument": {
-      "axolotls": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "monster": {
-        "bounding_box": "full",
-        "spawns": [
-          "guardian"
-        ]
-      },
-      "underground_water_creature": {
-        "bounding_box": "full",
-        "spawns": []
-      }
-    },
-    "pillager_outpost": {
-      "monster": {
-        "bounding_box": "full",
-        "spawns": [
-          "pillager"
-        ]
-      }
-    },
-    "ancient_city": {
-      "ambient": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "axolotls": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "creature": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "misc": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "monster": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "underground_water_creature": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "water_ambient": {
-        "bounding_box": "full",
-        "spawns": []
-      },
-      "water_creature": {
-        "bounding_box": "full",
-        "spawns": []
-      }
-    },
-    "trial_chambers": {
-      "ambient": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "axolotls": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "creature": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "misc": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "monster": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "underground_water_creature": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "water_ambient": {
-        "bounding_box": "piece",
-        "spawns": []
-      },
-      "water_creature": {
-        "bounding_box": "piece",
-        "spawns": []
-      }
-    }
   }
 }
-

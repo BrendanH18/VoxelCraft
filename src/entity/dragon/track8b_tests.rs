@@ -15,14 +15,7 @@ use crate::simulation::damage::DamageType;
 use crate::world::block::Block;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn llama(e: &mut Entities, uid: u32) {
@@ -118,7 +111,6 @@ fn a_crystal_broken_by_a_mob_blames_that_mob() {
     assert_eq!((cause.kind, cause.text, credit), (DamageType::PlayerExplosion, "was blown up by a player", true));
     // v1.0 gap Track 8f: naming the player who shot it.
     assert_eq!(cause, crate::simulation::damage::Cause::PLAYER_EXPLOSION.naming(PlayerId::HOST));
-    assert_eq!(cause.named_player(), Some(PlayerId::HOST));
 }
 
 /// `checkWalls` on a bubble column: `removeBlock` leaves its fluid's

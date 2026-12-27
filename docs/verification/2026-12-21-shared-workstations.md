@@ -75,7 +75,7 @@ Rust. The following methods informed the behavior and tests.
 
 Existing [workstation fixtures](2026-11-23-v0.17-workstations.md) and
 [merchant evidence](2026-11-29-v1.0-r2-r17c-screens-options.md) describe the
-26.3 calculations. The [recipe fixture](../../tests/fixtures/java/26.3/recipes.json)
+26.3 calculations. The [recipe fixture](../../tests/fixtures/java/26.4/recipes.json)
 also distinguishes upgrade IDs based on the output from trim IDs based on
 the template.
 

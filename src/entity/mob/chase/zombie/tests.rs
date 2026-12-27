@@ -6,17 +6,9 @@ use super::*;
 use crate::entity::{Entities, EntityEvent, PlayerId};
 use crate::physics::test_util::Grid;
 use crate::simulation::lighting::SpawnLight;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, daylight: f32) -> Ctx {
-    Ctx {
-        players,
-        daylight,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx { spawn_light: SpawnLight::NIGHT, ..Ctx::overworld(players, daylight) }
 }
 
 /// The tables are Java's `registerGoals` and `addBehaviourGoals`, in

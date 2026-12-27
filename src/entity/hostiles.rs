@@ -223,7 +223,7 @@ mod tests {
     use crate::{
         entity::{Ctx, PlayerId, Target},
         physics::test_util::Grid,
-        world::{block::Block, terrain::Dimension},
+        world::block::Block,
     };
     use glam::{DVec3, IVec3};
     #[test]
@@ -313,14 +313,7 @@ mod tests {
         for (kind, effect) in [(MobKind::Stray, Effect::Slowness), (MobKind::Bogged, Effect::Poison)] {
             let mut e = Entities::new(2);
             e.spawn(kind, DVec3::new(0.5, 10., 0.5));
-            let ctx = Ctx {
-                players: vec![Target::new(PlayerId(7), DVec3::new(9.5, 10., 0.5), true)],
-                spawning: false,
-                daylight: 0.,
-                raining: false,
-                dimension: Dimension::Overworld,
-                spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            };
+            let ctx = Ctx::overworld(vec![Target::new(PlayerId(7), DVec3::new(9.5, 10., 0.5), true)], 0.);
             let world = Grid::flat(10);
             let mut effects = Vec::new();
             for _ in 0..180 {

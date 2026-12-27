@@ -262,8 +262,6 @@ pub struct Minecart {
     /// (`VehicleEntity.DATA_ID_HURT`, `DATA_ID_HURTDIR`; not saved).
     pub(crate) hurt_time: u8,
     pub(crate) hurt_back: bool,
-    /// Ticks until the hopper cart may transfer again.
-    pub cooldown: u8,
     /// Powered activator rail this tick: drop the rider.
     pub eject: bool,
     fall_distance: f64,
@@ -382,7 +380,6 @@ impl Minecart {
             damage: 0.0,
             hurt_time: 0,
             hurt_back: false,
-            cooldown: 0,
             eject: false,
             fall_distance: 0.0,
             blast_speed: 0.0,
@@ -571,7 +568,6 @@ impl Minecart {
         self.damage = (self.damage - 1.0).max(0.0);
         self.hurt_time = self.hurt_time.saturating_sub(1);
         self.eject = false;
-        self.cooldown = self.cooldown.saturating_sub(1);
         if let Some(fuse) = &mut self.fuse {
             *fuse = fuse.saturating_sub(1);
         }

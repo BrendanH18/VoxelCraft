@@ -5,8 +5,7 @@ the Java 26.3 jar.
 Compiles `JavaBuildingBlockVectors.java` against the verified official server
 jar and its bundled libraries and runs it after `Bootstrap.bootStrap()`: every
 block's `FireBlock` ignite and burn odds and `ignitedByLava`, whether its
-states carry `WATERLOGGED` (and which fluid interfaces its class implements),
-and which sides fences, walls and panes join it on. From the jar's bytecode it
+states carry `WATERLOGGED`, and which sides fences, walls and panes join it on. From the jar's bytecode it
 checks the `FireBlock.tick` constants the game uses, and from its biome data
 the biomes with `minecraft:gameplay/increased_fire_burnout`. Needs `javac`,
 `java` and `javap` (JDK 25) on `PATH`. Never reads VoxelCraft source; nothing
@@ -131,7 +130,7 @@ def extract(server_path):
             and json.loads(jar.read(name)).get("attributes", {}).get("minecraft:gameplay/increased_fire_burnout")
         )
     fire, lava, wet = {}, [], {}
-    water = {"waterlogged": [], "bucket_pickup": [], "liquid_container": []}
+    waterlogged = []
     connect = {}
     summary = None
     for line in lines:
@@ -145,9 +144,8 @@ def extract(server_path):
             if line.get("wet_ignite") or line.get("wet_burn"):
                 wet[block] = [line["wet_ignite"], line["wet_burn"]]
         elif kind == "water":
-            for key in water:
-                if line[key]:
-                    water[key].append(line["block"])
+            if line["waterlogged"]:
+                waterlogged.append(line["block"])
             if line["simple_waterlogged"] and not line["waterlogged"]:
                 raise ValueError(f"{line['block']}: SimpleWaterloggedBlock without WATERLOGGED")
         elif kind == "connect":
@@ -163,7 +161,7 @@ def extract(server_path):
             "tools/JavaBuildingBlockVectors.java run against the jar after Bootstrap.bootStrap(), for every block "
             "in BuiltInRegistries.BLOCK: FireBlock.getIgniteOdds/getBurnOdds (the maps FireBlock.bootStrap fills) "
             "on the default and waterlogged states and BlockStateBase.ignitedByLava; WATERLOGGED in the state "
-            "definition and SimpleWaterloggedBlock, BucketPickup and LiquidBlockContainer; FenceBlock.connectsTo "
+            "definition; FenceBlock.connectsTo "
             "(oak and nether brick fences), WallBlock.connectsTo (cobblestone wall) and IronBarsBlock.attachsTo "
             "(glass pane) with BlockStateBase.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, side) for "
             "every state",
@@ -175,7 +173,7 @@ def extract(server_path):
         "ignited_by_lava": sorted(lava),
         "fire_rules": rules,
         "increased_fire_burnout": burnout,
-        "water": {k: sorted(v) for k, v in water.items()},
+        "water": {"waterlogged": sorted(waterlogged)},
         "connection_masks": "[oak fence, nether brick fence, cobblestone wall, glass pane]; in each, bit 0: the "
         "neighbour is north of the connector, bit 1 east, bit 2 south, bit 3 west",
         "connect": group(connect),

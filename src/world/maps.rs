@@ -962,25 +962,6 @@ pub fn block_color(b: Block) -> u8 {
         };
     }
     match name {
-        "grass block" | "slime block" => 1,
-        "sand" | "sandstone" | "end stone" | "birch planks" => 2,
-        "lava" | "tnt" | "redstone block" => 4,
-        "ice" | "packed ice" | "blue ice" => 5,
-        "iron block" | "iron door" | "anvil" => 6,
-        "snow" | "snow block" | "white wool" => 8,
-        "clay" => 9,
-        "dirt" | "coarse dirt" | "farmland" | "granite" => 10,
-        "oak planks" | "planks" | "oak log" | "log" | "bookshelf" | "chest" => 13,
-        "quartz block" | "diorite" | "sea lantern" => 14,
-        "gold block" => 30,
-        "diamond block" => 31,
-        "lapis block" => 32,
-        "emerald block" => 33,
-        "podzol" | "spruce planks" => 34,
-        "netherrack" | "nether bricks" | "magma block" => 35,
-        "deepslate" | "cobbled deepslate" => 59,
-        "raw iron block" => 60,
-        "glow lichen" => 61,
         // R7 (GEN-06): the fixture's last null besides the weathering
         // copper above: Java registers wheat with `MapColor.PLANT`.
         "wheat crops" => 7,

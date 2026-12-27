@@ -85,8 +85,6 @@ pub mod t {
     pub const SEA_LANTERN: u16 = TEX + 65;
     pub const SPONGE: u16 = TEX + 66;
     pub const WET_SPONGE: u16 = TEX + 67;
-    /// One to four turtle eggs.
-    pub const TURTLE_EGGS: u16 = TEX + 68;
     /// Coral blocks, dead coral blocks, coral, dead coral, fans, dead fans:
     /// five colours each (tube, brain, bubble, fire, horn).
     pub const CORAL: u16 = TEX + 72;

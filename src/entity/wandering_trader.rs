@@ -638,14 +638,8 @@ mod tests {
         assert_eq!(copy.mobs[0].trader.as_ref().unwrap().despawn, 900.25);
         assert_eq!(copy.mobs[0].villager.as_ref().unwrap().offers, e.mobs[0].villager.as_ref().unwrap().offers);
         assert_eq!(copy.mobs[1].trader.as_ref().unwrap().leader, copy.mobs[0].villager.as_ref().unwrap().id);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![super::super::Target::new(super::super::PlayerId::HOST, DVec3::ZERO, false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        };
+        let ctx =
+            Ctx::overworld(vec![super::super::Target::new(super::super::PlayerId::HOST, DVec3::ZERO, false)], 1.0);
         copy.mobs[0].trader.as_mut().unwrap().despawn = 0.0;
         copy.update(0.05, &w, &ctx);
         assert_eq!(copy.count(MobKind::WanderingTrader), 0);

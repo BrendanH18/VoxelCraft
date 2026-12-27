@@ -3,11 +3,7 @@ use crate::entity::{Target, category::MobCategory};
 use crate::item::Item;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
-use crate::world::{
-    cave_blocks as cb,
-    chunk::ChunkData,
-    terrain::{Dimension, Generator},
-};
+use crate::world::{cave_blocks as cb, chunk::ChunkData, terrain::Generator};
 use std::sync::Arc;
 
 const FLOOR: i32 = 139;
@@ -28,14 +24,7 @@ fn world() -> World {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.,
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.)
 }
 
 fn feet(x: f64, z: f64) -> DVec3 {
@@ -68,7 +57,6 @@ fn attributes_and_registry_match_java() {
     assert_eq!(MobKind::Warden.shape().height, 2.9);
     assert_eq!(MobKind::Warden.category(), MobCategory::Monster);
     assert!(MobKind::Warden.fire_immune() && MobKind::Warden.despawns_in_peaceful());
-    assert!(!MobKind::Warden.spawns_in(Dimension::Overworld));
     assert_eq!(MobKind::Warden.loot(), &[(Item::from_block(cb::SCULK_CATALYST), 1, 1)]);
     assert_eq!(MobKind::Warden.xp(&mut Rng::new(1)), 5);
     assert_eq!(MobKind::Warden.melee().0, 30.0);

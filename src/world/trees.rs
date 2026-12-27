@@ -294,18 +294,15 @@ pub fn tall_birch(ground: IVec3, v: u32, put: Put) {
 }
 
 /// The 2x2 trunk of a dark or pale oak, leaning a little near the top.
-fn thick_trunk(ground: IVec3, height: i32, log: Block, v: u32, put: Put) -> IVec3 {
+fn thick_trunk(ground: IVec3, height: i32, log: Block, v: u32, put: Put) {
     let lean = DIRS[(v >> 3) as usize % 4];
     let bend_at = height - 2 - ((v >> 5) % 2) as i32;
-    let mut top = ground;
     for y in 1..=height {
         let shift = if y > bend_at && (v >> 7) & 1 == 1 { lean } else { IVec3::ZERO };
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             put(ground + shift + IVec3::new(dx, y, dz), log);
         }
-        top = ground + shift + IVec3::Y * y;
     }
-    top
 }
 
 /// A dark oak: a 2x2 trunk under a wide, flat, dense canopy.

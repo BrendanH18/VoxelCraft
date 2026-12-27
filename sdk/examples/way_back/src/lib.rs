@@ -86,6 +86,7 @@ fn pointer(there: Option<(f64, f64)>, level: Level) -> Result<List> {
             Level::Overworld => "In the Overworld".into(),
             Level::Nether => "In the Nether".into(),
             Level::End => "In the End".into(),
+            Level::Custom(_) => format!("In {level}"),
         },
     };
     let words = Label::new(words).at(WIDTH / 2.0, 19).align(Align::Center);

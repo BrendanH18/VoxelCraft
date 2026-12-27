@@ -571,10 +571,8 @@ struct Game {
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
-    /// v1.13 Track 4: every mod's menus, and those waiting for the levels
-    /// to be back in place before they show.
+    /// v1.13 Track 4: every mod's menus.
     mod_menus: voxelcraft::session::menus::ModMenus,
-    waiting_menus: Vec<(crate::entity::PlayerId, u32)>,
     /// v1.6 Track 1: the world's data packs (the built-in data alone for a
     /// LAN guest, which uses the host's).
     data_packs: voxelcraft::datapack::PackManager,

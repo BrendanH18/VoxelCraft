@@ -307,13 +307,7 @@ pub fn axis_placed(block: Block, normal: IVec3) -> Option<Block> {
         return Some(b);
     }
     let s = pillar_state(block.0)?;
-    let axis = if normal.x != 0 {
-        1
-    } else if normal.z != 0 {
-        2
-    } else {
-        0
-    };
+    let axis = super::block::axis_of(normal);
     Some(Block(pillar_on(s.y, axis)))
 }
 
@@ -412,15 +406,6 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
         return poplar::registry(id);
     }
     if let Some(r) = pillar_registry(id) {
-        return Some(r);
-    }
-    if let Some(r) = switches::registry(id) {
-        return Some(r);
-    }
-    if let Some(r) = signs::registry(id) {
-        return Some(r);
-    }
-    if let Some(r) = shelves::registry(id) {
         return Some(r);
     }
     bookshelf::registry(id)

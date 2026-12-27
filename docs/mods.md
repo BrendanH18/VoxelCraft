@@ -244,8 +244,15 @@ The host provides these in module `voxelcraft`:
 | `block_set(level, x, y, z, state) -> i32` | 1 if it changed, 0 if not, -1 where it can't |
 | `random() -> i64` | The mod's own generator, seeded from the world's seed and the mod's id, from the start each time the world opens. Client code's doesn't depend on the world |
 
-`level` is 0 Overworld, 1 Nether, 2 End. State numbers are valid for this
-run only. Save names, never numbers.
+`level` is 0 for the Overworld, 1 for the Nether and 2 for the End. Use
+`world.level_number` to look up a custom level by ID. Level and state numbers
+are valid for this run only. Save names, never numbers.
+
+When updating a Rust mod, add a `Level::Custom(_)` arm to exhaustive
+matches on `Level`. Replace `level as i32` with `level.id()` when storing
+or comparing IDs. For block access, pass the `Level` directly to the SDK's
+`block_get` and `block_set`.
+`Level::ALL` still lists only the three built-in levels.
 
 A call is `{"op": "group.name", ...arguments}`. The reply is `{"ok": value}`
 or `{"error": "text"}`. A wrong argument is an error, never a trap. A bad
@@ -578,7 +585,7 @@ sets the time of the current day. `game.set_weather {weather, ticks?}` takes
 
 ### World, entity and mob operations
 
-Server code only, and all but `world.state_id` need the whole game, so not in
+Server code only, and all but `world.state_id` and `world.level_number` need the whole game, so not in
 `vc_init` or a before event. Each does what the command of the same purpose
 does, by its own code: `/setblock`, `/fill`, `/data`, `/loot spawn`,
 `/summon`, `/teleport`, `/damage`, `/effect`, `/attribute`, `/tag` and
@@ -726,6 +733,18 @@ state in this run of the game. It works at any time, so `vc_init` can ask.
 
 ```json
 {"op": "world.state_id", "block": "minecraft:stone"}
+{"ok": 1}
+```
+
+**`world.level_number`** The number `block_get` and `block_set` use for a level
+in this run of the game. It works at any time, like `world.state_id`.
+
+| Argument | |
+|---|---|
+| `level` | level |
+
+```json
+{"op": "world.level_number", "level": "minecraft:the_nether"}
 {"ok": 1}
 ```
 
@@ -1234,7 +1253,7 @@ On top of that comes what the operation does.
 | Operation | Fuel |
 |---|---|
 | `world.is_loaded` | 100 |
-| `world.block`, `world.light`, `world.state_id` | 2,000 |
+| `world.block`, `world.light`, `world.state_id`, `world.level_number` | 2,000 |
 | `world.biome` | 5,000 |
 | `world.height` | 8,000 |
 | `world.set_block` | 8,000, and 15,000 more with `"destroy"`. Then 200 for each cell its light is worked out at: about 800,000 for a lamp in the open, up to 3,000,000 for a hole in a wide roof and next to nothing for a stone on the ground. `block_set` pays for its light in the same way |

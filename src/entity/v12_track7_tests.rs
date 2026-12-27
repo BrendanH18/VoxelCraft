@@ -61,14 +61,7 @@ fn the_dragons_cry_sounds_in_the_update_its_hit_landed() {
 }
 
 fn no_players() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: Vec::new(),
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 1.0)
 }
 
 /// A pool of water three deep over stone, 9 × 9 round the origin.

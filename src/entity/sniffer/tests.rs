@@ -30,14 +30,7 @@ fn standing(e: &mut Entities) {
     m.on_ground = true;
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: Vec::new(),
-        daylight: 1.,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 1.)
 }
 #[test]
 fn attributes_food_egg_breeding_and_wire_reservation() {
@@ -45,7 +38,6 @@ fn attributes_food_egg_breeding_and_wire_reservation() {
     assert_eq!(MobKind::Sniffer.lan_index(), 71);
     assert_eq!(MobKind::from_lan_index(71), Some(MobKind::Sniffer));
     assert_eq!(MobKind::from_name("sniffer"), Some(MobKind::Sniffer));
-    assert!(!MobKind::Sniffer.spawns_in(Dimension::Overworld));
     assert!(MobKind::Sniffer.loot().is_empty());
     for seed in [Item::TORCHFLOWER_SEEDS, Item::PITCHER_POD] {
         assert!(MobKind::Chicken.breeding_food(seed));

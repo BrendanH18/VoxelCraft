@@ -15,18 +15,11 @@ pub enum Cue {
     BubbleUpwardsInside,
     WhirlpoolAmbient,
     WhirlpoolInside,
-    AnvilUse,
     AnvilLand,
     AnvilDestroy,
-    EnchantmentTableUse,
     GrindstoneUse,
-    SmithingTableUse,
     StonecutterSelectRecipe,
-    StonecutterTakeResult,
     LoomSelectPattern,
-    LoomTakeResult,
-    CartographyTakeResult,
-    BookPut,
     BookPageTurn,
     LightningImpact,
     /// v1.0 second gap round R15c: level event 1502, a redstone torch
@@ -40,23 +33,16 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub const ALL: [Cue; 22] = [
+    pub const ALL: [Cue; 15] = [
         Cue::BubbleUpwardsAmbient,
         Cue::BubbleUpwardsInside,
         Cue::WhirlpoolAmbient,
         Cue::WhirlpoolInside,
-        Cue::AnvilUse,
         Cue::AnvilLand,
         Cue::AnvilDestroy,
-        Cue::EnchantmentTableUse,
         Cue::GrindstoneUse,
-        Cue::SmithingTableUse,
         Cue::StonecutterSelectRecipe,
-        Cue::StonecutterTakeResult,
         Cue::LoomSelectPattern,
-        Cue::LoomTakeResult,
-        Cue::CartographyTakeResult,
-        Cue::BookPut,
         Cue::BookPageTurn,
         Cue::LightningImpact,
         Cue::RedstoneTorchBurnout,
@@ -72,18 +58,11 @@ impl Cue {
             Cue::BubbleUpwardsInside => "block.bubble_column.upwards_inside",
             Cue::WhirlpoolAmbient => "block.bubble_column.whirlpool_ambient",
             Cue::WhirlpoolInside => "block.bubble_column.whirlpool_inside",
-            Cue::AnvilUse => "block.anvil.use",
             Cue::AnvilLand => "block.anvil.land",
             Cue::AnvilDestroy => "block.anvil.destroy",
-            Cue::EnchantmentTableUse => "block.enchantment_table.use",
             Cue::GrindstoneUse => "block.grindstone.use",
-            Cue::SmithingTableUse => "block.smithing_table.use",
             Cue::StonecutterSelectRecipe => "ui.stonecutter.select_recipe",
-            Cue::StonecutterTakeResult => "ui.stonecutter.take_result",
             Cue::LoomSelectPattern => "ui.loom.select_pattern",
-            Cue::LoomTakeResult => "ui.loom.take_result",
-            Cue::CartographyTakeResult => "ui.cartography_table.take_result",
-            Cue::BookPut => "item.book.put",
             Cue::BookPageTurn => "item.book.page_turn",
             Cue::LightningImpact => "entity.lightning_bolt.impact",
             Cue::RedstoneTorchBurnout => "block.redstone_torch.burnout",
@@ -120,12 +99,7 @@ impl Cue {
 pub fn volume_pitch(cue: Cue) -> (f32, (f32, f32)) {
     match cue {
         Cue::AnvilLand => (0.3, (0.9, 1.0)),
-        Cue::AnvilUse
-        | Cue::AnvilDestroy
-        | Cue::GrindstoneUse
-        | Cue::SmithingTableUse
-        | Cue::EnchantmentTableUse
-        | Cue::BookPageTurn => (1.0, (0.9, 1.0)),
+        Cue::AnvilDestroy | Cue::GrindstoneUse | Cue::BookPageTurn => (1.0, (0.9, 1.0)),
         Cue::LightningImpact => (2.0, (0.5, 0.7)),
         // Level event 1502: volume 0.5, pitch `2.6 + (nextFloat -
         // nextFloat) * 0.8`, which `SoundEngine.calculatePitch` clamps to

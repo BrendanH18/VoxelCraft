@@ -34,18 +34,7 @@ pub const fn base(b: Block) -> Option<Block> {
     }
 }
 pub fn placed(b: Block, normal: IVec3) -> Block {
-    base(b).map_or(b, |base| {
-        Block(
-            base.0
-                + if normal.x != 0 {
-                    1
-                } else if normal.z != 0 {
-                    2
-                } else {
-                    0
-                },
-        )
-    })
+    base(b).map_or(b, |base| Block(base.0 + super::block::axis_of(normal)))
 }
 pub fn palette_ids() -> impl Iterator<Item = u16> {
     [FROGSPAWN.0, OCHRE.0, VERDANT.0, PEARLESCENT.0].into_iter()

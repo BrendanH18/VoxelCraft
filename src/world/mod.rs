@@ -822,8 +822,9 @@ pub struct World {
     pub hatched_tadpoles: Vec<(IVec3, u8)>,
     /// Sniffer eggs that cracked (false) or hatched (true); entities spawn and play them.
     pub sniffer_egg_events: Vec<(IVec3, bool)>,
-    /// Dried ghasts that hydrated or hatched; entities spawn and play them.
-    pub dried_ghast_events: Vec<dried_ghast::Hydration>,
+    /// Dried ghasts that hatched: where, and the ghastling's yaw; entities
+    /// spawn and play them.
+    pub dried_ghast_events: Vec<(IVec3, f32)>,
     /// v0.16 Track A: chorus flowers that grew or died; the game plays them.
     pub chorus_events: Vec<end_blocks::ChorusEvent>,
     /// Jukeboxes and their records (see [`jukebox`]).
@@ -1037,6 +1038,16 @@ impl World {
     /// v1.9 Track 2: brittle ice breaking at its last age too.
     pub fn destroy_effects(&mut self, p: IVec3, old: Block) {
         self.destroy_effects_with_sound(p, old, true);
+    }
+
+    /// `old` at `p` lost its support (`Block.updateOrDestroy`): it leaves
+    /// `left` (air, or its water), its drops, `block_destroy` and
+    /// `destroyBlock`'s level event 2001.
+    pub(crate) fn break_unsupported(&mut self, p: IVec3, old: Block, left: Block) {
+        self.edit(p, left, true);
+        self.spill_block(p, old);
+        self.post_destroyed(p, old);
+        self.destroy_effects(p, old);
     }
 
     fn destroy_effects_with_sound(&mut self, p: IVec3, old: Block, sound: bool) {

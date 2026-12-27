@@ -275,9 +275,7 @@ impl Mob {
             }
             let centre = target.as_dvec3() + DVec3::splat(0.5);
             let mut angles = ANGLES;
-            for i in (1..angles.len()).rev() {
-                angles.swap(i, rng.next_int(i as u32 + 1) as usize);
-            }
+            crate::world::loot::shuffle(&mut angles, rng);
             let Some(vector) = angles.iter().find_map(|&a| jump_vector(w, self.pos, centre, a, shape)) else {
                 continue;
             };
@@ -311,14 +309,7 @@ mod tests {
     fn silent_goats_launch_and_land_without_muting_their_neighbours() {
         use crate::entity::{Ctx, Entities, EntityEvent, MobSound, flags::Flag};
         let w = Grid::flat(64);
-        let ctx = Ctx {
-            players: vec![],
-            spawning: false,
-            raining: false,
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![], 1.0);
         let mut e = Entities::new(7);
         let at = DVec3::new(0.5, 64.0, 0.5);
         // Both goats are one tick from launch. The silent one acts second.

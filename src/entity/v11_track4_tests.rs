@@ -67,14 +67,7 @@ fn goats_are_milked_with_their_own_sound_and_kids_and_calves_are_not() {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players,
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 
 fn rabbit(e: &mut Entities, at: DVec3, variant: u8) -> usize {

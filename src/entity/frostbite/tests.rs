@@ -6,7 +6,6 @@ use super::*;
 use crate::entity::equipment::Slot;
 use crate::entity::{Ctx, Entities, EntityEvent, PlayerId, Target};
 use crate::physics::test_util::Grid;
-use crate::world::terrain::Dimension;
 
 const ATTRIBUTES: &str = include_str!("../../../tests/fixtures/java/26.4/default_attributes.json");
 const FIXTURE: &str = include_str!("../../../tests/fixtures/java/26.4/frostbite.json");
@@ -18,14 +17,7 @@ fn snow_world() -> Grid {
 }
 
 fn night(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        spawning: false,
-        daylight: 0.,
-        raining: false,
-        dimension: Dimension::Overworld,
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-    }
+    Ctx::overworld(players, 0.)
 }
 
 #[test]
@@ -328,10 +320,6 @@ fn tags_match_26_4() {
         crate::entity::pets::imitation(MobKind::Frostbite),
         Some(Some(crate::event_cues::Cue::ParrotImitateFrostbite))
     );
-    for b in [Biome::SnowyPlains, Biome::IceSpikes, Biome::FrozenOcean, Biome::FrozenPeaks, Biome::JaggedPeaks] {
-        assert!(spawn_biome(b), "{b:?}");
-    }
-    assert!(!spawn_biome(Biome::Plains) && !spawn_biome(Biome::Taiga));
 }
 
 /// `EntityTypes.FROSTBITE` and the constants of `Frostbite`,

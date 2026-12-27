@@ -19,14 +19,7 @@ impl BlockSource for Air {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players,
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::End,
-    }
+    Ctx { dimension: crate::world::terrain::Dimension::End, ..Ctx::overworld(players, 0.0) }
 }
 
 fn flying() -> Dragon {

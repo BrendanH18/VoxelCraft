@@ -5,7 +5,6 @@ use super::*;
 use crate::{
     entity::{EntityEvent, Target, nether::NetherMob},
     physics::test_util::Grid,
-    simulation::lighting::SpawnLight,
     world::terrain::Dimension,
 };
 
@@ -22,15 +21,14 @@ fn grid() -> Grid {
 /// The host 6 blocks east, the bystander 3 blocks west.
 fn ctx(dimension: Dimension) -> Ctx {
     Ctx {
-        players: vec![
-            Target::new(HOST, DVec3::new(6.5, 1.0, 0.5), true),
-            Target::new(BYSTANDER, DVec3::new(-2.5, 1.0, 0.5), true),
-        ],
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
         dimension,
-        spawn_light: SpawnLight::NIGHT,
+        ..Ctx::overworld(
+            vec![
+                Target::new(HOST, DVec3::new(6.5, 1.0, 0.5), true),
+                Target::new(BYSTANDER, DVec3::new(-2.5, 1.0, 0.5), true),
+            ],
+            0.0,
+        )
     }
 }
 

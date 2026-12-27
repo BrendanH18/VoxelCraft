@@ -20,6 +20,7 @@
 //! `java_variant`), so greedy merging and the 12-byte quad are unchanged.
 
 use crate::world::block::Block;
+use crate::world::offset::block_seed;
 
 /// A variant group: 0 none, else an index of [`GROUPS`] plus one.
 pub type Group = u32;
@@ -89,12 +90,6 @@ pub fn group(b: Block) -> Group {
     }
 }
 
-/// `Mth.getSeed(x, y, z)`.
-pub fn java_seed(x: i32, y: i32, z: i32) -> i64 {
-    let s = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781) ^ i64::from(y);
-    s.wrapping_mul(s).wrapping_mul(42_317_861).wrapping_add(s.wrapping_mul(11)) >> 16
-}
-
 const MULTIPLIER: u64 = 0x5_DEEC_E66D;
 const MASK: u64 = (1 << 48) - 1;
 
@@ -118,14 +113,14 @@ fn next_int_pow2(state: &mut u64, bound: u32) -> u32 {
 /// Java's pick out of `bound` (a power of two) equally weighted variants
 /// at `(x, y, z)`.
 pub fn pick(x: i32, y: i32, z: i32, bound: u32) -> u32 {
-    next_int_pow2(&mut seeded(java_seed(x, y, z)), bound)
+    next_int_pow2(&mut seeded(block_seed(x, y, z)), bound)
 }
 
 /// v1.0 final track F3: the picks of a multipart model whose matching parts
 /// list `bounds` equally weighted models each (fire's): `MultiPartModel`
 /// draws one `nextLong` and reseeds the random with it before every part.
 pub fn multipart_picks<const N: usize>(x: i32, y: i32, z: i32, bounds: [u32; N]) -> [u32; N] {
-    let mut state = seeded(java_seed(x, y, z));
+    let mut state = seeded(block_seed(x, y, z));
     let upper = i64::from(next(&mut state, 32));
     let lower = i64::from(next(&mut state, 32));
     let part = (upper << 32).wrapping_add(lower);
@@ -151,7 +146,7 @@ fn next_int(state: &mut u64, bound: u32) -> u32 {
 }
 
 /// v1.7 Track 3: a random seeded with `seed` (a position's
-/// [`java_seed`], or [`multipart_seed`]) drawing `nextInt(bound)`: a
+/// [`block_seed`], or [`multipart_seed`]) drawing `nextInt(bound)`: a
 /// weighted list's pick (`WeightedList.getRandom`).
 pub fn next_int_seeded(seed: i64, bound: u32) -> u32 {
     next_int(&mut seeded(seed), bound)
@@ -160,7 +155,7 @@ pub fn next_int_seeded(seed: i64, bound: u32) -> u32 {
 /// v1.7 Track 3: the seed `MultiPartModel` reseeds its random with before
 /// each part, drawn from the position's random (`nextLong`).
 pub fn multipart_seed(x: i32, y: i32, z: i32) -> i64 {
-    let mut state = seeded(java_seed(x, y, z));
+    let mut state = seeded(block_seed(x, y, z));
     let upper = i64::from(next(&mut state, 32));
     let lower = i64::from(next(&mut state, 32));
     (upper << 32).wrapping_add(lower)

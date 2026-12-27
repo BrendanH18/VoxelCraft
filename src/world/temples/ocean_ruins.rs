@@ -40,8 +40,7 @@ pub(super) fn structure_seed(g: &Generator, centre: IVec2) -> u64 {
 }
 /// `Mth.getSeed(pos)`, the positional fork's seed.
 pub(in crate::world) fn position_seed(at: IVec3) -> u64 {
-    let s = i64::from(at.x.wrapping_mul(3_129_871)) ^ i64::from(at.z).wrapping_mul(116_129_781) ^ i64::from(at.y);
-    (s.wrapping_mul(s).wrapping_mul(42_317_861).wrapping_add(s.wrapping_mul(11)) >> 16) as u64
+    crate::world::offset::block_seed(at.x, at.y, at.z) as u64
 }
 fn range(r: &mut JavaRandom, lo: i32, hi: i32) -> i32 {
     lo + r.next_bounded(hi - lo + 1)

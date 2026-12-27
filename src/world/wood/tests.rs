@@ -218,7 +218,8 @@ fn switch_families_mirror_oak_or_stone_and_round_trip() {
             assert_eq!(twin.drop(), Some(Item::from_block(twin.base())), "{}", twin.name());
             assert_eq!(twin.hardness(), Block(o).hardness());
             assert_eq!(twin.kind(), RenderKind::Shaped);
-            assert!(twin.name().starts_with(switches::family_name(f)), "{}", twin.name());
+            let button = switches::button(f).name();
+            assert!(twin.name().starts_with(button.strip_suffix(" button").unwrap()), "{}", twin.name());
         }
         // Trapdoors have waterlogged twins; buttons and plates don't.
         if !stone {

@@ -409,11 +409,11 @@ impl Screen<'_> {
     /// item at a time (`PaymentSlot.getMaxStackSize`), the power buttons
     /// choose, Done sends the choice (`ServerboundSetBeaconPacket`) and both
     /// Done and Cancel close the screen.
-    pub(super) fn beacon_click(&mut self, pos: glam::IVec3, slot: SlotRef, right: bool) -> bool {
+    pub(super) fn beacon_click(&mut self, pos: glam::IVec3, slot: SlotRef) -> bool {
         let levels = self.world.beacon(pos).map_or(0, |b| b.levels);
         match slot {
             SlotRef::BeaconPayment => {
-                let (held, cursor) = payment_click(self.session.work[0], self.session.inventory.cursor, right);
+                let (held, cursor) = payment_click(self.session.work[0], self.session.inventory.cursor);
                 self.session.work[0] = held;
                 self.session.inventory.cursor = cursor;
             }
@@ -440,7 +440,6 @@ impl Screen<'_> {
 pub(super) fn payment_click(
     held: Option<voxelcraft::inventory::Stack>,
     cursor: Option<voxelcraft::inventory::Stack>,
-    right: bool,
 ) -> (Option<voxelcraft::inventory::Stack>, Option<voxelcraft::inventory::Stack>) {
     match (held, cursor) {
         // Put one payment item in.
@@ -457,7 +456,6 @@ pub(super) fn payment_click(
         (Some(h), Some(c)) if c.count == 1 && beacon::is_payment(c.item) && !h.stacks_with(&c) => (Some(c), Some(h)),
         // Add it back onto a matching cursor stack.
         (Some(h), Some(mut c)) if h.stacks_with(&c) && c.count < c.max() => {
-            let _ = right;
             c.count += 1;
             (None, Some(c))
         }

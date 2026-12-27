@@ -161,6 +161,16 @@ impl Mob {
             .is_some_and(|(_, v)| v.alive && v.pos.y + v.eye > eye + f64::from(self.height_offset));
     }
 
+    /// `Blaze.aiStep`: one tick in 24 the client plays `BLAZE_BURN` half a
+    /// block off its feet (`1 + r`, `0.3 + r × 0.7`), from its own sound
+    /// stream.
+    pub(super) fn blaze_burn_sound(&mut self, events: &mut Vec<EntityEvent>) {
+        if self.sound_roll(24) == 0 {
+            let sound = MobSound::Event(crate::event_cues::Cue::BlazeBurn);
+            events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::splat(0.5) });
+        }
+    }
+
     /// `MoveTowardsRestrictionGoal.canUse`: outside its home, a
     /// `DefaultRandomPos.getPosTowards(16, 7, home's bottom centre, PI/2)`
     /// spot it can path to (`start` walks it at 1.0). A blaze has a home

@@ -206,7 +206,7 @@ impl Entities {
         let by = by.into();
         let (mut room, mut any) = (inventory.clone(), false);
         for item in &mut self.items {
-            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(Some(by)) {
+            if item.pickup_delay > 0.0 || !item.touches_player(feet) || !item.allows_pickup(by) {
                 continue;
             }
             let before = room.clone();
@@ -759,11 +759,7 @@ mod tests {
         e.prime_tnt(IVec3::new(5, 11, 12), false, None);
         let ctx = Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, at(3.0, -4.0), false)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
+            ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at(3.0, -4.0), false)], 0.0)
         };
         let mut log = Vec::new();
         for tick in 0..400 {

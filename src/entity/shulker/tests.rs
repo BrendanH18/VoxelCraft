@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     entity::{Target, mob::goals},
     physics::test_util::Grid,
-    simulation::{effects::Effect, lighting::SpawnLight},
+    simulation::effects::Effect,
     world::terrain::Dimension,
 };
 use serde_json::Value;
@@ -13,14 +13,7 @@ fn facts() -> Value {
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        spawn_light: SpawnLight::NIGHT,
-        players,
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::End,
-    }
+    Ctx { dimension: Dimension::End, ..Ctx::overworld(players, 0.0) }
 }
 
 /// A shulker on the floor of a flat grid (floor at y 10).
@@ -56,7 +49,7 @@ fn registration_constants_and_loot_match_java() {
     assert_eq!(kind, MobKind::Shulker);
     assert_eq!(MobKind::from_lan_index(kind.lan_index()), Some(kind));
     assert_eq!(kind.max_health(), MAX_HEALTH);
-    assert!(kind.is_hostile() && !kind.spawns_in(Dimension::End) && !kind.spawns_in(Dimension::Overworld));
+    assert!(kind.is_hostile());
     let mut rng = super::super::Rng::new(3);
     assert_eq!(kind.xp(&mut rng), EXPERIENCE);
     let _ = goals::movement_speed;

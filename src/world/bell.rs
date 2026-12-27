@@ -170,11 +170,7 @@ impl World {
             let Some(b) = self.get_block(at).filter(|b| b.base() == Block::BELL) else { continue };
             match super::bell_states::updated(b, at, -d, |c| self.get_block(c)) {
                 None => {
-                    self.edit(at, Block::AIR, true);
-                    self.spill_block(at, b);
-                    self.post_destroyed(at, b);
-                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                    self.destroy_effects(at, b);
+                    self.break_unsupported(at, b, Block::AIR);
                 }
                 Some(n) if n != b => {
                     self.edit(at, n, true);

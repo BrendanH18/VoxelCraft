@@ -156,10 +156,6 @@ impl Registry {
         self.tags.get(id).map_or(&[], Vec::as_slice)
     }
 
-    pub fn tag_ids(&self) -> impl Iterator<Item = &str> {
-        self.tags.keys().map(String::as_str)
-    }
-
     /// A reference's dialog (`None` for an id the registry lacks).
     pub fn resolve(&self, r: &DialogRef) -> Option<Arc<Dialog>> {
         match r {

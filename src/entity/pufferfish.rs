@@ -205,17 +205,9 @@ impl Entities {
 mod tests {
     use super::*;
     use crate::entity::{Entities, Target};
-    use crate::world::terrain::Dimension;
 
     fn ctx(p: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId(7), p, true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId(7), p, true)], 1.0)
     }
 
     fn cues(events: &[EntityEvent]) -> Vec<Cue> {

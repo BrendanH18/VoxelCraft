@@ -1996,7 +1996,7 @@ pub(super) mod tests {
         let starts = ["Unknown or incomplete command", "The nearest"];
         let reply = guest_reply(&mut game, &mut client, "/locate structure village", &starts);
         assert!(reply.starts_with("Unknown or incomplete command"), "{reply}");
-        assert!(!reply.is_active());
+        assert!(reply.runs().iter().all(|r| r.style.click.is_none()));
         game.run_console_command("op Alex");
         // The guest receives the clickable span over the socket. A click
         // replaces the draft without running the command or asking to run it.

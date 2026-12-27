@@ -50,14 +50,7 @@ fn world() -> Habitat {
     Habitat { grid: Grid::flat(1), ticking: true, light: 15, biome: Biome::Savanna }
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 1.0, 0.5), true)],
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 1.0, 0.5), true)], 1.0)
 }
 fn arm(e: &mut Entities) {
     e.spawn(MobKind::Armadillo, DVec3::new(0.5, 1.0, 0.5));

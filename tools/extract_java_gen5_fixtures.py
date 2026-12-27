@@ -2,20 +2,14 @@
 """Extract the generation 5 Overworld facts of v0.16 Track D.
 
 Reads the pinned official Java 26.3 server artifact and writes the data
-VoxelCraft's poplar trees, dappled forests, sulfur caves and nether gold
-ore follow:
+VoxelCraft's poplar trees, dappled forests and sulfur caves follow:
 
 - the three poplar tree features (`orange_poplar`, `red_poplar`,
   `yellow_poplar`) and their `_leaf_litter` variants: trunk and foliage
   placer parameters, decorators and the leaf provider;
 - `fallen_poplar_tree`: log length and decorators;
 - `trees_dappled_forest`: the weighted selector and its placement count;
-- `patch_red_shrub`: count and spread;
-- the `dappled_forest` and `sulfur_caves` biomes: temperature, downfall,
-  colours, feature lists and spawn settings;
-- `sulfur_cave_bands` thresholds and the `sulfur_cave_gradient` noise;
-- the `sulfur_spike`, `sulfur_spike_cluster` and `sulfur_pool` placements;
-- `ore_gold_nether` and `ore_gold_deltas`.
+- `sulfur_cave_bands` thresholds.
 
 Facts only: no Mojang template or texture is copied.
 """
@@ -57,17 +51,6 @@ def tree_facts(tree):
     }
 
 
-def biome_facts(biome):
-    spawns = biome["attributes"]["minecraft:gameplay/natural_mob_spawns"]["argument"]["spawns_by_category"]
-    return {
-        "temperature": biome["temperature"],
-        "downfall": biome["downfall"],
-        "effects": biome["effects"],
-        "features": biome["features"],
-        "spawns": spawns,
-    }
-
-
 def extract(server):
     data = server.read_bytes()
     if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
@@ -87,7 +70,6 @@ def extract(server):
         fallen = read("feature/fallen_poplar_tree.json")
         selector = read("feature/trees_dappled_forest.json")
         placed_trees = read("placed_feature/trees_dappled_forest.json")
-        shrub = read("placed_feature/patch_red_shrub.json")
         bands = read("material_rule/overworld/sulfur_cave_bands.json")
         return {
             "reference": {
@@ -97,12 +79,7 @@ def extract(server):
                     "data/minecraft/worldgen/feature/{orange,red,yellow}_poplar{,_leaf_litter}.json",
                     "data/minecraft/worldgen/feature/fallen_poplar_tree.json",
                     "data/minecraft/worldgen/{feature,placed_feature}/trees_dappled_forest.json",
-                    "data/minecraft/worldgen/placed_feature/patch_red_shrub.json",
-                    "data/minecraft/worldgen/biome/{dappled_forest,sulfur_caves}.json",
                     "data/minecraft/worldgen/material_rule/overworld/sulfur_cave_bands.json",
-                    "data/minecraft/worldgen/noise/sulfur_cave_gradient.json",
-                    "data/minecraft/worldgen/placed_feature/{sulfur_spike,sulfur_spike_cluster,sulfur_pool}.json",
-                    "data/minecraft/worldgen/placed_feature/ore_gold_{nether,deltas}.json",
                 ],
             },
             "poplar_trees": trees,
@@ -115,10 +92,6 @@ def extract(server):
                 "selector": [{"feature": e["data"], "weight": e["weight"]} for e in selector["features"]],
                 "count": next(p["count"] for p in placed_trees["placement"] if p["type"] == "count"),
             },
-            "patch_red_shrub": {
-                "count": next(p["count"] for p in shrub["placement"] if p["type"] == "count"),
-            },
-            "biomes": {name: biome_facts(read(f"biome/{name}.json")) for name in ["dappled_forest", "sulfur_caves"]},
             "sulfur_cave_bands": [
                 {
                     "block": r["then_run"]["result_state"],
@@ -127,18 +100,6 @@ def extract(server):
                 }
                 for r in bands["sequence"]
             ],
-            "sulfur_cave_gradient": read("noise/sulfur_cave_gradient.json"),
-            "placements": {
-                name: read(f"placed_feature/{name}.json")["placement"]
-                for name in [
-                    "sulfur_spike",
-                    "sulfur_spike_cluster",
-                    "sulfur_pool",
-                    "ore_gold_nether",
-                    "ore_gold_deltas",
-                ]
-            },
-            "ore_nether_gold": read("feature/ore_nether_gold.json"),
         }
 
 

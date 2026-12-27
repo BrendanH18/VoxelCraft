@@ -118,23 +118,16 @@ fn chunk16(p: IVec3) -> IVec2 {
 /// .at(chunk.getWorldPosition())`, over the world's Xoroshiro factory.
 pub(in crate::world) fn region_random(seed: u64, chunk: IVec2) -> crate::world::loot::Xoroshiro {
     use crate::world::loot::Xoroshiro;
-    // `RandomSupport.mixStafford13`.
-    let mix = |mut z: u64| {
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    };
     // `new XoroshiroRandomSource(seed).forkPositional()`
     // (`upgradeSeedTo128bit`, then two longs).
-    let lo = seed ^ 0x6a09_e667_f3bc_c909;
-    let mut base = Xoroshiro::from_state(mix(lo), mix(lo.wrapping_add(0x9e37_79b9_7f4a_7c15)));
+    let mut base = Xoroshiro::sequence_of(seed, None);
     let (lo, hi) = (base.next_long(), base.next_long());
     // `fromHashOf(name)`: the name's MD5 against the factory's seed.
     let (a, b) = crate::world::loot::md5_longs("minecraft:worldgen_region_random");
     let mut named = Xoroshiro::from_state(a ^ lo, b ^ hi);
     // `.forkPositional().at(x, 0, z)`.
     let (plo, phi) = (named.next_long(), named.next_long());
-    let at = crate::world::potent_sulfur::mth_seed(IVec3::new(chunk.x * 16, 0, chunk.y * 16));
+    let at = crate::world::offset::block_seed(chunk.x * 16, 0, chunk.y * 16);
     Xoroshiro::from_state(at as u64 ^ plo, phi)
 }
 

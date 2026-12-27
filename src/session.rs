@@ -528,69 +528,10 @@ impl PlayerSession {
     }
 
     pub fn new(id: PlayerId, pos: DVec3) -> Self {
-        Self {
-            id,
-            profile_uuid: Default::default(),
-            player: {
-                // R18: stuck arrows and stingers are placed by the player's id.
-                let mut player = Player::new(pos);
-                player.stuck.seed = i64::from(id.0);
-                player
-            },
-            inventory: Inventory::default(),
-            vitals: Vitals::default(),
-            mode: GameMode::Survival,
-            mods: Default::default(),
-            clicks: Default::default(),
-            work: [None; 3],
-            work_choice: None,
-            work_input: None,
-            sleeping: None,
-            sleep_spot: None,
-            waking: 0,
-            spawn_bed: None,
-            spawn_point: None,
-            spawn_dimension: None,
-            spawn_angle: [0.0; 2],
-            respawn_pitch: 0.0,
-            spawn_anchor: None,
-            last_death: None,
-            death_recorded: false,
-            stalactite: 0.0,
-            protected_spawn: None,
-            ender: Default::default(),
-            respawns: 0,
-            death_credit: None,
-            combat: Default::default(),
-            ranged: Default::default(),
-            consumption: Default::default(),
-            brushing: Default::default(),
-            bundle_use: Default::default(),
-            hands: Default::default(),
-            components: Default::default(),
-            mining: Default::default(),
-            weapons: Default::default(),
-            frost_last: None,
-            frost_level: 0,
-            soul_ticks: 0,
-            raid_omen_pos: None,
-            stats: Default::default(),
-            death_counted: false,
-            ridden: None,
-            tags: Default::default(),
-            operator: false,
-            sign_click: None,
-            advancements: Default::default(),
-            events: Vec::new(),
-            reports_seen: events::Reports::now(),
-            watch: Default::default(),
-            recipe_book: Default::default(),
-            anvil_name: None,
-            menu: None,
-            shoulders: Default::default(),
-            camera: None,
-            waypoint_icon: Default::default(),
-        }
+        // R18: stuck arrows and stingers are placed by the player's id.
+        let mut player = Player::new(pos);
+        player.stuck.seed = i64::from(id.0);
+        Self::from_parts(id, player, Inventory::default(), Vitals::default(), GameMode::Survival)
     }
 
     pub fn from_parts(id: PlayerId, player: Player, inventory: Inventory, vitals: Vitals, mode: GameMode) -> Self {

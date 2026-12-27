@@ -6,8 +6,7 @@ use crate::{
     entity::{Target, category::MobCategory},
     inventory::Inventory,
     physics::test_util::Grid,
-    simulation::lighting::SpawnLight,
-    world::{block::Block, dried_ghast, terrain::Dimension},
+    world::{block::Block, dried_ghast},
 };
 use serde_json::Value;
 
@@ -18,14 +17,7 @@ fn num(v: &Value) -> f64 {
     v.as_f64().unwrap_or_else(|| panic!("not a number: {v}"))
 }
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 1.0,
-        spawn_light: SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 1.0)
 }
 fn adult(e: &mut Entities, pos: DVec3) -> usize {
     e.spawn(MobKind::HappyGhast, pos);

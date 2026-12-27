@@ -1,6 +1,5 @@
 //! Water creatures and structure residents. Timers are in seconds; bucket
 //! components and one-time population markers survive save/load.
-use super::mob::Ai;
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, Rng};
 #[cfg(test)]
 use crate::world::{
@@ -211,8 +210,6 @@ pub(super) fn upkeep(m: &mut Mob, dt: f32) -> bool {
     false
 }
 
-/// `RandomStrollGoal.canUse` on the selector's full update: not idle for
-/// 100 ticks, and a one in `reducedTickDelay(interval)` roll.
 impl Mob {
     /// R18: a guardian's `getAttackAnimationScale(0)` while its beam
     /// charges (`clientSideAttackTime / getAttackDuration`, the charge so
@@ -236,20 +233,6 @@ impl Mob {
     }
 }
 
-fn stroll_roll(m: &Mob, rng: &mut Rng, interval: u32) -> bool {
-    m.idle < 5.0 && rng.next_int(interval.div_ceil(2)) == 0
-}
-
-/// Walk to `cell` (`moveTo(x, y, z, speed)`, within a block) and mark the
-/// stroll as running.
-fn start_stroll<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, cell: IVec3, speed: f64) {
-    if m.walk_to(w, cell, 1, speed, false) {
-        m.ai = Ai::Wander;
-        m.ai_timer = 30.0;
-        m.path_move = true;
-    }
-}
-
 /// The movement goals of swimmers with no running table goal, steering by
 /// navigation into their `MoveControl` (`mob::swim`):
 ///
@@ -261,7 +244,6 @@ fn start_stroll<W: MobWorld + ?Sized>(m: &mut Mob, w: &W, cell: IVec3, speed: f6
 /// Returns the ground steering for axolotls on land.
 pub(super) fn steer<W: MobWorld + ?Sized>(
     m: &mut Mob,
-    dt: f32,
     w: &W,
     ctx: &Ctx,
     rng: &mut Rng,
@@ -283,32 +265,6 @@ pub(super) fn steer<W: MobWorld + ?Sized>(
     }
     if m.kind == MobKind::Dolphin {
         return m.dolphin_steer(w, ctx, rng, events, full);
-    }
-    if m.ai == Ai::Panic {
-        m.ai = Ai::Idle;
-    }
-    if m.ai == Ai::Wander && m.path_move {
-        let s = m.stroll_speed();
-        match m.follow_path(w, s, false) {
-            Some(dir) if m.ai_timer > 0.0 => {
-                m.ai_timer -= dt;
-                return (Some(dir), s);
-            }
-            _ => {
-                m.ai = Ai::Idle;
-                m.path_move = false;
-                m.stop_navigation();
-            }
-        }
-    }
-    if m.ai == Ai::Idle
-        && full
-        && stroll_roll(m, rng, 40)
-        && let Some(p) = m.swimmable_pos(w, ctx, rng, 10, 7)
-    {
-        let s = m.stroll_speed();
-        start_stroll(m, w, p, s);
-        return (m.follow_path(w, s, false), s);
     }
     (None, 0.0)
 }
@@ -922,14 +878,7 @@ mod tests {
         w
     }
     fn ctx(p: DVec3) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId(7), p, true)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId(7), p, true)], 1.0)
     }
     #[test]
     fn swimming_fish_stay_in_the_water() {
@@ -1018,7 +967,7 @@ mod tests {
         assert_eq!(e.mobs[0].aquatic.as_ref().unwrap().school, 2);
         assert_eq!(e.mobs[3].aquatic.as_ref().unwrap().prey.unwrap().0, e.mobs[0].uid);
         let mut events = vec![];
-        steer(&mut e.mobs[3], 0.05, &w, &ctx(DVec3::ZERO), &mut Rng::new(1), &mut events);
+        steer(&mut e.mobs[3], &w, &ctx(DVec3::ZERO), &mut Rng::new(1), &mut events);
         assert!(events.iter().any(|e| matches!(e, EntityEvent::MobHit { damage: 2.0, .. })));
     }
 
@@ -1312,10 +1261,6 @@ mod tests {
         e.grow_turtles(2.0);
         assert!(e.mobs.iter().all(|m| !m.baby));
         assert_eq!(e.items.iter().filter(|i| i.stack.item == Item::TURTLE_SCUTE).count(), 2);
-        assert!(crate::entity::can_spawn_on(MobKind::Turtle, Block::SAND, 1.0));
-        assert!(!crate::entity::can_spawn_on(MobKind::Turtle, Block::GRASS, 1.0));
-        assert!(MobKind::Turtle.biome_chance(crate::world::terrain::Biome::Beach) > 0.0);
-        assert_eq!(MobKind::Turtle.biome_chance(crate::world::terrain::Biome::Plains), 0.0);
     }
 
     /// Timing for a busy ocean and a Nether sky (`cargo test --release --lib

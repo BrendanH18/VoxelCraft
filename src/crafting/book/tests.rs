@@ -18,7 +18,10 @@ fn ids_are_sorted_unique_and_round_trip() {
 #[test]
 fn every_shown_category_belongs_to_one_book_and_tab() {
     for r in recipes() {
-        let book = r.book().unwrap_or_else(|| panic!("{} has no book", r.id.name()));
+        let book = BookType::ALL
+            .into_iter()
+            .find(|b| b.categories().contains(&r.category))
+            .unwrap_or_else(|| panic!("{} has no book", r.id.name()));
         assert!(book.tabs().iter().any(|t| t.category == Some(r.category)), "{}", r.id.name());
         assert_eq!(r.kind.is_crafting(), book == BookType::Crafting, "{}", r.id.name());
     }

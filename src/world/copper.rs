@@ -818,13 +818,7 @@ pub fn placed(raw: Block, ctx: &PlaceContext, get: impl Fn(IVec3) -> Option<Bloc
         Family::Rod => Some(Some(encode(Copper { local: rod_local(ctx.face), ..c }))),
         // `RotatedPillarBlock`: along the clicked face's axis.
         Family::Chain => {
-            let axis = if ctx.face.x != 0 {
-                1
-            } else if ctx.face.z != 0 {
-                2
-            } else {
-                0
-            };
+            let axis = super::block::axis_of(ctx.face);
             Some(Some(encode(Copper { local: axis, ..c })))
         }
         // `ChestBlock.getStateForPlacement` (`double_chest::placed`).
@@ -853,24 +847,6 @@ fn pointing(bx: Box16, dir: IVec3) -> Box16 {
     }
 }
 
-/// A box drawn for a wall torch facing south (on a wall to its north),
-/// turned to `facing` (see `shape::Box16::turned`).
-fn turned(bx: Box16, facing: Facing) -> Box16 {
-    let turns = match facing {
-        Facing::South => 0,
-        Facing::West => 1,
-        Facing::North => 2,
-        Facing::East => 3,
-    };
-    let mut out = bx;
-    for _ in 0..turns {
-        let (min, max) = (out.min, out.max);
-        out.min = [16 - max[2], min[1], min[0]];
-        out.max = [16 - min[2], max[1], max[0]];
-    }
-    out
-}
-
 /// Visible boxes of the `Shaped::Custom` copper states.
 pub fn boxes(b: Block, out: &mut Boxes) {
     let Some(c) = state(b) else { return };
@@ -890,8 +866,8 @@ pub fn boxes(b: Block, out: &mut Boxes) {
         // A stick against the wall and its head, like the redstone wall torch.
         Family::Torch if c.local > 0 => {
             let facing = Facing::ALL[(c.local - 1) as usize];
-            out.push(turned(b16([7, 3, 1], [9, 11, 3]), facing));
-            out.push(turned(b16([6, 10, 0], [10, 13, 4]), facing));
+            out.push(b16([7, 3, 1], [9, 11, 3]).turned(facing));
+            out.push(b16([6, 10, 0], [10, 13, 4]).turned(facing));
         }
         _ => {}
     }
@@ -918,9 +894,7 @@ pub fn outline(b: Block) -> Option<Boxes> {
     match c.family {
         Family::Rod => Some(Boxes::from_box(pointing(b16([6, 0, 6], [10, 16, 10]), rod_direction(c.local)))),
         Family::Torch if c.local == 0 => Some(Boxes::from_box(b16([6, 0, 6], [10, 10, 10]))),
-        Family::Torch => {
-            Some(Boxes::from_box(turned(b16([5, 3, 0], [11, 13, 5]), Facing::ALL[(c.local - 1) as usize])))
-        }
+        Family::Torch => Some(Boxes::from_box(b16([5, 3, 0], [11, 13, 5]).turned(Facing::ALL[(c.local - 1) as usize]))),
         _ => None,
     }
 }
@@ -1108,11 +1082,7 @@ impl World {
         if let Some(lantern) = self.get_block(below).filter(|&l| of(l, Family::Lantern).is_some_and(|c| c.local >= 2))
             && !ms::supports_center(here, IVec3::NEG_Y)
         {
-            self.edit(below, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
-            self.spill_block(below, lantern);
-            self.post_destroyed(below, lantern);
-            // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-            self.destroy_effects(below, lantern);
+            self.break_unsupported(below, lantern, if lantern.is_waterlogged() { Block::WATER } else { Block::AIR });
         }
         for f in Facing::ALL {
             let at = p + f.offset();
@@ -1120,11 +1090,7 @@ impl World {
                 && state(torch).is_some_and(|c| Facing::ALL[(c.local - 1) as usize] == f)
                 && !ms::face_sturdy(here, f.offset())
             {
-                self.edit(at, Block::AIR, true);
-                self.spill_block(at, torch);
-                self.post_destroyed(at, torch);
-                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
-                self.destroy_effects(at, torch);
+                self.break_unsupported(at, torch, Block::AIR);
             }
         }
     }

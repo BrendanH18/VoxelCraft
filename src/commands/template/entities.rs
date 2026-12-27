@@ -3,7 +3,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{EntityInfo, Mirror, Rotation, Server, Target, TemplateCmd, transform, wrap_degrees};
+use super::{EntityInfo, Mirror, Rotation, Server, Target, TemplateCmd, transform};
 use crate::commands::carts;
 use crate::entity::custom::{Summoned, full_id};
 use crate::entity::decor::Kind;
@@ -11,6 +11,7 @@ use crate::entity::minecart::CartKind;
 use crate::entity::objects::Object;
 use crate::entity::passing::Passing;
 use crate::entity::targets::Key;
+use crate::knockback::wrap_degrees;
 use crate::nbt::{Compound, Tag};
 
 pub(super) fn capture(server: &Server<'_>, level: usize, key: Key, origin: IVec3, pos: DVec3) -> Option<EntityInfo> {

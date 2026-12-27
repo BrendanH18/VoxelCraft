@@ -506,12 +506,8 @@ pub fn stand_slot(stack: &Stack) -> Option<ArmorPiece> {
     stack.wear_slot_of("armor_stand")
 }
 
-/// `ArmorStand.getClickedSlot` for a stand of normal size: the slot whose
-/// height band `y` (above the feet) falls in, among the filled ones.
-pub fn clicked_slot(armor: &[Option<Stack>; 4], y: f64) -> Option<ArmorPiece> {
-    clicked_slot_at(armor, y, false)
-}
-
+/// `ArmorStand.getClickedSlot`: the slot whose height band `y` (above the
+/// feet) falls in, among the filled ones.
 fn clicked_slot_at(armor: &[Option<Stack>; 4], y: f64, small: bool) -> Option<ArmorPiece> {
     let has = |p: ArmorPiece| armor[p as usize].is_some();
     let feet = if small { 0.1..0.9 } else { 0.1..0.55 };

@@ -128,14 +128,7 @@ fn nothing_but_a_kill_hurts_them_and_they_stay_so() {
 /// A world whose chunks all run, a survival player standing among the grid.
 fn running() -> (crate::physics::test_util::Grid, Ctx) {
     let player = Target::new(PlayerId::HOST, DVec3::new(-26.0, 70.0, -44.0), false);
-    let ctx = Ctx {
-        players: vec![player],
-        daylight: 1.0,
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(vec![player], 1.0);
     (crate::physics::test_util::Grid::flat(1), ctx)
 }
 

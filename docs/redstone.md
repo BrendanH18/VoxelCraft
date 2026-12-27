@@ -545,8 +545,7 @@ Hoppers and droppers fill the first enabled slot that is empty or holds a
 stack no smaller than every later enabled slot's stack of the same item
 (`canPlaceItem`), which spreads items smallest stack first. Comparators
 read the number of slots that are filled or disabled. Every face reaches
-all nine slots; `world::crafter::slots_for_face` is the seam for sided
-transfers. The screen (desktop and controller) shows the grid with
+all nine slots. The screen (desktop and controller) shows the grid with
 disabled slots covered, the powered indicator and the crafting preview;
 clicking an empty slot with an empty cursor turns it off, clicking a
 disabled slot turns it on (and places the held stack). CLI agents use

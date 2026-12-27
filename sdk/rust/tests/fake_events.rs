@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use voxelcraft_mod::event::*;
 use voxelcraft_mod::testing::Game;
-use voxelcraft_mod::{Answer, BlockPos, Face, Hand, Handlers, Item, Level, Result, Uuid, Value, Vec3, info, json};
+use voxelcraft_mod::{
+    Answer, BlockPos, Face, Hand, Handlers, Item, Level, Result, State, Uuid, Value, Vec3, block_get, block_set, info,
+    json,
+};
 
 /// Every type there is, by what it can be given to.
 macro_rules! every_event {
@@ -223,4 +226,35 @@ fn a_mod_hears_what_it_named() {
     click["sneaking"] = json!(true);
     assert_eq!(game.send(click), Answer::Cancel);
     assert_eq!(game.log(), ["after 7"]);
+}
+
+/// A level a data pack or a player made (`docs/custom-dimensions.md`).
+#[test]
+fn a_custom_level_is_a_level_like_any_other() {
+    const ROOMS: &str = "workshop:rooms/blue_floor";
+    const ALEX: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+    fn guard(on: &mut Handlers) -> Result {
+        on.before(|_, _: &BlockBroken| Answer::Cancel);
+        on.event(|_, e: PlayerJoin| info!("{} joined {}", e.name, e.level));
+        Ok(())
+    }
+    let mut game = Game::server(guard);
+    let dirt = json!({"id": "minecraft:dirt", "properties": {}});
+    let answer = game.send(json!({"event": "before.block.broken", "tick": 17, "block": dirt, "level": ROOMS,
+        "player": ALEX, "pos": [3, 200, 10], "tool": null}));
+    assert_eq!(answer, Answer::Cancel);
+    game.send(json!({"event": "player.join", "player": ALEX, "name": "Alex", "level": ROOMS, "pos": [1.5, 64, -3.25]}));
+    assert_eq!(game.log(), [format!("Alex joined {ROOMS}")]);
+
+    let rooms: Level = ROOMS.parse().unwrap();
+    assert_eq!((rooms.id(), json!(rooms)), (ROOMS, json!(ROOMS)));
+    assert_eq!(serde_json::from_value::<Level>(json!(ROOMS)).unwrap(), rooms);
+    assert_eq!("minecraft:the_end".parse::<Level>().unwrap(), Level::End);
+    assert!("nowhere".parse::<Level>().is_err());
+
+    let (here, other) = (BlockPos::new(1, 2, 3), "workshop:attic".parse::<Level>().unwrap());
+    game.put_block(rooms, here, State(5));
+    assert_eq!(block_set(rooms, here, State(6)), Some(true));
+    assert_eq!((block_get(rooms, here), block_get(other, here)), (Some(State(6)), None));
+    assert_eq!(block_get(Level::Overworld, here), None);
 }

@@ -64,8 +64,3 @@ pub fn of(item: Item) -> Option<&'static Definition> {
     }
     super::read(|all| all.iter().find(|d| d.links.egg.get() == Some(&item)).copied())
 }
-
-/// The item [`connect`] gave a custom mob's egg.
-pub fn item(mob: &Definition) -> Option<Item> {
-    mob.links.egg.get().copied()
-}

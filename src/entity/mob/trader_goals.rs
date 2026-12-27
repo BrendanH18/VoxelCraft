@@ -237,17 +237,9 @@ mod tests {
     use crate::entity::{Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
     use crate::physics::test_util::Grid;
     use crate::simulation::lighting::SpawnLight;
-    use crate::world::terrain::Dimension;
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            players,
-            daylight: 1.0,
-            spawn_light: SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(players, 1.0)
     }
 
     fn trader(e: &mut Entities, pos: DVec3) -> usize {

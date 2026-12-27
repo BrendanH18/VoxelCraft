@@ -10,11 +10,10 @@ use crate::entity::nether::Weapon;
 use crate::entity::{Ctx, Entities, EntityEvent, PlayerId, Target};
 use crate::item::Tier;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, dimension: Dimension) -> Ctx {
-    Ctx { players, daylight: 0.0, spawn_light: SpawnLight::NIGHT, spawning: false, raining: false, dimension }
+    Ctx { dimension, ..Ctx::overworld(players, 0.0) }
 }
 
 fn iron_spear() -> crate::inventory::Stack {

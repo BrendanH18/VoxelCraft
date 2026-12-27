@@ -14,6 +14,7 @@ use glam::{DVec3, IVec3};
 
 use super::crystal::{Blow as CrystalBlow, Crystals, Destroyed};
 use super::{Ctx, EntityEvent, MobSound, PlayerId, Rng, Target};
+use crate::knockback::wrap_degrees;
 use crate::physics::{self, BlockSource};
 use crate::world::block::Block;
 use crate::world::end::{EndGen, Pillar};
@@ -1791,18 +1792,6 @@ fn part_center(d: &Dragon, part: Part) -> DVec3 {
     d.parts.iter().find(|p| p.0 == part).map_or(d.pos, |&(_, min, max)| (min + max) / 2.0)
 }
 
-/// Java's `Mth.wrapDegrees(float)`.
-fn wrap_degrees(a: f32) -> f32 {
-    let mut a = a % 360.0;
-    if a >= 180.0 {
-        a -= 360.0;
-    }
-    if a < -180.0 {
-        a += 360.0;
-    }
-    a
-}
-
 /// `(float) (Math.PI / 180.0)`.
 const DEGREES: f32 = (std::f64::consts::PI / 180.0) as f32;
 
@@ -3415,14 +3404,7 @@ mod tests {
     }
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players,
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::End,
-        }
+        Ctx { dimension: Dimension::End, ..Ctx::overworld(players, 0.0) }
     }
 
     /// A killing blow on a perched dragon, which dies where it sits (in

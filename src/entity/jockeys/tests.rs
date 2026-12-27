@@ -4,18 +4,10 @@ use crate::entity::equipment::Slot;
 use crate::entity::{Ctx, EntityEvent, PlayerId, Target};
 use crate::item::Item;
 use crate::physics::test_util::Grid;
-use crate::simulation::lighting::SpawnLight;
 use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>) -> Ctx {
-    Ctx {
-        players,
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(players, 0.0)
 }
 
 /// Spawns one `kind` as a spawner, an egg or `/summon` does, `x` blocks out.

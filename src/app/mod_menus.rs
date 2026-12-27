@@ -11,7 +11,9 @@
 
 use voxelcraft::entity::PlayerId;
 use voxelcraft::session::PlayerSession;
-use voxelcraft::session::menus::{COLUMNS, Click, MenuError, Rule};
+#[cfg(test)]
+use voxelcraft::session::menus::MenuError;
+use voxelcraft::session::menus::{COLUMNS, Click, Rule};
 use voxelcraft::text::Text;
 
 use super::across_levels::Spot;
@@ -19,9 +21,6 @@ use super::hud::SlotRef;
 use super::pad_menu::{Menu, Tab};
 use super::screen::Screen;
 use super::{Container, Game};
-
-/// The most menus waiting to be shown ([`Game::open_mod_menu`]).
-const MAX_WAITING: usize = 256;
 
 impl Screen<'_> {
     /// Reports a click on a mod menu's button. Whether `slot` is one, so
@@ -66,67 +65,15 @@ fn can_open(session: &PlayerSession) -> bool {
 }
 
 impl Game {
-    /// Shows menu `id` to `player`, in place of the screen they have open.
-    /// From inside a level's own tick it waits for the end of the tick. For
-    /// the game's own code; `menu.show` is the mods' way.
-    #[allow(dead_code)] // Only tests open one this way so far.
+    /// Shows menu `id` to `player`, as a mod's `menu.show` does.
+    #[cfg(test)]
     pub(super) fn open_mod_menu(&mut self, player: PlayerId, id: u32) -> Result<(), MenuError> {
-        if self.lan.client.is_some() {
-            return Err(MenuError::NoPlayer);
-        }
-        if self.mod_menus.view(id).is_none() {
-            return Err(MenuError::NoMenu(id));
-        }
-        if self.unattended {
-            if self.waiting_menus.len() >= MAX_WAITING {
-                return Err(MenuError::Full);
-            }
-            self.waiting_menus.push((player, id));
-            return Ok(());
-        }
-        self.show_mod_menu(player, id)
-    }
-
-    /// The menus that waited for the levels to be back in place.
-    pub(super) fn show_waiting_menus(&mut self) {
-        for (player, id) in std::mem::take(&mut self.waiting_menus) {
-            if let Err(e) = self.show_mod_menu(player, id) {
-                log::info!("menu {id} isn't shown to player {}: {e}", player.0);
-            }
-        }
-    }
-
-    fn show_mod_menu(&mut self, player: PlayerId, id: u32) -> Result<(), MenuError> {
         let menus = self.mod_menus.clone();
-        let on_screen = self.can_show(player)?;
         let session = self.mod_menu_session(player).ok_or(MenuError::NoPlayer)?;
-        if session.mod_menu_as(id).is_some_and(|m| m.is_open()) {
-            return Ok(());
-        }
-        if !on_screen || !can_open(session) {
-            return Err(MenuError::CantOpen);
-        }
         session.close_mod_menu();
         session.open_mod_menu(&menus, id)?;
         self.follow_mod_menu(player);
-        let shown = self.mod_menu_session(player).is_some_and(|s| s.mod_menu_as(id).is_some());
-        if shown { Ok(()) } else { Err(MenuError::CantOpen) }
-    }
-
-    /// Whether `player` has a screen a menu can be on now.
-    fn can_show(&self, player: PlayerId) -> Result<bool, MenuError> {
-        if player == PlayerId::HOST {
-            return if self.has_host() { Ok(self.credits.is_none()) } else { Err(MenuError::NoPlayer) };
-        }
-        let (spot, name) = self.spot_of(player).ok_or(MenuError::NoPlayer)?;
-        self.bot_anywhere(player).filter(|b| b.active).ok_or(MenuError::NoPlayer)?;
-        Ok(match spot {
-            Spot::Here | Spot::Level(_) => {
-                self.pads.seated(name) || self.lan.peers.iter().any(|p| p.profile_name() == Some(name))
-            }
-            // Between levels, or a level only the caller can reach.
-            Spot::Held(_) | Spot::Trip(_) => false,
-        })
+        Ok(())
     }
 
     fn mod_menu_session(&mut self, player: PlayerId) -> Option<&mut PlayerSession> {

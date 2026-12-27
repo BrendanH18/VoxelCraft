@@ -8,7 +8,6 @@ use crate::entity::{
 use crate::inventory::{Inventory, Stack};
 use crate::item::Item;
 use crate::physics::test_util::Grid;
-use crate::world::terrain::Dimension;
 use glam::{DVec3, IVec3, Vec3};
 
 const AT: DVec3 = DVec3::new(0.5, 8.0, 0.5);
@@ -16,11 +15,7 @@ const AT: DVec3 = DVec3::new(0.5, 8.0, 0.5);
 fn ctx() -> Ctx {
     Ctx {
         spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: vec![Target::new(PlayerId::HOST, AT + DVec3::X * 2., true)],
-        daylight: 0.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
+        ..Ctx::overworld(vec![Target::new(PlayerId::HOST, AT + DVec3::X * 2., true)], 0.)
     }
 }
 

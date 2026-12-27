@@ -3667,6 +3667,18 @@ pub(super) const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
     [side, side, top, bottom, side, side]
 }
 
+/// `RotatedPillarBlock.getStateForPlacement`: the axis of the clicked face
+/// (`0` Y, `1` X, `2` Z).
+pub(crate) const fn axis_of(normal: glam::IVec3) -> u16 {
+    if normal.x != 0 {
+        1
+    } else if normal.z != 0 {
+        2
+    } else {
+        0
+    }
+}
+
 /// Six face layers of a rotated pillar (`0` Y, `1` X, `2` Z).
 /// `end` on the two faces its axis points out of; sides on the other
 /// faces, turned a quarter where Java's model turns the grain to run along
@@ -3690,6 +3702,14 @@ const fn fronted(front: u16, side: u16, top: u16, facing: Facing) -> [u16; 6] {
 /// of a waterlogged pair.
 const fn holds_water(id: u16) -> bool {
     super::overworld_blocks::waterlogged(id) || matches!(super::waterlog::pair(id), Some((_, true)))
+}
+
+/// A state's registry entry, or an unknown block's.
+const fn or_unknown(info: Option<(&'static str, RenderKind, [u16; 6])>) -> (&'static str, RenderKind, [u16; 6]) {
+    match info {
+        Some(info) => info,
+        None => ("unknown", RenderKind::Invisible, all(0)),
+    }
 }
 
 pub(super) const fn make(id: u16) -> RawBlockInfo {
@@ -3765,46 +3785,19 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
     let (name, kind, tex) = match id {
         id if super::wall_torches::owns(id) => super::wall_torches::registry(id),
         id if super::trial::owns(id) => super::trial::registry(id),
-        id if super::copper_golem_statue::owns(id) => match super::copper_golem_statue::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        id if super::frog_blocks::owns(id) => match super::frog_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        id if super::copper_golem_statue::owns(id) => or_unknown(super::copper_golem_statue::registry(id)),
+        id if super::frog_blocks::owns(id) => or_unknown(super::frog_blocks::registry(id)),
         id if super::creaking::owns(id) => super::creaking::registry(id),
         id if super::eyeblossom::owns(id) => super::eyeblossom::registry(id),
-        id if super::infested::owns(id) => match super::infested::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        id if super::gen5_blocks::owns(id) => match super::gen5_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        id if super::infested::owns(id) => or_unknown(super::infested::registry(id)),
+        id if super::gen5_blocks::owns(id) => or_unknown(super::gen5_blocks::registry(id)),
         // v1.9 Track 2: icicles, ice crystals and brittle ice.
-        id if super::ice_blocks::owns(id) => match super::ice_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        id if super::ice_blocks::owns(id) => or_unknown(super::ice_blocks::registry(id)),
         // v1.9 Track 1: the ice, snow brick and calcite blocks.
-        id if super::ice_calcite::owns(id) => match super::ice_calcite::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        id if super::cave_blocks::owns(id) => match super::cave_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        id if super::biome_plants::owns(id) => match super::biome_plants::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        id if super::utilities::owns(id) => match super::utilities::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        id if super::ice_calcite::owns(id) => or_unknown(super::ice_calcite::registry(id)),
+        id if super::cave_blocks::owns(id) => or_unknown(super::cave_blocks::registry(id)),
+        id if super::biome_plants::owns(id) => or_unknown(super::biome_plants::registry(id)),
+        id if super::utilities::owns(id) => or_unknown(super::utilities::registry(id)),
         8128 => ("honey block", Translucent, column(tex::HONEY_SIDE, tex::HONEY_TOP, tex::HONEY_BOTTOM)),
         super::stone_blocks::ORIGIN..=super::stone_blocks::RESERVED_LAST => match super::stone_blocks::registry(id) {
             Some((name, kind, super::stone_blocks::Tex::Faces(t))) => (name, kind, t),
@@ -3821,10 +3814,7 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         // v1.0 gap track 6c: the thin bamboo stalks, named and drawn as the
         // thick ones (their boxes differ, `mesh`).
         super::overworld_blocks::THIN_BAMBOO_FIRST..=super::overworld_blocks::THIN_BAMBOO_LAST => {
-            match super::overworld_blocks::registry(id - super::overworld_blocks::THIN_BAMBOO_FIRST + 2022) {
-                Some(info) => info,
-                None => ("unknown", Invisible, all(0)),
-            }
+            or_unknown(super::overworld_blocks::registry(id - super::overworld_blocks::THIN_BAMBOO_FIRST + 2022))
         }
         // v1.0 gap Track 5b: the Nether portal along X and along Z.
         super::portal::FIRST..=super::portal::LAST => ("nether portal", Translucent, all(tex::PORTAL)),
@@ -3850,68 +3840,37 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         super::jukebox::PLAYLIST_FIRST..=super::jukebox::PLAYLIST_LAST => super::jukebox::registry(id),
         super::archaeology::FIRST..=super::archaeology::LAST => super::archaeology::registry(id),
         super::copper::FIRST..=super::copper::RESERVED_LAST
-        | super::copper::WAXED_FIRST..=super::copper::WAXED_RESERVED_LAST => match super::copper::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        super::wood::FIRST..=super::wood::LAST => match super::wood::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        super::colour_blocks::FIRST..=super::colour_blocks::RESERVED_LAST => match super::colour_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        super::bubble::FIRST..=super::bubble::LAST => match super::bubble::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
-        7936..=7968 => match super::scaffolding::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        | super::copper::WAXED_FIRST..=super::copper::WAXED_RESERVED_LAST => or_unknown(super::copper::registry(id)),
+        super::wood::FIRST..=super::wood::LAST => or_unknown(super::wood::registry(id)),
+        super::colour_blocks::FIRST..=super::colour_blocks::RESERVED_LAST => {
+            or_unknown(super::colour_blocks::registry(id))
+        }
+        super::bubble::FIRST..=super::bubble::LAST => or_unknown(super::bubble::registry(id)),
+        7936..=7968 => or_unknown(super::scaffolding::registry(id)),
         7680..=8191 => match super::mount_states::twin(id) {
             Some(t) => {
                 let twin = make(t.0);
                 (twin.name, twin.info.kind, twin.tex)
             }
-            None => match super::mount_states::lantern_registry(id) {
-                Some(info) => info,
-                None => ("unknown", Invisible, all(0)),
-            },
+            None => or_unknown(super::mount_states::lantern_registry(id)),
         },
-        953..=960 => match super::pumpkin_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        953..=960 => or_unknown(super::pumpkin_blocks::registry(id)),
         900..=952
         | 961..=968
         | 2523
         | 2524
         | super::workstations::LECTERN_FIRST..=super::workstations::LECTERN_LAST => {
-            match super::village_blocks::registry(id) {
-                Some(info) => info,
-                None => ("unknown", Invisible, all(0)),
-            }
+            or_unknown(super::village_blocks::registry(id))
         }
         id if super::redstone_blocks::registry(id).is_some() => super::redstone_blocks::registry(id).unwrap(),
         id if super::rails::registry(id).is_some() => super::rails::registry(id).unwrap(),
         id if super::gadgets::registry(id).is_some() => super::gadgets::registry(id).unwrap(),
-        800..=834 => match super::nether_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        800..=834 => or_unknown(super::nether_blocks::registry(id)),
         id if super::colors::definition(id).is_some() => super::colors::definition(id).unwrap(),
-        1600..=1687 | 2500..=2507 => match super::nether_biome_blocks::registry(id) {
-            Some(info) => info,
-            None => ("unknown", Invisible, all(0)),
-        },
+        1600..=1687 | 2500..=2507 => or_unknown(super::nether_biome_blocks::registry(id)),
         1800 => ("crying obsidian", Opaque, all(tex::CRYING_OBSIDIAN)),
         1900..=2076 | 2150..=2157 | 2160..=2164 | 2400..=2415 | 2516..=2522 => {
-            match super::overworld_blocks::registry(id) {
-                Some(info) => info,
-                None => ("unknown", Invisible, all(0)),
-            }
+            or_unknown(super::overworld_blocks::registry(id))
         }
         super::overworld_blocks::SAPLING_STAGE_ONE..=super::overworld_blocks::SAPLING_STAGE_ONE_LAST => {
             // The same sapling, stage 1: identical name and textures.

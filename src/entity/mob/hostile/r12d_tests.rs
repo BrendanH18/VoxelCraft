@@ -9,10 +9,9 @@ use crate::simulation::difficulty::Difficulty;
 use crate::simulation::effects::Effect;
 use crate::simulation::lighting::SpawnLight;
 use crate::world::block::Block;
-use crate::world::terrain::Dimension;
 
 fn ctx(players: Vec<Target>, light: SpawnLight, daylight: f32) -> Ctx {
-    Ctx { players, daylight, spawn_light: light, spawning: false, raining: false, dimension: Dimension::Overworld }
+    Ctx { spawn_light: light, ..Ctx::overworld(players, daylight) }
 }
 
 fn spawn(e: &mut Entities, kind: MobKind, pos: DVec3) -> usize {

@@ -235,8 +235,8 @@ Opening a screen holds that merchant still; leaving reach closes it.
 `--open-trading` opens the targeted merchant after job acquisition for captures,
 including a virtual `--pad-player play` screen.
 
-Trades are Java 26.3's default data (`villager_trade`, drawn through each
-level's `trade_set`), checked against `tests/fixtures/java/26.3/villagers.json`;
+Trades are Java 26.4's default data (`villager_trade`, drawn through each
+level's `trade_set`), checked against `tests/fixtures/java/26.4/villagers.json`;
 the [Track H record](verification/2026-11-18-v0.15-villagers.md) describes
 them. Each level draws two distinct offers (three for the master librarian),
 skipping entries for another villager type and entries naming items the
@@ -264,8 +264,7 @@ NBT assets; residents walk Java ground paths to their walk targets and open
 the doors on them (see the [navigation record](verification/2026-10-14-mob-navigation.md)),
 but the full villager brain is not ported. Trade selection uses each villager's
 own seed rather than Java's world-wide random sequences, and entries naming
-items the game lacks are redrawn. The leatherworker has no cauldron job site
-yet. Raids remain
+items the game lacks are redrawn. Raids remain
 a gap; farmers on shift walk to ripe wheat, carrot or potato crops within five blocks of their
 composter and cut and replant them (Java `HarvestFarmland`, gated by mobGriefing; replanting
 is free instead of using seeds from the villager's inventory, and they do not compost or

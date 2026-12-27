@@ -275,7 +275,7 @@ impl Audio {
     fn caption_instance(&mut self, inst: &Instance) {
         if inst.id.0 == self.listeners[0].0 && self.show_subtitles && !self.muted {
             let time = self.clock.elapsed().as_secs_f64();
-            self.subtitles.play(inst.sound, inst.pos, false, inst.volume, time);
+            self.subtitles.play(inst.sound, inst.pos, false, time);
         }
     }
 

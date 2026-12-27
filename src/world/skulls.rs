@@ -68,32 +68,6 @@ impl Kind {
         matches!(self, Kind::Piglin | Kind::Dragon)
     }
 
-    /// Java's block id of the floor head.
-    pub const fn java_name(self) -> &'static str {
-        match self {
-            Kind::Skeleton => "skeleton_skull",
-            Kind::WitherSkeleton => "wither_skeleton_skull",
-            Kind::Player => "player_head",
-            Kind::Zombie => "zombie_head",
-            Kind::Creeper => "creeper_head",
-            Kind::Piglin => "piglin_head",
-            Kind::Dragon => "dragon_head",
-        }
-    }
-
-    /// Java's block id of the wall head.
-    pub const fn java_wall_name(self) -> &'static str {
-        match self {
-            Kind::Skeleton => "skeleton_wall_skull",
-            Kind::WitherSkeleton => "wither_skeleton_wall_skull",
-            Kind::Player => "player_wall_head",
-            Kind::Zombie => "zombie_wall_head",
-            Kind::Creeper => "creeper_wall_head",
-            Kind::Piglin => "piglin_wall_head",
-            Kind::Dragon => "dragon_wall_head",
-        }
-    }
-
     const fn name(self) -> &'static str {
         match self {
             Kind::Skeleton => "skeleton skull",

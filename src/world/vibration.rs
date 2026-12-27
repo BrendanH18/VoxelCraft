@@ -2,8 +2,8 @@
 //!
 //! Anything that happens in a world (a step, a placed block, an opened
 //! chest, a death) is posted as a [`GameEvent`] at a position with an
-//! [`EventSource`]: [`World::emit_game_event`] or the free
-//! [`emit_game_event`]. Listeners within their radius hear it:
+//! [`EventSource`] by [`World::emit_game_event`]. Listeners within their
+//! radius hear it:
 //!
 //! - sculk sensors (radius 8), calibrated sculk sensors (16) and sculk
 //!   shriekers (8), the block listeners of [`super::sculk`];
@@ -628,12 +628,6 @@ pub fn valid_vibration(
         return false;
     }
     !affected.is_some_and(dampens)
-}
-
-/// Posts `event` at `pos` in `world` (Java `Level.gameEvent`). The public
-/// entry point for other systems; see [`World::emit_game_event`].
-pub fn emit_game_event(world: &mut World, pos: DVec3, event: GameEvent, source: EventSource) {
-    world.emit_game_event(pos, event, source, None);
 }
 
 impl World {

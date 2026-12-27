@@ -197,12 +197,8 @@ fn constants_match_mob_effects() {
 
 fn quiet_ctx() -> Ctx {
     Ctx {
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(60.0, 10.0, 0.0), true)],
-        daylight: 1.0,
         spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
+        ..Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(60.0, 10.0, 0.0), true)], 1.0)
     }
 }
 

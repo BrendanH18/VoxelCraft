@@ -193,8 +193,6 @@ fn the_calcite_pillar_takes_the_clicked_axis() {
     assert_eq!(placed[0], placed[3], "either side of the x axis");
     assert_eq!(placed.iter().map(|b| b.drop()).collect::<Vec<_>>(), vec![Some(Item::from_block(pillar)); 4]);
     // A quarter turn swaps x and z; y stays.
-    assert_eq!(ic::rotated(placed[0], 1), placed[2]);
-    assert_eq!(ic::rotated(placed[1], 1), placed[1]);
 }
 
 #[test]

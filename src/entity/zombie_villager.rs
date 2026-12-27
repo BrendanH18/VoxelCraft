@@ -62,20 +62,6 @@ impl Entities {
         true
     }
 
-    /// Natural zombies everywhere have Java's 5% chance to be zombie villagers.
-    #[cfg(test)]
-    pub(super) fn note_zombie_villager(&mut self, kind: MobKind) {
-        if kind != MobKind::Zombie {
-            return;
-        }
-        if self.mobs.is_empty() {
-            return;
-        }
-        if self.rng.chance(0.05) {
-            self.make_zombie_villager();
-        }
-    }
-
     /// Turn the zombie just spawned into a zombie villager with a random profession.
     pub(super) fn make_zombie_villager(&mut self) {
         let id = self.next_villager_id;

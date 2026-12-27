@@ -35,6 +35,10 @@ fn fixture(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
+fn recipes() -> Value {
+    serde_json::from_str(include_str!("fixtures/java/26.4/recipes.json")).unwrap()
+}
+
 /// The registered item for a Java id: by id, or by its English name.
 fn registered(names: &Value, id: &str) -> Option<Item> {
     let id = id.trim_start_matches("minecraft:");
@@ -240,7 +244,7 @@ fn ingredients(v: &Value) -> Vec<&str> {
 /// blast furnace, never in a smoker; the rest of the v0.14 armors don't melt.
 #[test]
 fn chainmail_and_metal_body_armor_melt_to_nuggets() {
-    let recipes = fixture("recipes.json");
+    let recipes = recipes();
     let names = fixture("registry_names.json");
     let new: BTreeSet<u16> = equipment::all().map(|i| i.0).collect();
     let mut melted = BTreeSet::new();
@@ -271,7 +275,7 @@ fn chainmail_and_metal_body_armor_melt_to_nuggets() {
 /// shared smithing rule, as the CLI agent runs it at a smithing table.
 #[test]
 fn netherite_body_armor_is_smithed_from_diamond() {
-    let recipes = fixture("recipes.json");
+    let recipes = recipes();
     let names = fixture("registry_names.json");
     for id in ["netherite_horse_armor_smithing", "netherite_nautilus_armor_smithing"] {
         let r = recipe(&recipes, "smithing_transform", id);

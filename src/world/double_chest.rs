@@ -280,11 +280,6 @@ pub fn reshaped(here: Block, dir: Facing, neighbour: Block) -> Option<Block> {
     (b != here).then_some(b)
 }
 
-/// What an edit changes for its chest neighbours: kind, facing and type.
-pub fn shape_key(b: Block) -> Option<(Kind, Facing, ChestType)> {
-    state(b).map(|s| (s.kind, s.facing, s.ty))
-}
-
 /// `ChestBlock.getShape`: a single chest is inset a pixel on every side
 /// and two short of the top (`Block.column(14, 0, 14)`); a half reaches
 /// the side it shares with its partner.

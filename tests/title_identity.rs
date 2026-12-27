@@ -49,30 +49,12 @@ fn panorama_view_starts_north_tilted_down_and_turns() {
 }
 
 #[test]
-fn faces_cover_every_direction_and_round_trip() {
-    for (i, face) in panorama::FACES.iter().enumerate() {
-        assert!(face.forward.dot(face.up).abs() < 1e-6 && face.right().length() > 0.99, "{i}");
-        let (hit, uv) = panorama::lookup(face.forward);
-        assert_eq!(hit, i);
-        assert!((uv[0] - 0.5).abs() < 1e-6 && (uv[1] - 0.5).abs() < 1e-6);
-        // The image's top is the face's up; its right edge its right.
-        let (_, top) = panorama::lookup(face.forward + face.up * 0.9);
-        assert!(top[1] < 0.1);
-        let (_, right) = panorama::lookup(face.forward + face.right() * 0.9);
-        assert!(right[0] > 0.9);
-        for (x, y) in [(0, 0), (17, 900), (1023, 1023), (512, 3)] {
-            let d = panorama::direction(i, x, y, 1024);
-            let (back, uv) = panorama::lookup(d);
-            assert_eq!(back, i);
-            assert!(
-                (uv[0] * 1024.0 - (x as f32 + 0.5)).abs() < 0.01 && (uv[1] * 1024.0 - (y as f32 + 0.5)).abs() < 0.01
-            );
-        }
-    }
-    // Side faces share edges: just past north's right edge is east's left.
-    let (face, uv) = panorama::lookup(glam::Vec3::new(1.0, 0.0, -0.999));
-    assert_eq!(face, 1);
-    assert!(uv[0] < 0.01);
+fn faces_are_in_javas_order() {
+    use glam::Vec3;
+    let faces = panorama::FACES.map(|f| (f.forward, f.up));
+    let sides = [Vec3::NEG_Z, Vec3::X, Vec3::Z, Vec3::NEG_X].map(|forward| (forward, Vec3::Y));
+    assert_eq!(faces[..4], sides);
+    assert_eq!(faces[4..], [(Vec3::Y, Vec3::Z), (Vec3::NEG_Y, Vec3::NEG_Z)]);
 }
 
 #[test]

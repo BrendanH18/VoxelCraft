@@ -1349,7 +1349,7 @@ impl StateModel {
         let seed = if self.multipart {
             crate::mesh::variants::multipart_seed(x, y, z)
         } else {
-            crate::mesh::variants::java_seed(x, y, z)
+            crate::world::offset::block_seed(x, y, z)
         };
         let mut ao = None;
         for part in &self.parts {

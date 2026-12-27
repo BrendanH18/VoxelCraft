@@ -611,16 +611,6 @@ impl Village {
         if self.v4 { catalogue::library() } else { jigsaw::villages() }
     }
 
-    /// Whether this is an abandoned (zombie) village: Java's zombie town
-    /// centres, which lead only to zombie pools.
-    pub fn abandoned(&self) -> bool {
-        self.v4
-            && self
-                .placed
-                .first()
-                .is_some_and(|p| self.library().templates[p.template as usize].name.contains("/zombie/"))
-    }
-
     /// Every bed (its head) of a generated house. Generation 4 villages
     /// house no one by bed: Java's residents come from spawn pieces.
     pub fn homes(&self) -> Vec<IVec3> {
@@ -1105,19 +1095,6 @@ impl Villages {
     }
 }
 
-pub fn loot(seed: u64, style: Style) -> super::chest::Chest {
-    super::loot::table(
-        seed,
-        match style {
-            Style::Plains => "village/village_plains_house",
-            Style::Desert => "village/village_desert_house",
-            Style::Savanna => "village/village_savanna_house",
-            Style::Taiga => "village/village_taiga_house",
-            Style::Snowy => "village/village_snowy_house",
-        },
-    )
-}
-
 #[cfg(test)]
 mod pane_tests {
     //! v1.0 second gap round R8c (GEN-05b): the abandoned villages' brown
@@ -1500,17 +1477,6 @@ mod tests {
         let at = |x: i32, y: i32, z: i32| blocks[index(x as usize, (y - base.y) as usize, z as usize)];
         assert_eq!(at(5, 40, 5), Block::SPRUCE_PLANKS, "over water");
         assert_eq!(at(5, 45, 8), Block::DIRT_PATH, "on land");
-    }
-
-    #[test]
-    fn village_loot_is_seeded_and_follows_java_counts() {
-        for style in [Style::Plains, Style::Desert, Style::Savanna, Style::Taiga, Style::Snowy] {
-            for seed in 0..100 {
-                let a = loot(seed, style);
-                assert_eq!(a, loot(seed, style));
-                assert!(a.slots.iter().flatten().all(|s| s.count > 0 && s.count <= 7));
-            }
-        }
     }
 
     #[test]

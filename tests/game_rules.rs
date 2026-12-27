@@ -203,18 +203,10 @@ fn neutral_mob_rules_match_the_java_fixture() {
     for kind in MobKind::ALL {
         assert_eq!(neutral::is_neutral(kind), java.contains_key(&id(kind)), "{kind:?}");
     }
-    // Kinds whose anger timer is still the game's own (see the EFX-RULE-21 record).
-    let own_timer = [MobKind::IronGolem, MobKind::Wolf, MobKind::Enderman, MobKind::ZombifiedPiglin];
     for kind in neutral::KINDS {
         let j = &java[&id(kind)];
         assert_eq!(neutral::alerts_same_type(kind), j["alert_others_of_same_type"] == true, "{kind:?}");
         assert_eq!(neutral::follow_range(kind), j["follow_range"].as_f64(), "{kind:?}");
-        let secs = j["persistent_anger_seconds"].as_array().unwrap();
-        let ticks = (secs[0].as_u64().unwrap() as u32 * 20, secs[1].as_u64().unwrap() as u32 * 20);
-        match neutral::persistent_anger_ticks(kind) {
-            Some(t) => assert_eq!(t, ticks, "{kind:?}"),
-            None => assert!(own_timer.contains(&kind), "{kind:?} lacks Java's anger timer"),
-        }
     }
     let inflate: Vec<f64> =
         fixture["death_notice"]["inflate_xyz"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();

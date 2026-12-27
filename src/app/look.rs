@@ -13,6 +13,7 @@ use crate::entity::{Mob, MobKind};
 use crate::item::Item;
 use crate::render::{FrameParams, look};
 use crate::world::block::Block;
+use crate::world::climate::smoothstep;
 use crate::world::terrain::Dimension;
 
 impl Game {
@@ -187,11 +188,6 @@ impl SkyMemory {
 /// but stopped.
 fn rainbow(wet: f32, rain: f32) -> f32 {
     smoothstep(0.0, 0.35, wet) * (1.0 - smoothstep(0.02, 0.3, rain))
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// T5: the camera: Blindness, the sky light and thunder at the eye, and

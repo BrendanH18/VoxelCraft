@@ -330,13 +330,6 @@ pub fn pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     [c[0], c[1], c[2], 255]
 }
 
-/// `CrafterBlockEntity.slotCanBeDisabled`'s bound and the sided-transfer
-/// seam for v0.17 Track C2: the crafter isn't a `WorldlyContainer`, so
-/// every face reaches all nine slots.
-pub fn slots_for_face(_face: IVec3) -> std::ops::Range<usize> {
-    0..SLOTS
-}
-
 /// The block entity, minus the items (they're the chest-table entry).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Crafter {

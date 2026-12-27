@@ -156,13 +156,6 @@ impl World {
         true
     }
 
-    /// v1.10 Track 7: the slots at `p` without rolling a waiting loot
-    /// table (`/data` setting a new one clears them).
-    pub fn chest_slots_mut_raw(&mut self, p: IVec3) -> Option<&mut Chest> {
-        self.chest_contents_changed(p);
-        self.chests.get_mut(&p)
-    }
-
     /// Passive read of one physical slot, without joining chest halves
     /// or borrowing a slot from the player's open ender chest menu.
     pub(super) fn block_chest_slot(&self, p: IVec3, i: usize) -> Option<Stack> {

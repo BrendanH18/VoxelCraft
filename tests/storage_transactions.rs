@@ -716,7 +716,7 @@ impl Harness {
         }
         if self.center == HOME {
             let at = self.player.session.player.pos;
-            self.entities.pick_up_items(at, &mut self.player.session.inventory);
+            self.entities.pick_up_items_by(PlayerId::HOST, at, &mut self.player.session.inventory);
         }
         self.tick += 1;
         if self.center == HOME {
@@ -1066,7 +1066,7 @@ impl Harness {
                 let found = self.entities.items.iter().find(|e| e.pickup_delay <= 0.0).map(|e| e.pos);
                 if let Some(at) = found {
                     self.player.session.player.pos = at;
-                    self.entities.pick_up_items(at, &mut self.player.session.inventory);
+                    self.entities.pick_up_items_by(PlayerId::HOST, at, &mut self.player.session.inventory);
                     self.player.session.player.pos = HOME;
                 }
             }
@@ -1104,7 +1104,7 @@ impl Harness {
                 }
                 let center = self.stations[i].at.as_dvec3() + DVec3::splat(0.5);
                 let cells = self.world.exploded_cells(center, 3.0);
-                self.entities.explode_with(&self.world, center, 3.0, false, true);
+                self.entities.explode_by(&self.world, center, 3.0, (false, true), None);
                 let drops = self.rules.bool("block_drops");
                 self.world.detonate(&cells, 3.0, drops, false, false);
                 self.world.primed_tnt.clear();

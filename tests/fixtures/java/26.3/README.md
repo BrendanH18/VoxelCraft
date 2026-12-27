@@ -305,61 +305,22 @@ The fixture proves table contents and the stated formulas. Loot uses
 VoxelCraft's RNG, not Java's random sequence, so individual rolls are not
 reproduced; the tests check shares and ranges.
 
-`world_defects.json` extracts Nether spawn costs and structure loot pool
-weights/counts/modifier names from the pinned server data, independently of
-engine code. Reproduce with `tools/extract_java_world_defect_fixtures.py`.
-
-## Recipes
-
-`recipes.json` normalizes all 1,763 recipes in the pinned server's
-`data/minecraft/recipe/*.json` (brewing, in `recipe/brewing/`, is a separate
-system and not included): shaped patterns and keys, shapeless ingredient
-lists, transmute, dye and imbue slots, cooking ingredient, result, time and
-experience, stonecutting counts, smithing slots and the special recipes'
-slots. Item tags stay by name in the recipes and are expanded once in
-`item_tags`. A count of one is omitted. `cooking_speed` records 26.3's
-furnace speed multiplier: every cooking recipe says 200 ticks, and
-`AbstractFurnaceBlockEntity.getTotalCookTime` divides by the fuel's speed
-(`context_float_provider/cooking/speed_default`), 2.0 in the
-`predicate/block/fast_cooking` blocks (smoker and blast furnace), so they
-take 100.
-
-`tests/java_recipes.rs` compares both ways: every reference recipe whose
-result and at least one alternative per slot are registered must exist with
-the same shape (mirrors are equal), alternatives, count, cooking result,
-experience and time, and its grids must craft it; every VoxelCraft crafting,
-cooking, stonecutting and smithing recipe must have a Java counterpart.
-Unregistered recipes are listed, not failed; intentional differences are in
-the commented allow-lists in `tests/java_recipes/compare.rs`.
-`examples/recipe_audit.rs` prints the same report, with the unregistered
-recipes and the names they lack. See the
-[recipe record](../../../../docs/verification/2026-10-27-v0.12-data-recipes.md).
-
-```sh
-python3 tools/extract_java_recipe_fixtures.py /path/to/server.jar --output target/java-recipes.json
-diff tests/fixtures/java/26.3/recipes.json target/java-recipes.json
-cargo test --release --test java_recipes
-cargo run --release --no-default-features --example recipe_audit > target/recipe-audit.json
-```
+`world_defects.json` extracts the Nether biomes' spawn costs from the pinned
+server data, independently of engine code. Reproduce with `tools/extract_java_world_defect_fixtures.py`.
 
 ## Recipe book
 
-`recipe_book.json` (v0.18 Track 5) holds the recipe book's facts from the
-pinned server and client jars: every learnable recipe (1,739; the 24
-special recipes are listed apart) with its recipe book category, group and
-`show_notification`; the unlock criteria of each recipe advancement in
-`data/minecraft/advancement/recipes/` (items and item tags, with the tags
-expanded in `item_tags`, ten occupied slots for the chest, `tick` for the
-crafting table, entering water for boats), every one of which is a single
-requirement group; and, read from the client's class files and
-`en_us.json`, the category registry order, each book's tabs and icons, the
-search tabs' categories, the settings keys, the filter and toast labels and
-the layout and timing constants. `build.rs` embeds it with `recipes.json`'s
-shapes for `crafting::book`; `tests/recipe_book.rs` compares the game with
-it. See the [recipe book record](../../../../docs/verification/2026-11-23-v0.18-recipe-book.md).
+`recipe_book.json` (v0.18 Track 5) holds the recipe book's screen facts, read
+from the pinned client's class files and `en_us.json`: the category registry
+order, each book's tabs and icons, the search tabs' categories, the settings
+keys, the filter and toast labels and the layout and timing constants.
+`tests/recipe_book.rs` compares the game with it. The recipes, their unlock
+criteria and the tags they name are in `../26.4/recipe_book.json`, and the
+recipes' shapes in `../26.4/recipes.json`. See the
+[recipe book record](../../../../docs/verification/2026-11-23-v0.18-recipe-book.md).
 
 ```sh
-python3 tools/extract_java_recipe_book_fixtures.py /path/to/server.jar /path/to/client.jar --output target/recipe_book.json
+python3 tools/extract_java_recipe_book_fixtures.py /path/to/server.jar /path/to/client.jar --client-only --output target/recipe_book.json
 diff tests/fixtures/java/26.3/recipe_book.json target/recipe_book.json
 cargo test --profile ci --test recipe_book
 ```
@@ -406,14 +367,13 @@ cargo run --release --no-default-features --example block_loot_audit > target/bl
 
 ## Complete brewing and registry-gap ownership
 
-`brewing.json` extracts all **279** brewing recipe JSON files, the provider's
-**41** direct potion mixes, **11** start mixes and **2** container mixes, the
-46 registered Java potion types, and Invisibility durations. Java **26.3 no
+`brewing.json` extracts all **279** brewing recipe JSON files, the
+46 registered Java potion types and the Invisibility durations. Java **26.3 no
 longer contains `PotionBrewing`**: `VanillaBrewingProvider` generates the data
 consumed by `BrewingRecipe`. The extractor verifies the official bundled server
-SHA-1, rejects unknown registration opcodes/JSON keys, expands start mixes
-(water → Mundane and Awkward → effect), and requires the provider's complete
-expansion to equal the jar's recipe set. Container transformations cover the
+SHA-1, rejects unknown registration opcodes/JSON keys, expands the provider's
+41 potion mixes, 11 start mixes (water → Mundane and Awkward → effect) and
+2 container mixes, and requires the result to equal the jar's recipe set. Container transformations cover the
 potions involved in mixes; Luck has no survival brewing recipe.
 
 The visibility facts come from `LivingEntity.getVisibilityPercent`,
@@ -434,7 +394,7 @@ including all three containers and preserved lingering contents, then enumerates
 every registered potion/container/ingredient to reject extra mixes. Unregistered
 potions/items must be owned in `registry_gaps.json`; they are counted explicitly.
 The fermented-spider-eye crafting rule is independently covered by the existing
-bidirectional recipe comparison against `recipes.json`.
+bidirectional recipe comparison against `../26.4/recipes.json`.
 
 `registry_gaps.json` is an authored ownership ledger, **not extracted reference
 behavior**. Its block/item keys are the exact names absent from `registry_names.json`
@@ -478,14 +438,12 @@ reroll formula. It also loads pre-v0.17 `nether_mobs` and `villagers`
 records. Chainmail armor has no item yet (ids 1550–1553 belong to another
 v0.14 slice), so chainmail pieces are drawn but drop nothing.
 
-## Damage types and tags
+## Damage types
 
 `damage_types.json` holds all **51** damage types from
 `data/minecraft/damage_type/*.json` (the `DamageType` codec's optional
 `effects` and `death_message_type` filled with their defaults, `hurt` and
-`default`), all **36** damage type tags from
-`data/minecraft/tags/damage_type/*.json` with `#tag` references expanded,
-the `minecraft:damage_protection` requirements of the five protection
+`default`), the `minecraft:damage_protection` requirements of the five protection
 enchantments from `data/minecraft/enchantment/*.json`, and the client's
 `death.attack.*` and `death.fell.*` English messages. The extractor checks
 both pinned artifact hashes, rejects unknown codec keys, enum values, tag
@@ -536,38 +494,12 @@ scripts/boat-check.sh -- 'cargo test --release --test java_equipment && cargo te
 `tests/java_equipment.rs` compares every armor item both ways (each Java item
 is registered with its material's numbers and form's components, and the game
 has no armor Java lacks), the armorer's plain armor offers, the nugget and
-netherite smithing recipes that take the v0.14 armors (against `recipes.json`)
+netherite smithing recipes that take the v0.14 armors (against `../26.4/recipes.json`)
 and the chest tables that hold them. The unit tests in `src/equipment.rs`
 check horse armor's body attributes on a horse and the wearer tag. Enchanted
 and dyed offers are listed but not compared: their prices add enchantment
 levels or dyes. The nautilus and zombie nautilus are not in the game, so
 nautilus armor's equip rules are recorded but untested.
-
-## Mob effects
-
-`mob_effects.json` lists all 40 effects `MobEffects` registers, in registry
-order: id, field, effect class, category, colour, whether the class hierarchy's
-`isInstantaneous` returns true, attribute modifiers (attribute id, modifier id,
-amount as the double Java stores, operation), particle override, sound played
-when added, blend durations and any extra constructor arguments (the
-Heal/Harm flag, Infested's chance and the int providers of Weaving, Oozing and
-Infested, read from their lambdas). It also records `MobEffectCategory`'s
-tooltip formatting and each effect's en_us name from the pinned client. The
-extractor walks every instruction of the `MobEffects` static initializer and
-fails on any form it does not know. It reads no VoxelCraft code or fixture.
-
-```sh
-python3 tools/extract_java_effect_fixtures.py /path/to/server.jar --client /path/to/client.jar --output target/java-effects.json
-diff tests/fixtures/java/26.3/mob_effects.json target/java-effects.json
-scripts/boat-check.sh -- 'cargo test --release --test java_effects'
-```
-
-`tests/java_effects.rs` checks both directions. Every Java effect must be an
-`Effect` whose id, name, colour, category, instantaneous flag and modifiers
-match, and every `Effect` must be a Java effect. It also covers the HUD row
-(`isBeneficial`), the `/effect` durations and saves. The particle, sound and
-blend facts are recorded but not yet compared, because the game does not
-model them per effect.
 
 ## Stack components
 
@@ -829,8 +761,8 @@ scripts/boat-check.sh -- 'cargo test --release --test game_rules'
 
 `tests/game_rules.rs` compares `entity::neutral` with it both ways: every
 implementer is neutral in the game and no other `MobKind` is, with the same
-alert flags, follow ranges and death box. Only bees and polar bears use
-Java's anger timer; the test names the other four as known differences.
+alert flags, follow ranges and death box. It doesn't compare the anger
+times: a zombified piglin's is still a fixed 30 seconds here.
 
 ## Bundles
 
@@ -1097,41 +1029,6 @@ The tests in `entity::raid` compare every constant and table with this
 file both ways and run a raid from Bad Omen to Hero of the Village and
 through a save and reload.
 
-## Villagers and wandering traders (v0.15 Track H)
-
-`villagers.json` holds Java 26.3's default trade data and the villager
-constants. Trades are data in 26.3: for each profession level and the
-wandering trader's three sets it records the trade set
-(`data/minecraft/trade_set`: how many offers are drawn, whether duplicates
-are allowed) and its `#villager_trade/...` tag resolved in file order, with
-nested tags such as `#common_smith/level_1` expanded where they appear.
-Each `data/minecraft/villager_trade` entry is normalized with the codec
-defaults of `VillagerTrade` (`max_uses` 4, `xp` 1, `reputation_discount` 0,
-counts 1): wanted and additional items, the result, the merchant predicate's
-villager types and the `given_item_modifier` list (enchanting, books,
-explorer maps, dyes, potions, stews). The optional `trade_rebalance` data
-pack ships disabled, so only its trade names are listed. The file also has
-the enchantment and potion tags the trades draw from, the schedules
-(`timeline/villager_schedule.json`), `VillagerData`'s level thresholds,
-`GossipType`, the `PoiTypes` tickets and ranges, the villager hostile
-sensor's distances, the wandering trader's avoid goals and trade-set order,
-the villager food values, and constants of `Villager`, `GossipContainer`,
-`AcquirePoi`, `WorkAtPoi`, `GolemSensor`, `ZombieVillager` and
-`WanderingTraderSpawner`.
-
-```sh
-python3 tools/extract_java_villager_fixtures.py /path/to/server.jar target/java-villagers.json
-diff tests/fixtures/java/26.3/villagers.json target/java-villagers.json
-scripts/boat-check.sh -- 'cargo test --release --lib villager'
-```
-
-`entity::villager::fixture_tests` compares both ways: every Java trade id
-is in the game's table at its profession and level in tag order and every
-game entry is a Java one, with the same items, counts, uses, XP, price
-multiplier, villager types and modifier; the same for the wandering
-trader's sets; the trade-set amounts, enchantment, potion and stew tags,
-schedules, gossip types, constants, food values and flee distances.
-
 ## Structure catalogues (v0.15 Track G)
 
 `structure_catalogues.json` holds the facts behind generation 4's village,
@@ -1163,13 +1060,13 @@ new explorer maps' facts: the `woodland_mansion` structure and its
 from `Structures`, `StructureSets` and `Structure$StructureSettings`), the
 start offset and lowest start y of `WoodlandMansionStructure`, the
 `has_structure/woodland_mansion` biome tag, the `on_*_maps` structure tags,
-the `chests/woodland_mansion` table, and for each of the 73
+and for each of the 73
 `structure/woodland_mansion/*.nbt` templates only its size, whether every
 cell is stored, its data markers (name and position), its containers with
 fixed contents, its empty chest count and the room-kind block families it
 contains. No template layout is copied (fidelity exception FE-02). It also
 lists every `villager_trade` and loot table that gives one of the five maps,
-the cartographer trade tags and `clonable_maps`. Regenerate and compare with:
+the cartographer's level 5 trade tag and `clonable_maps`. Regenerate and compare with:
 
 ```sh
 python3 tools/extract_java_mansion_fixtures.py /path/to/server.jar --output target/java-mansions.json
@@ -1197,7 +1094,7 @@ glide drag, wear interval and every constant of `updateFallFlyingMovement`
 and `handleFallFlyingCollisions`; `ShulkerBoxBlockEntity`'s size and lid
 constants, `Blocks.shulkerBoxProperties`' strength and push reaction; the
 seventeen boxes' loot tables; the firework and shulker box recipes; and the
-tags that name them. It then runs an independent model of the glide
+`shulker_boxes` and `skulls` item tags. It then runs an independent model of the glide
 (`updateFallFlyingMovement` with `Entity.calculateViewVector` and the
 `Mth` sine table, in Java's float and double arithmetic) for forty ticks
 over five pitch, yaw and velocity cases, and of the rocket boost.
@@ -1230,8 +1127,7 @@ floor and wall block strength and note block instrument; the Nether
 star's rarity, glint and `damage_resistant`; `BeaconBlockEntity`'s power
 tiers, constants, update cadence and `applyEffects` numbers and
 `BeaconMenu`'s payment slot; the loot tables of the Wither, wither
-skeleton, charged creeper, heads, beacon and rose; the `beacon` and
-`creeper_banner_pattern` recipes; and the tags `beacon_base_blocks`,
+skeleton, heads and beacon; and the tags `beacon_base_blocks`,
 `beacon_payment_items`, `wither_summon_base_blocks`, `wither_immune`,
 `supports_wither_rose`, `supports_vegetation`, `noteblock_top_instruments`,
 `skulls`, `undead`, `wither_friends` and `wither_immune_to`. Regenerate and compare with:
@@ -1252,11 +1148,8 @@ loot and tags against it ([record](../../../../docs/verification/2026-11-20-v0.1
 checked): for each of the 20 `structure/end_city/*.nbt` templates only its
 size, whether every cell is stored, its data markers (name and position)
 and the block names it uses (no layout is copied: fidelity exception
-FE-02); the `end_city` structure, the `end_cities` structure set and the
-`has_structure/end_city` biome tag; the five End biomes' feature lists, the
-`chorus_plant` placed feature and the `supports_chorus_*` block tags; the
-loot tables `chests/end_city_treasure`, `entities/shulker` and the track's
-blocks; the purpur, End rod and popped chorus fruit recipes; and, read with
+FE-02); the `end_cities` structure set; the loot table `entities/shulker`;
+and, read with
 `javap`, the static constants of `Shulker`, `ShulkerBullet`,
 `ChorusFlowerBlock`, `EndCityPieces`, `EndCityStructure` and
 `TeleportRandomlyConsumeEffect`, the shulker's 30 health
@@ -1363,42 +1256,13 @@ match the chorus of every chunk whose plants can't meet a neighbour's,
 beside and under the cities included. See the
 [record](../../../../docs/verification/2026-11-27-v1.0-gap-track-04c-end-final.md).
 
-## The Ender Dragon's flight (v1.0 gap-closing Track 4b)
-
-`dragon_flight.json` holds Java 26.3's `EnderDragon.aiStep` flight, tick by
-tick, written by `tools/extract_java_dragon_flight_fixtures.py`, which runs
-the pinned server on a new superflat world with ticking frozen (and
-`pause-when-empty-seconds=-1`, so the empty server keeps ticking), summons
-dragons with a `DragonPhase`, `Motion` and `Rotation`, and after each `tick
-step 1` reads their `Pos`, `Motion`, `Rotation` and `Health`:
-
-- `hover`: `HOVERING` (fly speed 1), summoned moving and turned away,
-  flying back to where it stood on its first tick, 400 ticks;
-- `dying`: `DYING` (fly speed 3) with no fight, flying to the top of
-  (0, 0) (the grass, y -60) until it dies within 10 blocks, 379 ticks.
-
-Regenerate and compare with:
-
-```sh
-python3 tools/extract_java_dragon_flight_fixtures.py /path/to/server.jar --output target/java-dragon-flight.json
-diff tests/fixtures/java/26.3/dragon_flight.json target/java-dragon-flight.json
-scripts/boat-check.sh -- 'cargo test --profile ci --locked --lib entity::dragon::tests::the_dragon_flies_as_javas_ai_step'
-```
-
-The flight must match every tick's position and motion within 1e-9 and yaw
-within 1e-4 degrees.
-
 ## Generation 5 Overworld (v0.16 Track D)
 
 `gen5_overworld.json` holds the generation 5 facts v0.16 Track D follows:
 the six poplar tree features (trunk and foliage placer parameters, leaf
 provider, decorators with the leaf-litter decorators' tries and radii),
-`fallen_poplar_tree`, the `trees_dappled_forest` selector and its count,
-`patch_red_shrub`, the `dappled_forest` and `sulfur_caves` biomes
-(temperature, downfall, colours, feature lists, spawn settings), the
-`sulfur_cave_bands` thresholds and `sulfur_cave_gradient` noise, the
-sulfur spike, spike cluster and pool placements, and `ore_gold_nether` and
-`ore_gold_deltas`. Regenerate and compare with:
+`fallen_poplar_tree`, the `trees_dappled_forest` selector and its count, and
+the `sulfur_cave_bands` thresholds. Regenerate and compare with:
 
 ```sh
 python3 tools/extract_java_gen5_fixtures.py /path/to/server.jar --output target/java-gen5.json
@@ -1410,32 +1274,6 @@ scripts/boat-check.sh -- 'cargo test --release --lib -- poplar sulfur'
 constants against this file. The two new biomes' friendly spawn lists were
 added to `spawn_categories.json` from the same biome files
 (`biome/{dappled_forest,sulfur_caves}.json`), in that file's format.
-
-## Sulfur cube (v0.16 Track D)
-
-`sulfur_cube.json` holds the sulfur cube's facts: `EntityTypes.SULFUR_CUBE`
-(category, size, eye height, spawn dimensions scale), the static constants
-of `SulfurCube` and `AbstractCubeMob`, the attribute
-`createSulfurCubeAttributes` adds (tempt range), the twelve
-`sulfur_cube_archetype` entries with their item tags expanded to item
-names, the `sulfur_cube_swallowable` and `sulfur_cube_food` tags, the
-expanded `sulfur_cube_with_block_immune_to` damage-type tag, the
-`sulfur_cube_hot` damage type, the empty `entities/sulfur_cube` loot table,
-the sulfur caves' monster entry and the bucket item's class
-(`MobBucketItem`). Regenerate and compare with:
-
-```sh
-python3 tools/extract_java_sulfur_cube_fixtures.py /path/to/server.jar --output target/java-sulfur-cube.json
-diff tests/fixtures/java/26.3/sulfur_cube.json target/java-sulfur-cube.json
-cargo test --release --lib sulfur_cube
-```
-
-`entity::sulfur_cube` holds the archetype item lists generated from this
-file (with their English names from `registry_names.json` for resolution)
-and its tests check every list, modifier, constant and tag against it.
-The abandoned camps' three loot tables were added to
-`src/world/loot_tables.json` from `loot_table/chests/abandoned_camp_*_chest.json`
-and `loot_table/barrels/abandoned_camp_barrel.json` unchanged.
 
 ## Classic structures and infested blocks (v0.16 Track E)
 
@@ -1538,9 +1376,7 @@ structure family is checked against, read from the pinned server artifact's
 data files by `tools/extract_java_m3_corpus_fixtures.py`: every
 `worldgen/structure_set` (its placement, with spacing, separation, salt,
 spread type, frequency and reduction method, exclusion zone, locate offset
-or concentric rings, and its weighted structures); every
-`worldgen/structure`'s type, biome tag, step, terrain adaptation and spawn
-overrides (no start pool or template data); the placed features of
+or concentric rings, and its weighted structures); the placed features of
 dungeons, fossils and desert wells; and the names of Java's chest, barrel,
 dispenser and pot loot tables. Regenerate and compare with:
 
@@ -1594,10 +1430,10 @@ item components and the jar's tags): every item whose
 `DispenserBlock.getDispenseMethod` isn't the plain drop, with its behaviour
 and any `Equippable` slot, `dispensable` flag and allowed wearers; each
 projectile's `DispenseConfig` (power, uncertainty, level event, spawn
-offset per facing); the boat width; `Hopper.SUCK_AABB`; and every container
+offset per facing); `Hopper.SUCK_AABB`; and every container
 block's slots per face with the probe items each slot accepts and gives up
-through each face of an empty container. It adds the item, block and
-entity tags those behaviours read. Needs `javac` and `java` (JDK 25).
+through each face of an empty container. It adds the entity tags
+those behaviours read. Needs `javac` and `java` (JDK 25).
 Regenerate and compare with:
 
 ```sh
@@ -1648,10 +1484,9 @@ records the class its `Blocks.<clinit>` factory constructs (the factory
 lambdas are resolved with the `java_block_properties` evaluator), the int
 constructor arguments (button press ticks, weighted plate maxima), and four
 derived columns: `signal_source`, `strong` (`getDirectSignal`), `analog`
-and `reads_power`. Each class records its chain, where each signal method
-is declared, which methods query power, the literal `scheduleTick` delays
-(or the field or method that supplies a computed one; waterlogged fluid
-ticks are left out) and the v0.17 track that owns its behaviour.
+and `reads_power`. Each class records its chain and the literal
+`scheduleTick` delays (or the field or method that supplies a computed one;
+waterlogged fluid ticks are left out).
 `constants` holds the values checked in code: the daylight detector's
 20-tick sample and 0.2 sun easing, the lightning rod's 8-tick pulse, the
 copper bulb's absence of a scheduled tick, the lamp's 4-tick off delay and

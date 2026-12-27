@@ -59,19 +59,6 @@ pub enum Dowsed {
     Campfire,
 }
 
-impl Dowsed {
-    /// The Java sound event the put-out plays.
-    pub fn sound_event(self) -> &'static str {
-        match self {
-            // `destroyBlock`'s level event 2001: fire's break, v1.9 Track 6:
-            // Java 26.4's `block_sound_set/fire` (26.3: wool's).
-            Dowsed::Fire => "block.fire.extinguish",
-            Dowsed::Candle => "block.candle.extinguish",
-            Dowsed::Campfire => "block.fire.extinguish",
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct FireState {
     /// Authoritative schedules; removed/replaced fires leave harmless stale
@@ -993,8 +980,6 @@ mod tests {
         assert_eq!(w.get_block(AT + IVec3::NEG_Z).and_then(campfire_of), Some(Campfire { lit: false, ..fire }));
         assert_eq!(w.get_block(AT + IVec3::new(2, 0, 0)), Some(lit_candle));
         assert!(w.drops.is_empty());
-        assert_eq!(Dowsed::Candle.sound_event(), "block.candle.extinguish");
-        assert_eq!(Dowsed::Fire.sound_event(), "block.fire.extinguish", "v1.9 Track 6: Java 26.4");
         // v1.0 R15b (AUT-01b): the fire's `block_destroy` from the potion
         // (owned by the thrower), the candle's `block_change` from no one,
         // the campfire's from the thrower (`CampfireBlock.douse`).

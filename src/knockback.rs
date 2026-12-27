@@ -75,6 +75,13 @@ pub fn java_normalize(v: DVec3) -> DVec3 {
     if length < ZERO_DIRECTION { DVec3::ZERO } else { v / length }
 }
 
+/// `Mth.wrapDegrees`: an angle in [-180, 180).
+pub fn wrap_degrees(angle: f32) -> f32 {
+    let a = angle % 360.0;
+    let a = if a >= 180.0 { a - 360.0 } else { a };
+    if a < -180.0 { a + 360.0 } else { a }
+}
+
 /// `Mth.sin(double)`: a 65536-entry table of `(float) Math.sin(i / 10430.378350470453)`.
 pub fn mth_sin(x: f64) -> f32 {
     const SCALE: f64 = 10430.378350470453;

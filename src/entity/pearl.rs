@@ -290,14 +290,7 @@ mod tests {
     use glam::IVec3;
 
     fn ctx(players: Vec<Target>) -> Ctx {
-        Ctx {
-            players,
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        }
+        Ctx::overworld(players, 1.0)
     }
 
     fn fly(pearl: &mut Pearl, world: &Grid, mobs: &mut [Mob]) -> Option<(PlayerId, DVec3)> {

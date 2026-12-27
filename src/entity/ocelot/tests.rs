@@ -50,14 +50,7 @@ fn world() -> Habitat {
     Habitat { grid: Grid::flat(64), active: true }
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: Vec::new(),
-        daylight: 0.0,
-        spawn_light: SpawnLight::NIGHT,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 0.0)
 }
 fn ocelot(e: &mut Entities) {
     e.spawn(MobKind::Ocelot, DVec3::new(0.5, 64.0, 0.5));

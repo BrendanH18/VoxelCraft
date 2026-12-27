@@ -182,9 +182,7 @@ impl Entities {
         // although every chunk within eight still counts toward the global cap.
         let mut order = std::mem::take(&mut state.chunks);
         order.retain(|c| world.entity_ticking(IVec3::new(c.x * 16 + 8, 0, c.y * 16 + 8)));
-        for i in (1..order.len()).rev() {
-            order.swap(i, self.rng.next_int(i as u32 + 1) as usize);
-        }
+        crate::world::loot::shuffle(&mut order, &mut self.rng);
         for c in order {
             for (category, enabled) in MobCategory::SPAWNING.into_iter().zip(enabled) {
                 if !enabled || !state.local_room(category, c) {

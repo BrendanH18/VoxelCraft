@@ -1360,7 +1360,6 @@ impl Game {
                     _ => {}
                 },
                 EntityEvent::Sound { sound, pos } => {
-                    let source = mob_sound_source(sound);
                     let (sound, gain) = match sound {
                         MobSound::Thunder => {
                             // R15b (ENV-03): `playLocalSound` at the bolt, at
@@ -1547,7 +1546,11 @@ impl Game {
                             self.audio.play_event(cue, Some(pos), None);
                             continue;
                         }
-                        MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
+                        MobSound::BoatSplash => {
+                            let water = Sound::Break(crate::audio::sounds::Material::Water);
+                            self.audio.play_in(SoundSource::Neutral, water, Some(pos), 1.0, (0.9, 1.1));
+                            continue;
+                        }
                         // v1.10 Track 5 (UX-02): an item's, projectile's,
                         // cart's or boat's.
                         MobSound::EntitySplash { ambient, volume, pitch } => {
@@ -1754,7 +1757,7 @@ impl Game {
                             let v = if baby { baby_voice(kind) } else { voice(kind) };
                             let pitch = voice_pitch(kind, baby) + (self.audio.spread(0.2) - 1.0);
                             let gain = base * mob_volume(kind, baby);
-                            let source = source.unwrap_or(voice(kind).source());
+                            let source = voice(kind).source();
                             // Giant inherits Monster's generic hit for both hurt and death.
                             let sound = if kind == MobKind::Giant { Sound::Hit } else { Sound::Mob(v, call) };
                             self.audio.play_in(source, sound, Some(pos), gain, (pitch, pitch));
@@ -1788,12 +1791,7 @@ impl Game {
                             continue;
                         }
                     };
-                    let pitch = if sound == Sound::Fireball && gain == 1.0 {
-                        (0.6, 0.7)
-                    } else {
-                        (0.9, 1.1)
-                    };
-                    self.audio.play_in(source.unwrap_or(sound.source()), sound, Some(pos), gain, pitch);
+                    self.audio.play_in(sound.source(), sound, Some(pos), gain, (0.9, 1.1));
                 }
                 // v1.1 Track 3: an arrow plays its own hit sound
                 // (`AbstractArrow.soundEvent`, `entity.arrow.hit` or a
@@ -2004,28 +2002,6 @@ fn shove(vel: &mut DVec3, push: DVec3) {
         if along < len {
             *vel += push / len * (len - along);
         }
-    }
-}
-
-/// The category Java plays a mob sound in, where it isn't the sound's own
-/// ([`Sound::source`]): the creature's voice decides hostile or friendly,
-/// and these are the exceptions.
-fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
-    match sound {
-        MobSound::FrogAction(voxelcraft::entity::frog::FrogSound::Lay | voxelcraft::entity::frog::FrogSound::Hatch) => {
-            Some(SoundSource::Blocks)
-        }
-        MobSound::FrogAction(_) => Some(SoundSource::Neutral),
-        // `AbstractVillager` and boats: `NEUTRAL`.
-        MobSound::TraderDrink(_) | MobSound::BoatPaddle(_) | MobSound::BoatSplash => Some(SoundSource::Neutral),
-        // v1.0 gap Track 2h: the panda's `playSound`, `NEUTRAL`.
-        MobSound::PandaEat => Some(SoundSource::Neutral),
-        MobSound::Thunder => Some(SoundSource::Weather),
-        // Skeletons and pillagers shoot as hostile mobs, not as the player.
-        MobSound::Bow => Some(SoundSource::Hostile),
-        MobSound::Shulker(_) => Some(SoundSource::Hostile),
-        MobSound::KillerBunny { .. } => Some(SoundSource::Hostile),
-        _ => None,
     }
 }
 

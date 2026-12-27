@@ -269,14 +269,8 @@ fn lan_clients_mirror_nearby_decor_and_frame_comparator_output() {
 fn fly(e: &mut Entities, w: &World, arrow: crate::entity::Arrow, survival: bool) -> Vec<crate::entity::EntityEvent> {
     use crate::entity::{Ctx, PlayerId, Target};
     e.arrows.push(arrow);
-    let ctx = Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: vec![Target::new(PlayerId::HOST, DVec3::new(9.5, GROUND as f64 + 1.0, 40.0), survival)],
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx =
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(9.5, GROUND as f64 + 1.0, 40.0), survival)], 1.0);
     (0..20).flat_map(|_| e.update(0.05, w, &ctx)).collect()
 }
 

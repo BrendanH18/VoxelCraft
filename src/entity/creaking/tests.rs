@@ -3,7 +3,6 @@ use crate::{
     entity::{Mob, PlayerId, Target},
     inventory::Stack,
     item::Item,
-    simulation::lighting::SpawnLight,
     world::{
         chunk::ChunkData,
         creaking as c, shape,
@@ -31,12 +30,8 @@ fn world() -> World {
 }
 fn ctx() -> Ctx {
     Ctx {
-        players: vec![Target::new(PlayerId::HOST, P.as_dvec3() + DVec3::new(6., -3., 0.), true)],
-        daylight: 0.,
-        spawn_light: SpawnLight::NIGHT,
         spawning: true,
-        raining: false,
-        dimension: Dimension::Overworld,
+        ..Ctx::overworld(vec![Target::new(PlayerId::HOST, P.as_dvec3() + DVec3::new(6., -3., 0.), true)], 0.)
     }
 }
 fn step(e: &mut Entities, w: &mut World, c: &Ctx, n: usize) {
@@ -75,7 +70,6 @@ fn creaking_reserved_states_shapes_and_items() {
     }
     assert_eq!(crate::world::furnace::smelt(c::RESIN_CLUMP.into()), Some(Item::RESIN_BRICK));
     assert_eq!(crate::world::furnace::smelt_xp(Item::RESIN_BRICK), 0.1);
-    assert!(!MobKind::Creaking.spawns_in(Dimension::Overworld));
     assert_eq!(MobKind::Creaking.max_health(), 1.);
 }
 #[test]

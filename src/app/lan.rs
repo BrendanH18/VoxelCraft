@@ -4025,7 +4025,7 @@ impl Game {
                 && let Some(editor) = super::sign_edit::SignEdit::from_lan(serial, edit)
             {
                 self.lan.sign_serial = Some(serial);
-                self.show_sign_editor(editor);
+                self.open_game_screen(editor);
             }
         } else {
             self.lan.sign_serial = None;

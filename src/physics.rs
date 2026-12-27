@@ -738,36 +738,11 @@ pub fn move_box_with<W: BlockSource + ?Sized>(
 
 /// Like [`move_box`], but a box on the ground that walks into something at
 /// most `step` tall (a slab, a stair) steps up onto it, like Minecraft's
-/// 0.6-block step height.
-pub fn move_box_stepping<W: BlockSource + ?Sized>(
-    world: &W,
-    pos: &mut DVec3,
-    vel: &mut DVec3,
-    delta: DVec3,
-    shape: Shape,
-    step: f64,
-) -> Collision {
-    move_box_stepping_context(world, pos, vel, delta, shape, step, None)
-}
-
-/// [`move_box_stepping`] with an entity's collision context, taken at the
-/// start of the move (Java's above checks read the entity's feet before it
-/// moves).
-pub fn move_box_stepping_context<W: BlockSource + ?Sized>(
-    world: &W,
-    pos: &mut DVec3,
-    vel: &mut DVec3,
-    delta: DVec3,
-    shape: Shape,
-    step: f64,
-    context: Option<CollisionContext>,
-) -> Collision {
-    move_box_stepping_with(world, pos, vel, delta, shape, step, context, &[])
-}
-
-/// v1.1 Track 2 (MOB-02a): [`move_box_stepping_context`] against entity
-/// boxes too, which a walker steps up onto as onto a block (`Entity.collide`
-/// gathers the step's candidates from the entity colliders as well).
+/// 0.6-block step height. `context` is the entity's, taken at the start of
+/// the move (Java's above checks read the entity's feet before it moves).
+/// v1.1 Track 2 (MOB-02a): it steps up onto `entities` as onto a block
+/// (`Entity.collide` gathers the step's candidates from the entity
+/// colliders as well).
 #[allow(clippy::too_many_arguments)]
 pub fn move_box_stepping_with<W: BlockSource + ?Sized>(
     world: &W,
@@ -1436,7 +1411,7 @@ mod tests {
             grid.set(IVec3::new(1, 10, 0), block);
             let (mut pos, mut vel) = (DVec3::new(0.5, 10.0, 0.5), DVec3::ZERO);
             for _ in 0..20 {
-                move_box_stepping(&grid, &mut pos, &mut vel, DVec3::new(0.05, -0.01, 0.0), shape, 0.6);
+                move_box_stepping_with(&grid, &mut pos, &mut vel, DVec3::new(0.05, -0.01, 0.0), shape, 0.6, None, &[]);
             }
             match rise {
                 Some(r) => assert!((pos.y - 10.0 - r).abs() < 1e-3 && pos.x > 1.0, "{}: {pos}", block.name()),

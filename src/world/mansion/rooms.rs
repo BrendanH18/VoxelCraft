@@ -894,7 +894,6 @@ fn room(name: &str, b: &mut B) {
             b.put((2, 1, 3), stairs("oak_stairs", E));
             b.put((1, 3, 2), c("dark_oak_fence"));
             b.put((1, 4, 2), c("torch"));
-            b.put((0, 1, 0), c("black_carpet"));
             b.put((0, 1, 6), c("black_carpet"));
             b.fill((0, 1, 0), (0, 3, 0), c("oak_planks"));
         }
@@ -1269,8 +1268,6 @@ fn room(name: &str, b: &mut B) {
             b.fill((2, 0, 2), (12, 0, 12), c("polished_andesite"));
             b.fill((3, 0, 3), (11, 0, 11), WATER);
             b.fill((6, 0, 6), (8, 0, 8), c("dirt"));
-            b.put((7, 1, 7), c("dark_oak_log"));
-            b.put((7, 2, 7), c("dark_oak_log"));
             b.fill((6, 3, 6), (8, 3, 8), c("dark_oak_leaves"));
             b.fill((6, 1, 6), (8, 2, 8), c("dark_oak_leaves"));
             b.fill((7, 1, 7), (7, 2, 7), c("dark_oak_log"));

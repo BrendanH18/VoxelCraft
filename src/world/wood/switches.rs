@@ -30,8 +30,6 @@ pub const FAMILIES: u16 = 8;
 pub const END: u16 = FIRST + STRIDE * FAMILIES;
 /// The switch wood index (`nether_biome_blocks::switch_oak`) of the first family.
 pub const WOOD_OFFSET: u16 = 4;
-/// The polished blackstone family's switch wood index.
-pub const POLISHED_BLACKSTONE: u16 = WOOD_OFFSET + 7;
 /// v0.16 Track D: poplar is family 8 (switch wood 12), laid out like the
 /// others but from `poplar::SWITCHES`, outside the contiguous families.
 pub const POPLAR_FAMILY: u16 = 8;
@@ -42,9 +40,6 @@ const POPLAR_FIRST: u16 = super::poplar::SWITCHES;
 const fn family_first(family: u16) -> u16 {
     if family == POPLAR_FAMILY { POPLAR_FIRST } else { FIRST + family * STRIDE }
 }
-
-const NAMES: [&str; 9] =
-    ["spruce", "birch", "jungle", "acacia", "dark oak", "mangrove", "cherry", "polished blackstone", "poplar"];
 
 const fn planks(family: u16) -> u16 {
     match family {
@@ -216,9 +211,4 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
         let ids = [trapdoor(f).0, button(f).0, plate(f).0];
         ids.into_iter().filter(move |&id| f != 7 || id != trapdoor(f).0)
     })
-}
-
-/// Display name of a family, for tests and records.
-pub const fn family_name(family: u16) -> &'static str {
-    NAMES[family as usize]
 }

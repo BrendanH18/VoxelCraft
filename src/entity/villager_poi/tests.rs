@@ -341,8 +341,10 @@ fn every_state_of_a_job_site_block_is_its_poi() {
         ])
         .chain((0..8u8).map(|bits| (crate::world::model_states::brewing_stand(bits), Profession::Cleric)))
         .chain((0..=8u8).map(|level| (crate::world::composter::state(level), Profession::Farmer)))
+        // `PoiTypes.CAULDRONS`: empty, water, lava and powder snow.
+        .chain((0..8u16).map(|i| (Block(crate::world::utilities::CAULDRON.0 + i), Profession::Leatherworker)))
         .collect();
-    assert!(states.len() >= 16 + 12 + 5 + 8 + 9, "{}", states.len());
+    assert!(states.len() >= 16 + 12 + 5 + 8 + 9 + 8, "{}", states.len());
     for (b, p) in states {
         assert!(super::super::villager::is_poi(b), "{b:?} ({}) is a POI", b.name());
         assert_eq!(Profession::of(b), Some(p), "{b:?}");

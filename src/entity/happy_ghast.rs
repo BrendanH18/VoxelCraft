@@ -467,7 +467,7 @@ impl Mob {
         let eye = p.eye();
         // v1.0 gap Track 2d: `setLookAt(player, yMax + 20, xMax)`.
         let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
-        self.goal_look_at(eye, y, x);
+        self.set_look_at(eye, y, x);
         self.move_ctl.look = Some(eye);
         if self.pos.distance_squared(p.pos) < TEMPT_STOP * TEMPT_STOP {
             // `stopNavigation`: `MoveControl.setWait`.
@@ -882,16 +882,13 @@ impl Entities {
         }
     }
 
-    /// Plays and hatches what dried ghasts did this tick (`world::dried_ghast`).
+    /// Hatches the dried ghasts that finished this tick (`world::dried_ghast`).
     pub fn hatch_dried_ghasts(&mut self, w: &mut crate::world::World) {
-        use crate::world::dried_ghast::Hydration;
-        for e in std::mem::take(&mut w.dried_ghast_events) {
-            if let Hydration::Hatched(p, yaw) = e {
-                self.spawn_ghastling(p, yaw);
-                let pos = p.as_dvec3() + DVec3::splat(0.5);
-                let sound = super::MobSound::Ambient(MobKind::HappyGhast);
-                self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
-            }
+        for (p, yaw) in std::mem::take(&mut w.dried_ghast_events) {
+            self.spawn_ghastling(p, yaw);
+            let pos = p.as_dvec3() + DVec3::splat(0.5);
+            let sound = super::MobSound::Ambient(MobKind::HappyGhast);
+            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
         }
     }
 

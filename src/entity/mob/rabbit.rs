@@ -190,6 +190,12 @@ impl Hop {
     }
 }
 
+/// Farmland under a ripe carrot.
+fn ripe_garden<W: MobWorld + ?Sized>(w: &W, p: IVec3) -> bool {
+    w.block(p).is_some_and(|b| b.is_farmland())
+        && w.block(p + IVec3::Y).and_then(Block::as_crop) == Some((Crop::Carrot, 7))
+}
+
 impl Mob {
     /// R11f: `Rabbit`'s movement for one Java tick, from the navigation's
     /// wanted position on: `customServerAiStep`'s hop timing,
@@ -470,11 +476,7 @@ impl Mob {
     /// finding one sets `canRaid`.
     fn raid_valid<W: MobWorld + ?Sized>(&mut self, w: &W, p: IVec3) -> bool {
         let r = self.goals.raid;
-        if w.block(p).is_some_and(|b| b.is_farmland())
-            && r.wants_to_raid
-            && !r.can_raid
-            && w.block(p + IVec3::Y).and_then(Block::as_crop) == Some((Crop::Carrot, 7))
-        {
+        if r.wants_to_raid && !r.can_raid && ripe_garden(w, p) {
             self.goals.raid.can_raid = true;
             return true;
         }
@@ -499,30 +501,13 @@ impl Mob {
             return false;
         }
         r.next_start = reduced(200 + rng.next_int(200) as i32);
-        // `findNearestBlock` (16 across, 1 up and down) with the side
-        // effects of `isValidTarget`.
-        let base = self.pos.floor().as_ivec3();
-        let next = |v: i32| if v > 0 { -v } else { 1 - v };
-        let mut y = 0;
-        while y <= 1 {
-            for ring in 0..16 {
-                let mut x = 0;
-                while x <= ring {
-                    let mut z = if x < ring && x > -ring { ring } else { 0 };
-                    while z <= ring {
-                        let p = base + IVec3::new(x, y - 1, z);
-                        if self.within_home(p) && self.raid_valid(w, p) {
-                            self.goals.raid.block = p;
-                            return true;
-                        }
-                        z = next(z);
-                    }
-                    x = next(x);
-                }
-            }
-            y = next(y);
-        }
-        false
+        // `findNearestBlock` (16 across, 1 up and down), and `isValidTarget`'s
+        // side effect on the one it finds. `canRaid` is false here.
+        let found = if r.wants_to_raid { self.find_nearest_block(w, 16, 0, 1, ripe_garden) } else { None };
+        let Some(block) = found else { return false };
+        self.goals.raid.block = block;
+        self.goals.raid.can_raid = true;
+        true
     }
 
     /// `RaidGardenGoal.canContinueToUse`: `canRaid` and
@@ -568,7 +553,7 @@ impl Mob {
             self.walk_to(w, target, 1, speed, false);
         }
         let x = self.max_head_x_rot();
-        self.goal_look_at(block.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), 10.0, x);
+        self.set_look_at(block.as_dvec3() + DVec3::new(0.5, 1.0, 0.5), 10.0, x);
         if !reached {
             return;
         }

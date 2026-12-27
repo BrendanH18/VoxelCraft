@@ -116,13 +116,7 @@ pub const fn pillar(form: u16, axis: u16) -> Block {
 /// `RotatedPillarBlock.getStateForPlacement`: the clicked face's axis.
 pub fn axis_placed(block: Block, normal: IVec3) -> Option<Block> {
     let (form, _) = pillar_state(block.0)?;
-    let axis = if normal.x != 0 {
-        1
-    } else if normal.z != 0 {
-        2
-    } else {
-        0
-    };
+    let axis = super::super::block::axis_of(normal);
     Some(pillar(form, axis))
 }
 

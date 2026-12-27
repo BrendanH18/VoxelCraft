@@ -19,8 +19,8 @@ pub use sounds::NAMES as SOUND_TYPES;
 
 pub use registry::{
     BlockType, ContentMod, ContentPack, ItemType, ModReport, RegisterError, Report, block_type, blocks,
-    definitions_hash, examine, find_block, find_item, item_type, items, mods, properties, property, register,
-    registered, seal, spare_layers, textures, with_property,
+    definitions_hash, examine, find_block, find_item, item_type, items, mods, properties, property, register, seal,
+    spare_layers, textures, with_property,
 };
 
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};

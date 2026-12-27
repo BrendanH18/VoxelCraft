@@ -462,10 +462,6 @@ pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
 }
 
 /// Everything in such a tag.
-pub fn tag(kind: &str, tag: &str) -> Option<Vec<String>> {
-    tag_in(active::active().as_deref(), kind, tag)
-}
-
 pub(crate) fn tag_in(packs: Option<&active::Active>, kind: &str, tag: &str) -> Option<Vec<String>> {
     let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
     if let Some(a) = packs {

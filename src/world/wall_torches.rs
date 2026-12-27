@@ -167,10 +167,7 @@ impl World {
             if self.get_block(p).is_some_and(|wall| ms::face_sturdy(wall, f.offset())) {
                 continue;
             }
-            self.edit(at, Block::AIR, true);
-            self.spill_block(at, torch);
-            self.post_destroyed(at, torch);
-            self.destroy_effects(at, torch);
+            self.break_unsupported(at, torch, Block::AIR);
         }
     }
 }

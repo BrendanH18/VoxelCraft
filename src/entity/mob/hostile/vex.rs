@@ -149,7 +149,7 @@ impl Mob {
                             s.wanted = Some((at, il::VEX_WANDER_SPEED));
                         }
                         if self.hostile_target().is_none() {
-                            self.goal_look_at(at, 180.0, 20.0);
+                            self.set_look_at(at, 180.0, 20.0);
                         }
                         break;
                     }

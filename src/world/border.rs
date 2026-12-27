@@ -205,12 +205,6 @@ impl WorldBorder {
         self.within(f64::from(p.x), f64::from(p.z), 0.0)
     }
 
-    /// `isWithinBounds(ChunkPos)`: a 16-block chunk wholly inside.
-    pub fn contains_chunk(&self, x: i32, z: i32) -> bool {
-        let (x0, z0) = (f64::from(x * 16), f64::from(z * 16));
-        self.within(x0, z0, 0.0) && self.within(x0 + 15.0, z0 + 15.0, 0.0)
-    }
-
     /// `isWithinBounds(AABB)`: both corners, the far one pulled in by
     /// `1.0E-5F`.
     pub fn contains_box(&self, min: DVec3, max: DVec3) -> bool {

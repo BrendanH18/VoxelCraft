@@ -132,11 +132,8 @@ impl Play {
     fn ctx(&self) -> Ctx {
         Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(self.s.id, self.s.player.pos, false)],
-            daylight: 0.0,
-            raining: false,
-            spawning: false,
             dimension: self.w.generator.dimension,
+            ..Ctx::overworld(vec![Target::new(self.s.id, self.s.player.pos, false)], 0.0)
         }
     }
 

@@ -178,7 +178,6 @@ impl Mob {
         let wish = self.fox_tick(world, ctx, rng, ticked, r, events);
         if matches!(r, Running::Faceplant { .. }) {
             self.stop_navigation();
-            self.hold_look();
         }
         Some(wish)
     }
@@ -457,16 +456,8 @@ impl Mob {
     }
 
     fn fox_in_reach(&self, t: Prey) -> bool {
-        // `Mob.isWithinMeleeAttackRange`: the box inflated by
-        // `DEFAULT_ATTACK_REACH` (sqrt(2.04) - 0.6) across the target's box.
-        let reach = 2.04_f64.sqrt() - 0.6;
-        let (lo, hi) = self.aabb();
-        let (lo, hi) = (lo - DVec3::new(reach, 0.0, reach), hi + DVec3::new(reach, 0.0, reach));
-        let (tl, th) = (
-            t.pos - DVec3::new(t.half_width, 0.0, t.half_width),
-            t.pos + DVec3::new(t.half_width, t.height, t.half_width),
-        );
-        lo.x < th.x && hi.x > tl.x && lo.y < th.y && hi.y > tl.y && lo.z < th.z && hi.z > tl.z
+        let shape = crate::physics::Shape::new(t.half_width, t.height);
+        crate::entity::endermite::within_melee(self.pos, self.shape(), t.pos, shape)
     }
 
     fn fox_continues<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng, r: Running) -> bool {
@@ -663,8 +654,6 @@ impl Mob {
                         self.pathed = Some(t.pos);
                         self.walk_to(world, t.pos.floor().as_ivec3(), 0, speed, true);
                     }
-                } else {
-                    self.hold_look();
                 }
                 (self.follow_path(world, speed, true), speed)
             }
@@ -710,11 +699,7 @@ impl Mob {
                 self.fox.as_mut().unwrap().running = Some(Running::Melee { repath: 0, attack });
                 (wish, speed)
             }
-            Running::Sleep => {
-                self.hold_look();
-                (None, 0.0)
-            }
-            Running::Leap => (None, 0.0),
+            Running::Sleep | Running::Leap => (None, 0.0),
             Running::Berries { block, tries, stay, waited, reached } => {
                 // `FoxEatBerriesGoal.tick` (every tick) reads the last
                 // tick's `isReachedTarget`, then `MoveToBlockGoal.tick`
@@ -755,8 +740,6 @@ impl Mob {
                     let at = DVec3::new(self.pos.x + rel.0, self.look_eye().y, self.pos.z + rel.1);
                     let (y, x) = (self.max_head_y_rot(), self.max_head_x_rot());
                     self.set_look_at(at, y, x);
-                } else {
-                    self.hold_look();
                 }
                 (None, 0.0)
             }
@@ -842,27 +825,7 @@ impl Mob {
     /// `MoveToBlockGoal.findNearestBlock` (search range 12, vertical 1):
     /// rings outward from the fox, one block down, level, then two down.
     fn nearest_berries<W: MobWorld + ?Sized>(&self, world: &W) -> Option<IVec3> {
-        let at = self.pos.floor().as_ivec3();
-        let next = |v: i32| if v > 0 { -v } else { 1 - v };
-        let mut k = 0;
-        while k <= 1 {
-            for l in 0..12 {
-                let mut m = 0;
-                while m <= l {
-                    let mut n = if m < l && m > -l { l } else { 0 };
-                    while n <= l {
-                        let p = at + IVec3::new(m, k - 1, n);
-                        if self.within_home(p) && world.block(p).is_some_and(ripe_berries) {
-                            return Some(p);
-                        }
-                        n = next(n);
-                    }
-                    m = next(m);
-                }
-            }
-            k = next(k);
-        }
-        None
+        self.find_nearest_block(world, 12, 0, 1, |w, p| w.block(p).is_some_and(ripe_berries))
     }
 
     /// `FoxEatBerriesGoal.onReachedTarget` (with `mobGriefing`): a ripe bush

@@ -87,14 +87,7 @@ fn the_pattern_matches_lying_down_and_upside_down() {
 fn skulls_accelerate_like_hurting_projectiles() {
     // `(m + m.normalize() * 0.1) * 0.95` from 0.1 a tick tends to 1.9.
     let mut k = Skull::new(DVec3::ZERO, DVec3::X, false, None);
-    let ctx = Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players: vec![],
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    };
+    let ctx = Ctx::overworld(vec![], 0.0);
     let world = crate::physics::test_util::Grid::flat(-100);
     k.tick(&world, &ctx, &[], &Default::default());
     assert!((k.motion.x - 0.19).abs() < 1e-6, "{}", k.motion.x);
@@ -116,7 +109,6 @@ fn the_wither_is_registered_and_saves_its_charge() {
     assert_eq!(MobKind::Wither.max_health(), 300.0);
     assert_eq!((MobKind::Wither.shape().half_width, MobKind::Wither.shape().height), (0.45, 3.5));
     assert!(MobKind::Wither.fire_immune() && MobKind::Wither.is_hostile());
-    assert!(!MobKind::Wither.spawns_in(crate::world::terrain::Dimension::Overworld));
     assert_eq!(MobKind::Wither.xp(&mut Rng::new(1)), 50);
     assert!(MobKind::Wither.loot().is_empty());
     let mut e = Entities::new(1);
@@ -166,14 +158,7 @@ fn heads_sit_beside_and_above_the_body() {
 // ------------------------------------------------------- v0.16 Track H
 
 fn ctx() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        players: vec![],
-        daylight: 0.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(vec![], 0.0)
 }
 
 /// A charged Wither at `at`, simulated, with its id.
@@ -440,4 +425,24 @@ fn ranged_goal_follows_its_own_live_target_until_navigation_ends_or_the_target_g
     e.mobs[boss].wither_goal_tick(&w, &c, &mut e.rng, RANGED_GOAL);
     assert!(e.mobs[boss].wither.as_ref().unwrap().shots.is_empty());
     assert!(!e.mobs[boss].wither_goal_can_continue(&c, RANGED_GOAL));
+}
+
+/// `LivingEntity.dropAllDeathLoot`: what the Wither's blast kills drops its
+/// loot, and experience only if a player hit it just before.
+#[test]
+fn mobs_the_withers_blast_kills_drop_their_loot() {
+    let world = crate::physics::test_util::Grid::flat(1);
+    for player_hit in [false, true] {
+        let mut e = Entities::new(5);
+        e.spawn(MobKind::Pig, DVec3::new(0.5, 1.0, 0.5));
+        e.mobs[0].health = 1.0;
+        if player_hit {
+            e.mobs[0].player_hit();
+        }
+        let mut events = Vec::new();
+        e.wither_blast_mobs(&world, DVec3::new(0.5, 1.9, 0.5), 3.0, true, &mut events);
+        assert!(events.iter().any(|e| matches!(e, EntityEvent::WitherRose { .. })));
+        assert!(!e.items.is_empty());
+        assert_eq!(!e.orbs.is_empty(), player_hit);
+    }
 }

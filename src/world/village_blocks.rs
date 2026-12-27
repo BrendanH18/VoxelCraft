@@ -77,19 +77,7 @@ pub fn base(id: u16) -> Option<Block> {
     }
 }
 pub fn placed(b: Block, normal: glam::IVec3) -> Block {
-    if b.base() == Block::HAY_BALE {
-        Block(
-            901 + if normal.x != 0 {
-                1
-            } else if normal.z != 0 {
-                2
-            } else {
-                0
-            },
-        )
-    } else {
-        b
-    }
+    if b.base() == Block::HAY_BALE { Block(901 + super::block::axis_of(normal)) } else { b }
 }
 /// Java's barrel faces `getNearestLookingDirection().getOpposite()`: looking
 /// mostly down opens it upward, mostly up opens it downward; any other look

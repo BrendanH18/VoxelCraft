@@ -135,7 +135,8 @@ impl Track {
             self.pos += self.step;
         }
         // A streamed track keeps only what it hasn't played.
-        let used = self.pos as usize;
+        // The last step may have gone past what is decoded so far.
+        let used = (self.pos as usize).min(self.buf.len());
         if self.reader.is_some() && used >= 8192 {
             self.buf.drain(..used);
             self.pos -= used as f64;
@@ -220,6 +221,19 @@ mod tests {
     #[test]
     fn a_track_that_isnt_ogg_fails_to_open() {
         assert!(Track::open(b"not ogg".to_vec(), true, 24_000, 1.0, 1.0).is_err());
+    }
+
+    /// A fast track's last step may pass the end of what is decoded.
+    #[test]
+    fn a_streamed_track_can_step_past_its_buffer() {
+        let mut t = Track::open(tone_at(96_000), true, 24_000, 1.0, 1.0).unwrap();
+        t.buf = vec![[0.0; 2]; 9000];
+        t.pos = 8998.0;
+        t.render(&mut [[0.0; 2]; 1]);
+        assert_eq!((t.pos, t.buf.len()), (2.0, 0));
+        let mut out = [[0.0; 2]; 64];
+        t.render(&mut out);
+        assert!(out.iter().any(|f| f[0] != 0.0), "it plays on");
     }
 
     #[test]

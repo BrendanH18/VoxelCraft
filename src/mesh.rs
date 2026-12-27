@@ -3321,7 +3321,7 @@ mod tests {
                 };
             }
         }
-        let (full_ao, full_light, full_extra) =
+        let (_, full_light, full_extra) =
             shade_corners(&blocks, &sky, &blk, base, strides[1], strides[2], strides[0], 2, true);
         let corner_sky = |light: u64, extra: u64, c: usize| -> u32 {
             ((light >> (c * 8)) & 15) as u32 * 4 + ((extra >> (c * 4)) & 3) as u32
@@ -3349,7 +3349,6 @@ mod tests {
             mid.abs_diff(expected) <= 1 && mid != c0 && mid != c3,
             "midpoint {mid} should blend between {c0} and {c3} (expected ~{expected})"
         );
-        let _ = full_ao;
     }
 
     /// v1.3 Track 4 (BLD-01d): straw beds mesh visual loose straw strands
@@ -4840,9 +4839,8 @@ mod tests {
             let java = &fixture[family][label];
             assert_eq!(faces.len(), java.len(), "{}", b.name());
             for (f, (_, _, _, verts)) in faces.iter().zip(java) {
-                for (c, (p, t)) in f.corners.iter().zip(verts) {
+                for (c, (p, _)) in f.corners.iter().zip(verts) {
                     assert!((0..3).all(|a| (c[a] - p[a]).abs() < 1e-3), "{}: {c:?} vs {p:?}", b.name());
-                    let _ = t;
                 }
             }
         }

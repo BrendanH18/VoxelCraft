@@ -1,10 +1,7 @@
 //! v1.0 second gap round R12c: the skeletons', creepers', spiders' and
 //! silverfish's whole 26.3 goal and target tables on the shared
 //! [`selector`](super::selector),
-//! replacing Track 2's split scheduling for them (the shared chase's
-//! `chase_schedule`, `skeleton_tactics`, `creeper_fuse`, `chase_melee` with
-//! the spider's leap, the one-at-a-time movement goals of
-//! [`super::goals`] and the look goals the head code inferred).
+//! replacing Track 2's split scheduling for them.
 //!
 //! **Goal selectors**, in registration order with Java's priorities and
 //! flags (`registerGoals`, then `AbstractSkeleton.reassessWeaponGoal`, which
@@ -1200,6 +1197,7 @@ impl Mob {
         // `Blaze.customServerAiStep` after the goals.
         if self.kind == MobKind::Blaze {
             self.blaze_custom_ai(ctx, rng);
+            self.blaze_burn_sound(events);
         }
         // R12d: a cube's contact damage (`playerTouch`, `push`); its move
         // control moves it in `cube_tick` (R12e: in liquids too).
@@ -1389,10 +1387,15 @@ impl Mob {
         rng: &mut Rng,
         events: &mut Vec<EntityEvent>,
     ) -> (Option<DVec3>, f64) {
-        let Some((foe, v)) = self.hostile_view(ctx) else { return (None, 0.0) };
         // v1.2 Track 1: the illusioner's `RangedBowAttackGoal(0.5, 20, 15)`.
         let illusioner = self.kind == MobKind::Illusioner;
         let (interval, modifier) = if illusioner { (20, 0.5) } else { (self.bow_interval_ticks(), 1.0) };
+        let Some((foe, v)) = self.hostile_view(ctx) else {
+            // The goal does nothing without a target, but the navigation
+            // walks on to the path's end, which ends the goal.
+            let speed = self.goal_speed(modifier);
+            return (self.follow_path(world, speed, true), speed);
+        };
         let d2 = self.pos.distance_squared(v.pos);
         let sees = self.sees_view(world, &v);
         let target_eye = v.pos + DVec3::Y * v.eye;
@@ -1780,8 +1783,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::SwimUp => self.m.swim_up_can_continue(world, ctx),
             G::RandomStroll => self.m.ai == Ai::Wander && self.m.path_move,
             G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage | G::Celebrate => self.can_use(goal),
-            // `canUse() || target.isAlive() && !navigation.isDone()`.
-            G::WitchRanged => self.m.witch_ranged_can_use(ctx) || !self.m.nav.is_done(),
+            G::WitchRanged => self.m.witch_ranged_can_continue(ctx),
             G::LookMob => self.m.look_slot_can_continue(ctx, 1),
             G::BreakDoor => self.m.break_door_can_continue(world),
             // `OpenDoorGoal(raider, false).canContinueToUse`: `closeDoor` is

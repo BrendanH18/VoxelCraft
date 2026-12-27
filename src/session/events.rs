@@ -244,8 +244,6 @@ pub enum To {
     /// Every player but spectators whose box meets this one
     /// (`getEntitiesOfClass`).
     Near(DVec3, DVec3),
-    /// Every player.
-    All,
 }
 
 /// The order of every report ever made, so a player reads each once
@@ -392,7 +390,6 @@ impl PlayerSession {
             let mine = match *to {
                 To::Player(id) => id == self.id,
                 To::Near(min, max) => self.mode != GameMode::Spectator && lo.cmplt(max).all() && hi.cmpgt(min).all(),
-                To::All => true,
             };
             if mine {
                 self.events.push(event.clone());

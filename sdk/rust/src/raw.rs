@@ -59,6 +59,11 @@ mod safe {
         unsafe { game::block_set(level, x, y, z, state) }
     }
 
+    /// What `block_get` and `block_set` call the level `id`.
+    pub fn level_number(id: &str) -> Option<i32> {
+        crate::call_as("world.level_number", serde_json::json!({"level": id})).ok()
+    }
+
     pub fn random() -> u64 {
         // SAFETY: as in `block_get`.
         unsafe { game::random() as u64 }
@@ -68,4 +73,4 @@ mod safe {
 #[cfg(not(target_arch = "wasm32"))]
 use crate::testing::raw as safe;
 
-pub(crate) use safe::{answer, block_get, block_set, call, log, pending, random};
+pub(crate) use safe::{answer, block_get, block_set, call, level_number, log, pending, random};

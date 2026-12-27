@@ -4,6 +4,7 @@ Java 26.4 ("Deep Freeze", released 2026-12-08) is the reference version
 from v1.9 ([roadmap §1.2](../../../../docs/roadmap.md#12-reference-version-policy)).
 This folder holds what 26.4 changes. Every fixture under `../26.3/` that
 `version_diff.json` doesn't name stays the reference for 26.4 too.
+Where 26.4's copy replaced a 26.3 file outright, only 26.4's is kept.
 
 Official artifacts, from Mojang's version manifest
 (`https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json`):
@@ -223,8 +224,8 @@ python3 tools/extract_java_registry_names.py client-26.4.jar --version 26.4 \
 ## `item_components.json`
 
 Each 26.4 item's default component count and the tracked components among
-them, for the advanced tooltip; the game's table since v1.9 (26.3's stays
-in `../26.3/`). From the 26.4 data generator's reports:
+them, for the advanced tooltip; the game's table since v1.9. From the 26.4
+data generator's reports:
 
 ```sh
 python3 tools/extract_java_item_component_fixtures.py gen-26.4/reports \
@@ -236,8 +237,7 @@ python3 tools/extract_java_item_component_fixtures.py gen-26.4/reports \
 
 v1.9 Track 6: 26.4's item, block and entity type registries in their own
 order, its custom statistics and its number formats, which the
-statistics (`session::stats`) read since v1.9 (26.3's stays in
-`../26.3/`). Statistics are saved by name, so the new order changes no
+statistics (`session::stats`) read since v1.9. Statistics are saved by name, so the new order changes no
 save. With the unpacked 26.4 server's libraries and versions jars as
 `$JARS`:
 
@@ -248,9 +248,19 @@ java -cp "$JARS" tools/JavaStatistics.java tests/fixtures/java/26.4/statistics.j
 ## `dragon_flight.json`
 
 v1.9 Track 6: the Ender Dragon's flight recorded from the 26.4 server,
-tick by tick, as `../26.3/dragon_flight.json` was; 26.4 steers it
-vertically ten times as hard (`ydd * 0.1`), so the 26.3 recording no
-longer matches:
+tick by tick; 26.4 steers it vertically ten times as hard as 26.3 did
+(`ydd * 0.1`). The tool runs the server on a new superflat world with
+ticking frozen, summons dragons with a `DragonPhase`, `Motion` and
+`Rotation`, and after each `tick step 1` reads their `Pos`, `Motion`,
+`Rotation` and `Health`:
+
+- `hover`: `HOVERING` (fly speed 1), summoned moving and turned away,
+  flying back to where it stood on its first tick;
+- `dying`: `DYING` (fly speed 3) with no fight, flying to the top of
+  (0, 0) until it dies within 10 blocks.
+
+The game's flight must match every tick's position and motion within 1e-9
+and yaw within 1e-4 degrees:
 
 ```sh
 python3 tools/extract_java_dragon_flight_fixtures.py server-26.4.jar --version 26.4 \
@@ -298,11 +308,17 @@ python3 tools/extract_java_freezing_fixtures.py client-26.4.jar \
 
 ## `mob_effects.json`
 
-Every 26.4 mob effect, in registry order, with the same fields as
-`../26.3/mob_effects.json` (v1.9 Track 3: Freezing is the 41st, with no
-ambient particle option of its own and the `apply_effect_freezing` added
-sound). `tests/java_effects.rs` reads it. The tool's 26.3 output is
-byte-identical to the 26.3 fixture:
+Every 26.4 mob effect, in registry order (v1.9 Track 3: Freezing is the
+41st, with no ambient particle option of its own and the
+`apply_effect_freezing` added sound): id, field, effect class, category,
+colour, whether it is instantaneous, attribute modifiers, particle
+override, sound played when added, blend durations and any extra
+constructor arguments, with `MobEffectCategory`'s tooltip formatting and
+each effect's en_us name. The tool walks every instruction of the
+`MobEffects` static initializer and fails on any form it does not know.
+`tests/java_effects.rs` checks both directions; the particle, sound and
+blend facts are recorded but not compared, because the game does not model
+them per effect:
 
 ```sh
 python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
@@ -313,8 +329,7 @@ python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
 ## `default_attributes.json`
 
 Every entity type's attribute bases (v1.9 Track 4, which adds the
-frostbite): the game's attribute table since v1.9 (26.3's stays in
-`../26.3/`). Run with Java 25, with the unpacked 26.4 server's libraries
+frostbite): the game's attribute table since v1.9. Run with Java 25, with the unpacked 26.4 server's libraries
 and versions jars on the class path:
 
 ```sh
@@ -327,7 +342,13 @@ java -cp "$JARS" tools/JavaDefaultAttributes.java \
 The villager professions, trades, trade tags and gossip data from the
 26.4 server (v1.9 Track 4: the wandering trader's ice crystal and icicle
 trades and the changed farmer, weaponsmith and `#common` files); the
-game's trade table since v1.9:
+game's trade table since v1.9. For each profession level and the wandering
+trader's three sets it records the trade set (how many offers are drawn,
+whether duplicates are allowed) and its `#villager_trade/...` tag resolved
+in file order, with every `villager_trade` entry normalized with the codec
+defaults of `VillagerTrade`. The optional `trade_rebalance` data pack ships
+disabled and is not read. `entity::villager_fixture_tests` compares both
+ways:
 
 ```sh
 python3 tools/extract_java_villager_fixtures.py server-26.4.jar \
@@ -377,29 +398,12 @@ python3 tools/extract_java_advancements.py server-26.4.jar --version 26.4 \
     --output tests/fixtures/java/26.4/advancements.json
 ```
 
-## `statistics.json`
-
-The registry order of 26.4's items, blocks, entity types and custom
-statistics, which the Statistics screen's rows follow, and Java's number
-formats; the game's table since v1.9 Track 3 (`session::stats`), so every
-item 26.4 adds has a row. Statistics save by name, so the new rows move no
-saved count. Run with Java 25 in a Boat sandbox, with the unpacked 26.4
-server's libraries and versions jars on the class path (the tool's 26.3
-output is byte-identical to `../26.3/statistics.json`):
-
-```sh
-java -cp "$JARS" tools/JavaStatistics.java \
-    tests/fixtures/java/26.4/statistics.json 26.4
-```
-
 ## `entity_shadows.json`
 
-Every entity renderer's ground shadow, as `../26.3/entity_shadows.json`
-has it, from the 26.4 client (v1.9 integration: 26.4 adds the frostbite's
+Every entity renderer's ground shadow, from the 26.4 client (v1.9 integration: 26.4 adds the frostbite's
 and the ice ball's renderers and Improved Fog's place in Quality &
 Performance, and changes no other shadow). `tests/entity_shadows.rs`
-reads it. The tool's 26.3 output is byte-identical to the 26.3 fixture.
-Run with `javap` from OpenJDK 25 on the path:
+reads it. Run with `javap` from OpenJDK 25 on the path:
 
 ```sh
 python3 tools/extract_java_shadow_fixtures.py client-26.4.jar --version 26.4 \
@@ -408,10 +412,24 @@ python3 tools/extract_java_shadow_fixtures.py client-26.4.jar --version 26.4 \
 
 ## `recipes.json`
 
-Every 26.4 recipe, normalized as `../26.3/recipes.json` is: the game's
-recipe check (`tests/java_recipes.rs`) and the recipe book's shapes
-since v1.9 Track 1. 26.4 adds 52 recipes (the ice, snow brick and calcite
-families) and changes none:
+Every 26.4 recipe in `data/minecraft/recipe/*.json`, normalized (brewing is
+a separate system and not included): the game's recipe check
+(`tests/java_recipes.rs`) and the recipe book's shapes since v1.9 Track 1.
+26.4 adds 52 recipes (the ice, snow brick and calcite families) to 26.3's
+and changes none. Item tags stay by name in the recipes and are expanded
+once in `item_tags`; a count of one is omitted. `cooking_speed` records the
+furnace speed multiplier: every cooking recipe says 200 ticks, and
+`AbstractFurnaceBlockEntity.getTotalCookTime` divides by the fuel's speed,
+2.0 in a smoker or blast furnace, so they take 100.
+
+The check runs both ways: every recipe whose result and at least one
+alternative per slot are registered must exist with the same shape
+(mirrors are equal), count, cooking result, experience and time, and its
+grids must craft it; every VoxelCraft recipe must have a Java counterpart.
+Unregistered recipes are listed, not failed; intentional differences are in
+the commented allow-lists in `tests/java_recipes/compare.rs`, and
+`examples/recipe_audit.rs` prints the same report. See the
+[recipe record](../../../../docs/verification/2026-10-27-v0.12-data-recipes.md):
 
 ```sh
 python3 tools/extract_java_recipe_fixtures.py server-26.4.jar --version 26.4 \
@@ -509,11 +527,7 @@ follow. Facts only (names, sizes, counts and positions). It holds:
 - `abandoned_camps`: the `abandoned_camp` structure set and structures,
   the tent, camp and tree pools, and per template its size, containers,
   campfires, lanterns, straw bed halves, tree connectors and cushion
-  colours (`src/world/temples/camp_templates/facts.rs` is built from it);
-- `outpost`: the sizes of `pillager_outpost/base_plate` and the
-  watchtowers;
-- `features`: the 26.4 placed and configured cactus, lily pad, forest
-  rock and fallen tree features, and the block and fluid tags they test.
+  colours (`src/world/temples/camp_templates/facts.rs` is built from it).
 
 Regenerate on a Boat sandbox (run without `-I`: the tool imports
 `compare_java_structure_templates` from its own directory):

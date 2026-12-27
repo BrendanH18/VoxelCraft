@@ -722,11 +722,6 @@ struct PortalPalette<'a> {
     nether: bool,
     columns: &'a FxHashMap<IVec2, StructureColumn>,
 }
-/// Mth.getSeed, as StructurePlaceSettings.getRandom(pos) uses it.
-fn position_random(p: IVec3) -> JavaRandom {
-    let n = (p.x.wrapping_mul(3_129_871) as i64) ^ (p.z as i64).wrapping_mul(116_129_781) ^ p.y as i64;
-    JavaRandom::new(n.wrapping_mul(n).wrapping_mul(42_317_861).wrapping_add(n.wrapping_mul(11)) >> 16)
-}
 impl Palette for PortalPalette<'_> {
     fn role(&self, _: &str) -> Option<Block> {
         None
@@ -738,7 +733,7 @@ impl Palette for PortalPalette<'_> {
         if b == Block::AIR && !self.setup.air {
             return None;
         }
-        let mut r = position_random(p);
+        let mut r = super::jigsaw::processor_random(p);
         if b == Block::GOLD_BLOCK && r.next_float() < 0.3 {
             b = Block::AIR;
         } else if b == Block::LAVA {
@@ -787,7 +782,7 @@ fn family(base: Block) -> u8 {
 }
 fn age(mut b: Block, p: IVec3, moss: f32) -> Block {
     use super::slab_stair_states as ss;
-    let mut r = position_random(p);
+    let mut r = super::jigsaw::processor_random(p);
     let mossy = family(Block::MOSSY_STONE_BRICKS);
     if matches!(b, Block::STONE | Block::STONE_BRICKS | super::stone_blocks::CHISELED_STONE_BRICKS) {
         if r.next_float() < 0.5 {

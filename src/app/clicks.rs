@@ -216,12 +216,17 @@ impl Screen<'_> {
             }
             return;
         }
-        self.with_cells(|c| {
-            let (Some(i), Some(src)) = (c.index(slot), c.index(source).or_else(|| c.extra(source))) else {
-                return;
-            };
-            swap(c, i, src);
+        let displaced = self.with_cells(|c| {
+            let (i, src) = (c.index(slot)?, c.index(source).or_else(|| c.extra(source))?);
+            clicks::swap(c, i, src)
         });
+        // `Inventory.add`, or dropped.
+        if let Some(t) = displaced {
+            let left = self.session.inventory.add_stack(t);
+            if left > 0 {
+                st::toss(self.session, self.entities, Stack { count: left, ..t });
+            }
+        }
     }
 
     /// The drop key over `slot` with nothing held (`THROW`): one item, or
@@ -308,51 +313,6 @@ impl Screen<'_> {
             SlotRef::Inventory(i) => self.session.inventory.slots[i] = stack,
             SlotRef::Offhand => self.session.inventory.offhand = stack,
             _ => {}
-        }
-    }
-}
-
-/// Java's `SWAP` between menu slot `i` and the key's inventory slot `src`.
-fn swap(c: &mut MenuCells<'_, '_>, i: usize, src: usize) {
-    if i == src {
-        return;
-    }
-    match (c.get(src), c.get(i)) {
-        (None, None) => {}
-        (None, Some(t)) => {
-            if c.may_pickup(i) {
-                let taken = c.take(i, t.count);
-                c.set(src, taken);
-            }
-        }
-        (Some(s), None) => {
-            if c.may_place(i, &s) {
-                let max = c.max(i, &s);
-                if s.count > max {
-                    c.set(i, s.with_count_(max));
-                    c.set(src, s.with_count_(s.count - max));
-                } else {
-                    c.set(src, None);
-                    c.set(i, Some(s));
-                }
-            }
-        }
-        (Some(s), Some(t)) => {
-            if c.may_pickup(i) && c.may_place(i, &s) {
-                let max = c.max(i, &s);
-                if s.count > max {
-                    c.set(i, s.with_count_(max));
-                    c.set(src, s.with_count_(s.count - max));
-                    // `Inventory.add`, or dropped.
-                    let left = c.screen.session.inventory.add_stack(t);
-                    if left > 0 {
-                        st::toss(c.screen.session, c.screen.entities, Stack { count: left, ..t });
-                    }
-                } else {
-                    c.set(src, Some(t));
-                    c.set(i, Some(s));
-                }
-            }
         }
     }
 }
@@ -628,10 +588,9 @@ impl super::Game {
             // infinite materials).
             return kind == Drag::Clone && !creative && !self.shows_palette();
         }
-        let Some(slot) = self.slot_under_cursor().filter(|s| real_slot(*s)) else {
+        if self.slot_under_cursor().is_none_or(|s| !real_slot(s)) {
             return kind == Drag::Clone && !creative;
-        };
-        let _ = slot;
+        }
         self.note_screen_click(button);
         self.screen_mouse.drag = Some(ScreenDrag { button, kind, slots: Vec::new() });
         true

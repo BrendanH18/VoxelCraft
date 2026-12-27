@@ -1092,17 +1092,9 @@ mod tests {
     use super::*;
     use crate::entity::{Ctx, Entities, MobKind};
     use crate::physics::test_util::Grid;
-    use crate::world::terrain::Dimension;
 
     fn ctx() -> Ctx {
-        Ctx {
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 10.0, 0.5), true)],
-            daylight: 1.0,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-        }
+        Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 10.0, 0.5), true)], 1.0)
     }
 
     fn flying(stack: Stack, from: DVec3, vel: DVec3) -> Trident {

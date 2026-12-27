@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use glam::{DVec3, IVec3};
 
 use super::{Server, Source, Target};
+use crate::datapack::game_loot::RngRandom;
 use crate::entity::Rng;
 use crate::loot_data::{self, BlockView, Ctx, EffectView, EntityView, Env, Flags, PlayerView, Random};
 use crate::world::terrain::Dimension;
@@ -32,20 +33,6 @@ impl LootHooks<'_> {
             thundering: false,
             rng: RefCell::new(Rng::new(seed ^ 0x6c6f_6f74_7072_6564)),
         }
-    }
-}
-
-/// The game's small RNG as a loot context's random.
-pub(super) struct RngRandom<'r>(pub &'r mut Rng);
-impl Random for RngRandom<'_> {
-    fn bounded(&mut self, n: u32) -> u32 {
-        self.0.next_int(n)
-    }
-    fn boolean(&mut self) -> bool {
-        self.0.next_u64() & 1 != 0
-    }
-    fn float(&mut self) -> f32 {
-        self.0.next_f32()
     }
 }
 

@@ -1139,13 +1139,28 @@ fn a_mob_takes_an_intent() {
 
 /// Before events and `vc_init` have no game to work on.
 #[test]
-fn only_state_id_works_without_the_game() {
+fn only_the_numbers_work_without_the_game() {
     let f = Folder::new("w-nogame");
     f.code("puppet", &puppet());
     let mods = f.start();
     assert_eq!(op(&mods, json!({"op": "world.state_id", "block": "stone"}), None), Ok(json!(Block::STONE.0)));
+    let level = |id: &str| op(&mods, json!({"op": "world.level_number", "level": id}), None);
+    for (n, id) in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"].into_iter().enumerate() {
+        assert_eq!(level(id), Ok(json!(n)));
+    }
+    let custom = "number_test:rooms/blue";
+    let stem = json!({custom: {"type": "minecraft:overworld",
+        "generator": crate::world::world_type::WorldKind::Debug.to_json()}});
+    let levels = crate::world::custom_dimension::Registry::from_text(&stem.to_string()).unwrap();
+    for d in [Dimension::Overworld, Dimension::Nether, Dimension::End, levels.custom()[0]] {
+        assert_eq!(crate::mods::runtime::dimension(crate::mods::runtime::level_number(d)), Some(d));
+    }
+    for none in [-1, 9000, 70_000, i32::MAX] {
+        assert_eq!(crate::mods::runtime::dimension(none), None);
+    }
+    assert!(level("no_mod:nowhere").unwrap_err().contains("\"level\""));
     for group in [&crate::mods::ops::world::GROUP, &crate::mods::ops::entity::GROUP, &crate::mods::ops::mob::GROUP] {
-        for o in group.ops.iter().filter(|o| o.name != "state_id") {
+        for o in group.ops.iter().filter(|o| !["state_id", "level_number"].contains(&o.name)) {
             let error = op(&mods, json!({"op": format!("{}.{}", group.name, o.name)}), None).unwrap_err();
             assert!(error.contains("before event"), "{}.{}: {error}", group.name, o.name);
         }

@@ -6,11 +6,6 @@
 use super::*;
 
 // --------------------------------------------------------------- nautilus
-/// Marker colours the variants recolour: shell, stripe, body.
-const SHELL: Rgb = [222, 204, 172];
-const STRIPE: Rgb = [166, 86, 52];
-const SOFT: Rgb = [196, 132, 116];
-
 /// v1.0 gap Track 7d: the adult nautilus and zombie nautilus on
 /// `NautilusModel.createBodyMesh`'s parts, facing as Java's do (owner,
 /// 2026-11-27): the coiled shell leads, its flat face forward, and the
@@ -182,22 +177,6 @@ pub(super) const NAUTILUS_NETS: [skins::TexBox; 12] = {
 
 pub(super) fn nautilus(m: &Mob, time: f32) -> Parts {
     adult::pose(m, time)
-}
-
-/// Recolour the nautilus variants.
-pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
-    if m.kind == MobKind::ZombieNautilus {
-        // Temperate: grey-green rot. Warm (`zombie_nautilus_coral`): coral pink.
-        let warm = m.mount.as_ref().is_some_and(|s| s.variant == 1);
-        c.color = match (c.color, warm) {
-            (SHELL, false) => [150, 158, 128],
-            (SHELL, true) => [214, 128, 140],
-            (STRIPE, false) => [86, 104, 72],
-            (STRIPE, true) => [176, 64, 96],
-            (SOFT, _) => [104, 132, 96],
-            (other, _) => other,
-        };
-    }
 }
 
 #[cfg(test)]

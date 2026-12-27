@@ -29,14 +29,7 @@ fn world() -> World {
     w
 }
 fn ctx() -> Ctx {
-    Ctx {
-        players: vec![Target::new(PlayerId::HOST, P.as_dvec3() + glam::DVec3::new(5., 0., 0.), true)],
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        daylight: 1.,
-        spawning: false,
-        raining: false,
-        dimension: Dimension::Overworld,
-    }
+    Ctx::overworld(vec![Target::new(PlayerId::HOST, P.as_dvec3() + glam::DVec3::new(5., 0., 0.), true)], 1.)
 }
 fn occupant(nectar: bool, ticks: u32) -> Occupant {
     let mut m = crate::entity::Mob::new(MobKind::Bee, P.as_dvec3(), 0.);
@@ -67,7 +60,6 @@ fn registry_states_food_and_recipes_are_reference_values() {
     assert_eq!(MobKind::Bee.max_health(), 10.);
     assert_eq!(MobKind::Bee.shape().half_width, 0.35);
     assert!(MobKind::Bee.is_breedable());
-    assert!(!MobKind::Bee.spawns_in(Dimension::Overworld));
     let mut g = crate::crafting::Grid::new(3);
     for i in [0, 1, 2, 6, 7, 8] {
         g.cells[i] = Some(Stack::new(Block::PLANKS, 1));

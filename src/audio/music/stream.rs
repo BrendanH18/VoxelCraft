@@ -107,10 +107,6 @@ impl MusicStream {
         let desired = (context.selection(), context.music_volume());
         *self.shared.desired.lock().unwrap() = desired;
     }
-    pub fn set_situation(&self, situation: Situation) {
-        let context = Context { creative: situation == Situation::Creative, ..Context::default() };
-        self.shared.desired.lock().unwrap().0 = Some(Selection::builtin(context, situation));
-    }
 
     /// v1.7 Track 4 (DEF-05): the resource packs' music from now on.
     /// What is playing stops, a pack's file or (v1.8 Track 4) the game's
@@ -123,10 +119,6 @@ impl MusicStream {
             *o = overrides.map(Arc::new);
         }
         self.shared.overrides_set.fetch_add(1, Ordering::Release);
-    }
-
-    pub fn set_gain(&self, gain: f32) {
-        self.shared.desired.lock().unwrap().1 = gain.clamp(0.0, 1.0);
     }
 
     /// v1.8 Track 6: `/stopsound` (`SoundEngine.stop`) on the music: the

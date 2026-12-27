@@ -138,16 +138,11 @@ pub fn reroll_wear(max: u16, rng: &mut Rng) -> u16 {
 pub struct Equipment {
     stacks: [Option<Box<Stack>>; 8],
     chances: [f32; 8],
-    /// Chainmail worn without an item until the chainmail armor items are
-    /// registered (item ids 1550–1553, owned by another v0.14 slice): bit
-    /// `ArmorPiece as u8` is worn, bit `4 + piece` its enchantment glint.
-    /// Drawn like any armor; drops nothing.
-    chainmail: u8,
 }
 
 impl Default for Equipment {
     fn default() -> Self {
-        Self { stacks: Default::default(), chances: [DEFAULT_DROP_CHANCE; 8], chainmail: 0 }
+        Self { stacks: Default::default(), chances: [DEFAULT_DROP_CHANCE; 8] }
     }
 }
 
@@ -168,9 +163,6 @@ impl Equipment {
             }
             Box::new(s)
         });
-        if let Some(piece) = slot.piece() {
-            self.chainmail &= !(0x11 << piece as u8);
-        }
         self.stacks[slot as usize] = stack;
     }
 
@@ -183,7 +175,7 @@ impl Equipment {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stacks.iter().all(Option::is_none) && self.chainmail == 0
+        self.stacks.iter().all(Option::is_none)
     }
 
     /// `DropChances.byEquipment`.
@@ -251,14 +243,6 @@ impl Equipment {
     pub fn worn(&self) -> [Option<Worn>; 4] {
         std::array::from_fn(|i| {
             let piece = ArmorPiece::ALL[i];
-            if self.chainmail & (1 << i) != 0 {
-                return Some(Worn {
-                    kind: ArmorKind::Chain,
-                    glint: self.chainmail & (0x10 << i) != 0,
-                    dye: None,
-                    trim: None,
-                });
-            }
             let stack = self.get(Slot::of_piece(piece))?;
             Worn::on(stack, piece)
         })
@@ -268,8 +252,7 @@ impl Equipment {
     /// `0.25 * special` (`MAX_ENCHANTED_WEAPON_CHANCE`), then each worn
     /// humanoid armor piece in `EquipmentSlot.VALUES` order (feet to head)
     /// with `0.5 * special` (`MAX_ENCHANTED_ARMOR_CHANCE`), each enchanted
-    /// by the `mob_spawn_equipment` provider. Chainmail, which has no item
-    /// yet, only gains its glint.
+    /// by the `mob_spawn_equipment` provider.
     pub fn enchant_spawned(&mut self, rng: &mut Rng, special: f32) {
         let enchant = |stack: &mut Stack, rng: &mut Rng| {
             let mut random = crate::enchant::JavaRandom::new(i64::from(rng.next_int(i32::MAX as u32)));
@@ -281,13 +264,10 @@ impl Equipment {
             enchant(stack, rng);
         }
         for slot in [Slot::Feet, Slot::Legs, Slot::Chest, Slot::Head] {
-            let piece = slot.piece().unwrap();
-            if let Some(stack) = self.get_mut(slot) {
-                if rng.chance(MAX_ENCHANTED_ARMOR_CHANCE * special) {
-                    enchant(stack, rng);
-                }
-            } else if self.chainmail & (1 << piece as u8) != 0 && rng.chance(MAX_ENCHANTED_ARMOR_CHANCE * special) {
-                self.chainmail |= 0x10 << piece as u8;
+            if let Some(stack) = self.get_mut(slot)
+                && rng.chance(MAX_ENCHANTED_ARMOR_CHANCE * special)
+            {
+                enchant(stack, rng);
             }
         }
     }
@@ -301,15 +281,6 @@ impl Equipment {
                 self.set_drop_chance(slot, from.drop_chance(slot));
             }
         }
-        for piece in ArmorPiece::ALL {
-            let bits = from.chainmail & (0x11 << piece as u8);
-            if bits != 0 {
-                self.set(Slot::of_piece(piece), None);
-                self.chainmail |= bits;
-                self.set_drop_chance(Slot::of_piece(piece), from.drop_chance(Slot::of_piece(piece)));
-            }
-        }
-        from.chainmail = 0;
     }
 
     /// `Mob.dropCustomDeathLoot`: the stacks that drop, their slots emptied.
@@ -347,9 +318,8 @@ impl Equipment {
     pub fn experience_bonus(&self, rng: &mut Rng) -> u32 {
         let mut bonus = 0;
         for slot in Slot::ALL {
-            let chainmail = slot.piece().is_some_and(|p| self.chainmail & (1 << p as u8) != 0);
             if slot.can_increase_experience()
-                && (self.get(slot).is_some() || chainmail)
+                && self.get(slot).is_some()
                 && self.drop_chance(slot) <= PRESERVE_THRESHOLD
             {
                 bonus += 1 + rng.next_int(3);
@@ -364,8 +334,7 @@ impl Equipment {
         preserved.into_iter().filter_map(|s| self.take(s)).collect()
     }
 
-    /// The `equipment` save value: slot name to stack, chainmail pieces as
-    /// `"chainmail"` (`"chainmail*"` enchanted).
+    /// The `equipment` save value: slot name to stack.
     pub fn save(&self) -> Value {
         self.save_slots(Slot::ALL)
     }
@@ -376,12 +345,6 @@ impl Equipment {
         for slot in slots {
             if let Some(stack) = self.get(slot) {
                 out.insert(slot.name().into(), json!(stack_to_string(Some(*stack))));
-            }
-        }
-        for piece in ArmorPiece::ALL {
-            if self.chainmail & (1 << piece as u8) != 0 {
-                let glint = self.chainmail & (0x10 << piece as u8) != 0;
-                out.insert(Slot::of_piece(piece).name().into(), json!(if glint { "chainmail*" } else { "chainmail" }));
             }
         }
         Value::Object(out)

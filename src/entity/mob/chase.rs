@@ -1,5 +1,5 @@
-//! v1.0 gap Track 2: Java 26.3's goal scheduling for the shared hostile
-//! chase, and the zombies' goal table with `SpearUseGoal`.
+//! v1.0 gap Track 2: Java 26.3's goal scheduling for the zombies' chase, and
+//! their goal table with `SpearUseGoal`.
 //!
 //! - **Targets** (`NearestAttackableTargetGoal` with `mustSee`, over
 //!   `TargetGoal`): a mob without a target looks for one only on its goal
@@ -12,8 +12,7 @@
 //!   goal (reinforcements, `HurtByTargetGoal`) is taken at once.
 //! - **`MeleeAttackGoal`**: `canUse` runs at most every 20 ticks and needs a
 //!   path to the target (or the target in reach); the goal stops when the
-//!   path runs out (unless it follows unseen targets, as spiders do), and
-//!   restarts on a later check. It ticks every tick (`requiresUpdateEveryTick`):
+//!   path runs out, and restarts on a later check. It ticks every tick (`requiresUpdateEveryTick`):
 //!   it hits when the attack box (the mob's box widened by
 //!   `sqrt(2.04) − 0.6`) meets the target's and it sees the target, then
 //!   waits 20 ticks; a new start may hit at once.
@@ -37,7 +36,7 @@
 //!   mob factor on every speed threshold.
 use glam::{DVec3, IVec3};
 
-use super::selector::{self, Selector};
+use super::selector;
 use super::{Ai, Mob, MobWorld, Rng, line_of_sight};
 use crate::entity::{Ctx, EntityEvent, MobKind, Target};
 use crate::weapons::spear;
@@ -72,10 +71,6 @@ pub(crate) struct Melee {
     pub last_check: Option<u32>,
     /// `ticksUntilNextAttack`.
     pub wait: i32,
-    /// `ZombieAttackGoal.raiseArmTicks`.
-    pub raise_arm: u32,
-    /// R12: the spider's `LeapAtTargetGoal` is running.
-    pub leaping: bool,
 }
 
 /// `SpearUseGoal.SpearUseState` (never saved).
@@ -142,28 +137,6 @@ pub(crate) fn zombie_table(kind: MobKind) -> bool {
     matches!(kind, MobKind::Zombie | MobKind::Husk | MobKind::ZombieVillager | MobKind::ZombifiedPiglin)
 }
 
-/// Kinds whose shared chase uses Java's `MeleeAttackGoal`: everything that
-/// bites or hits in the shared chase except cubes (`SlimeAttackGoal`).
-pub(crate) fn java_melee(kind: MobKind) -> bool {
-    !kind.is_cube()
-        && !matches!(
-            kind,
-            MobKind::Skeleton
-                | MobKind::Stray
-                | MobKind::Bogged
-                | MobKind::Parched
-                | MobKind::Witch
-                | MobKind::Creeper
-                | MobKind::Enderman
-        )
-}
-
-/// `MeleeAttackGoal(…, followingTargetEvenIfNotSeen)`: spiders follow
-/// targets they can't see; zombies and silverfish don't.
-fn follows_unseen(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Spider | MobKind::CaveSpider)
-}
-
 impl Mob {
     /// The selector clock for the shared chase: whether this tick is the
     /// full update. Kinds with an animal goal table already counted the
@@ -188,9 +161,8 @@ impl Mob {
     /// `NearestAttackableTargetGoal` and `TargetGoal` for the shared chase.
     /// `forced` is a target set from outside the goal (reinforcements, a
     /// hurt-by retaliation), taken at once and kept while it is in range;
-    /// `aggressive` gates a new search (spiders by day, witches cooling
-    /// down). `range` is the follow range and `height` the vertical limit
-    /// of a new search. Sets `ai` to `Chase` or back to `Idle`.
+    /// `aggressive` gates a new search (a calm zombified piglin). `range` is
+    /// the follow range. Sets `ai` to `Chase` or back to `Idle`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn chase_schedule<'a, W: MobWorld + ?Sized>(
         &mut self,
@@ -199,7 +171,6 @@ impl Mob {
         forced: Option<&'a Target>,
         aggressive: bool,
         range: f64,
-        height: f64,
         full: bool,
         rng: &mut Rng,
     ) -> Option<&'a Target> {
@@ -223,14 +194,9 @@ impl Mob {
         // `TargetGoal.canContinueToUse`, on full updates.
         if let Some(id) = self.chase_target {
             let current = ctx.players.iter().find(|t| t.id == id).filter(|t| in_range(t));
-            let mut keep =
-                current.is_some() && (aggressive || matches!(self.kind, MobKind::Spider | MobKind::CaveSpider));
+            let mut keep = current.is_some() && aggressive;
             if keep && full {
-                // `SpiderAttackGoal.canContinueToUse`: in daylight, one
-                // update in 100 lets go.
-                if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && !aggressive && rng.next_int(100) == 0 {
-                    keep = false;
-                } else if current.is_some_and(|t| self.sees(world, t)) {
+                if current.is_some_and(|t| self.sees(world, t)) {
                     self.chase_unseen = 0;
                 } else {
                     self.chase_unseen += 1;
@@ -254,7 +220,6 @@ impl Mob {
                 t.targetable
                     && t.alive
                     && !self.allied_to(t)
-                    && (t.pos.y - self.pos.y).abs() < height
                     && t.pos.distance_squared(self.pos) <= t.detection_range_for(range, self.kind).powi(2)
             })
             .filter(|t| self.sees(world, t))
@@ -285,18 +250,12 @@ impl Mob {
         self.melee.running = false;
         self.spear = None;
         self.spear_use = None;
-        self.chase_goals = Selector::default();
     }
 
     /// `isWithinMeleeAttackRange`: the attack box (with a vehicle's box
     /// when riding) meets the target's.
     pub(super) fn in_melee_reach(&self, t: &Target) -> bool {
-        let shape = self.shape();
-        let reach = crate::entity::endermite::ATTACK_REACH;
-        (self.pos.x - t.pos.x).abs() < shape.half_width + t.shape.half_width + reach
-            && (self.pos.z - t.pos.z).abs() < shape.half_width + t.shape.half_width + reach
-            && self.pos.y < t.pos.y + t.shape.height
-            && self.pos.y + shape.height > t.pos.y
+        crate::entity::endermite::within_melee(self.pos, self.shape(), t.pos, t.shape)
     }
 
     /// `MeleeAttackGoal.canUse`.
@@ -321,14 +280,13 @@ impl Mob {
     /// mount's, which steers on its own here, so a rider keeps the goal
     /// while the target lives.
     fn melee_can_continue(&self, t: &Target) -> bool {
-        t.alive && if follows_unseen(self.kind) || self.riding.is_some() { t.targetable } else { !self.nav.is_done() }
+        t.alive && if self.riding.is_some() { t.targetable } else { !self.nav.is_done() }
     }
 
     /// `MeleeAttackGoal.start` (and `ZombieAttackGoal`'s).
     fn melee_start(&mut self) {
         self.melee.running = true;
         self.melee.wait = 0;
-        self.melee.raise_arm = 0;
         self.repath_in = 0;
     }
 
@@ -347,88 +305,14 @@ impl Mob {
         let hdist = flat.length();
         let dir = if hdist > 1e-6 { flat / hdist } else { DVec3::X };
         let sees = self.sees(world, t);
-        let wish = if hdist <= 0.8 {
-            None
-        } else {
-            self.pursue(world, t.pos, speed, sees || follows_unseen(self.kind), true, rng)
-        };
+        let wish = if hdist <= 0.8 { None } else { self.pursue(world, t.pos, speed, sees, true, rng) };
         self.melee.wait = (self.melee.wait - 1).max(0);
         if self.in_melee_reach(t) && self.melee.wait <= 0 && sees {
             self.melee.wait = ATTACK_INTERVAL;
             self.attack_cooldown = ATTACK_INTERVAL as f32 / 20.0;
             self.hostile_melee_hit(t, dir, rng, events);
         }
-        // `ZombieAttackGoal`: arms up from the fifth tick while the next
-        // hit is under half the interval away.
-        self.melee.raise_arm += 1;
         (wish, speed)
-    }
-
-    /// The shared chase's melee for kinds outside the zombie table: one
-    /// `MeleeAttackGoal`, started and stopped on full updates.
-    pub(super) fn chase_melee<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        t: &Target,
-        speed: f64,
-        full: bool,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> (Option<DVec3>, f64) {
-        // v1.0 second gap round R12: the spider's `LeapAtTargetGoal(0.4)`
-        // (3, `JUMP` and `MOVE`) outranks `SpiderAttackGoal` (4): while it
-        // runs the attack goal is stopped and nothing steers.
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) && self.spider_leap(t, full, rng) {
-            return (None, 0.0);
-        }
-        if full {
-            if self.melee.running && !self.melee_can_continue(t) {
-                self.melee.running = false;
-                self.stop_navigation();
-            }
-            if !self.melee.running && self.melee_can_use(world, t, speed) {
-                self.melee_start();
-            }
-        }
-        if self.melee.running { self.melee_tick(world, t, speed, rng, events) } else { (None, 0.0) }
-    }
-
-    /// `LeapAtTargetGoal`: on a full update, a spider on the ground with no
-    /// controlling passenger and its target 2 to 4 blocks away leaps one
-    /// time in `reducedTickDelay(5)` = 3: its motion becomes 0.4 toward the
-    /// target plus a fifth of its old horizontal motion, and 0.4 up
-    /// (blocks a tick). The goal runs until it is on the ground again
-    /// (`canContinueToUse`, checked on full updates). Returns whether it is
-    /// leaping.
-    fn spider_leap(&mut self, t: &Target, full: bool, rng: &mut Rng) -> bool {
-        if self.melee.leaping {
-            if full && self.on_ground {
-                self.melee.leaping = false;
-            }
-            return self.melee.leaping;
-        }
-        if !full || self.head.carrying_mob || !self.on_ground {
-            return false;
-        }
-        let d = self.pos.distance_squared(t.pos);
-        if !(4.0..=16.0).contains(&d) || rng.next_int(selector::reduced(5) as u32) != 0 {
-            return false;
-        }
-        // `start`, taking `MOVE` from the running attack goal.
-        if self.melee.running {
-            self.melee.running = false;
-            self.stop_navigation();
-        }
-        let tick = crate::knockback::TICK_RATE;
-        let old = self.vel / tick;
-        let mut delta = DVec3::new(t.pos.x - self.pos.x, 0.0, t.pos.z - self.pos.z);
-        if delta.length_squared() > 1.0e-7 {
-            delta = delta.normalize() * 0.4 + old * 0.2;
-        }
-        self.vel = DVec3::new(delta.x, f64::from(LEAP_Y), delta.z) * tick;
-        self.on_ground = false;
-        self.melee.leaping = true;
-        true
     }
 
     /// `SpearUseGoal.tick` (on full updates).

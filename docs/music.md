@@ -63,8 +63,7 @@ Available Overworld biomes select corresponding procedural palettes.
 
 `voxelcraft::music` is available with `--no-default-features`. `Context` and
 `Manager` can be tested without a window, device or output thread.
-`MusicStream::set_context`, `set_situation` and `set_gain` are the integration
-points. The desktop `Audio::update_music` chooses the primary player's biome,
+`MusicStream::set_context` is the integration point. The desktop `Audio::update_music` chooses the primary player's biome,
 creative status, immersion and dragon boss bar each frame, and sets the gain
 (0 in the pale garden, 1 elsewhere). `leave_world` returns to menu music. No extra stream is created for additional players.
 

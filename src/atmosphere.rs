@@ -627,26 +627,6 @@ pub fn sky_occluder(eye: &Eye) -> Option<[f32; 2]> {
 }
 
 impl Fog {
-    /// `fog.glsl`'s `total_fog_value` for a camera-relative position.
-    pub fn value(&self, rel: [f32; 3]) -> f32 {
-        let linear = |d: f32, start: f32, end: f32| {
-            if d <= start {
-                0.0
-            } else if d >= end {
-                1.0
-            } else {
-                (d - start) / (end - start)
-            }
-        };
-        let spherical = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
-        let cylindrical = (rel[0] * rel[0] + rel[2] * rel[2]).sqrt().max(rel[1].abs());
-        linear(spherical, self.environmental_start, self.environmental_end).max(linear(
-            cylindrical,
-            self.render_distance_start,
-            self.render_distance_end,
-        ))
-    }
-
     /// The farthest a vertex can still show through the fog: Java draws
     /// nothing past this, so culling there changes nothing.
     pub fn end(&self) -> f32 {
@@ -1250,8 +1230,6 @@ mod tests {
         assert_eq!((f.environmental_start, f.environmental_end), (0.0, 1024.0));
         assert_eq!((f.render_distance_start, f.render_distance_end), (230.4, 256.0));
         assert_eq!((f.sky_end, f.cloud_end), (256.0, 2048.0));
-        assert!((f.value([100.0, 0.0, 0.0]) - 100.0 / 1024.0).abs() < 1e-6);
-        assert_eq!(f.value([0.0, 0.0, 256.0]), 1.0);
     }
 
     /// v1.9 Track 8: Java 26.4's `SkyRenderer.extractRenderState` occluder

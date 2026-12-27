@@ -49,6 +49,13 @@ pub(crate) struct Walk {
     pub close: i32,
 }
 
+impl Walk {
+    /// To the middle of `cell`'s floor (`Vec3.atBottomCenterOf`).
+    fn to_block(cell: IVec3, speed: f32, close: i32) -> Self {
+        Self { to: WalkTo::Point(cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)), speed, close }
+    }
+}
+
 /// A running `JumpOnBed`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BedJump {
@@ -471,11 +478,7 @@ impl Mob {
                     Some(c) => self.pos_towards(world, ctx, rng, 2, 2, c, std::f64::consts::FRAC_PI_2),
                     None => self.random_pos(world, ctx, rng, 2, 2, true),
                 };
-                self.set_walk(at.map(|p| Walk {
-                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                    speed: RUNAWAY,
-                    close: 0,
-                }));
+                self.set_walk(at.map(|p| Walk::to_block(p, RUNAWAY, 0)));
             }
         }
         self.walk_sink(world, ctx, rng, (150, 250))
@@ -951,11 +954,7 @@ impl Mob {
                 }
                 let now = self.walking.now;
                 if now > self.walking.poi_to_ok {
-                    self.set_walk(Some(Walk {
-                        to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close,
-                    }));
+                    self.set_walk(Some(Walk::to_block(p, speed, close)));
                     self.walking.poi_to_ok = now.wrapping_add(80);
                 }
                 true
@@ -969,11 +968,7 @@ impl Mob {
                 if now > self.walking.poi_around_ok {
                     // `LandRandomPos.getPos(body, 8, 6)`, `setOrErase`.
                     let at = self.random_pos(world, ctx, rng, 8, 6, true);
-                    self.set_walk(at.map(|q| Walk {
-                        to: WalkTo::Point(q.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close: 1,
-                    }));
+                    self.set_walk(at.map(|q| Walk::to_block(q, speed, 1)));
                     self.walking.poi_around_ok = now.wrapping_add(180);
                 }
                 true
@@ -989,11 +984,7 @@ impl Mob {
                 }
                 let now = self.walking.now;
                 if now > self.walking.poi_list_ok {
-                    self.set_walk(Some(Walk {
-                        to: WalkTo::Point(at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close,
-                    }));
+                    self.set_walk(Some(Walk::to_block(at, speed, close)));
                     self.walking.poi_list_ok = now.wrapping_add(100);
                 }
                 true
@@ -1068,11 +1059,7 @@ impl Mob {
                     Some(c) => self.pos_towards(world, ctx, rng, 10, 7, c, std::f64::consts::FRAC_PI_2),
                     None => self.random_pos(world, ctx, rng, 10, 7, true),
                 };
-                self.set_walk(at.map(|p| Walk {
-                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                    speed,
-                    close: 0,
-                }));
+                self.set_walk(at.map(|p| Walk::to_block(p, speed, 0)));
                 true
             }
             Opt::Stroll { speed, h, v } => {
@@ -1080,11 +1067,7 @@ impl Mob {
                     return false;
                 }
                 let at = self.random_pos(world, ctx, rng, h, v, true);
-                self.set_walk(at.map(|p| Walk {
-                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                    speed,
-                    close: 0,
-                }));
+                self.set_walk(at.map(|p| Walk::to_block(p, speed, 0)));
                 true
             }
             Opt::FromLook { speed, close, loved } => {
@@ -1120,11 +1103,7 @@ impl Mob {
                 };
                 let jumps = 3 + rng.next_int(4) as i32;
                 self.walking.hold = Some(Hold::JumpOnBed(BedJump { bed, reach: 100, jumps, cooldown: 0 }));
-                self.set_walk(Some(Walk {
-                    to: WalkTo::Point(bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                    speed,
-                    close: 0,
-                }));
+                self.set_walk(Some(Walk::to_block(bed, speed, 0)));
                 true
             }
             Opt::ClosestHome(speed) => {
@@ -1151,11 +1130,7 @@ impl Mob {
                 let start = path::Start { pos: self.pos, on_ground: self.on_ground, in_water: self.in_water };
                 let found = path::find_path(world, &self.caps(false), start, &batch, 1);
                 match found.filter(|p| p.reached).map(|p| p.target).filter(|t| batch.contains(t)) {
-                    Some(bed) => self.set_walk(Some(Walk {
-                        to: WalkTo::Point(bed.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close: 1,
-                    })),
+                    Some(bed) => self.set_walk(Some(Walk::to_block(bed, speed, 1))),
                     None if tried < 5 => cache.retain(|&(_, t)| t >= last),
                     None => {}
                 }
@@ -1171,17 +1146,11 @@ impl Mob {
                     .flat_map(|y| (-1..=1).flat_map(move |z| (-1..=1).map(move |x| here + IVec3::new(x, y, z))))
                     .collect();
                 // `Collections.shuffle`.
-                for i in (1..cells.len()).rev() {
-                    cells.swap(i, rng.next_int(i as u32 + 1) as usize);
-                }
+                crate::world::loot::shuffle(&mut cells, rng);
                 if let Some(p) =
                     cells.into_iter().find(|&p| !world.exposed(p) && world.block(p).is_some_and(|b| b.is_solid()))
                 {
-                    self.set_walk(Some(Walk {
-                        to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close: 0,
-                    }));
+                    self.set_walk(Some(Walk::to_block(p, speed, 0)));
                 }
                 true
             }
@@ -1218,11 +1187,7 @@ impl Mob {
                 }
                 let _ = ctx;
                 if let Some(at) = target {
-                    self.set_walk(Some(Walk {
-                        to: WalkTo::Point(at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed,
-                        close,
-                    }));
+                    self.set_walk(Some(Walk::to_block(at, speed, close)));
                 }
                 true
             }
@@ -1353,11 +1318,7 @@ impl Mob {
     /// 1 block short).
     fn harvest_walk(&mut self, cell: IVec3) {
         self.head.target = Some(Tracked::Point(cell.as_dvec3() + 0.5));
-        self.set_walk(Some(Walk {
-            to: WalkTo::Point(cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-            speed: 0.5,
-            close: 1,
-        }));
+        self.set_walk(Some(Walk::to_block(cell, 0.5, 1)));
     }
 
     /// The meet package's `TriggerGate.triggerOneShuffled` of
@@ -1372,11 +1333,7 @@ impl Mob {
                 // `StrollAroundPoi`: within 40 of the bell, every 180 ticks.
                 if centre.distance_squared(self.pos) < 40.0 * 40.0 && self.walking.ticks > self.walking.stroll_ok {
                     let at = self.random_pos(world, ctx, rng, 8, 6, true);
-                    self.set_walk(at.map(|p| Walk {
-                        to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed: 0.4,
-                        close: 1,
-                    }));
+                    self.set_walk(at.map(|p| Walk::to_block(p, 0.4, 1)));
                     self.walking.stroll_ok = self.walking.ticks + 180;
                 }
             } else if self.head.interaction.is_none()
@@ -1435,19 +1392,11 @@ impl Mob {
                 }
             }
             match found {
-                Some(p) => self.set_walk(Some(Walk {
-                    to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                    speed: 0.5,
-                    close: 9,
-                })),
+                Some(p) => self.set_walk(Some(Walk::to_block(p, 0.5, 9))),
                 None => release(self),
             }
         } else if d > 9 {
-            self.set_walk(Some(Walk {
-                to: WalkTo::Point(job.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                speed: 0.5,
-                close: 9,
-            }));
+            self.set_walk(Some(Walk::to_block(job, 0.5, 9)));
         }
     }
 
@@ -1558,11 +1507,7 @@ impl Mob {
                 if let Some(p) = self.random_pos(world, ctx, rng, 20, 8, true)
                     && self.in_village_snapshot(p)
                 {
-                    self.set_walk(Some(Walk {
-                        to: WalkTo::Point(p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
-                        speed: 0.6,
-                        close: 0,
-                    }));
+                    self.set_walk(Some(Walk::to_block(p, 0.6, 0)));
                     break;
                 }
             }

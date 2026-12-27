@@ -279,13 +279,13 @@ impl ItemEntity {
         min.cmplt(pmax).all() && max.cmpgt(pmin).all()
     }
 
-    pub(super) fn allows_pickup(&self, player: Option<Picker>) -> bool {
+    pub(super) fn allows_pickup(&self, player: Picker) -> bool {
         // ItemEntity.playerTouch compares the UUID itself, even before the
         // first entity tick after a join, chunk load or dimension change.
         if self.pickup_uuid.is_some() {
-            return player.is_some_and(|p| p.profile == self.pickup_uuid);
+            return player.profile == self.pickup_uuid;
         }
-        self.owner.is_none_or(|id| player.is_some_and(|p| p.id == id))
+        self.owner.is_none_or(|id| player.id == id)
     }
 
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt

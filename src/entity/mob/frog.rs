@@ -290,9 +290,7 @@ fn long_jump<W: MobWorld + ?Sized>(m: &Mob, w: &W, rng: &mut Rng) -> Option<DVec
             .unwrap();
         let (target, _, _) = targets.swap_remove(index);
         let mut angles = [65, 70, 75, 80];
-        for n in (1..angles.len()).rev() {
-            angles.swap(n, rng.next_int(n as u32 + 1) as usize);
-        }
+        crate::world::loot::shuffle(&mut angles, rng);
         for angle in angles {
             if let Some(v) = jump_vector(m, w, target, angle) {
                 return Some(v);

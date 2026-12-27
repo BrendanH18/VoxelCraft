@@ -10,7 +10,7 @@
 //! mesh's translucent list (material [`SHADOW_MATERIAL`]); `entity.wgsl`
 //! draws the disc. Nothing here touches hitboxes, simulation or light.
 //! Radii and strengths are checked against
-//! `tests/fixtures/java/26.3/entity_shadows.json`.
+//! `tests/fixtures/java/26.4/entity_shadows.json`.
 
 use glam::{DVec3, IVec3, Vec3};
 

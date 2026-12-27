@@ -75,16 +75,7 @@ pub fn placed(block: Block, normal: IVec3) -> Block {
     if axis(block) != Some(0) {
         return block;
     }
-    along(
-        block,
-        if normal.x != 0 {
-            1
-        } else if normal.z != 0 {
-            2
-        } else {
-            0
-        },
-    )
+    along(block, super::block::axis_of(normal))
 }
 
 /// The shut barrel of each facing, in the order of the open ones.

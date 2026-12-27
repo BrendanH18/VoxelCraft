@@ -209,14 +209,7 @@ mod tests {
         let item = item::ItemEntity::new(stack, DVec3::new(0.5, 6.0, 0.5), DVec3::ZERO, 0.5, &mut e.rng);
         e.items.push(item);
         e.tnt.push(tnt::PrimedTnt::new(DVec3::new(-2.5, 6.0, -2.5), DVec3::ZERO, 4.0));
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 3.0, 3.5), false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(3.5, 3.0, 3.5), false)], 1.0);
         let (mut sounds, mut splash_events, mut bubbles, mut drops) = (Vec::new(), 0, 0, 0);
         for _ in 0..50 {
             for ev in e.update(0.05, &w, &ctx) {
@@ -261,14 +254,7 @@ mod tests {
         let mut r = firework::Rocket::new(DVec3::new(0.5, 3.2, 0.5), &stack, None, &mut e.rng);
         r.vel = DVec3::new(0.0, -0.5, 0.0);
         e.fireworks.push(r);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: Vec::new(),
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: crate::world::terrain::Dimension::Overworld,
-        };
+        let ctx = Ctx::overworld(Vec::new(), 1.0);
         let mut events = Vec::new();
         e.update_fireworks(&w, &ctx, &Default::default(), &mut events);
         e.particles.drain().for_each(drop);

@@ -8,7 +8,6 @@
 //   then the equippable, sulfur-cube and spawn-egg fallbacks);
 // - `projectile`: each projectile item's `ProjectileItem.DispenseConfig`
 //   (power, uncertainty, level event, spawn offset for every facing);
-// - `boat`: the width of each boat entity the dispenser places;
 // - `container`: every block whose block entity (or `WorldlyContainerHolder`)
 //   is a `Container`, with its slots per face and which probe items it
 //   accepts or gives up through each face of an empty container;
@@ -52,7 +51,6 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.WorldlyContainer;
 import net.minecraft.world.WorldlyContainerHolder;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -180,7 +178,6 @@ public class JavaDispenseVectors {
             }
         }
 
-        int plainCount = 0;
         for (Item item : BuiltInRegistries.ITEM) {
             ItemStack stack = new ItemStack(item);
             DispenseItemBehavior registered = registry.get(item);
@@ -193,7 +190,6 @@ public class JavaDispenseVectors {
             } else {
                 Object b = fallback.invoke(null, stack);
                 if (b == plain) {
-                    plainCount++;
                     continue;
                 }
                 behaviour = b.getClass().getSimpleName();
@@ -248,20 +244,6 @@ public class JavaDispenseVectors {
                 System.out.println(p);
             }
         }
-        JsonObject summary = new JsonObject();
-        summary.addProperty("type", "summary");
-        summary.addProperty("plain_items", plainCount);
-        summary.addProperty("registry_size", registry.size());
-        System.out.println(summary);
-
-        for (EntityType<?> boat : new EntityType<?>[] {EntityTypes.OAK_BOAT, EntityTypes.BAMBOO_RAFT}) {
-            JsonObject b = new JsonObject();
-            b.addProperty("type", "boat");
-            b.addProperty("entity", BuiltInRegistries.ENTITY_TYPE.getKey(boat).getPath());
-            b.addProperty("width", boat.getWidth());
-            System.out.println(b);
-        }
-
         AABB suck = Hopper.SUCK_AABB;
         JsonObject hopper = new JsonObject();
         hopper.addProperty("type", "hopper");

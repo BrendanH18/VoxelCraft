@@ -484,10 +484,7 @@ fn identify_rooms(rng: &mut JavaRandom, from: &SimpleGrid, rooms: &mut SimpleGri
         }
     }
     // `Util.shuffle`.
-    for i in (2..=cells.len()).rev() {
-        let j = rng.next_bounded(i as i32) as usize;
-        cells.swap(i - 1, j);
-    }
+    super::loot::shuffle(&mut cells, rng);
     let mut id = 10;
     for c in cells {
         let (x, y) = (c.x, c.y);

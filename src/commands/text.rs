@@ -103,13 +103,6 @@ pub struct Style {
     pub hover: Option<Hover>,
 }
 
-impl std::ops::Deref for Style {
-    type Target = crate::text::Style;
-    fn deref(&self) -> &crate::text::Style {
-        &self.style
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Component {
     pub content: Content,
@@ -533,12 +526,6 @@ impl Budget {
 }
 
 impl Server<'_> {
-    /// `ComponentUtils.resolve` for `player` (`withEntityOverride`), as plain
-    /// text with Java's default key names.
-    pub fn resolve_text(&mut self, c: &Component, source: &Source, player: Option<Target>) -> Result<String, String> {
-        Ok(self.resolve_component(c, source, player)?.with_keys(keybind).into_owned().into_string())
-    }
-
     /// v1.8 Track 5: `ComponentUtils.resolve` for `player`
     /// (`withEntityOverride`): the component as styled text, its scores,
     /// selectors and NBT read now, its key binds left for the reader.

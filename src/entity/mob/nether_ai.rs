@@ -206,7 +206,7 @@ impl Mob {
         }
         n.lava_next_start = (200 + rng.next_int(200) as i32 + 1) / 2;
         let Some(target) =
-            nearest_block(self.pos.floor().as_ivec3(), LAVA_RANGE, LAVA_VERTICAL, |p| valid_lava(world, p))
+            nearest_block(self.pos.floor().as_ivec3(), LAVA_RANGE, 0, LAVA_VERTICAL, |p| valid_lava(world, p))
         else {
             return false;
         };
@@ -494,21 +494,6 @@ impl Mob {
         }
     }
 
-    /// v1.0 second gap round R6b (MOB-06): whether a piglin or brute is
-    /// fighting (`Mob.isAggressive`, synched data in Java), which its arm
-    /// poses draw from: a LAN host sends it with every tick's pose.
-    pub fn piglin_fighting(&self) -> Option<bool> {
-        matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute).then_some(self.ai == Ai::Chase)
-    }
-
-    /// The fight a LAN host sent for a piglin or brute (after
-    /// [`Mob::set_crossbow_draw`]); other mobs are unchanged.
-    pub fn set_piglin_fighting(&mut self, fighting: bool) {
-        if matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute) {
-            self.ai = if fighting { Ai::Chase } else { Ai::Idle };
-        }
-    }
-
     pub(crate) fn attack_knockback(&self) -> f64 {
         let base = match self.kind {
             MobKind::Hoglin | MobKind::Zoglin => 1.0,
@@ -665,12 +650,18 @@ impl Mob {
     }
 }
 
-/// `MoveToBlockGoal.findNearestBlock`: rings out from the mob's block, one
-/// below its feet first, then level, two below, one above and three below,
-/// alternating sides in each ring as Java does.
-fn nearest_block(origin: IVec3, range: i32, vertical: i32, valid: impl Fn(IVec3) -> bool) -> Option<IVec3> {
+/// `MoveToBlockGoal.findNearestBlock`: rings out from the mob's block. From
+/// `start` 0, one below its feet first, then level, two below, one above and
+/// three below, alternating sides in each ring as Java does.
+pub(super) fn nearest_block(
+    origin: IVec3,
+    range: i32,
+    start: i32,
+    vertical: i32,
+    valid: impl Fn(IVec3) -> bool,
+) -> Option<IVec3> {
     let alternate = |v: i32| if v > 0 { -v } else { 1 - v };
-    let mut y = 0;
+    let mut y = start;
     while y <= vertical {
         for r in 0..range {
             let mut x = 0;
@@ -704,14 +695,8 @@ mod tests {
         m.set_nether_weapon(Weapon::Crossbow);
         m.put_java_yrot(0.0);
         let pos = m.pos + offset;
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, pos, true)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx =
+            Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, pos, true)], 0.0) };
         m.nether.as_mut().unwrap().goal = Goal::Attack { foe: Foe::Player(PlayerId::HOST), pos };
         (m, ctx)
     }
@@ -836,14 +821,7 @@ mod tests {
     #[test]
     fn crossbow_piglins_shoot_mob_targets_instead_of_switching_to_melee() {
         let world = Grid::flat(0);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-            players: vec![],
-            daylight: 1.,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx = Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![], 1.) };
         let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(0.5, 1., 0.5), 0.);
         piglin.uid = 1;
         piglin.set_nether_weapon(Weapon::Crossbow);
@@ -860,14 +838,8 @@ mod tests {
     fn crossbow_samples_one_aim_delay_per_shot_and_keeps_it_when_sight_is_lost() {
         let mut world = Grid::flat(10);
         let at = DVec3::new(6.5, 10.0, 0.5);
-        let ctx = Ctx {
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-            players: vec![Target::new(PlayerId::HOST, at, true)],
-            daylight: 0.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Nether,
-        };
+        let ctx =
+            Ctx { dimension: Dimension::Nether, ..Ctx::overworld(vec![Target::new(PlayerId::HOST, at, true)], 0.0) };
         let mut mob = Mob::new(MobKind::Piglin, DVec3::new(0.5, 10.0, 0.5), 0.0);
         mob.set_nether_weapon(Weapon::Crossbow);
         let mut rng = Rng::new(42);
@@ -912,15 +884,18 @@ mod tests {
         let within = |set: &'static [(i32, i32, i32)]| move |p: IVec3| set.contains(&(p.x, p.y, p.z));
         let o = IVec3::ZERO;
         // One below the feet first, then level, two below, one above, three below.
-        assert_eq!(nearest_block(o, 8, 2, |_| true), Some(IVec3::new(0, -1, 0)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, 0, 0), (0, -2, 0)])), Some(IVec3::ZERO));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, 1, 0), (0, -2, 0)])), Some(IVec3::new(0, -2, 0)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(0, -3, 0), (0, 1, 0)])), Some(IVec3::new(0, 1, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, |_| true), Some(IVec3::new(0, -1, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, 0, 0), (0, -2, 0)])), Some(IVec3::ZERO));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, 1, 0), (0, -2, 0)])), Some(IVec3::new(0, -2, 0)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(0, -3, 0), (0, 1, 0)])), Some(IVec3::new(0, 1, 0)));
         // A ring before its layer's next ring; +z before -x in ring one.
-        assert_eq!(nearest_block(o, 8, 2, within(&[(1, -1, 0), (0, -1, 1), (-1, -1, 0)])), Some(IVec3::new(0, -1, 1)));
-        assert_eq!(nearest_block(o, 8, 2, within(&[(2, -1, 0), (1, 0, 1)])), Some(IVec3::new(2, -1, 0)));
+        assert_eq!(
+            nearest_block(o, 8, 0, 2, within(&[(1, -1, 0), (0, -1, 1), (-1, -1, 0)])),
+            Some(IVec3::new(0, -1, 1))
+        );
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(2, -1, 0), (1, 0, 1)])), Some(IVec3::new(2, -1, 0)));
         // Java's range is exclusive: ring 7 is the last.
-        assert_eq!(nearest_block(o, 8, 2, within(&[(8, -1, 0)])), None);
-        assert_eq!(nearest_block(o, 8, 2, within(&[(7, -1, -7)])), Some(IVec3::new(7, -1, -7)));
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(8, -1, 0)])), None);
+        assert_eq!(nearest_block(o, 8, 0, 2, within(&[(7, -1, -7)])), Some(IVec3::new(7, -1, -7)));
     }
 }

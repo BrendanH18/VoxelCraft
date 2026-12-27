@@ -247,7 +247,6 @@ mod tests {
     use super::*;
     use crate::entity::{Ctx, MobWorld, PlayerId, Target};
     use crate::physics::{BlockSource, test_util::Grid};
-    use crate::world::terrain::Dimension;
     use glam::{DVec3, IVec2, IVec3};
 
     struct Flat(Grid);
@@ -275,14 +274,7 @@ mod tests {
             assert_eq!(e.use_animal(e.mobs.len() - 1, Some(Stack::new(Item::WHEAT, 1)), PlayerId::HOST), Some(true));
         }
         let w = Flat(Grid::flat(0));
-        let c = Ctx {
-            players: vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 12.0), false)],
-            daylight: 1.0,
-            spawning: false,
-            raining: false,
-            dimension: Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        };
+        let c = Ctx::overworld(vec![Target::new(PlayerId::HOST, DVec3::new(0.5, 1.0, 12.0), false)], 1.0);
         for _ in 0..80 {
             e.update(0.05, &w, &c);
         }

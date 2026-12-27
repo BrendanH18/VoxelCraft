@@ -570,14 +570,7 @@ mod tests {
     fn context(rest: u32) -> Ctx {
         let mut t = Target::new(PlayerId(7), DVec3::new(0., 80., 0.), true);
         t.time_since_rest = rest;
-        Ctx {
-            players: vec![t],
-            daylight: 0.,
-            raining: false,
-            spawning: true,
-            dimension: Dimension::Overworld,
-            spawn_light: crate::simulation::lighting::SpawnLight::NIGHT,
-        }
+        Ctx { spawning: true, ..Ctx::overworld(vec![t], 0.) }
     }
     #[test]
     fn phantom_spawner_obeys_rule_rest_threshold_and_reference_group_sizes() {

@@ -26,6 +26,11 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()
 }
 
+/// Java's block id.
+fn id(b: Block) -> String {
+    b.name().replace(' ', "_")
+}
+
 #[test]
 fn the_wither_matches_its_entity_type_and_attributes() {
     let fx = fixture();
@@ -106,11 +111,16 @@ fn the_wither_never_breaks_its_immune_blocks() {
 fn heads_match_their_items_and_blocks() {
     let fx = fixture();
     for kind in Kind::ALL {
-        let name = kind.java_name();
+        let name = id(skulls::item_block(kind));
+        let name = name.as_str();
         let facts = &fx["items"][name];
         let item = java_registry::item(name, "").unwrap_or_else(|| panic!("{name} is registered"));
         assert_eq!(item, skulls::item(kind), "{name}");
-        assert_eq!(java_registry::block(kind.java_wall_name(), "").map(|b| b.base()), Some(skulls::item_block(kind)));
+        assert_eq!(
+            java_registry::block(&id(skulls::wall(kind, voxelcraft::world::block::Facing::North)), "")
+                .map(|b| b.base()),
+            Some(skulls::item_block(kind))
+        );
         let rarity = facts["rarity"].as_str().unwrap();
         assert_eq!(item.is_uncommon(), rarity == "uncommon", "{name}");
         assert_eq!(item.is_rare(), rarity == "rare", "{name}");
@@ -134,7 +144,7 @@ fn heads_match_their_items_and_blocks() {
     assert_eq!(tops.len(), Kind::ALL.len());
     let instruments = strings(&fx["note_block_instruments"]);
     for kind in Kind::ALL {
-        assert!(tops.contains(&kind.java_name().to_string()));
+        assert!(tops.contains(&id(skulls::item_block(kind))));
         let set = skulls::note_instrument(skulls::item_block(kind)).unwrap();
         // The player head is `custom_head`; the rest name their mob.
         assert_eq!(set.is_none(), kind == Kind::Player);
@@ -224,7 +234,7 @@ fn loot_tables_name_the_heads_and_star() {
         ("charged_creeper/zombie", Kind::Zombie, MobKind::Zombie),
     ] {
         let name = loot[table]["pools"][0]["entries"][0]["name"].as_str().unwrap();
-        assert_eq!(name.trim_start_matches("minecraft:"), kind.java_name());
+        assert_eq!(name.trim_start_matches("minecraft:"), id(skulls::item_block(kind)));
         assert_eq!(Kind::of_mob(mob), Some(kind));
     }
     assert_eq!(Kind::of_mob(MobKind::Husk), None);
@@ -238,9 +248,9 @@ fn loot_tables_name_the_heads_and_star() {
     assert_eq!(f(&chance["enchanted_chance"]["per_level_above_first"]), 0.01);
     // Every head block drops its item.
     for kind in Kind::ALL {
-        let table = &loot[format!("blocks/{}", kind.java_name())];
+        let table = &loot[format!("blocks/{}", id(skulls::item_block(kind)))];
         let name = table["pools"][0]["entries"][0]["name"].as_str().unwrap();
-        assert_eq!(name.trim_start_matches("minecraft:"), kind.java_name());
+        assert_eq!(name.trim_start_matches("minecraft:"), id(skulls::item_block(kind)));
     }
     assert_eq!(loot["blocks/beacon"]["pools"][0]["entries"][0]["name"], "minecraft:beacon");
 }

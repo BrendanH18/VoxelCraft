@@ -683,21 +683,6 @@ impl Game {
         }
     }
 
-    fn open_book_screen(&mut self, screen: impl Screen<Game>) {
-        if self.inventory_open {
-            self.toggle_inventory();
-        }
-        self.menu.close();
-        self.menu.open(screen);
-        self.set_grab(false);
-        self.keys.clear();
-        self.body.left_held = false;
-        self.body.right_held = false;
-        self.body.actions.reset();
-        self.session.cancel_mining();
-        self.session.cancel_consumption();
-    }
-
     /// `Player.openItemGui`: the editor for a book and quill, the reader
     /// for a written book. `slot` is a hotbar index or the off-hand.
     pub(super) fn open_held_book(&mut self, slot: usize) -> bool {
@@ -709,11 +694,11 @@ impl Game {
                 pages.push(String::new());
             }
             let end = pages.first().map_or(0, String::len);
-            self.open_book_screen(BookEdit { slot, pages, page: 0, signing: None, caret: end, anchor: end });
+            self.open_game_screen(BookEdit { slot, pages, page: 0, signing: None, caret: end, anchor: end });
             true
         } else if stack.item == books::WRITTEN_BOOK {
             let pages = books::page_slice(&stack);
-            self.open_book_screen(BookView { lectern: None, pages: Some(pages), count: pages.len(), page: 0 });
+            self.open_game_screen(BookView { lectern: None, pages: Some(pages), count: pages.len(), page: 0 });
             true
         } else {
             false
@@ -725,7 +710,7 @@ impl Game {
         self.resolve_book_use(None, Used::Lectern { cell: pos });
         let Some(l) = self.world.lectern_at(pos) else { return };
         let pages = books::page_slice(&l.book);
-        self.open_book_screen(BookView { lectern: Some(pos), pages: Some(pages), count: pages.len(), page: l.page });
+        self.open_game_screen(BookView { lectern: Some(pos), pages: Some(pages), count: pages.len(), page: l.page });
     }
 
     pub(super) fn receive_lectern_page(&mut self, pos: IVec3, open: bool, page: usize, count: usize, text: String) {
@@ -734,7 +719,7 @@ impl Game {
         }
         self.lan.lectern = (count != 0).then_some(RemotePage { pos, page, count, text });
         if open {
-            self.open_book_screen(BookView { lectern: Some(pos), pages: None, count, page });
+            self.open_game_screen(BookView { lectern: Some(pos), pages: None, count, page });
         }
     }
 

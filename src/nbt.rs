@@ -1407,8 +1407,7 @@ impl Parser<'_> {
                 return None;
             }
             _ => {
-                let expected = ["b", "s", "t", "n", "f", "r", "\\", "'", "\"", "x", "u", "U", "N"];
-                self.store(at, format!("Expected literal {}", expected[0]));
+                self.store(at, "Expected literal b");
                 return None;
             }
         };
@@ -1558,19 +1557,13 @@ impl Parser<'_> {
         }
         match arguments {
             Some(args) => match (word.as_str(), &args[..]) {
-                ("bool", [v]) => {
-                    let b = match v {
-                        Tag::Byte(n) if matches!(n, 0 | 1) => Some(*n != 0),
-                        v => v.as_f64().map(|n| n != 0.0),
-                    };
-                    match b {
-                        Some(b) => Some(Tag::bool(b)),
-                        None => {
-                            self.store(self.i, "Expected a number or a boolean");
-                            None
-                        }
+                ("bool", [v]) => match v.as_f64().map(|n| n != 0.0) {
+                    Some(b) => Some(Tag::bool(b)),
+                    None => {
+                        self.store(self.i, "Expected a number or a boolean");
+                        None
                     }
-                }
+                },
                 ("uuid", [v]) => match v {
                     Tag::String(s) => match uuid_ints(s) {
                         Some(ints) => Some(Tag::IntArray(ints.to_vec())),

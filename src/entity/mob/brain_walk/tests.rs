@@ -6,14 +6,10 @@ use crate::entity::{Ctx, PlayerId, Rng, Target};
 use crate::physics::test_util::Grid;
 
 fn ctx(players: &[DVec3]) -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: players.iter().enumerate().map(|(i, &p)| Target::new(PlayerId(i as u32 + 1), p, true)).collect(),
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(
+        players.iter().enumerate().map(|(i, &p)| Target::new(PlayerId(i as u32 + 1), p, true)).collect(),
+        1.0,
+    )
 }
 
 fn mob(kind: MobKind) -> Mob {
@@ -49,7 +45,7 @@ fn idle_villagers_walk_to_the_villagers_they_see() {
         let mut v = mob(MobKind::Villager);
         v.walking.in_village = true;
         v.head.seen = vec![seen(78, MobKind::Villager, DVec3::new(5.5, 64.0, 0.5))];
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         match v.walking.walk {
             Some(Walk { to: WalkTo::Mob(78, _), speed, close }) => {
                 assert_eq!((speed, close), (0.5, 2));
@@ -99,7 +95,7 @@ fn piglins_stroll_and_celebrate_close_by() {
         let mut p = mob(MobKind::Piglin);
         p.head.seen = vec![seen(90, MobKind::Piglin, DVec3::new(4.5, 64.0, 0.5))];
         for _ in 0..3 {
-            p.head_goals(&w, &c, &mut rng, false);
+            p.head_goals(&w, &c, &mut rng);
         }
         match p.walking.walk {
             // `InteractWith` (2 short) or `SetWalkTargetFromLookTarget` (3).
@@ -117,7 +113,7 @@ fn piglins_stroll_and_celebrate_close_by() {
         let mut q = mob(MobKind::Piglin);
         q.nether.as_mut().unwrap().celebrate_left = 10.0;
         for _ in 0..40 {
-            q.head_goals(&w, &c, &mut rng, false);
+            q.head_goals(&w, &c, &mut rng);
             if let Some(Walk { to: WalkTo::Point(at), .. }) = q.walking.walk {
                 assert!((at - q.pos).with_y(0.0).abs().max_element() <= 2.5, "{at}");
                 q.walking.walk = None;
@@ -140,7 +136,7 @@ fn the_sniffers_run_one_starts_scents_and_sniffs() {
         let mut s = mob(MobKind::Sniffer);
         s.sniffer.as_mut().unwrap().cooldown = cooldown;
         for _ in 0..400 {
-            s.head_goals(&w, &c, &mut rng, false);
+            s.head_goals(&w, &c, &mut rng);
             s.walking.walk = None;
             let st = s.sniffer.as_mut().unwrap();
             match st.pose {
@@ -178,13 +174,13 @@ fn baby_villagers_jump_on_beds() {
         v.walking.nearest_bed = Some(bed);
         let mut ticks = 0;
         while !matches!(v.walking.hold, Some(Hold::JumpOnBed(_))) && ticks < 400 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             v.walking.walk = None;
             ticks += 1;
         }
         let mut jumps = 0;
         while matches!(v.walking.hold, Some(Hold::JumpOnBed(_))) {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             if std::mem::take(&mut v.jump) {
                 jumps += 1;
             }
@@ -220,7 +216,7 @@ fn working_villagers_stroll_to_and_around_their_job_site() {
     let mut v = worker(job, Profession::Librarian);
     v.pos = DVec3::new(15.5, 64.0, 3.5);
     let mut rng = Rng::new(3);
-    v.head_goals(&w, &c, &mut rng, false);
+    v.head_goals(&w, &c, &mut rng);
     assert_eq!(v.walking.walk, Some(Walk { to: WalkTo::Point(DVec3::new(0.5, 64.0, 3.5)), speed: 0.5, close: 9 }));
     let (mut to_job, mut around) = (0, 0);
     for seed in 0..80 {
@@ -228,7 +224,7 @@ fn working_villagers_stroll_to_and_around_their_job_site() {
         let mut v = worker(job, Profession::Librarian);
         v.pos = DVec3::new(if seed % 2 == 0 { 2.5 } else { 6.5 }, 64.0, 3.5);
         for _ in 0..5 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
         }
         match v.walking.walk {
             Some(Walk { to: WalkTo::Point(p), speed, close }) if p == DVec3::new(0.5, 64.0, 3.5) => {
@@ -261,7 +257,7 @@ fn villagers_work_their_job_site_for_sixty_ticks() {
     let mut v = worker(job, Profession::Librarian);
     let mut ticks = 0;
     while !matches!(v.walking.hold, Some(Hold::Work(_))) && ticks < 400 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         v.walking.walk = None;
         ticks += 1;
     }
@@ -270,7 +266,7 @@ fn villagers_work_their_job_site_for_sixty_ticks() {
     assert_eq!(v.head.target, Some(Tracked::Point(job.as_dvec3() + 0.5)));
     let mut held = 0;
     while matches!(v.walking.hold, Some(Hold::Work(_))) && held < 100 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         v.walking.walk = None;
         held += 1;
     }
@@ -278,7 +274,7 @@ fn villagers_work_their_job_site_for_sixty_ticks() {
     // Moving off the job site stops it.
     v.walking.hold = Some(Hold::Work(30));
     v.pos.x = 5.5;
-    v.head_goals(&w, &c, &mut rng, false);
+    v.head_goals(&w, &c, &mut rng);
     assert!(!matches!(v.walking.hold, Some(Hold::Work(_))));
 }
 
@@ -302,7 +298,7 @@ fn farmers_harvest_the_ripe_crops_around_them() {
         let mut v = worker(job, Profession::Farmer);
         v.pos = DVec3::new(1.5, 64.0, 0.5);
         for _ in 0..200 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             for act in std::mem::take(&mut v.walking.farm_acts) {
                 assert_eq!(act, FarmAct::Harvest(ripe));
                 harvested = true;
@@ -320,7 +316,7 @@ fn farmers_harvest_the_ripe_crops_around_them() {
     v.pos = DVec3::new(1.5, 64.0, 0.5);
     v.griefing = false;
     for _ in 0..200 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         assert!(!matches!(v.walking.hold, Some(Hold::Harvest(_))));
         v.walking.walk = None;
     }
@@ -347,7 +343,7 @@ fn farmers_plant_seeds_from_their_inventory() {
         inv.accept_food(Stack::new(Item::BONE_MEAL, 3));
         inv.accept_food(Stack::new(Item::POTATO, 2));
         for _ in 0..200 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             for act in std::mem::take(&mut v.walking.farm_acts) {
                 if let FarmAct::Plant(cell, block) = act {
                     assert_eq!((cell, block), (empty, Block::crop(crate::world::block::Crop::Potato, 0)));
@@ -383,7 +379,7 @@ fn farmers_bake_bread_and_compost_their_spare_seeds() {
             inv.accept_food(Stack::new(Item::WHEAT, 10));
             inv.accept_food(Stack::new(Item::WHEAT_SEEDS, 40));
             for _ in 0..400 {
-                v.head_goals(&w, &c, &mut rng, false);
+                v.head_goals(&w, &c, &mut rng);
                 let acts = std::mem::take(&mut v.walking.farm_acts);
                 if let Some(FarmAct::Compost { cell, from, to }) =
                     acts.iter().find(|a| matches!(a, FarmAct::Compost { .. })).copied()
@@ -436,7 +432,7 @@ fn farmers_use_bone_meal_on_growing_crops() {
         let mut last = None;
         let mut here = 0;
         for t in 0..400 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             for act in std::mem::take(&mut v.walking.farm_acts) {
                 if let FarmAct::Bonemeal(cell) = act {
                     assert_eq!(cell, crop);
@@ -460,7 +456,7 @@ fn farmers_use_bone_meal_on_growing_crops() {
     let mut v = worker(job, Profession::Farmer);
     v.pos = DVec3::new(1.5, 64.0, 0.5);
     for _ in 0..400 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         assert!(!v.using_bone_meal());
         assert_eq!(v.main_hand(), None);
         v.walking.walk = None;
@@ -485,7 +481,7 @@ fn villagers_play_their_work_sound_and_farmers_always_fill() {
             let mut v = worker(job, job_kind);
             v.pos = DVec3::new(0.5, 64.0, 1.5);
             for _ in 0..400 {
-                v.head_goals(&w, &c, &mut rng, false);
+                v.head_goals(&w, &c, &mut rng);
                 let acts = std::mem::take(&mut v.walking.farm_acts);
                 if acts.iter().any(|a| matches!(a, FarmAct::WorkSound(j) if *j == job_kind)) {
                     sounds += 1;
@@ -531,7 +527,7 @@ fn farmers_bone_meal_torchflower_crops_but_never_harvest_them() {
         v.pos = DVec3::new(1.5, 64.0, 0.5);
         v.villager.as_mut().unwrap().accept_food(Stack::new(Item::BONE_MEAL, 4));
         for _ in 0..400 {
-            v.head_goals(&w, &c, &mut rng, false);
+            v.head_goals(&w, &c, &mut rng);
             for act in std::mem::take(&mut v.walking.farm_acts) {
                 assert!(!matches!(act, FarmAct::Harvest(_)), "{act:?}");
                 if act == FarmAct::Bonemeal(crop) {
@@ -621,7 +617,7 @@ fn playing_babies_chase_each_other_and_run_off() {
     ]);
     let mut ticks = 0;
     while v.walking.walk.is_none() && ticks < 200 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         assert!(v.walking.hold.is_none(), "the play RunOne waits while babies are seen");
         ticks += 1;
     }
@@ -633,7 +629,7 @@ fn playing_babies_chase_each_other_and_run_off() {
     v.walking.villages = vec![IVec3::new(0, 4, 0)];
     let mut ticks = 0;
     while v.walking.walk.is_none() && ticks < 400 {
-        v.head_goals(&w, &c, &mut rng, false);
+        v.head_goals(&w, &c, &mut rng);
         ticks += 1;
     }
     let Some(Walk { to: WalkTo::Point(p), speed, close }) = v.walking.walk else { panic!("{:?}", v.walking.walk) };
@@ -697,7 +693,7 @@ fn brutes_stroll_back_to_their_bastion_home() {
         b.pos = DVec3::new(20.5, 64.0, 0.5);
         b.nether.as_mut().unwrap().home = Some(DVec3::new(0.5, 64.0, 0.5));
         for _ in 0..10 {
-            b.head_goals(&w, &c, &mut rng, false);
+            b.head_goals(&w, &c, &mut rng);
             if let Some(Walk { to: WalkTo::Point(p), speed, close }) = b.walking.walk
                 && p == DVec3::new(0.5, 64.0, 0.5)
             {

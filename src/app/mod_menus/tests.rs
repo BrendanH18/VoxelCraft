@@ -638,30 +638,3 @@ fn a_guests_stale_or_hostile_clicks_do_nothing() {
     }
     assert_eq!(p.events().len(), MAX_CLICKS);
 }
-
-/// A menu asked for in the middle of a level's tick opens after it, and
-/// one that can't be shown says so.
-#[test]
-fn a_menu_opened_inside_a_tick_waits_for_its_end() {
-    let mut p = Party::dedicated("waiting");
-    let player = p.id("Alex");
-    let id = p.create(OnClose::Return);
-    p.game().unattended = true;
-    for _ in 0..MAX_WAITING {
-        p.game().open_mod_menu(player, id).unwrap();
-    }
-    assert_eq!(p.game().open_mod_menu(player, id), Err(MenuError::Full));
-    assert_eq!(p.game().open_mod_menu(player, 77), Err(MenuError::NoMenu(77)));
-    assert!(!p.looking("Alex", id));
-    p.game().unattended = false;
-    p.game().show_waiting_menus();
-    assert!(p.looking("Alex", id));
-    assert_eq!(p.game().mod_menus.view(id).unwrap().viewers, [player], "once");
-    p.game().mod_menus.close(id, None).unwrap();
-    p.settle();
-
-    p.session("Alex").set_mode(GameMode::Spectator);
-    let id = p.create(OnClose::Return);
-    assert_eq!(p.game().open_mod_menu(player, id), Err(MenuError::CantOpen));
-    assert_eq!(p.game().mod_menus.view(id).unwrap().viewers, []);
-}

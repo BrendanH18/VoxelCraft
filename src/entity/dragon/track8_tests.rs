@@ -13,14 +13,7 @@ use crate::physics::test_util::Grid;
 use crate::world::block::Block;
 
 fn ctx() -> Ctx {
-    Ctx {
-        spawn_light: crate::simulation::lighting::SpawnLight::DAY,
-        players: Vec::new(),
-        daylight: 1.0,
-        spawning: false,
-        raining: false,
-        dimension: crate::world::terrain::Dimension::Overworld,
-    }
+    Ctx::overworld(Vec::new(), 1.0)
 }
 
 fn run(e: &mut Entities, world: &Grid, ticks: u32) -> Vec<EntityEvent> {

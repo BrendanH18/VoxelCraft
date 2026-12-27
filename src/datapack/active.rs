@@ -1,6 +1,6 @@
 //! The data the selected packs give the running game: their tags, the
-//! recipe, loot table and advancement layers over the built-in data, and
-//! the reload hooks (Java's `ReloadableServerResources`).
+//! recipe, loot table and advancement layers over the built-in data (Java's
+//! `ReloadableServerResources`).
 //!
 //! One set is active per process, as one server runs at a time; the game
 //! installs a world's packs when it opens the world and again on
@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 
@@ -104,7 +104,6 @@ pub(super) const LOOT: u16 = 256;
 static FEATURES: AtomicU16 = AtomicU16::new(0);
 static ACTIVE: RwLock<Option<Arc<Active>>> = RwLock::new(None);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-static HOOKS: Mutex<Vec<fn(&DataPacks)>> = Mutex::new(Vec::new());
 
 /// The installed packs' data, or `None` with only the built-in data.
 pub fn active() -> Option<Arc<Active>> {
@@ -145,28 +144,13 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
-/// Registers a function every install calls with the new packs (Java's
-/// reload listeners): the function library and predicate registries read
-/// their folders with [`DataPacks::files`] here.
-pub fn on_reload(hook: fn(&DataPacks)) {
-    let mut hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
-    if !hooks.contains(&hook) {
-        hooks.push(hook);
-    }
-}
-
-/// Makes `packs` the game's data and runs the reload hooks.
+/// Makes `packs` the game's data.
 pub fn install(packs: Arc<DataPacks>) {
     install_checked(packs, None);
 }
 
 pub(super) fn install_checked(packs: Arc<DataPacks>, checked: Option<Arc<crate::loot_data::Registries>>) {
-    let active = Active::build(packs.clone(), checked);
-    put(active);
-    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for hook in hooks {
-        hook(&packs);
-    }
+    put(Active::build(packs, checked));
 }
 
 fn put(mut active: Active) {
@@ -298,8 +282,8 @@ impl Remote {
     }
 
     /// Makes this the guest's data: the built-in data with the host's
-    /// recipe and advancement layers over it. No reload hooks run (the
-    /// host runs functions and loot).
+    /// recipe and advancement layers over it (the host runs
+    /// functions and loot).
     pub fn install(&self) {
         let mut active = Active::build(Arc::new(DataPacks::vanilla()), None);
         let recipes = tagged::with_changed_tags(self.recipes.clone(), &self.item_tags);

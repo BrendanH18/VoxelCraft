@@ -29,8 +29,8 @@ fn vs_panorama(@builtin(vertex_index) i: u32) -> Out {
     return out;
 }
 
-// Mirrors `panorama::lookup`: the face of the largest axis, then the point
-// on it in the face's right/up frame.
+// The face (`panorama::FACES`) of the largest axis, then the point on it in
+// the face's right/up frame.
 fn lookup(d: vec3<f32>) -> vec3<f32> {
     let a = abs(d);
     var face = 0u;

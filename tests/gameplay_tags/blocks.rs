@@ -55,7 +55,7 @@ fn vibrations_are_occluded_in_transit_and_re_emitted_at_the_tagged_neighbor() {
 
 #[test]
 fn steps_choose_the_surface_muffled_ground_and_crystal_chime() {
-    use voxelcraft::entity::mob_steps::{PlayerStep, StepCue, camel_sand, player_step};
+    use voxelcraft::entity::mob_steps::{Footstep, PlayerStep, StepCue, camel_sand, footstep, player_step};
     with_tags(
         "sounds",
         &[
@@ -66,9 +66,12 @@ fn steps_choose_the_surface_muffled_ground_and_crystal_chime() {
         ],
         |pack| {
             for (b, sand) in [(Block::DIRT, pack), (Block::SAND, !pack), (Block::RED_SAND, !pack)] {
-                let cue = |k| StepCue::of(k, false, camel_sand(b));
-                assert_eq!(cue(K::Camel), Some(if sand { StepCue::CamelSand } else { StepCue::Camel }));
-                assert_eq!(cue(K::CamelHusk), Some(if sand { StepCue::CamelHuskSand } else { StepCue::CamelHusk }));
+                let step = |k| footstep(k, false, camel_sand(b), false);
+                assert_eq!(step(K::Camel), Footstep::Own(if sand { StepCue::CamelSand } else { StepCue::Camel }));
+                assert_eq!(
+                    step(K::CamelHusk),
+                    Footstep::Own(if sand { StepCue::CamelHuskSand } else { StepCue::CamelHusk })
+                );
             }
             for (ground, crystal) in [(Block::DIRT, pack), (ob::AMETHYST_BLOCK, !pack)] {
                 for (above, use_above, muffled_ground) in [

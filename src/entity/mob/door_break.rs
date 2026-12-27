@@ -34,11 +34,6 @@ pub use crate::entity::illager::DOOR_BREAK_TIME;
 pub(crate) struct DoorBreak {
     /// `doorPos`: the cell one above the path node.
     pub cell: IVec3,
-    /// `doorOpenDirX`/`doorOpenDirZ` at the start, for `passed`.
-    open_dir: (f32, f32),
-    /// `DoorInteractGoal.passed` (kept for parity; `BreakDoorGoal`'s
-    /// `canContinueToUse` doesn't read it).
-    pub passed: bool,
     /// `breakTime`.
     pub time: u32,
     /// `lastBreakProgress`: the crack stage shown (`destroyBlockProgress`).
@@ -80,12 +75,10 @@ impl Mob {
 
     /// Whether this mob has a `BreakDoorGoal`: a zombie of any kind with
     /// `CanBreakDoors` (`setCanBreakDoors` needs `canNavigateGround`, true
-    /// for ground and amphibious navigation), or a vindicator.
+    /// for ground and amphibious navigation). A vindicator's own goal runs in
+    /// its selector table.
     pub(crate) fn has_door_goal(&self) -> bool {
-        match self.kind {
-            MobKind::Vindicator => true,
-            k => zombie_family(k) && self.attrs.can_break_doors,
-        }
+        zombie_family(self.kind) && self.attrs.can_break_doors
     }
 
     /// `DoorInteractGoal.canUse` and `BreakDoorGoal.canUse`; returns the
@@ -119,7 +112,7 @@ impl Mob {
 
     /// One tick of the door goal: start it on a full selector update when it
     /// can, run it every tick, and stop it when it can't continue. Returns
-    /// whether it is running (a vindicator's holds `MOVE`).
+    /// whether it is running.
     pub(crate) fn door_goal<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
@@ -145,30 +138,13 @@ impl Mob {
                 self.door_break = None;
             }
         }
-        if self.door_break.is_none() && full {
-            // The vindicator's own roll comes before `super.canUse`.
-            let roll = self.kind != MobKind::Vindicator || rng.next_int(super::selector::reduced(10) as u32) == 0;
-            if roll && let Some(cell) = self.door_can_use(world) {
-                // R13b: `VindicatorBreakDoorGoal.start` resets `noActionTime`.
-                if self.kind == MobKind::Vindicator {
-                    self.idle = 0.0;
-                }
-                let dir = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
-                self.door_break = Some(DoorBreak {
-                    cell,
-                    open_dir: (dir.x as f32, dir.z as f32),
-                    passed: false,
-                    time: 0,
-                    progress: -1,
-                });
-            }
+        if self.door_break.is_none()
+            && full
+            && let Some(cell) = self.door_can_use(world)
+        {
+            self.door_break = Some(DoorBreak { cell, time: 0, progress: -1 });
         }
         let Some(mut goal) = self.door_break else { return false };
-        // `DoorInteractGoal.tick`.
-        let now = goal.cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
-        if goal.open_dir.0 * (now.x as f32) + goal.open_dir.1 * (now.z as f32) < 0.0 {
-            goal.passed = true;
-        }
         // `BreakDoorGoal.tick`.
         if rng.next_int(20) == 0 {
             events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::DoorAttack), pos: centre_of(goal.cell) });
@@ -196,9 +172,7 @@ impl Mob {
             return false;
         }
         let Some(cell) = self.door_can_use(world) else { return false };
-        let dir = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
-        self.door_break =
-            Some(DoorBreak { cell, open_dir: (dir.x as f32, dir.z as f32), passed: false, time: 0, progress: -1 });
+        self.door_break = Some(DoorBreak { cell, time: 0, progress: -1 });
         true
     }
 
@@ -225,14 +199,10 @@ impl Mob {
         self.door_break = None;
     }
 
-    /// `DoorInteractGoal.tick` and `BreakDoorGoal.tick`, every tick; the
+    /// `BreakDoorGoal.tick`, every tick; the
     /// vindicator stands facing the door meanwhile (the goal holds `MOVE`).
     pub(crate) fn break_door_tick(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let Some(mut goal) = self.door_break else { return };
-        let now = goal.cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
-        if goal.open_dir.0 * (now.x as f32) + goal.open_dir.1 * (now.z as f32) < 0.0 {
-            goal.passed = true;
-        }
         if rng.next_int(20) == 0 {
             events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::DoorAttack), pos: centre_of(goal.cell) });
             if self.attack_anim <= 0.0 {
