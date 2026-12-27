@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent::item_argument;
 use crate::item::Item;
-use crate::world::block::{Block, Facing};
+use crate::world::block::{Block, Facing, RailShape};
 use crate::world::terrain::Generator;
 use crate::world::{crafter, double_chest as dc, redstone_blocks as r};
 use std::sync::Arc;
@@ -400,10 +400,12 @@ fn automation_rolls_only_the_containers_it_reaches() {
 fn hopper_minecart_reads_a_waiting_barrel_without_a_player() {
     let mut w = world();
     let above = P + IVec3::Y;
+    w.set_block(P - IVec3::Y, Block::STONE);
+    w.set_block(P, Block::rail(RailShape::EastWest));
     w.set_block(above, Block::BARREL);
     w.set_container_loot(above, Some(loot(CARTOGRAPHER, 42)));
     let mut entities = crate::entity::Entities::new(3);
-    let cart = entities.spawn_cart(crate::entity::minecart::CartKind::Hopper, P.as_dvec3() + DVec3::splat(0.5));
+    let cart = entities.place_cart(&w, crate::entity::minecart::CartKind::Hopper, P).unwrap();
     entities.cart_mut(cart).unwrap().disabled = true;
     w.tick_automation_entities(&mut entities);
     assert!(w.has_container_loot(above));
