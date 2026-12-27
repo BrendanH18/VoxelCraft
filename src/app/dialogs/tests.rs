@@ -279,6 +279,81 @@ fn signed_commands_are_the_ones_with_signed_arguments() {
     assert!(!signed("say"));
 }
 
+/// Compare the glyphs drawn by the screen, including its title and buttons,
+/// without depending on their positions or colours.
+#[track_caller]
+fn assert_prompt<H: gui::Host>(host: &H, step: Step<H>, lines: &[&str]) -> gui::Stack<H> {
+    let mut stack = gui::Stack::default();
+    stack.run(step);
+    let mut actual = Ui::with_scale(SIZE.0, SIZE.1, 1.0);
+    stack.draw(host, &mut actual);
+    let mut expected = Ui::with_scale(SIZE.0, SIZE.1, 1.0);
+    for line in lines {
+        expected.text(0.0, 0.0, line, WHITE);
+    }
+    let glyphs = actual.verts.iter().filter(|v| v.layer == crate::render::ui::GLYPH);
+    assert!(glyphs.map(|v| v.uv).eq(expected.verts.iter().map(|v| v.uv)), "expected {lines:?}");
+    stack
+}
+
+#[test]
+fn link_confirmation_draws_the_question_warning_and_copy_label() {
+    let host = crate::app::options::tests::Host::default();
+    let url = "https://example.org/a%20b";
+    let step = Step::push(LinkConfirm::new(url.into(), || Step::Stay));
+    assert_prompt(
+        &host,
+        step,
+        &[
+            "Open this website in your browser?",
+            url,
+            "Only open links from people you trust.",
+            "Yes",
+            "Copy to Clipboard",
+            "No",
+        ],
+    );
+}
+
+#[test]
+fn signed_command_confirmation_draws_the_command_and_offers_the_right_action() {
+    use crate::app::mods::tests::Folder;
+    use crate::app::startup::WorldData;
+    use voxelcraft::resource_pack::lang;
+
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    let folder = Folder::new("confirm-command");
+    let args = crate::parse_args_from(["--screenshot", "unused.png"].map(String::from)).unwrap();
+    let shell = folder.shell(Arc::new(voxelcraft::mods::Installed::none()), false);
+    let mut game = Game::start(shell, &args, &folder.0, "world", None, WorldData::guest());
+    let command = "/me waves 50%";
+    let click = || Some(ClickEvent::RunCommand(command.into()));
+    let step = game.dialog_click(click(), After::Stay, &true.into());
+    assert_prompt(
+        &game,
+        step,
+        &[
+            "Confirm Command Execution",
+            "This command sends a chat message in your name.",
+            "Review it before sending.",
+            "Command: me waves 50%",
+            "Copy to Clipboard",
+            "Back",
+        ],
+    );
+
+    lang::set([("multiplayer.confirm_command.signature_required".into(), "100%%: %1$s".into())].into());
+    let step = game.dialog_click(click(), After::Close, &true.into());
+    let mut stack =
+        assert_prompt(&game, step, &["Confirm Command Execution", "100%: me waves 50%", "Copy to Chat Screen", "Back"]);
+    stack.nav(&mut game, gui::Nav::Down, SIZE);
+    stack.nav(&mut game, gui::Nav::Activate, SIZE);
+    assert!(game.console.open);
+    assert_eq!(game.console.input, command);
+}
+
 /// v1.8 integration: a dialog may ask for any number of columns; the grid
 /// has no more than it has buttons.
 #[test]

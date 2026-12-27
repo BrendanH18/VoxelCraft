@@ -14,6 +14,7 @@ use super::console::{ChatView, chat_rows, draw_chat};
 use super::gui::style;
 use crate::render::ui::{Color, Ui, WHITE};
 use voxelcraft::agent::PermissionLevel;
+use voxelcraft::dialog::text::tr;
 use voxelcraft::text::{ClickEvent, HoverEvent, Style, Text, YELLOW};
 
 /// What a click on chat text does (`handleComponentClicked`).
@@ -72,6 +73,18 @@ pub(super) enum CommandCheck {
     SignatureRequired,
     /// It parses, but not for a player without permissions.
     PermissionsRequired,
+}
+
+impl CommandCheck {
+    /// The same warning is shown for a click in chat or in a dialog.
+    pub(super) fn message_key(self) -> Option<&'static str> {
+        match self {
+            Self::NoIssues => None,
+            Self::ParseErrors => Some("multiplayer.confirm_command.parse_errors"),
+            Self::PermissionsRequired => Some("multiplayer.confirm_command.permissions_required"),
+            Self::SignatureRequired => Some("multiplayer.confirm_command.signature_required"),
+        }
+    }
 }
 
 /// `verifyCommand` for `command` (no `/`) as a player at `level`.
@@ -133,7 +146,7 @@ pub(super) struct ChatConfirm {
     /// `ConfirmLinkScreen.WARNING_TEXT`.
     pub warning: Option<Text>,
     /// Each button's label, width and choice.
-    pub buttons: Vec<(&'static str, f32, Choice)>,
+    pub buttons: Vec<(String, f32, Choice)>,
 }
 
 impl ChatConfirm {
@@ -142,13 +155,13 @@ impl ChatConfirm {
     /// No, 100 wide (v1.10 Track 2 adds Java's Yes, which opens the page).
     pub fn link(url: &str) -> Self {
         Self {
-            title: Text::plain("Are you sure you want to open the following website?"),
+            title: Text::plain(tr("chat.link.confirm")),
             message: Text::plain(url),
-            warning: Some(Text::colored("Never open links from people that you don't trust!", 0xFFCCCC)),
+            warning: Some(Text::colored(&tr("chat.link.warning"), 0xFFCCCC)),
             buttons: vec![
-                ("Yes", 100.0, Choice::Open(url.to_string())),
-                ("Copy to Clipboard", 100.0, Choice::CopyToClipboard(url.to_string())),
-                ("No", 100.0, Choice::Back),
+                (tr("gui.yes"), 100.0, Choice::Open(url.to_string())),
+                (tr("chat.copy"), 100.0, Choice::CopyToClipboard(url.to_string())),
+                (tr("gui.no"), 100.0, Choice::Back),
             ],
         }
     }
@@ -158,29 +171,16 @@ impl ChatConfirm {
     /// Run Command, or (a signed command from the chat screen) Copy to
     /// Clipboard of `/command`; then Back.
     pub fn command(command: &str, check: CommandCheck) -> Option<Self> {
-        let message = match check {
-            CommandCheck::NoIssues => return None,
-            CommandCheck::ParseErrors => {
-                "You are trying to execute an unrecognized or invalid command.\nAre you sure?\nCommand: %s"
-            }
-            CommandCheck::PermissionsRequired => {
-                "You are trying to execute a command that requires elevated permissions.\nThis might negatively \
-                 affect your game.\nAre you sure?\nCommand: %s"
-            }
-            CommandCheck::SignatureRequired => {
-                "You are trying to execute a command that will send chat messages using your name.\nIt can only \
-                 be run from the chat screen.\nCommand: %s"
-            }
-        };
-        let accept = match check {
-            CommandCheck::SignatureRequired => ("Copy to Clipboard", Choice::CopyToClipboard(format!("/{command}"))),
-            _ => ("Run Command", Choice::Run(command.to_string())),
+        let message = tr(check.message_key()?);
+        let (label, choice) = match check {
+            CommandCheck::SignatureRequired => (tr("chat.copy"), Choice::CopyToClipboard(format!("/{command}"))),
+            _ => (tr("multiplayer.confirm_command.run_command"), Choice::Run(command.to_string())),
         };
         Some(Self {
-            title: Text::plain("Confirm Command Execution"),
-            message: Text::translate(message, &[Text::colored(command, YELLOW)], &Style::default()),
+            title: Text::plain(tr("multiplayer.confirm_command.title")),
+            message: Text::translate(&message, &[Text::colored(command, YELLOW)], &Style::default()),
             warning: None,
-            buttons: vec![(accept.0, 150.0, accept.1), ("Back", 150.0, Choice::Back)],
+            buttons: vec![(label, 150.0, choice), (tr("gui.back"), 150.0, Choice::Back)],
         })
     }
 
@@ -510,7 +510,7 @@ mod tests {
         let link = ChatConfirm::link("https://example.org/a");
         assert_eq!(link.message, "https://example.org/a");
         assert_eq!(link.warning.as_ref().unwrap().style_at(0).color, Some(0xFFCCCC));
-        let labels: Vec<_> = link.buttons.iter().map(|b| (b.0, b.1)).collect();
+        let labels: Vec<_> = link.buttons.iter().map(|b| (b.0.as_str(), b.1)).collect();
         assert_eq!(labels, [("Yes", 100.0), ("Copy to Clipboard", 100.0), ("No", 100.0)]);
         // 320 x 240: title, one message row, the warning, then the buttons
         // 16 under it, centred with 4 between.
@@ -528,6 +528,36 @@ mod tests {
         );
         assert_eq!(link.button_at((320.0, 240.0), (108.0, y)), None, "the gap");
         assert_eq!(link.button_at((320.0, 240.0), (300.0, y)), Some(&Choice::Back));
+    }
+
+    #[test]
+    fn confirmation_text_from_a_pack_keeps_the_action_and_the_command_style() {
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        voxelcraft::resource_pack::lang::set(
+            [
+                ("chat.link.confirm".into(), "Visit this site?".into()),
+                ("chat.link.warning".into(), "Check the address.".into()),
+                ("chat.copy".into(), "Copy".into()),
+                ("multiplayer.confirm_command.signature_required".into(), "Send %1$s? (100%%)".into()),
+            ]
+            .into(),
+        );
+        let url = "https://example.org/a%20b";
+        let link = ChatConfirm::link(url);
+        assert_eq!(link.title, "Visit this site?");
+        assert_eq!(link.message, url);
+        assert_eq!(link.warning.unwrap(), "Check the address.");
+        assert_eq!(link.buttons[0].0, "Yes");
+        assert_eq!(link.buttons[1].0, "Copy");
+        assert_eq!(link.buttons[1].2, Choice::CopyToClipboard(url.into()));
+
+        let signed = ChatConfirm::command("me waves 50%", CommandCheck::SignatureRequired).unwrap();
+        assert_eq!(signed.message, "Send me waves 50%? (100%)");
+        assert_eq!(signed.message.style_at("Send ".len()).color, Some(YELLOW));
+        assert_eq!(signed.buttons[0].0, "Copy");
+        assert_eq!(signed.buttons[0].2, Choice::CopyToClipboard("/me waves 50%".into()));
     }
 
     /// v1.10 Track 2: `clickUrlAction`: Web Links off ignores the click,

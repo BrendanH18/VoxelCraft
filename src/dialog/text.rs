@@ -16,8 +16,7 @@ use serde_json::Value;
 
 use crate::commands::text::{self, Arg, Component, Content};
 
-/// Java's English text for the keys the game's own dialogs and screens
-/// use (`en_us.json`).
+/// Built-in English fallbacks for the Java keys used by dialogs and chat.
 pub const ENGLISH: &[(&str, &str)] = &[
     ("gui.ok", "Ok"),
     ("gui.back", "Back"),
@@ -47,6 +46,9 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("options.generic_value", "%s: %s"),
     ("gui.waitingForResponse.title", "Waiting for Server"),
     ("gui.waitingForResponse.button.inactive", "Back (%ss)"),
+    ("chat.link.confirm", "Open this website in your browser?"),
+    ("chat.link.warning", "Only open links from people you trust."),
+    ("chat.copy", "Copy to Clipboard"),
     ("multiplayer.confirm_command.title", "Confirm Command Execution"),
     (
         "multiplayer.confirm_command.parse_errors",
@@ -55,6 +57,10 @@ pub const ENGLISH: &[(&str, &str)] = &[
     (
         "multiplayer.confirm_command.permissions_required",
         "You are trying to execute a command that requires elevated permissions.\nThis might negatively affect your game.\nAre you sure?\nCommand: %s",
+    ),
+    (
+        "multiplayer.confirm_command.signature_required",
+        "This command sends a chat message in your name.\nReview it before sending.\nCommand: %s",
     ),
     ("multiplayer.confirm_command.run_command", "Run Command"),
     ("multiplayer.confirm_command.suggest_command", "Copy to Chat Screen"),
