@@ -595,10 +595,8 @@ mod tests {
     use crate::entity::{Ctx, MobKind, Target, minecart::CartKind, mounts::MOB_VEHICLE};
     use crate::physics::test_util::Grid;
 
-    #[test]
-    fn a_mounted_crossbow_rocket_can_only_hit_the_rear_passenger_on_its_return() {
+    fn boarded_ghast() -> (Entities, u32, Ctx) {
         use crate::{color::DyeColor, content::harness::harness};
-        let world = Grid::flat(10);
         let mut e = Entities::new(42);
         e.spawn(MobKind::HappyGhast, DVec3::new(0.5, 14.0, 0.5));
         e.ensure_mob_ids();
@@ -611,9 +609,46 @@ mod tests {
             let pos = e.mount_seat(vehicle, id).unwrap();
             players.push(Target { passenger: true, ..Target::new(id, pos, true) });
         }
+        (e, vehicle, Ctx::overworld(players, 1.0))
+    }
+
+    #[test]
+    fn clearance_includes_riders_and_mounts_that_cannot_be_hit() {
+        let (mut e, _, mut ctx) = boarded_ghast();
+        // While these links still exist, Projectile.isOutsideOwnerCollisionRange
+        // checks every box. Only canHitEntity asks whether it is pickable and alive.
+        e.mobs[0].health = 0.0;
+        e.mobs[0].dying = Some(0.0);
+        let vehicles = ProjectileVehicles::new(&e.mobs, &e.minecarts, true);
+        let mount = e.mobs[0].pos + DVec3::Y;
+        let side = ctx.players[1].eye();
+        let rear = ctx.players[2].eye();
+        for (alive, spectator) in [(true, true), (false, false)] {
+            ctx.players[1].spectator = spectator;
+            ctx.players[1].alive = alive;
+            ctx.players[1].targetable = false;
+            let mut group = vehicles.group(Some(Owner::Player(PlayerId::HOST)), &ctx.players);
+            let hit = |at: DVec3, group: &OwnerGroup<'_>| {
+                first_hit(at - DVec3::X * 2.5, at + DVec3::X * 2.5, &e.mobs, &ctx.players, group)
+            };
+            // At each of these points only that member intersects the expanded box.
+            for at in [mount, side, rear] {
+                assert!(!group.check_left_owner(SHAPE.aabb(at), DVec3::ZERO, &e.mobs, &ctx.players));
+            }
+            assert!(hit(rear, &group).is_none(), "the living rider is still protected");
+            assert!(group.check_left_owner(SHAPE.aabb(rear + DVec3::Y * 4.0), DVec3::ZERO, &e.mobs, &ctx.players));
+            assert!(hit(mount, &group).is_none());
+            assert!(hit(side, &group).is_none());
+            assert!(matches!(hit(rear, &group), Some((_, Some(Owner::Player(PlayerId(2)))))));
+        }
+    }
+
+    #[test]
+    fn a_mounted_crossbow_rocket_can_only_hit_the_rear_passenger_on_its_return() {
+        let (mut e, vehicle, ctx) = boarded_ghast();
+        let world = Grid::flat(10);
         // At eye height the rocket clears the ghast's box. Only the third
         // passenger keeps the launch area occupied once it passes the middle.
-        let ctx = Ctx::overworld(players, 1.0);
         let stack = fw::rocket(fw::Fireworks { flight: 3, explosions: vec![] }, 1);
         e.shoot_firework(&stack, ctx.players[0].eye(), DVec3::NEG_X, PlayerId::HOST);
         let tick = |e: &mut Entities| e.update_fireworks(&world, &ctx, &Default::default(), &mut Vec::new());

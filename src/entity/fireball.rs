@@ -2,7 +2,7 @@
 //! heading toward 1.9 blocks a tick, set a target they hurt alight for
 //! 5 s, and light a fire where they hit a block.
 
-use glam::{DVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 
 use super::projectile::{OwnerGroup, ProjectileVehicles};
 use super::{Ctx, EntityEvent, trident::Owner};
@@ -21,7 +21,7 @@ pub const GHAST_POWER: f32 = 1.0;
 const TOP_SPEED: f64 = 38.0;
 const LARGE_TOP_SPEED: f64 = 16.0;
 const LAUNCH_SPEED: f64 = 2.0;
-/// Longest move per collision check (blocks).
+/// Longest move per ghast fireball collision check (blocks).
 const STEP: f64 = 0.2;
 const LIFETIME: f32 = 10.0;
 
@@ -64,6 +64,15 @@ pub struct Fireball {
     /// What a spectator watching it knows it by ([`super::targets::Watch`]).
     /// Not saved.
     pub(super) watch: u32,
+}
+
+/// One hit for the entire small-fireball move, in travel order.
+enum SmallHit<'a> {
+    Player(&'a super::Target),
+    Cart(u32),
+    Mob(usize),
+    Boss(super::dragon::Hit),
+    Block { cell: IVec3, normal: IVec3 },
 }
 
 impl Fireball {
@@ -204,20 +213,159 @@ impl Fireball {
         self.owner.filter(|_| !self.large && !self.left_owner)
     }
 
-    /// ProjectileUtil.getEntityHitResult checks the whole move once.
-    /// Its margin grows from zero after tick two to 0.3 at tick eight.
-    fn small_mob_hit(&self, mobs: &[super::Mob], delta: DVec3, group: &OwnerGroup<'_>) -> Option<(usize, f64)> {
+    /// Java 26.4.1 BlockGetter.clip with COLLIDER and no fluid. Walk the
+    /// crossed cells in order, including brief crossings at block corners.
+    fn small_block_hit<W: BlockSource + ?Sized>(&self, world: &W, delta: DVec3) -> Option<(f64, IVec3, IVec3)> {
+        if delta.length_squared() < 1e-7 {
+            return None;
+        }
+        let mut cell = (self.pos - delta * 1e-7).floor().as_ivec3();
+        let step = delta.signum().as_ivec3();
+        let interval = delta.abs().recip();
+        let mut next = DVec3::from_array(std::array::from_fn(|i| {
+            if delta[i] == 0.0 {
+                return f64::INFINITY;
+            }
+            let edge = f64::from(cell[i]) + if delta[i] > 0.0 { 1.0 } else { 0.0 };
+            (edge - self.pos[i]) / delta[i]
+        }));
+        let context = crate::physics::CollisionContext::entity(self.pos.y - self.size() * 0.5, 0.0, false);
+        let probe = self.pos + delta * 0.001;
+        for _ in 0..(delta.abs().ceil().element_sum() + 4.0) as usize {
+            let mut hit = None;
+            if world.block(cell).is_some_and(|b| b != crate::world::block::Block::AIR) {
+                crate::physics::cell_boxes_context(world, cell, Some(context), |min, max| {
+                    // VoxelShape.clip handles a shot starting inside the
+                    // shape at a point just along its motion.
+                    if probe.cmpge(min).all() && probe.cmplt(max).all() {
+                        let axis = (0..3).max_by(|&a, &b| delta[a].abs().total_cmp(&delta[b].abs())).unwrap();
+                        let mut normal = IVec3::ZERO;
+                        normal[axis] = -step[axis];
+                        hit = Some((0.001, cell, normal));
+                    } else if let Some((t, normal)) = crate::physics::ray_aabb_face(self.pos, delta, min, max)
+                        && t > 0.0
+                        && t < 1.0
+                        && hit.is_none_or(|(best, ..)| t < best)
+                    {
+                        hit = Some((t, cell, normal));
+                    }
+                });
+            }
+            if hit.is_some() {
+                return hit;
+            }
+            let axis = if next.x < next.y && next.x < next.z {
+                0
+            } else if next.y < next.z {
+                1
+            } else {
+                2
+            };
+            if next[axis] > 1.0 {
+                break;
+            }
+            cell[axis] += step[axis];
+            next[axis] += interval[axis];
+        }
+        None
+    }
+
+    /// ProjectileUtil.getHitResult clips the move to the first block.
+    /// All entity boxes grow by the same margin, from zero through tick
+    /// two to 0.3 at tick eight. An entry exactly at the block loses.
+    fn first_small_hit<'a, W: BlockSource + ?Sized>(
+        &self,
+        world: &W,
+        ctx: &'a Ctx,
+        mobs: &[super::Mob],
+        group: &OwnerGroup<'_>,
+        boss: &super::dragon::Boxes,
+        delta: DVec3,
+    ) -> Option<(f64, SmallHit<'a>)> {
+        let mut nearest =
+            self.small_block_hit(world, delta).map(|(t, cell, normal)| (t, SmallHit::Block { cell, normal }));
         let grow = DVec3::splat(f64::from((self.age - 0.1).clamp(0.0, 0.3)));
-        mobs.iter()
-            .enumerate()
-            .filter(|(_, m)| m.alive() && self.deflector != Some(m.uid) && !group.contains(Owner::Mob(m.uid)))
-            .filter_map(|(i, m)| {
-                let (min, max) = m.aabb();
-                let t = crate::physics::ray_aabb(self.pos, delta, min - grow, max + grow)?;
-                // AABB.clip needs an entry face strictly inside this move.
-                (t > 0.0 && t < 1.0).then_some((i, t))
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+        let mut consider = |(min, max): (DVec3, DVec3), hit| {
+            if let Some(t) = crate::physics::ray_aabb(self.pos, delta, min - grow, max + grow)
+                && t > 0.0
+                && t < nearest.as_ref().map_or(1.0, |(best, _)| *best)
+            {
+                nearest = Some((t, hit));
+            }
+        };
+        for p in &ctx.players {
+            if p.alive && !p.spectator && (p.targetable || p.invulnerable) && !group.contains(Owner::Player(p.id)) {
+                consider(p.aabb(), SmallHit::Player(p));
+            }
+        }
+        for (id, min, max) in group.hittable_carts() {
+            consider((min, max), SmallHit::Cart(id));
+        }
+        for &(hit, min, max) in &boss.list {
+            consider((min, max), SmallHit::Boss(hit));
+        }
+        for (i, m) in mobs.iter().enumerate() {
+            if m.alive() && self.deflector != Some(m.uid) && !group.contains(Owner::Mob(m.uid)) {
+                consider(m.aabb(), SmallHit::Mob(i));
+            }
+        }
+        nearest
+    }
+
+    fn apply_small_hit(&mut self, hit: SmallHit<'_>, mobs: &[super::Mob], events: &mut Vec<EntityEvent>) -> bool {
+        let landed = super::projectile::landed(self.pos);
+        match hit {
+            SmallHit::Player(p) => {
+                events.push(landed.on_player(p.id));
+                // Creative players consume the shot but refuse the damage and fire.
+                if !p.invulnerable {
+                    self.impact(Some(p), events);
+                }
+            }
+            SmallHit::Cart(id) => {
+                events.push(landed);
+                events.push(EntityEvent::EntityShot {
+                    struck: super::projectile::Struck::Cart(id),
+                    pos: self.pos,
+                    damage: DAMAGE,
+                    burning: true,
+                    arrow: false,
+                    owner: None,
+                    motion: self.vel / 20.0,
+                });
+            }
+            SmallHit::Mob(i) => {
+                let mob = &mobs[i];
+                if super::breeze::deflects(mob.kind, false) {
+                    self.vel *= -0.5;
+                    self.dir = -self.dir;
+                    self.acceleration = Some(self.acceleration.unwrap_or(0.1) * 0.5);
+                    self.deflector = Some(mob.uid);
+                    super::breeze::deflect_sound(mob.kind, mob.pos, events);
+                    return true;
+                }
+                events.push(landed.on_mob(mob));
+                self.struck = Some(i);
+            }
+            SmallHit::Boss(struck) => events.push(landed.on_boss(struck)),
+            SmallHit::Block { cell, normal } => {
+                // Projectile.onHitBlock first. Only SmallFireball.onHitBlock
+                // lights a cell, on the outside of the struck face.
+                let mob_owned = matches!(self.owner, Some(Owner::Mob(_)));
+                events.push(EntityEvent::ProjectileBlockHit {
+                    cell,
+                    pos: self.pos,
+                    normal,
+                    arrow: false,
+                    burning: true,
+                    mob_owned,
+                    by: self.owner,
+                    impact: crate::datapack::game_tags::impact_projectile("small_fireball", true),
+                });
+                events.push(EntityEvent::IgniteBlock { cell: cell + normal, mob_owned });
+            }
+        }
+        false
     }
 
     /// Moves the fireball; returns `false` once it has hit something or
@@ -247,126 +395,90 @@ impl Fireball {
         self.vel = self.vel * keep + self.dir * top * (1.0 - keep);
         let movement = self.vel * dt;
         let start = self.pos;
-        // Stop at the first mob unless a block or another target is closer.
+        let size = self.size();
         let mut group = vehicles.group(self.protected_owner(), &ctx.players);
-        let hit = if self.large { None } else { self.small_mob_hit(mobs, movement, &group) };
-        let delta = hit.map_or(movement, |(_, t)| movement * t);
-        let can_hit = |id| !group.contains(Owner::Player(id));
-        let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
-        for _ in 0..steps {
-            let next = self.pos + delta / steps as f64;
-            if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
-                // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
-                // `onProjectileHit` first; a fireball is always on fire
-                // (`AbstractHurtingProjectile.shouldBurn`), so it lights a
-                // candle or campfire or primes TNT.
-                let cell = next.floor().as_ivec3();
-                let mob_owned = matches!(self.owner, Some(super::trident::Owner::Mob(_)));
-                let impact = crate::datapack::game_tags::impact_projectile(
-                    if self.large { "fireball" } else { "small_fireball" },
-                    true,
-                );
-                events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner, impact));
-                self.impact(None, events);
-                return false;
-            }
-            // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
-            // is at the hit location, where this step met the box.
-            let prev = self.pos;
-            let at = |(min, max): (DVec3, DVec3)| {
-                super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
-            };
-            self.pos = next;
-            if let Some(hit) = ctx.players.iter().find(|t| t.targetable && can_hit(t.id) && t.contains(next)) {
-                events.push(at(hit.aabb()).on_player(hit.id));
-                self.impact(Some(hit), events);
-                return false;
-            }
-            // v1.0 gap Track 8d: a creative player is hit too and refuses it
-            // (`SmallFireball.onHitEntity` puts their fire back); the
-            // fireball is spent all the same, and a ghast's bursts there.
-            if let Some(t) = ctx
-                .players
-                .iter()
-                .find(|t| t.invulnerable && t.alive && !t.spectator && can_hit(t.id) && t.contains(next))
-            {
-                events.push(at(t.aabb()).on_player(t.id));
-                if self.large {
+        if self.large {
+            let steps = (movement.length() / STEP).ceil().max(1.0) as u32;
+            for _ in 0..steps {
+                let next = self.pos + movement / steps as f64;
+                if world.block(next.floor().as_ivec3()).is_some_and(|b| b.stops_flight()) {
+                    // v1.0 gap Track 8d: `Projectile.onHitBlock`'s
+                    // `onProjectileHit` first; a fireball is always on fire
+                    // (`AbstractHurtingProjectile.shouldBurn`), so it lights a
+                    // candle or campfire or primes TNT.
+                    let cell = next.floor().as_ivec3();
+                    let mob_owned = matches!(self.owner, Some(super::trident::Owner::Mob(_)));
+                    let impact = crate::datapack::game_tags::impact_projectile("fireball", true);
+                    events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner, impact));
                     self.impact(None, events);
+                    return false;
                 }
-                return false;
-            }
-            // v0.17 Track D1: a burning fireball hits vehicles too. A blaze's
-            // deals its 5 damage (`SmallFireball.onHitEntity`), which breaks a
-            // cart or boat and primes a TNT cart (`MinecartTNT.destroy`); a
-            // ghast's explodes against it.
-            if let Some((id, min, max)) =
-                group.hittable_carts().find(|(_, min, max)| next.cmpge(*min).all() && next.cmple(*max).all())
-            {
-                events.push(at((min, max)));
-                if self.large {
+                // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
+                // is at the hit location, where this step met the box.
+                let prev = self.pos;
+                let at = |(min, max): (DVec3, DVec3)| {
+                    super::projectile::landed(super::projectile::hit_location(prev, next, min, max))
+                };
+                self.pos = next;
+                if let Some(hit) = ctx.players.iter().find(|t| t.targetable && t.contains(next)) {
+                    events.push(at(hit.aabb()).on_player(hit.id));
+                    self.impact(Some(hit), events);
+                    return false;
+                }
+                // Creative players still trigger the blast.
+                if let Some(t) =
+                    ctx.players.iter().find(|t| t.invulnerable && t.alive && !t.spectator && t.contains(next))
+                {
+                    events.push(at(t.aabb()).on_player(t.id));
                     self.impact(None, events);
-                } else {
-                    events.push(EntityEvent::EntityShot {
-                        struck: super::projectile::Struck::Cart(id),
-                        pos: next,
-                        damage: DAMAGE,
-                        burning: true,
-                        arrow: false,
-                        owner: None,
-                        motion: self.vel / 20.0,
-                    });
+                    return false;
                 }
-                return false;
-            }
-            // v1.0 gap Track 4c: an End crystal or a dragon part. Both are
-            // fire immune, so the direct hit (`DamageTypes.FIREBALL`, in
-            // `#is_fire`) does nothing; a ghast's fireball explodes there
-            // (and the blast hurts the dragon and breaks the crystal), a
-            // blaze's is simply gone (`SmallFireball` sets no block alight
-            // when it hits an entity).
-            if let Some(struck) = boss.hit_at(next, true) {
-                events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
-                if self.large {
+                if let Some((_, min, max)) =
+                    group.hittable_carts().find(|(_, min, max)| next.cmpge(*min).all() && next.cmple(*max).all())
+                {
+                    events.push(at((min, max)));
                     self.impact(None, events);
+                    return false;
                 }
-                return false;
-            }
-            if self.large
-                && let Some((i, m)) = mobs.iter().enumerate().find(|(_, m)| {
+                // v1.0 gap Track 4c: an End crystal or a dragon part. Both are
+                // fire immune, so the direct hit (`DamageTypes.FIREBALL`, in
+                // `#is_fire`) does nothing; a ghast's fireball explodes there
+                // (and the blast hurts the dragon and breaks the crystal), a
+                // blaze's is simply gone (`SmallFireball` sets no block alight
+                // when it hits an entity).
+                if let Some(struck) = boss.hit_at(next, true) {
+                    events
+                        .push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at).on_boss(struck));
+                    self.impact(None, events);
+                    return false;
+                }
+                if let Some((i, m)) = mobs.iter().enumerate().find(|(_, m)| {
                     if !m.alive() {
                         return false;
                     }
                     let (min, max) = m.aabb();
                     next.cmpge(min).all() && next.cmple(max).all()
-                })
-            {
-                events.push(at(m.aabb()).on_mob(m));
-                self.struck = Some(i);
-                self.impact(None, events);
-                return false;
+                }) {
+                    events.push(at(m.aabb()).on_mob(m));
+                    self.struck = Some(i);
+                    self.impact(None, events);
+                    return false;
+                }
             }
-        }
-        // AbstractHurtingProjectile.tick checks LeftOwner after the move.
-        let size = self.size();
-        if !self.large && !self.left_owner {
-            // The game stores a fireball's centre (see Passing::Fireball).
-            let half = DVec3::splat(size * 0.5);
-            self.left_owner = group.check_left_owner((self.pos - half, self.pos + half), movement, mobs, &ctx.players);
-        }
-        if let Some((i, _)) = hit {
-            let mob = &mobs[i];
-            if super::breeze::deflects(mob.kind, false) {
-                self.vel *= -0.5;
-                self.dir = -self.dir;
-                self.acceleration = Some(self.acceleration.unwrap_or(0.1) * 0.5);
-                self.deflector = Some(mob.uid);
-                super::breeze::deflect_sound(mob.kind, mob.pos, events);
-                return true;
+        } else {
+            let hit = self.first_small_hit(world, ctx, mobs, &group, boss, movement);
+            self.pos += movement * hit.as_ref().map_or(1.0, |(t, _)| *t);
+            // AbstractHurtingProjectile.tick checks LeftOwner after moving
+            // to the hit point and before deflecting. The game stores the
+            // fireball's centre (see Passing::Fireball).
+            if !self.left_owner {
+                let half = DVec3::splat(size * 0.5);
+                self.left_owner =
+                    group.check_left_owner((self.pos - half, self.pos + half), movement, mobs, &ctx.players);
             }
-            events.push(super::projectile::landed(self.pos).on_mob(mob));
-            self.struck = Some(i);
-            return false;
+            if let Some((_, hit)) = hit {
+                return self.apply_small_hit(hit, mobs, events);
+            }
         }
         // v1.0 R15b (ENV-01a): `AbstractHurtingProjectile.tick`'s
         // `applyEffectsFromBlocks`: `Projectile`'s bubble column pushes.
@@ -441,8 +553,6 @@ impl Fireball {
                 events.push(EntityEvent::OwnerHurt { player: hit.id, attacker });
             }
         }
-        let mob_owned = matches!(self.owner, Some(super::trident::Owner::Mob(_)));
-        events.push(EntityEvent::IgniteBlock { cell: self.pos.floor().as_ivec3(), mob_owned });
     }
 
     /// Direction of travel, for drawing.
@@ -525,7 +635,9 @@ impl super::Entities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Entities, MobKind, PlayerId, Target, flags::Flag, minecart::CartKind, mounts::MOB_VEHICLE};
+    use crate::entity::{
+        Entities, MobKind, PlayerId, Target, flags::Flag, minecart::CartKind, mounts::MOB_VEHICLE, projectile::Struck,
+    };
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
 
@@ -534,7 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mounted_blazes_fireball_must_clear_the_whole_stack_before_hitting_it_on_return() {
+    fn a_mounted_blazes_fireball_must_clear_the_whole_stack_before_hitting_the_cart_on_return() {
         let world = Grid::flat(0);
         let c = ctx(vec![]);
         let mut e = Entities::new(1);
@@ -587,7 +699,13 @@ mod tests {
         assert!(e.fireballs[0].left_owner);
         let hits = e.update(0.05, &world, &c);
         assert!(e.fireballs.is_empty());
-        assert!(hits.iter().any(|ev| matches!(ev, EntityEvent::EntityShot { .. } | EntityEvent::MobShot { .. })));
+        let struck = hits.iter().find_map(|ev| match ev {
+            EntityEvent::EntityShot { struck, .. } => Some(*struck),
+            _ => None,
+        });
+        assert_eq!(struck, Some(Struck::Cart(cart)), "{hits:?}");
+        assert!(e.cart(cart).is_none());
+        assert_eq!(e.mobs[0].health, MobKind::Cow.max_health());
     }
 
     #[test]
@@ -719,6 +837,114 @@ mod tests {
     }
 
     #[test]
+    fn small_fireballs_choose_the_nearest_expanded_box_across_target_types() {
+        use crate::entity::{
+            Mob,
+            minecart::{self, Minecart},
+        };
+        let world = Grid::flat(10);
+        let feet = DVec3::new(0.0, 10.0, 0.5);
+        let from = feet + DVec3::new(0.5, 0.4, 0.0);
+        // Three near faces within 0.1 blocks. Put the farther player and
+        // cart first to exercise iteration order.
+        for (player, cart, cow) in [(3.0, 3.05, 3.1), (3.1, 3.0, 3.05), (3.05, 3.1, 3.0)] {
+            let player_at = |id, x| Target::new(id, feet + DVec3::X * (x + crate::player::SHAPE.half_width), true);
+            let c = ctx(vec![player_at(PlayerId(2), 3.12), player_at(PlayerId::HOST, player)]);
+            let cart_at =
+                |id, x| Minecart::new(id, CartKind::Rideable, feet + DVec3::X * (x + minecart::SHAPE.half_width));
+            let vehicles = ProjectileVehicles::new(&[], &[cart_at(8, 3.12), cart_at(7, cart)], false);
+            let victim = Mob::new(MobKind::Cow, feet + DVec3::X * (cow + MobKind::Cow.shape().half_width), 0.0);
+            let mut f = Fireball::new(from, DVec3::X);
+            f.age = 0.35;
+            f.set_motion(DVec3::X * 5.0);
+            let mut events = Vec::new();
+            assert!(!f.update(0.05, &world, &c, &[victim], &vehicles, &Default::default(), &mut events));
+            assert!((f.pos.x - 2.7).abs() < 1e-6, "{events:?}");
+            assert_eq!(f.struck, (cow == 3.0).then_some(0));
+            assert_eq!(events.contains(&EntityEvent::Ignite { player: PlayerId::HOST, secs: BURN }), player == 3.0);
+            assert_eq!(
+                events.iter().any(|e| matches!(e, EntityEvent::EntityShot { struck: Struck::Cart(7), .. })),
+                cart == 3.0
+            );
+            assert!(!events.iter().any(|e| matches!(e, EntityEvent::IgniteBlock { .. })));
+        }
+    }
+
+    #[test]
+    fn small_fireballs_clip_to_the_block_shape_and_light_only_the_hit_face() {
+        use crate::world::block::Block;
+        let mut world = Grid::flat(0);
+        let slab = IVec3::new(2, 10, 0);
+        world.set(slab, Block::STONE_SLAB);
+        let id = PlayerId::HOST;
+        let owner = Some(Owner::Mob(7));
+        let shoot = |from: DVec3, motion: DVec3, target: DVec3| {
+            let c = ctx(vec![Target::new(id, target, true)]);
+            let mut f = Fireball::new(from, motion);
+            f.owner = owner;
+            f.set_motion(motion);
+            let mut events = Vec::new();
+            assert!(!f.update(0.05, &world, &c, &[], &Default::default(), &Default::default(), &mut events));
+            events
+        };
+        let blocked = |events: &[EntityEvent], face| {
+            assert_eq!(events.len(), 2, "{events:?}");
+            let EntityEvent::ProjectileBlockHit { cell, pos, normal, burning, mob_owned, by, .. } = events[0] else {
+                panic!("{events:?}")
+            };
+            assert!(burning && mob_owned);
+            assert_eq!((cell, normal, by), (slab, face, owner));
+            assert_eq!(events[1], EntityEvent::IgniteBlock { cell: slab + face, mob_owned: true });
+            pos
+        };
+        let behind = DVec3::new(3.5, 10.0, 0.5);
+        let hit = shoot(DVec3::new(0.5, 10.25, 0.5), DVec3::X * 5.0, behind);
+        assert!((blocked(&hit, IVec3::NEG_X).x - 2.0).abs() < 1e-9);
+        let clear = shoot(DVec3::new(0.5, 10.75, 0.5), DVec3::X * 5.0, behind);
+        assert!(clear.contains(&EntityEvent::Ignite { player: id, secs: BURN }));
+        assert!(clear.contains(&EntityEvent::OwnerHurt { player: id, attacker: 7 }));
+        assert!(
+            !clear
+                .iter()
+                .any(|e| matches!(e, EntityEvent::IgniteBlock { .. } | EntityEvent::ProjectileBlockHit { .. }))
+        );
+        // This crosses only 0.04 blocks along X at the slab's corner.
+        let corner = shoot(DVec3::new(1.96, 10.25, 0.92), DVec3::new(1.0, 0.0, 1.0), DVec3::new(2.5, 10.0, 1.5));
+        blocked(&corner, IVec3::NEG_X);
+        // A player's feet exactly at the lower face are at the end of
+        // the block-clipped segment. AABB.clip requires a strict entry.
+        let tie = shoot(DVec3::new(2.5, 8.0, 0.5), DVec3::Y * 4.0, DVec3::new(2.5, 10.0, 0.5));
+        blocked(&tie, IVec3::NEG_Y);
+    }
+
+    #[test]
+    fn a_small_fireball_must_enter_a_box_and_uses_the_current_ticks_margin() {
+        let world = Grid::flat(0);
+        let feet = DVec3::new(0.5, 10.0, 0.5);
+        let next = Target::new(PlayerId::HOST, feet + DVec3::X * 3.0, true);
+        // No entry face for the player at the start. The spectator and
+        // dying cow in front of the living target cannot intercept it.
+        let spectator =
+            Target { spectator: true, invulnerable: true, ..Target::new(PlayerId(3), feet + DVec3::X, false) };
+        let c = ctx(vec![Target::new(PlayerId(2), feet, true), spectator, next]);
+        let mut cow = crate::entity::Mob::new(MobKind::Cow, feet + DVec3::X * 2.0, 0.0);
+        cow.health = 0.0;
+        cow.dying = Some(0.0);
+        let mobs = [cow];
+        for (tick, margin) in [(1, 0.0), (2, 0.0), (3, 0.05), (7, 0.25), (8, 0.3), (9, 0.3)] {
+            let mut f = Fireball::new(feet + DVec3::Y, DVec3::X);
+            f.age = (tick - 1) as f32 / 20.0;
+            f.set_motion(DVec3::X * 4.0);
+            let mut events = Vec::new();
+            assert!(!f.update(0.05, &world, &c, &mobs, &Default::default(), &Default::default(), &mut events));
+            let expected = next.aabb().0.x - margin;
+            let EntityEvent::ProjectileLanded { pos, on } = events[0] else { panic!("{events:?}") };
+            assert_eq!(on, Some(Owner::Player(PlayerId::HOST)));
+            assert!((pos.x - expected).abs() < 1e-6, "tick {tick}: {events:?}");
+        }
+    }
+
+    #[test]
     fn a_breeze_returns_a_small_fireball_without_taking_ownership() {
         use crate::entity::Mob;
         let world = Grid::flat(10);
@@ -774,7 +1000,8 @@ mod tests {
         assert!(events.contains(&EntityEvent::Ignite { player: PlayerId(2), secs: BURN }));
         assert!(events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { damage: DAMAGE, .. })));
         assert!(events.contains(&EntityEvent::OwnerHurt { player: PlayerId(2), attacker: 7 }));
-        // Creative (untargetable) players are flown past.
+        assert!(!events.iter().any(|e| matches!(e, EntityEvent::IgniteBlock { .. })));
+        // A target excluded from both player hit paths is flown past.
         let c = ctx(vec![Target::new(PlayerId(2), DVec3::new(20.5, 10.0, 0.5), false)]);
         let mut f = Fireball::new(DVec3::new(0.5, 11.0, 0.5), DVec3::X);
         let mut events = Vec::new();
@@ -828,9 +1055,10 @@ mod tests {
                 &mut events,
             ) {}
             assert!(f.pos.x < 21.0, "stopped at the player");
-            // v1.1 Track 6 (AUT-01b): the hit lands on the player's box.
+            // Small fireballs hit the box grown by ProjectileUtil.computeMargin.
+            let x = if large { 20.2 } else { 19.9 };
             assert!(
-                matches!(events.first(), Some(EntityEvent::ProjectileLanded { pos, .. }) if (pos.x - 20.2).abs() < 1e-6)
+                matches!(events.first(), Some(EntityEvent::ProjectileLanded { pos, .. }) if (pos.x - x).abs() < 1e-6)
             );
             events.remove(0);
             if large {
@@ -852,21 +1080,24 @@ mod tests {
             let mut events = Vec::new();
             while f.update(0.05, &world, &ctx(vec![]), &[], &vehicles, &Default::default(), &mut events) {}
             assert!(f.pos.x < 10.6, "stopped at the cart");
-            // v1.1 Track 6 (AUT-01b): the hit lands on the cart's near face.
-            assert_eq!(events.remove(0), EntityEvent::ProjectileLanded { pos: DVec3::new(9.5, 11.0, 0.5), on: None });
+            let EntityEvent::ProjectileLanded { pos, on: None } = events.remove(0) else { panic!("{events:?}") };
             if large {
+                assert_eq!(pos, DVec3::new(9.5, 11.0, 0.5));
                 assert!(matches!(events.as_slice(), [EntityEvent::Explosion { .. }]), "{events:?}");
             } else {
+                // By tick eight the small-fireball margin is 0.3 for carts too.
+                assert!(pos.abs_diff_eq(DVec3::new(9.2, 11.0, 0.5), 1e-6));
                 assert!(
                     matches!(
                         events.as_slice(),
                         [EntityEvent::EntityShot {
-                            struck: crate::entity::projectile::Struck::Cart(7),
+                            struck: Struck::Cart(7),
+                            pos: impact,
                             damage: DAMAGE,
                             burning: true,
                             arrow: false,
                             ..
-                        }]
+                        }] if *impact == pos
                     ),
                     "{events:?}"
                 );
