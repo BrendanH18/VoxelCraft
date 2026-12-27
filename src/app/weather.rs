@@ -93,6 +93,12 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    fn sheet_bases(vertices: &[WeatherVertex]) -> impl Iterator<Item = &WeatherVertex> {
+        let (sheets, remainder) = vertices.as_chunks::<6>();
+        assert!(remainder.is_empty(), "each weather sheet needs two complete triangles");
+        sheets.iter().map(|sheet| &sheet[0])
+    }
+
     #[test]
     fn sheets_and_splashes_stop_on_glass_and_follow_a_hole_in_the_roof() {
         let camera = DVec3::new(16.5, 65.0, 16.5);
@@ -131,17 +137,17 @@ mod tests {
             }
             assert_eq!(vertices.len(), 5 * 6);
             assert!(vertices.iter().all(|v| v.params[0] == if snow { 255 } else { 0 }));
-            assert!(vertices.chunks_exact(6).all(|sheet| sheet[0].pos[1] == 3.0));
+            assert!(sheet_bases(&vertices).all(|base| base.pos[1] == 3.0));
             // A light directly above the centre glass lights that sheet
             // at full strength, even though the camera is below the roof.
-            assert_eq!(vertices.chunks_exact(6).filter(|s| s[0].params[3] == 255).count(), 1);
+            assert_eq!(sheet_bases(&vertices).filter(|base| base.params[3] == 255).count(), 1);
             assert!(world.set_block(light, Block::AIR));
             assert!(world.set_block(IVec3::new(16, 67, 16), Block::AIR));
             sheets(&world, camera, 1.0, 1, &mut vertices);
-            assert_eq!(vertices.chunks_exact(6).filter(|sheet| sheet[0].pos[1] == -1.0).count(), 1);
+            assert_eq!(sheet_bases(&vertices).filter(|base| base.pos[1] == -1.0).count(), 1);
             assert!(world.set_block(IVec3::new(16, 63, 16), Block::AIR));
             sheets(&world, camera, 1.0, 1, &mut vertices);
-            assert_eq!(vertices.chunks_exact(6).filter(|sheet| sheet[0].pos[1] == -HALF_HEIGHT as f32).count(), 1);
+            assert_eq!(sheet_bases(&vertices).filter(|base| base.pos[1] == -HALF_HEIGHT as f32).count(), 1);
             sheets(&world, camera.with_x(31.5), 1.0, 1, &mut vertices);
             assert_eq!(vertices.len(), 4 * 6, "skip the incomplete neighbouring column");
         }
