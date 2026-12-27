@@ -70,9 +70,9 @@ compared by screenshot, and nobody has played this build.
 ## Findings at the time of the audit
 
 The audit found these 182 by reading the code against the Java
-source. The [1.15 follow-up](2026-12-26-v1.15-reliability.md) records
-which findings have since been addressed. The remaining items need
-confirmation before a fix.
+source. The [1.15 follow-up](2026-12-26-v1.15-reliability.md) addresses
+13 medium and 28 low findings. Each **Addressed** link leads to the
+behavior and limits of that fix. The remaining 141 items need confirmation.
 
 ### Medium
 
@@ -228,8 +228,8 @@ confirmation before a fix.
 - Falling fluid beside frosted ice is treated as against a solid face.
 - The fifth pip of the level V ominous bottle is drawn outside the bottle.
 - Copper bulb windows are flat because the glass shading thresholds are never crossed.
-- A resource pack with a selector, score, nbt or object description isn't listed.
-- Blockstate weights that add up past 2^31 make the variant pick loop for ever.
+- A resource pack with a selector, score, nbt or object description isn't listed. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- Blockstate weights that add up past 2^31 make the variant pick loop for ever. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - The agent's use command brushes with the off hand while the main hand holds a trident, spear or spyglass.
 - Dragon breath from the last held bottle does not land in the emptied hand.
 - A LAN guest's pick-block selects the wrong stack for decorated pots and light blocks. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
