@@ -27,6 +27,52 @@ fn popping(guest: &Game) -> Vec<usize> {
     (0..10).filter(|&i| guest.view.pops.ticks[i] > 0).collect()
 }
 
+#[test]
+fn faded_rain_reaches_a_guests_riptide_check_before_the_next_input() {
+    use voxelcraft::world::world_type::{WorldKind, WorldOptions};
+    use voxelcraft::{enchant::Enchantment, weapons::TRIDENT};
+    let (dir, mut host, mut guest) = pair("riptide-weather");
+    let s = session(&mut host);
+    s.player.pos = DVec3::new(4.5, 145., 4.5);
+    s.player.in_water = false;
+    let mut trident = Stack::new(TRIDENT, 1);
+    trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+    s.inventory.slots[0] = Some(trident);
+    s.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
+    s.vitals.hunger.food = 5.;
+    host.day_count = 3;
+    host.weather.raining = true;
+    host.weather.strength = 0.125;
+    host.weather.thunder = 0.5;
+    send(&mut host, &mut guest);
+    assert!(!guest.world.raining);
+    assert_eq!(guest.world.thunder_level, 0.0625);
+    assert_eq!(guest.world.loot_day_time, Some(host.day_ticks()));
+
+    // Use a known rain biome and clear sky regardless of the test seed.
+    let plains = Arc::new(WorldOptions::new(WorldKind::Flat(Default::default())));
+    let generator = Generator::with_options(7, Dimension::Overworld, Generation::LATEST, plains);
+    guest.world = World::new_remote(Arc::new(generator), 2);
+    for y in Dimension::Overworld.chunk_rows() {
+        guest.world.receive_chunk(IVec3::new(0, y, 0), World::flat_test_chunk(y, 144));
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    while guest.world.snow_line_at(4, 4).is_none() {
+        assert!(Instant::now() < until, "waiting for the guest's plains weather data");
+        guest.world.update_background();
+        std::thread::yield_now();
+    }
+    let input = Input { buttons: 16, ..Input::default() };
+    assert!(guest.lan.sample_use(&guest.session, &guest.world, &input, true).eating);
+    host.weather.strength = 0.75;
+    send(&mut host, &mut guest);
+    assert!(guest.world.raining);
+    assert!(guest.session.can_draw(0, &guest.world));
+    assert!(!guest.lan.sample_use(&guest.session, &guest.world, &input, true).eating);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Acknowledging the press still leaves two locally sampled ticks to
 /// replay. Receiving the same acknowledgement again costs no use time.
 fn replay_held_item(item: Item) {

@@ -1638,9 +1638,7 @@ impl Game {
                 if let Some(chosen) = chosen {
                     super::bundles::draw_open_bundle(ui, x, y, stack, chosen, items.dial);
                     draw_cooldown(ui, x, y, items.cooldown(Some(r), &stack));
-                } else if dragged.is_some_and(|(.., full)| *full)
-                    && !matches!(self.body.container, Container::Trading(_))
-                {
+                } else if dragged.is_some_and(|(.., full)| *full) {
                     // v1.0 second gap round R5: a share cut to the slot's
                     // limit shows its count in yellow (`renderSlot`).
                     items.draw(ui, (x, y), Some(r), stack, false, None);
@@ -2284,6 +2282,41 @@ mod tests {
         assert!(seat(&game).is_empty());
         game.agents.players.get_mut(&name).unwrap().agent.session.vitals.pearl_cooldown = 0.25;
         assert_eq!(seat(&game), [[176.0, 79.0, 192.0, 83.0], [200.0, 85.0, 216.0, 89.0]]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_trading_screen_keeps_a_capped_inventory_share_yellow_over_its_cooldown() {
+        use crate::app::clicks::ScreenDrag;
+        use crate::app::server::tests::{open_test_server, test_merchant};
+        use crate::inventory::clicks::Drag;
+
+        let (mut game, dir) = open_test_server("trading-drag");
+        game.server = None;
+        game.session.mode = GameMode::Survival;
+        game.session.inventory = Default::default();
+        let id = test_merchant(&mut game.mobs.entities, game.session.player.pos + glam::DVec3::X);
+        game.open_merchant(id);
+        assert!(matches!(game.body.container, Container::Trading(_)));
+        game.cursor_px = (20., 20.);
+        game.session.inventory.slots[9] = Some(Stack::new(Item::ENDER_PEARL, 15));
+        game.session.inventory.cursor = Some(Stack::new(Item::ENDER_PEARL, 5));
+        game.session.vitals.pearl_cooldown = 0.5;
+        game.screen_mouse.drag = Some(ScreenDrag {
+            button: winit::event::MouseButton::Left,
+            kind: Drag::Even,
+            slots: vec![SlotRef::Inventory(9), SlotRef::Inventory(10)],
+        });
+        game.screen_mouse.preview = game.drag_preview();
+        let (x, y, _) = game.panel((512., 256.));
+        let overlays = veils(|ui| {
+            game.slots_ui(ui, x, y + game.search_h());
+            let veil = ui.verts.iter().position(|v| v.color == [1., 1., 1., 127. / 255.]).unwrap();
+            let count = ui.verts.iter().position(|v| v.color == YELLOW).unwrap();
+            assert!(veil < count);
+        });
+        assert_eq!(overlays.len(), 3, "both shares and the cursor");
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

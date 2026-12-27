@@ -3398,6 +3398,8 @@ impl Game {
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
             let mut snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             super::spectator::point_out(&mut snapshot, &bot.agent.session, &self.world, &self.mobs.entities);
+            snapshot["day_count"] = json!(self.day_count);
+            snapshot["thunder_strength"] = json!(self.weather.thunder);
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
             // addition; the protocol number is the integrator's).
@@ -3957,6 +3959,16 @@ impl Game {
             self.previous_eye = self.session.player.eye();
             self.view.meet();
         }
+        // A wet Riptide trident takes priority over an offhand meal.
+        // Replay must see the same rain level as the next local input.
+        self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
+        self.day_count = snapshot["day_count"].as_i64().unwrap_or(self.day_count);
+        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
+        self.weather.raining = snapshot["rain"] == true;
+        self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
+        self.weather.thundering = snapshot["thunder"] == true;
+        self.weather.thunder = snapshot["thunder_strength"].as_f64().unwrap_or(0.0) as f32;
+        self.update_level_environment();
         let seated = self.session.player.vehicle.is_some() || self.session.camera.is_some();
         // Carry the host's draw through the queue: with every use press
         // acknowledged, a queued input can only end it (use released or
@@ -4005,12 +4017,6 @@ impl Game {
                 self.world.set_render_distance(want);
             }
         }
-        self.day_time = snapshot["time"].as_f64().unwrap_or(self.day_time);
-        // R15c: the End's own clock, for its flashes.
-        self.end_clock = snapshot["end_clock"].as_i64().unwrap_or(self.end_clock);
-        self.weather.raining = snapshot["rain"] == true;
-        self.weather.strength = snapshot["rain_strength"].as_f64().unwrap_or(0.0) as f32;
-        self.weather.thundering = snapshot["thunder"] == true;
         self.set_lan_inventory_open(snapshot["open"] == true);
         if let Some(text) = snapshot["wood"].as_str() {
             self.world.replace_wood(text);
