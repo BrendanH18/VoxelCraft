@@ -189,26 +189,58 @@ pub struct Decor {
     pub fire: i32,
 }
 
-impl Decor {
+/// The damage state needed for both live hits and the arrow pass's prediction.
+/// A mannequin's equipment doesn't wear on impact (`LivingEntity.hurtArmor`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MannequinHealth {
+    pub health: f32,
+    cooldown: u8,
+    last_hurt: f32,
+    points: u32,
+    toughness: f32,
+    enchantment_multiplier: f32,
+}
+
+impl MannequinHealth {
+    fn new(d: &Decor, cause: Cause) -> Self {
+        let worn = || d.armor.iter().flatten().filter_map(Stack::as_armor);
+        Self {
+            health: d.health,
+            cooldown: d.wobble,
+            last_hurt: d.last_hurt,
+            points: worn().map(|(piece, material)| u32::from(material.defense(piece))).sum(),
+            toughness: worn().map(|(_, material)| material.toughness()).sum(),
+            enchantment_multiplier: crate::enchant::protect(1., &d.armor, cause),
+        }
+    }
+
     /// Java 26.4.1 `Mannequin` inherits `LivingEntity.hurtServer` through
     /// `Avatar`. Compare raw hits before armor and enchantment reductions.
-    fn hurt_mannequin(&mut self, amount: f32, cause: Cause) -> Effect {
-        let damage = if self.wobble > 0 && !cause.is(DamageTag::BypassesCooldown) {
+    pub(super) fn hurt(&mut self, amount: f32, cause: Cause) -> Effect {
+        let damage = if self.cooldown > 0 && !cause.is(DamageTag::BypassesCooldown) {
             if amount <= self.last_hurt {
                 return Effect::Refused;
             }
             amount - self.last_hurt
         } else {
-            self.wobble = super::mob::COOLDOWN_HALF;
+            self.cooldown = super::mob::COOLDOWN_HALF;
             amount
         };
         self.last_hurt = amount;
-        let worn = || self.armor.iter().flatten().filter_map(Stack::as_armor);
-        let points = worn().map(|(piece, material)| u32::from(material.defense(piece))).sum();
-        let toughness = worn().map(|(_, material)| material.toughness()).sum();
-        let (amount, _) = crate::simulation::damage::after_armor(damage, cause, points, toughness);
-        self.health -= crate::enchant::protect(amount, &self.armor, cause);
+        let (amount, _) = crate::simulation::damage::after_armor(damage, cause, self.points, self.toughness);
+        self.health -= amount * self.enchantment_multiplier;
         if self.health > 0. { Effect::HurtMannequin } else { Effect::Broken(Kind::Mannequin) }
+    }
+}
+
+impl Decor {
+    fn hurt_mannequin(&mut self, amount: f32, cause: Cause) -> Effect {
+        let mut state = MannequinHealth::new(self, cause);
+        let effect = state.hurt(amount, cause);
+        self.health = state.health;
+        self.wobble = state.cooldown;
+        self.last_hurt = state.last_hurt;
+        effect
     }
 
     fn refuses_hit(&self, creative: bool) -> bool {
@@ -964,7 +996,7 @@ impl Entities {
                 mob_proof: !framed && d.kind != Kind::Mannequin && !self.villager_griefing,
                 mannequin: (d.kind == Kind::Mannequin).then(|| MannequinHits {
                     invulnerable: d.map_data.has(Flag::Invulnerable),
-                    last_hurt: (d.wobble > 0).then_some(d.last_hurt).into(),
+                    state: MannequinHealth::new(d, Cause::ARROW).into(),
                 }),
             }
         });

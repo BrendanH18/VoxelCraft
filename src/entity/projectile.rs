@@ -140,23 +140,29 @@ pub(super) struct ArrowTarget {
     pub mannequin: Option<MannequinHits>,
 }
 
-/// Decoration damage is committed after the projectile pass. Remember
-/// each accepted hit here so later arrows in the same tick can bounce.
+/// Decoration damage is committed after the projectile pass. Later arrows
+/// can bounce off a survivor, but must pass through a dead mannequin.
 #[derive(Clone, Debug)]
 pub(super) struct MannequinHits {
     pub invulnerable: bool,
-    pub last_hurt: std::cell::Cell<Option<f32>>,
+    pub state: std::cell::Cell<super::decor::MannequinHealth>,
 }
 
 impl MannequinHits {
+    fn alive(&self) -> bool {
+        self.state.get().health > 0.
+    }
+
     fn accepts(&self, amount: f32, cause: crate::simulation::damage::Cause) -> bool {
         use crate::simulation::damage::DamageTag;
-        if self.invulnerable && !cause.creative_player && !cause.is(DamageTag::BypassesInvulnerability)
-            || self.last_hurt.get().is_some_and(|last| amount <= last) && !cause.is(DamageTag::BypassesCooldown)
-        {
+        if self.invulnerable && !cause.creative_player && !cause.is(DamageTag::BypassesInvulnerability) {
             return false;
         }
-        self.last_hurt.set(Some(amount));
+        let mut state = self.state.get();
+        if state.hurt(amount, cause) == super::decor::Effect::Refused {
+            return false;
+        }
+        self.state.set(state);
         true
     }
 }
@@ -543,6 +549,8 @@ impl Arrow {
                 let pierce = usize::from(self.enchants.level(crate::enchant::Enchantment::Piercing));
                 let other = others
                     .iter()
+                    // Java 26.4.1 Entity.canBeHitByProjectile requires isAlive before a hit is selected.
+                    .filter(|o| o.mannequin.as_ref().is_none_or(MannequinHits::alive))
                     .filter(|o| !self.pierced_other.contains(&o.key))
                     // `Projectile.canHitEntity`: not the vehicle carrying the shooter.
                     .filter(|o| !(self.from_player && self.owner.is_some() && o.riders.contains(&self.owner)))

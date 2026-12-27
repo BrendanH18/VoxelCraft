@@ -355,16 +355,23 @@ fn invulnerable_mannequins_refuse_arrows_before_fire_damage_or_hurt_feedback() {
     }
 }
 
+/// Same speed and path for each shot. Power 0, I, II and III deal 6, 9, 11 and 12.
+fn mannequin_arrow(feet: DVec3, power: u8) -> crate::entity::Arrow {
+    use crate::enchant::{Enchantment, Enchants};
+    let mut arrow = crate::entity::Arrow::shot(feet + DVec3::Y - DVec3::X * 2., DVec3::X, 1., true);
+    arrow.map_data.flags.set(Flag::NoGravity, true);
+    arrow.critical = false;
+    arrow.enchants = Enchants::NONE.with(Enchantment::Power, power);
+    arrow
+}
+
 #[test]
 fn a_second_arrow_in_the_same_tick_bounces_instead_of_igniting_the_mannequin() {
-    use crate::entity::{Arrow, Ctx, EntityEvent};
+    use crate::entity::{Ctx, EntityEvent};
     let mut e = Entities::new(3);
     let d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
     for fire in [0, 100] {
-        let mut arrow = Arrow::shot(d.pos + DVec3::Y - DVec3::X * 2., DVec3::X, 1., true);
-        // Keep the speed at exactly the bow's base for six damage.
-        arrow.map_data.flags.set(Flag::NoGravity, true);
-        arrow.critical = false;
+        let mut arrow = mannequin_arrow(d.pos, 0);
         arrow.fire = fire;
         e.arrows.push(arrow);
     }
@@ -375,6 +382,87 @@ fn a_second_arrow_in_the_same_tick_bounces_instead_of_igniting_the_mannequin() {
     assert!(!e.decor[0].burning());
     assert_eq!(e.arrows.len(), 1);
     assert!(e.arrows[0].velocity().x < 0.);
+}
+
+#[test]
+fn an_arrow_passes_a_mannequin_killed_earlier_in_the_same_tick() {
+    use crate::entity::{Ctx, EntityEvent, MobSound, projectile::Struck};
+    use crate::event_cues::Cue;
+    let mut e = Entities::new(3);
+    let mut front = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    front.health = 6.;
+    front.settings_mut().hands[0] = Some(Stack::new(Item::DIAMOND, 1));
+    e.arrows.push(mannequin_arrow(front.pos, 0));
+    let mut second = mannequin_arrow(front.pos, 1);
+    second.fire = 100;
+    e.arrows.push(second);
+    e.decor.push(front);
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::X, IVec3::Y));
+    let events = e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.));
+    let mut hits = Vec::new();
+    let mut sounds = Vec::new();
+    for event in events {
+        match event {
+            EntityEvent::EntityShot { struck, damage, .. } => hits.push((struck, damage)),
+            EntityEvent::Sound { sound: MobSound::Event(Cue::ArrowHit), pos } => sounds.push(pos.x.floor() as i32),
+            _ => {}
+        }
+    }
+    assert_eq!(hits, [(Struck::Decor(0), 6.), (Struck::Decor(1), 9.)]);
+    assert_eq!(sounds, [0, 1]);
+    assert_eq!(e.decor.len(), 1);
+    assert_eq!(e.decor[0].health, 11.);
+    assert!(e.decor[0].burning());
+    assert!(e.arrows.is_empty() && e.items.is_empty());
+    let cells = |event| {
+        e.sculk
+            .events
+            .iter()
+            .filter(|(_, kind, ..)| *kind == event)
+            .map(|(pos, ..)| pos.x.floor() as i32)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(cells(GameEvent::ProjectileLand), [0, 1]);
+    assert_eq!(cells(GameEvent::EntityDie), [0]);
+    assert_eq!(cells(GameEvent::EntityDamage), [1]);
+
+    let mut back = Entities::new(4);
+    back.load_decor(&e.decor_to_string());
+    assert_eq!(back.decor.len(), 1);
+    assert_eq!((back.decor[0].pos.x, back.decor[0].health, back.decor[0].fire), (1.5, 11., 100));
+}
+
+#[test]
+fn a_mannequin_blocks_arrows_until_armor_and_cooldown_leave_a_lethal_hit() {
+    use crate::enchant::{Enchantment, Enchants};
+    use crate::entity::{Ctx, EntityEvent, MobSound};
+    use crate::event_cues::Cue;
+    let mut e = Entities::new(4);
+    let mut d = Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y);
+    d.armor[ArmorPiece::Chestplate as usize] = Some(Stack {
+        enchants: Enchants::NONE.with(Enchantment::ProjectileProtection, 4),
+        ..Stack::new(Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Diamond), 1)
+    });
+    // Java 26.4.1 LivingEntity.hurtServer applies armor to the excess.
+    // CombatRules reduces 6, 3 and 2 to 3.16608, 1.48512 and 0.96832.
+    d.health = 4.75;
+    e.arrows.extend((0..=3).map(|power| mannequin_arrow(d.pos, power)));
+    e.decor.push(d);
+    let events = e.update(0.05, &Grid::flat(0), &Ctx::overworld(Vec::new(), 1.));
+    let hits: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            EntityEvent::EntityShot { damage, .. } => Some(*damage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits, [6., 9., 11.]);
+    assert!(e.decor.is_empty() && e.items.is_empty());
+    assert_eq!(e.arrows.len(), 1);
+    assert!(e.arrows[0].pos.x > 1. && e.arrows[0].velocity().x > 0.);
+    let hit_sound = |e: &&EntityEvent| matches!(e, EntityEvent::Sound { sound: MobSound::Event(Cue::ArrowHit), .. });
+    assert_eq!(events.iter().filter(hit_sound).count(), 3);
+    assert_eq!(e.sculk.events.iter().filter(|e| e.1 == GameEvent::ProjectileLand).count(), 3);
 }
 
 #[test]
