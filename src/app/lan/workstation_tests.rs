@@ -12,12 +12,14 @@ use crate::audio::Audio;
 use glam::{DVec3, IVec3};
 use std::sync::Arc;
 use voxelcraft::{
+    advancement,
     agent::Agent,
     crafting::Grid,
     enchant::{Enchantment, Enchants},
     entity::{Entities, PlayerId},
     inventory::{Inventory, Stack, clicks::Drag},
     item::{Item, Tier, ToolKind},
+    potion::Potion,
     rules::GameMode,
     session::PlayerSession,
     simulation::experience::Experience,
@@ -41,6 +43,167 @@ fn screen(session: &mut PlayerSession, mut container: Container, block: Block, t
         audio: &mut Audio::new(true, 0., ""),
         requests: Vec::new(),
         limited_crafting: false,
+    });
+}
+
+fn brewing_screen(test: impl FnOnce(&mut Screen, SlotRef, Stack)) {
+    let mut guest = PlayerSession::new(PlayerId(7), FEET);
+    let menu = Container::Brewing(POS);
+    screen(&mut guest, menu, Block::BREWING_STAND, |s| {
+        let bottle = decode_slot(501, menu, GameMode::Survival, 2).unwrap();
+        let water = Stack::new(Item::potion(Potion::WATER), 1);
+        s.world.brewing_stand_mut(POS).unwrap().bottles[1] = Some(water);
+        test(s, bottle, water);
+    });
+}
+
+fn brewed(s: &mut Screen) -> bool {
+    s.session.tick_progress(s.world, s.entities);
+    s.session.advancements.has(advancement::by_key("nether/brew_potion").unwrap(), "potion")
+}
+
+#[test]
+fn brewing_number_key_takes_the_potion_and_saves_progress() {
+    brewing_screen(|s, bottle, water| {
+        s.swap_slot(bottle, Some(4));
+        assert_eq!(s.stack_at(bottle), None);
+        assert_eq!(s.session.inventory.get(4), Some(water));
+        assert!(brewed(s));
+        let saved = advancement::Progress::deserialize(&s.session.advancements.serialize());
+        assert!(saved.is_done(advancement::by_key("nether/brew_potion").unwrap()));
+    });
+}
+
+#[test]
+fn brewing_number_key_displaces_a_potion_when_only_one_bottle_fits() {
+    brewing_screen(|s, bottle, water| {
+        s.session.inventory.slots.fill(Some(Stack::new(Block::STONE, 64)));
+        s.session.inventory.slots[4] = Some(Stack::new(Item::GLASS_BOTTLE, 2));
+        s.swap_slot(bottle, Some(4));
+        let glass = Some(Stack::new(Item::GLASS_BOTTLE, 1));
+        assert_eq!(s.stack_at(bottle), glass);
+        assert_eq!(s.session.inventory.get(4), glass);
+        assert_eq!(s.entities.items.len(), 1);
+        assert_eq!(s.entities.items[0].stack, water);
+        assert!(brewed(s));
+    });
+}
+
+#[test]
+fn brewing_offhand_swaps_take_even_an_identical_potion() {
+    for replacement in [None, Some(Item::GLASS_BOTTLE), Some(Item::potion(Potion::WATER))] {
+        brewing_screen(|s, bottle, water| {
+            let hand = replacement.map(|item| Stack::new(item, 1));
+            s.session.inventory.offhand = hand;
+            s.swap_slot(bottle, None);
+            assert_eq!(s.stack_at(bottle), hand);
+            assert_eq!(s.session.inventory.offhand, Some(water));
+            assert!(brewed(s), "offhand was {hand:?}");
+        });
+    }
+}
+
+#[test]
+fn brewing_drop_key_credits_only_a_successful_throw() {
+    use crate::app::mods::tests::{Folder, support::recorder};
+    use voxelcraft::mods::{Installed, Mods, Side, WorldInfo};
+
+    let folder = Folder::new("brewing-drop");
+    let events = serde_json::json!({"events": ["before.item.dropped"]});
+    folder.add("refuser", &recorder(events, r#"{"cancel":true}"#));
+    let veto = Mods::start(&Installed::load(&folder.0.join("mods")), Side::Server, WorldInfo::default());
+    let healing = Potion::from_id("healing").unwrap();
+    for (whole, potion) in
+        [(false, Stack::new(Item::splash_potion(healing), 1)), (true, Stack::lingering_potion(healing))]
+    {
+        brewing_screen(|s, bottle, _| {
+            s.world.brewing_stand_mut(POS).unwrap().bottles[1] = Some(potion);
+            s.session.mods = veto.clone();
+            s.throw_slot(bottle, whole);
+            assert_eq!(s.stack_at(bottle), Some(potion));
+            assert!(s.entities.items.is_empty());
+            assert!(!brewed(s));
+
+            s.session.mods = Mods::none();
+            s.throw_slot(bottle, whole);
+            assert_eq!(s.stack_at(bottle), None);
+            assert_eq!(s.entities.items.len(), 1);
+            assert_eq!(s.entities.items[0].stack, potion);
+            assert!(brewed(s));
+        });
+    }
+}
+
+#[test]
+fn brewing_double_click_credits_only_a_bottle_it_collects() {
+    brewing_screen(|s, bottle, water| {
+        let empty = SlotRef::Inventory(9);
+        s.session.inventory.cursor = Some(water);
+        s.pickup_all(empty, false);
+        assert_eq!(s.stack_at(bottle), Some(water));
+        assert!(!brewed(s), "an ordinary potion already fills the cursor");
+
+        let stackable = water.with_own("max_stack_size", Some(&serde_json::json!(16))).unwrap();
+        s.session.inventory.cursor = Some(stackable);
+        s.world.brewing_stand_mut(POS).unwrap().bottles[1] = Some(stackable);
+        s.pickup_all(empty, false);
+        assert_eq!(s.session.inventory.cursor, Some(Stack { count: 2, ..stackable }));
+        assert_eq!(s.stack_at(bottle), None);
+        assert!(brewed(s));
+    });
+
+    // Shift double-click quick-moves each matching bottle separately.
+    brewing_screen(|s, bottle, water| {
+        s.world.brewing_stand_mut(POS).unwrap().bottles[0] = Some(water);
+        s.move_all(bottle, water);
+        assert_eq!(s.world.brewing_stand(POS).unwrap().bottles, [None; 3]);
+        assert_eq!(s.session.inventory.slots[7..9], [Some(water); 2]);
+        assert!(brewed(s));
+    });
+}
+
+#[test]
+fn brewing_failed_transfers_placement_and_empty_bottles_give_no_credit() {
+    brewing_screen(|s, bottle, water| {
+        let stone = Stack::new(Block::STONE, 64);
+        s.session.inventory.slots.fill(Some(stone));
+        s.swap_slot(bottle, Some(4));
+        s.quick_move(bottle);
+        s.session.inventory.cursor = Some(stone);
+        s.throw_slot(bottle, false);
+        assert_eq!(s.stack_at(bottle), Some(water));
+        assert!(s.entities.items.is_empty());
+        assert!(!brewed(s));
+
+        s.session.inventory.cursor = None;
+        s.session.inventory.slots[4] = Some(water);
+        s.throw_slot(SlotRef::Inventory(4), false);
+        let empty = SlotRef::BrewBottle(0);
+        s.session.inventory.slots[4] = Some(Stack::new(Item::GLASS_BOTTLE, 1));
+        s.swap_slot(empty, Some(4));
+        s.throw_slot(empty, true);
+        s.session.inventory.slots[4] = Some(water);
+        s.swap_slot(empty, Some(4));
+        assert_eq!(s.stack_at(empty), Some(water));
+        assert!(!brewed(s));
+        s.click_slot(empty, false);
+        assert_eq!(s.session.inventory.cursor, Some(water));
+        assert!(brewed(s));
+    });
+}
+
+#[test]
+fn partial_furnace_takes_still_count_only_the_removed_items() {
+    use voxelcraft::session::stats::Type;
+    let mut host = PlayerSession::new(PlayerId::HOST, FEET);
+    screen(&mut host, Container::Furnace(POS), Block::FURNACE, |s| {
+        s.world.furnace_mut(POS).unwrap().output = Some(Stack::new(Item::IRON_INGOT, 3));
+        let iron = Type::Crafted.find("iron_ingot").unwrap();
+        s.throw_slot(SlotRef::FurnaceOutput, false);
+        assert_eq!(s.session.stats.counted(Type::Crafted, iron), 1);
+        s.swap_slot(SlotRef::FurnaceOutput, Some(4));
+        assert_eq!(s.session.inventory.get(4), Some(Stack::new(Item::IRON_INGOT, 2)));
+        assert_eq!(s.session.stats.counted(Type::Crafted, iron), 3);
     });
 }
 

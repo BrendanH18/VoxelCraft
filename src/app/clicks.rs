@@ -317,17 +317,6 @@ impl Screen<'_> {
     }
 }
 
-/// `stack` with `n` items, or nothing at zero.
-trait WithCount {
-    fn with_count_(self, n: u8) -> Option<Stack>;
-}
-
-impl WithCount for Stack {
-    fn with_count_(self, n: u8) -> Option<Stack> {
-        (n > 0).then_some(Stack { count: n, ..self })
-    }
-}
-
 fn is_result(slot: SlotRef) -> bool {
     matches!(
         slot,
@@ -373,14 +362,6 @@ impl MenuCells<'_, '_> {
 
     fn creative(&self) -> bool {
         self.screen.session.mode.is_creative()
-    }
-
-    /// The slot's furnace, when taking from it pays out experience.
-    fn furnace_output(&self, slot: SlotRef) -> Option<glam::IVec3> {
-        match (slot, *self.screen.container) {
-            (SlotRef::FurnaceOutput, Container::Furnace(p)) => Some(p),
-            _ => None,
-        }
     }
 }
 
@@ -476,16 +457,12 @@ impl Cells for MenuCells<'_, '_> {
         is_result(self.slots[i])
     }
 
-    fn take(&mut self, i: usize, n: u8) -> Option<Stack> {
-        let stack = self.get(i)?;
-        let n = n.min(stack.count);
-        self.set(i, stack.with_count_(stack.count - n));
-        if let Some(p) = self.furnace_output(self.slots[i])
+    fn on_take(&mut self, i: usize, before: Stack) {
+        if let Some(slot) = storage_slot(self.slots[i])
             && let Some(mut v) = self.screen.storage()
         {
-            v.award_furnace_xp(p, Some(stack));
+            v.on_take(slot, before);
         }
-        stack.with_count_(n)
     }
 }
 

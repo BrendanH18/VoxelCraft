@@ -608,6 +608,48 @@ fn shots_shields_and_deaths_earn_theirs() {
 }
 
 #[test]
+fn brewing_stand_counts_each_potion_taken_through_storage_once() {
+    let mut p = Play::new();
+    let at = P + IVec3::X;
+    p.w.set_block(at, Block::BREWING_STAND);
+    let mut menu =
+        StorageScreen { session: &mut p.s, world: &mut p.w, entities: &mut p.e, storage: Storage::Brewing(at) };
+    let slot = StorageSlot::BrewBottle(2);
+    let water = item("water bottle");
+    let count = |s: &PlayerSession| {
+        s.events
+            .iter()
+            .filter(|event| matches!(event, PlayerEvent::Trigger(f) if f.trigger == Trigger::BrewedPotion))
+            .count()
+    };
+
+    // With an occupied cursor, PICKUP exchanges stacks via setByPlayer alone.
+    menu.set(slot, Some(water));
+    menu.session.inventory.cursor = Some(item("glass bottle"));
+    menu.click(slot, false);
+    assert_eq!(menu.session.inventory.cursor.take(), Some(water));
+    assert_eq!(count(menu.session), 0);
+
+    // PotionSlot checks the component on the old stack, including its removal.
+    let empty = water.with_own("potion_contents", None).unwrap();
+    menu.set(slot, Some(empty));
+    menu.session.inventory.slots[0] = Some(water);
+    menu.swap(slot, 0);
+    assert_eq!(menu.session.inventory.slots[0], Some(empty));
+    assert_eq!(count(menu.session), 0);
+
+    // SWAP takes the old stack even when its replacement is identical.
+    menu.session.inventory.slots[0] = Some(water);
+    menu.swap(slot, 0);
+    assert_eq!(count(menu.session), 1);
+    assert_eq!(menu.throw(slot, false), Some(water));
+    assert_eq!(menu.throw(slot, false), None);
+    assert_eq!(count(menu.session), 2);
+    p.tick();
+    p.earned("nether/brew_potion", "potion");
+}
+
+#[test]
 fn machines_and_tables_earn_theirs() {
     let mut p = Play::new();
     // A brewing stand's bottle.

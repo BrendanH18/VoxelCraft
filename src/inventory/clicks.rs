@@ -52,14 +52,17 @@ pub trait Cells {
     fn is_result(&self, _i: usize) -> bool {
         false
     }
+    /// `Slot.onTake` after a successful removal or swap. The original
+    /// stack lets a furnace count even a partial take of its output.
+    fn on_take(&mut self, _i: usize, _before: Stack) {}
     /// `Slot.safeTake(count, count, player)`: takes up to `n` items,
-    /// running the slot's `onTake` (a furnace output's experience, a
-    /// result's crafting). The default takes from [`Cells::get`].
+    /// running the slot's [`Cells::on_take`].
     fn take(&mut self, i: usize, n: u8) -> Option<Stack> {
         let stack = self.get(i)?;
-        let n = n.min(stack.count);
-        self.set(i, stack.with_count(stack.count - n));
-        stack.with_count(n)
+        let taken = stack.with_count(n.min(stack.count))?;
+        self.set(i, stack.with_count(stack.count - taken.count));
+        self.on_take(i, stack);
+        Some(taken)
     }
 }
 
@@ -232,13 +235,18 @@ pub fn swap(cells: &mut impl Cells, i: usize, src: usize) -> Option<Stack> {
         }
         (Some(s), Some(t)) if cells.may_pickup(i) && cells.may_place(i, &s) => {
             let max = cells.max(i, &s);
-            if s.count > max {
+            let displaced = if s.count > max {
                 cells.set(i, s.with_count(max));
                 cells.set(src, s.with_count(s.count - max));
-                return Some(t);
-            }
-            cells.set(src, Some(t));
-            cells.set(i, Some(s));
+                Some(t)
+            } else {
+                cells.set(src, Some(t));
+                cells.set(i, Some(s));
+                None
+            };
+            // An occupied swap bypasses `take`, even for identical stacks.
+            cells.on_take(i, t);
+            return displaced;
         }
         _ => {}
     }
