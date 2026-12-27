@@ -415,6 +415,53 @@ fn a_failed_write_is_retried_before_the_level_file_is_written() {
 }
 
 #[test]
+fn a_failed_fire_save_stays_readable_and_survives_the_level_transfer_on_retry() {
+    let dir = temp("fire-retry");
+    let pos = IVec3::ZERO;
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let mut expected = full(pos);
+    expected.state.push((FIRE_STATE.into(), "3|4,0;".into()));
+    store.queue([(pos, Patch { generation: 3, ..Patch::replace(expected.clone()) })]);
+    store.flush().unwrap();
+
+    // The chunk can still be read, but the next write fails after reading
+    // the base. A reader must see the queued schedule in its entirety.
+    let path = dir.join(file_name(region_of(pos)));
+    let file = lock(&store.shared.files).open[&region_of(pos)].clone();
+    lock(&file).file = File::open(&path).unwrap();
+    expected.fires[0].1 = 13;
+    let markers = "4|2,7;".to_owned();
+    expected.state.last_mut().unwrap().1 = markers.clone();
+    let fire = FirePatch::Save { markers, ticks: expected.fires.clone() };
+    store.queue([(pos, Patch { generation: 4, fire, ..Default::default() })]);
+    store.flush().unwrap_err();
+    same(&store.read(pos).unwrap(), &expected);
+
+    // The next save transfers the level's state before the chunk loads.
+    // Keep the newer queued schedule even as the other properties change.
+    lock(&file).file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+    drop(file);
+    expected.state = props(&[("chests", "new")]);
+    let state = StateParts { state: expected.state.clone(), ..Default::default() };
+    expected.water.clear();
+    expected.lava.clear();
+    expected.state.push((FIRE_STATE.into(), "5|2,7;".into()));
+    store.queue([(
+        pos,
+        Patch { generation: 5, state: Some(state), fire: FirePatch::FromLevel(4), ..Default::default() },
+    )]);
+    same(&store.reader().read(pos).unwrap(), &expected);
+    store.flush().unwrap();
+    drop(store);
+
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert!(damage.is_empty());
+    same(&store.read(pos).unwrap(), &expected);
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_partial_patch_retries_a_failed_read_without_overwriting_the_record() {
     let dir = temp("patch-read");
     let (store, _) = RegionStore::open(&dir, true).unwrap();
