@@ -206,8 +206,7 @@ fn migrating_falling_blocks_keeps_each_motion_with_its_owner() {
     let airborne = format!("{sand},4,18,4,3");
     let moving = format!("{sand},36,18,4,2");
     let falling = format!("v1|{moving}|{airborne}");
-    root.set_props(&[(REGION_KEY, "1,0,0"), ("falling", &falling), ("falling_motion", "1,0,27,7;0,2,20,19")])
-        .unwrap();
+    root.set_props(&[(REGION_KEY, "1,0,0"), ("falling", &falling), ("falling_motion", "1,0,27,7;0,2,20,19")]).unwrap();
     // Only the second row belongs to the level file. Sand has entered
     // the first without displacing its stored block entities.
     write_regions(&dir, "original", 1);
