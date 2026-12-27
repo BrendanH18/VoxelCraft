@@ -2,7 +2,7 @@
 """v1.6 Track 4 (DEF-05, resource packs): the Java 26.3 facts a resource
 pack's overrides are resolved against.
 
-Reads an unpacked Java client jar (its `assets/minecraft/blockstates`,
+Reads the pinned Java 26.3 client jar (its `assets/minecraft/blockstates`,
 `models`, `items` and `lang/en_us.json`) and the asset index's
 `minecraft/sounds.json`, and writes
 `tests/fixtures/java/26.3/resource_packs.json`:
@@ -29,16 +29,23 @@ Reads an unpacked Java client jar (its `assets/minecraft/blockstates`,
   colour]`: the colour (0xRRGGBB) is what `GrassColor.get` returns for
   them from the game's own `textures/colormap/grass.png`.
 
-Usage: extract_java_resource_pack_fixtures.py JAR_DIR SOUNDS_JSON FIXTURE_JSON
+Usage: extract_java_resource_pack_fixtures.py CLIENT_JAR SOUNDS_JSON FIXTURE_JSON
+Both the original client.jar and asset index 34's sounds.json are checked
+by SHA-1 before use. An unpacked directory cannot verify the jar's identity.
 JSON is read, and from the grass colour map the one pixel each grass item
 looks up; no other texture and no sound is opened, and none is kept.
 """
 
+import io
 import json
-import os
 import struct
 import sys
+import zipfile
 import zlib
+from pathlib import Path
+
+from extract_java_registry_names import CLIENT_SHA1, names
+from extract_java_sound_event_additions import OLD_SOUNDS_SHA1, pinned
 
 DIRS = {
     "down": (0, -1, 0),
@@ -105,19 +112,19 @@ def strip(name):
 
 
 class Jar:
-    def __init__(self, root):
-        self.root = os.path.join(root, "assets/minecraft")
+    def __init__(self, archive):
+        self.archive = archive
+        self.items = names(archive, "items")
         self.cache = {}
 
-    def load(self, *path):
-        p = os.path.join(self.root, *path)
+    def load(self, folder, name):
+        p = f"assets/minecraft/{folder}/{name}.json"
         if p not in self.cache:
-            with open(p) as f:
-                self.cache[p] = json.load(f)
+            self.cache[p] = json.loads(self.archive.read(p))
         return self.cache[p]
 
     def model(self, name):
-        return self.load("models", strip(name) + ".json")
+        return self.load("models", strip(name))
 
     def resolved(self, name):
         """The model's textures (child over parent) and its nearest elements."""
@@ -182,10 +189,9 @@ def variants(state):
             yield from a if isinstance(a, list) else [a]
 
 
-def png_rgb(path):
+def png_rgb(archive, path):
     """An 8-bit, non-interlaced RGB or RGBA PNG's pixels as 0xRRGGBB, in rows."""
-    with open(path, "rb") as f:
-        data = f.read()
+    data = archive.read(path)
     pos, idat = 8, b""
     width = height = channels = 0
     while pos < len(data):
@@ -231,11 +237,9 @@ def grass_items(jar):
     its temperature and downfall, and the colour `GrassColor.get` gives
     them from the game's own grass colour map (`ColorMapColorUtil.get`)."""
     out = {}
-    pixels = png_rgb(os.path.join(jar.root, "textures", "colormap", "grass.png"))
-    folder = os.path.join(jar.root, "items")
-    for name in sorted(os.listdir(folder)):
-        with open(os.path.join(folder, name)) as f:
-            model = json.load(f).get("model", {})
+    pixels = png_rgb(jar.archive, "assets/minecraft/textures/colormap/grass.png")
+    for name in jar.items:
+        model = jar.load("items", name).get("model", {})
         tints = model.get("tints") or []
         if tints and strip(tints[0].get("type", "")) == "grass":
             temperature, downfall = tints[0]["temperature"], tints[0]["downfall"]
@@ -243,26 +247,24 @@ def grass_items(jar):
             y = int((1.0 - downfall * temperature) * 255.0)
             index = (y << 8) | x
             colour = pixels[index] if index < len(pixels) else 0xFF00FF
-            out[name[: -len(".json")]] = [temperature, downfall, colour]
+            out[name] = [temperature, downfall, colour]
     return out
 
 
-def main(jar_dir, sounds_path, out_path):
-    jar = Jar(jar_dir)
-    names, index = [], {}
+def fixture(jar, version, sounds):
+    textures_used, index = [], {}
 
     def tex(n):
         if n is None:
             return -1
         if n not in index:
-            index[n] = len(names)
-            names.append(n)
+            index[n] = len(textures_used)
+            textures_used.append(n)
         return index[n]
 
     blocks = {}
-    for f in sorted(os.listdir(os.path.join(jar.root, "blockstates"))):
-        block = f[: -len(".json")]
-        state = jar.load("blockstates", f)
+    for block in names(jar.archive, "blockstates"):
+        state = jar.load("blockstates", block)
         seen = []
         multipart = "multipart" in state
         merged = [None] * 6
@@ -284,24 +286,22 @@ def main(jar_dir, sounds_path, out_path):
             blocks[block] = seen
 
     items = {}
-    for f in sorted(os.listdir(os.path.join(jar.root, "items"))):
-        item = f[: -len(".json")]
-        model = jar.load("items", f)["model"]
+    for item in jar.items:
+        model = jar.load("items", item)["model"]
         if model.get("type") != "minecraft:model":
             continue
+        model_name = model["model"]
         try:
-            textures, _, chain = jar.resolved(model["model"])
-        except FileNotFoundError:
+            textures, _, chain = jar.resolved(model_name)
+        except KeyError:  # No model file in the jar.
             continue
-        if "item/generated" not in chain and strip(model["model"]) != "item/generated":
+        if "item/generated" not in chain and strip(model_name) != "item/generated":
             continue
         layer0 = texture(textures, textures.get("layer0", ""))
         if layer0:
             items[item] = layer0
             tex(layer0)
 
-    with open(sounds_path) as f:
-        sounds = json.load(f)
     weights = {}
 
     def weight(event, depth=0):
@@ -321,10 +321,11 @@ def main(jar_dir, sounds_path, out_path):
     for event in sounds:
         weight(event)
 
-    lang = jar.load("lang", "en_us.json")
-    fixture = {
-        "reference": "Minecraft Java Edition 26.3",
-        "client_sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+    lang = jar.load("lang", "en_us")
+    pack = version["pack_version"]
+    return {
+        "reference": f"Minecraft Java Edition {version['id']}",
+        "client_sha1": CLIENT_SHA1,
         "sources": [
             "assets/minecraft/blockstates/*.json and models/**/*.json (first element face per world direction)",
             "assets/minecraft/items/*.json (plain minecraft:model definitions of item/generated models)",
@@ -332,16 +333,29 @@ def main(jar_dir, sounds_path, out_path):
             "assets/minecraft/lang/en_us.json (the Resource Packs screen's keys)",
             "net.minecraft.SharedConstants (RESOURCE_PACK_FORMAT_MAJOR, _MINOR)",
         ],
-        "resource_pack_format": [97, 1],
-        "textures": names,
+        "resource_pack_format": [pack["resource_major"], pack["resource_minor"]],
+        "textures": textures_used,
         "blocks": blocks,
         "items": items,
         "sound_weights": dict(sorted(weights.items())),
         "strings": {k: lang[k] for k in STRING_KEYS if k in lang},
         "grass_items": grass_items(jar),
     }
+
+
+def main(client, sounds_path, out_path):
+    client = Path(client)
+    if client.is_dir():
+        raise ValueError("expected the original Java 26.3 client.jar, got an unpacked directory")
+    data = pinned(client, CLIENT_SHA1, "official Java 26.3 client artifact")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        version = json.loads(archive.read("version.json"))
+        if version.get("id") != "26.3":
+            raise ValueError("expected Java 26.3 in the client's version.json")
+        sounds = json.loads(pinned(Path(sounds_path), OLD_SOUNDS_SHA1, "Java 26.3 sounds.json asset"))
+        result = fixture(Jar(archive), version, sounds)
     with open(out_path, "w") as f:
-        json.dump(fixture, f, indent=0, sort_keys=False, separators=(",", ":"))
+        json.dump(result, f, indent=0, sort_keys=False, separators=(",", ":"))
         f.write("\n")
 
 

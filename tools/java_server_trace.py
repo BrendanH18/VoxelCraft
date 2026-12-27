@@ -38,6 +38,7 @@ view-distance=3
 simulation-distance=3
 spawn-monsters=false
 spawn-animals=false
+pause-when-empty-seconds=0
 max-tick-time=-1
 sync-chunk-writes=false
 """
@@ -49,7 +50,7 @@ class Server:
         (folder / "eula.txt").write_text("eula=true\n")
         (folder / "server.properties").write_text(PROPERTIES)
         self.process = subprocess.Popen(
-            ["java", "-Xmx2G", "-jar", str(jar), "nogui"],
+            ["java", "-Xmx2G", "-jar", str(Path(jar).resolve()), "nogui"],
             cwd=folder,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -59,22 +60,30 @@ class Server:
         )
         self.lines = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
-        self.wait_for(lambda line: line.startswith("Done ("), 600)
+        try:
+            self.wait_for(lambda line: line.startswith("Done ("), 600)
+        except BaseException:
+            self._close()
+            raise
         self.marker = 0
 
     def _read(self):
-        for raw in self.process.stdout:
-            match = LINE.match(raw.rstrip("\n"))
-            self.lines.put(match[1] if match else raw.rstrip("\n"))
+        with self.process.stdout as stream:
+            for raw in stream:
+                match = LINE.match(raw.rstrip("\n"))
+                self.lines.put(match[1] if match else raw.rstrip("\n"))
+        self.lines.put(None)
 
     def wait_for(self, done, timeout):
         seen = []
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             try:
                 line = self.lines.get(timeout=1)
             except queue.Empty:
                 continue
+            if line is None:
+                raise RuntimeError(f"server exited before replying: {seen[-5:]}")
             if done(line):
                 return seen
             seen.append(line)
@@ -89,17 +98,27 @@ class Server:
         self.process.stdin.flush()
         return self.wait_for(lambda line: line.endswith(mark), 60)
 
+    def _close(self):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdin.close()
+
     def stop(self):
-        self.process.stdin.write("stop\n")
-        self.process.stdin.flush()
-        self.process.wait(timeout=120)
+        try:
+            if self.process.poll() is None:
+                self.process.stdin.write("stop\n")
+                self.process.stdin.flush()
+                self.process.wait(timeout=120)
+        finally:
+            self._close()
 
 
 def trace(jar, spec):
     with tempfile.TemporaryDirectory(prefix="voxelcraft-java-trace-") as temporary:
         server = Server(jar, Path(temporary))
         try:
-            server.run(["tick freeze", "forceload add -32 -32 32 32", "gamerule doDaylightCycle false"])
+            server.run(["tick freeze", "forceload add -32 -32 32 32", "gamerule advance_time false"])
             replies = server.run(spec["setup"])
             yield {"tick": 0, "setup": replies}
             script = spec.get("script", {})

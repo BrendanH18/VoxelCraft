@@ -67,7 +67,10 @@ class Reader:
         if kind in simple:
             return self.take(simple[kind])
         if kind == 7:
-            self.at += self.take(">i")
+            length = self.take(">i")
+            if length < 0 or length > len(self.data) - self.at:
+                raise ValueError("invalid NBT byte array length")
+            self.at += length
             return None
         if kind == 8:
             return self.string()
