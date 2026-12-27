@@ -589,7 +589,7 @@ fn movement_tests_read_blocks_per_second_once() {
 fn fluid_predicates_distinguish_sources_flow_empty_and_unloaded_cells() {
     use voxelcraft::datapack::game_loot::WorldEnv;
     let mut g = Game::new();
-    let check = |state| format!("execute if predicate {{type:location_check,predicate:{{fluid:{{{state}}}}}}}");
+    let check = |state: &str| format!("execute if predicate {{type:location_check,predicate:{{fluid:{{{state}}}}}}}");
     let dry = check("fluids:empty");
     assert_eq!(g.ok(&dry), "Test passed");
     assert_eq!(g.err(&format!("execute positioned 8000 150 8000 run {dry}")), "Test failed");

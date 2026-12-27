@@ -287,7 +287,7 @@ impl Env for WorldEnv<'_> {
         } else {
             return Some(BlockView { id: "minecraft:empty".into(), properties: Vec::new() });
         };
-        // LiquidBlock's level counts down from a full cell. The fluid's
+        // LiquidBlock stores how far the surface has dropped. The fluid's
         // level counts eighths present. Falling fluid has eight but isn't a source.
         let source = crate::world::waterlog::holds_source(b) || b == crate::world::block::Block::LAVA;
         let amount = 8 - b.fluid_level().unwrap_or(0);
