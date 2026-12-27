@@ -48,6 +48,8 @@ pub struct MobStab {
     pub dismount: bool,
     /// A loaded cube needs the angle at contact, before either mob moves.
     pub cube: Option<CubeContact>,
+    /// Use tick of a contact still waiting for the hurt hook's decision.
+    pub pending: Option<u32>,
 }
 
 /// The loaded cube's position and the attacker's aim when the ray hit.

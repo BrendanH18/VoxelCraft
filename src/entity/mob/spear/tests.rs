@@ -268,6 +268,11 @@ fn a_mob_spears_along_its_body_yaw_once_per_facing_push() {
         session.player.on_ground = true;
         let mut events = Vec::new();
         e.mob_spear_stabs(&world, &ctx(vec![player], Dimension::Overworld), &mut events);
+        // The player and skeleton both slow the zombie before it moves.
+        // The later damage pass cannot slow it a second time.
+        let speed = 4. * 0.6_f64.powi(if level == 0 { 2 } else { 4 });
+        assert!((e.mobs[z].vel.x - speed).abs() < 1e-6);
+        assert_eq!(e.mobs[z].attack_anim, 0.35);
         e.resolve_mob_hits(&mut events);
         assert_eq!(e.mobs[1].health, 14.);
         assert!(e.mobs[1].vel.abs_diff_eq(expected, 1e-5), "level {level}: {:?}", e.mobs[1].vel);
@@ -278,8 +283,6 @@ fn a_mob_spears_along_its_body_yaw_once_per_facing_push() {
         assert_eq!(stab.hit(), crate::knockback::Hit::default());
         session.shoved(stab.pushes, &mut || 0.5);
         assert!(session.player.vel.abs_diff_eq(expected, 1e-5));
-        // causeExtraKnockback slows the attacker once per push per target.
-        let speed = 4. * 0.6_f64.powi(if level == 0 { 2 } else { 4 });
         assert!((e.mobs[z].vel.x - speed).abs() < 1e-6);
     }
 }
@@ -373,6 +376,8 @@ fn a_mod_veto_spares_the_rider_and_allows_the_next_mob_stab() {
         let world = Grid::flat(0);
         let c = ctx(Vec::new(), Dimension::Overworld);
         e.mob_spear_stabs(&world, &c, &mut events);
+        assert_eq!(e.mobs[0].vel, DVec3::X * 4.);
+        assert_eq!(e.mobs[1].vel, DVec3::ZERO);
         e.resolve_mob_hits(&mut events);
         e.mods.deliver(None);
         let asked = heard(&e.mods, "recorder");
@@ -436,6 +441,8 @@ fn vetoing_one_mob_does_not_cancel_a_shove_farther_along_the_same_spear() {
     e.tell_mods(false);
     let mut events = Vec::new();
     e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
+    // The shove-only contact does not need to wait for the listener.
+    assert!(e.mobs[0].vel.abs_diff_eq(DVec3::X * (4. * 0.6 * 0.6), 1e-6));
     e.resolve_mob_hits(&mut events);
     assert_eq!(heard(&e.mods, "recorder").len(), 1);
     assert_eq!(e.mobs[1].vel, DVec3::ZERO);
@@ -593,8 +600,17 @@ fn a_mob_shoves_a_loaded_sulfur_cube_with_the_enchanted_amount() {
 
     let at = DVec3::new(2.3, 1., 1.1);
     // The zombie's 3 base plus Sharpness I, plus 3 only at relative speed 4.
-    for (speed, damage, deals_damage) in [(4., 4_f32, false), (0., 7_f32, true)] {
+    for (speed, damage, deals_damage, listener) in
+        [(4., 4_f32, false, false), (0., 7_f32, true, false), (0., 7_f32, true, true)]
+    {
+        use crate::mods::tests::{Folder, support::recorder};
+
         let mut e = Entities::new(4);
+        let folder = listener.then(|| Folder::new("mob-spear-cube"));
+        if let Some(f) = &folder {
+            f.code("recorder", &recorder(serde_json::json!({"events": ["before.entity.hurt"]}), ""));
+            e.mods = f.start();
+        }
         let z = charging_zombie(&mut e, at + DVec3::Y * 0.6);
         let mut spear = iron_spear();
         spear.enchants.set(Enchantment::Sharpness, 1);
@@ -612,10 +628,14 @@ fn a_mob_shoves_a_loaded_sulfur_cube_with_the_enchanted_amount() {
         cube.vel = DVec3::X * speed;
         // The first push uses full power, the effect uses 0.5 / 4.
         let expected = cube.vel + unit * (f64::from(damage.sqrt()) * 1.125);
+        e.tell_mods(false);
         let mut events = Vec::new();
         e.mob_spear_stabs(&Grid::flat(0), &ctx(vec![], Dimension::Overworld), &mut events);
         let [EntityEvent::MobStab(stab)] = events.as_slice() else { panic!("{events:?}") };
         assert_eq!(stab.damage, deals_damage.then_some(damage));
+        assert_eq!(stab.pending.is_some(), listener);
+        let before_move = if listener { DVec3::ZERO } else { expected };
+        assert!(e.mobs[1].vel.abs_diff_eq(before_move, 1e-4));
         // Resolution follows mob movement. The angle is the one at contact.
         e.mobs[1].pos += DVec3::new(0.2, -0.3, 0.5);
         e.resolve_mob_hits(&mut events);

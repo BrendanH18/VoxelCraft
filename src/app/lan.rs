@@ -5158,7 +5158,7 @@ impl Game {
     }
 
     /// v1.1 Track 3: `stopRiding` for a player a charge's contact
-    /// dismounted, as a mob's spear contact does (`PlayerDismount`).
+    /// dismounted, as a mob's spear contact does (`PlayerStab`).
     fn dismount_player_ref(&mut self, who: &PlayerRef) -> bool {
         let Some(s) = self.player_mut(who) else { return false };
         if s.player.vehicle.take().is_none() {

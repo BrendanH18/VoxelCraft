@@ -365,14 +365,14 @@ impl Entities {
                         continue;
                     };
                     let damage = contact.amount + sharpness;
-                    // Delay both sides of the contact until the hurt veto is known.
+                    let pending = contact.damage && self.mods.wants_before(crate::mods::events::Event::EntityHurt);
                     let cube = (contact.knockback && self.mobs[j].sulfur_has_block()).then(|| CubeContact {
                         pos: self.mobs[j].pos,
                         eye,
                         look: body,
                         power: damage.sqrt(),
                     });
-                    events.push(EntityEvent::MobStab(MobStab {
+                    let stab = MobStab {
                         target: v.uid,
                         attacker: uid,
                         damage: contact.damage.then_some(damage),
@@ -382,7 +382,18 @@ impl Entities {
                         extra,
                         dismount: contact.dismount && v.riding,
                         cube,
-                    }));
+                        pending: pending.then_some(used),
+                    };
+                    // Without a possible veto, the attacker's slowdown and
+                    // a loaded cube's impulse must precede this tick's step.
+                    if contact.knockback && !pending {
+                        knocked += 1 + usize::from(extra > 0.0);
+                        affected = true;
+                        if cube.is_some() {
+                            self.push_stab_target(j, stab);
+                        }
+                    }
+                    events.push(EntityEvent::MobStab(stab));
                 }
                 // v1.0 gap Track 2c: the entities that aren't living but are
                 // pickable (`PiercingWeapon.canHitEntity`): vehicles,
@@ -521,6 +532,26 @@ impl Entities {
         result
     }
 
+    fn push_stab_target(&mut self, i: usize, stab: MobStab) {
+        for (strength, effect) in [(crate::knockback::DEFAULT_STRENGTH, false), (f64::from(stab.extra), true)] {
+            if strength <= 0.0 {
+                continue;
+            }
+            let push = Push::facing(strength, stab.yaw);
+            if let Some(cube) = stab.cube {
+                // Keep the angle at contact even if the cube moved before resolution.
+                let moved = self.mobs[i].pos - cube.pos;
+                let power = cube.power * if effect { stab.extra * 0.25 } else { 1.0 };
+                self.mobs[i].sulfur_push(cube.eye + moved, cube.look, stab.origin + moved, power, (push.x, push.z));
+                if !self.mobs[i].silent() {
+                    self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, cube.pos);
+                }
+            } else {
+                self.mobs[i].knock_back(push, &mut self.rng);
+            }
+        }
+    }
+
     /// Java 26.4.1 LivingEntity.stabAttack: hurt, both facing pushes,
     /// dismount, then the victim's and attacker's enchantments, in order.
     pub(crate) fn finish_mob_stab(&mut self, stab: MobStab, events: &mut Vec<EntityEvent>) -> bool {
@@ -531,30 +562,20 @@ impl Entities {
             None => StabHurt::Refused,
         };
         if hurt == StabHurt::Vetoed {
-            if let Some(charge) = source.and_then(|a| self.mobs[a].spear_use.as_mut()) {
-                charge.stabbed.retain(|&(key, _)| key != Stabbed::Mob(stab.target));
+            if let Some(used) = stab.pending
+                && let Some(charge) = source.and_then(|a| self.mobs[a].spear_use.as_mut())
+            {
+                charge.stabbed.retain(|&entry| entry != (Stabbed::Mob(stab.target), used));
             }
             return false;
         }
         // LivingEntity.stabAttack also pushes a target the stab just killed.
-        if stab.knockback {
-            for (strength, effect) in [(crate::knockback::DEFAULT_STRENGTH, false), (f64::from(stab.extra), true)] {
-                if strength <= 0.0 {
-                    continue;
-                }
-                let push = Push::facing(strength, stab.yaw);
-                if let Some(cube) = stab.cube {
-                    // Keep the angle at contact even if the cube moved before resolution.
-                    let moved = self.mobs[i].pos - cube.pos;
-                    let power = cube.power * if effect { stab.extra * 0.25 } else { 1.0 };
-                    self.mobs[i].sulfur_push(cube.eye + moved, cube.look, stab.origin + moved, power, (push.x, push.z));
-                    if !self.mobs[i].silent() {
-                        self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, cube.pos);
-                    }
-                } else {
-                    self.mobs[i].knock_back(push, &mut self.rng);
-                }
-                if let Some(a) = source {
+        if stab.knockback && (stab.cube.is_none() || stab.pending.is_some()) {
+            self.push_stab_target(i, stab);
+            if stab.pending.is_some()
+                && let Some(a) = source
+            {
+                for _ in 0..1 + usize::from(stab.extra > 0.0) {
                     self.mobs[a].vel = crate::knockback::slow_attacker(self.mobs[a].vel);
                 }
             }
@@ -589,7 +610,7 @@ impl Entities {
                     self.mobs[i].ignite(fire);
                 }
             }
-            if affected {
+            if affected && (!stab.knockback || stab.pending.is_some()) {
                 self.mobs[a].attack_anim = 0.35;
             }
         }
