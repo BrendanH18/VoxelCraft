@@ -396,13 +396,15 @@ enum Outcome {
 }
 
 impl World {
-    /// A nearby base permits placement. Only a complete pattern can then
-    /// summon a golem in `entity::golem::finish_golems`.
+    /// A nearby base permits placement. The pumpkin's onPlace consumes
+    /// any completed pattern before another dispenser checks its base.
     pub(super) fn place_dispensed_pumpkin(&mut self, front: IVec3) -> bool {
-        if self.get_block(front) != Some(Block::AIR) || !crate::entity::golem::can_spawn_golem(self, front) {
+        if self.get_block(front) != Some(Block::AIR)
+            || !crate::entity::golem::can_spawn_golem(self, front)
+            || !self.set_block(front, Block::CARVED_PUMPKIN)
+        {
             return false;
         }
-        self.set_block(front, Block::CARVED_PUMPKIN);
         self.emit_game_event(
             front.as_dvec3() + DVec3::splat(0.5),
             super::vibration::GameEvent::BlockPlace,

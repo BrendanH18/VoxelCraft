@@ -296,6 +296,65 @@ fn centre(cell: IVec3) -> DVec3 {
     cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
 }
 
+/// One pulse fires the two downward dispensers in order of increasing x.
+fn fire_pumpkin_pair(w: &mut World, e: &mut Entities, first: IVec3) {
+    for dispenser in [first + IVec3::Y, first + IVec3::Y + IVec3::X * 2] {
+        w.set_block(dispenser, r::dispenser(5, false));
+        w.chest_mut(dispenser).unwrap().slots[0] = Some(Stack::new(Block::CARVED_PUMPKIN, 1));
+    }
+    w.set_block(first + IVec3::Y + IVec3::X, r::REDSTONE_BLOCK);
+    for _ in 0..5 {
+        w.tick_redstone();
+        w.tick_automation_entities(e);
+    }
+    finish_golems(w, e);
+}
+
+#[test]
+fn same_tick_pumpkins_complete_iron_before_the_later_snow_head_exists() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let iron = IVec3::new(0, 147, 0);
+    let snow = iron + IVec3::X * 2;
+    let neck = iron - IVec3::Y;
+    for at in [neck, neck - IVec3::Y, neck - IVec3::Z, neck + IVec3::Z] {
+        w.set_block(at, Block::IRON_BLOCK);
+    }
+    w.set_block(snow - IVec3::Y, Block::SNOW);
+    w.set_block(snow - IVec3::Y * 2, Block::SNOW);
+    fire_pumpkin_pair(&mut w, &mut e, iron);
+    assert_eq!(e.mobs.iter().map(|m| m.kind).collect::<Vec<_>>(), [MobKind::IronGolem, MobKind::SnowGolem]);
+    for (mob, head) in e.mobs.iter().zip([iron, snow]) {
+        assert!(mob.built);
+        assert_eq!(mob.pos, centre(head - IVec3::Y * 2) + DVec3::Y * 0.05);
+        assert_eq!(w.chest(head + IVec3::Y).unwrap().slots[0], None);
+        for dy in 0..=2 {
+            assert_eq!(w.get_block(head - IVec3::Y * dy), Some(Block::AIR));
+        }
+    }
+    assert!(w.drops.is_empty() && e.items.is_empty());
+}
+
+#[test]
+fn same_tick_pumpkins_cannot_spend_the_same_copper_block_twice() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let first = IVec3::new(0, 147, 0);
+    let second = first + IVec3::X * 2;
+    let at = first + IVec3::X;
+    w.set_block(at, copper::block(Family::Block, Stage::Exposed, 0));
+    fire_pumpkin_pair(&mut w, &mut e, first);
+    assert_eq!(w.chest(first + IVec3::Y).unwrap().slots[0], None);
+    assert_eq!(w.chest(second + IVec3::Y).unwrap().slots[0], Some(Stack::new(Block::CARVED_PUMPKIN, 1)));
+    assert_eq!(w.get_block(first), Some(Block::AIR));
+    assert_eq!(w.get_block(second), Some(Block::AIR));
+    assert_eq!(double_chest::state(w.get_block(at).unwrap()).unwrap().kind.copper(), Some((Stage::Exposed, false)));
+    assert_eq!(e.mobs.len(), 1);
+    assert_eq!(e.mobs[0].kind, MobKind::CopperGolem);
+    assert_eq!(e.mobs[0].pos, centre(first) + DVec3::Y * 0.05);
+    assert!(w.drops.is_empty() && e.items.is_empty());
+}
+
 #[test]
 fn a_dispensed_pumpkin_completes_sideways_and_inverted_golems() {
     for (kind, block, down) in
@@ -313,7 +372,7 @@ fn a_dispensed_pumpkin_completes_sideways_and_inverted_golems() {
             w.set_block(at, block);
         }
         fire(&mut w, &mut e, Stack::new(Block::CARVED_PUMPKIN, 1), &mut []);
-        assert_eq!(w.get_block(FRONT), Some(Block::CARVED_PUMPKIN), "{kind:?}");
+        assert_eq!(w.get_block(FRONT), Some(Block::AIR), "{kind:?}");
         finish_golems(&mut w, &mut e);
         assert!(held(&w).is_none() && e.items.is_empty());
         assert_eq!(e.mobs.len(), 1);
@@ -332,7 +391,10 @@ fn a_dispensed_pumpkin_completes_sideways_and_inverted_golems() {
 
 #[test]
 fn a_dispensed_pumpkin_builds_copper_golems_in_all_six_directions() {
+    use voxelcraft::inventory::StackName;
+
     let source = copper::Copper { family: Family::Block, stage: Stage::Weathered, local: 0, waxed: true };
+    let cargo = Stack { name: StackName::new("Keep in chest").unwrap(), ..Stack::new(Item::DIAMOND, 7) };
     for down in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
         // Turn the dispenser out of the way of a westward body.
         let facing = if down == IVec3::NEG_X { Facing::South } else { Facing::East };
@@ -342,12 +404,18 @@ fn a_dispensed_pumpkin_builds_copper_golems_in_all_six_directions() {
         let mut e = Entities::new(1);
         w.set_block(at, copper::encode(source));
         fire_facing(&mut w, &mut e, Stack::new(Block::CARVED_PUMPKIN, 1), &mut [], facing as u8);
+        // A hopper can use the new chest before the entity pass.
+        w.chest_mut(at).unwrap().slots[0] = Some(cargo);
         finish_golems(&mut w, &mut e);
+        assert_eq!(w.chest(at).unwrap().slots[0], Some(cargo));
         assert_eq!(held(&w), None, "body at {down}");
         assert_eq!(e.mobs.len(), 1);
         let m = &e.mobs[0];
         assert_eq!(m.kind, MobKind::CopperGolem);
         assert_eq!(m.pos, centre(head) + DVec3::Y * 0.05);
+        assert_eq!(m.yaw, std::f32::consts::FRAC_PI_2);
+        assert_eq!(m.body_yaw, m.yaw);
+        assert_eq!(m.previous_pose[0], m.yaw);
         assert_eq!(m.copper_golem.as_ref().unwrap().stage, source.stage);
         assert_eq!(w.get_block(head), Some(Block::AIR));
         let chest = double_chest::state(w.get_block(at).unwrap()).unwrap();
@@ -376,10 +444,6 @@ fn a_dispensed_pumpkin_selects_one_nearby_build_in_snow_iron_copper_order() {
         w.set_block(at, Block::IRON_BLOCK);
     }
     w.set_block(copper + IVec3::Z, copper::block(Family::Block, Stage::Exposed, 0));
-    assert!(w.golem_heads.is_empty());
-    // A stale placement must not trigger a search after its head is gone.
-    w.set_block(FRONT, Block::CARVED_PUMPKIN);
-    w.set_block(FRONT, Block::AIR);
     finish_golems(&mut w, &mut e);
     assert!(e.mobs.is_empty());
     let builds = [
@@ -390,22 +454,54 @@ fn a_dispensed_pumpkin_selects_one_nearby_build_in_snow_iron_copper_order() {
     for (i, (kind, head, feet)) in builds.into_iter().enumerate() {
         fire(&mut w, &mut e, Stack::new(Block::CARVED_PUMPKIN, 1), &mut []);
         assert_eq!(held(&w), None);
-        assert_eq!(w.golem_heads, [FRONT]);
+        assert_eq!(w.get_block(head), Some(Block::AIR));
+        assert_eq!(w.get_block(FRONT), Some(Block::CARVED_PUMPKIN));
+        // Removing the trigger cannot cancel the already completed build.
+        w.set_block(FRONT, Block::AIR);
         finish_golems(&mut w, &mut e);
         assert_eq!(e.mobs.len(), i + 1);
         assert_eq!(e.mobs[i].kind, kind);
         assert_eq!(e.mobs[i].pos, centre(feet) + DVec3::Y * 0.05);
         assert_eq!(e.mobs[i].yaw, std::f32::consts::FRAC_PI_2);
         assert!(e.mobs[i].built);
-        assert_eq!(w.get_block(head), Some(Block::AIR));
-        assert_eq!(w.get_block(FRONT), Some(Block::CARVED_PUMPKIN));
         for &(_, other, _) in &builds[i + 1..] {
             assert_eq!(w.get_block(other), Some(jack));
         }
-        w.set_block(FRONT, Block::AIR);
     }
     let chest = double_chest::state(w.get_block(copper + IVec3::Z).unwrap()).unwrap();
     assert_eq!(chest.facing, Facing::West, "the consumed head supplies the chest facing");
+}
+
+#[test]
+fn a_late_body_or_a_turn_of_the_same_head_does_not_retry_a_missed_build() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let head = IVec3::new(63, 147, 0);
+    assert_eq!(w.get_block(head + IVec3::X), None);
+    assert!(w.set_block_by_command(head, Block::CARVED_PUMPKIN));
+    w.receive_chunk(IVec3::new(2, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    let base = head + IVec3::X * 2;
+    w.set_block(head + IVec3::X, Block::SNOW);
+    w.set_block(base, Block::SNOW);
+    finish_golems(&mut w, &mut e);
+    assert!(e.mobs.is_empty());
+    assert!(w.set_block(head, Block::CARVED_PUMPKIN));
+    assert!(w.set_block_by_command(head, Block::CARVED_PUMPKIN.with_facing(Facing::West)));
+    finish_golems(&mut w, &mut e);
+    assert!(e.mobs.is_empty());
+
+    // Switching to a different block does run onPlace. The entity pass
+    // must not read or clear the new contents of the consumed cells.
+    assert!(w.set_block_by_command(head, Block::JACK_O_LANTERN));
+    assert_eq!(w.get_block(head), Some(Block::AIR));
+    assert_eq!(w.get_block(base), Some(Block::AIR));
+    w.set_block(base, Block::STONE);
+    finish_golems(&mut w, &mut e);
+    finish_golems(&mut w, &mut e);
+    assert_eq!(e.mobs.len(), 1);
+    assert_eq!(e.mobs[0].kind, MobKind::SnowGolem);
+    assert_eq!(e.mobs[0].pos, centre(base) + DVec3::Y * 0.05);
+    assert_eq!(w.get_block(base), Some(Block::STONE));
 }
 
 #[test]

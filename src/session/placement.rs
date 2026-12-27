@@ -606,12 +606,14 @@ impl PlayerSession {
         if self.mode.is_survival() {
             self.inventory.take_one(slot);
         }
-        // `BlockItem.place`: `block_place` names the placed state.
+        // BlockItem.place reads the state after onPlace. A pumpkin that
+        // built a golem may already have turned into air.
+        let affected = if crate::world::pumpkin_blocks::is_head(block) { world.get_block(cell) } else { Some(block) };
         world.emit_game_event(
             cell.as_dvec3() + glam::DVec3::splat(0.5),
             crate::world::vibration::GameEvent::BlockPlace,
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
-            Some(block),
+            affected,
         );
         self.tell_placed(cell, block, held);
         Ok(Outcome::Placed { player: self.id, cell, block, kind })

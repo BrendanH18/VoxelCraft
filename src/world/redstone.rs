@@ -2193,6 +2193,9 @@ impl World {
             // time divisible by 20, from the tick it is placed.
             Some(Component::Daylight { .. }) if changed_block => self.schedule_daylight(p),
             _ if !changed_block => {}
+            // CarvedPumpkinBlock.onPlace runs before the next dispenser or
+            // command can change the pattern. Turning a head doesn't count.
+            _ if super::pumpkin_blocks::is_head(new) => crate::entity::golem::on_place(self, p),
             // R15d: `TripWireBlock.onPlace`: `updateSource`.
             _ if super::gadgets::is_tripwire(new) => self.tripwire_placed(p, new),
             // R15c: `TntBlock.onPlace`: primed at once by a signal.
@@ -2554,12 +2557,16 @@ mod tests {
             assert!(w.redstone_tick_scheduled(AT), "{b:?}");
             assert!(w.place_by_command(AT, Block::AIR, true));
         }
+        put(&mut w, AT + IVec3::X, Block::SNOW);
+        put(&mut w, AT + IVec3::X * 2, Block::SNOW);
         assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, true));
-        assert!(w.golem_heads.is_empty());
+        assert_eq!(w.get_block(AT), Some(pumpkin_blocks::CARVED));
+        assert!(w.golem_summons.is_empty());
         assert!(w.place_by_command(AT, Block::FIRE, true));
         assert!(w.fire_ticks(&|_| true).is_empty());
         assert!(w.place_by_command(AT, pumpkin_blocks::CARVED, false));
-        assert_eq!(w.golem_heads, [AT]);
+        assert_eq!(w.get_block(AT), Some(Block::AIR));
+        assert_eq!(w.golem_summons.len(), 1);
         assert!(w.edit_exact_flags(AT, Block::FIRE, flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE));
         assert_eq!(w.fire_ticks(&|_| true).len(), 1);
     }

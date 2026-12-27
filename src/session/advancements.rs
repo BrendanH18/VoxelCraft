@@ -977,8 +977,13 @@ impl PlayerSession {
     /// `PLAYER_SHEARED_EQUIPMENT` and a boost's `ITEM_DURABILITY_CHANGED`.
     pub(super) fn report_use(&mut self, before: &BeforeUse, used: Used, world: &World, entities: &Entities) {
         let on = match used {
-            Used::Placed(Outcome::Placed { cell, .. }) => {
+            Used::Placed(Outcome::Placed { cell, block, .. }) => {
                 let at = world.get_block(cell).map(|b| (cell, b));
+                // BlockItem.place skips PLACED_BLOCK when onPlace already
+                // consumed the head. The golem reports SUMMONED_ENTITY.
+                if crate::world::pumpkin_blocks::is_head(block) && at.is_none_or(|(_, b)| b.base() != block.base()) {
+                    return;
+                }
                 self.record(Fact { at, item: before.stack, ..Trigger::PlacedBlock.fact() });
                 return;
             }

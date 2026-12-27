@@ -379,6 +379,26 @@ fn a_strict_wall_copy_keeps_its_post_setting_until_a_neighbour_update() {
 }
 
 #[test]
+fn a_block_command_makes_its_golem_visible_to_the_next_selector() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 1 carved_pumpkin strict");
+    for (i, command) in
+        ["setblock 1 150 1 carved_pumpkin", "fill 1 150 1 1 150 1 jack_o_lantern", "clone 8 150 1 8 150 1 1 150 1"]
+            .into_iter()
+            .enumerate()
+    {
+        g.ok("fill 1 148 1 1 149 1 snow_block");
+        g.ok("setblock 1 150 1 carved_pumpkin strict");
+        assert_eq!(g.entities.mobs.len(), i);
+        g.ok("setblock 1 150 1 air");
+        g.ok(command);
+        assert_eq!(g.world.get_block(IVec3::new(1, 150, 1)), Some(Block::AIR));
+        assert_eq!(g.entities.mobs.len(), i + 1);
+        g.ok("execute if entity @e[type=snow_golem]");
+    }
+}
+
+#[test]
 fn setblock_rechecks_a_supplied_column_unless_the_write_is_strict() {
     use voxelcraft::world::bubble::UP;
     let mut g = Game::new();

@@ -836,8 +836,8 @@ pub struct World {
     /// v1.0 Track 5: Soul Speed's `particle.soul_escape` (where, pitch),
     /// for the client to play.
     pub soul_sounds: Vec<(DVec3, f32)>,
-    /// Freshly placed carved pumpkins and jack o'lanterns, checked for golem patterns by the game.
-    pub golem_heads: Vec<IVec3>,
+    /// Completed builds, in placement order. Only adding the mobs needs the entity pass.
+    pub(crate) golem_summons: Vec<crate::entity::golem::Summon>,
     /// v0.16 Track C: freshly placed wither skeleton skulls, checked for
     /// the Wither's pattern by the game (`WitherSkullBlock.setPlacedBy`).
     pub wither_skulls: Vec<IVec3>,
@@ -1471,7 +1471,7 @@ impl World {
             event_sounds: Vec::new(),
             lock_sounds: Vec::new(),
             soul_sounds: Vec::new(),
-            golem_heads: Vec::new(),
+            golem_summons: Vec::new(),
             wither_skulls: Vec::new(),
             beacons: Default::default(),
             beacon_events: Vec::new(),
@@ -2323,9 +2323,6 @@ impl World {
         self.track_village_poi(p, block);
         if on_place && composter::level(block) == Some(7) {
             self.schedule_redstone(p, 20, 0);
-        }
-        if on_place && pumpkin_blocks::is_head(block) {
-            self.golem_heads.push(p);
         }
         if on_place && old != block && skulls::is_wither_skull(block) && !skulls::is_wither_skull(old) {
             self.wither_skulls.push(p);

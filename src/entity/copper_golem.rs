@@ -443,8 +443,13 @@ impl Entities {
     /// Construction/reactivation helper. Parent commits its block mutation before
     /// invoking this; this method allocates no block/item IDs and edits no blocks.
     pub fn spawn_copper_golem(&mut self, pos: DVec3, stage: Stage, waxed: bool) -> usize {
+        let yaw = self.rng.range(0.0, std::f32::consts::TAU);
+        self.spawn_copper_golem_facing(pos, stage, waxed, yaw)
+    }
+
+    pub(super) fn spawn_copper_golem_facing(&mut self, pos: DVec3, stage: Stage, waxed: bool, yaw: f32) -> usize {
         let index = self.mobs.len();
-        self.spawn(MobKind::CopperGolem, pos);
+        self.spawn_facing(MobKind::CopperGolem, pos, yaw);
         self.ensure_mob_ids();
         self.mobs[index].copper_golem = Some(Box::new(State::spawn(stage, waxed)));
         self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::CopperGolem(Sound::Spawn, stage as u8), pos });

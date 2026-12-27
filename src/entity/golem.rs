@@ -16,8 +16,9 @@ use super::{Ctx, Entities, EntityEvent, MobKind, MobWorld};
 use crate::physics::BlockSource;
 #[cfg(test)]
 use crate::simulation::difficulty::Difficulty;
+use crate::world::World;
 use crate::world::block::{Block, Facing};
-use crate::world::copper::{self, Copper, Family};
+use crate::world::copper::{self, Copper, Family, Stage};
 use crate::world::pumpkin_blocks;
 use crate::world::redstone_order::DIRECTIONS;
 
@@ -25,6 +26,12 @@ use crate::world::redstone_order::DIRECTIONS;
 pub enum Pattern {
     Iron { yaw: f32, cells: [IVec3; 5] },
     Snow { yaw: f32, cells: [IVec3; 3] },
+}
+
+/// The entity pass needs no further reads of the build or its chunk.
+pub(crate) enum Summon {
+    SnowOrIron { kind: MobKind, yaw: f32, feet: DVec3 },
+    Copper { head: IVec3, stage: Stage },
 }
 
 /// For a one-block-wide pattern the head is the origin. BlockPattern.find
@@ -46,7 +53,6 @@ struct GolemSearch<'a, W> {
 
 impl<'a, W: BlockSource> GolemSearch<'a, W> {
     fn after_placement(world: &'a W, start: IVec3) -> Option<Self> {
-        // A previous queued summon may already have consumed this head.
         world.block(start).is_some_and(pumpkin_blocks::is_head).then_some(Self { world, start, require_head: true })
     }
 
@@ -177,41 +183,34 @@ const GOLEM_BOX_Y: f64 = 11.95;
 /// Java `DefendVillageTargetGoal`: villagers this unpopular with a player make it a target.
 pub(super) const HOSTILE_REPUTATION: i16 = -100;
 
-/// Remove a finished pumpkin pattern and spawn the golem that was built.
-pub fn finish_golems(world: &mut crate::world::World, entities: &mut Entities) {
-    for pos in std::mem::take(&mut world.golem_heads) {
-        let Some(search) = GolemSearch::after_placement(world, pos) else { continue };
-        let Some(pattern) = search.snow_or_iron() else {
-            if let Some((head, at, source)) = search.copper() {
-                finish_copper_pattern(world, entities, head, at, source);
-            }
-            continue;
-        };
+/// Java 26.4.1 `CarvedPumpkinBlock.onPlace`: search and consume the build
+/// now. A later head must neither join this search nor reuse its base.
+pub(crate) fn on_place(world: &mut World, pos: IVec3) {
+    let Some(search) = GolemSearch::after_placement(world, pos) else { return };
+    if let Some(pattern) = search.snow_or_iron() {
         let (kind, yaw, feet) = spawn_feet(&pattern);
-        let cells: &[IVec3] = match &pattern {
-            Pattern::Iron { cells, .. } => cells,
-            Pattern::Snow { cells, .. } => cells,
-        };
-        for &cell in cells {
-            world.set_block(cell, Block::AIR);
+        let summon = Summon::SnowOrIron { kind, yaw, feet };
+        match pattern {
+            Pattern::Snow { cells, .. } => world.clear_golem_pattern(&cells, summon),
+            Pattern::Iron { cells: [head, neck, base, left, right], .. } => {
+                // Java visits each column top to bottom, including the
+                // four air corners when it notifies neighbours.
+                let up = head - neck;
+                let cells = [left + up, left, left - up, head, neck, base, right + up, right, right - up];
+                world.clear_golem_pattern(&cells, summon);
+            }
         }
-        entities.spawn_facing(kind, feet, yaw);
-        entities.mobs.last_mut().unwrap().built = true;
-        entities.report_summon(5.0);
+    } else if let Some((head, at, source)) = search.copper() {
+        finish_copper_pattern(world, head, at, source);
     }
 }
 
 /// Use the matched head's facing and the matched copper's oxidation and wax.
-fn finish_copper_pattern(
-    world: &mut crate::world::World,
-    entities: &mut Entities,
-    head: IVec3,
-    at: IVec3,
-    source: Copper,
-) {
+fn finish_copper_pattern(world: &mut World, head: IVec3, at: IVec3, source: Copper) {
     use crate::world::double_chest;
     let Some(pumpkin) = world.get_block(head) else { return };
     let facing = pumpkin.oriented().map_or(Facing::South, |(_, facing)| facing);
+    world.clear_golem_pattern(&[head, at], Summon::Copper { head, stage: source.stage });
     let chest = copper::encode(Copper {
         family: Family::Chest,
         stage: source.stage,
@@ -229,14 +228,22 @@ fn finish_copper_pattern(
         sneaking: false,
     };
     let chest = double_chest::placed(chest, &ctx, |p| world.get_block(p)).unwrap_or(chest);
-    // Java replaces the copper with a chest; it never drops the construction
-    // blocks. The golem appears at the pumpkin with Java's initial south yaw.
-    world.set_block(head, Block::AIR);
-    world.set_block(at, chest);
-    let i = entities.spawn_copper_golem(head.as_dvec3() + DVec3::new(0.5, 0.05, 0.5), source.stage, false);
-    entities.mobs[i].yaw = std::f32::consts::FRAC_PI_2;
-    entities.mobs[i].built = true;
-    entities.report_summon(5.0);
+    world.set_block_flags(at, chest, crate::world::redstone_order::flags::UPDATE_CLIENTS);
+}
+
+/// Add the mobs in placement order, even if their cells have since changed.
+pub fn finish_golems(world: &mut World, entities: &mut Entities) {
+    for summon in world.golem_summons.drain(..) {
+        match summon {
+            Summon::SnowOrIron { kind, yaw, feet } => entities.spawn_facing(kind, feet, yaw),
+            Summon::Copper { head, stage } => {
+                let feet = head.as_dvec3() + DVec3::new(0.5, 0.05, 0.5);
+                entities.spawn_copper_golem_facing(feet, stage, false, std::f32::consts::FRAC_PI_2);
+            }
+        }
+        entities.mobs.last_mut().unwrap().built = true;
+        entities.report_summon(5.0);
+    }
 }
 
 impl Entities {

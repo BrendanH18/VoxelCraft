@@ -647,6 +647,10 @@ impl HeadlessHost {
         let away: Vec<(String, Agent)> =
             away.into_iter().filter_map(|n| self.players.remove(&n).map(|a| (n, a))).collect();
         for l in &mut self.levels {
+            // Players and commands can complete builds in these levels
+            // even though the harness only runs automation in the Overworld.
+            crate::entity::golem::finish_golems(&mut l.world, &mut l.entities);
+            l.entities.clear_pending_sounds();
             l.world.drops.clear();
             l.world.take_item_pops();
             l.world.primed_tnt.clear();
@@ -702,6 +706,7 @@ impl HeadlessHost {
                 .collect();
             self.world.tick_automation_entities_with(&mut self.entities, &mut players);
         }
+        crate::entity::golem::finish_golems(&mut self.world, &mut self.entities);
         let e = &mut self.entities;
         (e.items, e.thrown, e.potions, e.arrows, e.fireballs, e.fireworks) = kept;
         e.clear_pending_sounds();
@@ -967,6 +972,32 @@ impl HeadlessHost {
         self.sessions.clear();
         self.depart_missing(&[]);
         self.pack_data = None;
+    }
+}
+
+#[test]
+fn the_harness_adds_each_built_golem_once_in_its_own_level() {
+    use crate::entity::MobKind;
+    use crate::world::block::Block;
+
+    let world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    let at = IVec3::new(8, 72, 8);
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, at.as_dvec3(), GameMode::Survival).unwrap();
+    let builds = [(Dimension::Overworld, at), (Dimension::Nether, at + IVec3::X)];
+    for (d, head) in builds {
+        let (w, _) = host.level_mut(d);
+        w.insert_chunk(chunk_of(head), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        w.set_block(head - IVec3::Y, Block::SNOW);
+        w.set_block(head - IVec3::Y * 2, Block::SNOW);
+        assert!(w.set_block_by_command(head, Block::CARVED_PUMPKIN));
+    }
+    host.step().unwrap();
+    host.step().unwrap();
+    for (d, head) in builds {
+        let (_, e) = host.level_mut(d);
+        assert_eq!(e.mobs.len(), 1);
+        assert_eq!(e.mobs[0].kind, MobKind::SnowGolem);
+        assert_eq!(e.mobs[0].pos.floor().as_ivec3(), head - IVec3::Y * 2);
     }
 }
 

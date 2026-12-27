@@ -441,6 +441,61 @@ fn the_whole_pack_needs_each_wolf_coat_tamed() {
 }
 
 #[test]
+fn a_pumpkin_used_by_hand_reports_the_placed_block_or_the_built_golem() {
+    use crate::world::vibration::GameEvent;
+
+    for complete in [false, true] {
+        let mut p = Play::new();
+        let neck = P + IVec3::X * 3 + IVec3::Y;
+        let head = neck - IVec3::X;
+        p.w.set_block(neck, Block::IRON_BLOCK);
+        if complete {
+            for at in [neck + IVec3::X, neck - IVec3::Z, neck + IVec3::Z] {
+                p.w.set_block(at, Block::IRON_BLOCK);
+            }
+        }
+        p.look(neck.as_dvec3() + DVec3::splat(0.5));
+        p.w.set_entity_listeners(true);
+        p.s.inventory.slots[0] = Some(item("carved pumpkin"));
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+        p.s.use_held(0, &mut p.w, &mut p.e, &ctx).unwrap().expect("place pumpkin");
+        assert!(p.s.inventory.get(0).is_none());
+        let placed =
+            p.s.events.iter().any(|e| matches!(e, PlayerEvent::Trigger(f) if f.trigger == Trigger::PlacedBlock));
+        assert_eq!(placed, !complete);
+        let events = p.w.take_entity_game_events();
+        let event = events.iter().find(|e| e.event == GameEvent::BlockPlace).unwrap();
+        assert_eq!(event.source.player, Some(p.s.id));
+        assert_eq!(event.affected, p.w.get_block(head));
+        assert_eq!(event.affected.unwrap().base(), if complete { Block::AIR } else { Block::CARVED_PUMPKIN });
+        assert_eq!(p.e.mobs.len(), usize::from(complete));
+        p.tick();
+        assert_eq!(p.has("adventure/summon_iron_golem", "summoned_golem"), complete);
+    }
+}
+
+#[test]
+fn carving_a_build_summons_the_golem_and_only_drops_the_seeds() {
+    let mut p = Play::new();
+    let head = P + IVec3::X * 2 + IVec3::Y;
+    p.w.set_block(head, Block::PUMPKIN);
+    p.w.set_block(head + IVec3::X, Block::SNOW);
+    p.w.set_block(head + IVec3::X * 2, Block::SNOW);
+    p.look(head.as_dvec3() + DVec3::splat(0.5));
+    p.w.set_entity_listeners(true);
+    p.use_item(Stack::new(Item::SHEARS, 1));
+    assert_eq!(p.e.mobs.len(), 1);
+    assert_eq!(p.e.mobs[0].kind, MobKind::SnowGolem);
+    assert_eq!(p.e.items.len(), 1);
+    assert_eq!(p.e.items[0].stack, Stack::new(Item::PUMPKIN_SEEDS, 4));
+    assert!(p.w.drops.is_empty());
+    let events = p.w.take_entity_game_events();
+    assert!(
+        events.iter().any(|e| e.event == crate::world::vibration::GameEvent::Shear && e.source.player == Some(p.s.id))
+    );
+}
+
+#[test]
 fn villagers_trade_and_are_cured_and_built_mobs_count() {
     let mut p = Play::new();
     let i = p.face(MobKind::Villager);

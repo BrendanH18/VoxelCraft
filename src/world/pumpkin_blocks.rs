@@ -1,6 +1,11 @@
 //! Append-only carved pumpkins and jack o'lanterns, 953..=960. Each has four facings; the
 //! face texture sits on the facing side, the rest is the pumpkin's ribbed skin.
+use glam::IVec3;
+
+use super::World;
 use super::block::{Block, Facing, RenderKind, tex};
+use super::redstone_order::flags;
+use crate::entity::golem::Summon;
 
 pub const CARVED: Block = Block(953);
 pub const JACK_O_LANTERN: Block = Block(957);
@@ -12,6 +17,24 @@ pub fn oriented(id: u16) -> Option<(Block, Facing)> {
 /// A carved pumpkin or jack o'lantern in any facing: what a golem builds from.
 pub const fn is_head(b: Block) -> bool {
     matches!(b.0, 953..=960)
+}
+
+impl World {
+    /// `CarvedPumpkinBlock.clearPatternBlocks` and `updatePatternBlocks`:
+    /// break effects without loot, then notify neighbours of the whole build.
+    pub(crate) fn clear_golem_pattern(&mut self, cells: &[IVec3], summon: Summon) {
+        for &cell in cells {
+            if let Some(block) = self.block_or_void(cell).filter(|&b| b != Block::AIR)
+                && self.set_block_flags(cell, Block::AIR, flags::UPDATE_CLIENTS)
+            {
+                self.destroy_effects(cell, block);
+            }
+        }
+        self.golem_summons.push(summon);
+        for &cell in cells {
+            self.update_neighbors_from(cell, Block::AIR);
+        }
+    }
 }
 
 pub fn palette_ids() -> impl Iterator<Item = u16> {

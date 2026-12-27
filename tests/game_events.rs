@@ -153,7 +153,7 @@ const COVERAGE: &[(&str, &str)] = &[
     ("core.dispenser.DispenseItemBehavior$4.execute", "posted: automation dispense (bucket pickup)"),
     ("core.dispenser.DispenseItemBehavior$6.execute", "posted: automation dispense (TNT)"),
     ("core.dispenser.DispenseItemBehavior$7.execute", "posted: automation dispense (wither skull)"),
-    ("core.dispenser.DispenseItemBehavior$8.execute", "absent: dispensers don't place carved pumpkins"),
+    ("core.dispenser.DispenseItemBehavior$8.execute", "posted: dispensing place_dispensed_pumpkin"),
     ("core.dispenser.DispenseItemBehavior$9.takeLiquid", "posted: dispense_behavior fill_bottle"),
     ("core.dispenser.FlintAndSteelDispenseItemBehavior.execute", "absent: dispensers don't use flint and steel"),
     ("core.dispenser.ShearsDispenseItemBehavior.tryShearBeehive", "absent: dispensers don't use shears"),
@@ -619,6 +619,39 @@ fn dispensers_click_empty_and_post_their_bucket_behaviours() {
     w.set_block(dropper - IVec3::X, r::REDSTONE_BLOCK);
     ticks(&mut w, 5);
     assert!(kinds(&at(&mut w, dropper)).is_empty());
+}
+
+#[test]
+fn a_dispensed_pumpkin_posts_one_placement_even_when_the_build_disappears() {
+    use voxelcraft::entity::{Entities, golem::finish_golems};
+
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let head = P + IVec3::X;
+    let neck = head + IVec3::X;
+    let base = neck + IVec3::X;
+    w.set_block(neck, Block::SNOW);
+    w.set_block(base, Block::SNOW);
+    w.set_block(P, r::dispenser(2, false));
+    w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Block::CARVED_PUMPKIN, 2));
+    w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 5);
+    assert_eq!(w.get_block(head), Some(Block::AIR));
+    assert_eq!(w.take_break_sounds(), [(head, Block::CARVED_PUMPKIN), (neck, Block::SNOW), (base, Block::SNOW)]);
+    finish_golems(&mut w, &mut e);
+    assert_eq!(e.mobs.len(), 1);
+    assert!(w.drops.is_empty() && e.items.is_empty());
+    let events = w.take_entity_game_events();
+    assert_eq!(kinds(&events), [GameEvent::BlockPlace]);
+    assert_eq!(events[0].pos, head.as_dvec3() + DVec3::splat(0.5));
+    assert_eq!((events[0].source, events[0].affected), (EventSource::NONE, None));
+
+    w.set_block(P - IVec3::X, Block::AIR);
+    w.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    ticks(&mut w, 5);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(w.chest(P).unwrap().slots[0], Some(Stack::new(Block::CARVED_PUMPKIN, 1)));
+    assert!(at(&mut w, head).is_empty());
 }
 
 #[test]

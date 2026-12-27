@@ -2265,6 +2265,11 @@ impl PlayerSession {
             return Ok(Some(Used::Decor { at: pos.as_dvec3() + DVec3::splat(0.5) + normal.as_dvec3() * 0.5, effect }));
         }
         let result = self.place_held(slot, world, ctx.others)?;
+        if let super::placement::Outcome::Placed { block, .. } = result
+            && crate::world::pumpkin_blocks::is_head(block)
+        {
+            crate::entity::golem::finish_golems(world, entities);
+        }
         Ok(Some(Used::Placed(result)))
     }
 
@@ -2557,6 +2562,7 @@ impl PlayerSession {
             let tool = self.inventory.get(slot);
             let pack = world.pack_block_interact("minecraft:carve/pumpkin", pos, block, tool, Some(&by));
             if world.set_block(pos, Block::CARVED_PUMPKIN.with_facing(facing)) {
+                crate::entity::golem::finish_golems(world, entities);
                 if survival && self.inventory.wear(slot, 1) {
                     *tool_broken = Some(item);
                 }
