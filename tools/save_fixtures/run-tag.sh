@@ -6,11 +6,14 @@
 set -uo pipefail
 tag=$1
 echo running >~/status
-{
-  sudo apt-get update -qq --allow-releaseinfo-change
-  sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 xdotool >/dev/null
-} >~/apt.log 2>&1
-[ -d ~/vc ] || git clone -q https://github.com/BrendanH18/VoxelCraft.git ~/vc
+[ -d ~/vc ] || git clone -q https://github.com/BrendanH18/VoxelCraft.git ~/vc || { echo clone-failed >~/status; exit 1; }
+# Use the current checkout's installer even for tags that predate it.
+if ! bash ~/vc/scripts/boat-packages.sh xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-6 libxcursor1 libxrandr2 \
+    libxi6 libxkbcommon-x11-0 xdotool >~/apt.log 2>&1; then
+  cat ~/apt.log >&2
+  echo packages-failed >~/status
+  exit 1
+fi
 if ! ~/bin/build-tag.sh "$tag" >~/build.log 2>&1; then echo "build-failed" >~/status; exit 1; fi
 ~/bin/make-fixture.sh "$tag" 91 4242 >~/fx.log 2>&1
 cp ~/build.log ~/fx.log ~/out/$tag/ 2>/dev/null

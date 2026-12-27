@@ -22,7 +22,7 @@ rm -rf "$out"; mkdir -p "$out"
 cd "$wt"
 # A throwaway example that prints the ids this build gives each name, or `-`.
 mkdir -p examples && cp "$here/probe.rs" examples/fixture_probe.rs
-cargo +1.100.0 build --profile ci --locked --example fixture_probe >"$out/probe-build.log" 2>&1
+cargo +1.100.0 build --offline --profile ci --locked --example fixture_probe >"$out/probe-build.log" 2>&1
 built=$?
 rm -f examples/fixture_probe.rs
 [ $built = 0 ] || { echo "probe build failed"; tail -20 "$out/probe-build.log"; exit 1; }
