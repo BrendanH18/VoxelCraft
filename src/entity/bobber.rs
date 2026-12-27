@@ -554,6 +554,9 @@ impl Bobber {
         }
         let hook = crate::loot_data::EntityView {
             kind: "minecraft:fishing_bobber".into(),
+            // Selectors in set_lore run as the hook in its entity level.
+            // A world borrowed for the biome or weather may be a proxy.
+            dimension: env.dimension.id().into(),
             pos: self.pos,
             velocity: self.vel,
             fishing_hook: Some(self.open_water),

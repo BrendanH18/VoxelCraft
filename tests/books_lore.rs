@@ -655,7 +655,11 @@ fn a_fishing_table_uses_the_hook_and_its_level_for_world_limited_selectors() {
         "reel",
         &[(
             "data/minecraft/loot_table/gameplay/fishing.json",
-            r#"{"type":"minecraft:fishing","pools":[{"rolls":1,"entries":[{"type":"item","name":"cod"}]}],
+            r#"{"type":"minecraft:fishing","pools":[
+                {"rolls":1,"entries":[{"type":"item","name":"cod"}]},
+                {"rolls":1,"condition":{"type":"location_check","predicate":{"dimension":"minecraft:the_end"}},
+                 "entries":[{"type":"item","name":"salmon"}]}
+            ],
             "modifier":{"type":"set_lore","entity":"this","mode":"append","lore":[
                 {"selector":"@s"},{"selector":"@p[distance=..8]"},
                 {"score":{"name":"@p[distance=..8]","objective":"count"}},{"selector":"@a"}
@@ -686,6 +690,16 @@ fn a_fishing_table_uses_the_hook_and_its_level_for_world_limited_selectors() {
     assert_eq!(entities.reel(PlayerId(1), ADA, 0, &world, &mut LootRandom::new(1)), Some(1));
     let drop = entities.items.iter().find(|e| e.stack.item == Item::COD).expect("fishing drop").stack;
     assert_eq!(lore(reload(drop)), ["Fishing Bobber", "Bo", "7", "Ada, Bo"]);
+    assert!(!entities.items.iter().any(|e| e.stack.item == Item::SALMON));
+    // A real End level supplies both the location predicate and the hook's
+    // selectors. Ada is closer, but in another level.
+    let end = World::new_remote(Arc::new(world.generator.sibling(Dimension::End)), 2);
+    entities.items.clear();
+    entities.cast_bobber(PlayerId(1), ADA, DVec3::X, 0, 0);
+    entities.bobbers[0].biting = true;
+    assert_eq!(entities.reel(PlayerId(1), ADA, 0, &end, &mut LootRandom::new(1)), Some(1));
+    let salmon = entities.items.iter().find(|e| e.stack.item == Item::SALMON).expect("End catch").stack;
+    assert_eq!(lore(reload(salmon)), ["Fishing Bobber", "Bo", "7", "Ada, Bo"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
