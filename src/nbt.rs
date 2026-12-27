@@ -12,7 +12,8 @@
 //! The reader follows the 26.3 packrat grammar rule by rule, and reports
 //! the first error recorded at the furthest position, as
 //! `ErrorCollector.LongestOnly` does. `\N{name}` escapes are refused: the
-//! game has no table of Unicode character names.
+//! game has no table of Unicode character names. Surrogate escapes must
+//! form pairs because a Rust string cannot hold an isolated surrogate.
 
 /// v1.8 Track 6: binary NBT (`NbtIo`).
 pub mod binary;
@@ -1356,7 +1357,7 @@ impl Parser<'_> {
                     self.i += 1;
                     let mark = self.i;
                     match self.escape() {
-                        Some(c) => out.push_str(&c),
+                        Some(c) => out.push(c),
                         None => {
                             self.i = mark - 1;
                             break;
@@ -1379,26 +1380,43 @@ impl Parser<'_> {
     }
 
     /// `string_escape_sequence`, after its backslash.
-    fn escape(&mut self) -> Option<String> {
-        let at = self.i;
-        let c = self.peek();
-        let simple = match c {
-            Some('b') => Some("\u{8}"),
-            Some('s') => Some(" "),
-            Some('t') => Some("\t"),
-            Some('n') => Some("\n"),
-            Some('f') => Some("\u{c}"),
-            Some('r') => Some("\r"),
-            Some('\\') => Some("\\"),
-            Some('\'') => Some("'"),
-            Some('"') => Some("\""),
+    fn escape(&mut self) -> Option<char> {
+        let simple = match self.peek() {
+            Some('b') => Some('\u{8}'),
+            Some('s') => Some(' '),
+            Some('t') => Some('\t'),
+            Some('n') => Some('\n'),
+            Some('f') => Some('\u{c}'),
+            Some('r') => Some('\r'),
+            Some(c @ ('\\' | '\'' | '"')) => Some(c),
             _ => None,
         };
-        if let Some(s) = simple {
+        if simple.is_some() {
             self.i += 1;
-            return Some(s.to_string());
+            return simple;
         }
-        let size = match c {
+        let code = self.hex_escape()?;
+        if let Some(c) = char::from_u32(code) {
+            return Some(c);
+        }
+        // Java joins UTF-16 chunks. A high surrogate can pair with just
+        // the next escape, including an eight-digit escape for a low unit.
+        let end = self.i;
+        let rest = &self.s[end..];
+        if (0xD800..=0xDBFF).contains(&code) && (rest.starts_with("\\u") || rest.starts_with("\\U")) {
+            self.i += 1;
+            let low = self.hex_escape()?;
+            if (0xDC00..=0xDFFF).contains(&low) {
+                return char::decode_utf16([code as u16, low as u16]).next()?.ok();
+            }
+        }
+        self.store(end, format!("Invalid Unicode character value: U+{code:08X}"));
+        None
+    }
+
+    fn hex_escape(&mut self) -> Option<u32> {
+        let at = self.i;
+        let size = match self.peek() {
             Some('x') => 2,
             Some('u') => 4,
             Some('U') => 8,
@@ -1411,22 +1429,13 @@ impl Parser<'_> {
                 return None;
             }
         };
-        self.i += 1;
-        let start = self.i;
-        let hex: String = self.s[start..].chars().take(size).take_while(char::is_ascii_hexdigit).collect();
-        if hex.len() < size {
+        let start = at + 1;
+        let Some(hex) = self.s.get(start..start + size).filter(|s| s.bytes().all(|b| b.is_ascii_hexdigit())) else {
             self.store(start, format!("Expected a character literal of length {size}"));
             return None;
-        }
-        self.i += size;
-        let code = u32::from_str_radix(&hex, 16).unwrap_or(u32::MAX);
-        match char::from_u32(code) {
-            Some(c) => Some(c.to_string()),
-            None => {
-                self.store(self.i, format!("Invalid Unicode character value: U+{code:08X}"));
-                None
-            }
-        }
+        };
+        self.i = start + size;
+        u32::from_str_radix(hex, 16).ok()
     }
 
     /// `Term.repeatedWithTrailingSeparator` over `element`.
@@ -1688,6 +1697,53 @@ mod tests {
             ("uuid(\"f81d4fae-7dec-11d0-a765-00a0c91e6bf6\")", "[I;-132296786,2112623056,-1486552928,-920753162]"),
         ] {
             assert_eq!(round(text), out, "{text}");
+        }
+    }
+
+    #[test]
+    fn snbt_joins_adjacent_surrogate_escapes_in_strings_and_keys() {
+        // Java 26.4.1 SnbtGrammar joins the UTF-16 strings for adjacent escapes.
+        for (text, expected) in [
+            (r#""\uD83D\uDE00""#, "😀"),
+            (r"'\ud800\uDC00\uDBFF\udfff'", "\u{10000}\u{10FFFF}"),
+            (r"'\uD83D\U0000DE00\U0000D83D\uDE00'", "😀😀"),
+            (r"'\x41\u00e9\U0001F600\\uD83D\\uDE00'", "Aé😀\\uD83D\\uDE00"),
+        ] {
+            let tag = parse(text).unwrap();
+            assert_eq!(tag, Tag::string(expected));
+            assert_eq!(parse(&tag.to_snbt()).unwrap(), tag);
+        }
+        let text = r#"{'\uD83D\uDE00':"a\uD83D\uDE00b"} rest"#;
+        let (root, end) = parse_compound_prefix(text).unwrap();
+        assert_eq!(root.string("😀"), Some("a😀b"));
+        assert_eq!(&text[end..], " rest");
+        assert_eq!(parse_saved(&text[..end], 1).unwrap(), Tag::Compound(root));
+    }
+
+    #[test]
+    fn snbt_rejects_unpaired_surrogates_and_malformed_hex_escapes() {
+        for text in [
+            r"'\uD800'",
+            r"'\uDC00'",
+            r"'\uDC00\uD800'",
+            r"'\uD800\uD800'",
+            r"'\uD800\u0041'",
+            r"'\uD800\U0001DC00'",
+            r"'\uD800x\uDC00'",
+            r"'\uD800\\uDC00'",
+            r"'\uD800\uDC00\uDFFF'",
+            r"'\U00110000'",
+            r"'\u+012'",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+        let err = parse(r"'é\uD800x'").unwrap_err();
+        assert_eq!(err.at, r"'é\uD800".len());
+        assert_eq!(err.message, "Invalid Unicode character value: U+0000D800");
+        for text in [r"'\uD800\u123'", r"'\uD800\u123é'", r"'\uD800\u"] {
+            let err = parse(text).unwrap_err();
+            assert_eq!(err.at, r"'\uD800\u".len());
+            assert_eq!(err.message, "Expected a character literal of length 4");
         }
     }
 

@@ -70,7 +70,7 @@ fn read_root(bytes: &[u8], tags: usize, depth: usize, fields: usize) -> Result<C
 pub fn write_uncompressed(root: &Compound) -> Vec<u8> {
     let mut raw = vec![10];
     put_string(&mut raw, "");
-    put_payload(&mut raw, &Tag::Compound(root.clone()));
+    put_compound(&mut raw, root);
     raw
 }
 
@@ -205,7 +205,16 @@ impl Bytes<'_> {
                 }
                 let mut list = Vec::with_capacity(n.min(4096));
                 for _ in 0..n {
-                    list.push(self.payload(element, depth + 1)?);
+                    // ListTag.addAndUnwrap removes exactly one wrapper. Read it
+                    // normally first so it still counts against the input limits.
+                    let mut tag = self.payload(element, depth + 1)?;
+                    if let Tag::Compound(c) = &mut tag
+                        && c.len() == 1
+                        && let Some(value) = c.remove("")
+                    {
+                        tag = value;
+                    }
+                    list.push(tag);
                 }
                 Tag::List(list)
             }
@@ -282,6 +291,37 @@ fn put_string(out: &mut Vec<u8>, s: &str) {
     out.extend(bytes);
 }
 
+fn put_compound(out: &mut Vec<u8>, c: &Compound) {
+    for (name, t) in c.iter() {
+        out.push(kind(t));
+        put_string(out, name);
+        put_payload(out, t);
+    }
+    out.push(0);
+}
+
+/// Java 26.4.1 ListTag.write encodes mixed types as a list of compounds.
+/// Each non-compound goes in a compound with the single key "". A compound
+/// that already has exactly that shape needs one more wrapper.
+fn put_list(out: &mut Vec<u8>, list: &[Tag]) {
+    let element = match list.first().map(kind) {
+        None => 0,
+        Some(k) if k != 10 && list.iter().all(|t| kind(t) == k) => k,
+        Some(_) => 10,
+    };
+    out.push(element);
+    out.extend((list.len() as i32).to_be_bytes());
+    for t in list {
+        if element == 10 && t.as_compound().is_none_or(|c| c.len() == 1 && c.contains("")) {
+            out.extend([kind(t), 0, 0]); // Tag id and zero-length name.
+            put_payload(out, t);
+            out.push(0);
+        } else {
+            put_payload(out, t);
+        }
+    }
+}
+
 fn put_payload(out: &mut Vec<u8>, tag: &Tag) {
     match tag {
         Tag::Byte(v) => out.push(*v as u8),
@@ -295,21 +335,8 @@ fn put_payload(out: &mut Vec<u8>, tag: &Tag) {
             out.extend(v.iter().map(|&b| b as u8));
         }
         Tag::String(s) => put_string(out, s),
-        Tag::List(list) => {
-            out.push(list.first().map_or(0, kind));
-            out.extend((list.len() as i32).to_be_bytes());
-            for t in list {
-                put_payload(out, t);
-            }
-        }
-        Tag::Compound(c) => {
-            for (name, t) in c.iter() {
-                out.push(kind(t));
-                put_string(out, name);
-                put_payload(out, t);
-            }
-            out.push(0);
-        }
+        Tag::List(list) => put_list(out, list),
+        Tag::Compound(c) => put_compound(out, c),
         Tag::IntArray(v) => {
             out.extend((v.len() as i32).to_be_bytes());
             for n in v {
@@ -328,6 +355,62 @@ fn put_payload(out: &mut Vec<u8>, tag: &Tag) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_lists_match_java_26_4_1_binary_nbt() {
+        let (root, _) = crate::nbt::parse_compound_prefix(r#"{x:[1,"a",{k:2b}]}"#).unwrap();
+        // NbtIo.write wraps just the int and string in compounds.
+        let bytes = b"\x0a\0\0\x09\0\x01x\x0a\0\0\0\x03\
+                      \x03\0\0\0\0\0\x01\0\
+                      \x08\0\0\0\x01a\0\
+                      \x01\0\x01k\x02\0\0";
+        assert_eq!(write_uncompressed(&root), bytes);
+        assert_eq!(read_uncompressed(bytes).unwrap(), root);
+        // Charge both wrapper compounds as well as their contents.
+        assert_eq!(read_root(bytes, 8, 3, 1).unwrap(), root);
+        assert_eq!(read_root(bytes, 7, 3, 1).unwrap_err(), "Too many NBT tags");
+        assert!(read_root(bytes, 8, 2, 1).is_err());
+        for end in 0..bytes.len() {
+            assert!(read_uncompressed(&bytes[..end]).is_err(), "truncated at {end}");
+        }
+    }
+
+    #[test]
+    fn a_compound_that_looks_like_a_list_wrapper_survives_as_a_compound() {
+        let mut inner = Compound::new();
+        inner.put("", Tag::Int(3));
+        let mut root = Compound::new();
+        root.put("x", Tag::List(vec![Tag::Compound(inner.clone())]));
+        // Java 26.4.1 writes an extra wrapper even for a homogeneous list.
+        let bytes = b"\x0a\0\0\x09\0\x01x\x0a\0\0\0\x01\x0a\0\0\x03\0\0\0\0\0\x03\0\0\0";
+        assert_eq!(read_uncompressed(bytes).unwrap(), root);
+        assert_eq!(write_uncompressed(&root), bytes);
+
+        // Leave empty keys alone outside lists and in multi-field compounds.
+        root.put("direct", Tag::Compound(inner.clone()));
+        inner.put("other", Tag::Int(4));
+        root.put("mixed", Tag::List(vec![Tag::Compound(inner), Tag::Int(5)]));
+        assert_eq!(read(&write_compressed(&root)).unwrap(), root);
+    }
+
+    #[test]
+    fn nested_mixed_lists_round_trip_through_structure_files() {
+        let (root, _) = crate::nbt::parse_compound_prefix(
+            r#"{x:[{},1b,2s,3,4L,5f,6d,'\uD83D\uDE00',[B;1],[I;2],[L;3],[4,5L]],tail:7}"#,
+        )
+        .unwrap();
+        let bytes = write_compressed(&root);
+        assert_eq!(read_structure(&bytes).unwrap(), root);
+        assert_eq!(read_pack_template(&bytes).unwrap(), root);
+    }
+
+    #[test]
+    fn empty_and_homogeneous_lists_keep_their_wire_types() {
+        let (root, _) = crate::nbt::parse_compound_prefix("{a:[],b:[1b,2b]}").unwrap();
+        let bytes = b"\x0a\0\0\x09\0\x01a\0\0\0\0\0\x09\0\x01b\x01\0\0\0\x02\x01\x02\0";
+        assert_eq!(write_uncompressed(&root), bytes);
+        assert_eq!(read_uncompressed(bytes).unwrap(), root);
+    }
 
     #[test]
     fn structure_block_nbt_checks_inflated_size_depth_width_and_tag_count() {
