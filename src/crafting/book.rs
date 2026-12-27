@@ -4,7 +4,7 @@
 //! with its stable ID, recipe book category, group and notification flag,
 //! and the criteria of the advancement under
 //! `data/minecraft/advancement/recipes/` that unlocks it
-//! (`tests/fixtures/java/26.3/recipe_book.json`, with the shapes from
+//! (`tests/fixtures/java/26.4/recipe_book.json`, with the shapes from
 //! `recipes.json`), embedded by `build.rs`. Java item names resolve to
 //! VoxelCraft items once; a recipe the game can't make yet (an unregistered
 //! result or ingredient) is still learnable and saved, but not shown.

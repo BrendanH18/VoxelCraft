@@ -11,8 +11,8 @@ the Entity Shadows option's key, label, default and place in Video
 Settings.
 
 Usage: extract_java_shadow_fixtures.py client.jar [--version 26.4] --output
-tests/fixtures/java/26.3/entity_shadows.json (`javap` must be on PATH). The
-version (26.3 when left out) picks the pinned client; v1.9 added 26.4's.
+tests/fixtures/java/26.4/entity_shadows.json (`javap` must be on PATH). The
+version (26.3 when left out) picks the pinned client.
 """
 
 import argparse

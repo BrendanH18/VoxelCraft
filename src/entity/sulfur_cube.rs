@@ -25,7 +25,7 @@
 //! the ball physics live in `mob::sulfur_cube`; this module
 //! holds the numbers, the archetypes, the saved state and the entity-level
 //! passes. Every number is checked against
-//! `tests/fixtures/java/26.3/sulfur_cube.json`.
+//! `tests/fixtures/java/26.4/sulfur_cube.json`.
 use super::equipment::Slot;
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobSound, MobWorld, PlayerId};
 use crate::datapack::game_tags::{ItemTag, item_or};

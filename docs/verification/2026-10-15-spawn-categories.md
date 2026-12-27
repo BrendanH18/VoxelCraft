@@ -6,7 +6,7 @@ Scope: the rest of MOB-01 on `t3/v0-8-release`. Reference: official Java Edition
 26.3 server SHA-1 `33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c`: `NaturalSpawner`
 (`spawnForChunk`, `spawnCategoryForPosition`, `spawnMobsForChunkGeneration`),
 `SpawnPlacements`, biome spawn attributes, `StructureSpawnOverride` and
-`Animal.removeWhenFarAway`. The biome lists and block tags are extracted into
+`Animal.removeWhenFarAway`. The biome lists are extracted into
 [`spawn_categories.json`](../../tests/fixtures/java/26.3/spawn_categories.json).
 
 ## Delivered behavior

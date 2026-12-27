@@ -3,7 +3,7 @@
 //! slot click rules and the saved hotbars. The screen itself is
 //! `app::creative`.
 //!
-//! The tabs come straight from `tests/fixtures/java/26.3/creative_tabs.json`
+//! The tabs come straight from `tests/fixtures/java/26.4/creative_tabs.json`
 //! (`tools/extract_java_creative_fixtures.py` builds every tab with Java's
 //! own `CreativeModeTabs` code): each entry is resolved to a VoxelCraft
 //! stack once, on first use. Items the game doesn't register are skipped;

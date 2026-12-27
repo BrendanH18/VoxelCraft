@@ -235,8 +235,8 @@ Opening a screen holds that merchant still; leaving reach closes it.
 `--open-trading` opens the targeted merchant after job acquisition for captures,
 including a virtual `--pad-player play` screen.
 
-Trades are Java 26.3's default data (`villager_trade`, drawn through each
-level's `trade_set`), checked against `tests/fixtures/java/26.3/villagers.json`;
+Trades are Java 26.4's default data (`villager_trade`, drawn through each
+level's `trade_set`), checked against `tests/fixtures/java/26.4/villagers.json`;
 the [Track H record](verification/2026-11-18-v0.15-villagers.md) describes
 them. Each level draws two distinct offers (three for the master librarian),
 skipping entries for another villager type and entries naming items the

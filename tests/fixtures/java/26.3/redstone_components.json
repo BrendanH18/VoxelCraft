@@ -23,62 +23,30 @@
         "BarrelBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "BarrelBlock",
-        "hasAnalogOutputSignal": "BarrelBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "BeehiveBlock": {
       "chain": [
         "BeehiveBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "BeehiveBlock",
-        "hasAnalogOutputSignal": "BeehiveBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "BellBlock": {
       "chain": [
         "BellBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "BigDripleafBlock": {
       "chain": [
         "BigDripleafBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "entityInside": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ],
-        "tick": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         "iload"
-      ],
-      "owner": "E2"
+      ]
     },
     "BlastFurnaceBlock": {
       "chain": [
@@ -86,26 +54,14 @@
         "AbstractFurnaceBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "AbstractFurnaceBlock",
-        "hasAnalogOutputSignal": "AbstractFurnaceBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "BrewingStandBlock": {
       "chain": [
         "BrewingStandBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "BrewingStandBlock",
-        "hasAnalogOutputSignal": "BrewingStandBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "ButtonBlock": {
       "chain": [
@@ -113,28 +69,15 @@
         "FaceAttachedHorizontalDirectionalBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "ButtonBlock",
-        "isSignalSource": "ButtonBlock",
-        "ownSignal": "ButtonBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         "ticksToStayPressed"
-      ],
-      "owner": "E2"
+      ]
     },
     "CakeBlock": {
       "chain": [
         "CakeBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CakeBlock",
-        "hasAnalogOutputSignal": "CakeBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CalibratedSculkSensorBlock": {
       "chain": [
@@ -142,93 +85,47 @@
         "SculkSensorBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "SculkSensorBlock",
-        "getDirectSignal": "SculkSensorBlock",
-        "getSignal": "CalibratedSculkSensorBlock",
-        "hasAnalogOutputSignal": "SculkSensorBlock",
-        "isSignalSource": "SculkSensorBlock",
-        "ownSignal": "SculkSensorBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         10,
         "getActiveTicks"
-      ],
-      "owner": "E1"
+      ]
     },
     "CandleCakeBlock": {
       "chain": [
         "CandleCakeBlock",
         "AbstractCandleBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CandleCakeBlock",
-        "hasAnalogOutputSignal": "CandleCakeBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CauldronBlock": {
       "chain": [
         "CauldronBlock",
         "AbstractCauldronBlock"
       ],
-      "signal_methods": {
-        "hasAnalogOutputSignal": "AbstractCauldronBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "ChestBlock": {
       "chain": [
         "ChestBlock",
         "AbstractChestBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ChestBlock",
-        "hasAnalogOutputSignal": "ChestBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "ChiseledBookShelfBlock": {
       "chain": [
         "ChiseledBookShelfBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ChiseledBookShelfBlock",
-        "hasAnalogOutputSignal": "ChiseledBookShelfBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CommandBlock": {
       "chain": [
         "CommandBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CommandBlock",
-        "hasAnalogOutputSignal": "CommandBlock"
-      },
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ],
-        "setPlacedBy": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         1
-      ],
-      "owner": "E2"
+      ]
     },
     "ComparatorBlock": {
       "chain": [
@@ -236,55 +133,24 @@
         "DiodeBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "DiodeBlock",
-        "getSignal": "DiodeBlock",
-        "isSignalSource": "DiodeBlock",
-        "ownSignal": "DiodeBlock"
-      },
-      "power_queries": {
-        "getAlternateSignal": [
-          "getControlInputSignal"
-        ],
-        "getInputSignal": [
-          "getSignal"
-        ]
-      },
       "scheduled_delays": [
         1,
         "getDelay"
-      ],
-      "owner": "A"
+      ]
     },
     "ComposterBlock": {
       "chain": [
         "ComposterBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ComposterBlock",
-        "hasAnalogOutputSignal": "ComposterBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         20
-      ],
-      "owner": "E2"
+      ]
     },
     "CopperBulbBlock": {
       "chain": [
         "CopperBulbBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CopperBulbBlock",
-        "hasAnalogOutputSignal": "CopperBulbBlock"
-      },
-      "power_queries": {
-        "checkAndFlip": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CopperChestBlock": {
       "chain": [
@@ -292,146 +158,70 @@
         "ChestBlock",
         "AbstractChestBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ChestBlock",
-        "hasAnalogOutputSignal": "ChestBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CopperGolemStatueBlock": {
       "chain": [
         "CopperGolemStatueBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CopperGolemStatueBlock",
-        "hasAnalogOutputSignal": "CopperGolemStatueBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "CrafterBlock": {
       "chain": [
         "CrafterBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CrafterBlock",
-        "hasAnalogOutputSignal": "CrafterBlock"
-      },
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         4
-      ],
-      "owner": "C1"
+      ]
     },
     "CreakingHeartBlock": {
       "chain": [
         "CreakingHeartBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CreakingHeartBlock",
-        "hasAnalogOutputSignal": "CreakingHeartBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         1
-      ],
-      "owner": "E2"
+      ]
     },
     "DaylightDetectorBlock": {
       "chain": [
         "DaylightDetectorBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "isSignalSource": "DaylightDetectorBlock",
-        "ownSignal": "DaylightDetectorBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "DecoratedPotBlock": {
       "chain": [
         "DecoratedPotBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "DecoratedPotBlock",
-        "hasAnalogOutputSignal": "DecoratedPotBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "DetectorRailBlock": {
       "chain": [
         "DetectorRailBlock",
         "BaseRailBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "DetectorRailBlock",
-        "getDirectSignal": "DetectorRailBlock",
-        "hasAnalogOutputSignal": "DetectorRailBlock",
-        "isSignalSource": "DetectorRailBlock",
-        "ownSignal": "DetectorRailBlock"
-      },
-      "power_queries": {
-        "updateDir": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         20
-      ],
-      "owner": "D1"
+      ]
     },
     "DispenserBlock": {
       "chain": [
         "DispenserBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "DispenserBlock",
-        "hasAnalogOutputSignal": "DispenserBlock"
-      },
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         4
-      ],
-      "owner": "C2"
+      ]
     },
     "DoorBlock": {
       "chain": [
         "DoorBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "DropperBlock": {
       "chain": [
@@ -439,48 +229,22 @@
         "DispenserBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "DispenserBlock",
-        "hasAnalogOutputSignal": "DispenserBlock"
-      },
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         4
-      ],
-      "owner": "C2"
+      ]
     },
     "EndPortalFrameBlock": {
       "chain": [
         "EndPortalFrameBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "EndPortalFrameBlock",
-        "hasAnalogOutputSignal": "EndPortalFrameBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "FenceGateBlock": {
       "chain": [
         "FenceGateBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "FurnaceBlock": {
       "chain": [
@@ -488,89 +252,44 @@
         "AbstractFurnaceBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "AbstractFurnaceBlock",
-        "hasAnalogOutputSignal": "AbstractFurnaceBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "HopperBlock": {
       "chain": [
         "HopperBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "HopperBlock",
-        "hasAnalogOutputSignal": "HopperBlock"
-      },
-      "power_queries": {
-        "checkPoweredState": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "C2"
+      "scheduled_delays": []
     },
     "JukeboxBlock": {
       "chain": [
         "JukeboxBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "JukeboxBlock",
-        "hasAnalogOutputSignal": "JukeboxBlock",
-        "isSignalSource": "JukeboxBlock",
-        "ownSignal": "JukeboxBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "LavaCauldronBlock": {
       "chain": [
         "LavaCauldronBlock",
         "AbstractCauldronBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "LavaCauldronBlock",
-        "hasAnalogOutputSignal": "AbstractCauldronBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "LayeredCauldronBlock": {
       "chain": [
         "LayeredCauldronBlock",
         "AbstractCauldronBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "LayeredCauldronBlock",
-        "hasAnalogOutputSignal": "AbstractCauldronBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "LecternBlock": {
       "chain": [
         "LecternBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "LecternBlock",
-        "getDirectSignal": "LecternBlock",
-        "hasAnalogOutputSignal": "LecternBlock",
-        "isSignalSource": "LecternBlock",
-        "ownSignal": "LecternBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         2
-      ],
-      "owner": "E2"
+      ]
     },
     "LeverBlock": {
       "chain": [
@@ -578,14 +297,7 @@
         "FaceAttachedHorizontalDirectionalBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "LeverBlock",
-        "isSignalSource": "LeverBlock",
-        "ownSignal": "LeverBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "LightningRodBlock": {
       "chain": [
@@ -593,46 +305,24 @@
         "RodBlock",
         "DirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "LightningRodBlock",
-        "isSignalSource": "LightningRodBlock",
-        "ownSignal": "LightningRodBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         8
-      ],
-      "owner": "E2"
+      ]
     },
     "NoteBlock": {
       "chain": [
         "NoteBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "ObserverBlock": {
       "chain": [
         "ObserverBlock",
         "DirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "ObserverBlock",
-        "getSignal": "ObserverBlock",
-        "isSignalSource": "ObserverBlock",
-        "ownSignal": "ObserverBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         2
-      ],
-      "owner": "E2"
+      ]
     },
     "PiglinWallSkullBlock": {
       "chain": [
@@ -641,31 +331,14 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "PistonBaseBlock": {
       "chain": [
         "PistonBaseBlock",
         "DirectionalBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getNeighborSignal": [
-          "hasSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "B"
+      "scheduled_delays": []
     },
     "PlayerHeadBlock": {
       "chain": [
@@ -674,17 +347,7 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "PlayerWallHeadBlock": {
       "chain": [
@@ -693,122 +356,54 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "PoweredBlock": {
       "chain": [
         "PoweredBlock"
       ],
-      "signal_methods": {
-        "isSignalSource": "PoweredBlock",
-        "ownSignal": "PoweredBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "PoweredRailBlock": {
       "chain": [
         "PoweredRailBlock",
         "BaseRailBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "isSameRailWithPower": [
-          "hasNeighborSignal"
-        ],
-        "updateDir": [
-          "hasNeighborSignal"
-        ],
-        "updateState": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "D1"
+      "scheduled_delays": []
     },
     "PressurePlateBlock": {
       "chain": [
         "PressurePlateBlock",
         "BasePressurePlateBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "BasePressurePlateBlock",
-        "isSignalSource": "BasePressurePlateBlock",
-        "ownSignal": "BasePressurePlateBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         "getPressedTime"
-      ],
-      "owner": "E2"
+      ]
     },
     "RailBlock": {
       "chain": [
         "RailBlock",
         "BaseRailBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "updateDir": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "D1"
+      "scheduled_delays": []
     },
     "RedstoneLampBlock": {
       "chain": [
         "RedstoneLampBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ],
-        "tick": [
-          "hasNeighborSignal"
-        ]
-      },
       "scheduled_delays": [
         4
-      ],
-      "owner": "E2"
+      ]
     },
     "RedstoneTorchBlock": {
       "chain": [
         "RedstoneTorchBlock",
         "BaseTorchBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "RedstoneTorchBlock",
-        "getSignal": "RedstoneTorchBlock",
-        "isSignalSource": "RedstoneTorchBlock",
-        "ownSignal": "RedstoneTorchBlock"
-      },
-      "power_queries": {
-        "hasNeighborSignal": [
-          "hasSignal"
-        ]
-      },
       "scheduled_delays": [
         2,
         160
-      ],
-      "owner": "A"
+      ]
     },
     "RedstoneWallTorchBlock": {
       "chain": [
@@ -816,40 +411,16 @@
         "RedstoneTorchBlock",
         "BaseTorchBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "RedstoneTorchBlock",
-        "getSignal": "RedstoneWallTorchBlock",
-        "isSignalSource": "RedstoneTorchBlock",
-        "ownSignal": "RedstoneTorchBlock"
-      },
-      "power_queries": {
-        "hasNeighborSignal": [
-          "hasSignal"
-        ]
-      },
       "scheduled_delays": [
         2,
         160
-      ],
-      "owner": "A"
+      ]
     },
     "RedstoneWireBlock": {
       "chain": [
         "RedstoneWireBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "RedstoneWireBlock",
-        "getSignal": "RedstoneWireBlock",
-        "isSignalSource": "RedstoneWireBlock",
-        "ownSignal": "RedstoneWireBlock"
-      },
-      "power_queries": {
-        "getBlockSignal": [
-          "getBestNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "A"
+      "scheduled_delays": []
     },
     "RepeaterBlock": {
       "chain": [
@@ -857,89 +428,40 @@
         "DiodeBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "DiodeBlock",
-        "getSignal": "DiodeBlock",
-        "isSignalSource": "DiodeBlock",
-        "ownSignal": "DiodeBlock"
-      },
-      "power_queries": {
-        "getAlternateSignal": [
-          "getControlInputSignal"
-        ],
-        "getInputSignal": [
-          "getSignal"
-        ]
-      },
       "scheduled_delays": [
         1,
         "getDelay"
-      ],
-      "owner": "A"
+      ]
     },
     "RespawnAnchorBlock": {
       "chain": [
         "RespawnAnchorBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "RespawnAnchorBlock",
-        "hasAnalogOutputSignal": "RespawnAnchorBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "SculkSensorBlock": {
       "chain": [
         "SculkSensorBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "SculkSensorBlock",
-        "getDirectSignal": "SculkSensorBlock",
-        "hasAnalogOutputSignal": "SculkSensorBlock",
-        "isSignalSource": "SculkSensorBlock",
-        "ownSignal": "SculkSensorBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         10,
         "getActiveTicks"
-      ],
-      "owner": "E1"
+      ]
     },
     "ShelfBlock": {
       "chain": [
         "ShelfBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ShelfBlock",
-        "hasAnalogOutputSignal": "ShelfBlock"
-      },
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "ShulkerBoxBlock": {
       "chain": [
         "ShulkerBoxBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ShulkerBoxBlock",
-        "hasAnalogOutputSignal": "ShulkerBoxBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "SkullBlock": {
       "chain": [
@@ -947,17 +469,7 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "SmokerBlock": {
       "chain": [
@@ -965,90 +477,42 @@
         "AbstractFurnaceBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "AbstractFurnaceBlock",
-        "hasAnalogOutputSignal": "AbstractFurnaceBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "StructureBlock": {
       "chain": [
         "StructureBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "TargetBlock": {
       "chain": [
         "TargetBlock"
       ],
-      "signal_methods": {
-        "isSignalSource": "TargetBlock",
-        "ownSignal": "TargetBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         "iload"
-      ],
-      "owner": "E2"
+      ]
     },
     "TestBlock": {
       "chain": [
         "TestBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "ownSignal": "TestBlock"
-      },
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "TntBlock": {
       "chain": [
         "TntBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ],
-        "onPlace": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "TrapDoorBlock": {
       "chain": [
         "TrapDoorBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "TrappedChestBlock": {
       "chain": [
@@ -1056,31 +520,15 @@
         "ChestBlock",
         "AbstractChestBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ChestBlock",
-        "getDirectSignal": "TrappedChestBlock",
-        "hasAnalogOutputSignal": "ChestBlock",
-        "isSignalSource": "TrappedChestBlock",
-        "ownSignal": "TrappedChestBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "TripWireHookBlock": {
       "chain": [
         "TripWireHookBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "TripWireHookBlock",
-        "isSignalSource": "TripWireHookBlock",
-        "ownSignal": "TripWireHookBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         10
-      ],
-      "owner": "E2"
+      ]
     },
     "WallSkullBlock": {
       "chain": [
@@ -1088,34 +536,14 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringCopperBulbBlock": {
       "chain": [
         "WeatheringCopperBulbBlock",
         "CopperBulbBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CopperBulbBlock",
-        "hasAnalogOutputSignal": "CopperBulbBlock"
-      },
-      "power_queries": {
-        "checkAndFlip": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringCopperChestBlock": {
       "chain": [
@@ -1124,30 +552,14 @@
         "ChestBlock",
         "AbstractChestBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "ChestBlock",
-        "hasAnalogOutputSignal": "ChestBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringCopperDoorBlock": {
       "chain": [
         "WeatheringCopperDoorBlock",
         "DoorBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringCopperGolemStatueBlock": {
       "chain": [
@@ -1155,13 +567,7 @@
         "CopperGolemStatueBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {
-        "getAnalogOutputSignal": "CopperGolemStatueBlock",
-        "hasAnalogOutputSignal": "CopperGolemStatueBlock"
-      },
-      "power_queries": {},
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringCopperTrapDoorBlock": {
       "chain": [
@@ -1169,17 +575,7 @@
         "TrapDoorBlock",
         "HorizontalDirectionalBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WeatheringLightningRodBlock": {
       "chain": [
@@ -1188,32 +584,18 @@
         "RodBlock",
         "DirectionalBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "LightningRodBlock",
-        "isSignalSource": "LightningRodBlock",
-        "ownSignal": "LightningRodBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         8
-      ],
-      "owner": "E2"
+      ]
     },
     "WeightedPressurePlateBlock": {
       "chain": [
         "WeightedPressurePlateBlock",
         "BasePressurePlateBlock"
       ],
-      "signal_methods": {
-        "getDirectSignal": "BasePressurePlateBlock",
-        "isSignalSource": "BasePressurePlateBlock",
-        "ownSignal": "BasePressurePlateBlock"
-      },
-      "power_queries": {},
       "scheduled_delays": [
         "getPressedTime"
-      ],
-      "owner": "E2"
+      ]
     },
     "WitherSkullBlock": {
       "chain": [
@@ -1222,17 +604,7 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     },
     "WitherWallSkullBlock": {
       "chain": [
@@ -1241,17 +613,7 @@
         "AbstractSkullBlock",
         "BaseEntityBlock"
       ],
-      "signal_methods": {},
-      "power_queries": {
-        "getStateForPlacement": [
-          "hasNeighborSignal"
-        ],
-        "neighborChanged": [
-          "hasNeighborSignal"
-        ]
-      },
-      "scheduled_delays": [],
-      "owner": "E2"
+      "scheduled_delays": []
     }
   },
   "blocks": {

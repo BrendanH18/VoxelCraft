@@ -8,8 +8,8 @@ are drawn, whether duplicates are allowed), resolves its
 `#common_smith/level_1` expanded where they appear), and normalizes each
 `data/minecraft/villager_trade` entry with the codec defaults of
 `VillagerTrade.CODEC` (`max_uses` 4, `xp` 1, `reputation_discount` 0,
-counts 1). Only the default data is read; the optional `trade_rebalance`
-data pack is listed by name but not applied, as 26.3 ships it disabled.
+counts 1). Only the default data is read, not the optional `trade_rebalance`
+data pack, which ships disabled.
 
 It also records the enchantment and potion tags the trades draw from, the villager
 schedules (`data/minecraft/timeline/villager_schedule.json`) and constants
@@ -431,14 +431,6 @@ def extract(server, version="26.3"):
                 ]
                 for track, body in schedule["tracks"].items()
             }
-            rebalance = sorted(
-                {
-                    n.split("/villager_trade/", 1)[1].rsplit(".", 1)[0]
-                    for n in jar.namelist()
-                    if n.startswith("data/minecraft/datapacks/trade_rebalance/data/minecraft/villager_trade/")
-                    and n.endswith(".json")
-                }
-            )
             facts = {
                 "reference": f"Java {version} behaviour data only; no artwork",
                 "source": f"official {version} server.jar via tools/extract_java_villager_fixtures.py",
@@ -446,12 +438,8 @@ def extract(server, version="26.3"):
                 "trade_sets": professions,
                 "wandering_trader": {"order": order, "sets": wandering},
                 "trades": {t: trade(jar, t) for t in used},
-                "trade_rebalance_pack_trades": rebalance,
                 "enchantment_tags": {t: resolve_tag(jar, "enchantment", t) for t in ENCHANTMENT_TAGS},
                 "potion_tags": {"tradeable": resolve_tag(jar, "potion", "tradeable")},
-                "item_tags": {
-                    t: resolve_tag(jar, "item", t) for t in ["villager_picks_up", "villager_plantable_seeds"]
-                },
                 "schedule": {"period_ticks": schedule["period_ticks"], "tracks": schedules},
                 "level_xp_thresholds": xp_thresholds(inspect("world.entity.npc.villager.VillagerData")),
                 "gossip_types": gossip_types(inspect("world.entity.ai.gossip.GossipType")),

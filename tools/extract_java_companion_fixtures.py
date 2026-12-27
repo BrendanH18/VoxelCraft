@@ -2,10 +2,9 @@
 """Extract v1.0 Track 6's data facts from the pinned official Java 26.3 artifact.
 
 Reads the item tags the farm animals and companions eat, breed with and
-follow (`cow_food` to `camel_food`, with `#meat` expanded into `wolf_food`),
-the farm animals' entity loot tables (each item with its `set_count` range)
-and the `spawn_overrides` bounding-box kinds and lists of swamp huts,
-monuments, outposts, ancient cities and trial chambers.
+follow (`cow_food` to `camel_food`, with `#meat` expanded into `wolf_food`)
+and the farm animals' entity loot tables (each item with its `set_count`
+range).
 
 Only data files are read; the Java constants the tests also check
 (taming odds, follow and leash distances, the witch's heal goal, bells and
@@ -41,7 +40,6 @@ TAGS = [
     "parrot_poisonous_food",
 ]
 LOOT = ["cow", "pig", "sheep", "chicken", "rabbit"]
-STRUCTURES = ["swamp_hut", "monument", "pillager_outpost", "ancient_city", "trial_chambers"]
 
 
 def strip(name):
@@ -84,17 +82,6 @@ def loot(jar, name):
     return out
 
 
-def overrides(jar, name):
-    data = json.loads(jar.read(f"data/minecraft/worldgen/structure/{name}.json"))
-    out = {}
-    for category, rule in sorted(data["spawn_overrides"].items()):
-        out[category] = {
-            "bounding_box": rule["bounding_box"],
-            "spawns": [strip(s["type"]) for s in rule["spawns"]],
-        }
-    return out
-
-
 def extract(server):
     data = server.read_bytes()
     if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
@@ -105,11 +92,10 @@ def extract(server):
         return {
             "source": {
                 "server_sha1": SERVER_SHA1,
-                "read": "server-26.3.jar data/minecraft: tags/item, loot_table/entities, worldgen/structure",
+                "read": "server-26.3.jar data/minecraft: tags/item, loot_table/entities",
             },
             "tags": {name: tag(jar, name) for name in TAGS},
             "loot": {name: loot(jar, name) for name in LOOT},
-            "spawn_overrides": {name: overrides(jar, name) for name in STRUCTURES},
         }
 
 

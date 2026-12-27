@@ -8,10 +8,7 @@ the stack adds. The data generator's reports list each item's defaults:
     java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar \\
         --reports --output out
     python3 tools/extract_java_item_component_fixtures.py out/reports \\
-        --output tests/fixtures/java/26.3/item_components.json
-
-With `--version 26.4` it reads 26.4's reports and writes
-`tests/fixtures/java/26.4/item_components.json` (the game's table since v1.9).
+        --version 26.4 --output tests/fixtures/java/26.4/item_components.json
 
 For each item the fixture keeps the count and which of the components a
 VoxelCraft stack can carry are among its defaults (setting one of those

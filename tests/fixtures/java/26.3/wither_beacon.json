@@ -260,35 +260,6 @@
       ],
       "type": "minecraft:block"
     },
-    "blocks/potted_wither_rose": {
-      "pools": [
-        {
-          "condition": {
-            "type": "minecraft:survives_explosion"
-          },
-          "entries": [
-            {
-              "name": "minecraft:flower_pot",
-              "type": "minecraft:item"
-            }
-          ],
-          "rolls": 1
-        },
-        {
-          "condition": {
-            "type": "minecraft:survives_explosion"
-          },
-          "entries": [
-            {
-              "name": "minecraft:wither_rose",
-              "type": "minecraft:item"
-            }
-          ],
-          "rolls": 1
-        }
-      ],
-      "type": "minecraft:block"
-    },
     "blocks/skeleton_skull": {
       "pools": [
         {
@@ -302,23 +273,6 @@
                 "type": "minecraft:copy_components"
               },
               "name": "minecraft:skeleton_skull",
-              "type": "minecraft:item"
-            }
-          ],
-          "rolls": 1
-        }
-      ],
-      "type": "minecraft:block"
-    },
-    "blocks/wither_rose": {
-      "pools": [
-        {
-          "condition": {
-            "type": "minecraft:survives_explosion"
-          },
-          "entries": [
-            {
-              "name": "minecraft:wither_rose",
               "type": "minecraft:item"
             }
           ],
@@ -390,76 +344,6 @@
             {
               "name": "minecraft:piglin_head",
               "type": "minecraft:item"
-            }
-          ],
-          "rolls": 1
-        }
-      ],
-      "type": "minecraft:entity"
-    },
-    "charged_creeper/root": {
-      "pools": [
-        {
-          "entries": [
-            {
-              "children": [
-                {
-                  "condition": {
-                    "entity": "this",
-                    "predicate": {
-                      "minecraft:entity_type": "minecraft:piglin"
-                    },
-                    "type": "minecraft:entity_properties"
-                  },
-                  "type": "minecraft:loot_table",
-                  "value": "minecraft:charged_creeper/piglin"
-                },
-                {
-                  "condition": {
-                    "entity": "this",
-                    "predicate": {
-                      "minecraft:entity_type": "minecraft:creeper"
-                    },
-                    "type": "minecraft:entity_properties"
-                  },
-                  "type": "minecraft:loot_table",
-                  "value": "minecraft:charged_creeper/creeper"
-                },
-                {
-                  "condition": {
-                    "entity": "this",
-                    "predicate": {
-                      "minecraft:entity_type": "minecraft:skeleton"
-                    },
-                    "type": "minecraft:entity_properties"
-                  },
-                  "type": "minecraft:loot_table",
-                  "value": "minecraft:charged_creeper/skeleton"
-                },
-                {
-                  "condition": {
-                    "entity": "this",
-                    "predicate": {
-                      "minecraft:entity_type": "minecraft:wither_skeleton"
-                    },
-                    "type": "minecraft:entity_properties"
-                  },
-                  "type": "minecraft:loot_table",
-                  "value": "minecraft:charged_creeper/wither_skeleton"
-                },
-                {
-                  "condition": {
-                    "entity": "this",
-                    "predicate": {
-                      "minecraft:entity_type": "minecraft:zombie"
-                    },
-                    "type": "minecraft:entity_properties"
-                  },
-                  "type": "minecraft:loot_table",
-                  "value": "minecraft:charged_creeper/zombie"
-                }
-              ],
-              "type": "minecraft:alternatives"
             }
           ],
           "rolls": 1
@@ -630,34 +514,6 @@
     "piglin",
     "custom_head"
   ],
-  "recipes": {
-    "beacon": {
-      "key": {
-        "G": "minecraft:glass",
-        "O": "minecraft:obsidian",
-        "S": "minecraft:nether_star"
-      },
-      "pattern": [
-        "GGG",
-        "GSG",
-        "OOO"
-      ],
-      "result": {
-        "id": "minecraft:beacon"
-      },
-      "type": "minecraft:crafting_shaped"
-    },
-    "creeper_banner_pattern": {
-      "ingredients": [
-        "minecraft:paper",
-        "minecraft:creeper_head"
-      ],
-      "result": {
-        "id": "minecraft:creeper_banner_pattern"
-      },
-      "type": "minecraft:crafting_shapeless"
-    }
-  },
   "reference": "Minecraft Java Edition 26.3",
   "server_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
   "sources": [
@@ -668,7 +524,7 @@
     "BeaconBlockEntity (constants, BEACON_EFFECTS, tick, applyEffects), BeaconMenu.PaymentSlot",
     "Items and Blocks static init (head, Nether star, beacon and wither rose properties)",
     "NoteBlockInstrument",
-    "data/minecraft/loot_table, recipe, tags"
+    "data/minecraft/loot_table, tags"
   ],
   "tags": {
     "block": {

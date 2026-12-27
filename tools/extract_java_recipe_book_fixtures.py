@@ -18,8 +18,8 @@ labels from `assets/minecraft/lang/en_us.json`.
 
 Class files are read for constants and for the order of static field and
 string references in their static initializers; no Java code is copied.
-The output is `tests/fixtures/java/26.3/recipe_book.json` (26.4's is
-`tests/fixtures/java/26.4/recipe_book.json`, v1.9 Track 1).
+`--client-only` writes `tests/fixtures/java/26.3/recipe_book.json` and
+`--version 26.4 --server-only` `tests/fixtures/java/26.4/recipe_book.json`.
 """
 
 import argparse
@@ -446,7 +446,7 @@ def verified(path, sha1, version="26.3"):
     return zipfile.ZipFile(io.BytesIO(data))
 
 
-def extract(server_path, client_path, version="26.3", server_only=False):
+def extract(server_path, client_path, version="26.3", only=None):
     server_sha1, client_sha1 = SERVERS[version], CLIENTS[version]
     bundler = verified(server_path, server_sha1, version)
     jar = zipfile.ZipFile(io.BytesIO(bundler.read(f"META-INF/versions/{version}/server-{version}.jar")))
@@ -459,28 +459,8 @@ def extract(server_path, client_path, version="26.3", server_only=False):
     recipes, special, unlocks, item_tags, without = server_facts(jar)
     # v1.9 Track 1: 26.4's book is taken for its recipes and unlocks only;
     # its screen's classes changed, and the 26.3 fixture keeps the layout.
-    facts = {} if server_only else client_facts(client, items)
-    return {
-        "reference": f"Minecraft Java Edition {version}",
-        "server_source": f"https://piston-data.mojang.com/v1/objects/{server_sha1}/server.jar",
-        "server_sha1": server_sha1,
-        "client_source": f"https://piston-data.mojang.com/v1/objects/{client_sha1}/client.jar",
-        "client_sha1": client_sha1,
-        "sources": [
-            f"{RECIPES}*.json (type, category, group, show_notification)",
-            f"{ADVANCEMENTS}**/*.json (criteria and rewards)",
-            f"{TAGS}*.json (tags the criteria name, expanded)",
-            *(
-                []
-                if server_only
-                else [
-                    "client classes: recipe book components, furnace screens, SearchRecipeBookCategory, "
-                    "RecipeBookCategories, RecipeBookSettings$TypeSettings, RecipeToast",
-                    "assets/minecraft/lang/en_us.json",
-                ]
-            ),
-        ],
-        **facts,
+    screen = {} if only == "server" else client_facts(client, items)
+    book = {
         "counts": {
             "learnable": len(recipes),
             "special": len(special),
@@ -492,6 +472,35 @@ def extract(server_path, client_path, version="26.3", server_only=False):
         "item_tags": item_tags,
         "learnable": recipes,
         "unlocks": dict(sorted(unlocks.items())),
+    }
+    return {
+        "reference": f"Minecraft Java Edition {version}",
+        "server_source": f"https://piston-data.mojang.com/v1/objects/{server_sha1}/server.jar",
+        "server_sha1": server_sha1,
+        "client_source": f"https://piston-data.mojang.com/v1/objects/{client_sha1}/client.jar",
+        "client_sha1": client_sha1,
+        "sources": [
+            *(
+                []
+                if only == "client"
+                else [
+                    f"{RECIPES}*.json (type, category, group, show_notification)",
+                    f"{ADVANCEMENTS}**/*.json (criteria and rewards)",
+                    f"{TAGS}*.json (tags the criteria name, expanded)",
+                ]
+            ),
+            *(
+                []
+                if only == "server"
+                else [
+                    "client classes: recipe book components, furnace screens, SearchRecipeBookCategory, "
+                    "RecipeBookCategories, RecipeBookSettings$TypeSettings, RecipeToast",
+                    "assets/minecraft/lang/en_us.json",
+                ]
+            ),
+        ],
+        **screen,
+        **({} if only == "client" else book),
     }
 
 
@@ -522,15 +531,25 @@ def main():
     parser.add_argument("server", type=Path, help="the official server.jar (bundler) of --version")
     parser.add_argument("client", type=Path, help="the official client.jar of --version")
     parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
-    parser.add_argument(
+    half = parser.add_mutually_exclusive_group()
+    half.add_argument(
         "--server-only",
-        action="store_true",
+        action="store_const",
+        const="server",
+        dest="only",
         help="only the recipes, unlocks and tags (the server jar's facts); no screen layout",
+    )
+    half.add_argument(
+        "--client-only",
+        action="store_const",
+        const="client",
+        dest="only",
+        help="only the screen's categories, tabs, labels and constants (the client jar's facts)",
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        fixture = extract(args.server, args.client, args.version, args.server_only)
+        fixture = extract(args.server, args.client, args.version, args.only)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)

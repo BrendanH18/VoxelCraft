@@ -137,7 +137,6 @@ def extract(server, client):
             "client assets/minecraft/lang/en_us.json (death.attack.*, death.fell.*)",
         ],
         "damage_types": [types[n] for n in sorted(types)],
-        "tags": tags,
         "protection": protections,
         "death_messages": messages,
     }

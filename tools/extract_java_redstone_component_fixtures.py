@@ -9,9 +9,8 @@ reads power through a `SignalGetter` query (`hasNeighborSignal`,
 block the fixture records the class that `Blocks.<clinit>` constructs (from
 the registration's factory lambda, evaluated with `java_block_properties`),
 the integer constructor arguments (button press ticks, weighted plate
-maximum), which signal methods its hierarchy overrides and where, which
-methods query power, and the literal delays its hierarchy passes to
-`scheduleTick`. A few behaviour constants the game checks (the daylight
+maximum), whether its hierarchy overrides the signal methods and reads
+power, and the literal delays its hierarchy passes to `scheduleTick`. A few behaviour constants the game checks (the daylight
 detector's sample period and sun easing, the lightning rod's pulse, the
 copper bulb's absence of a scheduled tick) are asserted and recorded.
 
@@ -57,29 +56,6 @@ QUERY_OWNERS = (
     "net/minecraft/world/level/LevelReader",
     "net/minecraft/world/level/LevelAccessor",
 )
-# Which v0.17 track owns each class's behaviour. Everything else is E2's.
-OWNERS = {
-    "RedstoneWireBlock": "A",
-    "DiodeBlock": "A",
-    "RepeaterBlock": "A",
-    "ComparatorBlock": "A",
-    "RedstoneTorchBlock": "A",
-    "RedstoneWallTorchBlock": "A",
-    "PistonBaseBlock": "B",
-    "MovingPistonBlock": "B",
-    "PistonHeadBlock": "B",
-    "CrafterBlock": "C1",
-    "DispenserBlock": "C2",
-    "DropperBlock": "C2",
-    "HopperBlock": "C2",
-    "BaseRailBlock": "D1",
-    "RailBlock": "D1",
-    "PoweredRailBlock": "D1",
-    "DetectorRailBlock": "D1",
-    "SculkSensorBlock": "E1",
-    "CalibratedSculkSensorBlock": "E1",
-    "SculkShriekerBlock": "E1",
-}
 
 
 class Factory:
@@ -307,25 +283,18 @@ def extract(server):
         for name in interpreter.registered:
             cls, ints = constructed(interpreter, interpreter.factories[name])
             chain = hierarchy.chain(cls)
-            overrides, queries, delays = {}, {}, set()
+            overrides, reads_power, delays = set(), False, set()
             for member in chain:
                 _, declared, member_queries, member_delays = hierarchy.info(member)
-                for method in SIGNAL_METHODS:
-                    if method in declared:
-                        overrides.setdefault(method, short(member))
-                for method, calls in member_queries.items():
-                    queries.setdefault(method, set()).update(calls)
+                overrides |= declared.intersection(SIGNAL_METHODS)
+                reads_power |= bool(member_queries)
                 delays |= member_delays
-            if not overrides and not queries:
+            if not overrides and not reads_power:
                 continue
             leaf = short(cls)
-            owner = next((OWNERS[short(m)] for m in chain if short(m) in OWNERS), "E2")
             classes[leaf] = {
                 "chain": [short(m) for m in chain],
-                "signal_methods": dict(sorted(overrides.items())),
-                "power_queries": {m: sorted(q) for m, q in sorted(queries.items())},
                 "scheduled_delays": sorted(delays, key=lambda d: (isinstance(d, str), str(d).zfill(4))),
-                "owner": owner,
             }
             blocks[name] = {"class": leaf, "constructor_ints": ints}
             # The derived rule columns the game compares.
@@ -333,7 +302,7 @@ def extract(server):
             entry["signal_source"] = "isSignalSource" in overrides
             entry["strong"] = "getDirectSignal" in overrides
             entry["analog"] = "hasAnalogOutputSignal" in overrides
-            entry["reads_power"] = bool(queries)
+            entry["reads_power"] = reads_power
         if not blocks:
             raise ValueError("no redstone components found")
         result = {

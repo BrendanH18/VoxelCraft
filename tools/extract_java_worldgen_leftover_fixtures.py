@@ -11,12 +11,7 @@ Reads the pinned official Java 26.4 server artifact and writes:
   its size, the containers, campfires, lanterns and straw bed halves it
   holds, the tree pools its connectors name (with counts), and its
   cushions' colours in the template's entity order; the tent and camp
-  pools' elements and weights and the tree pools' features;
-- `outpost`: the sizes of `pillager_outpost/base_plate` and the
-  watchtowers;
-- `features`: the 26.4 placed and configured forms of the cactus, lily
-  pad, forest rock and fallen tree features, and the block and fluid tags
-  they test.
+  pools' elements and weights and the tree pools' features.
 
 Facts only (names, sizes, counts and positions): no Mojang template,
 texture or code is copied.
@@ -40,33 +35,7 @@ SERVER_SHA1 = "61082a6d523bb729ae1e775a0c3c74bdee576c27"
 VERSION = "26.4"
 STRUCTURES = "data/minecraft/structure/"
 WORLDGEN = "data/minecraft/worldgen/"
-TAGS = "data/minecraft/tags/"
 
-PLACED = [
-    "patch_cactus_desert",
-    "patch_cactus_decorated",
-    "patch_waterlily",
-    "forest_rock",
-    "fallen_oak_tree",
-    "fallen_birch_tree",
-    "fallen_super_birch_tree",
-    "fallen_spruce_tree",
-    "fallen_jungle_tree",
-]
-CONFIGURED = ["cactus", "waterlily", "forest_rock", "fallen_oak_tree"]
-BLOCK_TAGS = [
-    "supports_lily_pad",
-    "supports_cactus",
-    "sand",
-    "forest_rock_can_place_on",
-    "substrate_overworld",
-    "dirt",
-    "mud",
-    "moss_blocks",
-    "grass_blocks",
-    "base_stone_overworld",
-]
-FLUID_TAGS = ["supports_lily_pad"]
 KEPT = ("chest", "barrel", "campfire", "lantern", "straw_bed")
 
 
@@ -168,21 +137,6 @@ def extract(server):
     for entry in structure_set["structures"]:
         s = entry["structure"].removeprefix("minecraft:")
         structures[s] = js(f"{WORLDGEN}structure/{s}.json")
-    outpost = {
-        n: template(n)["size"]
-        for n in names
-        if n.startswith("pillager_outpost/") and ("base_plate" in n or "watchtower" in n)
-    }
-
-    def tag(kind, t):
-        return [v.removeprefix("minecraft:") for v in js(f"{TAGS}{kind}/{t}.json")["values"]]
-
-    features = {
-        "placed": {p: js(f"{WORLDGEN}placed_feature/{p}.json") for p in PLACED},
-        "configured": {c: js(f"{WORLDGEN}feature/{c}.json") for c in CONFIGURED},
-        "block_tags": {t: tag("block", t) for t in BLOCK_TAGS},
-        "fluid_tags": {t: tag("fluid", t) for t in FLUID_TAGS},
-    }
     return {
         "version": VERSION,
         "server_sha1": SERVER_SHA1,
@@ -194,8 +148,6 @@ def extract(server):
             "pools": pools,
             "templates": camps,
         },
-        "outpost": outpost,
-        "features": features,
     }
 
 

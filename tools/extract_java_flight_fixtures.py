@@ -58,11 +58,7 @@ RECIPES = ["firework_rocket", "firework_rocket_simple", "firework_star", "firewo
     c + "_shulker_box" for c in COLOURS
 ]
 TAGS = [
-    "block/shulker_boxes",
     "item/shulker_boxes",
-    "block/can_glide_through",
-    "item/enchantable/durability",
-    "item/enchantable/equippable",
     "item/skulls",
 ]
 

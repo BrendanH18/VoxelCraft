@@ -1,16 +1,6 @@
 {
   "source": "client-26.3.jar data/minecraft; javap server-26.3-classes.jar MushroomCow, AbstractCow, Bat, FlowerBlock, Blocks, EyeblossomBlock",
   "data": {
-    "tags/block/mooshrooms_spawnable_on": {
-      "values": [
-        "minecraft:mycelium"
-      ]
-    },
-    "tags/block/bats_spawnable_on": {
-      "values": [
-        "#minecraft:base_stone_overworld"
-      ]
-    },
     "loot_table/entities/mooshroom": {
       "type": "minecraft:entity",
       "pools": [
@@ -106,40 +96,6 @@
         }
       ],
       "random_sequence": "minecraft:entities/mooshroom"
-    },
-    "loot_table/entities/bat": {
-      "type": "minecraft:entity",
-      "random_sequence": "minecraft:entities/bat"
-    },
-    "loot_table/shearing/mooshroom/red": {
-      "type": "minecraft:shearing",
-      "pools": [
-        {
-          "entries": [
-            {
-              "type": "minecraft:item",
-              "name": "minecraft:red_mushroom"
-            }
-          ],
-          "rolls": 5
-        }
-      ],
-      "random_sequence": "minecraft:shearing/mooshroom/red"
-    },
-    "loot_table/shearing/mooshroom/brown": {
-      "type": "minecraft:shearing",
-      "pools": [
-        {
-          "entries": [
-            {
-              "type": "minecraft:item",
-              "name": "minecraft:brown_mushroom"
-            }
-          ],
-          "rolls": 5
-        }
-      ],
-      "random_sequence": "minecraft:shearing/mooshroom/brown"
     }
   },
   "flowers": [

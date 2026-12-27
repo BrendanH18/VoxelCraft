@@ -6,10 +6,10 @@ and its bundled libraries and runs it after `Bootstrap.bootStrap()`: it
 reports every item whose dispense behaviour `DispenserBlock.getDispenseMethod`
 resolves to something other than the plain drop (the `DispenseItemBehavior`
 bootstrap registry first, then the equippable, sulfur-cube and spawn-egg
-fallbacks), each projectile item's `DispenseConfig`, the boat widths the
-boat behaviour spaces by, `Hopper.SUCK_AABB`, and every container block's
-slots per face with the probe items it accepts and gives up through each
-face. From the jar's data it adds the tags those behaviours test. Needs
+fallbacks), each projectile item's `DispenseConfig`,
+`Hopper.SUCK_AABB`, and every container block's slots per face with the
+probe items it accepts and gives up through each face. From the jar's data
+it adds the entity tags those behaviours test. Needs
 `javac` and `java` (JDK 25) on `PATH`. Never reads VoxelCraft source;
 nothing decompiled or copied is written.
 """
@@ -57,8 +57,6 @@ NAMED = {
     "SulfurCubeBlockDispenseItemBehavior": "sulfur_cube_block",
     "SpawnEggItemBehavior": "spawn_egg",
 }
-ITEM_TAGS = ("sulfur_cube_swallowable", "furnace_fuel_bottom_takeable", "bookshelf_books")
-BLOCK_TAGS = ("does_not_block_hoppers", "convertible_to_mud", "beehives", "rails")
 ENTITY_TAGS = ("can_equip_saddle", "can_equip_harness", "can_wear_horse_armor", "can_wear_nautilus_armor")
 # `BrewingStandBlockEntity.canPlaceItem` asks the level's recipes for slots
 # 0-3, so the oracle's level-less stand accepts nothing there.
@@ -123,8 +121,8 @@ def behaviour_name(raw):
 
 
 def parse(lines):
-    items, projectiles, boats, containers = [], {}, {}, []
-    summary = hopper = None
+    items, projectiles, containers = [], {}, []
+    hopper = None
     for line in lines:
         kind = line.pop("type")
         if kind == "item":
@@ -133,17 +131,13 @@ def parse(lines):
         elif kind == "projectile":
             item = line.pop("item")
             projectiles[item] = line
-        elif kind == "boat":
-            boats[line["entity"]] = line["width"]
         elif kind == "container":
             containers.append(line)
-        elif kind == "summary":
-            summary = line
         elif kind == "hopper":
             hopper = line
-    if summary is None or hopper is None or len(items) < 100 or len(containers) < 20:
+    if hopper is None or len(items) < 100 or len(containers) < 20:
         raise ValueError("unexpected harness output")
-    return items, projectiles, boats, containers, summary, hopper
+    return items, projectiles, containers, hopper
 
 
 def compress_faces(faces):
@@ -186,10 +180,8 @@ def extract(server_path):
         raise ValueError("not the pinned official Java 26.3 server artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
         inner = bundle.read("META-INF/versions/26.3/server-26.3.jar")
-        items, projectiles, boats, containers, summary, hopper = parse(run_harness(bundle, inner))
+        items, projectiles, containers, hopper = parse(run_harness(bundle, inner))
     with zipfile.ZipFile(io.BytesIO(inner)) as jar:
-        item_tags = {name: expand(jar, "item", name) for name in ITEM_TAGS}
-        block_tags = {name: expand(jar, "block", name) for name in BLOCK_TAGS}
         entity_tags = {name: expand(jar, "entity_type", name) for name in ENTITY_TAGS}
     return {
         "reference": "Minecraft Java Edition 26.3",
@@ -199,23 +191,16 @@ def extract(server_path):
             "DispenserBlock.DISPENSER_REGISTRY (filled by DispenseItemBehavior.bootStrap) and "
             "DispenserBlock.getDefaultDispenseMethod for every item in BuiltInRegistries.ITEM",
             "ProjectileItem.createDispenseConfig for each ProjectileDispenseBehavior item, evaluated for every facing",
-            "EntityType.getWidth for the boats BoatDispenseItemBehavior places",
             "Hopper.SUCK_AABB",
             "every block whose block entity is a Container (or a WorldlyContainerHolder): "
             "WorldlyContainer.getSlotsForFace, Container.canPlaceItem with canPlaceItemThroughFace, "
             "Container.canTakeItem (into an empty five-slot container) with canTakeItemThroughFace",
-            "data/minecraft/tags/item/{" + ",".join(ITEM_TAGS) + "}.json",
-            "data/minecraft/tags/block/{" + ",".join(BLOCK_TAGS) + "}.json",
             "data/minecraft/tags/entity_type/{" + ",".join(ENTITY_TAGS) + "}.json",
         ],
-        "summary": {"plain_items": summary["plain_items"], "registry_size": summary["registry_size"]},
         "items": sorted(items, key=lambda i: i["item"]),
         "projectiles": projectiles,
-        "boat_widths": boats,
         "hopper_suck_aabb": hopper["suck_aabb"],
         "containers": group_containers(containers),
-        "item_tags": item_tags,
-        "block_tags": block_tags,
         "entity_type_tags": entity_tags,
     }
 

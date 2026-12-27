@@ -1,8 +1,7 @@
 //! Java's mob effect registry (`MobEffects`, `MobEffectCategory`, en_us
 //! `effect.minecraft.*`) against [`Effect`], from the fixture
 //! `tools/extract_java_effect_fixtures.py` extracts from the official jars:
-//! 26.4's since v1.9 Track 3 registered Freezing (26.3's stays in
-//! `fixtures/java/26.3/`).
+//! 26.4's, since v1.9 Track 3 registered Freezing.
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};

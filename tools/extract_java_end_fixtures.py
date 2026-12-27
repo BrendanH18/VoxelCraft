@@ -8,13 +8,7 @@ Reads, from the official bundler's inner `server-26.3.jar`:
   (structure blocks in `DATA` mode: the marker name and its position) and the
   block names it uses. No block layout is copied; VoxelCraft draws its own
   pieces (fidelity exception FE-02);
-- the `end_city` structure, the `end_cities` structure set and the
-  `has_structure/end_city` biome tag;
-- the End biomes' feature lists, the `chorus_plant` placed feature and the
-  `supports_chorus_plant` / `supports_chorus_flower` block tags;
-- the loot tables `chests/end_city_treasure`, `entities/shulker` and the
-  blocks of the track;
-- the recipes making purpur, End rods and popped chorus fruit;
+- the `end_cities` structure set and the loot table `entities/shulker`;
 - the static constants of `Shulker`, `ShulkerBullet`, `ChorusFlowerBlock`,
   `EndCityPieces` and `EndCityStructure` (read with `javap -constants`), the
   shulker's attributes from `Shulker.createAttributes` and the bullet's
@@ -39,27 +33,6 @@ from javap_util import constants, javap
 SERVER_SHA1 = "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c"
 INNER = "META-INF/versions/26.3/server-26.3.jar"
 DATA = "data/minecraft/"
-RECIPES = [
-    "purpur_block",
-    "purpur_pillar",
-    "purpur_slab",
-    "purpur_stairs",
-    "purpur_pillar_from_purpur_block_stonecutting",
-    "purpur_slab_from_purpur_block_stonecutting",
-    "purpur_stairs_from_purpur_block_stonecutting",
-    "end_rod",
-    "popped_chorus_fruit",
-]
-BLOCK_LOOT = [
-    "purpur_block",
-    "purpur_pillar",
-    "purpur_slab",
-    "purpur_stairs",
-    "end_rod",
-    "chorus_plant",
-    "chorus_flower",
-]
-END_BIOMES = ["the_end", "end_highlands", "end_midlands", "small_end_islands", "end_barrens"]
 CLASSES = {
     "shulker": "world.entity.monster.Shulker",
     "shulker_bullet": "world.entity.projectile.ShulkerBullet",
@@ -230,14 +203,8 @@ def extract(server):
         "note": "Template sizes, markers and block names only; no layout is copied (FE-02).",
         "sources": [
             "data/minecraft/structure/end_city/*.nbt (size, DATA structure blocks, block names)",
-            "data/minecraft/worldgen/structure/end_city.json",
             "data/minecraft/worldgen/structure_set/end_cities.json",
-            "data/minecraft/tags/worldgen/biome/has_structure/end_city.json",
-            "data/minecraft/worldgen/biome/{the_end,end_highlands,end_midlands,small_end_islands,end_barrens}.json",
-            "data/minecraft/worldgen/placed_feature/chorus_plant.json",
-            "data/minecraft/tags/block/supports_chorus_{plant,flower}.json",
-            "data/minecraft/loot_table/{chests/end_city_treasure,entities/shulker,blocks/*}.json",
-            "data/minecraft/recipe/{purpur_*,end_rod,popped_chorus_fruit}.json",
+            "data/minecraft/loot_table/entities/shulker.json",
             "net.minecraft.world.entity.monster.Shulker (constants, createAttributes, COVERED_ARMOR_MODIFIER)",
             "net.minecraft.world.entity.projectile.ShulkerBullet (constants, onHitEntity)",
             "net.minecraft.world.level.block.ChorusFlowerBlock, EndCityPieces, EndCityStructure, "
@@ -257,19 +224,8 @@ def extract(server):
             if name.startswith(DATA + "structure/end_city/") and name.endswith(".nbt"):
                 templates[Path(name).stem] = template(jar.read(name))
         out["templates"] = templates
-        out["structure"] = read("worldgen/structure/end_city")
         out["structure_set"] = read("worldgen/structure_set/end_cities")
-        out["biome_tag"] = read("tags/worldgen/biome/has_structure/end_city")["values"]
-        out["biome_features"] = {b: read("worldgen/biome/" + b)["features"] for b in END_BIOMES}
-        out["chorus_plant_feature"] = read("worldgen/placed_feature/chorus_plant")
-        out["supports_chorus_plant"] = read("tags/block/supports_chorus_plant")["values"]
-        out["supports_chorus_flower"] = read("tags/block/supports_chorus_flower")["values"]
-        out["loot_tables"] = {
-            "chests/end_city_treasure": read("loot_table/chests/end_city_treasure"),
-            "entities/shulker": read("loot_table/entities/shulker"),
-            **{"blocks/" + b: read("loot_table/blocks/" + b) for b in BLOCK_LOOT},
-        }
-        out["recipes"] = {r: read("recipe/" + r) for r in RECIPES}
+        out["loot_tables"] = {"entities/shulker": read("loot_table/entities/shulker")}
     return out
 
 

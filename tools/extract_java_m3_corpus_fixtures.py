@@ -48,23 +48,6 @@ def listed(jar, folder):
     )
 
 
-def structure(raw):
-    """A structure's placement-relevant fields."""
-    biomes = raw["biomes"]
-    if isinstance(biomes, str):
-        biomes = biomes.replace("#minecraft:", "#")
-    out = {"type": raw["type"], "biomes": biomes, "step": raw["step"]}
-    out["terrain_adaptation"] = raw.get("terrain_adaptation", "none")
-    out["spawn_overrides"] = {
-        category: {
-            "bounding_box": o["bounding_box"],
-            "spawns": sorted(s["type"] for s in o["spawns"]),
-        }
-        for category, o in raw.get("spawn_overrides", {}).items()
-    }
-    return out
-
-
 def extract(server):
     data = server.read_bytes()
     if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
@@ -83,7 +66,7 @@ def extract(server):
                 "placement": raw["placement"],
                 "structures": [[s["structure"], s["weight"]] for s in raw["structures"]],
             }
-        structures = {name: structure(read("worldgen/structure/" + name)) for name in listed(jar, "worldgen/structure")}
+        structures = set(listed(jar, "worldgen/structure"))
         for name, s in sets.items():
             for member, _ in s["structures"]:
                 if member not in structures:
@@ -104,13 +87,12 @@ def extract(server):
             "server_sha1": SERVER_SHA1,
             "sources": [
                 "data/minecraft/worldgen/structure_set/*.json",
-                "data/minecraft/worldgen/structure/*.json",
+                "data/minecraft/worldgen/structure/*.json (names only)",
                 "data/minecraft/worldgen/placed_feature/{" + ",".join(FEATURES) + "}.json",
                 "data/minecraft/loot_table/{chests,barrels,dispensers,pots}/**.json (names only)",
             ],
         },
         "structure_sets": sets,
-        "structures": structures,
         "placed_features": features,
         "chest_loot_tables": chests,
         "other_container_loot_tables": others,
