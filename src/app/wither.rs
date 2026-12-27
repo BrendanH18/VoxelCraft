@@ -86,8 +86,8 @@ impl Game {
         if self.unattended || self.arrival.is_none() {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
-                    bot.agent.session.player.vel += push;
+                    let damage = self.difficulty.mob_damage(damage);
+                    bot.agent.hurt_blast(damage, cause, center, push, &mut self.mobs.entities);
                 }
             }
         }

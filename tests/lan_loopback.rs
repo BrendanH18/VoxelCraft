@@ -66,6 +66,38 @@ fn the_harness_releases_a_seat_before_reusing_an_id_and_before_travel() {
 }
 
 #[test]
+fn a_held_shield_stops_an_anchor_blast_on_the_headless_host() {
+    use voxelcraft::agent::Command;
+    use voxelcraft::session::{hands::SHIELD_DELAY, stats::Custom};
+    use voxelcraft::{inventory::Stack, item::Item, lan::Input, world::utilities::respawn_anchor};
+
+    let mut host = fixture();
+    let mut client = Connection::connect(host.address(), "Alex").unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chunk { pos, .. } if pos == IVec3::new(0, 4, 0)));
+    let a = host.players.get_mut("Alex").unwrap();
+    a.set_mode(GameMode::Survival);
+    a.player.pos = DVec3::new(8.5, 151.0, 8.5);
+    a.inventory.slots[1] = Some(Stack::new(Item::SHIELD, 1));
+    let anchor = IVec3::new(12, 152, 8);
+    assert!(host.world.set_block(anchor, respawn_anchor(1)));
+    client.send(Packet::Input(Input { sequence: 1, selected: 1, buttons: 16, ..Default::default() })).unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::State(s) if s["sequence"] == 1));
+    for _ in 0..SHIELD_DELAY {
+        host.step().unwrap();
+    }
+    let a = host.players.get_mut("Alex").unwrap();
+    assert!(a.blocking());
+    a.execute(Command::Place, &mut host.world, &mut host.entities, &[]).unwrap();
+    assert_eq!(host.world.get_block(anchor), Some(Block::AIR));
+    host.step().unwrap();
+    let a = &host.players["Alex"];
+    assert_eq!(a.vitals.health, 20.0);
+    assert!(a.stats.get(Custom::DamageBlockedByShield) > 200, "the blast would have been lethal");
+    assert!(a.inventory.get(1).unwrap().damage > 20);
+    assert!(a.player.vel.x < 0.0);
+}
+
+#[test]
 fn the_first_debug_stick_swing_uses_the_slot_and_aim_in_the_same_packet() {
     use voxelcraft::{inventory::Stack, item::Item, lan::Input};
     let mut host = fixture();

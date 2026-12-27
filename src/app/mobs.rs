@@ -2338,15 +2338,14 @@ impl Game {
         }
         for bot in self.agents.players.values_mut().filter(|b| b.active && !b.follows_host) {
             if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
-                let taken =
-                    bot.agent.hurt(self.difficulty.mob_damage(damage), cause, DVec3::ZERO, &mut self.mobs.entities);
+                let damage = self.difficulty.mob_damage(damage);
+                let taken = bot.agent.hurt_blast(damage, cause, center, push, &mut self.mobs.entities);
                 if taken > 0.0
                     && let Some(uid) = blamed
                 {
                     self.mobs.entities.mob_hurt_player(bot.id, uid);
                     self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                 }
-                bot.agent.session.player.vel += push;
                 bot.agent.session.blown_by("explosion");
             }
         }

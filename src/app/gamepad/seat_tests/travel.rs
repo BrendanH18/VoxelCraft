@@ -96,6 +96,52 @@ impl Couch {
 }
 
 #[test]
+fn a_wither_blast_reaches_the_seat_and_cli_shields_in_their_own_level() {
+    use voxelcraft::session::{hands::SHIELD_DELAY, stats::Custom};
+    use voxelcraft::simulation::difficulty::Difficulty;
+
+    let mut c = Couch::travelling("away-blast");
+    c.difficulty = Difficulty::Normal;
+    c.session.set_mode(GameMode::Survival);
+    c.cli("observe");
+    for name in [SEAT, CLI] {
+        c.send_to_nether(name);
+        c.with_player_level(name, |g| {
+            let a = &mut g.agents.players.get_mut(name).unwrap().agent;
+            a.set_mode(GameMode::Survival);
+            a.player.yaw = 0.0;
+            a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+        })
+        .unwrap();
+    }
+    c.press_pad(false, true);
+    let ticks = SHIELD_DELAY + 1;
+    let reply = start_cli_request(&mut c, &format!("block {ticks}"));
+    c.with_player_level(SEAT, |g| {
+        for _ in 0..ticks {
+            g.drive_pads(0.05);
+            g.tick_agents();
+        }
+        for name in [SEAT, CLI] {
+            assert!(g.agents.players[name].agent.blocking(), "{name}");
+        }
+        let center = FEET + DVec3::X * 2.0;
+        g.wither_explode(center, 2.0, false, None, false);
+        assert_eq!([SEAT, CLI].map(|name| g.agents.players[name].agent.vitals.health), [20.0; 2]);
+        for name in [SEAT, CLI] {
+            let a = &g.agents.players[name].agent;
+            assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 115, "{name}");
+            assert_eq!(a.inventory.offhand.unwrap().damage, 12, "{name}");
+            assert!(a.player.vel.x < 0.0, "{name}");
+        }
+    })
+    .unwrap();
+    assert_eq!(reply()["ok"], true);
+    assert_eq!(c.session.vitals.health, 20.0);
+    assert_eq!(c.session.player.vel, DVec3::ZERO);
+}
+
+#[test]
 fn presses_look_container_and_dialog_go_to_the_seats_level() {
     let mut c = Couch::travelling("away-input");
     c.send_to_nether(SEAT);

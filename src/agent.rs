@@ -1727,10 +1727,11 @@ impl Agent {
         (if worn { landed } else { 0.0 }, taken)
     }
 
-    /// Damage from a mob, arrow, explosion or the world, through armor
+    /// Damage from a mob, arrow or the world, through armor
     /// unless its type is `#bypasses_armor`. Knockback only lands
     /// with damage (hurt immunity also stops repeated shoves), and a survival
-    /// agent killed this way drops everything. Returns the damage taken.
+    /// agent killed this way drops everything. Blasts use [`Self::hurt_blast`].
+    /// Returns the damage taken.
     pub fn hurt(&mut self, amount: f32, cause: impl Into<Cause>, knockback: DVec3, entities: &mut Entities) -> f32 {
         let cause = cause.into();
         let mut amount = amount;
@@ -1743,6 +1744,28 @@ impl Agent {
             amount = left;
         }
         self.hurt_through(amount, cause, true, knockback, None, entities)
+    }
+
+    /// A blast checks the shield against its center even when there's no push.
+    /// [`PlayerSession::blast`](crate::session::PlayerSession::blast) already
+    /// applied explosion knockback resistance. Its push lands once, even
+    /// through a full block or the hurt cooldown.
+    pub fn hurt_blast(
+        &mut self,
+        amount: f32,
+        cause: Cause,
+        center: DVec3,
+        push: DVec3,
+        entities: &mut Entities,
+    ) -> f32 {
+        let toward = center - self.session.player.pos;
+        let left = self.shielded(amount, cause, toward, entities).unwrap_or(amount);
+        let taken = if left > 0.0 { self.hurt_through(left, cause, true, DVec3::ZERO, None, entities) } else { 0.0 };
+        if taken > 0.0 {
+            self.session.player.hurt_from(push);
+        }
+        self.session.player.vel += push;
+        taken
     }
 
     /// A raised shield facing `toward` (horizontally, from this agent to the
@@ -2392,6 +2415,28 @@ mod tests {
         assert!(bare.inventory.get(0).is_none());
         assert_eq!(entities.items.iter().map(|i| i.stack.count).sum::<u8>(), 2);
     }
+
+    #[test]
+    fn a_partial_blast_block_precedes_resistance_and_the_push_survives_hurt_immunity() {
+        use crate::session::stats::Custom;
+
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::ZERO);
+        let shield = r#"shield[blocks_attacks={damage_reductions:[{type:"explosion",base:0,factor:0.5}]}]"#;
+        a.inventory.offhand = Some(item_argument::parse(shield).unwrap());
+        assert!(a.start_blocking(0));
+        a.vitals.apply_effect(Effect::Resistance, 0, 200);
+        let push = DVec3::new(-6.0, 5.0, 0.0);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, DVec3::X, push, &mut entities), 4.0);
+        assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 50);
+        assert_eq!(a.stats.get(Custom::DamageResisted), 10);
+        assert_eq!(a.inventory.offhand.unwrap().damage, 5);
+        assert_eq!(a.player.vel, push);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, DVec3::X, push, &mut entities), 0.0);
+        assert_eq!(a.vitals.health, 16.0);
+        assert_eq!(a.player.vel, 2.0 * push);
+    }
+
     #[test]
     fn device_hands_keep_a_raised_shield_up() {
         let mut world = world();

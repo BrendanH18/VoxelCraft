@@ -304,6 +304,79 @@ fn alex(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
     &mut host.agents.players.get_mut(GUEST).unwrap().agent.session
 }
 
+#[test]
+fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
+    use voxelcraft::combat_cues::Cue;
+    use voxelcraft::entity::trident::Owner;
+    use voxelcraft::session::hands::SHIELD_DELAY;
+    use voxelcraft::simulation::difficulty::Difficulty;
+
+    let (dir, mut host, mut guest) = desktop("blast-shield");
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    host.difficulty = Difficulty::Easy;
+    let center = AT + DVec3::X * 2.0;
+    let shield = Stack::new(Item::SHIELD, 1);
+    // Both face east. Only Alex faces the blast between them.
+    host.body.actions.selected = 0;
+    host.agents.players.get_mut(GUEST).unwrap().agent.selected = 3;
+    for (s, slot, pos) in [
+        (&mut host.session, 0, center + DVec3::X * 2.0),
+        (&mut host.agents.players.get_mut(GUEST).unwrap().agent.session, 3, AT),
+    ] {
+        s.set_mode(GameMode::Survival);
+        (s.player.pos, s.player.vel, s.player.yaw) = (pos, DVec3::ZERO, 0.0);
+        s.inventory.slots[slot] = Some(shield);
+        assert!(s.start_blocking(slot));
+        for _ in 0..SHIELD_DELAY {
+            s.tick_blocking(slot, true);
+        }
+        assert!(s.blocking());
+    }
+    let (_, push) = session(&host, GUEST).blast(&host.world, center, 2.0).unwrap();
+    assert!(push.x < 0.0);
+    let attacker = Some(Owner::Mob(7));
+    host.explode(center, 2.0, Cause::TNT.by(attacker), false);
+    // 11.5 before difficulty, 6.75 on Easy.
+    let s = &host.agents.players[GUEST].agent.session;
+    assert_eq!(s.vitals.health, 20.0);
+    assert_eq!(s.vitals.kill_credit(), None);
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 68);
+    assert_eq!(s.inventory.get(3).unwrap().damage, 7);
+    assert_eq!(s.player.vel, push, "blocking still takes the blast push, once");
+    assert_eq!(s.player.animation.hurt_direction, 0.0);
+    assert_eq!(host.mobs.entities.queued_combat_sounds(), [(Cue::ShieldBlock, AT)]);
+    assert_eq!(host.session.vitals.health, 13.25);
+    assert_eq!(host.session.vitals.kill_credit(), attacker);
+    assert_eq!(host.session.inventory.get(0), Some(shield));
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 0);
+    assert_eq!(host.session.player.vel, push.with_x(-push.x));
+    send(&mut host, &mut guest);
+    assert_eq!(guest.session.vitals.health, 20.0);
+    assert_eq!(guest.session.inventory.get(3).unwrap().damage, 7);
+
+    // At the edge there's one point of damage and no impulse to infer a direction from.
+    host.explode(center, 1.0, Cause::TNT, false);
+    let s = session(&host, GUEST);
+    assert_eq!(s.vitals.health, 20.0);
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 78);
+    assert_eq!(s.player.vel, push);
+
+    // Now both face west. Alex takes the full hit from behind, the host blocks.
+    host.session.player.yaw = std::f32::consts::PI;
+    alex(&mut host).player.yaw = std::f32::consts::PI;
+    host.explode(center, 2.0, Cause::TNT.by(attacker), false);
+    let s = session(&host, GUEST);
+    assert_eq!(s.vitals.health, 13.25);
+    assert_eq!(s.vitals.kill_credit(), attacker);
+    assert_eq!(s.inventory.get(3).unwrap().damage, 7);
+    assert_eq!(s.player.vel, push * 2.0);
+    assert_eq!(s.player.animation.hurt_direction, -std::f32::consts::FRAC_PI_2);
+    assert_eq!(host.session.inventory.get(0).unwrap().damage, 7);
+    assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 68);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `Item.getUseAnimation`: a stack's own `consumable`, else its own
 /// `blocks_attacks`, chooses how it is held up, on its holder's screen and
 /// on everyone else's.
