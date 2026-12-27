@@ -258,6 +258,17 @@ fn server_dir(test: &str) -> PathBuf {
 }
 
 #[test]
+fn invalid_utf8_skips_the_whole_console_line_and_keeps_the_server_running() {
+    let dir = server_dir("console-utf8");
+    let mut server = Server::start(&dir);
+    server.stdin.write_all(b"say discarded\xffstop\r\nsay still-running\r\n").unwrap();
+    server.wait_for("the next console command", |l| l.ends_with("still-running"));
+    let lines = server.stop();
+    assert!(!lines.iter().any(|l| l.contains("discarded")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     let dir = server_dir("restart");
     // An existing world with 32 prior visitors must still accept a new

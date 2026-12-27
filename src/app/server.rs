@@ -420,26 +420,30 @@ fn install_signals() {
 #[cfg(not(any(unix, windows)))]
 fn install_signals() {}
 
+/// Only EOF requests a stop. Decode whole lines so malformed input can't
+/// run part of a command, and propagate read errors to the console thread.
+fn read_console_lines(input: impl std::io::BufRead, tx: mpsc::Sender<Option<String>>) -> std::io::Result<()> {
+    for bytes in input.split(b'\n') {
+        let Ok(mut line) = String::from_utf8(bytes?) else {
+            log::warn!("Ignoring console line with invalid UTF-8");
+            continue;
+        };
+        line.truncate(line.trim_end_matches('\r').len());
+        if tx.send(Some(line)).is_err() {
+            return Ok(());
+        }
+    }
+    let _ = tx.send(None);
+    Ok(())
+}
+
 /// The console: standard input's lines, then `None` at its end
 /// (`DedicatedServer`'s console thread).
 fn read_console() -> mpsc::Receiver<Option<String>> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new().name("Server console handler".into()).spawn(move || {
-        let stdin = std::io::stdin();
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdin.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-                Ok(_) => {
-                    if tx.send(Some(line.trim_end_matches(['\r', '\n']).to_string())).is_err() {
-                        return;
-                    }
-                }
-            }
+        if let Err(e) = read_console_lines(std::io::stdin().lock(), tx) {
+            log::error!("Failed to read console input: {e}");
         }
     });
     if let Err(e) = spawned {
@@ -1278,6 +1282,32 @@ pub(super) mod tests {
         assert!(s.ender.slots[0] == Some(filled));
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn console_eof_follows_the_last_command_even_without_a_newline() {
+        let (tx, rx) = mpsc::channel();
+        // Split even the UTF-8 characters across reads.
+        let input = std::io::BufReader::with_capacity(1, b"list\r\nstop\xff\nsay Caf\xc3\xa9".as_slice());
+        read_console_lines(input, tx).unwrap();
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [Some("list".into()), Some("say Café".into()), None]);
+    }
+
+    #[test]
+    fn console_read_failure_sends_neither_a_partial_command_nor_eof() {
+        use std::io::{self, BufReader, Read};
+
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let input = BufReader::new(b"list\nstop".as_slice().chain(Broken));
+        assert_eq!(read_console_lines(input, tx).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [Some("list".into())]);
     }
 
     /// v1.12 Track 2: a Windows console's Ctrl+C and Ctrl+Break ask for
