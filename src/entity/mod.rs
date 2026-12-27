@@ -1587,6 +1587,10 @@ pub struct Target {
     pub alive: bool,
     /// Unit view direction (zero if unknown): endermen notice stares.
     pub look: DVec3,
+    /// Horizontal facing in radians, retained even while looking straight up or down.
+    pub yaw: f32,
+    /// Which arm carries the selected item (`Player.getMainArm`).
+    pub left_handed: bool,
     /// Thorns level of each worn armor piece: melee attackers get hurt.
     pub thorns: [u8; 4],
     /// Mainhand enchantments apply to kills caused by this player's Thorns.
@@ -1754,6 +1758,8 @@ impl Target {
             alive: true,
             spectator: false,
             look: DVec3::ZERO,
+            yaw: 0.0,
+            left_handed: false,
             thorns: [0; 4],
             held_enchants: Default::default(),
             shape: crate::player::SHAPE,

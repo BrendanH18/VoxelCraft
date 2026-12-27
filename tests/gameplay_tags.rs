@@ -93,6 +93,61 @@ fn ctx() -> Ctx {
 
 const USE: UseContext<'static> = UseContext { sneaking: false, others: &[], spare_block: false };
 
+#[test]
+fn rockets_respect_the_deflects_projectiles_tag_for_living_targets_vehicles_and_crystals() {
+    use voxelcraft::entity::{EntityEvent, MobSound, breeze, minecart::CartKind};
+    with_tags(
+        "rocket-deflection",
+        &[("entity_type/deflects_projectiles", &["cow", "player", "oak_boat", "end_crystal"])],
+        |pack| {
+            let w = world();
+            let stack = Stack::new(voxelcraft::content::fireworks::FIREWORK_ROCKET, 1);
+            for kind in ["breeze", "cow", "player", "oak_boat", "minecart", "end_crystal"] {
+                let mut e = Entities::new(7);
+                let mut c = ctx();
+                let at = c.players[0].pos;
+                if kind != "player" {
+                    c.players.clear();
+                }
+                match kind {
+                    "player" => {}
+                    "oak_boat" => {
+                        e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+                    }
+                    "minecart" => {
+                        e.spawn_cart(CartKind::Rideable, at);
+                    }
+                    "end_crystal" => {
+                        e.crystals.spawn(at, None, false, false);
+                    }
+                    _ => e.spawn(K::from_name(kind).unwrap(), at),
+                }
+                let from = at + DVec3::new(-2., 0.25, 0.);
+                e.launch_firework(&stack, from, None);
+                e.fireworks[0].shot_at_angle = true;
+                e.fireworks[0].vel = DVec3::X * 4.;
+                let events = e.update(0.05, &w, &c);
+                let deflects = match kind {
+                    "breeze" => !pack,
+                    "minecart" => false,
+                    _ => pack,
+                };
+                assert_eq!(!e.fireworks.is_empty(), deflects, "{kind}, pack={pack}");
+                if deflects {
+                    assert_eq!(e.fireworks[0].vel, DVec3::NEG_X * 2., "{kind}");
+                }
+                assert_eq!(
+                    events.iter().any(|ev| matches!(
+                        ev,
+                        EntityEvent::Sound { sound: MobSound::Breeze(breeze::Cue::Deflect), .. }
+                    )),
+                    kind == "breeze" && !pack
+                );
+            }
+        },
+    );
+}
+
 fn holding(item: Item, count: u8) -> PlayerSession {
     let mut actor = PlayerSession::new(PlayerId(7), DVec3::new(0.5, 10., 1.));
     actor.set_mode(GameMode::Survival);

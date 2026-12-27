@@ -181,6 +181,8 @@ impl Agents {
             spectator: b.agent.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !b.agent.session.vitals.is_dead(),
             look: b.agent.session.player.forward().as_dvec3(),
+            yaw: b.agent.session.player.yaw,
+            left_handed: b.look.1,
             thorns: Target::thorns_of(&b.agent.session.inventory.armor),
             held_enchants: b
                 .agent

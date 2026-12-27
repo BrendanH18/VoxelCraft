@@ -81,6 +81,37 @@ pub(super) fn yaw_of_java(degrees: f32) -> f32 {
     (degrees + 90.0).to_radians().rem_euclid(std::f32::consts::TAU)
 }
 
+/// A travelling entity's saved properties. Only a live, same-level trip
+/// also keeps the original rocket: Java's `teleportSameDimension` moves
+/// the very same projectile, including its collision age and last deflector.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PortalBatch {
+    saved: Props,
+    rocket: Option<Box<super::firework::Rocket>>,
+}
+
+impl From<Props> for PortalBatch {
+    fn from(saved: Props) -> Self {
+        Self { saved, rocket: None }
+    }
+}
+
+impl std::ops::Deref for PortalBatch {
+    type Target = Props;
+
+    fn deref(&self) -> &Props {
+        &self.saved
+    }
+}
+
+impl std::ops::DerefMut for PortalBatch {
+    fn deref_mut(&mut self) -> &mut Props {
+        // Edits to the saved batch supersede the live copy.
+        self.rocket = None;
+        &mut self.saved
+    }
+}
+
 /// An entity on its way through a portal: taken out of the level with its
 /// passengers, as level file entity keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +126,7 @@ pub struct Departure {
     /// Java's `EntityDimensions` of the root entity.
     pub width: f64,
     pub height: f64,
-    pub batch: Props,
+    pub batch: PortalBatch,
 }
 
 /// A Nether trip the `allow_entering_nether_using_portals` rule refused:
@@ -199,6 +230,7 @@ pub fn fight_fireball_departures(
         }
         let batch = vec![(DRAGON_FIREBALLS_KEY.to_string(), serde_json::Value::Array(vec![f.save()]).to_string())];
         let vel = f.motion();
+        let batch = PortalBatch::from(batch);
         out.push(Departure { kind, entry, pos: f.pos, vel, yaw: along(vel), width: 1.0, height: 1.0, batch });
         false
     });
@@ -627,7 +659,8 @@ impl Entities {
             // Java's `teleportCrossDimension` visits every passenger.
             let riders = vehicle.map(|id| passengers.take_tree(id, &self.mobs)).unwrap_or_default();
             let (width, height) = size(aabb);
-            plans.push((root, riders, Departure { kind, entry, pos, vel, yaw, width, height, batch: Vec::new() }));
+            let batch = PortalBatch::default();
+            plans.push((root, riders, Departure { kind, entry, pos, vel, yaw, width, height, batch }));
         }
         let mut mobs: Vec<Option<_>> = self.mobs.drain(..).map(Some).collect();
         let mut carts: Vec<Option<_>> = self.minecarts.drain(..).map(Some).collect();
@@ -690,7 +723,8 @@ impl Entities {
                     serde_json::Value::Array(list).to_string(),
                 );
             }
-            departure.batch = props.into_iter().filter(|(k, v)| empty.get(k) != Some(v)).collect();
+            departure.batch.saved = props.into_iter().filter(|(k, v)| empty.get(k) != Some(v)).collect();
+            departure.batch.rocket = scratch.fireworks.pop().map(Box::new);
             out.push(departure);
         }
         self.mobs = mobs.into_iter().flatten().collect();
@@ -734,20 +768,36 @@ impl Entities {
         turn: f32,
         keep_riders: bool,
     ) -> Option<u32> {
-        self.arrive_via(batch, pos, vel, PortalMove::AcrossLevels { turn }, keep_riders)
+        let mut scratch = Entities::new(0);
+        scratch.load_props(&batch.iter().cloned().collect());
+        self.arrive_entities(&mut scratch, pos, vel, PortalMove::AcrossLevels { turn }, keep_riders)
     }
 
     /// Like [`Self::arrive`], also handling a move within this level.
     pub fn arrive_via(
         &mut self,
-        batch: &Props,
+        batch: &PortalBatch,
         pos: DVec3,
         vel: Option<DVec3>,
         travel: PortalMove,
         keep_riders: bool,
     ) -> Option<u32> {
+        if let PortalMove::AcrossLevels { turn } = travel {
+            // `teleportCrossDimension` creates a new entity. Rocket::load
+            // preserves the fuse and LeftOwner but resets Entity.tickCount.
+            return self.arrive(batch, pos, vel, turn, keep_riders);
+        }
         let mut scratch = Entities::new(0);
-        scratch.load_props(&batch.iter().cloned().collect());
+        if let Some(rocket) = &batch.rocket {
+            scratch.fireworks.push(**rocket);
+        } else {
+            scratch.load_props(&batch.iter().cloned().collect());
+        }
+        // A queued rocket's shooter may have left or changed local IDs
+        // while the exit loaded. Resolve its saved UUID in this level.
+        if scratch.fireworks.first().is_some_and(|r| r.identity.origin_uuid.is_some()) {
+            scratch.rebind_travelling_mob_ids(self);
+        }
         self.arrive_entities(&mut scratch, pos, vel, travel, keep_riders)
     }
 
@@ -1135,6 +1185,89 @@ mod tests {
             World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(3)), Default::default(), 2);
         w.load_test_column(glam::IVec2::ZERO, 64);
         w
+    }
+
+    #[test]
+    fn only_a_new_rocket_restarts_the_collision_margin_after_portal_travel() {
+        use crate::entity::{Ctx, Target, firework::Rocket, minecart::CartKind};
+        let w = world();
+        let mut from = Entities::new(1);
+        let owner = PlayerId(7);
+        let launch = DVec3::new(1.5, 70.25, 2.5);
+        let ctx = Ctx::overworld(vec![Target::new(owner, launch, true)], 1.);
+        let stack = Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1);
+        let mut rocket = Rocket::shot(launch, &stack, Some(owner), DVec3::X, 1., 0., &mut from.rng);
+        rocket.lifetime = 9;
+        from.fireworks.push(rocket);
+        let tick = |e: &mut Entities| e.update_fireworks(&w, &ctx, &Default::default(), &mut vec![]);
+        for _ in 0..8 {
+            tick(&mut from);
+        }
+        let trip = from.take_roots(vec![(Root::Rocket(0), PortalKind::Gateway, IVec3::ZERO)]).pop().unwrap();
+        let saved = PortalBatch::from(trip.batch.saved.clone());
+        let exit = DVec3::new(4.5, 70.25, 8.5);
+        // Only the old projectile's 0.3 margin reaches this boat. A
+        // cancelled trip, too, returns the live projectile to its level.
+        for (batch, travel, at, hits) in [
+            (&trip.batch, PortalMove::WithinLevel, exit, true),
+            (&trip.batch, PortalMove::WithinLevel, trip.pos, true),
+            (&trip.batch, PortalMove::AcrossLevels { turn: 0. }, exit, false),
+            (&saved, PortalMove::WithinLevel, exit, false),
+        ] {
+            let mut to = Entities::new(2);
+            to.arrive_via(batch, at, None, travel, false);
+            let r = to.fireworks[0];
+            assert_eq!((r.pos, r.previous_pos, r.vel), (at, at, rocket.vel));
+            assert_eq!((r.life, r.lifetime, r.owner, r.left_owner), (8, 9, Some(owner), true));
+            to.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at + DVec3::new(1., -0.25, 0.8875));
+            tick(&mut to);
+            assert_eq!(to.fireworks.is_empty(), hits, "{travel:?}, at {at}");
+            if !hits {
+                assert_eq!(to.fireworks[0].life, 9);
+                tick(&mut to);
+                assert!(to.fireworks.is_empty(), "the original fuse still expires");
+            }
+        }
+    }
+
+    #[test]
+    fn a_gateway_keeps_the_last_deflector_and_mob_owner_local_to_the_rocket() {
+        use crate::entity::{Ctx, firework::Rocket};
+        let w = world();
+        let ctx = Ctx::overworld(vec![], 1.);
+        let mut from = Entities::new(1);
+        let launch = DVec3::new(2.5, 70.25, 2.5);
+        let at = launch + DVec3::X * 3.;
+        from.spawn(MobKind::Villager, launch);
+        from.spawn(MobKind::Breeze, at);
+        from.ensure_mob_ids();
+        let owner = from.mobs[0].uid;
+        let stack = Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1);
+        let mut rocket = Rocket::shot(launch, &stack, None, DVec3::X, 4., 0., &mut from.rng);
+        rocket.shooter = Some(owner);
+        from.fireworks.push(rocket);
+        let tick = |e: &mut Entities| e.update_fireworks(&w, &ctx, &Default::default(), &mut vec![]);
+        tick(&mut from);
+        assert_eq!(from.fireworks[0].vel, -DVec3::X * 2.);
+        let trip = from.take_roots(vec![(Root::Rocket(0), PortalKind::Nether, IVec3::ZERO)]).pop().unwrap();
+        from.arrive_via(&trip.batch, trip.pos, None, PortalMove::WithinLevel, false);
+        assert_eq!((from.fireworks[0].shooter, from.fireworks[0].left_owner), (Some(owner), false));
+        tick(&mut from);
+        assert_eq!(from.fireworks[0].vel, trip.vel, "the same breeze cannot turn it twice");
+
+        let mut to = Entities::new(2);
+        to.spawn(MobKind::Cow, launch);
+        to.spawn(MobKind::Breeze, at);
+        to.ensure_mob_ids();
+        assert_eq!(to.mobs[0].uid, owner);
+        assert_eq!(to.mobs[1].uid, from.mobs[1].uid);
+        to.arrive_via(&trip.batch, trip.pos, None, PortalMove::AcrossLevels { turn: 0. }, false);
+        let r = to.fireworks[0];
+        assert_eq!((r.shooter, r.left_owner, r.life), (None, false, 1));
+        assert!(r.identity.origin_uuid.is_some());
+        assert_eq!(r.identity.origin_uuid, from.mobs[0].uuid);
+        tick(&mut to);
+        assert_eq!(to.fireworks[0].vel, DVec3::X, "a new breeze may deflect despite the reused uid");
     }
 
     #[test]

@@ -416,6 +416,8 @@ impl Game {
             spectator: self.session.mode == voxelcraft::rules::GameMode::Spectator,
             alive: !self.session.vitals.is_dead(),
             look: self.session.player.forward().as_dvec3(),
+            yaw: self.session.player.yaw,
+            left_handed: self.settings.left_handed,
             thorns: Target::thorns_of(&self.session.inventory.armor),
             held_enchants: self
                 .session
@@ -2421,6 +2423,31 @@ mod tests {
     use crate::app::server::tests::open_test_server;
     use crate::entity::{minecart::CartKind, trident::Owner};
     use crate::world::block::Block;
+
+    #[test]
+    fn rocket_hands_follow_each_players_live_arm_setting_and_inventory() {
+        use voxelcraft::{agent::Agent, content::fireworks::FIREWORK_ROCKET, inventory::Stack};
+        let (mut game, dir) = open_test_server("rocket-hands");
+        game.server = None;
+        let stack = Stack::new(FIREWORK_ROCKET, 2);
+        game.session.player.yaw = 1.25;
+        game.session.inventory.offhand = Some(stack);
+        game.agents.insert("Guest".into(), Agent::new(game.session.player.pos));
+        let guest = game.agents.players.get_mut("Guest").unwrap();
+        guest.active = true;
+        guest.agent.session.player.yaw = 2.5;
+        guest.agent.session.inventory.slots[guest.agent.selected] = Some(stack);
+        for left in [true, false] {
+            game.settings.left_handed = left;
+            game.agents.players.get_mut("Guest").unwrap().look.1 = !left;
+            let ctx = game.entity_ctx();
+            let [host, guest] = &ctx.players[..] else { panic!("expected host and guest") };
+            assert_eq!((host.left_handed, host.yaw, host.offhand_item), (left, 1.25, Some(stack.item)));
+            assert_eq!((guest.left_handed, guest.yaw, guest.held_item), (!left, 2.5, Some(stack.item)));
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_flame_arrow_blasts_a_tnt_cart_and_checks_the_track_during_the_hit_update() {

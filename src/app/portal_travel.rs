@@ -18,7 +18,7 @@
 
 use glam::{DVec3, IVec3};
 
-use crate::entity::portal_travel::{Departure, PortalMove};
+use crate::entity::portal_travel::{Departure, PortalBatch, PortalMove};
 use crate::world::block::Block;
 use crate::world::portal::{PortalKind, PortalTrip};
 use crate::world::region::Props;
@@ -124,7 +124,7 @@ pub(super) struct PortalArrival {
     pub width: f64,
     pub height: f64,
     pub yaw: f32,
-    pub batch: Props,
+    pub batch: PortalBatch,
 }
 
 fn v3(v: DVec3) -> serde_json::Value {
@@ -213,7 +213,7 @@ pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
             "at" => Route::At { pos: read_v3(&v["pos"])?, vel, gateway: GatewayKind::read(v, to) },
             _ => return None,
         };
-        let batch = v["batch"]
+        let batch: Props = v["batch"]
             .as_array()?
             .iter()
             .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
@@ -224,7 +224,7 @@ pub(super) fn parse_arrivals(text: &str) -> Vec<PortalArrival> {
             width: v["width"].as_f64().unwrap_or(0.6),
             height: v["height"].as_f64().unwrap_or(1.8),
             yaw: v["yaw"].as_f64().unwrap_or(0.0) as f32,
-            batch,
+            batch: batch.into(),
         })
     };
     // A full queue can still have the host's vehicle saved after it.
@@ -369,7 +369,7 @@ impl Game {
 
     /// The first passenger sets the vehicle's delay. Restore both ends of
     /// the ride even on rollback, before the first tick or a quick dismount.
-    pub(super) fn arrive_with_vehicle(&mut self, batch: &Props, pos: DVec3, vel: DVec3, travel: PortalMove) {
+    pub(super) fn arrive_with_vehicle(&mut self, batch: &PortalBatch, pos: DVec3, vel: DVec3, travel: PortalMove) {
         let entities = &mut self.mobs.entities;
         self.session.player.vehicle = entities.arrive_via(batch, pos, Some(vel), travel, true);
         if let Some(id) = self.session.player.vehicle {
@@ -460,7 +460,7 @@ impl Game {
                 yaw: 0.0,
                 width: f64::from(0.98f32),
                 height: f64::from(0.98f32),
-                batch,
+                batch: batch.into(),
             });
         }
         *self.mobs.entities.gateways_mut() = gateways;
@@ -778,7 +778,7 @@ impl Game {
     /// A traveller's batch arrives (`addDuringTeleport`): a falling block
     /// joins the world's (R8b), anything else the level's entities
     /// ([`crate::entity::Entities::arrive_via`]). Player seats are released.
-    fn arrive_batch(&mut self, batch: &Props, pos: DVec3, vel: Option<DVec3>, travel: PortalMove) {
+    fn arrive_batch(&mut self, batch: &PortalBatch, pos: DVec3, vel: Option<DVec3>, travel: PortalMove) {
         let get = |key: &str| batch.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         if let Some(entry) = get(FALLING_KEY) {
             if let Some(f) = crate::world::falling::FallingBlock::parse(entry, get(FALLING_MOTION_KEY).unwrap_or("")) {
@@ -820,6 +820,37 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_gateway_keeps_a_live_rocket_but_saves_only_its_ordinary_properties() {
+        use crate::entity::PlayerId;
+        use voxelcraft::{content::fireworks::FIREWORK_ROCKET, inventory::Stack};
+        let (mut game, dir) = crate::app::server::tests::open_test_server("gateway-rocket");
+        let entry = IVec3::new(5, 75, 5);
+        let exit = IVec3::new(1500, 75, 5);
+        let at = entry.as_dvec3() + DVec3::splat(0.5);
+        game.world.load_test_column(glam::IVec2::ZERO, 64);
+        game.world.set_simulation_players_with_host(Some(at), [], [false]);
+        game.world.set_block(entry, Block::END_GATEWAY);
+        let entities = &mut game.mobs.entities;
+        entities.gateways_mut().link(entry, exit);
+        let id = PlayerId(7);
+        entities.boost_firework(&Stack::new(FIREWORK_ROCKET, 1), id, at);
+        entities.fireworks[0].life = 7;
+        game.entity_portals();
+        let [pending] = &game.portal_arrivals[..] else { panic!("expected queued rocket") };
+        let live = pending.batch.clone();
+        let text = arrivals_text(&game.portal_arrivals);
+        let saved = parse_arrivals(&text).pop().unwrap().batch;
+        assert_eq!(*live, *saved);
+        for (batch, attached) in [(live, Some(id)), (saved, None)] {
+            game.arrive_batch(&batch, exit.as_dvec3(), None, PortalMove::WithinLevel);
+            let r = game.mobs.entities.fireworks.pop().unwrap();
+            assert_eq!((r.attached, r.owner, r.life), (attached, Some(id), 7));
+        }
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn returning_entities_ignore_dry_leaves_but_land_above_water_in_them() {
@@ -878,7 +909,7 @@ mod tests {
             vel: DVec3::new(0.1, -0.2, 0.0),
             spectator: false,
         };
-        let batch: Props = vec![("nether_mobs".into(), "{\"mobs\":[]}".into())];
+        let batch = PortalBatch::from(vec![("nether_mobs".into(), "{\"mobs\":[]}".into())]);
         let arrivals = vec![
             PortalArrival {
                 to: Dimension::Nether,

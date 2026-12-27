@@ -899,7 +899,7 @@ mod tests {
                 width: 0.9,
                 height: 1.4,
                 yaw: 0.0,
-                batch: vec![("nether_mobs".into(), "{}".into())],
+                batch: vec![("nether_mobs".into(), "{}".into())].into(),
             },
             PortalArrival {
                 to: Dimension::End,
@@ -907,7 +907,7 @@ mod tests {
                 width: 0.25,
                 height: 0.25,
                 yaw: 0.0,
-                batch: Vec::new(),
+                batch: Default::default(),
             },
         ];
         let arrivals = parse_arrivals(&arrivals_text(&arrivals));
