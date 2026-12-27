@@ -50,6 +50,9 @@ fn nether(dir: &std::path::Path, saved: Option<LevelInfo>) -> World {
         if let Some(text) = info.props.get("inhabited") {
             w.load_inhabited(text);
         }
+        if let Some(text) = info.props.get("falling") {
+            w.load_falling_with_motion(text, &info.props["falling_motion"]);
+        }
         w.load_fluid_state(&info.props);
     } else {
         w.attach_regions(store, Some(FxHashSet::default()), 0, true);
@@ -64,6 +67,8 @@ fn save_nether(w: &mut World, level: &Storage) {
         ("redstone".to_owned(), w.redstone_to_string()),
         ("chests".to_owned(), w.chests_to_string()),
         ("inhabited".to_owned(), w.inhabited_to_string()),
+        ("falling".to_owned(), w.falling_to_string()),
+        ("falling_motion".to_owned(), w.falling_motion_to_string()),
     ]);
     w.save_region_state(&mut props);
     level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
@@ -316,7 +321,17 @@ fn an_unread_region_keeps_its_own_chest_entities_and_fires_across_saves_and_evic
 
 #[test]
 fn saving_before_revisiting_an_unread_row_cannot_claim_the_generated_state() {
-    let dir = temp("unread-second-save");
+    reopen_before_streaming("unread-second-save", false, false);
+}
+
+#[test]
+fn falling_through_an_unread_row_does_not_replace_its_chest_or_mobs() {
+    reopen_before_streaming("unread-in-flight", true, false);
+    reopen_before_streaming("unread-in-flight-evicted", true, true);
+}
+
+fn reopen_before_streaming(name: &str, falling: bool, evict: bool) {
+    let dir = temp(name);
     let level = Storage::new(&dir);
     let c = IVec3::ZERO;
     let chest = IVec3::splat(4);
@@ -342,12 +357,21 @@ fn saving_before_revisiting_an_unread_row_cannot_claim_the_generated_state() {
     // nearby. Neither means the row's saved state was successfully read.
     w.chests.insert(extra, Default::default());
     w.set_inhabited_time(extra, 34);
+    if falling {
+        let index = w.summon_falling(extra.as_dvec3(), Block::SAND);
+        w.falling_mut(index).unwrap().portal_cooldown = 19;
+    }
+    if evict {
+        w.unload_test_column(IVec2::ZERO);
+    }
     let other = IVec3::new(37, 4, 4);
     assert!(w.load_chunk_now(chunk_of(other)));
     w.set_inhabited_time(other, 91);
     save_nether(&mut w, &level);
-    assert_eq!(w.inhabited_time(chest), 34);
-    assert!(w.chest(extra).is_some());
+    if !evict {
+        assert_eq!(w.inhabited_time(chest), 34);
+        assert!(w.chest(extra).is_some());
+    }
     drop(w);
 
     // Optimize World, or a quick save after opening elsewhere, before
@@ -362,6 +386,10 @@ fn saving_before_revisiting_an_unread_row_cannot_claim_the_generated_state() {
     assert!(w.chest(extra).is_none());
     assert_eq!(w.inhabited_time(chest), 731);
     assert_eq!(w.take_entity_records(), [(c, vec![batch])]);
+    if falling {
+        let [sand] = w.falling_blocks() else { panic!("expected exactly one falling block") };
+        assert_eq!((sand.block, sand.portal_cooldown), (Block::SAND, 19));
+    }
     assert!(w.load_chunk_now(chunk_of(other)));
     assert_eq!(w.inhabited_time(other), 91);
     drop(w);
