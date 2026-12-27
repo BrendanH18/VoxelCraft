@@ -123,7 +123,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Entity hover names some types wrongly. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
 - The host's vehicle can't use a Nether portal in the End.
 - Enchanting table rune text is not Java's word list or length. [Partial](2026-12-27-v1.15-audit.md#menus-and-enchanting)
-- Shearing a hive with off-hand shears plays the bottle sound.
+- Shearing a hive with off-hand shears plays the bottle sound. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Weapon sounds get a random pitch although their doc says Java plays them at pitch 1. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
@@ -132,8 +132,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Some shield blocks are not reported for advancements.
 - Guests get the elder guardian's Mining Fatigue without its curse sound or image.
 - The elder guardian's curse image and sound are shown only to the desktop player.
-- Player hurt sound ignores the damage type's effects: lava, fire blocks, magma, campfires and fireballs play the ordinary hurt cry.
-- Placing a book on a lectern is silent when a guest or second seat does it.
+- Player hurt sound ignores the damage type's effects: lava, fire blocks, magma, campfires and fireballs play the ordinary hurt cry. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
+- Placing a book on a lectern is silent when a guest or second seat does it. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Controller cursor does not start on the hotbar in a double chest. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - A player's own death message is sent to them under hideForOtherTeams.
 - A console line that isn't valid UTF-8 stops the dedicated server. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -141,7 +141,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - One unreadable byte in options.txt resets every option, and the next save makes it permanent. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Cinematic camera eases when Java wouldn't if the remaining turn is exactly zero. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
 - Split-screen views draw the block outline where the host view hides it. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
-- The host never hears the lava burn sound.
+- The host never hears the lava burn sound. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - Select Data Packs doesn't notice an edited pack.mcmeta in a folder pack. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Date splashes on the title screen use the UTC day, not the player's day. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Restoring a damaged world skips the newer-version and custom-dimension backup prompts. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -208,12 +208,12 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A newborn villager can take a bed still held by a villager in another dimension. [Addressed](2026-12-27-v1.15-audit.md#villager-claims-and-raids)
 - When a warden digs away, the mob moved into its place skips an update. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
-- The burp after eating and the respawn-anchor deplete sound are never played.
+- The burp after eating and the respawn-anchor deplete sound are never played. [Addressed](2026-12-27-v1.15-audit.md#player-and-block-sounds)
 - A plain custom name starting with U+0001 makes the saved inventory unreadable. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - A suspicious stew with an infinite Jump Boost becomes an 8-second one. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - Dragon's breath made consumable leaves a glass bottle, which Java does not do. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - Harness gives advancement rewards in the Overworld to players in other levels. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- environment_attribute_check never holds, although the game has environment attributes.
+- environment_attribute_check never holds, although the game has environment attributes. [Addressed](2026-12-27-v1.15-audit.md#environment-and-enchantments-in-loot)
 - set_attributes amounts are never validated. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - --help omits four accepted benchmark scenes. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - The --gui-scale error names a flag that doesn't exist. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
@@ -247,7 +247,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Failed entity-pass dispenses play the fail click without the smoke puff. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Generated Nether fire starts ticking once its chunk is saved and reloaded.
 - Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound. [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
-- Any enchantment tag in loot options is treated as #on_random_loot.
+- Any enchantment tag in loot options is treated as #on_random_loot. [Addressed](2026-12-27-v1.15-audit.md#environment-and-enchantments-in-loot)
 - Mansion staircases lose their first step, and the third-floor flight loses its last one.
 - Weeping and twisting vines ignore sturdy faces of slabs and stairs. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Breaking the top of tall seagrass leaves the lower half standing. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)

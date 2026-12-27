@@ -637,8 +637,11 @@ reaches the cell above it (before any loose item, and nothing at all from an
 empty cart), all on the one 8-tick cooldown, so an unloader under a track
 empties a cart one item every 8 ticks. Rails stand on any block whose top can carry a rigid block
 (`canSupportRigidBlock`), hoppers included.
-Hopper carts pull from above or collect nearby dropped stacks each tick; a
-powered activator disables collection until an unpowered activator rail is encountered.
+Hopper carts pull from a container above them each tick. With no
+container, they can collect loose items from above. If that pickup
+fails, they also check for items touching the cart or within a quarter
+of a block of its sides. A powered activator disables collection until
+the cart passes an unpowered activator rail.
 As in Java, a hopper below drains the cart; the cart does not push into an
 arbitrary chest below. TNT carts get an 80-tick activator fuse, a shortened fire
 fuse, and detonate on a three-block fall or fast horizontal impact. Blasts use
