@@ -76,17 +76,17 @@ confirmation before a fix.
 
 ### Medium
 
-- /give drops SNBT number types and refuses typed arrays in components.
-- A book signed at the keyboard or by a LAN guest is always by "Player".
-- Taking a potion from a brewing stand with a number key or the drop key never fires BREWED_POTION.
-- Sculk shriekers never answer players in a level the host isn't in.
-- A raised shield does not stop explosions for LAN guests, split-screen seats and CLI agents.
+- /give drops SNBT number types and refuses typed arrays in components. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- A book signed at the keyboard or by a LAN guest is always by "Player". [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
+- Taking a potion from a brewing stand with a number key or the drop key never fires BREWED_POTION. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
+- Sculk shriekers never answer players in a level the host isn't in. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
+- A raised shield does not stop explosions for LAN guests, split-screen seats and CLI agents. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - A resource pack's replacement for a loud sound loses the sound's long range.
-- Loot and predicate contexts name a custom dimension `minecraft:<ns>:<path>`.
-- /gamerule always returns 1 instead of the rule's value.
-- books::wrap does not break an over-long word that follows another word.
-- Link and signed-command confirmation screens show raw translation keys.
-- The End fight's dragon loses its position, heading and phase on every save and reload.
+- Loot and predicate contexts name a custom dimension `minecraft:<ns>:<path>`. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- /gamerule always returns 1 instead of the rule's value. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- books::wrap does not break an over-long word that follows another word. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
+- Link and signed-command confirmation screens show raw translation keys. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
+- The End fight's dragon loses its position, heading and phase on every save and reload. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - A blaze's fireball flies straight through mobs.
 - A still happy ghast snaps to a half turn, not a quarter turn.
 - A led boat can't be tied to a happy ghast (or any other mob).
@@ -95,8 +95,8 @@ confirmation before a fix.
 - A pig or strider can't be steered with the stick in the off hand.
 - Nautiluses' 0.3 knockback resistance is declared and tested but never applied.
 - An arrow stuck for more than 10 seconds vanishes when its block is broken.
-- Golems of one kind standing within 0.1 block of each other are reduced to one on load.
-- The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again.
+- Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
+- The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29.
 - Lava hurts a player anywhere in the block, not only below the lava's surface.
 - The player's attack_knockback attribute has no effect on mobs hit in melee.
@@ -106,7 +106,7 @@ confirmation before a fix.
 - Blocks whose VoxelCraft name differs from the Java id get stone's map colour.
 - Kelp can't be placed on top of a kelp tip.
 - Glow berries can't be placed under an aged cave vine.
-- Saved ticks of sculk sensors, shriekers and catalysts are dropped on load, leaving them stuck.
+- Saved ticks of sculk sensors, shriekers and catalysts are dropped on load, leaving them stuck. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Redstone conductor test says yes for glowstone, sea lantern, TNT, redstone block, observer and pistons.
 - Sculk does not spread onto podzol, mycelium, sulfur or cinnabar.
 - Wool stairs and wool slabs do not dampen vibrations.
@@ -136,31 +136,31 @@ confirmation before a fix.
 - Placing a book on a lectern is silent when a guest or second seat does it.
 - Controller cursor does not start on the hotbar in a double chest.
 - A player's own death message is sent to them under hideForOtherTeams.
-- A console line that isn't valid UTF-8 stops the dedicated server.
-- Custom dimensions are missing from the "Saving chunks for level" log lines.
-- One unreadable byte in options.txt resets every option, and the next save makes it permanent.
+- A console line that isn't valid UTF-8 stops the dedicated server. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
+- Custom dimensions are missing from the "Saving chunks for level" log lines. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
+- One unreadable byte in options.txt resets every option, and the next save makes it permanent. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Cinematic camera eases when Java wouldn't if the remaining turn is exactly zero.
 - Split-screen views draw the block outline where the host view hides it.
 - The host never hears the lava burn sound.
 - Select Data Packs doesn't notice an edited pack.mcmeta in a folder pack.
 - Date splashes on the title screen use the UTC day, not the player's day.
-- Restoring a damaged world skips the newer-version and custom-dimension backup prompts.
-- Wither blasts do not mark players as blown by an explosion.
+- Restoring a damaged world skips the newer-version and custom-dimension backup prompts. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
+- Wither blasts do not mark players as blown by an explosion. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - Shift-clicking a stonecutter, loom or cartography input returns it to the wrong end of the inventory.
 - A pack record's own volume is applied wrongly.
 - Parrots imitating a warden or the ender dragon play their own call.
-- A command block's CustomName given as a text component is dropped, and an existing name is lost with it.
+- A command block's CustomName given as a text component is dropped, and an existing name is lost with it. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - /list on a full LAN world reports more players than its maximum.
-- 'Function x returned n' is added to feedback without a matching entry in `said`, so operators are sent the wrong line.
-- The advancement reward pickup sound is sent to players in other dimensions.
-- `/execute if ` and `unless ` never suggest `function`.
+- 'Function x returned n' is added to feedback without a matching entry in `said`, so operators are sent the wrong line. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- The advancement reward pickup sound is sent to players in other dimensions. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- `/execute if ` and `unless ` never suggest `function`. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - jf prints large and tiny floats differently from Java's Float.toString.
 - /teleport refuses the negative edge that isInSpawnableBounds includes.
-- Firework flight durations above 127 become 0 when a stack passes through NBT.
+- Firework flight durations above 127 become 0 when a stack passes through NBT. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Chat nbt components ignore `plain` and lose the coloured NBT that books and lore show.
-- Loot and predicate fluid checks report flowing water and lava as sources, without state.
-- change_page without a page parses as page 0.
-- One unsupported component drops all of a dialog item's components silently.
+- Loot and predicate fluid checks report flowing water and lava as sources, without state. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- change_page without a page parses as page 0. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- One unsupported component drops all of a dialog item's components silently. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Allays ignore a data pack's occludes_vibration_signals tag.
 - A bobber that landed on a block stays 'on the ground' after the block is removed.
 - Arrows hurt an invulnerable mannequin.
@@ -209,20 +209,20 @@ confirmation before a fix.
 - When a warden digs away, the mob moved into its place skips an update.
 - The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs.
 - The burp after eating and the respawn-anchor deplete sound are never played.
-- A plain custom name starting with U+0001 makes the saved inventory unreadable.
+- A plain custom name starting with U+0001 makes the saved inventory unreadable. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - A suspicious stew with an infinite Jump Boost becomes an 8-second one.
 - Dragon's breath made consumable leaves a glass bottle, which Java does not do.
-- Harness gives advancement rewards in the Overworld to players in other levels.
+- Harness gives advancement rewards in the Overworld to players in other levels. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - environment_attribute_check never holds, although the game has environment attributes.
-- set_attributes amounts are never validated.
-- --help omits four accepted benchmark scenes.
-- The --gui-scale error names a flag that doesn't exist.
-- clear_one_shot forgets --stats, --dye, --pot and --projectile.
+- set_attributes amounts are never validated. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
+- --help omits four accepted benchmark scenes. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
+- The --gui-scale error names a flag that doesn't exist. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
+- clear_one_shot forgets --stats, --dye, --pot and --projectile. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Moving piston heads are always drawn with the long arm; the extracted short=true models are never used.
 - Nether gold ore never drops experience.
 - A mod block's FacingMode::All breaks look-direction ties the opposite way from Java.
-- SNBT \u escapes refuse surrogate pairs that Java accepts.
-- Lists of mixed tag types are written as corrupt binary NBT.
+- SNBT \u escapes refuse surrogate pairs that Java accepts. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
+- Lists of mixed tag types are written as corrupt binary NBT. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Bubble column ambience plays about twice as often as in Java.
 - A bee's falling nectar is drawn as a tiny hanging drop, unlike falling_nectar.
 - Falling fluid beside frosted ice is treated as against a solid face.
@@ -232,16 +232,16 @@ confirmation before a fix.
 - Blockstate weights that add up past 2^31 make the variant pick loop for ever.
 - The agent's use command brushes with the off hand while the main hand holds a trident, spear or spyglass.
 - Dragon breath from the last held bottle does not land in the emptied hand.
-- A LAN guest's pick-block selects the wrong stack for decorated pots and light blocks.
+- A LAN guest's pick-block selects the wrong stack for decorated pots and light blocks. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - A lodestone compass in the off-hand never loses its target.
 - Spear hits on the ender dragon bypass the player.attack mod event.
-- A UUID part too long for 64 bits silently becomes zeros.
+- A UUID part too long for 64 bits silently becomes zeros. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Hopper minecarts fill matching stacks before earlier empty slots.
 - The struck face is taken from the full cell cube instead of the bell's shape.
 - Bells rung by redstone, mobs or wind always swing as if they faced north.
 - Brown mushrooms and brewing stands give off no light (Java: 1).
 - Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
-- Replacing a command block with another kind keeps the old block's command and settings.
+- Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Safe stand-up spots ignore the level's real world border.
 - A dispenser filling a glass bottle posts no fluid_pickup game event.
 - Failed entity-pass dispenses play the fail click without the smoke puff.
@@ -252,7 +252,7 @@ confirmation before a fix.
 - Weeping and twisting vines ignore sturdy faces of slabs and stairs.
 - Breaking the top of tall seagrass leaves the lower half standing.
 - Several MOTION_BLOCKING height scans use collision or skip waterlogged blocks instead of the heightmap tag.
-- A partial patch overwrites a chunk's good record when reading it fails.
+- A partial patch overwrites a chunk's good record when reading it fails. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Creative banner washing gives nothing when a matching clean banner is already carried.
 - Armor-type completeness check uses proper subset, so a missing slot passes.
 - NBT reader skips byte arrays four bytes short.
@@ -260,4 +260,4 @@ confirmation before a fix.
 - The trace server lacks pause-when-empty-seconds, so runs longer than a minute stop ticking.
 - The trace sends the old gamerule name, so the day clock is not stopped.
 - A relative server jar path passes the hash check, then hangs for ten minutes.
-- run-tag.sh installs apt packages without sfw, unlike the shared boat-packages.sh.
+- run-tag.sh installs apt packages without sfw, unlike the shared boat-packages.sh. [Addressed](2026-12-26-v1.15-reliability.md#integration-checks)
