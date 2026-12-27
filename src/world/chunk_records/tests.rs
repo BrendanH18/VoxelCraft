@@ -51,7 +51,7 @@ fn nether(dir: &std::path::Path, saved: Option<LevelInfo>) -> World {
             w.load_inhabited(text);
         }
         if let Some(text) = info.props.get("falling") {
-            w.load_falling_with_motion(text, &info.props["falling_motion"]);
+            w.load_falling_with_motion(text, info.props.get("falling_motion").map_or("", String::as_str));
         }
         w.load_fluid_state(&info.props);
     } else {
@@ -67,9 +67,8 @@ fn save_nether(w: &mut World, level: &Storage) {
         ("redstone".to_owned(), w.redstone_to_string()),
         ("chests".to_owned(), w.chests_to_string()),
         ("inhabited".to_owned(), w.inhabited_to_string()),
-        ("falling".to_owned(), w.falling_to_string()),
-        ("falling_motion".to_owned(), w.falling_motion_to_string()),
     ]);
+    w.save_falling_state(&mut props);
     w.save_region_state(&mut props);
     level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
 }

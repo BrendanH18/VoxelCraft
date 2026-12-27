@@ -72,7 +72,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 61] = [
+pub const STATE_KEYS: [&str; 62] = [
     "furnaces",
     "chests",
     "items",
@@ -88,6 +88,7 @@ pub const STATE_KEYS: [&str; 61] = [
     "displays",
     "nether_mobs",
     "falling",
+    "falling_motion",
     "wood",
     "utilities",
     "beehives",
@@ -578,10 +579,12 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 27] = [
+    if let Some(falling) = get("falling") {
+        world.load_falling_with_motion(falling, get("falling_motion").unwrap_or(""));
+    }
+    let loads: [(&str, LoadState); 26] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
-        ("falling", World::load_falling),
         ("brewing", World::load_brewing_stands),
         ("furnaces", World::load_furnaces),
         ("chests", World::load_chests),
@@ -626,10 +629,10 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
 /// What `Game::dimension_props` writes for the state [`restore`] loaded.
 fn state_props(world: &mut World, entities: &Entities) -> BTreeMap<String, String> {
     let mut props = BTreeMap::new();
-    let saves: [(&str, SaveState); 23] = [
+    world.save_falling_state(&mut props);
+    let saves: [(&str, SaveState); 22] = [
         ("redstone", World::redstone_to_string),
         ("automation", World::automation_to_string),
-        ("falling", World::falling_to_string),
         ("furnaces", World::furnaces_to_string),
         ("brewing", World::brewing_stands_to_string),
         ("chests", World::chests_to_string),

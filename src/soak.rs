@@ -186,7 +186,7 @@ fn dimension_props(world: &mut World, entities: &Entities) -> BTreeMap<String, S
     let mut props = BTreeMap::new();
     props.insert("redstone".to_string(), world.redstone_to_string());
     props.insert("automation".to_string(), world.automation_to_string());
-    props.insert("falling".to_string(), world.falling_to_string());
+    world.save_falling_state(&mut props);
     props.insert("furnaces".to_string(), world.furnaces_to_string());
     props.insert("brewing".to_string(), world.brewing_stands_to_string());
     props.insert("chests".to_string(), world.chests_to_string());
@@ -256,7 +256,7 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
         world.load_automation(v);
     }
     if let Some(v) = get("falling") {
-        world.load_falling(v);
+        world.load_falling_with_motion(v, get("falling_motion").unwrap_or(""));
     }
     if let Some(v) = get("brewing") {
         world.load_brewing_stands(v);

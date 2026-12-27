@@ -362,8 +362,19 @@ fn take_falling(w: &mut World, at: At, out: &mut Out) {
     if w.stored_falling.is_empty() {
         return;
     }
-    let taken: Vec<_> = w.stored_falling.extract_if(|c, _| at(*c)).collect();
-    for (c, blocks) in taken {
+    // An unread row without level ownership won't get an eviction
+    // patch. Leave real entities passing through it in the level file.
+    let taken: Vec<_> = w
+        .stored_falling
+        .keys()
+        .copied()
+        .filter(|&c| {
+            at(c)
+                && (w.level_owns(c) || w.chunks.get(&c).is_none_or(|s| s.modified || s.record != RecordStatus::Unread))
+        })
+        .collect();
+    for c in taken {
+        let blocks = w.stored_falling.remove(&c).unwrap();
         let live = std::mem::take(&mut w.falling);
         let stored = std::mem::replace(&mut w.stored_falling, [(c, blocks)].into_iter().collect());
         // v1.0 round 2 R1: the record keeps the blocks' motion on a second line.
@@ -755,11 +766,10 @@ impl World {
                 patch.append.push(batch);
             }
         }
-        for (c, parts) in self.take_chunk_state(&orphan, &|_| true) {
-            if !owns(c) {
-                // Only the level file's chunks have state here unloaded.
-                log::warn!("chunk {c} had block entity state without its chunk; writing it to its record");
-            }
+        // A falling block can enter a row the level file doesn't own.
+        // Carry it in the level file until that row loads. Claiming the
+        // record here would replace its block entities and mobs.
+        for (c, parts) in self.take_chunk_state(&|c| orphan(c) && owns(c), &|_| true) {
             owned.insert(c);
             patches.entry(c).or_default().state = Some(parts);
         }

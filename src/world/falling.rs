@@ -417,6 +417,18 @@ impl World {
         self.falling.push(FallingBlock::new(block, p.as_dvec3(), 0.0));
     }
 
+    /// Keep the ordered motion entries paired with the blocks that
+    /// remain in the level file after region records have been taken.
+    pub fn save_falling_state(&self, props: &mut std::collections::BTreeMap<String, String>) {
+        props.insert("falling".into(), self.falling_to_string());
+        let motion = self.falling_motion_to_string();
+        if motion.is_empty() {
+            props.remove("falling_motion");
+        } else {
+            props.insert("falling_motion".into(), motion);
+        }
+    }
+
     /// Optional dimension property. Removed source cells and these in-flight
     /// blocks are saved in the same world snapshot, preventing loss mid-fall.
     pub fn falling_to_string(&self) -> String {

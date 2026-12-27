@@ -647,12 +647,7 @@ impl Game {
         let mut props = BTreeMap::new();
         props.insert("redstone".to_string(), self.world.redstone_to_string());
         props.insert("automation".to_string(), self.world.automation_to_string());
-        props.insert("falling".to_string(), self.world.falling_to_string());
-        // v1.0 round 2 R1: their sideways speed and fall, in a key of its own.
-        let motion = self.world.falling_motion_to_string();
-        if !motion.is_empty() {
-            props.insert("falling_motion".to_string(), motion);
-        }
+        self.world.save_falling_state(&mut props);
         props.insert("furnaces".to_string(), self.world.furnaces_to_string());
         props.insert("brewing".to_string(), self.world.brewing_stands_to_string());
         props.insert("chests".to_string(), self.world.chests_to_string());

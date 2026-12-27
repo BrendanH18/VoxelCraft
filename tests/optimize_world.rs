@@ -199,6 +199,32 @@ fn copy_dimensions(what: &str) -> PathBuf {
 }
 
 #[test]
+fn migrating_falling_blocks_keeps_each_motion_with_its_owner() {
+    let dir = copy_dimensions("falling");
+    let root = Storage::new(&dir);
+    let sand = saved::block_text(voxelcraft::world::block::Block::SAND);
+    let airborne = format!("{sand},4,18,4,3");
+    let moving = format!("{sand},36,18,4,2");
+    let falling = format!("v1|{moving}|{airborne}");
+    root.set_props(&[(REGION_KEY, "1,0,0"), ("falling", &falling), ("falling_motion", "1,0,27,7;0,2,20,19")])
+        .unwrap();
+    // Only the second row belongs to the level file. Sand has entered
+    // the first without displacing its stored block entities.
+    write_regions(&dir, "original", 1);
+    for _ in 0..2 {
+        run(&dir, false);
+        let saved = root.load_level().unwrap();
+        assert_eq!(saved.props["falling"], format!("v1|{airborne}"));
+        assert_eq!(saved.props["falling_motion"], "0,2,20,19");
+        let (store, _) = RegionStore::open(dir.join(REGION_DIR), false).unwrap();
+        assert_eq!(store.read(IVec3::ZERO).unwrap().state, [("owner".into(), "original".into())]);
+        let row = store.read(IVec3::X).unwrap();
+        assert!(row.state.contains(&("falling".into(), format!("v1|{moving}\n1,0,27,7"))));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn migrating_the_end_keeps_a_numeric_fight_owner_until_the_fight_can_be_loaded() {
     let dir = copy_dimensions("dragon-owner");
     let end = Storage::new(dir.join("end"));
