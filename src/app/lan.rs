@@ -3,6 +3,7 @@
 use super::{Container, Game, GameMode, gamepad::Body, hud::SlotRef};
 use crate::crafting::Grid;
 use crate::inventory::{Stack, components::Payload, stack_from_str, stack_to_string};
+use crate::item::Item;
 use crate::knockback;
 use crate::world::{
     World,
@@ -2701,8 +2702,6 @@ impl Game {
                                 self.smash_players(id, &smash);
                             }
                         }
-                        Request::Stab(reach) => self.stab_players(&fighter, &reach),
-                        Request::Charge(reach) => self.charge_players(&fighter, &reach),
                         Request::Sweep { target_box, strength, held } => {
                             self.sweep_lan_players(&PlayerRef::Agent(name.clone()), target_box, strength, held);
                         }
@@ -4809,8 +4808,7 @@ impl Game {
         }
     }
 
-    /// Hands requests can wait until other input has been processed. Both
-    /// the attacker and the targets must still be in combat in this level.
+    /// Both the attacker and the targets must be in combat in this level.
     fn spear_attacker(&self, who: &PlayerRef) -> Option<&voxelcraft::session::PlayerSession> {
         if self.lan.host.is_none() || !self.lan.pvp {
             return None;
@@ -4888,34 +4886,107 @@ impl Game {
         }
     }
 
-    /// A jab reaches every eligible player along its segment.
-    pub(super) fn stab_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::JabReach) {
-        let Some(me) = self.spear_attacker(attacker) else { return };
-        let attacker_id = me.id;
-        let struck: Vec<_> = self.spear_targets(me, reach.from, reach.span, reach.margin).map(|(who, _)| who).collect();
-        for who in struck {
-            let from = (reach.origin, reach.yaw);
-            if self.spear_hit(attacker_id, &who, reach.slot, Some(reach.damage), from, reach.fire).is_none() {
-                continue;
-            }
-            self.spear_pushes(attacker, &who, reach.yaw, reach.pushes);
-            if let Some(me) = self.player_mut(attacker) {
-                me.jab_landed(reach);
-            }
+    /// Complete this press or charge tick before the next input can swap
+    /// the stack. An empty slot is legitimate only if this attack broke it.
+    pub(super) fn finish_spear(
+        &mut self,
+        attacker: &PlayerRef,
+        spear: super::hands::Spear,
+    ) -> Option<super::hands::Request> {
+        use super::hands::Spear;
+        use voxelcraft::weapons::Cue;
+        let (slot, item, broke) = match &spear {
+            Spear::Jab(r) => (r.slot, r.item, r.broken),
+            Spear::Charge(r) => (r.slot, r.item, r.broken),
+        };
+        if self.player(attacker)?.inventory.get(slot).map(|s| s.item) != (!broke).then_some(item) {
+            return None;
         }
+        let broken = match spear {
+            Spear::Jab(reach) => {
+                let (hit, mut broken) = self.stab_players(attacker, &reach);
+                let me = self.player_mut(attacker)?;
+                let lunge = me.finish_jab(slot, &mut broken);
+                let cue = (reach.hit || hit).then(|| Cue::spear(item, false, true));
+                super::hands::jab_sounds(&mut self.audio, reach.origin, Cue::spear(item, false, false), cue, lunge);
+                broken
+            }
+            Spear::Charge(reach) => self.charge_players(attacker, &reach),
+        }?;
+        let session = match attacker {
+            PlayerRef::Host => &self.session,
+            PlayerRef::Agent(name) => &self.agents.players.get(name)?.agent.session,
+        };
+        Some(super::hands::broken_tool(session, broken, &mut self.world, &mut self.audio))
     }
 
-    /// v1.1 Track 3: a charging spear's contact with the players along its
-    /// reach (`KineticWeapon.damageEntities` takes every entity
-    /// `getHitEntitiesAlong` finds, nearest first), when the host allows
-    /// PvP: each at most once a contact cooldown, by its own motion along
-    /// the look, as `Player.stabAttack` does it: the hurt with its push,
-    /// then `causeExtraKnockback`'s 0.4 and Knockback's pushes whether or
-    /// not it hurt, the dismount, Fire Aspect after a hurt, and the
-    /// attacker's wear, exhaustion and hit cue.
-    pub(super) fn charge_players(&mut self, attacker: &PlayerRef, reach: &voxelcraft::session::combat::ChargeReach) {
-        let Some(me) = self.spear_attacker(attacker) else { return };
+    /// The two kinds of stab share Player.stabAttack. A shield can start
+    /// a zero-damage hurt window: hurtServer credits the attacker but
+    /// returns false. Damage on cooldown does neither. A mod veto skips
+    /// even the facing pushes and dismount.
+    fn apply_player_stab(
+        &mut self,
+        attacker: &PlayerRef,
+        by: crate::entity::PlayerId,
+        target: &PlayerRef,
+        slot: usize,
+        from: (DVec3, f32),
+        stab: voxelcraft::session::combat::PlayerStab,
+    ) -> Option<bool> {
+        let victim = self.player(target)?;
+        let (id, hits) = (victim.id, victim.vitals.hits_landed());
+        let fresh = victim.vitals.cooling_down().is_none();
+        let hurt = self.spear_hit(by, target, slot, stab.damage, from, stab.fire)?;
+        let vitals = &self.player(target)?.vitals;
+        let landed = hurt || vitals.hits_landed() != hits;
+        if landed || (fresh && vitals.cooling_down() == Some(0.)) {
+            self.mobs.entities.note_player_hurt_by_player(id, by);
+        }
+        let knocked = stab.pushes[0] > 0.0;
+        if knocked {
+            self.spear_pushes(attacker, target, from.1, stab.pushes);
+        }
+        let dismounted = stab.dismount && self.dismount_player_ref(target);
+        Some(landed || knocked || dismounted)
+    }
+
+    /// A jab reaches every eligible player along its segment. Even a
+    /// shielded stab runs its facing pushes and counts for the one hit cue.
+    fn stab_players(
+        &mut self,
+        attacker: &PlayerRef,
+        reach: &voxelcraft::session::combat::JabReach,
+    ) -> (bool, Option<Item>) {
+        let Some(me) = self.spear_attacker(attacker) else { return (false, None) };
         let attacker_id = me.id;
+        let struck: Vec<_> = self.spear_targets(me, reach.from, reach.span, reach.margin).map(|(who, _)| who).collect();
+        let (mut hit, mut broken) = (false, None);
+        for who in struck {
+            let Some(me) = self.player(attacker) else { break };
+            let stab = me.jab_contact(reach);
+            let from = (reach.origin, reach.yaw);
+            if self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) != Some(true) {
+                continue;
+            }
+            hit = true;
+            if let Some(me) = self.player_mut(attacker) {
+                broken = me.jab_landed(reach, stab.pushes).or(broken);
+            }
+        }
+        (hit, broken)
+    }
+
+    /// `KineticWeapon.damageEntities` uses the attacker's initial speed
+    /// throughout, and the target's own speed for each contact. Resolve
+    /// each eligible player at most once per contact cooldown.
+    fn charge_players(
+        &mut self,
+        attacker: &PlayerRef,
+        reach: &voxelcraft::session::combat::ChargeReach,
+    ) -> Option<Item> {
+        let me = self.spear_attacker(attacker)?;
+        let attacker_id = me.id;
+        let mut broken = None;
         let mut struck: Vec<(PlayerRef, crate::entity::PlayerId, DVec3, f64)> = self
             .spear_targets(me, reach.from, reach.span, reach.margin)
             .map(|(who, s)| {
@@ -4929,26 +5000,17 @@ impl Game {
                 continue;
             };
             let from = (reach.origin, reach.yaw);
-            let Some(hurt) = self.spear_hit(attacker_id, &who, reach.slot, stab.damage, from, stab.fire) else {
-                continue;
-            };
-            let knocked = stab.pushes[0] > 0.0;
-            if knocked {
-                self.spear_pushes(attacker, &who, reach.yaw, stab.pushes);
-            }
-            let dismounted = stab.dismount && self.dismount_player_ref(&who);
-            if hurt {
-                self.mobs.entities.note_player_hurt_by_player(id, attacker_id);
-            }
-            if (hurt || knocked || dismounted)
+            if self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) == Some(true)
                 && let Some(me) = self.player_mut(attacker)
             {
-                let eye = me.player.eye();
-                if let Some(cue) = me.charge_landed(reach, stab.pushes) {
-                    super::items::weapon_sound(&mut self.audio, cue, eye);
+                let (cue, broke) = me.charge_landed(reach, stab.pushes);
+                broken = broke.or(broken);
+                if let Some(cue) = cue {
+                    super::items::weapon_sound(&mut self.audio, cue, reach.origin);
                 }
             }
         }
+        broken
     }
 
     /// v1.1 Track 3: `stopRiding` for a player a charge's contact

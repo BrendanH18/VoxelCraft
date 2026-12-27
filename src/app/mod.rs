@@ -3137,7 +3137,13 @@ impl Game {
         if self.lan.client.is_some() {
             self.body.left_held = pressed;
             self.lan_button_edge(true, pressed);
-            if pressed && !spectates {
+            // Keep sending edges for host authority, but don't predict
+            // a jab animation over the charge the host has shown us.
+            let charging = self
+                .session
+                .using(self.body.actions.selected)
+                .is_some_and(|u| u.animation == voxelcraft::content::item_use::UseAnimation::Spear);
+            if pressed && !spectates && !charging {
                 self.hand.swing();
             }
             return;
@@ -3242,7 +3248,7 @@ impl Game {
         let sprinting = self.sprinting_for_attack();
         let others = self.agents.positions();
         let cover = self.interaction_cover(&self.session, self.body.actions.selected);
-        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+        let (result, mut requests, spear) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = hands::Actor {
                 session: &mut self.session,
                 body: &mut self.body,
@@ -3254,11 +3260,15 @@ impl Game {
                 sneaking,
                 sprinting,
                 others: &others,
+                spear: None,
                 requests: Vec::new(),
             };
             let result = f(&mut actor);
-            (result, actor.requests)
+            (result, actor.requests, actor.spear)
         });
+        if let Some(spear) = spear {
+            requests.extend(self.finish_spear(&lan::PlayerRef::Host, spear));
+        }
         if self.session.has_sign_click() {
             self.run_sign_click(None, false);
         }
@@ -3267,8 +3277,6 @@ impl Game {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
-                hands::Request::Stab(reach) => self.stab_players(&lan::PlayerRef::Host, &reach),
-                hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
                 hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
                 hands::Request::ActionBar(text) => self.view.bar.show(voxelcraft::text::Text::plain(text)),
                 hands::Request::Open(used) => self.present_use(used),

@@ -498,7 +498,9 @@ fn alex(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
 #[test]
 fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     use crate::app::keys::Action;
+    use voxelcraft::enchant::Enchantment;
     use voxelcraft::session::hands::SHIELD_DELAY;
+    use voxelcraft::weapons::Cue;
 
     let (dir, mut host, mut guest) = desktop("spear-shield");
     host.world.load_test_column(glam::IVec2::ZERO, 199);
@@ -518,7 +520,10 @@ fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     s.player.pos = AT;
     s.player.vel = DVec3::X * 5.0;
     s.player.sprinting = true;
-    s.inventory.slots[0] = Some(Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
+    let mut spear = Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1);
+    spear.damage = spear.durability().unwrap() - 1;
+    spear.enchants = spear.enchants.with(Enchantment::Lunge, 1).with(Enchantment::FireAspect, 1);
+    s.inventory.slots[0] = Some(spear);
     for _ in 0..25 {
         s.tick_attack_strength(0);
     }
@@ -535,16 +540,84 @@ fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     let peer = &mut host.lan.peers[0];
     assert!(peer.input.movement().sprint);
     peer.last_input = Instant::now();
+    let ear = Ear::new(&mut guest.audio, None);
     host.drive_lan(0.05);
     assert_eq!(host.session.vitals.health, 20.0);
+    assert!(!host.session.vitals.burning());
     assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 30);
     assert!((host.session.player.vel.x - 8.0).abs() < 1e-6, "only the fixed facing push");
     let a = &host.agents.players[GUEST].agent;
+    assert!(a.inventory.get(0).is_none(), "even a blocked stab spends the last use");
     assert_eq!(a.player.vel, DVec3::X * 3.0);
     assert!(!a.player.sprinting && !a.movement_input().sprint);
     assert_eq!(a.movement_input().forward, 1.0);
     send(&mut host, &mut guest);
     assert!(!guest.session.player.sprinting);
+    assert!(guest.session.inventory.get(0).is_none());
+    let heard = ear.heard();
+    let count = |sound| heard.iter().filter(|h| h.sound == Some(sound)).count();
+    assert_eq!(count(Sound::Weapon(Cue::SpearHit)), 1, "{heard:?}");
+    assert_eq!(count(Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1, "{heard:?}");
+    assert_eq!(count(Sound::Weapon(Cue::Lunge1)), 0);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_guests_attack_click_during_spear_use_cannot_add_a_jab_to_the_charge_tick() {
+    use voxelcraft::enchant::Enchantment;
+    use voxelcraft::weapons::{self, Cue};
+
+    let (dir, mut host, mut guest) = desktop("spear-charge-click");
+    host.world.load_test_column(glam::IVec2::ZERO, 199);
+    host.lan.pvp = true;
+    host.session.set_mode(GameMode::Survival);
+    host.session.player.pos = AT + DVec3::X * 3.5;
+    host.session.player.vel = DVec3::ZERO;
+    let s = alex(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.player.pos = AT;
+    s.player.vel = DVec3::X * 6.;
+    let mut spear = Stack::new(weapons::spear(Tier::Wood), 1);
+    spear.enchants = spear.enchants.with(Enchantment::Lunge, 2);
+    s.inventory.slots[0] = Some(spear);
+    for _ in 0..25 {
+        s.tick_attack_strength(0);
+    }
+    send(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.actions.selected = 0;
+    (guest.session.player.yaw, guest.session.player.pitch) = (0., 0.);
+    guest.use_button(true);
+    settle(&mut host, &mut guest);
+    for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+        host.lan.peers[0].last_input = Instant::now();
+        host.drive_lan(0.05);
+    }
+    assert_eq!(host.session.vitals.health, 20.);
+    send(&mut host, &mut guest);
+    guest.attack_button(true);
+    assert!(guest.hand.swing_time().is_none(), "no predicted jab while charging");
+    settle(&mut host, &mut guest);
+    let ear = Ear::new(&mut guest.audio, None);
+    host.lan.peers[0].last_input = Instant::now();
+    host.drive_lan(0.05);
+    let a = &host.agents.players[GUEST].agent;
+    assert!(a.session.charging_spear());
+    assert_eq!(a.inventory.get(0).unwrap().damage, 1);
+    assert_eq!(a.session.attack_strength(0, 0.), 1.);
+    assert!((a.player.vel.x - 3.6).abs() < 1e-6);
+    assert_eq!(host.session.vitals.health, 15., "only 1 + floor(6 × 0.7)");
+    send(&mut host, &mut guest);
+    let sounds: Vec<_> = ear
+        .heard()
+        .into_iter()
+        .filter_map(|h| match h.sound {
+            Some(Sound::Weapon(cue)) => Some(cue),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sounds, [Cue::SpearWoodHit]);
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

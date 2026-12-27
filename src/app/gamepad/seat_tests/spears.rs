@@ -1,7 +1,12 @@
 //! Spear contacts through the host's mouse and a controller's triggers.
 use super::*;
+use crate::audio::Sound;
 use crate::item::Tier;
-use voxelcraft::{enchant::Enchantment, entity::attributes, weapons};
+use voxelcraft::{
+    enchant::Enchantment,
+    entity::attributes,
+    weapons::{self, Cue},
+};
 
 const FEET: DVec3 = DVec3::new(4.5, 64.0, 6.5);
 const RUN: DVec3 = DVec3::new(6.0, -1.0, 2.0);
@@ -35,6 +40,75 @@ fn ready(s: &mut PlayerSession, spear: Stack) {
     }
 }
 
+fn worn_spear(uses: u16) -> Stack {
+    let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
+    spear.damage = spear.durability().unwrap() - uses;
+    spear.enchants = spear.enchants.with(Enchantment::Lunge, 1).with(Enchantment::Sharpness, 3);
+    spear
+}
+
+fn heard(c: &Couch, sound: Sound) -> usize {
+    c.audio.tap.as_ref().unwrap().iter().filter(|event| event.0 == sound).count()
+}
+
+#[test]
+fn a_spear_jab_spends_wear_on_the_player_before_lunge_and_reports_the_break_once() {
+    for uses in [1, 2] {
+        let mut c = arena("jab-break");
+        let spear = worn_spear(uses);
+        ready(&mut c.session, spear);
+        c.audio.tap = Some(Vec::new());
+        c.attack_button(true);
+        assert_eq!(c.session().vitals.health, 15., "the stab still has Sharpness III");
+        let lunge = if uses == 2 { f64::from(0.458_f32) * 20. } else { 0. };
+        assert!(c.session.player.vel.abs_diff_eq(DVec3::new(3.6 + lunge, -1., 1.2), 1e-6));
+        assert_eq!(c.session.inventory.get(0), None);
+        assert_eq!(c.session.inventory.take_broken(), [spear.item]);
+        assert!(c.view.bar.take().ends_with(" broke"));
+        assert_eq!(heard(&c, Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1);
+        assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
+        assert_eq!(heard(&c, Sound::Weapon(Cue::SpearAttack)), 1);
+        assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), usize::from(uses == 2));
+        // The dragon's wing check reads the same lastHurtByMob timestamp
+        // that a PvP jab records for the victim's trusted foxes.
+        let ctx = crate::entity::Ctx {
+            players: Vec::new(),
+            daylight: 1.,
+            spawn_light: voxelcraft::simulation::lighting::SpawnLight::DAY,
+            spawning: false,
+            raining: false,
+            dimension: Dimension::Overworld,
+        };
+        let game = &mut *c;
+        game.mobs.entities.update(0.05, &game.world, &ctx);
+        assert!(c.mobs.entities.wild_dragons.recent_mob_hurt.contains(&c.id));
+    }
+}
+
+#[test]
+fn only_the_first_player_stab_gets_the_spears_last_use() {
+    let mut c = arena("jab-two-players");
+    let second = c.join_pad(None).unwrap();
+    let far = &mut c.agents.players.get_mut(&second).unwrap().agent;
+    far.set_mode(GameMode::Survival);
+    far.player.pos = FEET + DVec3::X * 3.75;
+    let mut spear = worn_spear(1);
+    spear.enchants = spear.enchants.with(Enchantment::FireAspect, 1).with(Enchantment::Knockback, 1);
+    ready(&mut c.session, spear);
+    c.audio.tap = Some(Vec::new());
+    c.attack_button(true);
+    // Player iteration order is immaterial. One contact uses Sharpness
+    // and Fire Aspect, and one receives just the jab's base damage.
+    let victims = [&c.agents.players[&second].agent, &c.agents.players[&c.name].agent];
+    let mut hits = victims.map(|a| (a.vitals.health, a.vitals.burning()));
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(hits, [(15., true), (17., false)]);
+    assert!((c.session.player.vel.x - RUN.x * 0.6_f64.powi(3)).abs() < 1e-6);
+    assert_eq!(c.session.inventory.take_broken(), [spear.item]);
+    assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
+    assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), 0);
+}
+
 #[test]
 fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     let mut c = arena("jab");
@@ -46,6 +120,7 @@ fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
     spear.enchants = spear.enchants.with(Enchantment::Knockback, 1).with(Enchantment::Lunge, 1);
     ready(&mut c.session, spear);
+    c.audio.tap = Some(Vec::new());
     c.session.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 0.5);
     let target = c.session();
     target.player.vel = DVec3::new(4.0, 2.0, -8.0);
@@ -65,6 +140,8 @@ fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     assert!(c.session.player.vel.abs_diff_eq(slowed + lunge, 1e-6), "{:?}", c.session.player.vel);
     assert!(!c.session.player.sprinting);
     assert_eq!(c.session.inventory.get(0).unwrap().damage, 3, "two stabs and one Lunge");
+    assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
+    assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), 1);
 }
 
 fn running_seat(c: &mut Couch) {
@@ -81,6 +158,75 @@ fn check_sprint(c: &Couch, sprint: bool) {
     assert_eq!(a.movement_input().sprint, sprint);
     assert_eq!(c.pads.seats[0].sprinting, sprint);
     assert_eq!(a.movement_input().forward, 1.0);
+}
+
+#[test]
+fn a_spear_broken_on_a_mob_loses_its_enchantments_for_the_same_attacks_player_contact() {
+    for kinetic in [false, true] {
+        let mut c = arena("mixed-break");
+        running_seat(&mut c);
+        let mut spear = worn_spear(1);
+        spear.enchants = spear.enchants.with(Enchantment::Knockback, 1).with(Enchantment::FireAspect, 1);
+        ready(c.session(), spear);
+        c.mobs.entities.spawn(crate::entity::MobKind::IronGolem, FEET + DVec3::X * 2.5);
+        c.audio.tap = Some(Vec::new());
+        c.press_pad(!kinetic, true);
+        let delay = if kinetic { weapons::spear::kinetic(Tier::Iron).delay_ticks } else { 0 };
+        for _ in 0..=delay {
+            c.drive_pads(0.05);
+        }
+        assert_eq!(c.session.vitals.health, if kinetic { 14. } else { 17. });
+        assert!(!c.session.vitals.burning());
+        assert!((c.session.player.vel.x - 12.).abs() < 1e-6, "{:?}", c.session.player.vel);
+        assert!((c.session().player.vel.x - RUN.x * 0.6_f64.powi(3)).abs() < 1e-6);
+        assert_eq!(c.session().inventory.take_broken(), [spear.item]);
+        assert!(!c.session().charging_weapon());
+        assert_eq!(heard(&c, Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1);
+        assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
+        assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), 0);
+        c.drive_pads(0.05);
+        assert_eq!(heard(&c, Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1);
+    }
+}
+
+#[test]
+fn a_controller_attack_while_charging_a_spear_cannot_jab_or_add_lunge_speed() {
+    let mut c = arena("charge-jab");
+    running_seat(&mut c);
+    let spear = worn_spear(1);
+    ready(c.session(), spear);
+    c.audio.tap = Some(Vec::new());
+    c.press_pad(false, true);
+    for _ in 0..weapons::spear::kinetic(Tier::Iron).delay_ticks {
+        c.drive_pads(0.05);
+    }
+    c.press_pad(true, true);
+    c.drive_pads(0.05);
+    assert_eq!(c.session.vitals.health, 12., "1 + floor(6 × 0.95) + Sharpness III");
+    assert!(c.session().player.vel.abs_diff_eq(DVec3::new(3.6, -1., 1.2), 1e-9));
+    assert_eq!(c.session().attack_strength(0, 0.), 1.);
+    assert!(!c.session().charging_weapon());
+    assert!(c.session().inventory.get(0).is_none());
+    let name = c.name.clone();
+    assert!(c.agents.players.get_mut(&name).unwrap().view.bar.take().ends_with(" broke"));
+    assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), 0);
+    assert_eq!(heard(&c, Sound::Weapon(Cue::SpearAttack)), 0);
+    assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
+    assert_eq!(heard(&c, Sound::Event(voxelcraft::event_cues::Cue::ItemBreak)), 1);
+}
+
+#[test]
+fn a_controller_spear_jab_finishes_before_the_next_swap_in_the_batch() {
+    let mut c = arena("jab-swap");
+    running_seat(&mut c);
+    ready(c.session(), worn_spear(1));
+    let other = Stack::new(weapons::spear(Tier::Iron), 1);
+    c.session().inventory.offhand = Some(other);
+    c.pads.seats[0].presses.extend([Press::MineDown, Press::SwapHands]);
+    c.drive_pads(0.05);
+    assert_eq!(c.session.vitals.health, 15.);
+    assert_eq!(c.session().inventory.get(0), Some(other));
+    assert!(c.session().inventory.offhand.is_none());
 }
 
 #[test]

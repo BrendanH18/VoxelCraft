@@ -46,16 +46,17 @@ pub(super) enum Request {
     /// v1.0 round 2 R1: a mace smash or Wind Burst, which pushes the other
     /// players around it too.
     Smash(voxelcraft::session::combat::Smash),
-    /// v1.0 round 2 R1: a spear jab's reach, which stabs the other players
-    /// along it when PvP is on.
-    Stab(voxelcraft::session::combat::JabReach),
-    /// v1.1 Track 3: a charging spear's reach this tick, whose contact
-    /// stabs the other players along it when PvP is on.
-    Charge(voxelcraft::session::combat::ChargeReach),
     /// v1.0 second gap round R3: this player's sword swept round a mob or
     /// vehicle's box (`doSweepAttack`), which reaches other players too
     /// when PvP is on: the box, the charge and the weapon.
     Sweep { target_box: (glam::DVec3, glam::DVec3), strength: f32, held: Option<voxelcraft::inventory::Stack> },
+}
+
+/// Resolve contacts as soon as the actor releases the session. Unlike a
+/// popup or screen, these cannot wait until the end of the input batch.
+pub(super) enum Spear {
+    Jab(voxelcraft::session::combat::JabReach),
+    Charge(voxelcraft::session::combat::ChargeReach),
 }
 
 pub(super) struct Actor<'a> {
@@ -71,16 +72,38 @@ pub(super) struct Actor<'a> {
     pub sprinting: bool,
     /// Other players' positions, which block placement.
     pub others: &'a [DVec3],
+    pub spear: Option<Spear>,
     pub requests: Vec<Request>,
+}
+
+/// The same break feedback for an item worn out in the hands or on a
+/// player contact immediately afterwards.
+pub(super) fn broken_tool(session: &PlayerSession, item: Item, world: &mut World, audio: &mut Audio) -> Request {
+    let eye = session.player.eye();
+    audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(session.player.pos), None);
+    let forward = session.player.forward().as_dvec3();
+    let seed = eye.x.to_bits() ^ eye.z.to_bits().rotate_left(21) ^ u64::from(item.0);
+    for p in crate::particles::living_item_particles(item, eye, forward, 5, seed) {
+        world.particles.push(p);
+    }
+    Request::Popup(format!("{} broke", capitalize(item.name())))
+}
+
+pub(super) fn jab_sounds(
+    audio: &mut Audio,
+    from: DVec3,
+    attack: voxelcraft::weapons::Cue,
+    hit: Option<voxelcraft::weapons::Cue>,
+    lunge: Option<u8>,
+) {
+    for cue in [lunge.map(voxelcraft::weapons::Cue::lunge), hit, Some(attack)].into_iter().flatten() {
+        items::weapon_sound(audio, cue, from);
+    }
 }
 
 impl Actor<'_> {
     fn held(&self) -> Option<Item> {
         self.session.inventory.get(self.body.actions.selected).map(|s| s.item)
-    }
-
-    fn popup(&mut self, text: String) {
-        self.requests.push(Request::Popup(text));
     }
 
     /// v1.11 Track 2: the block under the crosshair when spawn protection
@@ -105,18 +128,7 @@ impl Actor<'_> {
     }
 
     fn tool_broke(&mut self, item: Item) {
-        self.popup(format!("{} broke", capitalize(item.name())));
-        let eye = self.session.player.eye();
-        // `LivingEntity.onEquippedItemBroken`: the item's break sound at the
-        // player, `PLAYERS`, 0.8, `0.8 + r × 0.4` (R16: its own event).
-        let at = self.session.player.pos;
-        self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(at), None);
-        // v1.0 gap Track 2g: `breakItem`'s five item particles.
-        let forward = self.session.player.forward().as_dvec3();
-        let seed = eye.x.to_bits() ^ eye.z.to_bits().rotate_left(21) ^ u64::from(item.0);
-        for p in crate::particles::living_item_particles(item, eye, forward, 5, seed) {
-            self.world.particles.push(p);
-        }
+        self.requests.push(broken_tool(self.session, item, self.world, self.audio));
     }
 
     /// v1.0 gap Track 2g: `Consumable.emitParticlesAndSounds`' item particles
@@ -132,7 +144,8 @@ impl Actor<'_> {
     /// Attack/mine button pressed or released. `hit_player` is whether the
     /// press already struck another player (LAN PvP), which the host resolves.
     pub fn attack_button(&mut self, pressed: bool, hit_player: bool) {
-        if !self.session.mode.can_interact() {
+        // Minecraft.handleKeybinds consumes attack clicks during use.
+        if !self.session.mode.can_interact() || pressed && self.session.charging_spear() {
             return;
         }
         self.body.left_held = pressed;
@@ -173,7 +186,7 @@ impl Actor<'_> {
         use voxelcraft::session::combat::Outcome;
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
-        let result = self.session.attack_in(slot, self.world, self.entities, self.sprinting);
+        let result = self.session.begin_attack_in(slot, self.world, self.entities, self.sprinting);
         // v1.13 Track 5: an attack a mod refused isn't one on the block behind.
         if result.is_err_and(|e| e == voxelcraft::session::mod_events::REFUSED) {
             return true;
@@ -182,16 +195,10 @@ impl Actor<'_> {
             self.requests.push(Request::StopSprint);
         }
         if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
-            super::items::weapon_sound(self.audio, attack, from);
-            if let Some(hit) = hit {
-                super::items::weapon_sound(self.audio, hit, from);
-            }
-            // v1.0 round 2 R1: the jab stabs the other players along it too.
             if let Some(reach) = reach {
-                self.requests.push(Request::Stab(reach));
-            }
-            if let Some(level) = lunge {
-                super::items::weapon_sound(self.audio, voxelcraft::weapons::Cue::lunge(level), from);
+                self.spear = Some(Spear::Jab(reach));
+            } else {
+                jab_sounds(self.audio, from, attack, hit, lunge);
             }
             if let Some(item) = tool_broken {
                 self.tool_broke(item);
@@ -376,15 +383,17 @@ impl Actor<'_> {
         self.session.tick_tooting(self.body.actions.selected, acting && self.body.right_held);
         self.eat(acting);
         let sprinting = self.session.player.sprinting;
-        if let Some(shot) = self.session.tick_draw(self.body.actions.selected, acting, self.world, self.entities) {
+        let (shot, reach) =
+            self.session.tick_draw_with_reach(self.body.actions.selected, acting, self.world, self.entities);
+        if let Some(shot) = shot {
             self.present_shot(shot);
         }
         // A charge can hurt without pushing. Only a knockback stops sprint.
         if sprinting && !self.session.player.sprinting {
             self.requests.push(Request::StopSprint);
         }
-        if let Some(reach) = self.session.take_charge_reach() {
-            self.requests.push(Request::Charge(reach));
+        if let Some(reach) = reach {
+            self.spear = Some(Spear::Charge(reach));
         }
     }
 

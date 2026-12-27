@@ -270,9 +270,25 @@ impl PlayerSession {
     /// One fixed tick of holding use. Switching away from the bow lets the
     /// string go without shooting; a crossbow loads when fully drawn.
     pub fn tick_draw(&mut self, slot: usize, using: bool, world: &World, entities: &mut Entities) -> Option<Shot> {
+        self.tick_draw_with_reach(slot, using, world, entities).0
+    }
+
+    /// The player-aware adapter also resolves contacts along this tick's
+    /// charge segment. Never store it in the session: use can end mid-hit.
+    pub fn tick_draw_with_reach(
+        &mut self,
+        slot: usize,
+        using: bool,
+        world: &World,
+        entities: &mut Entities,
+    ) -> (Option<Shot>, Option<super::combat::ChargeReach>) {
         if self.charging_weapon() {
             return self.tick_weapon_charge(slot, using, world, entities);
         }
+        (self.tick_bow(slot, using, entities), None)
+    }
+
+    fn tick_bow(&mut self, slot: usize, using: bool, entities: &mut Entities) -> Option<Shot> {
         let (drawn_slot, ticks) = self.ranged.draw?;
         // v1.0 final track F1: an off-hand draw goes on whatever the
         // hotbar selects (`updatingUsingItem` watches the used hand).

@@ -260,19 +260,26 @@ fn melee_attacks_cannot_hit_a_host_at_the_same_position_in_another_level() {
         };
         g.smash_players(id, &hit);
         assert!(g.agents.players[CLI].agent.session.player.vel.x > 0.0);
+        let item = voxelcraft::weapons::spear(crate::item::Tier::Iron);
         let jab = JabReach {
             from: FEET + DVec3::Y,
             span: DVec3::X * 3.0,
             margin: 0.0,
             damage: 4.0,
+            strength: 1.0,
             origin: FEET,
             yaw: -90.0,
-            pushes: [0.4, 0.0],
-            lunge_impulse: DVec3::ZERO,
-            fire: 0.0,
+            item,
             slot: 0,
+            hit: false,
+            broken: false,
         };
-        g.stab_players(&crate::app::lan::PlayerRef::Agent(SEAT.to_owned()), &jab);
+        let attacker = crate::app::lan::PlayerRef::Agent(SEAT.to_owned());
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.inventory.slots[0] = None;
+        g.finish_spear(&attacker, crate::app::hands::Spear::Jab(jab));
+        assert_eq!(g.agents.players[CLI].agent.session.vitals.health, before, "stale reach from an empty slot");
+        g.agents.players.get_mut(SEAT).unwrap().agent.session.inventory.slots[0] = Some(Stack::new(item, 1));
+        g.finish_spear(&attacker, crate::app::hands::Spear::Jab(jab));
         assert!(g.agents.players[CLI].agent.session.vitals.health < before);
     })
     .unwrap();

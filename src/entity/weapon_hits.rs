@@ -11,7 +11,9 @@ use crate::knockback::{Push, TICK_RATE};
 /// One `Player.stabAttack` on a mob.
 #[derive(Clone, Copy, Debug)]
 pub struct Stab {
-    pub held: Stack,
+    /// The live hand for this target. An earlier stab in the same sweep
+    /// can have broken the spear without cancelling the remaining hits.
+    pub held: Option<Stack>,
     /// Damage before the enchantment bonus, when the stab deals damage.
     pub damage: Option<f32>,
     pub knockback: bool,
@@ -165,7 +167,7 @@ impl Entities {
     /// the 0.4 extra knockback and the Knockback enchantment's, then a
     /// dismount; fire aspect, loot with Looting and the usual reactions.
     pub fn stab_mob(&mut self, index: usize, stab: Stab) -> Stabbed {
-        let level = crate::mining::weapon_extras(Some(stab.held)).0;
+        let level = crate::mining::weapon_extras(stab.held).0;
         self.stab_mob_with_knockback(index, stab, crate::knockback::attack_strength(0.0, u32::from(level), false))
     }
 
@@ -178,9 +180,9 @@ impl Entities {
             return Stabbed::default();
         }
         let (kind, pos) = (target.kind, target.pos);
-        let enchants = stab.held.active_enchants();
+        let enchants = stab.held.map_or(Default::default(), |s| s.active_enchants());
         let magic = crate::weapons::melee_enchantment_bonus(enchants, kind) * stab.strength;
-        let fire = crate::mining::weapon_extras(Some(stab.held)).1;
+        let fire = crate::mining::weapon_extras(stab.held).1;
         let mut out = Stabbed::default();
         let old_health = self.mobs[index].health;
         // v1.13 Track 5: a stab a mod refuses leaves no trace.

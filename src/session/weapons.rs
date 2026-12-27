@@ -36,9 +36,7 @@ pub(super) struct State {
     /// Feet at the previous weapon tick, for the spin's swept box.
     last_pos: Option<DVec3>,
     /// `lastKineticHitFeedbackTime`.
-    last_feedback: u64,
-    /// v1.1 Track 3: this tick's charge reach, for the other players.
-    charge_reach: Option<super::combat::ChargeReach>,
+    last_feedback: Option<u64>,
 }
 
 /// Stable within a charge, even when the entity lists change order.
@@ -86,6 +84,10 @@ fn held_weapon(item: Option<Item>) -> Option<Held> {
     }
 }
 
+pub(super) fn spear_bonus(held: Option<Stack>) -> f32 {
+    held.map_or(0., |s| crate::enchant::damage_bonus(s.active_enchants(), crate::enchant::Creature::Other))
+}
+
 impl PlayerSession {
     /// `Entity.isInWaterOrRain`: touching water, or rain falling at the feet
     /// or the top of the box.
@@ -119,7 +121,7 @@ impl PlayerSession {
         self.weapons.stabbed.clear();
         self.weapons.stabbed_boxes.clear();
         let cue = weapons::is_spear(item).then(|| Cue::spear(item, true, false));
-        Shot { player: self.id, ranged: Ranged::Charging { from: self.player.eye(), cue }, tool_broken: None }
+        Shot { player: self.id, ranged: Ranged::Charging { from: self.player.pos, cue }, tool_broken: None }
     }
 
     /// Whether a trident or spear is being charged.
@@ -145,8 +147,8 @@ impl PlayerSession {
     /// for the jolt of a charged spear that hit (`SpearAnimations`); `None`
     /// before the first hit.
     pub fn ticks_since_kinetic_hit(&self) -> Option<u32> {
-        let last = self.weapons.last_feedback;
-        (last > 0).then(|| self.weapons.clock.saturating_sub(last).min(u64::from(u32::MAX)) as u32)
+        let last = self.weapons.last_feedback?;
+        Some(self.weapons.clock.saturating_sub(last).min(u64::from(u32::MAX)) as u32)
     }
 
     pub(super) fn cancel_weapon_charge(&mut self) {
@@ -161,26 +163,25 @@ impl PlayerSession {
         using: bool,
         world: &World,
         entities: &mut Entities,
-    ) -> Option<Shot> {
-        self.weapons.charge_reach = None;
-        let (charged, ticks) = self.weapons.using?;
-        let stack = self.inventory.get(slot);
-        if !using || charged != slot || held_weapon(stack.map(|s| s.item)).is_none() {
+    ) -> (Option<Shot>, Option<super::combat::ChargeReach>) {
+        let Some((charged, ticks)) = self.weapons.using else { return (None, None) };
+        let Some(stack) =
+            self.inventory.get(slot).filter(|s| using && charged == slot && held_weapon(Some(s.item)).is_some())
+        else {
             self.weapons.using = None;
-            return None;
-        }
-        let stack = stack?;
-        let shot = if let Some(tier) = weapons::spear_tier(stack.item) {
+            return (None, None);
+        };
+        let result = if let Some(tier) = weapons::spear_tier(stack.item) {
             self.kinetic_tick(slot, stack, tier, ticks, world, entities)
         } else {
-            None
+            (None, None)
         };
         if let Some((s, t)) = &mut self.weapons.using
             && *s == slot
         {
             *t = t.saturating_add(1);
         }
-        shot
+        result
     }
 
     /// `KineticWeapon.damageEntities` for one tick of a player's charge.
@@ -192,9 +193,11 @@ impl PlayerSession {
         used: u32,
         world: &World,
         entities: &mut Entities,
-    ) -> Option<Shot> {
+    ) -> (Option<Shot>, Option<super::combat::ChargeReach>) {
         let kinetic = spear::kinetic(tier);
-        used.checked_sub(kinetic.delay_ticks)?;
+        if used < kinetic.delay_ticks {
+            return (None, None);
+        }
         let look = self.player.forward().as_dvec3();
         let own_motion = self.motion(entities);
         let along = look.dot(own_motion);
@@ -203,12 +206,12 @@ impl PlayerSession {
         let block = self.spear_block_distance(world, eye, look, range.reach(along / TICK_RATE));
         let mut targets = entities.spear_targets(world, eye, look, range, along / TICK_RATE, block, None);
         let mounts = entities.spear_mounts(&mut targets, self.player.vehicle);
-        let clock = self.weapons.clock;
         let mut affected = 0u8;
+        let mut broken = None;
         let yaw = crate::knockback::java_yaw_degrees(self.player.yaw);
         // v1.1 Track 3: the same segment `spear_targets` tests, via
         // `spear::segment`, for the players along it.
-        self.weapons.charge_reach =
+        let mut reach =
             spear::segment(eye, look, range, along / TICK_RATE, block).map(|(from, span)| super::combat::ChargeReach {
                 from,
                 span,
@@ -216,8 +219,9 @@ impl PlayerSession {
                 look,
                 along,
                 used,
-                held: stack,
+                item: stack.item,
                 slot,
+                broken: false,
                 origin: self.player.pos,
                 yaw,
             });
@@ -232,8 +236,9 @@ impl PlayerSession {
             if self.attack_refused(entities, super::mod_events::Struck::Entity(Key::Mob(i)), slot) {
                 continue;
             }
+            let held = self.inventory.get(slot);
             let stab = crate::entity::weapon_hits::Stab {
-                held: stack,
+                held,
                 damage: contact.damage.then_some(contact.amount),
                 knockback: contact.knockback,
                 dismount: contact.dismount,
@@ -242,21 +247,17 @@ impl PlayerSession {
                 strength: 1.0,
                 owner: self.id,
             };
-            let extra = self.melee_knockback(Some(stack), false);
+            let extra = self.melee_knockback(held, false);
             let out = entities.stab_mob_with_knockback(i, stab, extra);
             if out.affected {
                 affected = affected.saturating_add(1);
-                self.after_stab(slot, out.knocked);
-                if out.knocked && extra > 0.0 {
-                    self.slow_after_knockback();
-                }
+                broken = self.after_stab(slot, out.knocked, extra).or(broken);
             }
         }
         // KineticWeapon.damageEntities resolves a part to the living
         // parent before checking contact, speed or calling stabAttack.
         // EnderDragon.hurtServer treats a hit on the parent as a body hit.
         use crate::entity::dragon::{Hit, Part};
-        let sharpness = crate::enchant::damage_bonus(stack.active_enchants(), crate::enchant::Creature::Other);
         for hit in entities.spear_dragon_parts(world, eye, look, range, along / TICK_RATE, block) {
             let (target, body) = match hit {
                 Hit::Dragon(_) => (KineticTarget::Dragon, Hit::Dragon(Part::Body)),
@@ -272,14 +273,16 @@ impl PlayerSession {
             if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
                 continue;
             }
+            let held = self.inventory.get(slot);
             let hurt = contact.damage
-                && entities.strike_as(body, contact.amount + sharpness, self.id, self.mode.is_creative());
+                && entities.strike_as(body, contact.amount + spear_bonus(held), self.id, self.mode.is_creative());
             if hurt || contact.knockback {
                 affected = affected.saturating_add(1);
-                self.after_stab(slot, contact.knockback);
+                let extra = self.melee_knockback(held, false);
+                broken = self.after_stab(slot, contact.knockback, extra).or(broken);
             }
         }
-        if let Some(reach) = self.weapons.charge_reach {
+        if let Some(reach) = reach {
             let boxes = self.stab_interactions(
                 world,
                 entities,
@@ -291,23 +294,31 @@ impl PlayerSession {
             affected = affected.saturating_add(boxes);
         }
         if affected == 0 {
-            return None;
+            return (None, reach);
         }
         // Only living parents are in this list. Interaction boxes have
         // their own cooldown map.
         let count = self.weapons.stabbed.len() as u32;
         self.record(super::events::Fact { count, ..Trigger::SpearMobs.fact() });
-        // `onKineticHit`: the hit sound at most every 10 ticks.
-        let feedback = clock.saturating_sub(self.weapons.last_feedback) > 10;
-        if feedback {
-            self.weapons.last_feedback = clock;
+        if let Some(reach) = &mut reach {
+            reach.broken = broken.is_some();
         }
-        let broken = self.inventory.get(slot).is_none().then_some(stack.item);
-        Some(Shot {
+        let shot = Shot {
             player: self.id,
-            ranged: Ranged::WeaponCue { from: eye, cue: feedback.then(|| Cue::spear(stack.item, false, true)) },
+            ranged: Ranged::WeaponCue { from: self.player.pos, cue: self.kinetic_feedback(stack.item) },
             tool_broken: broken,
-        })
+        };
+        (Some(shot), reach)
+    }
+
+    /// `LivingEntity.onKineticHit` starts with no previous hit, then
+    /// suppresses repeats through the next ten ticks, across all targets.
+    fn kinetic_feedback(&mut self, item: Item) -> Option<Cue> {
+        if self.ticks_since_kinetic_hit().is_some_and(|ticks| ticks <= 10) {
+            return None;
+        }
+        self.weapons.last_feedback = Some(self.weapons.clock);
+        Some(Cue::spear(item, false, true))
     }
 
     /// The same ray and cooldown as a jab or charged stab on a mob.
@@ -375,12 +386,6 @@ impl PlayerSession {
         affected
     }
 
-    /// v1.1 Track 3: this tick's charge reach for the other players (LAN
-    /// PvP), taken once.
-    pub fn take_charge_reach(&mut self) -> Option<super::combat::ChargeReach> {
-        self.weapons.charge_reach.take()
-    }
-
     /// v1.1 Track 3: `KineticWeapon.damageEntities` on another player,
     /// `target`, in `reach` and moving at `motion` blocks a second: `None`
     /// when this charge stabbed it within the contact cooldown
@@ -392,67 +397,86 @@ impl PlayerSession {
         reach: &super::combat::ChargeReach,
         target: PlayerId,
         motion: DVec3,
-    ) -> Option<super::combat::ChargeStab> {
-        let kinetic = spear::kinetic(weapons::spear_tier(reach.held.item)?);
+    ) -> Option<super::combat::PlayerStab> {
+        let kinetic = spear::kinetic(weapons::spear_tier(reach.item)?);
         if !self.weapons.remember_contact(KineticTarget::Player(target), kinetic.contact_cooldown) {
             return None;
         }
         let contact = kinetic.contact(reach.used, reach.along, reach.look.dot(motion), 1.0, true)?;
-        let magic = crate::enchant::damage_bonus(reach.held.active_enchants(), crate::enchant::Creature::Other);
-        let fire = crate::mining::weapon_extras(Some(reach.held)).1;
-        let pushes = if contact.knockback {
-            [crate::knockback::DEFAULT_STRENGTH as f32, self.melee_knockback(Some(reach.held), false)]
+        Some(self.player_stab(
+            reach.slot,
+            contact.damage.then_some(contact.amount),
+            1.0,
+            contact.knockback,
+            contact.dismount,
+        ))
+    }
+
+    /// `Player.stabAttack` reads the slot again for each target. In
+    /// particular, no enchantment survives a break on an earlier target.
+    pub fn jab_contact(&self, reach: &super::combat::JabReach) -> super::combat::PlayerStab {
+        self.player_stab(reach.slot, Some(reach.damage), reach.strength, true, false)
+    }
+
+    fn player_stab(
+        &self,
+        slot: usize,
+        damage: Option<f32>,
+        strength: f32,
+        knockback: bool,
+        dismount: bool,
+    ) -> super::combat::PlayerStab {
+        let held = self.inventory.get(slot);
+        let pushes = if knockback {
+            [crate::knockback::DEFAULT_STRENGTH as f32, self.melee_knockback(held, false)]
         } else {
             [0.0; 2]
         };
-        Some(super::combat::ChargeStab {
-            damage: contact.damage.then_some(contact.amount + magic),
+        super::combat::PlayerStab {
+            damage: damage.map(|base| base + spear_bonus(held) * strength),
             pushes,
-            dismount: contact.dismount,
-            fire,
-        })
+            dismount,
+            fire: crate::mining::weapon_extras(held).1,
+        }
     }
 
-    /// LAN contacts are resolved after the session has applied Lunge. Only
-    /// the motion *before* that impulse slows down for each additional player.
-    pub fn jab_landed(&mut self, reach: &super::combat::JabReach) {
-        self.player.vel -= reach.lunge_impulse;
-        self.after_player_stab(reach.slot, reach.pushes);
-        self.player.vel += reach.lunge_impulse;
+    /// The fixed push always runs on a jab, including a blocked one.
+    pub fn jab_landed(&mut self, reach: &super::combat::JabReach, pushes: [f32; 2]) -> Option<Item> {
+        self.after_stab(reach.slot, true, pushes[1])
     }
 
     /// v1.1 Track 3: a charge contact with another player hurt, knocked
     /// back or dismounted it: the wear, exhaustion and slowing of every
     /// landed stab, and `onKineticHit`'s hit cue at most every 10 ticks.
-    pub fn charge_landed(&mut self, reach: &super::combat::ChargeReach, pushes: [f32; 2]) -> Option<Cue> {
-        self.after_player_stab(reach.slot, pushes);
-        let clock = self.weapons.clock;
-        (clock.saturating_sub(self.weapons.last_feedback) > 10).then(|| {
-            self.weapons.last_feedback = clock;
-            Cue::spear(reach.held.item, false, true)
-        })
+    pub fn charge_landed(
+        &mut self,
+        reach: &super::combat::ChargeReach,
+        pushes: [f32; 2],
+    ) -> (Option<Cue>, Option<Item>) {
+        let broken = self.after_stab(reach.slot, pushes[0] > 0.0, pushes[1]);
+        (self.kinetic_feedback(reach.item), broken)
     }
 
-    /// One contact costs one use, but each positive facing push slows us.
-    fn after_player_stab(&mut self, slot: usize, pushes: [f32; 2]) {
-        self.after_stab(slot, pushes[0] > 0.0);
-        if pushes[1] > 0.0 {
-            self.slow_after_knockback();
-        }
-    }
-
-    /// What every landed stab costs: wear and exhaustion, and the slowed,
-    /// unsprinting attacker after an extra knockback.
-    fn after_stab(&mut self, slot: usize, knocked: bool) {
-        let stack = self.inventory.get(slot);
-        self.count_hit(stack);
+    /// `Player.stabAttack` slows for each positive facing push but applies
+    /// exhaustion and `itemAttackInteraction` only once per affected target.
+    pub(super) fn after_stab(&mut self, slot: usize, knocked: bool, extra: f32) -> Option<Item> {
         if knocked {
             self.slow_after_knockback();
+            if extra > 0.0 {
+                self.slow_after_knockback();
+            }
         }
+        let held = self.inventory.get(slot);
+        self.count_hit(held);
         if self.mode.is_survival() {
             self.vitals.hunger.exhaust(crate::simulation::survival::EXHAUST_ATTACK);
-            let _ = self.inventory.wear(slot, stack.map_or(0, |s| s.attack_wear()));
+            let stack = held?;
+            if self.inventory.wear(slot, stack.attack_wear()) {
+                self.weapons.using = None;
+                return Some(stack.item);
+            }
         }
+        None
     }
 
     /// The player's known motion in blocks per second. A player follows
@@ -642,9 +666,15 @@ impl PlayerSession {
         self.attack_strength(slot, 0.5)
     }
 
-    /// Lunge after a jab (`post_piercing_attack`): pay wear and exhaustion
-    /// when allowed and return the level for the jab's horizontal impulse.
-    pub(super) fn lunge(&mut self, slot: usize) -> Option<u8> {
+    /// `PiercingWeapon.attack` runs `postPiercingAttack` once after all
+    /// contacts, even on a miss, then resets the attack strength.
+    pub fn finish_jab(&mut self, slot: usize, broken: &mut Option<Item>) -> Option<u8> {
+        let level = self.lunge(slot, broken);
+        self.reset_attack_strength();
+        level
+    }
+
+    fn lunge(&mut self, slot: usize, broken: &mut Option<Item>) -> Option<u8> {
         let stack = self.inventory.get(slot)?;
         let level = stack.active_enchants().level(crate::enchant::Enchantment::Lunge);
         if level == 0 {
@@ -652,13 +682,20 @@ impl PlayerSession {
         }
         let food = self.vitals.hunger.food as u32;
         let creative = self.mode.is_creative();
-        if !spear::lunge_allowed(self.player.vehicle.is_some(), false, self.player.in_water, food, creative) {
+        let p = &self.player;
+        if !spear::lunge_allowed(p.vehicle.is_some(), p.fall_flying, p.in_water, food, creative) {
             return None;
         }
+        // lunge.json's all_of continues through exhaustion, impulse and
+        // sound even when its own change_item_damage breaks the weapon.
         if self.mode.is_survival() {
-            let _ = self.inventory.wear(slot, 1);
+            if self.inventory.wear(slot, 1) {
+                *broken = Some(stack.item);
+            }
             self.vitals.hunger.exhaust(spear::lunge_exhaustion(level));
         }
+        self.player.vel += spear::lunge_impulse(level, self.player.forward().as_dvec3()) * TICK_RATE;
+        self.vitals.impulse_grace = self.vitals.impulse_grace.max(10);
         Some(level)
     }
 }
@@ -835,6 +872,7 @@ mod tests {
             assert_eq!(s.inventory.get(0), Some(spear));
         }
         w.set_block(IVec3::new(10, 141, 8), Block::STONE);
+        s.release_draw(0, &w, &mut e);
         charge(&mut s, 40);
         w.maps.game_ticks = 100;
         s.attack(0, &w, &mut e, false).unwrap();
@@ -856,7 +894,7 @@ mod tests {
         assert!((reach.from - (eye + DVec3::X * range.min)).length() < 1e-6, "{reach:?}");
         assert!((reach.span.length() - (range.max - range.min)).abs() < 1e-6);
         assert_eq!(reach.damage, 3.0, "the iron spear's charged attack, as on a zombie");
-        assert_eq!(reach.pushes, [0.4, 0.0]);
+        assert_eq!(s.jab_contact(&reach).pushes, [0.4, 0.0]);
     }
 
     #[test]
@@ -885,6 +923,115 @@ mod tests {
         assert_eq!(s.inventory.get(0).unwrap().damage, 2);
     }
 
+    #[test]
+    fn a_broken_spear_keeps_only_base_damage_for_the_rest_of_the_same_attack() {
+        let w = world();
+        for kinetic in [false, true] {
+            let mut e = Entities::new(5);
+            let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
+            spear.damage = spear.durability().unwrap() - 1;
+            spear.enchants = spear
+                .enchants
+                .with(Enchantment::Sharpness, 3)
+                .with(Enchantment::Knockback, 1)
+                .with(Enchantment::Lunge, 1);
+            let mut s = session(spear);
+            for distance in [2.5, 4.0] {
+                e.spawn(MobKind::Zombie, s.player.pos + DVec3::X * distance);
+                e.mobs.last_mut().unwrap().equipment = Default::default();
+            }
+            e.ensure_mob_ids();
+            charge(&mut s, 25);
+            s.player.vel = DVec3::X * 6.;
+            let base = if kinetic {
+                s.start_draw(0, &w, &mut e).unwrap();
+                let ticks = weapons::spear::kinetic(Tier::Iron).delay_ticks;
+                for _ in 0..ticks {
+                    assert!(s.tick_draw(0, true, &w, &mut e).is_none());
+                }
+                let (hit, reach) = s.tick_draw_with_reach(0, true, &w, &mut e);
+                assert_eq!(hit.unwrap().tool_broken, Some(spear.item));
+                assert!(reach.unwrap().broken);
+                assert!(!s.charging_weapon());
+                let (hit, reach) = s.tick_draw_with_reach(0, true, &w, &mut e);
+                assert!(hit.is_none() && reach.is_none(), "no reach into the next tick");
+                6.
+            } else {
+                let out = s.attack(0, &w, &mut e, false).unwrap();
+                assert!(matches!(out, Outcome::Jab { hits: 2, tool_broken: Some(_), lunge: None, .. }), "{out:?}");
+                3.
+            };
+            assert_eq!(e.mobs[0].health, MobKind::Zombie.max_health() - base - 2.);
+            assert_eq!(e.mobs[1].health, MobKind::Zombie.max_health() - base);
+            assert!((s.player.vel.x - 6. * 0.6_f64.powi(3)).abs() < 1e-9);
+            assert!((s.vitals.hunger.exhaustion - 0.2).abs() < 1e-6);
+            assert_eq!(s.inventory.take_broken(), [spear.item]);
+        }
+    }
+
+    #[test]
+    fn a_spear_lunge_can_break_on_a_miss_but_never_fires_while_gliding_or_charging() {
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
+        spear.damage = spear.durability().unwrap() - 1;
+        spear.enchants = spear.enchants.with(Enchantment::Lunge, 2);
+        let mut s = session(spear);
+        charge(&mut s, 25);
+        s.start_draw(0, &w, &mut e).unwrap();
+        assert!(s.attack(0, &w, &mut e, false).is_err());
+        assert_eq!(s.attack_strength(0, 0.), 1.);
+        s.release_draw(0, &w, &mut e);
+        s.player.fall_flying = true;
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        assert!(matches!(out, Outcome::Jab { lunge: None, tool_broken: None, .. }));
+        assert_eq!(s.inventory.get(0), Some(spear));
+        assert_eq!(s.player.vel, DVec3::ZERO);
+        s.player.fall_flying = false;
+        s.player.pitch = 0.5;
+        let look = s.player.forward().as_dvec3();
+        let saturation = s.vitals.hunger.saturation;
+        charge(&mut s, 25);
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        assert!(matches!(out, Outcome::Jab { hits: 0, lunge: Some(2), tool_broken: Some(_), .. }), "{out:?}");
+        assert_eq!(s.inventory.get(0), None);
+        assert_eq!(s.vitals.hunger.saturation, saturation - 2.);
+        assert_eq!(s.vitals.hunger.exhaustion, 0.);
+        assert_eq!(s.vitals.impulse_grace, 10);
+        assert!(s.player.vel.abs_diff_eq(look.with_y(0.) * (f64::from(0.916_f32) * 20.), 1e-9));
+    }
+
+    #[test]
+    fn a_spear_jab_and_charge_slow_twice_on_a_dragon_part_with_extra_knockback() {
+        let w = world();
+        for kinetic in [false, true] {
+            let mut e = Entities::new(5);
+            let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
+            if !kinetic {
+                spear.enchants = spear.enchants.with(Enchantment::Knockback, 1);
+            }
+            let mut s = session(spear);
+            charge(&mut s, 25);
+            s.player.vel = DVec3::new(6., -1., 2.);
+            s.player.sprinting = true;
+            e.wild_dragons.spawn(s.player.pos + DVec3::X * 4., 0.);
+            if kinetic {
+                let knockback = crate::entity::attributes::by_id("attack_knockback").unwrap();
+                s.vitals.attributes.set_base(knockback, 0.5);
+                s.start_draw(0, &w, &mut e).unwrap();
+                s.kinetic_tick(0, spear, Tier::Iron, weapons::spear::kinetic(Tier::Iron).delay_ticks, &w, &mut e)
+                    .0
+                    .unwrap();
+            } else {
+                let out = s.attack(0, &w, &mut e, true).unwrap();
+                assert!(matches!(out, Outcome::Jab { hits: 1, .. }), "{out:?}");
+            }
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+            assert!(!s.player.sprinting);
+            assert!(s.player.vel.abs_diff_eq(DVec3::new(6. * 0.36, -1., 2. * 0.36), 1e-9), "{:?}", s.player.vel);
+        }
+    }
+
     /// v1.1 Track 3: a charge past its delay reports its reach for the
     /// other players (LAN PvP), whose contact follows
     /// `KineticWeapon.damageEntities`: by the target's own speed along the
@@ -898,15 +1045,14 @@ mod tests {
         s.player.vel = DVec3::X * 6.0;
         let mut ticks = 0;
         let reach = loop {
-            s.tick_draw(0, true, &w, &mut e);
+            let (_, reach) = s.tick_draw_with_reach(0, true, &w, &mut e);
             ticks += 1;
-            if let Some(reach) = s.take_charge_reach() {
+            if let Some(reach) = reach {
                 break reach;
             }
             assert!(ticks < 30, "the charge never reached past its delay");
         };
         assert!(ticks >= 15, "no reach inside the delay ({ticks})");
-        assert!(s.take_charge_reach().is_none(), "taken once");
         let range = weapons::spear::player_range(false);
         let eye = s.player.eye();
         assert!((reach.from - (eye + DVec3::X * range.min)).length() < 1e-6, "{reach:?}");
@@ -923,9 +1069,9 @@ mod tests {
             s.tick_weapons(&mut e);
         }
         let before = s.inventory.get(0).unwrap().damage;
-        assert_eq!(s.charge_landed(&reach, stab.pushes), Some(Cue::SpearWoodHit));
+        assert_eq!(s.charge_landed(&reach, stab.pushes), (Some(Cue::SpearWoodHit), None));
         assert_eq!(s.inventory.get(0).unwrap().damage, before + 1);
-        assert_eq!(s.charge_landed(&reach, stab.pushes), None, "the hit cue at most every 10 ticks");
+        assert_eq!(s.charge_landed(&reach, stab.pushes), (None, None), "the hit cue at most every 10 ticks");
     }
 
     /// v1.4: "Mob Kabob" takes five mobs in one charge.

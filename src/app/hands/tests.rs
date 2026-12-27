@@ -44,6 +44,7 @@ fn use_button_tries_the_offhand_when_a_trident_cannot_charge() {
                 sneaking: false,
                 sprinting: false,
                 others: &[],
+                spear: None,
                 requests: Vec::new(),
             };
             actor.use_button(true);
@@ -91,6 +92,7 @@ fn display_entities_the_interaction_answers_before_the_held_item_and_the_chest()
             sneaking: false,
             sprinting: false,
             others: &[],
+            spear: None,
             requests: Vec::new(),
         };
         actor.use_button(true);
@@ -137,6 +139,7 @@ fn spectator_use_reports_waiting_loot_and_only_opens_after_a_real_read() {
         sneaking: false,
         sprinting: false,
         others: &[],
+        spear: None,
         requests: Vec::new(),
     };
     actor.use_button(true);
@@ -200,6 +203,7 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                     sneaking,
                     sprinting: false,
                     others: &[],
+                    spear: None,
                     requests: Vec::new(),
                 };
                 actor.use_button(true);
@@ -261,6 +265,7 @@ fn the_use_button_places_trapdoors_rails_and_pillars_as_java() {
             sneaking: false,
             sprinting: false,
             others: &[],
+            spear: None,
             requests: Vec::new(),
         };
         actor.use_button(true);
@@ -310,6 +315,7 @@ fn a_click_that_starts_a_meal_swings_nothing() {
             sneaking: false,
             sprinting: false,
             others: &[],
+            spear: None,
             requests: Vec::new(),
         };
         actor.use_button(true);
@@ -367,6 +373,7 @@ fn a_click_that_holds_an_item_up_swings_no_arm() {
             sneaking: false,
             sprinting: false,
             others: &[],
+            spear: None,
             requests: Vec::new(),
         };
         actor.use_button(true);
@@ -406,6 +413,7 @@ fn a_water_bottle_that_makes_mud_swings_the_arm() {
             sneaking: false,
             sprinting: false,
             others: &[],
+            spear: None,
             requests: Vec::new(),
         };
         actor.use_button(true);

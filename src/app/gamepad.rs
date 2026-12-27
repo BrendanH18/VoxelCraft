@@ -1362,8 +1362,6 @@ impl Game {
                     self.smash_players(id, &smash);
                 }
             }
-            Request::Stab(reach) => self.stab_players(&super::lan::PlayerRef::Agent(name), &reach),
-            Request::Charge(reach) => self.charge_players(&super::lan::PlayerRef::Agent(name), &reach),
             Request::Sweep { target_box, strength, held } => {
                 self.sweep_lan_players(&super::lan::PlayerRef::Agent(name), target_box, strength, held);
             }
@@ -1463,7 +1461,7 @@ impl Game {
         let bot = self.agents.players.get_mut(name)?;
         bot.agent.session.operator = operator;
         bot.agent.session.protected_spawn = protected_spawn;
-        let (result, requests) = self.mobs.entities.with_interaction_cover(cover, |entities| {
+        let (result, mut requests, spear) = self.mobs.entities.with_interaction_cover(cover, |entities| {
             let mut actor = super::hands::Actor {
                 session: &mut bot.agent.session,
                 body: &mut *body,
@@ -1475,15 +1473,19 @@ impl Game {
                 sneaking,
                 sprinting,
                 others: &others,
+                spear: None,
                 requests: Vec::new(),
             };
             let result = f(&mut actor);
-            (result, actor.requests)
+            (result, actor.requests, actor.spear)
         });
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
-        if bot.agent.session.has_sign_click() {
-            let defer = bot.lan_guest;
+        let sign_click = bot.agent.session.has_sign_click().then_some(bot.lan_guest);
+        if let Some(spear) = spear {
+            requests.extend(self.finish_spear(&super::lan::PlayerRef::Agent(name.to_owned()), spear));
+        }
+        if let Some(defer) = sign_click {
             self.run_sign_click(Some(name), defer);
         }
         for request in &requests {
