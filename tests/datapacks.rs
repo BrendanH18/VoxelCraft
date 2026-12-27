@@ -789,10 +789,61 @@ fn loot_enchantment_options_distinguish_registry_defaults_and_repeated_holders()
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn built_in_loot_books() -> [Stack; 2] {
+    use voxelcraft::entity::{CatchContext, roll_catch};
+
+    let fishing = roll_catch(&mut LootRandom::new(401), 3, CatchContext { open_water: true, jungle: false });
+    let library = roll_items("stronghold_library", &mut LootRandom::new(0), Some);
+    [fishing.unwrap(), library[0]]
+}
+
+#[test]
+fn pack_enchantments_bind_loot_tags_without_entering_the_draw() {
+    use voxelcraft::enchant::{Enchantment::Mending, Enchants};
+
+    let _held = lock();
+    let dir = world_dir("datapacks", "pack-enchantment-holders");
+    let mut manager = common::install(&dir);
+    let selected = ["vanilla", "file/choices"];
+    let definition = "data/demo/enchantment/zap.json";
+    let zap = r#"{
+        "description":"Zap", "supported_items":"minecraft:stick", "weight":1, "max_level":1,
+        "min_cost":{"base":1,"per_level_above_first":0}, "max_cost":{"base":50,"per_level_above_first":0},
+        "anvil_cost":1, "slots":["mainhand"], "effects":{}
+    }"#;
+    let random = "data/minecraft/tags/enchantment/on_random_loot.json";
+    let smelts = "data/minecraft/tags/enchantment/smelts_loot.json";
+    let add = r#"{"values":["demo:zap"]}"#;
+    // An existing world can open even with a pack that only adds to
+    // vanilla tags, without supplying any replacement loot tables.
+    pack(&dir, "choices", &[(definition, zap), (random, add), (smelts, add)]);
+    manager.reload_with(&selected).unwrap();
+    let (mut manager, _, _) = PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    manager.install();
+    let active = datapack::active::active().unwrap();
+    for tag in ["on_random_loot", "smelts_loot"] {
+        assert_eq!(active.tag("enchantment", tag).unwrap().last().unwrap(), "demo:zap");
+    }
+    // The custom id remains in the nested tag, but neither built-in
+    // enchanting function can choose it, even when enchanting a book.
+    let nested = "data/minecraft/tags/enchantment/non_treasure.json";
+    let choices = r#"{"replace":true,"values":["demo:zap","minecraft:mending"]}"#;
+    let parent = r##"{"replace":true,"values":["#non_treasure"]}"##;
+    pack(&dir, "choices", &[(definition, zap), (random, parent), (nested, choices)]);
+    manager.reload_with(&selected).unwrap();
+    PackManager::open_world(&dir, manager.config(), &[]).unwrap();
+    let expected = Stack { enchants: Enchants::NONE.with(Mending, 1), ..Stack::new(Item::ENCHANTED_BOOK, 1) };
+    assert_eq!(built_in_loot_books(), [expected; 2]);
+    pack(&dir, "choices", &[(random, parent), (nested, choices)]);
+    assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED);
+    assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err());
+    assert_eq!(built_in_loot_books(), [expected; 2]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn built_in_loot_rejects_unresolved_enchantment_tags_without_pack_tables() {
     use voxelcraft::enchant::{Enchantment::Mending, Enchants};
-    use voxelcraft::entity::{CatchContext, roll_catch};
 
     let _held = lock();
     let dir = world_dir("datapacks", "builtin-enchantment-tags");
@@ -801,13 +852,8 @@ fn built_in_loot_rejects_unresolved_enchantment_tags_without_pack_tables() {
     let selected = ["vanilla", "file/choices"];
     pack(&dir, "choices", &[(random, r#"{"replace":true,"values":["mending"]}"#)]);
     manager.reload_with(&selected).unwrap();
-    let books = || {
-        let fishing = roll_catch(&mut LootRandom::new(401), 3, CatchContext { open_water: true, jungle: false });
-        let library = roll_items("stronghold_library", &mut LootRandom::new(0), Some);
-        [fishing.unwrap(), library[0]]
-    };
     let expected = Stack { enchants: Enchants::NONE.with(Mending, 1), ..Stack::new(Item::ENCHANTED_BOOK, 1) };
-    assert_eq!(books(), [expected; 2]);
+    assert_eq!(built_in_loot_books(), [expected; 2]);
     // A required entry can break the named tag directly or through a
     // built-in parent. Neither the pack nor its replacement names a table.
     for (path, contents) in [
@@ -818,14 +864,14 @@ fn built_in_loot_rejects_unresolved_enchantment_tags_without_pack_tables() {
     ] {
         pack(&dir, "choices", &[(path, contents)]);
         assert_eq!(manager.reload_with(&selected).unwrap_err(), RELOAD_FAILED, "{path}");
-        assert_eq!(books(), [expected; 2]);
+        assert_eq!(built_in_loot_books(), [expected; 2]);
         assert!(PackManager::open_world(&dir, manager.config(), &[]).is_err(), "{path}");
     }
     // A present, empty tag still binds, including when all entries were optional.
     pack(&dir, "choices", &[(random, r#"{"replace":true,"values":[{"id":"demo:missing","required":false}]}"#)]);
     manager.reload_with(&selected).unwrap();
     PackManager::open_world(&dir, manager.config(), &[]).unwrap();
-    assert_eq!(books(), [Stack::new(Item::ENCHANTED_BOOK, 1); 2]);
+    assert_eq!(built_in_loot_books(), [Stack::new(Item::ENCHANTED_BOOK, 1); 2]);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

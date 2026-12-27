@@ -80,9 +80,12 @@ pub(crate) fn compatible(registries: Option<&Registries>, a: Enchantment, b: Enc
 }
 
 pub(crate) fn options<'a>(options: Option<&'a Ids>, registries: Option<&'a Registries>) -> Vec<&'a str> {
-    match options {
-        None => BY_ID.keys().map(String::as_str).collect(),
-        Some(Ids::List(ids)) => ids.iter().filter(|s| by_id(s).is_some()).map(|s| short_id(s)).collect(),
-        Some(Ids::Tag(name)) => tag(registries, name).unwrap_or_default().iter().map(String::as_str).collect(),
-    }
+    let ids = match options {
+        None => return BY_ID.keys().map(String::as_str).collect(),
+        Some(Ids::List(ids)) => ids.as_slice(),
+        Some(Ids::Tag(name)) => tag(registries, name).unwrap_or_default(),
+    };
+    // Keep custom holders in the tag, but only draw effects the game can
+    // apply. The loot facts and saved enchantments only cover these ids.
+    ids.iter().filter(|s| by_id(s).is_some()).map(|s| short_id(s)).collect()
 }

@@ -338,7 +338,6 @@ fn exists(kind: &str, id: &str) -> bool {
         "item" => crate::java_registry::registry_names()["items"].get(bare).is_some(),
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
         "potion" => crate::potion::Potion::from_id(bare).is_some(),
-        "enchantment" => crate::loot_data::enchantments::by_id(bare).is_some(),
         _ => true,
     }
 }
@@ -365,10 +364,13 @@ fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, V
 
 pub(crate) fn resolve_kind(packs: &DataPacks, kind: &str) -> BTreeMap<String, Vec<String>> {
     let raw = packs.tags(&format!("tags/{kind}"));
-    resolve_tags(&raw, |id| exists(kind, id))
-        .into_iter()
-        .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
-        .collect()
+    resolve_tags(&raw, |id| match kind {
+        "enchantment" => super::game_loot::has_enchantment(packs, id),
+        _ => exists(kind, id),
+    })
+    .into_iter()
+    .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
+    .collect()
 }
 
 /// Validate the overlays against the candidate's tags, never the current

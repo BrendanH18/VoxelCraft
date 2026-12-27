@@ -88,6 +88,12 @@ fn pack_tables(packs: &super::DataPacks) -> Vec<(String, Vec<u8>)> {
 /// and equipment predicates.
 const LOOT_ENCHANTMENT_TAGS: [&str; 2] = ["minecraft:on_random_loot", "minecraft:smelts_loot"];
 
+/// A pack definition binds a holder even if the engine cannot apply its
+/// effects. Both world opening and tag resolution need the same answer.
+pub(super) fn has_enchantment(packs: &super::DataPacks, id: &str) -> bool {
+    loot_data::enchantments::by_id(id).is_some() || packs.file("enchantment", id).is_some()
+}
+
 /// On world open Java's TagLoader uses a writable enchantment registry.
 /// A required element creates a holder that must bind at freeze, even
 /// when every table using the tag was replaced. A missing nested tag
@@ -107,10 +113,7 @@ pub(super) fn check_enchantment_holders(packs: &super::DataPacks, problems: &mut
         for entry in entries {
             if let Some(child) = entry.id.strip_prefix('#') {
                 pending.push(child);
-            } else if entry.required
-                && loot_data::enchantments::by_id(&entry.id).is_none()
-                && packs.file("enchantment", &entry.id).is_none()
-            {
+            } else if entry.required && !has_enchantment(packs, &entry.id) {
                 problems.push(format!("Unbound enchantment {} in #{tag}", entry.id));
                 break;
             }
