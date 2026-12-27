@@ -102,10 +102,10 @@ tracks the other 141. Each link gives the outcome and its limits.
 - The player's attack_knockback attribute has no effect on mobs hit in melee. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Reach to a mob is limited by the block's centre instead of where the look ray meets the block.
 - Impaling does no extra damage to nautiluses and zombie nautiluses. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
-- Hoppers and droppers ignore decorated pots.
+- Hoppers and droppers ignore decorated pots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Blocks whose VoxelCraft name differs from the Java id get stone's map colour.
-- Kelp can't be placed on top of a kelp tip.
-- Glow berries can't be placed under an aged cave vine.
+- Kelp can't be placed on top of a kelp tip. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
+- Glow berries can't be placed under an aged cave vine. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Saved ticks of sculk sensors, shriekers and catalysts are dropped on load, leaving them stuck. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Redstone conductor test says yes for glowstone, sea lantern, TNT, redstone block, observer and pistons.
 - Sculk does not spread onto podzol, mycelium, sulfur or cinnabar. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
@@ -117,10 +117,10 @@ tracks the other 141. Each link gives the outcome and its limits.
 - id_map reports thrown projectile kinds as not saved, but saves store their number. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
 - --probe-village looks up village pieces in the wrong template library. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
 - --help prints a line of code in two scripts. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
-- `Item::lore` and `Item::named` overwrite the look of a text given as a JSON list.
+- `Item::lore` and `Item::named` overwrite the look of a text given as a JSON list. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
 - One agent error reply lacks the protocol's version field. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
-- Clicking a filled beacon payment slot with the same item takes the payment out.
-- Entity hover names some types wrongly.
+- Clicking a filled beacon payment slot with the same item takes the payment out. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
+- Entity hover names some types wrongly. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
 - The host's vehicle can't use a Nether portal in the End.
 - Enchanting table rune text is not Java's word list or length.
 - Shearing a hive with off-hand shears plays the bottle sound.
@@ -146,7 +146,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Date splashes on the title screen use the UTC day, not the player's day.
 - Restoring a damaged world skips the newer-version and custom-dimension backup prompts. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Wither blasts do not mark players as blown by an explosion. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
-- Shift-clicking a stonecutter, loom or cartography input returns it to the wrong end of the inventory.
+- Shift-clicking a stonecutter, loom or cartography input returns it to the wrong end of the inventory. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - A pack record's own volume is applied wrongly.
 - Parrots imitating a warden or the ender dragon play their own call.
 - A command block's CustomName given as a text component is dropped, and an existing name is lost with it. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
@@ -157,7 +157,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - jf prints large and tiny floats differently from Java's Float.toString. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - /teleport refuses the negative edge that isInSpawnableBounds includes. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Firework flight durations above 127 become 0 when a stack passes through NBT. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- Chat nbt components ignore `plain` and lose the coloured NBT that books and lore show.
+- Chat nbt components ignore `plain` and lose the coloured NBT that books and lore show. [Addressed](2026-12-27-v1.15-audit.md#item-text-and-entity-tooltips)
 - Loot and predicate fluid checks report flowing water and lava as sources, without state. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - change_page without a page parses as page 0. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - One unsupported component drops all of a dialog item's components silently. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
@@ -186,7 +186,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - /attribute safe_fall_distance and fall_damage_multiplier have no effect on frogs and wolves.
 - Mobs other than raiders and the 2b kinds retaliate against ghasts.
 - Killer bunnies and llamas ignore scoreboard teams when they pick and keep targets.
-- is_sand leaves out suspicious sand, against its own doc and the block tag.
+- is_sand leaves out suspicious sand, against its own doc and the block tag. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - A snow golem keeps walking to where a dead target stood.
 - Parched is missing from the skeleton weapon preference and pickup rules.
 - Swimming striders play the hostile swim sound.
@@ -236,7 +236,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A lodestone compass in the off-hand never loses its target. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - Spear hits on the ender dragon bypass the player.attack mod event.
 - A UUID part too long for 64 bits silently becomes zeros. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- Hopper minecarts fill matching stacks before earlier empty slots.
+- Hopper minecarts fill matching stacks before earlier empty slots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - The struck face is taken from the full cell cube instead of the bell's shape.
 - Bells rung by redstone, mobs or wind always swing as if they faced north.
 - Brown mushrooms and brewing stands give off no light (Java: 1).
@@ -249,11 +249,11 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound.
 - Any enchantment tag in loot options is treated as #on_random_loot.
 - Mansion staircases lose their first step, and the third-floor flight loses its last one.
-- Weeping and twisting vines ignore sturdy faces of slabs and stairs.
-- Breaking the top of tall seagrass leaves the lower half standing.
+- Weeping and twisting vines ignore sturdy faces of slabs and stairs. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
+- Breaking the top of tall seagrass leaves the lower half standing. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Several MOTION_BLOCKING height scans use collision or skip waterlogged blocks instead of the heightmap tag.
 - A partial patch overwrites a chunk's good record when reading it fails. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
-- Creative banner washing gives nothing when a matching clean banner is already carried.
+- Creative banner washing gives nothing when a matching clean banner is already carried. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - Armor-type completeness check uses proper subset, so a missing slot passes. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
 - NBT reader skips byte arrays four bytes short. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
 - Fixture states a client SHA-1 and version that the tool never checks. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
