@@ -88,8 +88,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Link and signed-command confirmation screens show raw translation keys. [Addressed](2026-12-26-v1.15-reliability.md#interaction-and-travel)
 - The End fight's dragon loses its position, heading and phase on every save and reload. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - A blaze's fireball flies straight through mobs. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
-- A still happy ghast snaps to a half turn, not a quarter turn.
-- A led boat can't be tied to a happy ghast (or any other mob).
+- A still happy ghast snaps to a half turn, not a quarter turn. [Addressed](2026-12-27-v1.15-audit.md#leads-and-happy-ghasts)
+- A led boat can't be tied to a happy ghast (or any other mob). [Addressed](2026-12-27-v1.15-audit.md#leads-and-happy-ghasts)
 - Burning in sunlight deals 2 damage a second instead of Java's 1. [Addressed](2026-12-27-v1.15-audit.md#movement-and-health)
 - Wandering traders never flee vexes, pillagers, illusioners or zoglins. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - A pig or strider can't be steered with the stick in the off hand. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
@@ -97,17 +97,17 @@ tracks the other 141. Each link gives the outcome and its limits.
 - An arrow stuck for more than 10 seconds vanishes when its block is broken. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29.
+- Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29. [Addressed](2026-12-27-v1.15-audit.md#moving-models-and-texture-details)
 - Lava hurts a player anywhere in the block, not only below the lava's surface. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - The player's attack_knockback attribute has no effect on mobs hit in melee. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Reach to a mob is limited by the block's centre instead of where the look ray meets the block. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Impaling does no extra damage to nautiluses and zombie nautiluses. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Hoppers and droppers ignore decorated pots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
-- Blocks whose VoxelCraft name differs from the Java id get stone's map colour.
+- Blocks whose VoxelCraft name differs from the Java id get stone's map colour. [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Kelp can't be placed on top of a kelp tip. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Glow berries can't be placed under an aged cave vine. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
 - Saved ticks of sculk sensors, shriekers and catalysts are dropped on load, leaving them stuck. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
-- Redstone conductor test says yes for glowstone, sea lantern, TNT, redstone block, observer and pistons.
+- Redstone conductor test says yes for glowstone, sea lantern, TNT, redstone block, observer and pistons. [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Sculk does not spread onto podzol, mycelium, sulfur or cinnabar. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Wool stairs and wool slabs do not dampen vibrations. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 
@@ -172,8 +172,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A player's own firework rocket never hits them, because the two-tick owner grace is cancelled. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Iron and snow golems can only be built upright. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - A hatching dried ghast plays two sounds. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
-- A lead takes a mob off another player's lead.
-- Leashing and unleashing a boat by hand is silent.
+- A lead takes a mob off another player's lead. [Addressed](2026-12-27-v1.15-audit.md#leads-and-happy-ghasts)
+- Leashing and unleashing a boat by hand is silent. [Addressed](2026-12-27-v1.15-audit.md#leads-and-happy-ghasts)
 - Punching a moving TNT minecart primes it on the first hit, with a fixed 20-tick fuse. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - Explosion damage to boats and carts is neither added up nor shown. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - Skeletons without a bow hit for 3 instead of Java's default 2. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
@@ -218,16 +218,16 @@ tracks the other 141. Each link gives the outcome and its limits.
 - --help omits four accepted benchmark scenes. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - The --gui-scale error names a flag that doesn't exist. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - clear_one_shot forgets --stats, --dye, --pot and --projectile. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
-- Moving piston heads are always drawn with the long arm; the extracted short=true models are never used.
+- Moving piston heads are always drawn with the long arm; the extracted short=true models are never used. [Addressed](2026-12-27-v1.15-audit.md#moving-models-and-texture-details)
 - Nether gold ore never drops experience. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - A mod block's FacingMode::All breaks look-direction ties the opposite way from Java. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
 - SNBT \u escapes refuse surrogate pairs that Java accepts. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Lists of mixed tag types are written as corrupt binary NBT. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Bubble column ambience plays about twice as often as in Java. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
-- A bee's falling nectar is drawn as a tiny hanging drop, unlike falling_nectar.
+- A bee's falling nectar is drawn as a tiny hanging drop, unlike falling_nectar. [Addressed](2026-12-27-v1.15-audit.md#moving-models-and-texture-details)
 - Falling fluid beside frosted ice is treated as against a solid face. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
-- The fifth pip of the level V ominous bottle is drawn outside the bottle.
-- Copper bulb windows are flat because the glass shading thresholds are never crossed.
+- The fifth pip of the level V ominous bottle is drawn outside the bottle. [Addressed](2026-12-27-v1.15-audit.md#moving-models-and-texture-details)
+- Copper bulb windows are flat because the glass shading thresholds are never crossed. [Addressed](2026-12-27-v1.15-audit.md#moving-models-and-texture-details)
 - A resource pack with a selector, score, nbt or object description isn't listed. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Blockstate weights that add up past 2^31 make the variant pick loop for ever. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - The agent's use command brushes with the off hand while the main hand holds a trident, spear or spyglass. [Addressed](2026-12-27-v1.15-audit.md#hand-use-and-item-data)
@@ -239,14 +239,14 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Hopper minecarts fill matching stacks before earlier empty slots. [Addressed](2026-12-27-v1.15-audit.md#containers-and-item-transfers)
 - The struck face is taken from the full cell cube instead of the bell's shape. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
 - Bells rung by redstone, mobs or wind always swing as if they faced north. [Addressed](2026-12-27-v1.15-audit.md#reach-and-fluid-contact)
-- Brown mushrooms and brewing stands give off no light (Java: 1).
+- Brown mushrooms and brewing stands give off no light (Java: 1). [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
 - Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Safe stand-up spots ignore the level's real world border.
 - A dispenser filling a glass bottle posts no fluid_pickup game event. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Failed entity-pass dispenses play the fail click without the smoke puff. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Generated Nether fire starts ticking once its chunk is saved and reloaded.
-- Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound.
+- Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound. [Addressed](2026-12-27-v1.15-audit.md#map-colours-and-block-properties)
 - Any enchantment tag in loot options is treated as #on_random_loot.
 - Mansion staircases lose their first step, and the third-floor flight loses its last one.
 - Weeping and twisting vines ignore sturdy faces of slabs and stairs. [Addressed](2026-12-27-v1.15-audit.md#plant-support-and-turtles)
