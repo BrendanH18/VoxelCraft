@@ -4579,6 +4579,7 @@ impl Entities {
             &crate::knockback::Hit::melee(origin, self.mob_pos(index), yaw, 0.0).pushes,
             PlayerId::HOST,
         )
+        .0
     }
 
     fn mob_pos(&self, index: usize) -> DVec3 {
@@ -4596,16 +4597,18 @@ impl Entities {
     /// computed, delivering Java's `pushes` in order (`hurtServer`'s push away from the
     /// attacker, then the extra or sweep push along its facing), each halving the
     /// motion left by the one before, with the reactions every player hit has.
+    /// Return the kill and whether `hurtServer` accepted the hit. Absorption
+    /// and Resistance can leave health unchanged even on an accepted hit.
     fn hurt_by_player(
         &mut self,
         index: usize,
         damage: f32,
         pushes: &[Option<crate::knockback::Push>; 2],
         owner: PlayerId,
-    ) -> Option<MobKind> {
-        let mob = self.mobs.get_mut(index)?;
+    ) -> (Option<MobKind>, bool) {
+        let Some(mob) = self.mobs.get_mut(index) else { return (None, false) };
         if mob.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
-            return None;
+            return (None, false);
         }
         // v1.0 gap Track 8d: a hit the hurt cooldown refuses (no harder than
         // the last within its first ten ticks) does nothing: `hurtServer`
@@ -4614,7 +4617,7 @@ impl Entities {
         mob.hurt_server_entry();
         mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         if mob.turns_hit_away(damage, true) {
-            return None;
+            return (None, false);
         }
         mob.expect_hit(mob.blow.map_or("player_attack", |b| b.damage), Some(trident::Owner::Player(owner)));
         let kind = mob.kind;
@@ -4630,7 +4633,21 @@ impl Entities {
         self.warden_hurt(index, crate::world::vibration::EntityRef::Player(owner), true);
         self.nether_hurt(index, nether::Foe::Player(owner));
         self.hurt_by_player_target(index, owner);
-        killed.then_some(kind)
+        (killed.then_some(kind), true)
+    }
+
+    /// `Guardian.hurtServer` answers a direct player hit before the hurt
+    /// cooldown check. Only swimming under move control retracts the spikes.
+    fn guardian_spikes(&mut self, index: usize, owner: PlayerId) {
+        let mob = &self.mobs[index];
+        if matches!(mob.kind, MobKind::Guardian | MobKind::ElderGuardian) && !mob.move_ctl.moving {
+            self.pending_sounds.push(EntityEvent::PlayerSting {
+                player: owner,
+                damage: 2.0,
+                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES.by(Some(trident::Owner::Mob(mob.uid))),
+                poison: 0,
+            });
+        }
     }
 
     /// A player's melee hit on mob `index` with `held`, Java's way: the
@@ -4747,9 +4764,7 @@ impl Entities {
         if target.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
             return (None, false);
         }
-        let spiked = matches!(target.kind, MobKind::Guardian | MobKind::ElderGuardian)
-            && target.aquatic.as_ref().is_some_and(|a| a.beam.is_some() || target.vel.length_squared() < 0.1);
-        let (kind, pos, shape, target_uid) = (target.kind, target.pos, target.shape(), target.uid);
+        let (kind, pos, shape) = (target.kind, target.pos, target.shape());
         // `Player.attack`: the item's `getAttackDamageBonus` (the mace's smash)
         // joins after the charge scaling and before the critical multiplier.
         let base = ((crate::mining::attack_damage(held.map(|s| s.item)) + bonus).max(0.0)
@@ -4771,17 +4786,8 @@ impl Entities {
         if fire > 0.0 && landed {
             self.mobs[index].ignite(fire);
         }
-        if spiked {
-            self.pending_sounds.push(EntityEvent::PlayerSting {
-                player: owner,
-                damage: 2.0,
-                // v1.0 final F8: `thorns(guardian)`, the guardian named.
-                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES
-                    .by(Some(crate::entity::trident::Owner::Mob(target_uid))),
-                poison: 0,
-            });
-        }
         self.animals_owner_attack(index, owner);
+        self.guardian_spikes(index, owner);
         let old_health = self.mobs[index].health;
         // v0.16 Track D: a sulfur cube with a block takes the hit only as
         // its archetype's angled knockback (`SulfurCube.hurtServer` and
@@ -4807,7 +4813,7 @@ impl Entities {
             ..crate::session::events::Blow::new(if smash > 0.0 { "mace_smash" } else { "player_attack" }, "player")
         });
         self.mobs[index].armor_effectiveness = armor_effectiveness;
-        let killed = self.hurt_by_player(index, damage, &hit.pushes, owner);
+        let (killed, _) = self.hurt_by_player(index, damage, &hit.pushes, owner);
         self.mobs[index].armor_effectiveness = 0.0;
         if self.mobs[index].health < old_health {
             self.player_hurt_mob(index, owner, killed.is_some());
@@ -4902,7 +4908,7 @@ impl Entities {
             // `hurtServer`'s push away from the attacker, then the sweep's along its facing.
             let pushes = [Some(Push::hurt(origin, self.mobs[i].pos)), Some(Push::facing(SWEEP_STRENGTH, yaw))];
             let old_health = self.mobs[i].health;
-            let killed = self.hurt_by_player(i, damage, &pushes, owner);
+            let (killed, _) = self.hurt_by_player(i, damage, &pushes, owner);
             if creative {
                 self.mobs[i].hit_cause = None;
             }

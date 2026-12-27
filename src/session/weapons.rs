@@ -261,6 +261,8 @@ impl PlayerSession {
                 dismount: contact.dismount,
                 origin: self.player.pos,
                 yaw,
+                eye,
+                look,
                 strength: 1.0,
                 owner: self.id,
             };

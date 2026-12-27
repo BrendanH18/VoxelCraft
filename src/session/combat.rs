@@ -1102,6 +1102,8 @@ impl PlayerSession {
                 dismount: false,
                 origin: self.player.pos,
                 yaw,
+                eye,
+                look,
                 strength,
                 owner: self.id,
             };

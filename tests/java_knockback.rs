@@ -601,26 +601,32 @@ fn a_sulfur_cube_with_a_block_adds_the_effect_push_at_quarter_power() {
     near(motion(2.0), ordinary * 1.25, 1e-6, "SulfurCube.knockback");
 }
 
+fn stab(s: &mut PlayerSession, w: &World, e: &mut Entities, charging: bool, speed: f64) {
+    charge(s, 20);
+    s.player.vel = DVec3::X * speed;
+    if charging {
+        s.start_draw(0, w, e).unwrap();
+        for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+            assert!(s.tick_draw(0, true, w, e).is_none());
+        }
+        assert!(s.tick_draw(0, true, w, e).is_some());
+    } else {
+        assert!(matches!(s.attack(0, w, e, false), Ok(Outcome::Jab { hits, .. }) if hits == e.mobs.len() as u8));
+    }
+}
+
 #[test]
 fn spear_jab_and_charge_apply_attack_knockback_after_the_fixed_push() {
     for charging in [false, true] {
         let (w, mut s, mut e) = scene();
         s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
         s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.5);
-        let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.5);
-        charge(&mut s, 20);
-        s.player.vel = DVec3::X * 6.0;
-        if charging {
-            s.start_draw(0, &w, &mut e).unwrap();
-            for _ in 0..17 {
-                s.tick_draw(0, true, &w, &mut e);
-            }
-        } else {
-            assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 1, .. })));
-        }
-        // Player.stabAttack adds a 0.4 push, then getKnockback. Each halves
-        // the mob's previous motion and slows the attacker once.
-        let expected = (knockback::DEFAULT_STRENGTH / 2.0 + knockback::DEFAULT_STRENGTH) / 2.0 + 0.75;
+        let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.75);
+        stab(&mut s, &w, &mut e, charging, 6.0);
+        assert!(lost(&e, i) > 0.0);
+        // Java 26.4.1: spear is in #no_knockback. Only Player.stabAttack's
+        // two facing pushes apply, even with the target off the centre line.
+        let expected = knockback::DEFAULT_STRENGTH / 2.0 + 0.75;
         near(mob_motion(&e, i), DVec3::new(expected, 0.4, 0.0), 1e-9, "stab");
         near(s.player.vel, DVec3::X * (6.0 * 0.6 * 0.6), 1e-9, "two extra pushes");
     }
@@ -756,6 +762,119 @@ fn spear_checks_dragon_parts_before_the_parents_invulnerability() {
             };
             assert_eq!(s.inventory.get(0).unwrap().damage, if mode.is_creative() { 0 } else { contacts });
             assert_eq!(e.wild_dragons.dragons[0].dragon.health < before, mode.is_creative());
+        }
+    }
+}
+
+#[test]
+fn a_spear_still_pushes_on_hurt_cooldown_and_during_the_withers_charge() {
+    let r = Reference::new();
+    let (x, z) = facing_east();
+    for charging in [false, true] {
+        for wither in [false, true] {
+            for level in [0, 1] {
+                let (w, mut s, mut e) = scene();
+                s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::Knockback, level)]));
+                if wither {
+                    e.spawn_wither(DVec3::new(7.5, 145.0, 4.75), 0.0);
+                } else {
+                    let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.75);
+                    e.attack(i, DVec3::X, 10.0);
+                }
+                let health = e.mobs[0].health;
+                e.mobs[0].vel = DVec3::new(-2.0, 2.0, 4.0);
+                let ground = e.mobs[0].on_ground;
+                let first = r.knock(mob_motion(&e, 0), knockback::DEFAULT_STRENGTH, 0.0, x, z, ground);
+                let expected = r.knock(first, 0.5 * f64::from(level), 0.0, x, z, ground);
+                stab(&mut s, &w, &mut e, charging, 6.0);
+                assert_eq!(e.mobs[0].health, health);
+                assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+                near(mob_motion(&e, 0), expected, 1e-9, "fixed push before Knockback, with no hurt push");
+                near(s.player.vel, DVec3::X * (6.0 * 0.6_f64.powi(1 + i32::from(level))), 1e-9, "attacker");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_damage_only_spear_charge_has_no_hurt_push() {
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::Knockback, 2)]));
+    let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.5);
+    stab(&mut s, &w, &mut e, true, 5.0);
+    assert!(lost(&e, i) > 0.0);
+    assert_eq!(e.mobs[i].vel, DVec3::ZERO);
+    assert_eq!(s.player.vel, DVec3::X * 5.0);
+}
+
+#[test]
+fn a_loaded_sulfur_cube_adds_angled_spear_pushes_from_total_damage() {
+    // Dirt (regular archetype) has powers 0.4125 and 0.09, resistance -1.
+    // Aiming below the centre of the bottom face saturates the angle
+    // transfer: one third horizontal power, full vertical power. A quarter
+    // block off the centre line turns the facing push by 1.6 times the angle.
+    let (sin, cos) = (1.6 * (0.25_f64 / 3.0).atan()).sin_cos();
+    let horizontal = 0.4125 / 3.0 * 0.4 * 2.0;
+    let unit = DVec3::new(horizontal * cos, 0.09 * 1.2 * 2.0, horizontal * sin);
+    // A wooden jab deals 1 plus Sharpness I. At this pitch, speed 7 gives
+    // 1 + floor(6.06 * 0.7) + 1. A cube moving with the charge only gets
+    // knockback, so Player.stabAttack passes zero to SulfurCube.knockback.
+    for (charging, speed, total) in [(false, 0.0, 2.0_f64), (true, 0.0, 6.0), (true, 4.0, 0.0)] {
+        for level in [0, 2] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(
+                weapons::spear(Tier::Wood),
+                &[(Enchantment::Sharpness, 1), (Enchantment::Knockback, level)],
+            ));
+            let i = spawn(&mut e, MobKind::SulfurCube, 7.5, 4.75);
+            assert!(e.sulfur_swallow(i, Stack::new(Block::DIRT, 1)));
+            s.player.pitch = -30_f32.to_radians();
+            let health = e.mobs[i].health;
+            let incoming = DVec3::new(speed, 0.0, 1.0);
+            e.mobs[i].vel = incoming;
+            stab(&mut s, &w, &mut e, charging, 7.0);
+            let added = unit * total.sqrt() * (1.0 + 0.25 * 0.5 * f64::from(level));
+            near(mob_motion(&e, i), incoming / 20.0 + added, 1e-6, "SulfurCube.knockback");
+            assert_eq!(e.mobs[i].health, health);
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        }
+    }
+}
+
+#[test]
+fn breaking_a_spear_restores_the_hurt_push_only_for_later_targets() {
+    let r = Reference::new();
+    let (x, z) = facing_east();
+    for charging in [false, true] {
+        let (w, mut s, mut e) = scene();
+        let mut spear = Stack::new(weapons::spear(Tier::Wood), 1);
+        spear.damage = spear.durability().unwrap() - 1;
+        s.inventory.slots[0] = Some(spear);
+        let first = spawn(&mut e, MobKind::Zombie, 7.0, 4.75);
+        let next = spawn(&mut e, MobKind::Zombie, 8.5, 4.75);
+        e.ensure_mob_ids();
+        stab(&mut s, &w, &mut e, charging, 6.0);
+        assert!(s.inventory.get(0).is_none());
+        assert!(lost(&e, first) > 0.0 && lost(&e, next) > 0.0);
+        let fixed = knockback::DEFAULT_STRENGTH;
+        near(mob_motion(&e, first), r.knock(DVec3::ZERO, fixed, 0.0, x, z, true), 1e-9, "spear");
+        let hurt = r.knock(DVec3::ZERO, fixed, 0.0, -4.0, -0.25, true);
+        near(mob_motion(&e, next), r.knock(hurt, fixed, 0.0, x, z, true), 1e-9, "empty hand");
+    }
+}
+
+#[test]
+fn spear_jabs_and_charges_apply_bane_after_a_direct_hit() {
+    for charging in [false, true] {
+        for kind in [MobKind::Spider, MobKind::CaveSpider, MobKind::Zombie] {
+            let (w, mut s, mut e) = scene();
+            s.inventory.slots[0] = Some(enchanted(weapons::spear(Tier::Wood), &[(Enchantment::BaneOfArthropods, 1)]));
+            let i = spawn(&mut e, kind, 7.5, 4.5);
+            aim(&mut s, &e, i);
+            stab(&mut s, &w, &mut e, charging, 6.0);
+            assert!(lost_kind(&e, i) > 0.0);
+            let slow = e.mobs[i].effects.get(Effect::Slowness).map(|a| (a.amplifier, a.ticks));
+            assert_eq!(slow, (kind != MobKind::Zombie).then_some((3, 30)), "{kind:?}, charging={charging}");
         }
     }
 }
