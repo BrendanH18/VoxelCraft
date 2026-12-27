@@ -882,13 +882,10 @@ impl Entities {
         }
     }
 
-    /// Hatches the dried ghasts that finished this tick (`world::dried_ghast`).
+    /// `world::dried_ghast` already queued the ghastling's spawn sound.
     pub fn hatch_dried_ghasts(&mut self, w: &mut crate::world::World) {
         for (p, yaw) in std::mem::take(&mut w.dried_ghast_events) {
             self.spawn_ghastling(p, yaw);
-            let pos = p.as_dvec3() + DVec3::splat(0.5);
-            let sound = super::MobSound::Ambient(MobKind::HappyGhast);
-            self.pending_sounds.push(super::EntityEvent::Sound { sound, pos });
         }
     }
 

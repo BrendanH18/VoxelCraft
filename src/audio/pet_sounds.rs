@@ -8,6 +8,7 @@
 //! filtered, roughened or sweetened).
 
 use super::dsp::{self, Biquad, Mode, Rng, add_mode, crackle, mix_into, noise, pad, resample, samples};
+use super::sounds::Sound;
 use super::voices::{Call, Voice};
 use voxelcraft::event_cues::{Cue, PetCall, PetSet};
 
@@ -452,6 +453,18 @@ fn creaking(rng: &mut Rng, cue: Cue) -> Vec<f32> {
     out
 }
 
+/// These two 26.4.1 `sounds.json` imitations refer to events outside
+/// `Voice`. Keep the reference so a pack can replace the call itself.
+pub(super) fn imitation_source(sound: Sound) -> Option<(Sound, f32, f32)> {
+    match sound {
+        Sound::Event(Cue::ParrotImitateWarden) => {
+            Some((Sound::Warden(crate::entity::warden::Cue::TendrilClicks), 0.8, 2.0))
+        }
+        Sound::Event(Cue::ParrotImitateEnderDragon) => Some((Sound::Event(Cue::EnderDragonAmbient), 0.2, 1.8)),
+        _ => None,
+    }
+}
+
 /// A parrot's imitation of `mob`'s call (Java's `entity.parrot.imitate.*`):
 /// the mob's own call, sped up and thinned, with a squawk's rasp.
 fn imitation(rng: &mut Rng, mob: &str) -> Vec<f32> {
@@ -750,6 +763,15 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
         return Some(dsp::finish(pad(pet(set, call, rng)), if call == PetCall::Ambient { 0.55 } else { 0.6 }));
     }
     if let Some(mob) = cue.event().strip_prefix("entity.parrot.imitate.") {
+        // Standalone renders include the entry's modifiers. Playback uses
+        // the source buffer and applies them together with the bird's pitch.
+        if let Some((sound, gain, pitch)) = imitation_source(Sound::Event(cue)) {
+            let mut out = resample(&sound.render(rng.next_u32() % sound.variants()), pitch);
+            for s in &mut out {
+                *s *= gain;
+            }
+            return Some(out);
+        }
         return Some(dsp::finish(pad(imitation(rng, mob)), 0.55));
     }
     if let Some(out) = state_call(rng, cue) {

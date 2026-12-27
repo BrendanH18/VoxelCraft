@@ -292,20 +292,6 @@ impl System {
                     }
                 }
             }
-            // R16b: `BubbleColumnBlock.animateTick`: one time in 200, at the
-            // block's corner (0.2 to 0.4, 0.9 to 1.05).
-            _ if crate::world::bubble::is_column(block) => {
-                if self.rng.next_int(200) == 0 {
-                    let cue = if crate::world::bubble::drags(block) {
-                        C::BubbleColumnWhirlpoolAmbient
-                    } else {
-                        C::BubbleColumnUpwardsAmbient
-                    };
-                    let volume = 0.2 + self.rng.next_f32() * 0.2;
-                    let pitch = 0.9 + self.rng.next_f32() * 0.15;
-                    self.block_sound(base, cue, volume, pitch);
-                }
-            }
             // R16b: `EyeblossomBlock.animateTick`: an open one on pale moss,
             // one time in 700, at its corner (`AMBIENT`).
             crate::world::eyeblossom::OPEN => {
@@ -525,13 +511,7 @@ impl System {
                 self.burst(b, setting);
             }
         } else if crate::world::bubble::is_column(block) {
-            // `BubbleColumnBlock.animateTick`: a bubble rises (or, over magma,
-            // sinks) through every cell, and one time in 200 the column's
-            // ambience (v1.0 second gap round R15) plays at the block.
             let down = crate::world::bubble::drags(block);
-            if self.rng.next_int(200) == 0 && self.bubble_sounds.len() < 16 {
-                self.bubble_sounds.push((base, down));
-            }
             // v1.0 R15b: Java's own particles: over magma one
             // `CURRENT_DOWN` at (x + 0.5, y + 0.8, z); over soul sand two
             // `BUBBLE_COLUMN_UP`s rising at 0.04, one at the cell's middle
@@ -552,6 +532,15 @@ impl System {
                 b.velocity = DVec3::new(0.0, 0.04, 0.0);
                 // `HALF_POP`.
                 self.burst(b.with(Detail::Pop(0.5)), setting);
+            }
+            // BubbleColumnBlock.animateTick rolls once per sampled cell,
+            // even when Minimal suppressed all its particles.
+            if self.rng.next_int(200) == 0 {
+                use crate::event_cues::Cue;
+                let cue = if down { Cue::BubbleColumnWhirlpoolAmbient } else { Cue::BubbleColumnUpwardsAmbient };
+                let volume = 0.2 + self.rng.next_f32() * 0.2;
+                let pitch = 0.9 + self.rng.next_f32() * 0.15;
+                self.block_sound(base, cue, volume, pitch);
             }
         } else if crate::world::gen5_blocks::potent_state(block)
             .is_some_and(|s| s != crate::world::gen5_blocks::Potent::Dry)
@@ -1356,6 +1345,38 @@ mod tests {
         system.clear();
         system.animate_block(&w, cell, Setting::Minimal);
         assert_eq!(system.pool.iter().count(), 0);
+    }
+
+    #[test]
+    fn bubble_column_ambience_rolls_once_per_cell_even_on_minimal() {
+        use crate::event_cues::Cue;
+        use crate::world::{bubble, terrain::Generator};
+        let mut w = World::new_headless(std::sync::Arc::new(Generator::new(42)), Default::default(), 2);
+        w.load_test_column(IVec2::ZERO, 64);
+        let cell = IVec3::new(4, 83, 3);
+        for (block, cue, setting) in [
+            (bubble::DOWN, Cue::BubbleColumnWhirlpoolAmbient, Setting::All),
+            (bubble::UP, Cue::BubbleColumnUpwardsAmbient, Setting::Minimal),
+        ] {
+            w.set_block(cell, block);
+            let mut system = System::new(17);
+            // The separate ambient pass must not roll again for the same cell.
+            let before = system.rng.clone().next_u64();
+            system.animate_sounds(&w, cell, block);
+            assert_eq!(system.rng.clone().next_u64(), before);
+            let mut heard = 0;
+            for _ in 0..20_000 {
+                system.animate_block(&w, cell, setting);
+                assert!(system.block_sounds.len() <= 1);
+                if let Some(sound) = system.block_sounds.pop() {
+                    assert_eq!((sound.cue, sound.pos, sound.at_listener), (cue, cell.as_dvec3(), false));
+                    assert!((0.2..=0.4).contains(&sound.volume));
+                    assert!((0.9..=1.05).contains(&sound.pitch));
+                    heard += 1;
+                }
+            }
+            assert!((60..=140).contains(&heard), "{cue:?}: {heard} plays, expected about 100");
+        }
     }
 
     #[test]

@@ -40,12 +40,14 @@ pub struct TrialRules {
     pub peaceful: bool,
 }
 
-/// What a tick did that the game applies to players.
+/// Effects the game applies after the trial blocks tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrialOutcome {
     /// `transformBadOmenIntoTrialOmen`: remove Bad Omen, give Trial Omen
     /// for this many ticks.
     TrialOmen { player: PlayerId, ticks: u32 },
+    /// `VaultState.ejectResultItem` plays the sound at the block centre.
+    VaultEject { pos: DVec3, pitch: f32 },
 }
 
 /// An ominous item spawner (Java `OminousItemSpawner`): hovers with its
@@ -168,7 +170,7 @@ impl Entities {
             if !world.is_block_ticking(p) {
                 continue;
             }
-            self.tick_vault(world, p, now, players);
+            self.tick_vault(world, p, now, players, &mut out);
         }
         self.tick_item_spawners(world);
         out
@@ -619,7 +621,14 @@ impl Entities {
     }
 
     /// `VaultBlockEntity.Server.tick`.
-    fn tick_vault(&mut self, world: &mut World, p: IVec3, now: i64, players: &[TrialPlayer]) {
+    fn tick_vault(
+        &mut self,
+        world: &mut World,
+        p: IVec3,
+        now: i64,
+        players: &[TrialPlayer],
+        out: &mut Vec<TrialOutcome>,
+    ) {
         let Some((facing, state, ominous)) = world.get_block(p).and_then(vault) else { return };
         let Some(mut v) = world.trial.vaults.get(&p.to_array()).cloned() else { return };
         let center = p.as_dvec3() + DVec3::splat(0.5);
@@ -650,8 +659,7 @@ impl Entities {
                         let progress = v.ejection_progress();
                         let stack = v.items_to_eject.pop().unwrap();
                         self.eject_up(stack, p.as_dvec3() + DVec3::new(0.5, 1.2, 0.5));
-                        let _ = progress;
-                        self.cue(Cue::VaultEject, center);
+                        out.push(TrialOutcome::VaultEject { pos: center, pitch: 0.8 + 0.4 * progress });
                         self.particles.push(Request::event(p, Event::TrialEject, 0));
                         v.display = v.items_to_eject.last().copied();
                         let last = v.items_to_eject.is_empty();

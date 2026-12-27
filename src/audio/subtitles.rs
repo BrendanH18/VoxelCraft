@@ -51,6 +51,16 @@ fn caption(i: u16) -> Arc<str> {
     }
 }
 
+/// A pack registering an event anew supplies its caption or removes it.
+/// Entries appended to the event keep its original caption.
+pub(super) fn event_caption(sound: Option<Sound>, replacement: Option<Option<&str>>) -> Option<Arc<str>> {
+    if let Some(key) = replacement {
+        let key = key?;
+        return Some(voxelcraft::resource_pack::lang::text(key, key).into());
+    }
+    Some(caption(texts().by_sound.get(sound?.key()).copied().flatten()?.0))
+}
+
 fn texts() -> &'static Texts {
     static TEXTS: OnceLock<Texts> = OnceLock::new();
     TEXTS.get_or_init(|| {
@@ -156,39 +166,24 @@ impl Subtitles {
         self.play_line(sound.is_loop(), caption(text), range, at, relative, time);
     }
 
-    /// v1.6 Track 4 (DEF-05): a sound whose event a resource pack
-    /// registered anew, captioned with the pack's `text`.
-    pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, time: f64) {
-        let range = texts().by_sound.get(sound.key()).copied().flatten().map_or(16.0, |(_, r)| r);
-        self.play_line(sound.is_loop(), text.into(), range, at, relative, time);
-    }
-
     /// v1.8 Track 4 (DEF-05): a record starting at `at` whose event a
     /// resource pack gave a subtitle (`music_disc.*` has none of the
     /// game's own), captioned with the pack's `text` out to `range` blocks
-    /// (Java's `forJukeboxSong`: volume 4 times the sound's attenuation
-    /// distance).
+    /// (Java's `forJukeboxSong`: volume 4 times the entry's volume).
     pub fn play_record(&mut self, text: String, range: f32, at: DVec3, time: f64) {
         self.play_line(false, text.into(), range, at, false, time);
     }
 
-    /// v1.13 Track 4: an event played by name, heard to `range` blocks,
-    /// captioned with a resource pack's `text` or else with `sound`'s.
-    pub fn play_named(
+    /// `SubtitleOverlay.onPlaySound` receives the selected entry's range.
+    pub(super) fn play_line(
         &mut self,
-        text: Option<String>,
-        sound: Option<Sound>,
+        looping: bool,
+        text: Arc<str>,
         range: f32,
         at: DVec3,
         relative: bool,
         time: f64,
     ) {
-        let own = || Some(caption(texts().by_sound.get(sound?.key()).copied().flatten()?.0));
-        let Some(text) = text.map(Arc::from).or_else(own) else { return };
-        self.play_line(false, text, range, at, relative, time);
-    }
-
-    fn play_line(&mut self, looping: bool, text: Arc<str>, range: f32, at: DVec3, relative: bool, time: f64) {
         if let Some(line) = self.lines.iter_mut().find(|l| l.text == text) {
             // `refresh`: one entry per position, the newest last.
             line.played.retain(|p| p.at != at);
@@ -326,7 +321,7 @@ mod tests {
         let mut subtitles = Subtitles::default();
         for i in 0..32 {
             let text = format!("caption {i}");
-            subtitles.play_text(Sound::Bell, text.clone(), DVec3::ZERO, true, 0.0);
+            subtitles.play_line(false, text.clone().into(), 16.0, DVec3::ZERO, true, 0.0);
             let shown = subtitles.shown(DVec3::ZERO, FORWARD, RIGHT, 0.0, 1.0);
             let weak = Arc::downgrade(&shown[0].text);
             subtitles.clear();

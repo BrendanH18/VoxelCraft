@@ -419,9 +419,18 @@ pub(super) fn bundle_sound(audio: &mut Audio, cue: voxelcraft::content::bundle::
     audio.play(Sound::Bundle(cue), at, volume, pitch);
 }
 
-/// A v0.16 weapon sound at `at`, at Java's volume 1 and pitch 1.
+/// 26.4.1 weapon instance pitches. Only the drowned throw, a trident
+/// hitting a block and the Wind Burst explosion roll their own pitch.
 pub(super) fn weapon_sound(audio: &mut Audio, cue: voxelcraft::weapons::Cue, at: DVec3) {
-    audio.play(Sound::Weapon(cue), Some(at), 1.0, (0.95, 1.05));
+    use voxelcraft::{event_cues::Pitch, weapons::Cue};
+    let pitch = match cue {
+        Cue::DrownedShoot => Pitch::Shot.roll(audio.uniform(), 0.0),
+        Cue::TridentHitGround => Pitch::Ratio(1.2, 0.2, 0.9).roll(audio.uniform(), 0.0),
+        Cue::WindBurst => audio.spread(0.2) * 0.7,
+        _ => 1.0,
+    };
+    // Tap the rolled pitch so LAN listeners hear the same attack.
+    audio.play(Sound::Weapon(cue), Some(at), 1.0, (pitch, pitch));
 }
 
 /// Java's eye launch whoosh, pitched down like a thrown pearl.
@@ -445,5 +454,31 @@ pub(super) fn frame_filled_sounds(audio: &mut Audio, pos: glam::IVec3, opened: b
     if opened {
         // Java plays this to everyone in the world, wherever they are.
         audio.play(Sound::PortalSpawn, None, 1.0, (1.0, 1.0));
+    }
+}
+
+#[test]
+fn weapon_pitches_are_fixed_unless_java_rolls_the_instance() {
+    use voxelcraft::weapons::Cue;
+    let mut audio = Audio::silent();
+    audio.tap = Some(Vec::new());
+    let at = DVec3::new(12., 63., 17.);
+    for cue in Cue::ALL {
+        let (min, max) = match cue {
+            Cue::DrownedShoot => (1.0 / 1.2, 1.0 / 0.8),
+            Cue::TridentHitGround => (1.2 / 1.1, 1.2 / 0.9),
+            Cue::WindBurst => (0.56, 0.84),
+            _ => (1.0, 1.0),
+        };
+        let mut pitches = Vec::new();
+        for _ in 0..32 {
+            weapon_sound(&mut audio, cue, at);
+            let (sound, pos, gain, (lo, hi), source) = audio.tap.as_mut().unwrap().pop().unwrap();
+            assert_eq!((sound, pos, gain, source), (Sound::Weapon(cue), Some(at), 1.0, sound.source()));
+            assert_eq!(lo, hi, "{cue:?} rerolls for each listener");
+            assert!((min..=max).contains(&lo), "{cue:?} at {lo}");
+            pitches.push(lo);
+        }
+        assert_eq!(pitches.iter().any(|&p| p != pitches[0]), min != max, "{cue:?}");
     }
 }

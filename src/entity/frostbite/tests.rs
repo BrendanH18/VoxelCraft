@@ -318,7 +318,7 @@ fn tags_match_26_4() {
     // `Parrot.MOB_SOUND_MAP` gains the frostbite.
     assert_eq!(
         crate::entity::pets::imitation(MobKind::Frostbite),
-        Some(Some(crate::event_cues::Cue::ParrotImitateFrostbite))
+        Some(crate::event_cues::Cue::ParrotImitateFrostbite)
     );
 }
 

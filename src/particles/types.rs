@@ -523,10 +523,6 @@ pub struct System {
     /// pitch (`None` to roll the cue's own; `at_listener` for
     /// `playPlayerSound`, which plays at the player).
     pub block_sounds: Vec<BlockSound>,
-    /// v1.0 second gap round R15 (ENV-01a): where a bubble column's
-    /// `animateTick` played its ambience (one time in 200, at the block's
-    /// corner), and whether it drags down (the whirlpool).
-    pub bubble_sounds: Vec<(DVec3, bool)>,
     /// v1.14 Track 8: whether it thunders, as the game last said, for
     /// lightning rods.
     pub thundering: bool,
@@ -569,7 +565,6 @@ impl System {
             portal_sounds: Vec::new(),
             drip_sounds: Vec::new(),
             block_sounds: Vec::new(),
-            bubble_sounds: Vec::new(),
             thundering: false,
             day_ticks: 0,
             game_time: 0,

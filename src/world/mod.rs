@@ -822,8 +822,7 @@ pub struct World {
     pub hatched_tadpoles: Vec<(IVec3, u8)>,
     /// Sniffer eggs that cracked (false) or hatched (true); entities spawn and play them.
     pub sniffer_egg_events: Vec<(IVec3, bool)>,
-    /// Dried ghasts that hatched: where, and the ghastling's yaw; entities
-    /// spawn and play them.
+    /// Dried ghasts that hatched. Entities spawn the baby at this cell and yaw.
     pub dried_ghast_events: Vec<(IVec3, f32)>,
     /// v0.16 Track A: chorus flowers that grew or died; the game plays them.
     pub chorus_events: Vec<end_blocks::ChorusEvent>,

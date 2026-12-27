@@ -188,14 +188,8 @@ impl Entities {
                 if record["silent"] == true || self.rng.next_int(200) != 0 {
                     continue;
                 }
-                let sound = match self.shoulder_imitation(t) {
-                    Some(imitated) => imitated,
-                    None => Some(self.shoulder_ambient()),
-                };
-                // An imitated mob may have nothing to say (the happy ghast).
-                if let Some(sound) = sound {
-                    events.push(EntityEvent::ShoulderSound { sound, pos: t.pos });
-                }
+                let sound = self.shoulder_imitation(t).unwrap_or_else(|| self.shoulder_ambient());
+                events.push(EntityEvent::ShoulderSound { sound, pos: t.pos });
             }
         }
         let (was_alive, was_spectator, was_spinning, last_hurt) =
@@ -238,28 +232,17 @@ impl Entities {
 
     /// `Parrot.imitateNearbyMobs(level, player)`: one time in two, a random
     /// mob it can imitate within the player's box grown by 20.
-    fn shoulder_imitation(&mut self, t: &Target) -> Option<Option<MobSound>> {
+    fn shoulder_imitation(&mut self, t: &Target) -> Option<MobSound> {
         if self.rng.next_int(2) != 0 {
             return None;
         }
-        let w = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
-        let (lo, hi) = (t.pos - w - DVec3::splat(20.0), t.pos + w + DVec3::new(20.0, t.shape.height + 20.0, 20.0));
-        let near: Vec<Option<crate::event_cues::Cue>> = self
-            .mobs
-            .iter()
-            .filter(|b| b.alive() && b.kind != MobKind::Parrot)
-            .filter(|b| {
-                let (a0, a1) = b.shape().aabb(b.pos);
-                a0.cmplt(hi).all() && lo.cmplt(a1).all()
-            })
-            .filter_map(|b| super::pets::imitation(b.kind))
-            .collect();
+        let near = self.nearby_imitations(t.shape.aabb(t.pos));
         if near.is_empty() {
             return None;
         }
         let pick = near[self.rng.next_int(near.len() as u32) as usize];
         let pitch = self.shoulder_pitch();
-        Some(pick.map(|cue| MobSound::EventWith(cue, 700, pitch)))
+        Some(MobSound::EventWith(pick, 700, pitch))
     }
 
     /// `Parrot.getAmbient(level, random)`.
@@ -268,12 +251,7 @@ impl Entities {
             let all: Vec<_> = super::pets::imitations().collect();
             let pick = all[self.rng.next_int(all.len() as u32) as usize];
             let pitch = self.shoulder_pitch();
-            // The happy ghast's is empty: a call of silence.
-            return MobSound::EventWith(
-                pick.unwrap_or(crate::event_cues::Cue::ParrotImitateZombie),
-                if pick.is_some() { 1000 } else { 0 },
-                pitch,
-            );
+            return MobSound::EventWith(pick, 1000, pitch);
         }
         MobSound::Ambient(MobKind::Parrot)
     }

@@ -25,6 +25,44 @@ fn desktop(test: &str) -> (PathBuf, Box<Game>, Box<Game>) {
     (dir, host, guest)
 }
 
+/// ServerLevel forwards a horn to 256 blocks before either client's
+/// resource pack supplies its own file, volume and attenuation distance.
+#[test]
+fn a_guest_resolves_a_distant_horn_with_its_own_pack() {
+    use crate::audio::{SoundSource, named_tests::Pack};
+    let (dir, mut host, mut guest) = desktop("horn-pack");
+    above(&mut host, &mut [&mut guest]);
+    send(&mut host, &mut guest);
+    let listener = host.agents.players[GUEST].agent.session.player.pos;
+    let host_pack = Pack::with_java(
+        "horn-host",
+        r#"{
+        "item.goat_horn.sound.0": {"replace":true, "sounds":[{"name":"mypack:hiss", "volume":0.125}]}
+    }"#,
+    );
+    let guest_pack = Pack::with_java(
+        "horn-guest",
+        r#"{
+        "item.goat_horn.sound.0": {"replace":true, "sounds":[{"name":"mypack:hiss", "attenuation_distance":24}]}
+    }"#,
+    );
+    let local = Ear::new(&mut host.audio, Some(&host_pack));
+    let remote = Ear::new(&mut guest.audio, Some(&guest_pack));
+    for distance in [255., 256.] {
+        crate::app::items::horn_sound(&mut host.audio, 0, listener + DVec3::X * distance);
+    }
+    send(&mut host, &mut guest);
+    let horns = |ear: Ear| ear.heard().into_iter().filter(|h| h.source == SoundSource::Records).collect::<Vec<_>>();
+    let (here, there) = (horns(local), horns(remote));
+    assert_eq!(here.len(), 2, "{here:?}");
+    assert_eq!((here[0].sound, here[0].gain, here[0].range), (None, 2., 32.));
+    assert_eq!(there.len(), 1, "{there:?}");
+    assert_eq!((there[0].sound, there[0].gain, there[0].range), (None, 16., 384.));
+    assert_eq!(there[0].pos, here[0].pos);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Each guest hears the other from the moving replica, even in a level
 /// where the host has no view. Joining them adds the host's own footsteps.
 #[test]
@@ -129,7 +167,13 @@ fn a_guest_hears_the_end_flash_and_honey_slide_once() {
         g.world.particles.push(Request::Honey { pos, count: 2, sound: true });
         g.particles.portal_sounds.push(pos);
         g.particles.drip_sounds.push((pos, false, 0.5));
-        g.particles.bubble_sounds.push((pos, false));
+        g.particles.block_sounds.push(BlockSound {
+            pos,
+            cue: Cue::BubbleColumnUpwardsAmbient,
+            volume: 0.3,
+            pitch: 1.,
+            at_listener: false,
+        });
         g.particles.gas_sounds.push(pos);
         g.particles.block_sounds.push(BlockSound {
             pos,
@@ -150,7 +194,7 @@ fn a_guest_hears_the_end_flash_and_honey_slide_once() {
             Sound::Event(Cue::BeehiveDrip),
             Sound::Portal(crate::audio::sounds::PortalCue::Ambient),
             Sound::DripstoneDrip(false),
-            Sound::Environment(voxelcraft::env_cues::Cue::BubbleUpwardsAmbient),
+            Sound::Event(Cue::BubbleColumnUpwardsAmbient),
             Sound::Geyser(crate::world::potent_sulfur::Cue::NoxiousGas),
         ] {
             assert_eq!(count(sound), ambient, "{sound:?} in {heard:?}");

@@ -187,7 +187,7 @@ impl Sound {
         use crate::entity::warden::Cue as W;
         match self {
             // `ExplosionParticleInfo` / the explode packet: volume 4.
-            Sound::Explosion => 4.0,
+            Sound::Explosion | Sound::Weapon(crate::weapons::Cue::WindBurst) => 4.0,
             // `LightningBolt`: thunder at 10000, heard everywhere.
             Sound::Thunder => 10000.0,
             // `InstrumentItem.play`: `range / 16`; `forJukeboxSong`: 4.
@@ -240,6 +240,11 @@ impl Sound {
     /// discs; v1.0 second gap round R16 for every sound.
     pub fn java_range(self) -> f32 {
         ranges().get(self.key()).copied().unwrap_or(16.0)
+    }
+
+    /// The built-in entry's distance, without the usual instance volume.
+    pub(super) fn attenuation_distance(self) -> f32 {
+        self.java_range() / self.java_loudness().max(1.0)
     }
 }
 

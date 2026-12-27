@@ -332,6 +332,9 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     assert_eq!(g.kind, MobKind::HappyGhast);
     assert!(g.baby && g.persistent);
     assert_eq!(g.pos, DVec3::new(12.5, 145.0, 12.5));
+    // DriedGhastBlock.spawnGhastling plays just the spawn cue at the baby's feet.
+    assert_eq!(w.take_cue_sounds(), [(g.pos, crate::event_cues::Cue::GhastlingSpawn)]);
+    assert!(e.pending_sounds.is_empty(), "no second call from the entity");
     // `Direction.getYRot(WEST)` is 90°: facing -X.
     assert!((g.yaw.cos() + 1.0).abs() < 1e-5, "{}", g.yaw);
     // Lower levels step up one at a time.
@@ -343,6 +346,7 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     w.tick_redstone();
     w.tick_redstone();
     assert_eq!(w.get_block(P).and_then(dried_ghast::decode).map(|s| s.hydration), Some(2));
+    assert_eq!(w.take_cue_sounds(), [(P.as_dvec3() + DVec3::splat(0.5), crate::event_cues::Cue::DriedGhastTransition)]);
     // Out of water it dries a level per tick.
     let dry = dried_ghast::block(dried_ghast::State {
         hydration: 2,
@@ -356,6 +360,7 @@ fn waterlogged_dried_ghasts_hydrate_and_hatch_a_ghastling_facing_their_way() {
     w.tick_redstone();
     w.tick_redstone();
     assert_eq!(w.get_block(q).and_then(dried_ghast::decode).map(|s| s.hydration), Some(1));
+    assert!(w.take_cue_sounds().is_empty(), "drying is silent");
 }
 
 /// v1.2 Track 2c: `HappyGhast.registerGoals` (Java 26.3) on the shared

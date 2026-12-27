@@ -8,6 +8,40 @@ fn owner() -> Target {
     Target::new(PlayerId::HOST, DVec3::new(0.5, 64.0, 0.5), true)
 }
 
+#[test]
+fn parrots_can_imitate_wardens_and_both_kinds_of_dragon() {
+    use crate::entity::{dragon::Fight, flags::Flag, pets::imitations};
+    use crate::event_cues::Cue::{ParrotImitateEnderDragon as Dragon, ParrotImitateWarden as Warden};
+    let all: Vec<_> = imitations().collect();
+    // 26.4.1 Parrot.MOB_SOUND_MAP. Two spiders share the same cue.
+    assert_eq!(all.len(), 42);
+    for &cue in crate::event_cues::Cue::ALL.iter().filter(|c| c.event().starts_with("entity.parrot.imitate.")) {
+        assert!(all.contains(&cue), "{cue:?}");
+    }
+    assert_eq!(all.iter().filter(|&&c| c == Dragon).count(), 1);
+    assert_eq!(all.iter().filter(|&&c| c == Warden).count(), 1);
+
+    let mut e = Entities::new(3);
+    let t = owner();
+    let bounds = t.shape.aabb(t.pos);
+    e.spawn(MobKind::Warden, t.pos + DVec3::X);
+    e.spawn(MobKind::HappyGhast, t.pos + DVec3::Z);
+    assert_eq!(e.nearby_imitations(bounds), [Warden]);
+    e.mobs[0].flags.set(Flag::Silent, true);
+    // A 16-wide dragon can overlap the inflated box with its centre outside.
+    e.wild_dragons.spawn(t.pos + DVec3::X * 27., 0.);
+    e.wild_dragons.spawn(t.pos + DVec3::X * 29., 0.);
+    assert_eq!(e.nearby_imitations(bounds), [Dragon]);
+    let heard = (0..32).find_map(|_| e.shoulder_imitation(&t));
+    assert!(matches!(heard, Some(MobSound::EventWith(Dragon, 700, 800..=1200))));
+    e.wild_dragons.dragons[0].dragon.map_data.flags.set(Flag::Silent, true);
+    assert!(e.nearby_imitations(bounds).is_empty());
+    let mut fight = Fight::new(&crate::world::end::EndGen::new(1));
+    fight.dragon.as_mut().unwrap().pos = t.pos;
+    e.fight = Some(fight);
+    assert_eq!(e.nearby_imitations(bounds), [Dragon]);
+}
+
 /// A tame parrot of the host's touching them, its shoulder goal ticked.
 fn landing(e: &mut Entities, t: &Target, variant: u8) {
     e.spawn(MobKind::Parrot, t.pos + DVec3::Y);

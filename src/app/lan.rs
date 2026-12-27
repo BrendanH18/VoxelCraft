@@ -5308,11 +5308,6 @@ fn button_transitions(mut previous: u8, edges: &[(u8, bool)], latest: u8) -> Vec
     result
 }
 
-/// A guest's share of this tick's sounds, as `[key, x, y, z, gain, low pitch,
-/// high pitch, source]`: the raid horns played for it, then the host's sounds
-/// within 64 blocks. A horn is personal (`Raid.playSound` sends each player
-/// its own, positioned for them), so the host's horn isn't forwarded and a
-/// guest near both hears only its own (issue #98).
 /// v1.10 Track 1: what becomes of a guest after one of its packets.
 enum PeerFlow {
     Keep,
@@ -5320,6 +5315,10 @@ enum PeerFlow {
     Leave(Option<&'static str>),
 }
 
+/// A guest's share of this tick's sounds, as `[key, x, y, z, gain, low pitch,
+/// high pitch, source]`. A raid horn is personal (`Raid.playSound` sends
+/// each player its own, positioned for them), so a guest gets only its own
+/// raid horns (issue #98), then the host's other sounds in broadcast range.
 fn peer_sounds(
     tapped: &[crate::audio::Tapped],
     horns: &[(voxelcraft::entity::PlayerId, DVec3)],
@@ -5351,8 +5350,10 @@ fn peer_sounds(
         if movement && pos.distance_squared(me) < 1.0 {
             return None;
         }
-        // v1.0 final Track F4: horns and discs reach their Java range.
-        let range = sound.java_range().max(64.0) as f64;
+        // ServerLevel.playSeededSound uses SoundEvent.getRange(volume).
+        // Keep the LAN minimum of 64 blocks. The guest resolves the file
+        // and its attenuation independently of the host's resource packs.
+        let range = f64::from((16.0 * sound.java_loudness()).max(64.0));
         (pos.distance_squared(me) < range * range)
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });
