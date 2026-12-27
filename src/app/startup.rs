@@ -1108,13 +1108,41 @@ mod tests {
         settings::SessionOptions::apply(&mut settings, &args(&["--main-hand", "left"]));
         assert!(settings.left_handed);
         assert!(crate::parse_args_from(["--main-hand", "middle"].map(String::from)).is_err());
-        assert!(
-            crate::parse_args_from(["--gui-scale", "2"].map(String::from)).is_err(),
-            "a normal run keeps its saved GUI Scale"
-        );
+        let error = crate::parse_args_from(["--gui-scale", "2"].map(String::from)).err().unwrap();
+        assert!(error.contains("--benchmark-scene"), "{error}");
+        assert_eq!(args(&["--benchmark-scene", "nether", "--gui-scale", "2"]).gui_scale, Some(2));
         // At 1280x720 a requested 4 is capped at what fits, as in the options.
         assert_eq!(crate::render::ui::Ui::gui_scale(1280.0, 720.0, 4), 3.0);
         assert!(crate::parse_args_from(["--gui-scale".to_string(), "huge".to_string()]).is_err());
+    }
+
+    #[test]
+    fn world_setup_flags_do_not_change_the_next_save() {
+        let mut once = args(&[
+            "--stats",
+            "jump=12",
+            "--dye",
+            "red,blue",
+            "--pot",
+            "0,64,0,brick|||",
+            "--projectile",
+            "arrow,1,64,0",
+            "--mute",
+        ]);
+        assert_eq!(once.stats.as_deref(), Some("jump=12"));
+        assert_eq!((once.dyes.len(), once.pots.len(), once.projectiles.len()), (2, 1, 1));
+        once.clear_one_shot();
+        assert!(once.stats.is_none() && once.dyes.is_empty() && once.pots.is_empty() && once.projectiles.is_empty());
+        assert!(once.mute, "session settings still apply");
+    }
+
+    #[test]
+    fn help_lists_all_live_scenes() {
+        let help = crate::parse_args_from(["--help".to_owned()]).err().unwrap();
+        let line = help.lines().find(|line| line.contains("--benchmark-scene <")).unwrap();
+        for name in voxelcraft::performance::SCENES {
+            assert!(line.split(['<', '|', '>']).any(|s| s == name), "{name} missing from {line}");
+        }
     }
 
     #[test]
