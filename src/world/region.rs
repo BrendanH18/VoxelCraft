@@ -1088,11 +1088,8 @@ impl Files {
 
     fn get(&mut self, dir: &Path, region: IVec2, create: bool) -> io::Result<Option<Arc<Mutex<RegionFile>>>> {
         if self.broken.contains(&region) {
-            return if create {
-                Err(io::Error::other("the file couldn't be read and is kept unchanged"))
-            } else {
-                Ok(None)
-            };
+            // Only a missing file can provide an empty base for a patch.
+            return Err(io::Error::other("the file couldn't be read and is kept unchanged"));
         }
         if !self.open.contains_key(&region) {
             // A pack's namespace or any prefix below it may have changed
@@ -1159,11 +1156,15 @@ impl RegionReader {
                     drop(files);
                 }
                 Err(e) => {
-                    log::error!("failed to open the region of chunk {pos}: {e}");
                     patch = queued_patch(shared, pos);
-                    lock(&shared.queue)
-                        .notices
-                        .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
+                    // Damage known at open was already reported for the
+                    // whole file. Don't repeat the warning for each chunk.
+                    if !files.broken.contains(&region) {
+                        log::error!("failed to open the region of chunk {pos}: {e}");
+                        lock(&shared.queue)
+                            .notices
+                            .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
+                    }
                     drop(files);
                     if !patch.is_total() {
                         return None;

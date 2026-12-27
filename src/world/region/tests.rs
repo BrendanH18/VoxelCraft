@@ -576,6 +576,16 @@ fn an_unreadable_region_file_is_moved_aside_and_the_others_still_load() {
     assert_eq!((damage.len(), damage[0].kept_as.is_none()), (1, true));
     same(&store.read(a).unwrap(), &full(a));
     assert!(store.read(b).is_none());
+    // The same state results when a writable store cannot move the
+    // unreadable file aside. A partial patch still needs a readable base.
+    let late = props(&[("items", "late")]);
+    store.queue([(b, Patch { append: vec![late], ..Default::default() })]);
+    assert!(store.flush().is_err());
+    assert!(store.read(b).is_none(), "the late entity is not the entire chunk");
+    assert!(store.take_notices().is_empty(), "damage was already reported at open");
+    store.queue([(b, Patch::replace(full(b)))]);
+    same(&store.read(b).unwrap(), &full(b));
+    assert!(store.flush().is_err());
     drop(store);
     assert_eq!(fs::read(&path).unwrap(), bytes);
 
