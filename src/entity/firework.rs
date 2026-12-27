@@ -512,11 +512,8 @@ impl Entities {
                     r.pos = t.pos;
                     if t.fall_flying {
                         let (first, velocity) = first_glider.get_or_insert((holder, movement));
-                        let velocity = if *first == holder {
-                            velocity
-                        } else {
-                            other_gliders.entry(holder).or_insert(movement)
-                        };
+                        let velocity =
+                            if *first == holder { velocity } else { other_gliders.entry(holder).or_insert(movement) };
                         movement = crate::content::elytra::rocket_boost(*velocity, t.look);
                         *velocity = movement;
                         r.pos += hand_offset(t);
