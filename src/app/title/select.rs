@@ -157,12 +157,11 @@ pub(super) fn delete<H: TitleHost>(host: &H, dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens a world the way Java's `WorldOpenFlows` does: a world last saved by
-/// a newer version asks for a backup first. The summary is read again first,
-/// so a save made by another window since the list was built still counts.
-pub(super) fn open<H: TitleHost>(host: &H, world: &Summary, stale: Rc<Cell<bool>>) -> Step<H> {
-    let Some(world) = worlds::summary(host.saves_dir(), &world.dir) else {
-        return Step::push(Notice::new("Failed to access world", vec![format!("\"{}\" is gone.", world.dir)]));
+/// Read the summary from disk so the checks also cover a restored level
+/// or a save made by another window since the list was built.
+pub(super) fn open<H: TitleHost>(host: &H, dir: &str, stale: Rc<Cell<bool>>) -> Step<H> {
+    let Some(world) = worlds::summary(host.saves_dir(), dir) else {
+        return Step::push(Notice::new("Failed to access world", vec![format!("\"{dir}\" is gone.")]));
     };
     if world.locked {
         return Step::push(Notice::new(
@@ -248,14 +247,14 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
         if let Id::Row(i) = id {
             self.selected = self.worlds.get(i).map(|w| w.dir.clone());
             return match self.current() {
-                Some(world) if !world.locked => open(host, world, self.stale.clone()),
+                Some(world) if !world.locked => open(host, &world.dir, self.stale.clone()),
                 _ => Step::Stay,
             };
         }
         let current = self.current().cloned();
         match (id, current) {
             // Enter in the search field plays the selected world too.
-            (Id::Play | Id::Search, Some(world)) if !world.locked => open(host, &world, self.stale.clone()),
+            (Id::Play | Id::Search, Some(world)) if !world.locked => open(host, &world.dir, self.stale.clone()),
             (Id::Create, _) => Step::push(create::CreateWorld::new()),
             (Id::Edit, Some(world)) => Step::push(edit::EditWorld::new(&world, self.stale.clone())),
             (Id::Delete, Some(world)) => Step::push(Self::confirm_delete(&world, self.stale.clone())),

@@ -641,13 +641,10 @@ impl Title {
         self.menus.open(super::options::quit_unsaved(reason, |_| Step::Out(Action::Quit)));
     }
 
-    /// Opens a world from outside the list (`--world`) the way the list
-    /// does: a world saved by a newer version, or with mods that aren't
-    /// there, asks first.
+    /// Use the same checks as Select World for a world opened with `--world`.
     pub fn confirm_open(&mut self, dir: &str) -> Option<Action> {
         let stale = self.select_world();
-        let world = worlds::summary(&self.saves_dir, dir)?;
-        let step = select::open(self, &world, stale);
+        let step = select::open(self, dir, stale);
         self.menus.run(step)
     }
 
