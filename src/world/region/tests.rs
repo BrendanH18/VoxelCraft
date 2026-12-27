@@ -453,6 +453,45 @@ fn a_partial_patch_requires_a_decodable_record_but_a_replacement_does_not() {
 }
 
 #[test]
+fn reading_a_failed_patch_cannot_clear_the_only_copy_of_its_base() {
+    let dir = temp("patch-backup");
+    fs::create_dir_all(&dir).unwrap();
+    let pos = IVec3::ZERO;
+    let path = dir.join(file_name(region_of(pos)));
+    let (mut file, _) = RegionFile::open(&path, true).unwrap().unwrap();
+    let mut newer = encode(pos, &full(pos));
+    newer[0] = NAMED_VERSION + 1;
+    file.write(slot_of(pos), Some(&newer)).unwrap();
+    drop(file);
+    let before = fs::read(&path).unwrap();
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let late = props(&[("items", "late")]);
+    store.queue([(pos, Patch { append: vec![late.clone()], ..Default::default() })]);
+    assert!(store.flush().is_err());
+
+    // The open handle still sees the newer record, but the recovery
+    // copy cannot read it by path. A retry must not see an empty slot.
+    let moved = dir.join("moved");
+    fs::rename(&path, &moved).unwrap();
+    assert!(store.read(pos).is_none());
+    assert!(store.flush().is_err());
+    assert_eq!(fs::read(&moved).unwrap(), before);
+    fs::rename(moved, &path).unwrap();
+
+    // Loading the damaged chunk explicitly can now preserve it first.
+    let recovered = store.read(pos).unwrap();
+    assert_eq!(recovered.entities, [late]);
+    let kept = fs::read_dir(&dir).unwrap().flatten().find(|f| f.file_name().to_string_lossy().contains("damaged-"));
+    assert_eq!(fs::read(kept.unwrap().path()).unwrap(), before);
+    store.flush().unwrap();
+    drop(store);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    same(&store.read(pos).unwrap(), &recovered);
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_bad_checksum_blocks_the_partial_patch_but_not_its_neighbor() {
     let dir = temp("patch-checksum");
     fs::create_dir_all(&dir).unwrap();
@@ -497,13 +536,16 @@ fn a_partial_patch_distinguishes_an_inaccessible_region_from_a_missing_record() 
     store.queue([(pos, Patch { append: vec![batch.clone()], ..Default::default() })]);
     assert!(store.flush().is_err());
     assert!(store.read(pos).is_none(), "the store can't tell whether a record exists");
+    assert!(store.flush().is_err(), "a second flush must not report an unwritten record as saved");
 
     // Once the path is accessible, the missing slot really is empty.
     fs::remove_dir(&blocker).unwrap();
     let expected = ChunkRecord { entities: vec![batch], ..Default::default() };
     same(&store.read(pos).unwrap(), &expected);
-    store.after_writes(|| Ok(()));
     store.flush().unwrap();
+    assert_eq!(store.stats().0, 0, "a flush without a level callback retries the failed patch");
+    drop(store);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
     same(&store.read(pos).unwrap(), &expected);
     store.queue([(pos, Patch { entities: Some(Vec::new()), ..Default::default() })]);
     store.flush().unwrap();

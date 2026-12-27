@@ -847,7 +847,9 @@ impl RegionStore {
             }
             if let Some((reason, saved, kept)) = hurt {
                 let kept_as = if writable { keep_damaged(&dir, region) } else { None };
-                files.kept.insert(region);
+                if kept_as.is_some() {
+                    files.kept.insert(region);
+                }
                 damage.push(RegionDamage { file: file_name(region), reason, saved, kept, kept_as });
             }
             if files.open.len() < OPEN_FILES {
@@ -929,12 +931,25 @@ impl RegionStore {
     /// since the last call, if any.
     pub fn flush(&self) -> io::Result<()> {
         let mut q = lock(&self.shared.queue);
+        // A background Overworld save can flush with no new records or
+        // level callback. Retry previously reported failures once, without
+        // letting a persistent error spin the writer.
+        if !q.busy && q.errors.is_empty() && q.pending.is_empty() && !q.failed.is_empty() {
+            q.pending = std::mem::take(&mut q.failed);
+        }
         self.shared.work.notify_one();
         while !q.pending.is_empty() || !q.writing.is_empty() || !q.after.is_empty() || q.busy {
             q = self.shared.done.wait(q).unwrap_or_else(|e| e.into_inner());
         }
         let errors = std::mem::take(&mut q.errors);
-        if errors.is_empty() { Ok(()) } else { Err(io::Error::other(errors.join("; "))) }
+        if !errors.is_empty() {
+            Err(io::Error::other(errors.join("; ")))
+        } else if !q.failed.is_empty() {
+            // Another reader may have already drained the messages.
+            Err(io::Error::other("some chunk records are still unwritten"))
+        } else {
+            Ok(())
+        }
     }
 
     /// The newest level file save generation any region file held a record
@@ -1089,8 +1104,9 @@ impl Files {
             let Some((file, damage)) = RegionFile::open(&dir.join(file_name(region)), create)? else {
                 return Ok(None);
             };
-            if damage.is_some() && self.writable && self.kept.insert(region) {
-                keep_damaged(dir, region);
+            if damage.is_some() && self.writable && !self.kept.contains(&region) && keep_damaged(dir, region).is_some()
+            {
+                self.kept.insert(region);
             }
             // A file whose table can't be written yet stays open (over the
             // limit if need be), so the next level file still waits for it.
@@ -1169,7 +1185,9 @@ impl RegionReader {
                                     if e.kind() == io::ErrorKind::InvalidData
                                         || e.kind() == io::ErrorKind::UnexpectedEof =>
                                 {
-                                    damaged(shared, &mut file, region, pos, &e.to_string());
+                                    if !damaged(shared, &mut file, region, pos, &e.to_string()) {
+                                        return None;
+                                    }
                                     None
                                 }
                                 Err(e) => {
@@ -1192,7 +1210,9 @@ impl RegionReader {
                                 if file.revisions[slot] != revision {
                                     continue;
                                 }
-                                damaged(shared, &mut file, region, pos, why);
+                                if !damaged(shared, &mut file, region, pos, why) {
+                                    return None;
+                                }
                             }
                         }
                     }
@@ -1219,13 +1239,28 @@ fn queued_patch(shared: &Shared, pos: IVec3) -> Patch {
 /// A record that doesn't read: Java's "Failed to read chunk". The region
 /// file is copied aside once, the entry is dropped so the chunk can be
 /// written again, and the player is told.
-fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, why: &str) {
+/// Return false if a writable store could not preserve the original.
+fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, why: &str) -> bool {
     log::error!("failed to read chunk {pos} from {}: {why}", file_name(region));
     let keep = {
-        let mut files = lock(&shared.files);
-        files.writable && files.kept.insert(region)
+        let files = lock(&shared.files);
+        files.writable && !files.kept.contains(&region)
     };
-    let kept = if keep { keep_damaged(&shared.dir, region) } else { None };
+    let kept = if keep {
+        let Some(copy) = keep_damaged(&shared.dir, region) else {
+            // Do not turn a failed read into a missing slot for a queued
+            // partial update. A later read can retry the recovery copy.
+            lock(&shared.queue).notices.push(format!(
+                "A saved chunk in {} couldn't be read ({why}) or backed up. Its record was kept.",
+                file_name(region)
+            ));
+            return false;
+        };
+        lock(&shared.files).kept.insert(region);
+        Some(copy)
+    } else {
+        None
+    };
     let slot = slot_of(pos);
     let (off, size) = file.table[slot];
     if size > 0 {
@@ -1244,6 +1279,7 @@ fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, wh
         file_name(region),
         kept.map(|k| format!(" The damaged file was kept as {k}.")).unwrap_or_default()
     ));
+    true
 }
 
 /// The I/O thread: takes every queued patch (and every failed one again),
