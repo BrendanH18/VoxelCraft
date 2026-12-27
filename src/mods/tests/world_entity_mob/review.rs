@@ -47,8 +47,8 @@ fn a_blocks_properties_tell_its_states_apart() {
     }
 }
 
-/// What a fence joins is asked of the fence where it is, and what the game
-/// doesn't keep of a block at all matches none.
+/// Fence connections and note instruments are resolved at the block's
+/// position, including neighbours outside the search box.
 #[test]
 fn block_tests_ask_for_what_the_blocks_beside_decide() {
     let mut s = Scene::new("review-beside");
@@ -61,9 +61,19 @@ fn block_tests_ask_for_what_the_blocks_beside_decide() {
     assert_eq!(s.ok(find(json!("oak_fence[east=true]"))), json!([[4, 70, 8]]));
     assert_eq!(s.ok(find(json!("oak_fence[east=false,west=false]"))), json!([[8, 70, 8]]));
     assert_eq!(s.ok(find(json!(["#minecraft:fences[west=true]", "note_block"]))), json!([[5, 70, 8], [10, 70, 8]]));
-    for instrument in ["harp", "bass"] {
-        assert_eq!(s.ok(find(json!(format!("note_block[instrument={instrument}]")))), json!([]));
-    }
+    let notes = |instrument: &str| find(json!(format!("note_block[instrument={instrument}]")));
+    assert_eq!(s.ok(notes("harp")), json!([[10, 70, 8]]));
+    assert_eq!(s.ok(notes("bass")), json!([]));
+    let beside =
+        |y: i32, block: &str| json!({"op": "world.set_block", "level": HERE, "pos": [10, y, 8], "block": block});
+    s.ok(beside(69, "oak_planks"));
+    assert_eq!(s.ok(notes("harp")), json!([]));
+    assert_eq!(s.ok(notes("bass")), json!([[10, 70, 8]]));
+    s.ok(beside(69, "exposed_copper"));
+    assert_eq!(s.ok(notes("trumpet_exposed")), json!([[10, 70, 8]]));
+    s.ok(beside(71, "creeper_head"));
+    assert_eq!(s.ok(notes("trumpet_exposed")), json!([]));
+    assert_eq!(s.ok(notes("creeper")), json!([[10, 70, 8]]));
     // A fill asks block by block, and a strict one before it changes any.
     for (mode, filled) in [("replace", 1), ("strict", 2)] {
         for x in 0..3 {

@@ -710,12 +710,14 @@ pinned 26.3 server and client jars instead (`MinecartFurnace`,
 ## Note blocks and tripwire (round 2)
 
 Note-block states 1507–1556 store 25 pitches and their powered edge. Right-click
-cycles the pitch, left-click plays it, and a rising redstone edge plays once;
-a non-air block above prevents playback. Sixteen instruments are selected by
-the substrate below. Bone blocks (1581) and packed ice (1582) supply xylophone
-and chime; both have their vanilla recipes, and packed ice requires Silk Touch
-to drop. Original synthesized sounds use the existing spatial audio mixer,
-with instrument-specific timbre and octave plus semitone playback rate.
+cycles the pitch, left-click plays it, and a rising redstone edge plays once.
+The block below selects one of twenty tunable voices. Bone blocks and
+packed ice give xylophone and chime. Copper can give four trumpet voices,
+one per oxidation stage. Playback, command tests and pack models use the
+same [block properties](verification/2026-12-27-v1.15-audit.md#map-colours-and-block-properties).
+Both bone blocks and packed ice have their usual recipes. Packed ice
+requires Silk Touch to drop. The spatial mixer plays original synthesized
+sounds with an octave and timbre for each instrument.
 
 Hooks (1557–1572) mount on solid horizontal faces and string items place
 tripwire (1573–1580). Opposing hooks connect across 1–40 string blocks, including
@@ -737,13 +739,13 @@ attach 0.7, detach about 1.2) through the existing procedural click. The particl
 class and tripwire sounds are client resources absent from the server jar, so
 the note colour and lifetime follow the documented client behaviour.
 
-A mob head above the note block sets its instrument (since v0.16): the note
-plays the mob's sound at pitch 1 with no particle, as `NoteBlock` does for
-`NoteBlockInstrument`'s mob-head entries; a player head without a
-`note_block_sound` plays nothing. Known gaps: procedural instruments are
-original approximations of the Java timbres. Substrate mapping covers the
-sixteen canonical blocks and common existing wood/stone forms, but is not a
-complete Java block-tag table. Java 26.3's tripwire models
+A standing head on the note block takes precedence over the block below.
+A mob head plays the mob's sound at pitch 1 with no particle. A player
+head needs a `note_block_sound` to play. Other blocks above, including
+wall heads, prevent playback. The instrument is derived each time. The
+saved state cannot force an instrument.
+
+Java 26.3's tripwire models
 (`tripwire_ns` and `tripwire_attached_ns` in the client jar) put the string at
 the same height, 1.5/16, whether attached or not, and only use a different
 strip of the texture; the game draws one texture for both.
