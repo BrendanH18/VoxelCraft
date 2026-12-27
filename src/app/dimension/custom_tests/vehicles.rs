@@ -38,6 +38,9 @@ fn a_queued_gateway_reserves_its_boat_and_passengers_without_region_records() {
     e.mobs[1].riding = Some(MOB_VEHICLE | pig);
     game.entity_portals();
     assert_eq!(game.portal_arrivals.len(), 1);
+    // Another mob can be saved before the tick that gives it an ID.
+    game.mobs.entities.spawn(MobKind::Sheep, AT);
+    assert_eq!(game.mobs.entities.mobs[0].uid, 0);
     game.save();
     assert_eq!(game.save_error, None);
     drop(game);
@@ -46,12 +49,14 @@ fn a_queued_gateway_reserves_its_boat_and_passengers_without_region_records() {
 
     let check = |game: &mut Game| {
         let e = &mut game.mobs.entities;
-        assert!(e.minecarts.is_empty() && e.mobs.is_empty());
+        assert!(e.minecarts.is_empty());
+        assert_eq!(e.mobs[0].kind, MobKind::Sheep);
+        assert!(![pig, villager].contains(&e.mobs[0].uid), "the loader assigned a waiting ID");
         let other = e.spawn_cart(CartKind::Rideable, at);
         e.spawn(MobKind::Cow, at);
         e.ensure_mob_ids();
         assert!(![parked, boat].contains(&other));
-        assert!(![pig, villager].contains(&e.mobs[0].uid));
+        assert!(![pig, villager].contains(&e.mobs[1].uid));
         assert_eq!(e.resume_vehicle(guest), Some(parked));
         game.world.load_ground_now(exit, 6);
         game.resolve_waiting();

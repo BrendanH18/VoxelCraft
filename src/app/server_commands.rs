@@ -159,6 +159,7 @@ impl Game {
                 &self.storage,
                 &self.overworld_props,
                 &self.agents.offline,
+                &self.portal_arrivals,
                 dimension,
             )));
             let level = &mut loaded.0;

@@ -178,6 +178,7 @@ impl Loader {
         root: &crate::world::storage::Storage,
         overworld: &std::collections::BTreeMap<String, String>,
         offline: &std::collections::BTreeMap<String, serde_json::Value>,
+        arrivals: &[super::portal_travel::PortalArrival],
         d: Dimension,
     ) -> (Level, Option<String>) {
         let (chunks, props, notice) = dimension::load_dimension(root, d, overworld);
@@ -186,6 +187,8 @@ impl Loader {
         world.set_background(true);
         let regions = dimension::attach_regions(&mut world, root, d, &props, self.writable);
         let mut entities = crate::entity::Entities::new(world.generator.seed);
+        // Loading a resident saved before its first tick can allocate an ID.
+        super::portal_travel::reserve_arrival_ids(arrivals, d, &mut entities);
         let mut tickets = Tickets::default();
         dimension::restore_contents(&mut world, &mut entities, &mut tickets, &props, &self.mods);
         self.environment.apply(&mut world, &mut entities);
@@ -325,11 +328,16 @@ impl Game {
         if let Some(i) = self.level_index(d) {
             return i;
         }
-        self.add_level(Loader::new(self).open(&self.storage, &self.overworld_props, &self.agents.offline, d))
+        self.add_level(Loader::new(self).open(
+            &self.storage,
+            &self.overworld_props,
+            &self.agents.offline,
+            &self.portal_arrivals,
+            d,
+        ))
     }
 
-    pub(super) fn add_level(&mut self, (mut level, notice): (Level, Option<String>)) -> usize {
-        super::portal_travel::reserve_arrival_ids(&self.portal_arrivals, level.dimension, &mut level.entities);
+    pub(super) fn add_level(&mut self, (level, notice): (Level, Option<String>)) -> usize {
         let i = self.levels.len();
         self.levels.push(level);
         if let Some(notice) = notice {
