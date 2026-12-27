@@ -6,6 +6,7 @@ use crate::item::Item;
 use crate::session::events::Trigger;
 use crate::world::block::Block;
 use glam::{DVec3, IVec3};
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 fn hash(mut seed: u64) -> u64 {
     crate::world::noise::splitmix64(&mut seed)
@@ -965,24 +966,33 @@ pub(crate) fn poi_stream_order(
     (pz - (cz - chunk_radius), px - (cx - chunk_radius), p.y.div_euclid(16), spread & (cap as u32 - 1), [p.y, p.z, p.x])
 }
 
+fn poi_section(p: IVec3) -> IVec3 {
+    p.div_euclid(IVec3::splat(16))
+}
+
+/// `PoiSection.getRecords` iterates the whole section's HOME set before
+/// `PoiManager.getInRange` filters by distance. Even beds outside a
+/// villager's search radius affect the hash buckets of beds inside it.
+fn home_pois<W: MobWorld + ?Sized>(world: &W) -> (Vec<IVec3>, FxHashMap<IVec3, usize>) {
+    let mut beds = Vec::new();
+    let mut counts = FxHashMap::default();
+    world.village_pois(&mut |p, b| {
+        if b.is_bed_head() {
+            beds.push(p);
+            *counts.entry(poi_section(p)).or_default() += 1;
+        }
+    });
+    (beds, counts)
+}
+
 /// R13b: the HOME POIs (bed heads) within `radius` blocks of `center`
 /// (`distSqr`) in Java's `PoiManager.getInRange` stream order.
 pub(crate) fn homes_in_range<W: MobWorld + ?Sized>(world: &W, center: IVec3, radius: i32) -> Vec<IVec3> {
-    let mut all: Vec<IVec3> = Vec::new();
-    world.village_pois(&mut |p, b| {
-        if b.is_bed_head() {
-            all.push(p);
-        }
-    });
-    let section = |p: IVec3| p.div_euclid(IVec3::splat(16));
-    let mut found: Vec<_> = all
-        .iter()
-        .copied()
+    let (beds, counts) = home_pois(world);
+    let mut found: Vec<_> = beds
+        .into_iter()
         .filter(|&p| block_dist_sqr(p, center) <= i64::from(radius) * i64::from(radius))
-        .map(|p| {
-            let n = all.iter().filter(|&&q| section(q) == section(p)).count();
-            (poi_stream_order(center, radius, p, n), p)
-        })
+        .map(|p| (poi_stream_order(center, radius, p, counts[&poi_section(p)]), p))
         .collect();
     found.sort_by_key(|&(order, _)| order);
     found.into_iter().map(|(_, p)| p).collect()
@@ -1472,12 +1482,7 @@ impl Entities {
             }
             return;
         }
-        let mut beds: Vec<IVec3> = Vec::new();
-        world.village_pois(&mut |p, b| {
-            if b.is_bed_head() {
-                beds.push(p);
-            }
-        });
+        let (mut beds, counts) = home_pois(world);
         beds.sort_unstable_by_key(|p| p.to_array());
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
@@ -1518,21 +1523,11 @@ impl Entities {
             let home = v.home;
             // `PoiManager.find(HOME, .., close + 1, ANY)`: the first in the
             // stream, kept only within `close` of its centre.
-            let near: Vec<IVec3> = beds
+            let first = beds
                 .iter()
                 .copied()
                 .filter(|&b| block_dist_sqr(b, cell) <= i64::from((close + 1) * (close + 1)))
-                .collect();
-            let first = near
-                .iter()
-                .copied()
-                .min_by_key(|&b| {
-                    let n = near
-                        .iter()
-                        .filter(|q| q.div_euclid(IVec3::splat(16)) == b.div_euclid(IVec3::splat(16)))
-                        .count();
-                    poi_stream_order(cell, close + 1, b, n)
-                })
+                .min_by_key(|&b| poi_stream_order(cell, close + 1, b, counts[&poi_section(b)]))
                 .filter(|b| (b.as_dvec3() + 0.5).distance_squared(pos) < f64::from(close * close));
             let place = first
                 .or_else(|| {

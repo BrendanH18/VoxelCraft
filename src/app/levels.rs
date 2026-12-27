@@ -328,9 +328,12 @@ impl Game {
             if d == self.dimension {
                 continue;
             }
-            // v1.7 Track 5: and those with chunks `/forceload` keeps.
+            // A level with no running chunks can still hold another
+            // level's POI tickets. Open it for share_foreign_claims.
             let keeps = |props: &std::collections::BTreeMap<String, String>| {
-                props.contains_key(TICKETS_KEY) || props.contains_key(voxelcraft::world::border::FORCED_KEY)
+                props.contains_key(TICKETS_KEY)
+                    || props.contains_key(voxelcraft::world::border::FORCED_KEY)
+                    || crate::entity::Entities::has_saved_away_claims(props)
             };
             let ticketed = match d {
                 Dimension::Overworld => keeps(&self.overworld_props),
@@ -758,6 +761,66 @@ mod tests {
     use super::super::portal_travel::{PortalArrival, Route, arrivals_text, parse_arrivals};
     use super::*;
     use crate::world::portal::PortalTrip;
+
+    #[test]
+    fn a_reload_restores_distant_villagers_poi_tickets_without_loading_their_chunks() {
+        use super::super::mods::tests::Folder;
+        use super::super::server::tests::start_test_server;
+        use crate::entity::{MobKind, PlayerId, minecart::CartKind};
+        use crate::world::block::Block;
+
+        let folder = Folder::new("distant-villagers");
+        let mut game = start_test_server(&folder.0);
+        let home = IVec3::new(4, 240, 4);
+        let bell = home + IVec3::X * 6;
+        game.world.load_ground_now(home, 0);
+        for p in [home - IVec3::X, home, bell] {
+            game.world.set_block(p - IVec3::Y, Block::STONE);
+        }
+        assert!(game.world.place_colored_bed(home - IVec3::X, IVec3::X, voxelcraft::color::DyeColor::Red));
+        game.world.set_block(bell, Block::BELL);
+
+        // Save the home owner in the level file and the bell's visitor
+        // in a region record. Neither destination has a chunk ticket.
+        for d in [Dimension::Nether, Dimension::End] {
+            let i = game.open_level(d);
+            let e = &mut game.mobs.entities;
+            let boat = e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, home.as_dvec3());
+            e.spawn(MobKind::Villager, home.as_dvec3());
+            let passenger = e.mobs.last_mut().unwrap();
+            passenger.riding = Some(boat);
+            let v = passenger.villager.as_mut().unwrap();
+            v.home = (d == Dimension::Nether).then_some(home);
+            v.meeting = (d == Dimension::End).then_some(bell);
+            let trip = e.take_vehicle(boat).unwrap();
+            let level = &mut game.levels[i];
+            let arrival = IVec3::new(200, 64, 200);
+            if d == Dimension::Nether {
+                level.world.load_ground_now(arrival, 0);
+            }
+            level.entities.arrive(&trip.batch, arrival.as_dvec3(), None, 0.0, false);
+            assert!(level.tickets.save().is_none());
+            assert_eq!(level.entities.away_claims().len(), 1);
+        }
+        assert!(game.stop_server());
+        for d in [Dimension::Nether, Dimension::End] {
+            let props = dimension::storage_for(&game.storage, d).load_level().unwrap().props;
+            assert_eq!(props["stored_index"].is_empty(), d == Dimension::Nether);
+        }
+        drop(game);
+
+        let mut game = start_test_server(&folder.0);
+        game.world.load_ground_now(home, 0);
+        for d in [Dimension::Nether, Dimension::End] {
+            let level = &game.levels[game.level_index(d).unwrap()];
+            assert!(!level.world.column_loaded(200, 200));
+        }
+        game.share_foreign_claims();
+        let e = &mut game.mobs.entities;
+        let id = e.create_or_extend_raid(&game.world, PlayerId::HOST, home + IVec3::Z, 0, true).unwrap();
+        assert_eq!(e.raids.get(id).unwrap().center, home + IVec3::X * 3);
+        assert!(game.stop_server());
+    }
 
     #[test]
     fn missing_packs_keep_travellers_without_opening_a_level() {

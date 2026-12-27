@@ -313,6 +313,36 @@ fn eggs_on_their_own_mob_make_babies() {
 }
 
 #[test]
+fn villager_egg_variant_applies_to_offspring_and_survives_reload() {
+    for (kind, egg) in
+        [(MobKind::Villager, "villager_spawn_egg"), (MobKind::ZombieVillager, "zombie_villager_spawn_egg")]
+    {
+        let (mut w, mut s, mut e) = scene(kind);
+        let stack = |variant: &str| {
+            voxelcraft::agent::item_argument::parse(&format!(r#"{egg}[villager/variant="minecraft:{variant}"]"#))
+                .unwrap()
+        };
+        s.inventory.slots[0] = Some(stack("desert"));
+        assert!(matches!(use_egg(&mut s, &mut w, &mut e).unwrap(), Some(Used::SpawnedMob { .. })));
+        s.inventory.slots[0] = Some(stack("taiga"));
+        assert_eq!(use_egg(&mut s, &mut w, &mut e).unwrap(), Some(Used::Mob));
+        assert_eq!(count(&s), 0);
+        let mut props = std::collections::BTreeMap::new();
+        e.save_props(&mut props);
+        let mut back = Entities::new(8);
+        back.load_props(&props);
+        for level in [&e, &back] {
+            assert_eq!(level.mobs.len(), 2);
+            let child = &level.mobs[1];
+            assert_eq!(child.kind, kind);
+            assert!(child.baby && child.age == -24000);
+            assert_eq!(child.villager.as_ref().unwrap().variant(), "taiga");
+            assert_eq!(level.mobs[0].villager.as_ref().unwrap().variant(), "desert");
+        }
+    }
+}
+
+#[test]
 fn peaceful_refuses_monsters_but_not_animals() {
     let (mut w, mut s, mut e) = scene(MobKind::Creeper);
     e.difficulty = Difficulty::Peaceful;

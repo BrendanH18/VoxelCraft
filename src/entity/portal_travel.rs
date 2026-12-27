@@ -745,13 +745,31 @@ impl Entities {
         let mut scratch = Entities::new(0);
         scratch.minecarts = parked.minecarts;
         scratch.mobs = parked.mobs;
+        scratch.game_time = from.game_time;
         scratch.prepare_departing_mobs(from.dimension);
+        // The generic mob record omits villager data. Restore the saved
+        // memories (including each POI's dimension) through the same
+        // village records as an ordinary departure. park_riders assigned
+        // a unique uid to each passenger before parking the vehicle.
+        let mut villagers = FxHashMap::default();
+        if scratch.mobs.iter().any(|m| m.villager.is_some()) {
+            let mut restored = Self::new(0);
+            restored.load_villagers(&scratch.villagers_to_string());
+            for m in restored.mobs {
+                if let Some(v) = m.villager {
+                    villagers.insert(m.uid, v);
+                }
+            }
+        }
         // Like take_roots/arrive, carry only saved mob state across levels.
         // In particular the old path, attack goals and recent attacker IDs
         // belong to the source. A direct /ride seat is tracked separately.
         for m in &mut scratch.mobs {
             if let Some(mut fresh) = super::nether::load_mob(&super::nether::save_mob(m)) {
                 fresh.player_passenger = m.player_passenger;
+                if let Some(v) = villagers.remove(&m.uid) {
+                    fresh.villager = Some(v);
+                }
                 *m = fresh;
             } else {
                 // Keep a live passenger even if its saved form is invalid.
