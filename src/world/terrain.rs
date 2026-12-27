@@ -222,6 +222,13 @@ impl Generation {
     pub fn number(self) -> u8 {
         self as u8
     }
+
+    /// Unedited chunks regenerate after pack reloads. From generation 13,
+    /// feature placement and cleanup both use built-in support rules.
+    /// Earlier worlds keep the original pack-dependent checks.
+    pub(super) fn live_support_tags(self) -> bool {
+        self < Self::V13
+    }
 }
 
 /// Which world a generator, world or save belongs to.
@@ -2448,7 +2455,7 @@ impl Generator {
                 let i = index(l.x as usize, 0, l.z as usize);
                 if p.y - 1 == col.height
                     && blocks[i] == Block::AIR
-                    && super::eyeblossom::CLOSED.can_stay_on(self.ground_block(col, p.x, p.z))
+                    && super::eyeblossom::CLOSED.can_generate_on(self.generation, self.ground_block(col, p.x, p.z))
                 {
                     blocks[i] = super::eyeblossom::CLOSED;
                 }
@@ -2458,7 +2465,8 @@ impl Generator {
                 continue;
             }
             let (x, y, z) = (l.x as usize, l.y as usize, l.z as usize);
-            if blocks[index(x, y, z)] == Block::AIR && super::eyeblossom::CLOSED.can_stay_on(blocks[index(x, y - 1, z)])
+            if blocks[index(x, y, z)] == Block::AIR
+                && super::eyeblossom::CLOSED.can_generate_on(self.generation, blocks[index(x, y - 1, z)])
             {
                 blocks[index(x, y, z)] = super::eyeblossom::CLOSED;
             }

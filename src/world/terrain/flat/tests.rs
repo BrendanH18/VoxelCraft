@@ -539,7 +539,7 @@ fn every_biomes_features_grow_on_flat_land() {
         let land = Land { g: &g, chunks: Default::default() };
         for (p, b) in grown {
             let below = land.block(p - IVec3::Y).unwrap();
-            if !b.is_opaque() && !features::stays(b, below) {
+            if !b.is_opaque() && !features::stays(g.generation, b, below) {
                 floating.entry((biome.name(), b.name(), below.name())).or_insert(p);
             }
             if let Some((kind, upper)) = ob::generated_double_of(b) {

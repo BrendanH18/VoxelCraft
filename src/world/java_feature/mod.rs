@@ -229,10 +229,15 @@ pub trait Level {
     fn generation(&self) -> crate::world::terrain::Generation {
         crate::world::terrain::Generation::LATEST
     }
-    /// v1.14 Track 2: whether `plant` stands on `below`. A running world
-    /// takes every soil of the plant's tag ([`super::plant_soils`]).
+    /// The block's own support check, used by bamboo and lush cave features
+    /// with their own placement rules.
+    fn block_support(&self, plant: Block, below: Block) -> bool {
+        plant.can_generate_on(self.generation(), below)
+    }
+    /// Ordinary plants in a running world also take every soil of their
+    /// tag ([`super::plant_soils`]).
     fn stands(&self, plant: Block, below: Block) -> bool {
-        plant.can_stay_on(below)
+        self.block_support(plant, below)
     }
     /// v1.14 Track 14: `Feature.place` of the kinds [`place`] lacks, which
     /// worlds of noise place from code of their own.
@@ -754,8 +759,8 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
     if ob::is_coral(c) || super::utilities::wall_fan_of(b).is_some() {
         return sturdy(below, IVec3::Y);
     }
-    if c == ob::SMALL_DRIPLEAF || c == ob::BIG_DRIPLEAF || c == ob::BIG_DRIPLEAF_STEM {
-        return b.can_stay_on(below) || below == Block::CLAY || below == ob::MOSS_BLOCK || ob::dirt_like(below);
+    if matches!(c, ob::AZALEA | ob::FLOWERING_AZALEA | ob::SMALL_DRIPLEAF | ob::BIG_DRIPLEAF | ob::BIG_DRIPLEAF_STEM) {
+        return level.block_support(b, below) || matches!(below, Block::CLAY | ob::MOSS_BLOCK) || ob::dirt_like(below);
     }
     if c == ob::MOSS_CARPET || c == ob::PALE_MOSS_CARPET {
         return below != Block::AIR;
@@ -767,9 +772,6 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
         return HORIZONTAL.iter().all(|d| free(level.get(p + *d)))
             && (below.canonical() == Block::CACTUS || in_tag("sand", below))
             && !above.is_fluid();
-    }
-    if c == ob::AZALEA || c == ob::FLOWERING_AZALEA {
-        return b.can_stay_on(below) || below == Block::CLAY || below == ob::MOSS_BLOCK || ob::dirt_like(below);
     }
     level.stands(b, below)
 }

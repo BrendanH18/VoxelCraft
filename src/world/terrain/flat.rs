@@ -359,7 +359,7 @@ impl Generator {
                     }
                 }
             }
-            canvas.drop_unsupported();
+            canvas.drop_unsupported(self.generation);
             canvas.mend_double_plants();
             canvas.drop_unhung(|p| self.flat_beside(flat, base + p));
             canvas.mend_tips();
@@ -622,12 +622,12 @@ impl Canvas {
 
     /// Takes out what another Java chunk's feature left without a hold, from
     /// the ground up: a flower where it spread sculk, bamboo over its fern.
-    fn drop_unsupported(&mut self) {
+    fn drop_unsupported(&mut self, generation: Generation) {
         let mut standing = std::mem::take(&mut self.standing);
         standing.sort_unstable_by_key(|p| p.y);
         for p in standing {
             let b = self.get(p);
-            if b != Block::AIR && !features::stays(b, self.get(p - IVec3::Y)) {
+            if b != Block::AIR && !features::stays(generation, b, self.get(p - IVec3::Y)) {
                 self.set(p, if b.holds_water() { Block::WATER } else { Block::AIR });
             }
         }
@@ -704,7 +704,7 @@ impl Canvas {
                 && !biome.is_dry()
                 && top.y < WORLD_MAX_Y
                 && (here == Block::AIR || ob::snow_layers(here).is_some())
-                && ob::can_stay_on(ob::SNOW_LAYER, self.get(below)) == Some(true)
+                && ob::can_stay_on_with(ob::SNOW_LAYER, self.get(below), g.generation.live_support_tags()) == Some(true)
             {
                 self.set(top, ob::SNOW_LAYER);
                 let soil = self.get(below);

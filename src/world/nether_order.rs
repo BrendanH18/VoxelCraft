@@ -405,6 +405,10 @@ impl Region<'_> {
 }
 
 impl Level for Region<'_> {
+    fn stands(&self, plant: Block, below: Block) -> bool {
+        plant.can_generate_on(self.probe.generation(), below)
+    }
+
     fn block(&self, p: IVec3) -> Block {
         match self.local(p) {
             Some(l) => self.read(l, p),

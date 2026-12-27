@@ -115,6 +115,10 @@ impl Growing<'_> {
 }
 
 impl Level for Growing<'_> {
+    fn block_support(&self, plant: Block, below: Block) -> bool {
+        plant.can_stay_on(below)
+    }
+
     fn stands(&self, plant: Block, below: Block) -> bool {
         super::plant_soils::stands_on(plant, below)
     }

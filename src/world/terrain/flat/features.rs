@@ -31,9 +31,9 @@ use crate::world::nether_biome_blocks::SOUL_FIRE;
 use crate::world::noise::{Perlin, hash3};
 use crate::world::overworld_blocks as ob;
 use crate::world::structure::Rng;
-use crate::world::terrain::Generator;
 use crate::world::terrain::java_placed::{count_of, height};
 use crate::world::terrain::java_plants::noise_plant;
+use crate::world::terrain::{Generation, Generator};
 use crate::world::world_type::FlatSettings;
 
 pub(super) const JAVA_CHUNK: i32 = 16;
@@ -149,7 +149,7 @@ const HANGS: u32 = 1 << 30;
 /// only what is under it. The lush caves' plants root in more than the game
 /// lets them be planted on, and a turned or wet dripleaf stands as the plain
 /// one does.
-pub(super) fn stays(b: Block, below: Block) -> bool {
+pub(super) fn stays(generation: Generation, b: Block, below: Block) -> bool {
     use crate::world::{model_states::dripleaf_original, utilities::dripleaf_of};
     let plain = |b: Block| {
         let c = b.canonical();
@@ -167,7 +167,8 @@ pub(super) fn stays(b: Block, below: Block) -> bool {
     {
         return true;
     }
-    if c == b.canonical() { b.can_stay_on(below) } else { c.can_stay_on(plain(below)) }
+    let (plant, soil) = if c == b.canonical() { (b, below) } else { (c, plain(below)) };
+    plant.can_generate_on(generation, soil)
 }
 
 /// What is left of `b` by what it hangs from and clings to: vines, moss,
@@ -284,10 +285,10 @@ impl Generator {
         let mut out = std::mem::take(&mut level.out);
         // A thousand of these are kept, of a chunk of basalt deltas 130 KB.
         out.changes.shrink_to_fit();
-        let rooted = |b: Block| !b.is_opaque() && !stays(b, Block::AIR);
+        let rooted = |b: Block| !b.is_opaque() && !stays(self.generation, b, Block::AIR);
         for c in out.changes.iter_mut().filter(|c| rooted(c.now)) {
             let below = level.get(c.at(chunk) - IVec3::Y);
-            if stays(c.now, below) {
+            if stays(self.generation, c.now, below) {
                 c.at |= STANDS;
             }
         }
@@ -613,7 +614,7 @@ impl Level for FlatLevel<'_> {
         y + 1
     }
 
-    fn generation(&self) -> crate::world::terrain::Generation {
+    fn generation(&self) -> Generation {
         self.g.generation
     }
 

@@ -942,6 +942,10 @@ fn sturdy(b: Block) -> bool {
 /// Whether `block` can rest on `below` (`None`: not a block of this module).
 /// Hanging plants check the block above instead (see [`hangs_from`]).
 pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
+    can_stay_on_with(block, below, true)
+}
+
+pub(super) fn can_stay_on_with(block: Block, below: Block, live_tags: bool) -> Option<bool> {
     if let Some(ok) = super::gen5_blocks::spike_stands(block, below) {
         return Some(ok);
     }
@@ -954,20 +958,13 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     }
     // `SnowLayerBlock.canSurvive`: any layer count stands on a full face, and
     // on a snow block of eight layers.
-    if let Some(layers) = snow_layers(block) {
-        let _ = layers;
-        // v1.8 Track 2: a pack's `#cannot_support_snow_layer` and
-        // `#support_override_snow_layer`.
-        if crate::datapack::game_tags::block_or(
-            crate::datapack::game_tags::BlockTag::CannotSupportSnowLayer,
-            below,
-            || below.is_barrier(),
-        ) {
+    if snow_layers(block).is_some() {
+        use crate::datapack::game_tags::{self, BlockTag};
+        let change = |tag| if live_tags { game_tags::block(tag, below) } else { None };
+        if change(BlockTag::CannotSupportSnowLayer).unwrap_or_else(|| below.is_barrier()) {
             return Some(false);
         }
-        if crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SupportOverrideSnowLayer, below)
-            == Some(true)
-        {
+        if change(BlockTag::SupportOverrideSnowLayer) == Some(true) {
             return Some(true);
         }
         return Some(sturdy(below) || below.is_leaves() || snow_layers(below) == Some(8));

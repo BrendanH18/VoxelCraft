@@ -237,6 +237,115 @@ fn heightmap_pack_does_not_change_regenerated_chunks() {
 }
 
 #[test]
+fn support_tags_do_not_change_regenerated_flat_chunks() {
+    use BlockTag::{
+        CannotSupportSnowLayer, SoulFireBaseBlocks, SupportOverrideSnowLayer, SupportsBamboo, SupportsChorusPlant,
+        SupportsVegetation,
+    };
+    use voxelcraft::world::chunk::CHUNK_VOLUME;
+    use voxelcraft::world::terrain::Generation::{V12, V13};
+    use voxelcraft::world::world_type::{FlatSettings, WorldKind, WorldOptions};
+    use voxelcraft::world::{end_blocks as eb, nether_biome_blocks as nb, overworld_blocks as ob};
+
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "generation-support");
+    let mut manager = common::install(&dir);
+    let low = IVec3::new(0, -2, 0);
+    let valley = "bedrock,100*netherrack,6*soul_soil;soul_sand_valley";
+    // Replace one tag at a time, removing a support or adding one.
+    // Generation 12's original counts ensure each sample exercises its tag.
+    for (tag, layers, pos, block, value, legacy_changes) in [
+        (SupportsChorusPlant, "end_stone;end_highlands", low, eb::CHORUS_PLANT, "stone", 310),
+        (SupportsVegetation, "bedrock,2*dirt,grass_block;plains", low, Block::TALL_GRASS, "stone", 383),
+        (SupportsVegetation, "bedrock,2*dirt,stone;plains", low, Block::TALL_GRASS, "stone", 383),
+        (SupportsBamboo, "bedrock,2*dirt,grass_block;bamboo_jungle", low, ob::BAMBOO, "stone", 8100),
+        (CannotSupportSnowLayer, "bedrock,2*dirt,grass_block;snowy_plains", low, ob::SNOW_LAYER, "grass_block", 1988),
+        (SupportOverrideSnowLayer, "bedrock,2*dirt,stone_slab;snowy_plains", low, ob::SNOW_LAYER, "stone_slab", 1024),
+        (SoulFireBaseBlocks, valley, IVec3::ONE, nb::SOUL_FIRE, "stone", 6),
+    ] {
+        let flat = FlatSettings { features: true, ..FlatSettings::default().with_text(layers) };
+        let soil = flat.layers.last().unwrap().block;
+        let options = Arc::new(WorldOptions { kind: WorldKind::Flat(flat), structures: false });
+        let generator = |generation| Generator::with_options(12345, Dimension::Overworld, generation, options.clone());
+        let live = || if block == eb::CHORUS_PLANT { eb::supports_chorus(soil) } else { block.can_stay_on(soil) };
+        let supported = live();
+        let before = generator(V13).generate(pos);
+        let old = generator(V12).generate(pos);
+        assert_eq!(before.contains(block), supported, "{tag:?} on {layers}");
+        // Only the layer heights have been cached when the pack changes.
+        let cached = generator(V13);
+        let height = cached.column(0, 0).height;
+        let file = format!("data/minecraft/tags/block/{}.json", tag.name());
+        let json = format!(r#"{{"replace":true,"values":["minecraft:{value}"]}}"#);
+        pack(&dir, "support", &[(&file, &json)]);
+        manager.reload_with(&["vanilla", "file/support"]).unwrap();
+        assert!(!game_tags::block_changed(BlockTag::BlocksMotionInHeightmap));
+        assert!(!game_tags::block_changed(BlockTag::BlocksMotionInHeightmapNoLeaves));
+        assert_ne!(live(), supported, "{tag:?} on {layers}");
+        for g in [&cached, &generator(V13)] {
+            assert_eq!(g.column(0, 0).height, height, "{tag:?} on {layers}");
+            assert!(ChunkData::diff(&before, &g.generate(pos), 0).is_some(), "{tag:?} on {layers}");
+        }
+        let changes = ChunkData::diff(&old, &generator(V12).generate(pos), CHUNK_VOLUME).unwrap();
+        assert_eq!(changes.len(), legacy_changes, "{tag:?} on {layers}");
+        assert_ne!(live(), supported, "{tag:?} on {layers}");
+        manager.reload_with(&["vanilla"]).unwrap();
+        assert_eq!(live(), supported, "{tag:?} on {layers}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn support_tags_do_not_change_regenerated_noise_chunks() {
+    use voxelcraft::world::terrain::Generation::{V12, V13};
+    use voxelcraft::world::world_type::{WorldKind, WorldOptions};
+
+    let _held = lock();
+    let dir = world_dir("pack-behaviour", "noise-support");
+    let mut manager = common::install(&dir);
+    let samples = [
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::Plains.into()), IVec3::new(0, 2, 0)),
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::PaleGarden.into()), IVec3::new(0, 2, 0)),
+        (42, Dimension::Overworld, WorldKind::SingleBiome(Biome::BambooJungle.into()), IVec3::new(0, 2, 0)),
+        (31, Dimension::Nether, WorldKind::Default, IVec3::new(3, 2, 0)),
+    ];
+    let generate = |(seed, dim, kind, at): &(u64, Dimension, WorldKind, IVec3)| {
+        let options = Arc::new(WorldOptions { kind: kind.clone(), structures: false });
+        [V12, V13].map(|version| Generator::with_options(*seed, *dim, version, options.clone()).generate(*at))
+    };
+    let before = samples.each_ref().map(generate);
+    let empty = r#"{"replace":true,"values":[]}"#;
+    pack(
+        &dir,
+        "support",
+        &[
+            ("data/minecraft/tags/block/supports_vegetation.json", empty),
+            ("data/minecraft/tags/block/supports_bamboo.json", empty),
+            ("data/minecraft/tags/block/supports_crimson_roots.json", empty),
+        ],
+    );
+    manager.reload_with(&["vanilla", "file/support"]).unwrap();
+    for (sample, [old, expected]) in samples.iter().zip(before) {
+        let [legacy, reopened] = generate(sample);
+        assert!(ChunkData::diff(&old, &legacy, 0).is_none(), "expected a change in generation 12 at {sample:?}");
+        assert!(ChunkData::diff(&expected, &reopened, 0).is_some(), "changed generation 13 at {sample:?}");
+    }
+
+    // The same bamboo feature run by /place still uses the active pack.
+    let mut world = World::new_remote(Arc::new(Generator::new(42)), 2);
+    let mut chunk = ChunkData::Uniform(Block::AIR);
+    chunk.set(8, 0, 8, Block::GRASS);
+    world.receive_chunk(IVec3::ZERO, Arc::new(chunk));
+    let p = IVec3::new(8, 1, 8);
+    assert_eq!(world.place_feature("bamboo_no_podzol", p), Some(true));
+    assert_eq!(world.get_block(p), Some(Block::AIR));
+    manager.reload_with(&["vanilla"]).unwrap();
+    assert_eq!(world.place_feature("bamboo_no_podzol", p), Some(true));
+    assert_eq!(world.get_block(p), Some(voxelcraft::world::overworld_blocks::BAMBOO));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     let _held = lock();
     let dir = world_dir("pack-behaviour", "blocks");

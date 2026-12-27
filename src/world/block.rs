@@ -3080,12 +3080,21 @@ impl Block {
     /// Whether this block can rest on `below`. Plants need soil and torches
     /// a full block; everything else stays put.
     pub fn can_stay_on(self, below: Block) -> bool {
+        self.can_stay_on_with(below, true)
+    }
+
+    /// The support check for terrain features, including any state aliases.
+    pub(super) fn can_generate_on(self, generation: super::terrain::Generation, below: Block) -> bool {
+        self.can_stay_on_with(below, generation.live_support_tags())
+    }
+
+    fn can_stay_on_with(self, below: Block, live_tags: bool) -> bool {
         // v1.13 Track 1: a mod's block needs no support.
         if crate::mods::content::owns_state(self.0) {
             return true;
         }
         // v1.8 Track 2: the plant's support tag, when a pack changed it.
-        if let Some(ok) = crate::datapack::game_tags::plant_support(self, below) {
+        if live_tags && let Some(ok) = crate::datapack::game_tags::plant_support(self, below) {
             return ok;
         }
         if let Some(ok) = super::sniffer_plants::can_stay(self, below) {
@@ -3115,7 +3124,7 @@ impl Block {
             return true;
         }
         if self.alias().is_some() || below.alias().is_some() {
-            return self.alias().unwrap_or(self).can_stay_on(below.alias().unwrap_or(below));
+            return self.alias().unwrap_or(self).can_stay_on_with(below.alias().unwrap_or(below), live_tags);
         }
         if let Some(
             super::redstone_blocks::Component::Wire(_)
@@ -3146,14 +3155,14 @@ impl Block {
         if let Some(ok) = super::colour_blocks::can_stay_on(self, below) {
             return ok;
         }
-        if let Some(ok) = super::nether_biome_blocks::can_stay_on(self, below) {
+        if let Some(ok) = super::nether_biome_blocks::can_stay_on_with(self, below, live_tags) {
             return ok;
         }
         if let Some(ok) = super::copper::can_stay_on(self, below) {
             return ok;
         }
-        if let Some(ok) =
-            super::overworld_blocks::can_stay_on(self, below).or_else(|| super::biome_plants::can_stay_on(self, below))
+        if let Some(ok) = super::overworld_blocks::can_stay_on_with(self, below, live_tags)
+            .or_else(|| super::biome_plants::can_stay_on(self, below))
         {
             return ok;
         }

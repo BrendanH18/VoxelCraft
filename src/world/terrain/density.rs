@@ -1043,6 +1043,10 @@ impl<'a> Carved<'a> {
         Self { g, columns: Default::default(), nodes: CaveNodes::default(), aquifers: AquiferCells::default() }
     }
 
+    pub(super) fn generation(&self) -> Generation {
+        self.g.generation
+    }
+
     /// The columns and density field of chunk column `pos`.
     fn columns(&mut self, pos: IVec2) -> &Arc<ChunkColumns> {
         let slot = &mut self.columns[((pos.x & 1) | (pos.y & 1) << 1) as usize];
