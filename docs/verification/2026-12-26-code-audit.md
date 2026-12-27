@@ -162,20 +162,20 @@ tracks the other 141. Each link gives the outcome and its limits.
 - change_page without a page parses as page 0. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - One unsupported component drops all of a dialog item's components silently. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Allays ignore a data pack's occludes_vibration_signals tag. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
-- A bobber that landed on a block stays 'on the ground' after the block is removed.
-- Arrows hurt an invulnerable mannequin.
-- Mannequins burn and land as armor stands.
-- Burnt, blasted and mob-broken armor stands follow entity_drops instead of block_drops.
-- Any blast or mob spear stab destroys a mannequin outright.
-- Decoration placement and support checks ignore moving pistons and raised shulker lids.
-- Dispensers ignore an armor stand's DisabledSlots and never fill its off hand.
+- A bobber that landed on a block stays 'on the ground' after the block is removed. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
+- Arrows hurt an invulnerable mannequin. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
+- Mannequins burn and land as armor stands. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
+- Burnt, blasted and mob-broken armor stands follow entity_drops instead of block_drops. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
+- Any blast or mob spear stab destroys a mannequin outright. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
+- Decoration placement and support checks ignore moving pistons and raised shulker lids. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
+- Dispensers ignore an armor stand's DisabledSlots and never fill its off hand. [Addressed](2026-12-27-v1.15-audit.md#mannequins-and-armor-stands)
 - A player's own firework rocket never hits them, because the two-tick owner grace is cancelled. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - Iron and snow golems can only be built upright. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - A hatching dried ghast plays two sounds. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - A lead takes a mob off another player's lead.
 - Leashing and unleashing a boat by hand is silent.
-- Punching a moving TNT minecart primes it on the first hit, with a fixed 20-tick fuse.
-- Explosion damage to boats and carts is neither added up nor shown.
+- Punching a moving TNT minecart primes it on the first hit, with a fixed 20-tick fuse. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
+- Explosion damage to boats and carts is neither added up nor shown. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - Skeletons without a bow hit for 3 instead of Java's default 2. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Health Boost expiring over a weaker hidden Health Boost leaves a mob above its maximum health.
 - A riding zombie's melee reach ignores its mount's box.
@@ -190,7 +190,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A snow golem keeps walking to where a dead target stood. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Parched is missing from the skeleton weapon preference and pickup rules. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Swimming striders play the hostile swim sound. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
-- Primed TNT hops at half Java's upward speed.
+- Primed TNT hops at half Java's upward speed. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
 - An active conduit's cage, bob and eye move in tick steps because the partial tick is dropped.
 - Items held by villagers, wandering traders and witches don't tell item models who holds them.
 - Feeding cactus to an age-locked baby camel still makes it grow. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
@@ -200,10 +200,10 @@ tracks the other 141. Each link gives the outcome and its limits.
 - The critical arrow bonus can never reach Java's maximum. [Addressed](2026-12-27-v1.15-audit.md#arrows-and-fireballs)
 - The raid centre ignores occupied bells and may count claims from another dimension.
 - A villager egg's villager/variant is ignored when the egg makes a baby.
-- Player-thrown snowballs, eggs, ice balls and wind charges use uniform spread instead of Java's triangular shoot noise.
-- Snowballs, eggs and ice balls apply drag before gravity, the reverse of Java's ThrowableProjectile.tick.
+- Player-thrown snowballs, eggs, ice balls and wind charges use uniform spread instead of Java's triangular shoot noise. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
+- Snowballs, eggs and ice balls apply drag before gravity, the reverse of Java's ThrowableProjectile.tick. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
 - Vault eject sound ignores the ejection progress. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
-- A burning trident is recorded as not on fire in the loot context.
+- A burning trident is recorded as not on fire in the loot context. [Addressed](2026-12-27-v1.15-audit.md#fishing-and-thrown-items)
 - Hiding villagers can pick a different first bed than Java where a chunk section holds more than 12 beds.
 - A newborn villager can take a bed still held by a villager in another dimension.
 - When a warden digs away, the mob moved into its place skips an update.
