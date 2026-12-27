@@ -314,13 +314,20 @@ fn falls_levitation_and_blasts_are_measured() {
         p.s.player.on_ground = true;
         p.tick();
     };
+    p.s.player.pos.y = 315.0;
+    p.s.blown_by("wind charge");
     fall(&mut p, 310.0, -60.0);
+    assert!(p.s.watch.explosion.is_none(), "a later, unrelated fall cannot claim this impact");
     p.not("adventure/fall_from_world_height", "fall_from_world_height");
     fall(&mut p, 321.0, -60.0);
     p.earned("adventure/fall_from_world_height", "fall_from_world_height");
 
     p.s.player.pos = P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
     let key = ("adventure/who_needs_rockets", "who_needs_rockets");
+    let mut agent = crate::agent::Agent::new(p.s.player.pos);
+    agent.session.blown_by("wind charge");
+    agent.hurt_blast(1.0, crate::entity::wither::BLAST_CAUSE, "wither skull", DVec3::X, DVec3::Y, &mut p.e);
+    assert_eq!(agent.session.watch.explosion, Some((agent.session.player.pos, "wither skull")));
     for (burst, done) in [(WindBurst::breeze(p.s.player.pos), false), (WindBurst::charge(p.s.player.pos, None), true)] {
         crate::entity::wind::wind_burst(&mut p.w, &mut p.e, &mut [&mut p.s], &burst);
         fall(&mut p, 158.0, 150.0);

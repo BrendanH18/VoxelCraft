@@ -1766,6 +1766,7 @@ impl Agent {
         &mut self,
         amount: f32,
         cause: Cause,
+        source: &'static str,
         center: DVec3,
         push: DVec3,
         entities: &mut Entities,
@@ -1777,6 +1778,7 @@ impl Agent {
             self.session.player.hurt_from(push);
         }
         self.session.player.vel += push;
+        self.session.blown_by(source);
         taken
     }
 
@@ -2439,12 +2441,12 @@ mod tests {
         assert!(a.start_blocking(0));
         a.vitals.apply_effect(Effect::Resistance, 0, 200);
         let push = DVec3::new(-6.0, 5.0, 0.0);
-        assert_eq!(a.hurt_blast(10.0, Cause::TNT, DVec3::X, push, &mut entities), 4.0);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, "tnt", DVec3::X, push, &mut entities), 4.0);
         assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 50);
         assert_eq!(a.stats.get(Custom::DamageResisted), 10);
         assert_eq!(a.inventory.offhand.unwrap().damage, 5);
         assert_eq!(a.player.vel, push);
-        assert_eq!(a.hurt_blast(10.0, Cause::TNT, DVec3::X, push, &mut entities), 0.0);
+        assert_eq!(a.hurt_blast(10.0, Cause::TNT, "tnt", DVec3::X, push, &mut entities), 0.0);
         assert_eq!(a.vitals.health, 16.0);
         assert_eq!(a.player.vel, 2.0 * push);
     }

@@ -1201,7 +1201,11 @@ impl PlayerSession {
         match self.watch.fall {
             None if falling => {
                 self.watch.fall = Some(pos);
-                if let Some((impact, cause)) = self.watch.explosion.take_if(|(impact, _)| impact.y <= pos.y) {
+                // Only the first fall after an impact can qualify, even
+                // when it begins below the impact (ServerPlayer).
+                if let Some((impact, cause)) = self.watch.explosion.take()
+                    && impact.y <= pos.y
+                {
                     let cause = Subject::new(cause, impact);
                     self.record(Fact { from: Some(impact), ..Trigger::FallAfterExplosion.entity(cause) });
                 }

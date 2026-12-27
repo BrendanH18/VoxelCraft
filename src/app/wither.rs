@@ -71,6 +71,9 @@ impl Game {
         let mut events = Vec::new();
         self.mobs.entities.wither_blast_mobs(&self.world, center, power, blast.destroys_blocks, &mut events);
         let cause = wither::BLAST_CAUSE;
+        // ServerExplosion reports the direct source, including a projectile
+        // even when the Wither that fired it is no longer alive.
+        let direct = if power == wither::SPAWN_POWER { "wither" } else { "wither skull" };
         // A player watching the credits isn't in the level (v1.0 gap Track 8e),
         // and nobody is in a background one (v1.0 final F11).
         if self.credits.is_none()
@@ -82,12 +85,13 @@ impl Game {
                 self.session.player.hurt_from(push);
             }
             self.session.player.vel += push;
+            self.session.blown_by(direct);
         }
         if self.unattended || self.arrival.is_none() {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
                     let damage = self.difficulty.mob_damage(damage);
-                    bot.agent.hurt_blast(damage, cause, center, push, &mut self.mobs.entities);
+                    bot.agent.hurt_blast(damage, cause, direct, center, push, &mut self.mobs.entities);
                 }
             }
         }

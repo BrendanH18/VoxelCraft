@@ -739,6 +739,7 @@ impl HeadlessHost {
                     agent.hurt_blast(
                         damage,
                         crate::simulation::damage::Cause::BAD_RESPAWN_POINT,
+                        "explosion",
                         center,
                         push,
                         &mut self.entities,
