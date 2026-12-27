@@ -100,12 +100,14 @@ This build is unreleased. Owner play remains open.
 **A code audit on 2026-12-26** fixed eleven bugs and removed about 50,000
 lines of unused data and code. The [record](verification/2026-12-26-code-audit.md)
 flagged 182 more possible bugs. The [1.15 follow-up](verification/2026-12-26-v1.15-reliability.md)
-tracks fixes for saved worlds, map data and players in separate levels.
+addresses 41 of them in saved worlds, map data and play across levels.
 Those fixes keep nearby golems and trader llamas distinct on reload,
 preserve a dragon's flight and scheduled sculk updates, and prevent
 partial writes from replacing an unreadable chunk. A map can give items
 with typed data and direct rewards and sounds to the player's current
-level. The remaining audit items still need individual investigation.
+level. [Live save checks](verification/2026-12-26-v1.15-reliability.md#live-saves-and-the-book-editor)
+reopened all 85 saved chunks and restored two players in separate
+levels. The remaining 141 audit items need individual investigation.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
