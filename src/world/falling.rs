@@ -530,7 +530,6 @@ impl World {
         self.drop_unsupported_wall_torches(p);
         self.drop_unhung_colour_blocks(p);
         self.solidify_nearby_powder(p);
-        self.update_nether_vines(p);
         self.update_overworld_plants(p);
         // v1.2 Track 8: `VineBlock.updateShape` beside the change, and
         // `SnowyBlock.updateShape` under it.
@@ -557,10 +556,14 @@ impl World {
             }
             let above = p + IVec3::Y;
             match self.get_block(above) {
-                // A cactus breaks on its own tick (`CactusBlock.updateShape`).
-                Some(a) if !super::plant_soils::stands_on(a, b) && super::growth_states::cactus_age(a).is_none() => {
+                // Cactus, kelp and twisting vines recheck support on their own ticks.
+                Some(a)
+                    if !super::plant_soils::stands_on(a, b)
+                        && super::growth_states::cactus_age(a).is_none()
+                        && super::growing_plant::Plant::of(a).is_none() =>
+                {
                     // A plant or torch that just lost its support pops off;
-                    // kelp and seagrass leave their water behind.
+                    // seagrass leaves its water behind.
                     self.break_unsupported(above, a, if a.is_waterlogged() { Block::WATER } else { Block::AIR });
                     p = above;
                 }

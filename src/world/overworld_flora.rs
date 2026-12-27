@@ -20,20 +20,15 @@ pub(super) fn live_coral_plant(b: Block) -> bool {
 impl World {
     /// Re-checks the plants around a changed cell: hanging plants need what
     /// they hang from, wall plants their wall, double plants both halves.
-    /// Kelp and cave vines turn into their stem form under more of
-    /// themselves and back into a head at the end of the run.
+    /// Growing plants use their directional shape updates instead.
     pub(super) fn update_overworld_plants(&mut self, p: IVec3) {
         // Waterlogged plants follow their dry originals' rules; `edit` keeps
         // their water through these changes and leaves it when they go.
         for q in [p, p - IVec3::Y, p + IVec3::Y, p + IVec3::X, p - IVec3::X, p + IVec3::Z, p - IVec3::Z] {
             let Some(b) = self.get_block(q).map(Block::canonical) else { continue };
-            // v1.2 Track 8: vines follow `VineBlock.updateShape`
-            // (`World::update_vines`); aged kelp and cave vine heads the
-            // rules of their age-0 states.
-            if super::vines::is_vine(b) {
+            if super::vines::is_vine(b) || super::plant_ages::is_kelp(b) || super::plant_ages::is_cave_vines(b) {
                 continue;
             }
-            let b = super::plant_ages::plain(b);
             let b = if super::utilities::dripleaf_of(b).is_some() { ob::BIG_DRIPLEAF } else { b };
             // A turned stem or small dripleaf by the north one's (R6c).
             let b = super::model_states::dripleaf_original(b).unwrap_or(b);
@@ -60,11 +55,7 @@ impl World {
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
-            let supported = if super::plant_ages::is_cave_vines(b) {
-                self.support_block(q + IVec3::Y).map(super::plant_soils::supports_cave_vines)
-            } else {
-                self.get_block(q + IVec3::Y).and_then(|above| ob::hangs_from(b, above.canonical()))
-            };
+            let supported = self.get_block(q + IVec3::Y).and_then(|above| ob::hangs_from(b, above.canonical()));
             if supported == Some(false) {
                 // Stalactites fall instead (`PointedDripstoneBlock.tick`).
                 // v0.16 Track D: sulfur spikes are `SpeleothemBlock`s too.
@@ -78,8 +69,8 @@ impl World {
                 let mut at = q;
                 while let Some(h) = self
                     .get_block(at)
-                    .map(|h| super::plant_ages::plain(h.canonical()))
-                    .filter(|h| ob::hangs_from(*h, Block::STONE).is_some())
+                    .map(Block::canonical)
+                    .filter(|h| !super::plant_ages::is_cave_vines(*h) && ob::hangs_from(*h, Block::STONE).is_some())
                 {
                     self.break_unsupported(at, h, Block::AIR);
                     at -= IVec3::Y;
@@ -133,41 +124,10 @@ impl World {
         }
     }
 
-    /// Kelp, cave vines, pale hanging moss and big dripleaf are a head with
-    /// stem parts behind it.
+    /// Pale hanging moss and big dripleaf have a head with stem parts behind it.
     fn fix_stem(&mut self, q: IVec3, b: Block) {
         if b == ob::BIG_DRIPLEAF || b == ob::BIG_DRIPLEAF_STEM {
             self.fix_dripleaf(q);
-            return;
-        }
-        // v1.2 Track 8: kelp and cave vines keep their heads' ages. A head
-        // with more of its plant ahead becomes the body
-        // (`GrowingPlantHeadBlock.updateShape`, cave vines keeping their
-        // berries); a body with none ahead becomes a head of a random age
-        // below 25 (`GrowingPlantBodyBlock.updateShape`'s
-        // `getStateForPlacement(RandomSource)`).
-        let kelp = super::plant_ages::is_kelp(b);
-        if kelp || super::plant_ages::is_cave_vines(b) {
-            use super::plant_ages::{Head, MAX_AGE, head, is_cave_vines, is_kelp};
-            let Some(raw) = self.get_block(q).map(Block::canonical) else { return };
-            let (same, grows): (fn(Block) -> bool, IVec3) =
-                if kelp { (is_kelp, IVec3::Y) } else { (is_cave_vines, IVec3::NEG_Y) };
-            let continues = self.get_block(q + grows).map(Block::canonical).is_some_and(same);
-            match head(raw) {
-                Some((kind, _)) if continues => {
-                    self.edit(q, kind.body(), true);
-                }
-                None if !continues => {
-                    let kind = if kelp {
-                        Head::Kelp
-                    } else {
-                        Head::CaveVines { berries: super::plant_ages::has_berries(raw) }
-                    };
-                    let age = (self.roll() % u64::from(MAX_AGE)) as u8;
-                    self.edit(q, kind.at(age), true);
-                }
-                _ => {}
-            }
             return;
         }
         let (head, stem, grows) = match b {
@@ -680,14 +640,19 @@ mod tests {
     }
 
     #[test]
-    fn hanging_plants_drop_with_their_ceiling() {
+    fn cave_vines_drop_one_segment_per_tick_after_losing_the_ceiling() {
         let mut w = world();
         let top = IVec3::new(5, 100, 5);
         w.set_block(top, Block::STONE);
         w.set_block(top - IVec3::Y, ob::CAVE_VINES_PLANT);
         w.set_block(top - IVec3::Y * 2, ob::CAVE_VINES_LIT);
         w.set_block(top, Block::AIR);
+        assert_eq!(w.get_block(top - IVec3::Y), Some(ob::CAVE_VINES_PLANT));
+        w.tick_block_ticks();
         assert_eq!(w.get_block(top - IVec3::Y), Some(Block::AIR));
+        assert_eq!(w.get_block(top - IVec3::Y * 2), Some(ob::CAVE_VINES_LIT));
+        assert!(w.drops.is_empty());
+        w.tick_block_ticks();
         assert_eq!(w.get_block(top - IVec3::Y * 2), Some(Block::AIR));
         assert!(w.drops.iter().any(|(_, s)| s.item == Item::GLOW_BERRIES));
     }

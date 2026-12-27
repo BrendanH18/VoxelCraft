@@ -104,6 +104,11 @@ fn is_flowing(b: Block, fluid: Fluid) -> bool {
 }
 
 impl World {
+    /// A kelp shape update queues just the water in its own loaded cell.
+    pub(super) fn schedule_water_tick(&mut self, p: IVec3) {
+        self.fluids.pending.insert(p);
+    }
+
     /// Schedules the fluid at and around `p` for simulation. Lava is only
     /// scheduled when some is there, so its slow tick doesn't hold up
     /// `World::is_idle` after unrelated edits.

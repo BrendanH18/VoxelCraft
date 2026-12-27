@@ -12,7 +12,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::World;
 use super::block::{Block, Facing, Shaped};
 use super::chunk::CHUNK_SIZE_I;
-use super::nether_biome_blocks::{Vine, keep_wood};
+use super::growing_plant::Plant;
+use super::nether_biome_blocks::keep_wood;
 use super::rails;
 use super::redstone_blocks::{self as r, Component, conductor};
 use super::redstone_order::{self as order, DIRECTIONS, HORIZONTAL, VERTICAL, flags, priority};
@@ -93,6 +94,9 @@ pub fn door_sound_event(b: Block, open: bool) -> Option<&'static str> {
 /// The block a scheduled tick is keyed by: the redstone, rail or gadget
 /// family, or the plain base block (bells, composters).
 pub(super) fn family(b: Block) -> Block {
+    if let Some(plant) = Plant::tick_block(b) {
+        return plant;
+    }
     if b.is_water() {
         return if super::bubble::is_column(b) { super::bubble::UP } else { Block::WATER };
     }
@@ -149,6 +153,30 @@ const SIDES: [IVec3; 6] = [IVec3::Y, IVec3::NEG_Y, IVec3::NEG_Z, IVec3::Z, IVec3
 
 type ScheduledTick = Reverse<(u64, i8, u64, [i32; 3], u16)>;
 
+/// A growing plant can change from head to body and back before its check
+/// runs. Java's LevelTicks keeps both (position, block) ticks, including
+/// across saves. Other components retain their existing single cell slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TickKey {
+    Cell(IVec3),
+    GrowingPlant(IVec3, u16),
+}
+
+impl TickKey {
+    pub(super) fn of(p: IVec3, id: u16) -> Self {
+        match Plant::tick_block(Block(id)) {
+            Some(plant) => Self::GrowingPlant(p, plant.0),
+            None => Self::Cell(p),
+        }
+    }
+
+    fn pos(self) -> IVec3 {
+        match self {
+            Self::Cell(p) | Self::GrowingPlant(p, _) => p,
+        }
+    }
+}
+
 /// The position index also stores priority so a small /clone never
 /// scans the scheduled heap or unloaded chunks to find a matching tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,7 +226,7 @@ pub(super) struct RedstoneState {
     /// Components to re-evaluate once: chunk-load refreshes and saved queues.
     updates: VecDeque<IVec3>,
     queued: FxHashSet<IVec3>,
-    pending: FxHashMap<IVec3, PendingTick>,
+    pending: FxHashMap<TickKey, PendingTick>,
     /// Only cells that would otherwise start a timer during chunk load.
     /// The state id prevents an older level backup silencing another block.
     idle: FxHashMap<IVec3, u16>,
@@ -346,12 +374,12 @@ impl World {
             // v1.10 Track 5: a tick scheduled for a block that isn't there
             // yet (brittle ice's cooldown left in the cell it broke from)
             // waits for it, as Java's `LevelTicks` keeps any (pos, block).
-            if self.redstone.pending.get(&p).is_some_and(|t| t.family == family(new).0) {
+            if self.redstone.pending.get(&TickKey::Cell(p)).is_some_and(|t| t.family == family(new).0) {
                 self.redstone.order.removed_tick = None;
                 return;
             }
             // The observer's `affectNeighborsAfterRemoval` asks whether a tick was pending.
-            self.redstone.order.removed_tick = self.redstone.pending.remove(&p).map(|_| p);
+            self.redstone.order.removed_tick = self.redstone.pending.remove(&TickKey::Cell(p)).map(|_| p);
             self.redstone.comparator.remove(&p);
             self.redstone.powered.remove(&p);
         }
@@ -363,8 +391,9 @@ impl World {
             let mut scheduled = std::mem::take(&mut self.redstone.scheduled).into_vec();
             for Reverse((due, _, seq, xyz, family)) in &mut scheduled {
                 let p = IVec3::from_array(*xyz);
+                let key = TickKey::of(p, *family);
                 if super::chunk::chunk_of(p) == c
-                    && let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq))
+                    && let Some(tick) = self.redstone.pending.get_mut(&key).filter(|t| t.matches(*due, *family, *seq))
                 {
                     *due = due.saturating_add(elapsed);
                     tick.due = *due;
@@ -373,8 +402,8 @@ impl World {
             self.redstone.scheduled = scheduled.into();
             if let Some(ticks) = self.redstone.suspended.get_mut(&c) {
                 for Reverse((due, _, seq, xyz, family)) in ticks {
-                    let p = IVec3::from_array(*xyz);
-                    if let Some(tick) = self.redstone.pending.get_mut(&p).filter(|t| t.matches(*due, *family, *seq)) {
+                    let key = TickKey::of(IVec3::from_array(*xyz), *family);
+                    if let Some(tick) = self.redstone.pending.get_mut(&key).filter(|t| t.matches(*due, *family, *seq)) {
                         *due = due.saturating_add(elapsed);
                         tick.due = *due;
                     }
@@ -406,7 +435,7 @@ impl World {
                 self.track_lightning_rod(p, Block::AIR, b, false);
             }
             if let Some(repair) = missing_tick(b)
-                && !self.redstone.pending.contains_key(&p)
+                && !self.redstone.pending.contains_key(&TickKey::Cell(p))
                 && !self.tick_intentionally_idle(p, b)
             {
                 match repair {
@@ -433,7 +462,8 @@ impl World {
     /// `scheduleTick(pos, block, delay)` for `block`, which need not be the
     /// block now at `p` (the tick runs only if it is by then).
     pub(super) fn schedule_redstone_for(&mut self, p: IVec3, block: Block, delay: u64, priority: i8) {
-        if self.redstone.pending.contains_key(&p) || self.get_block(p).is_none() {
+        let key = TickKey::of(p, block.0);
+        if self.redstone.pending.contains_key(&key) || self.get_block(p).is_none() {
             return;
         }
         let b = family(block);
@@ -441,7 +471,7 @@ impl World {
         self.redstone.sequence += 1;
         let sequence = self.redstone.sequence;
         let due = self.redstone.tick + delay;
-        self.redstone.pending.insert(p, PendingTick { due, family: b.0, sequence, priority });
+        self.redstone.pending.insert(key, PendingTick { due, family: b.0, sequence, priority });
         self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), b.0)));
     }
 
@@ -931,7 +961,7 @@ impl World {
             // Java's detector has no `neighborChanged`: its ticker always
             // runs. One without a tick (an older save) starts it.
             Some(Component::Daylight { .. }) => {
-                if !self.redstone.pending.contains_key(&p) {
+                if !self.redstone.pending.contains_key(&TickKey::Cell(p)) {
                     self.schedule_daylight(p);
                 }
             }
@@ -1009,7 +1039,7 @@ impl World {
     /// at `p` is waiting.
     pub(super) fn redstone_tick_scheduled(&self, p: IVec3) -> bool {
         let Some(b) = self.get_block(p).map(family) else { return false };
-        self.redstone.pending.get(&p).is_some_and(|t| t.family == b.0)
+        self.redstone.pending.get(&TickKey::of(p, b.0)).is_some_and(|t| t.family == b.0)
     }
 
     fn scheduled_tick_dispatch(&mut self, p: IVec3, b: Block) {
@@ -1072,6 +1102,9 @@ impl World {
         // v1.14 Track 2: `CactusBlock.tick` and `PathBlock.tick`.
         if super::growth_states::cactus_age(b).is_some() {
             return self.cactus_scheduled_tick(p, b);
+        }
+        if let Some(plant) = Plant::of(b) {
+            return self.growing_plant_tick(p, b, plant);
         }
         if b == Block::DIRT_PATH {
             return self.path_to_dirt(p);
@@ -1191,7 +1224,7 @@ impl World {
 
     pub(super) fn unload_redstone_chunk(&mut self, c: IVec3) {
         self.unload_lightning_chunk(c);
-        if self.redstone.pending.keys().any(|&p| super::chunk::chunk_of(p) == c) {
+        if self.redstone.pending.keys().any(|key| super::chunk::chunk_of(key.pos()) == c) {
             self.redstone.unloaded_at.entry(c).or_insert(self.redstone.tick);
         }
     }
@@ -1262,7 +1295,8 @@ impl World {
             }
             self.redstone.scheduled.pop();
             let p = IVec3::from_array(xyz);
-            if self.redstone.pending.get(&p).is_none_or(|t| !t.matches(due, family, sequence)) {
+            let key = TickKey::of(p, family);
+            if self.redstone.pending.get(&key).is_none_or(|t| !t.matches(due, family, sequence)) {
                 continue;
             }
             if !self.is_block_ticking(p) {
@@ -1274,7 +1308,7 @@ impl World {
                 continue;
             }
             // `LevelChunkTicks.poll`: a collected tick no longer counts as scheduled.
-            self.redstone.pending.remove(&p);
+            self.redstone.pending.remove(&key);
             due_ticks.push((due, priority, sequence, p, family));
         }
         if !due_ticks.is_empty() {
@@ -1282,11 +1316,11 @@ impl World {
             World::order_collected(&mut due_ticks, &mut collected, order::MAX_SCHEDULED_TICKS);
             // Ticks past the cap stay scheduled for a later tick.
             for (due, priority, sequence, p, family) in due_ticks {
-                self.redstone.pending.insert(p, PendingTick { due, family, sequence, priority });
+                self.redstone.pending.insert(TickKey::of(p, family), PendingTick { due, family, sequence, priority });
                 self.redstone.scheduled.push(Reverse((due, priority, sequence, p.to_array(), family)));
             }
             for &(p, family) in &collected {
-                self.redstone.order.this_tick.insert(p, family);
+                self.redstone.order.this_tick.insert(TickKey::of(p, family), family);
             }
             self.redstone.order.collected = collected;
             self.run_collected_ticks();
@@ -1428,7 +1462,7 @@ impl World {
         if !matches!(self.get_block(p).and_then(r::component), Some(Component::Target(_))) {
             return false;
         }
-        if self.redstone.pending.contains_key(&p) {
+        if self.redstone.pending.contains_key(&TickKey::Cell(p)) {
             return true;
         }
         let power = target_power(p, hit, normal);
@@ -1459,9 +1493,7 @@ impl World {
                 | Component::Comparator { .. }
                 | Component::Plate { .. },
             ) => return self.redstone_floor_support(p, b) == Some(true),
-            _ if matches!(Vine::of(b), Some((Vine::Weeping, _))) => {
-                return self.support_block(p + IVec3::Y).is_some_and(|above| Vine::Weeping.supported_by(above));
-            }
+            _ if let Some(plant) = Plant::of(b) => return self.growing_plant_support(p, plant) == Some(true),
             _ => return true,
         };
         // `canSupportCenter` for a standing torch, `isFaceSturdy` otherwise;
@@ -1642,7 +1674,8 @@ impl World {
             .iter()
             .chain(self.redstone.suspended.values().flatten())
             .filter(|Reverse((due, _, seq, xyz, family))| {
-                self.redstone.pending.get(&IVec3::from_array(*xyz)).is_some_and(|t| t.matches(*due, *family, *seq))
+                let key = TickKey::of(IVec3::from_array(*xyz), *family);
+                self.redstone.pending.get(&key).is_some_and(|t| t.matches(*due, *family, *seq))
             })
             .collect();
         pending.sort_unstable();
@@ -1751,6 +1784,8 @@ impl World {
                             // v1.14 Track 2: a cactus or path about to give way.
                             || family == i64::from(Block::CACTUS.0)
                             || family == i64::from(Block::DIRT_PATH.0)
+                            // GrowingPlantBlock.tick: head ages share a key, bodies have their own.
+                            || u16::try_from(family).is_ok_and(|f| Plant::tick_block(Block(f)) == Some(Block(f)))
                             // A pending coral death (`CoralPlantBlock.tryScheduleDieTick`).
                             || u16::try_from(family)
                                 .is_ok_and(|f| super::overworld_flora::live_coral_plant(Block(f))))
@@ -1758,7 +1793,7 @@ impl World {
                 {
                     let due = tick.saturating_add(delay as u64);
                     self.redstone.pending.insert(
-                        p,
+                        TickKey::of(p, family as u16),
                         PendingTick { due, family: family as u16, sequence: seq as u64, priority: priority as i8 },
                     );
                     self.redstone.scheduled.push(Reverse((due, priority as i8, seq as u64, xyz, family as u16)));
@@ -1806,7 +1841,7 @@ impl World {
             .redstone
             .pending
             .keys()
-            .map(|&p| super::chunk::chunk_of(p))
+            .map(|key| super::chunk::chunk_of(key.pos()))
             .filter(|c| !self.chunks.contains_key(c))
             .collect();
         for c in absent {
@@ -1988,7 +2023,7 @@ impl World {
             }
             Some(Component::Observer { facing, on: false }) if r::direction(facing) == toward => {
                 // `ObserverBlock.startSignal`.
-                if !self.redstone.pending.contains_key(&p) {
+                if !self.redstone.pending.contains_key(&TickKey::Cell(p)) {
                     self.schedule_redstone(p, 2, priority::NORMAL);
                 }
             }
@@ -2141,7 +2176,7 @@ impl World {
                 self.update_neighbors_in_front(p, facing.offset());
             }
             Some(Component::Observer { facing, on: true })
-                if changed_block && !self.redstone.pending.contains_key(&p) =>
+                if changed_block && !self.redstone.pending.contains_key(&TickKey::Cell(p)) =>
             {
                 self.set_block_flags(p, r::observer(facing, false), flags::UPDATE_CLIENTS | flags::UPDATE_KNOWN_SHAPE);
                 self.update_neighbors_in_front(p, -r::direction(facing));
@@ -2572,9 +2607,9 @@ mod tests {
         put(&mut w, observer, r::observer(Facing::West as u8, false));
         ticks(&mut w, 4);
         assert!(w.set_block_limited(AT, Block::DIRT, flags::UPDATE_ALL, 0));
-        assert!(!w.redstone.pending.contains_key(&observer));
+        assert!(!w.redstone_tick_scheduled(observer));
         assert!(w.set_block_limited(AT, Block::STONE, flags::UPDATE_ALL, 1));
-        assert!(w.redstone.pending.contains_key(&observer));
+        assert!(w.redstone_tick_scheduled(observer));
     }
 
     /// R15c (difference 3 of the update-order record): blocks without a
@@ -2603,7 +2638,7 @@ mod tests {
         assert_eq!(w.placed_redstone_state(lamp, r::LAMP), Block(1211), "a player's is lit");
         let detector = AT + IVec3::X * 4;
         put(&mut w, detector, r::daylight(0, false));
-        assert_eq!(w.redstone.pending[&detector].due % 20, 0);
+        assert_eq!(w.redstone.pending[&TickKey::Cell(detector)].due % 20, 0);
         let lectern = AT + IVec3::Z * 9;
         put(&mut w, lectern, crate::world::workstations::lectern_state(Facing::North, true, true));
         w.trace_redstone(true);
@@ -2843,15 +2878,16 @@ mod tests {
         assert!(w.use_redstone(AT));
         let chunk = super::super::chunk::chunk_of(AT);
         let data = w.chunks[&chunk].data.clone();
-        let deadline = w.redstone.pending[&AT];
+        let key = TickKey::Cell(AT);
+        let deadline = w.redstone.pending[&key];
         w.remove_chunk(chunk);
         ticks(&mut w, 20);
-        assert_eq!(w.redstone.pending[&AT], deadline);
+        assert_eq!(w.redstone.pending[&key], deadline);
         assert!(w.redstone.scheduled.is_empty());
         assert_eq!(w.redstone.suspended[&chunk].len(), 1);
         ticks(&mut w, 100);
         assert_eq!(w.redstone.last_updates, 0, "idle unloaded ticks do no work");
-        assert_eq!(w.redstone.pending[&AT], deadline);
+        assert_eq!(w.redstone.pending[&key], deadline);
         let saved = w.redstone_to_string();
         // Java saves scheduled ticks as delays; unloaded time doesn't count.
         assert!(saved.contains("t,8,145,8,20,0,"), "unloaded work keeps its remaining delay: {saved}");
@@ -2863,10 +2899,10 @@ mod tests {
         restored.insert_chunk(chunk, data.clone(), true);
         // The restored tick keeps its 20-tick delay from when the chunk loads.
         ticks(&mut restored, 19);
-        assert!(restored.redstone.pending.contains_key(&AT), "released early after restore");
+        assert!(restored.redstone.pending.contains_key(&key), "released early after restore");
         ticks(&mut restored, 1);
         assert_eq!(restored.get_block(AT), Some(r::STONE_BUTTON));
-        assert!(!restored.redstone.pending.contains_key(&AT));
+        assert!(!restored.redstone.pending.contains_key(&key));
         assert!(restored.redstone.suspended.is_empty());
         w.insert_chunk(chunk, data, true);
         // Replacing the button invalidates the suspended tick's family/sequence.
@@ -2922,7 +2958,7 @@ mod tests {
             })
             .collect();
         assert_eq!(neighbours, vec![AT], "only the comparator hears it");
-        let due = w.redstone.pending[&AT].due;
+        let due = w.redstone.pending[&TickKey::Cell(AT)].due;
         assert_eq!(due, w.redstone.tick + 2, "scheduled as Java's `scheduleTick(pos, 2)` at the change");
         ticks(&mut w, 2);
         assert_eq!(w.redstone_power(AT + IVec3::X), 1);
@@ -3026,7 +3062,7 @@ mod tests {
         put(&mut w, AT, lamp);
         ticks(&mut w, 10);
         assert_eq!(w.get_block(AT), Some(Block(1211)));
-        assert!(!w.redstone.pending.contains_key(&AT));
+        assert!(!w.redstone.pending.contains_key(&TickKey::Cell(AT)));
         w.redstone.toggles.push_back((AT, w.redstone.tick - 2));
         let save = w.redstone_to_string();
         assert!(save.starts_with("v2,"), "{save}");

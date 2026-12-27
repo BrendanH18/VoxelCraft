@@ -198,12 +198,17 @@ fn cave_vines_keep_their_age() {
     assert!(matches!(kind, Head::CaveVines { .. }));
     assert_eq!(age, 8);
     assert_eq!(w.get_block(at), Some(ob::CAVE_VINES_PLANT_LIT), "the body keeps the head's berries");
-    // Without the ceiling the run drops, the berried body its berries.
+    // Without the ceiling the run drops one segment per tick.
     w.drops.clear();
     w.set_block(top, Block::AIR);
+    assert_eq!(w.get_block(at), Some(ob::CAVE_VINES_PLANT_LIT));
+    assert!(w.drops.is_empty());
+    w.tick_block_ticks();
     assert_eq!(w.get_block(at), Some(Block::AIR));
-    assert_eq!(w.get_block(at - IVec3::Y), Some(Block::AIR));
     assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::GLOW_BERRIES));
+    assert_eq!(w.get_block(at - IVec3::Y), Some(kind.at(age)));
+    w.tick_block_ticks();
+    assert_eq!(w.get_block(at - IVec3::Y), Some(Block::AIR));
 }
 
 /// `SnowyBlock`: grass, podzol and mycelium follow `#snow` above them.

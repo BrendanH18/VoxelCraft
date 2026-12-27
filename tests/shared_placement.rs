@@ -248,9 +248,42 @@ fn nether_vines_need_the_full_face_of_a_slab_or_stair() {
             assert_eq!(w.get_block(AT), Some(vine.plant()));
             assert_eq!(w.get_block(tip), Some(vine.head(25)));
             w.set_block(support, bad);
+            assert_eq!(w.get_block(AT), Some(vine.plant()));
+            w.set_block(support, good);
+            w.tick_block_ticks();
+            assert_eq!(w.get_block(AT), Some(vine.plant()), "the face was restored in time");
+            w.set_block(support, bad);
+            w.tick_block_ticks();
             assert_eq!(w.get_block(AT), Some(Block::AIR));
+            assert_eq!(w.get_block(tip), Some(vine.head(25)));
+            w.tick_block_ticks();
             assert_eq!(w.get_block(tip), Some(Block::AIR));
         }
+    }
+}
+
+#[test]
+fn placing_in_a_gap_reattaches_the_loose_end_as_a_body() {
+    use voxelcraft::world::plant_ages::Head;
+    let nether = nb::Vine::ALL.map(|v| (Item::from_block(v.head(0)), v.grows(), v.head(17), v.plant()));
+    let overworld = [
+        (Item::from_block(ob::KELP), IVec3::Y, Head::Kelp.at(17), ob::KELP_PLANT),
+        (Item::GLOW_BERRIES, IVec3::NEG_Y, Head::CaveVines { berries: true }.at(17), ob::CAVE_VINES_PLANT),
+    ];
+    for (item, growth, head, body) in nether.into_iter().chain(overworld) {
+        let (mut w, mut s, _) = scene(item);
+        let tip = AT + growth;
+        w.set_block(AT - growth, Block::STONE);
+        w.set_block(AT, head);
+        w.set_block(tip, head);
+        w.set_block(AT, Block::AIR);
+        assert_eq!(w.get_block(tip), Some(head));
+        let placed = s.place_held(0, &mut w, &[]).unwrap();
+        assert!(matches!(placed, Outcome::Placed { cell, block, .. } if cell == AT && block == body));
+        assert_eq!(s.inventory.get(0), None);
+        w.tick_block_ticks();
+        assert_eq!(w.get_block(AT), Some(body));
+        assert_eq!(w.get_block(tip), Some(head));
     }
 }
 

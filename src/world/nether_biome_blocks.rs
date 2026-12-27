@@ -162,11 +162,14 @@ impl Vine {
         }
     }
 
+    pub(super) fn is_segment(self, block: Block) -> bool {
+        Self::of(block).is_some_and(|(vine, _)| vine == self)
+    }
+
     /// `GrowingPlantBlock.canSurvive` during play, for heads and bodies.
     /// Generation keeps the older checks in `can_stay_on` and `hangs_from`.
     pub(super) fn supported_by(self, support: Block) -> bool {
-        Self::of(support).is_some_and(|(vine, _)| vine == self)
-            || super::mount_states::face_sturdy(support, self.grows())
+        self.is_segment(support) || super::mount_states::face_sturdy(support, self.grows())
     }
 
     /// The vine kind and the head's age (`None` for the plant part).

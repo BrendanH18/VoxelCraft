@@ -95,6 +95,7 @@ pub mod gen5_blocks;
 mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
+mod growing_plant;
 pub(crate) mod growth;
 pub mod growth_states;
 pub mod hazards;

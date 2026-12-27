@@ -795,7 +795,7 @@ impl World {
         }
     }
 
-    /// `updateShape` of cactus, dirt paths, bamboo, tall seagrass and attached stems.
+    /// `updateShape` of cactus, dirt paths, bamboo, growing plants, tall seagrass and attached stems.
     /// Returns whether this block handles the update here.
     pub(super) fn growth_shape_update(&mut self, p: IVec3, b: Block, update: ShapeUpdate) -> bool {
         use super::crops::{stem, stem_block};
@@ -816,6 +816,8 @@ impl World {
             {
                 self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
             }
+        } else if let Some(plant) = super::growing_plant::Plant::of(b) {
+            self.growing_plant_shape_update(p, b, plant, update);
         } else if matches!(b, TALL_SEAGRASS | TALL_SEAGRASS_TOP) {
             // DoublePlantBlock.updateShape checks the partner only on a
             // change from its side. Bone meal writes the lower half first.
