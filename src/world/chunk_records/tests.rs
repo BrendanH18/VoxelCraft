@@ -435,6 +435,8 @@ fn reopen_carried_sand(name: &str, record_has_sand: bool) {
     w.regions().unwrap().set_region_readable(c, true);
     let carried = summon(&mut w, IVec3::X);
     save_nether(&mut w, &level);
+    let id = w.falling_blocks()[0].identity.uuid;
+    assert!(id.is_some());
     drop(w);
 
     let reopen = || nether(&dir, Some(level.load_level().unwrap()));
@@ -451,6 +453,13 @@ fn reopen_carried_sand(name: &str, record_has_sand: bool) {
         assert!(falls.contains(&recorded));
     } else {
         assert_eq!(sand(&w), [carried]);
+        // Recovery must prefer the newest motion, even when none of the
+        // saved coordinates can identify the older copy.
+        let block = w.falling_mut(0).unwrap();
+        assert_eq!(block.identity.uuid, id);
+        block.pos += IVec3::ONE.as_dvec3();
+        block.set_motion(-IVec3::ONE.as_dvec3());
+        let newer = (block.block, block.pos, block.motion());
         w.unload_test_column(IVec2::ZERO);
         w.flush_regions().unwrap();
         let row = w.regions().unwrap().read(c).unwrap();
@@ -458,9 +467,13 @@ fn reopen_carried_sand(name: &str, record_has_sand: bool) {
         // The region reached disk, but the level still carries the same fall.
         drop(w);
         w = reopen();
+        save_nether(&mut w, &level);
+        drop(w);
+        w = reopen();
         assert!(w.load_chunk_now(c));
         assert_eq!(w.chest(chest).unwrap().slots[3], gems);
-        assert_eq!(sand(&w), [carried]);
+        assert_eq!(sand(&w), [newer]);
+        assert_eq!(w.falling_blocks()[0].identity.uuid, id);
     }
     drop(w);
     std::fs::remove_dir_all(dir).unwrap();

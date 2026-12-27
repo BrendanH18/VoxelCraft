@@ -42,6 +42,7 @@ use glam::IVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::chunk::chunk_of;
+use super::falling::FallingBlock;
 use super::region::{ChunkRecord, FirePatch, Patch, Props, RegionStore, StateParts};
 use super::{RecordStatus, World};
 
@@ -385,16 +386,14 @@ fn take_falling(w: &mut World, at: At, out: &mut Out) {
     }
 }
 
-fn load_falling(w: &mut World, text: &str) {
-    let live = std::mem::take(&mut w.falling);
-    let stored = std::mem::take(&mut w.stored_falling);
+fn record_falls(text: &str) -> impl Iterator<Item = FallingBlock> {
     let (blocks, motion) = text.split_once('\n').unwrap_or((text, ""));
-    w.load_falling_with_motion(blocks, motion);
-    let read = std::mem::replace(&mut w.falling, live);
-    let read_stored = std::mem::replace(&mut w.stored_falling, stored);
-    w.falling.extend(read);
-    for (c, blocks) in read_stored {
-        w.stored_falling.entry(c).or_default().extend(blocks);
+    FallingBlock::entries(blocks, motion).into_iter().flatten()
+}
+
+fn load_falling(w: &mut World, text: &str) {
+    for block in record_falls(text) {
+        w.restore_falling(block);
     }
 }
 
@@ -430,6 +429,9 @@ pub(super) struct Records {
     /// stopped before its next one: the level file's copies of their
     /// entities are older and go (see the module documentation).
     superseding: Vec<Props>,
+    /// Falls also use their existing entity UUID when the level file
+    /// carries them alongside an unowned chunk record.
+    pub(super) superseding_falling: FxHashSet<crate::entity::holder::Uuid>,
 }
 
 impl Records {
@@ -477,6 +479,7 @@ impl World {
         // their entities may also be in it, and are the newer copies.
         let newest = store.generation();
         let mut superseding = Vec::new();
+        let mut superseding_falling = FxHashSet::default();
         // v1.6 Track 6 (DEF-03): command blocks placed after the level file
         // in chunks it holds; the level file may have a removed block's
         // settings where they stand.
@@ -499,6 +502,12 @@ impl World {
                     }
                 } else {
                     superseding.extend(record.entities.into_iter().filter(|b| !b.is_empty()));
+                    for (key, text) in record.state {
+                        if key == "falling" {
+                            superseding_falling
+                                .extend(record_falls(&text).map(|f| f.identity.uuid).filter(|u| u.is_some()));
+                        }
+                    }
                 }
             }
         }
@@ -531,6 +540,7 @@ impl World {
             level_generation: generation,
             unread_records,
             superseding,
+            superseding_falling,
             ..Default::default()
         };
         self.regions = Some(store);
@@ -842,6 +852,24 @@ impl World {
             }
             self.region_records.unread_records.insert(c);
             patches.entry(c).or_default().fire = FirePatch::FromLevel(self.region_records.level_generation);
+        }
+        // A carried fall can reach a record on eviction before the next
+        // level save. Give only these falls a stable identity so recovery
+        // can prefer the newer copy even if its position or motion changed.
+        for i in 0..self.falling.len() {
+            let f = &self.falling[i];
+            if !f.identity.uuid.is_some() && !now_owned.contains(&self.entity_chunk(f.pos)) {
+                self.falling[i].identity.uuid = crate::entity::holder::new_uuid();
+            }
+        }
+        for (pos, blocks) in &mut self.stored_falling {
+            if !now_owned.contains(pos) {
+                for f in blocks {
+                    if !f.identity.uuid.is_some() {
+                        f.identity.uuid = crate::entity::holder::new_uuid();
+                    }
+                }
+            }
         }
         self.region_records.level_owned = now_owned;
         self.region_records.owns_all = false;

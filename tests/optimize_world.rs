@@ -203,7 +203,8 @@ fn migrating_falling_blocks_keeps_each_motion_with_its_owner() {
     let dir = copy_world("v0.18", "falling");
     let root = Storage::new(&dir);
     let sand = saved::block_text(voxelcraft::world::block::Block::SAND);
-    let airborne = format!("{sand},4,18,4,3");
+    // A carried block can already have an identity from a command.
+    let airborne = format!("{sand},4,18,4,3,cmd,false,true,false,false,0,40,00000000-0000-4000-8000-000000000001,");
     let moving = format!("{sand},36,18,4,2");
     let falling = format!("v1|{moving}|{airborne}");
     root.set_props(&[(REGION_KEY, "1,0,0"), ("falling", &falling), ("falling_motion", "1,0,27,7;0,2,20,19")]).unwrap();
