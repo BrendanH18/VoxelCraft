@@ -303,6 +303,7 @@ fn guest_and_second_seat_hands_put_books_and_use_offhand_hive_tools_once() {
 
 #[test]
 fn anchor_depletion_is_private_to_the_respawning_guest_or_seat_in_its_level() {
+    use crate::audio::mixer::Command;
     use crate::world::utilities::respawn_anchor;
 
     let (dir, mut host, mut guest) = desktop("private-depletion");
@@ -318,19 +319,35 @@ fn anchor_depletion_is_private_to_the_respawning_guest_or_seat_in_its_level() {
     host.place_capture_pad(Dimension::Nether);
     host.sync_listeners();
     let s = alex(&mut host);
+    s.player.pos = AT;
     s.set_spawn_anchor(Dimension::Nether, cell);
     s.vitals.damage(1000., "test", false);
     send(&mut host, &mut guest);
     assert!(guest.session.vitals.is_dead());
     let local = Ear::new(&mut host.audio, None);
     let remote = Ear::new(&mut guest.audio, None);
+    assert!(guest.session.player.eye().distance(cell.as_dvec3()) > 16.);
+    guest.sync_listeners();
     let seat = host.levels[i].players.keys().find(|n| host.pads.seated(n)).unwrap().clone();
     let check = |host: &mut Game, guest: &mut Game, listener: &Ear, other: &Ear, left| {
         assert_eq!(host.levels[i].world.get_block(cell), Some(respawn_anchor(left)));
         send(host, guest);
         send(host, guest);
         let cue = Sound::Event(Cue::RespawnAnchorDeplete);
-        assert_eq!(one(&listener.heard(), cue, cell.as_dvec3(), SoundSource::Blocks, 1.).level, Dimension::Nether);
+        let mut near_anchor = false;
+        let sounds = listener.heard_with(|cmd| match cmd {
+            Command::Listeners { count, ears } => {
+                near_anchor = ears[..usize::from(*count)].iter().any(|ear| {
+                    ear.level == Dimension::Nether
+                        && DVec3::from(ear.pos.map(f64::from)).distance(cell.as_dvec3()) < 16.
+                });
+            }
+            Command::Play { sound, .. } if *sound == cue => {
+                assert!(near_anchor, "the listener must arrive before the depletion sound");
+            }
+            _ => {}
+        });
+        assert_eq!(one(&sounds, cue, cell.as_dvec3(), SoundSource::Blocks, 1.).level, Dimension::Nether);
         assert!(!other.heard().iter().any(|s| s.sound == Some(cue)));
     };
     // The guest changes level, then the server retries the pending respawn.

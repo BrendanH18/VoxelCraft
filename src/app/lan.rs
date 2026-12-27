@@ -4038,6 +4038,12 @@ impl Game {
         if let Some(text) = snapshot["overlay"].as_str() {
             self.show_popup(text);
         }
+        // A respawn or teleport can put the new sounds far outside the
+        // previous frame's audible range. The mixer checks distance as
+        // soon as it receives Play, before the next update_audio.
+        if snapshot["shown"].is_array() || snapshot["sounds"].as_array().is_some_and(|a| !a.is_empty()) {
+            self.sync_listeners();
+        }
         self.apply_shown(&snapshot["shown"]);
         let edit = &snapshot["sign_edit"];
         if let Some(serial) = edit["serial"].as_u64().and_then(|n| u32::try_from(n).ok()) {

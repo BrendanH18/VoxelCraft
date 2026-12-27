@@ -125,8 +125,13 @@ impl Ear {
 
     /// The plays since the last call.
     pub(crate) fn heard(&self) -> Vec<Heard> {
+        self.heard_with(|_| {})
+    }
+
+    /// Also inspect commands in the order the mixer would process them.
+    pub(crate) fn heard_with(&self, observe: impl FnMut(&Command)) -> Vec<Heard> {
         let later = self.synth.try_iter().filter_map(|s| s.play);
-        let plays = self.rx.try_iter().chain(later).filter_map(|c| match c {
+        let plays = self.rx.try_iter().chain(later).inspect(observe).filter_map(|c| match c {
             Command::Play { level, sound, gain, pitch, source, pos, range, event, .. } => {
                 Some(Heard { level, sound: Some(sound), stream: false, source, pos, gain, range, buf: 0, pitch, event })
             }
