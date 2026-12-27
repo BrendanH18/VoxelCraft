@@ -15,6 +15,7 @@ use super::{Ai, Mob, MobKind, yaw_dir};
 use crate::entity::path::{self, Caps, Evaluator, Malus, Mover, PathType};
 use crate::entity::{Ctx, MobWorld, Rng};
 use crate::world::block::Block;
+pub(crate) use crate::world::overworld_blocks::is_sand;
 
 impl MobKind {
     /// Whether this kind walks with Java's ground navigation. Flyers, hopping
@@ -854,11 +855,6 @@ impl Mob {
         }
         target
     }
-}
-
-/// `BlockTags.SAND`: sand, red sand and suspicious sand.
-pub(crate) fn is_sand(b: Block) -> bool {
-    matches!(b, Block::SAND | Block::RED_SAND)
 }
 
 /// `BlockPos.withinBoxByManhattanDistance(origin, rx, ry, rz)` offsets in

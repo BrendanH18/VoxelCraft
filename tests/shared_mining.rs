@@ -744,6 +744,33 @@ fn shear_drops_match_the_reference_loot_tables() {
 }
 
 #[test]
+fn mining_either_half_of_tall_seagrass_restores_both_sources_and_drops_once() {
+    for upper in [true, false] {
+        for (mode, shears) in [(GameMode::Survival, true), (GameMode::Survival, false), (GameMode::Creative, true)] {
+            let (mut w, mut s, mut e) = scene(Block::WATER, Dimension::Overworld);
+            let low = if upper { AT - IVec3::Y } else { AT };
+            w.set_block(low - IVec3::Y, Block::STONE);
+            w.set_block(low, ob::SEAGRASS);
+            w.set_block(low + IVec3::Y, Block::WATER);
+            assert!(w.apply_bone_meal(low));
+            assert_eq!(w.get_block(low), Some(ob::TALL_SEAGRASS));
+            assert_eq!(w.get_block(low + IVec3::Y), Some(ob::TALL_SEAGRASS_TOP));
+            s.set_mode(mode);
+            s.inventory.slots[0] = shears.then(|| Stack::new(Item::SHEARS, 1));
+            assert_eq!(s.block_target(&w).map(|(p, _)| p), Some(AT));
+            finish(&mut s, &mut w, &mut e, &GameRules::default());
+            assert_eq!(w.get_block(low), Some(Block::WATER));
+            assert_eq!(w.get_block(low + IVec3::Y), Some(Block::WATER));
+            if shears && mode.is_survival() {
+                assert_eq!(w.drops, vec![(AT, Stack::new(ob::SEAGRASS, 2))]);
+            } else {
+                assert!(w.drops.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn a_player_breaking_either_half_of_tall_grass_with_shears_gets_two_blades() {
     for upper in [false, true] {
         let (mut w, mut s, mut e) = scene(Block(ob::DOUBLE_TALL_GRASS.0 + upper as u16), Dimension::Overworld);

@@ -162,6 +162,13 @@ impl Vine {
         }
     }
 
+    /// `GrowingPlantBlock.canSurvive` during play, for heads and bodies.
+    /// Generation keeps the older checks in `can_stay_on` and `hangs_from`.
+    pub(super) fn supported_by(self, support: Block) -> bool {
+        Self::of(support).is_some_and(|(vine, _)| vine == self)
+            || super::mount_states::face_sturdy(support, self.grows())
+    }
+
     /// The vine kind and the head's age (`None` for the plant part).
     pub const fn of(b: Block) -> Option<(Vine, Option<u8>)> {
         match b.0 {
@@ -393,14 +400,13 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     })
 }
 
-// Match the full-block face support used by mounted redstone components.
-// Transparent glass is sturdy too; partial shapes need per-face support.
+// Historical generation check, including Superflat's decoration pass.
+// Placement and loss of support use Vine::supported_by.
 fn sturdy_face(b: Block) -> bool {
     b.is_opaque() || b == Block::GLASS || b.stained_glass_color().is_some()
 }
 
-/// Whether weeping vines can hang under `above`: a sturdy bottom face or
-/// more weeping vines.
+/// Whether generation keeps weeping vines under `above`.
 pub fn hangs_from(above: Block) -> bool {
     sturdy_face(above) || matches!(Vine::of(above), Some((Vine::Weeping, _)))
 }

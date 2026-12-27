@@ -12,7 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::World;
 use super::block::{Block, Facing, Shaped};
 use super::chunk::CHUNK_SIZE_I;
-use super::nether_biome_blocks::keep_wood;
+use super::nether_biome_blocks::{Vine, keep_wood};
 use super::rails;
 use super::redstone_blocks::{self as r, Component, conductor};
 use super::redstone_order::{self as order, DIRECTIONS, HORIZONTAL, VERTICAL, flags, priority};
@@ -1445,12 +1445,8 @@ impl World {
                 | Component::Comparator { .. }
                 | Component::Plate { .. },
             ) => return self.redstone_floor_support(p, b) == Some(true),
-            _ if matches!(
-                super::nether_biome_blocks::Vine::of(b),
-                Some((super::nether_biome_blocks::Vine::Weeping, _))
-            ) =>
-            {
-                return self.get_block(p + IVec3::Y).is_some_and(super::nether_biome_blocks::hangs_from);
+            _ if matches!(Vine::of(b), Some((Vine::Weeping, _))) => {
+                return self.support_block(p + IVec3::Y).is_some_and(|above| Vine::Weeping.supported_by(above));
             }
             _ => return true,
         };

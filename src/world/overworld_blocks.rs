@@ -392,6 +392,12 @@ pub const fn pickle_count(b: Block) -> Option<u8> {
     if b.0 >= 1965 && b.0 <= 1968 { Some((b.0 - 1964) as u8) } else { None }
 }
 
+/// Java 26.4.1 `TurtleEggBlock.isSand` for nesting, digging and hatching.
+/// The tag includes every dust stage of suspicious sand.
+pub(crate) fn is_sand(b: Block) -> bool {
+    crate::commands::tags::block_tagged("sand", b)
+}
+
 pub const fn turtle_eggs(count: u8) -> Block {
     Block(
         1975 + if count == 0 {
@@ -1005,7 +1011,8 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
 }
 
 /// Whether a ceiling plant at a cell can hang under `above` (`None`: not a
-/// hanging plant).
+/// hanging plant). Cave vines use this check for generation only. During
+/// play `plant_soils::supports_cave_vines` checks the face and all ages.
 pub fn hangs_from(block: Block, above: Block) -> Option<bool> {
     if super::gen5_blocks::spike_of(block.canonical()).is_some() {
         return super::gen5_blocks::spike_hangs(block, above);

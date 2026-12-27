@@ -21,6 +21,7 @@ use voxelcraft::{
 };
 
 const Y: i32 = 146;
+const SEAGRASS: IVec3 = IVec3::new(12, Y, 36);
 
 /// Every vine mask at its own cell, each face against glass so it holds;
 /// then the other states, old and new.
@@ -34,7 +35,10 @@ fn states() -> Vec<(IVec3, Block)> {
         let x = 1 + i as i32 * 2;
         out.push((IVec3::new(x, Y + 3, 20), Head::CaveVines { berries: false }.at(age)));
         out.push((IVec3::new(x, Y + 3, 22), Head::CaveVines { berries: true }.at(age)));
+        out.push((IVec3::new(x, Y, 36), Head::Kelp.at(age)));
     }
+    out.push((SEAGRASS, ob::TALL_SEAGRASS));
+    out.push((SEAGRASS + IVec3::Y, ob::TALL_SEAGRASS_TOP));
     out.push((IVec3::new(20, Y, 20), snowy::SNOWY_PODZOL));
     out.push((IVec3::new(22, Y, 20), snowy::SNOWY_MYCELIUM));
     out.push((IVec3::new(24, Y, 20), ob::PODZOL));
@@ -136,6 +140,9 @@ fn block_states_worker() {
         for &(p, b) in &all {
             assert_eq!(world.get_block(p), Some(b), "loaded at {p}");
         }
+        world.set_block(SEAGRASS + IVec3::Y, Block::AIR);
+        assert_eq!(world.get_block(SEAGRASS), Some(Block::WATER));
+        assert_eq!(world.get_block(SEAGRASS + IVec3::Y), Some(Block::WATER));
         // The saved original states mean what they meant: a one-face vine,
         // age-0 heads, a red bed whose head lies beside its foot.
         assert_eq!(vines::faces(ob::VINE), Some(bit(Facing::South)));

@@ -197,7 +197,8 @@ impl World {
         for q in [p, p - IVec3::Y, p + IVec3::Y] {
             let Some(b) = self.get_block(q) else { continue };
             let Some((vine, age)) = Vine::of(b) else { continue };
-            if vine == Vine::Weeping && !self.get_block(q + IVec3::Y).is_some_and(nb::hangs_from) {
+            if vine == Vine::Weeping && self.support_block(q + IVec3::Y).is_some_and(|above| !vine.supported_by(above))
+            {
                 // Unsupported: the whole hanging run below drops.
                 let mut at = q;
                 while let Some(v) = self.get_block(at).filter(|v| matches!(Vine::of(*v), Some((Vine::Weeping, _)))) {

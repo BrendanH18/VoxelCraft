@@ -347,16 +347,16 @@ pub fn supports_center(b: Block, face: IVec3) -> bool {
     covers_face(b, face, Support::Center)
 }
 
-/// v1.12 Track 7 (BLD-05a): whether [`Block::can_stay_on`] judges the
+/// v1.12 Track 7 (BLD-05a): whether placement judges the
 /// block below by its support shape (`isFaceSturdy`, `canSupportCenter`,
 /// `canSupportRigidBlock`), so that placement reads an open shulker box
 /// there as its open support shape
 /// ([`crate::world::World::support_block`]): redstone wire, diodes and
 /// pressure plates, standing torches (plain, soul, redstone and copper),
 /// rails, a door's lower half, standing lanterns (iron, soul and copper),
-/// mushrooms and candles. Signs, banners, carpets, cakes and candle cakes
-/// ask `isSolid` instead, which an open box still is; plants ask for their
-/// soil.
+/// mushrooms, candles, twisting vines, kelp and seagrass. Signs, banners,
+/// carpets, cakes and candle cakes ask `isSolid` instead, which an open
+/// box still is. Other plants ask for their soil.
 pub fn stands_by_support(b: Block) -> bool {
     use super::copper::{self, Family};
     matches!(
@@ -374,6 +374,9 @@ pub fn stands_by_support(b: Block) -> bool {
         || (b.is_door() && !b.is_door_upper())
         || lantern_of(b).is_some_and(|l| !l.hanging)
         || b.is_mushroom()
+        || matches!(nb::Vine::of(b), Some((nb::Vine::Twisting, _)))
+        || super::plant_ages::is_kelp(b)
+        || matches!(b, super::overworld_blocks::SEAGRASS | super::overworld_blocks::TALL_SEAGRASS)
         || super::colour_blocks::candle::decode(b.0).is_some()
         || copper::state(b).filter(|_| copper::owns(b.0)).is_some_and(|c| {
             (c.family == Family::Torch && c.local == 0) || (c.family == Family::Lantern && c.local < 2)

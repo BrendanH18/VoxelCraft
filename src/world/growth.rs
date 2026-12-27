@@ -795,11 +795,12 @@ impl World {
         }
     }
 
-    /// `updateShape` of cactus, dirt paths, bamboo and attached stems.
+    /// `updateShape` of cactus, dirt paths, bamboo, tall seagrass and attached stems.
     /// Returns whether this block handles the update here.
     pub(super) fn growth_shape_update(&mut self, p: IVec3, b: Block, update: ShapeUpdate) -> bool {
         use super::crops::{stem, stem_block};
         use super::growth_states::{bamboo, cactus_age};
+        use super::overworld_blocks::{TALL_SEAGRASS, TALL_SEAGRASS_TOP};
         let ShapeUpdate { toward, neighbor, flags, limit } = update;
         if cactus_age(b).is_some() {
             if !self.cactus_survives(p) {
@@ -814,6 +815,24 @@ impl World {
                 && let Some(next) = self.bamboo_shape_update(p, b)
             {
                 self.set_block_limited(p, next, flags & !flags::UPDATE_SUPPRESS_DROPS, limit);
+            }
+        } else if matches!(b, TALL_SEAGRASS | TALL_SEAGRASS_TOP) {
+            // DoublePlantBlock.updateShape checks the partner only on a
+            // change from its side. Bone meal writes the lower half first.
+            let (side, partner) =
+                if b == TALL_SEAGRASS { (IVec3::Y, TALL_SEAGRASS_TOP) } else { (IVec3::NEG_Y, TALL_SEAGRASS) };
+            let split = toward == side && neighbor.or_else(|| self.get_block(p + side)).is_some_and(|n| n != partner);
+            let uprooted = b == TALL_SEAGRASS
+                && toward == IVec3::NEG_Y
+                && self.support_block(p - IVec3::Y).is_some_and(|below| !super::plant_soils::stands_on(b, below));
+            if split || uprooted {
+                // Level.destroyBlock keeps the water and the shape chain's
+                // remaining update limit. Only the mined half gets a tool.
+                self.spill_block(p, b);
+                if self.set_block_limited(p, Block::WATER, flags::UPDATE_ALL, limit) {
+                    self.post_destroyed(p, b);
+                    self.destroy_effects(p, b);
+                }
             }
         } else if let Some((fruit, _, Some(facing))) = stem(b) {
             // AttachedStemBlock checks the state sent from its fruit side.
