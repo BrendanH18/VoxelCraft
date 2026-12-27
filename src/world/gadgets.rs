@@ -304,6 +304,7 @@ pub fn instrument(below: Block) -> Instrument {
     use super::block::STATE_CAPACITY;
     use crate::commands::blocks::state_java_id;
     static BY_STATE: std::sync::LazyLock<Box<[Instrument]>> = std::sync::LazyLock::new(|| {
+        crate::mods::content::seal();
         let mut by_id = rustc_hash::FxHashMap::default();
         for row in include_str!(concat!(env!("OUT_DIR"), "/note_instruments.txt")).lines() {
             let (name, ids) = row.split_once(' ').unwrap();

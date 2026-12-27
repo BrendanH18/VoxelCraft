@@ -99,6 +99,7 @@ const TAGS: [BlockTag; 2] = [BlockTag::BlocksMotionInHeightmap, BlockTag::Blocks
 fn builtin_tagged(b: Block, no_leaves: bool) -> bool {
     static STATES: OnceLock<Box<[[bool; 2]]>> = OnceLock::new();
     let states = STATES.get_or_init(|| {
+        crate::mods::content::seal();
         let names = TAGS.map(|tag| {
             crate::commands::tags::builtin_tag_ids("block", tag.name()).into_iter().collect::<FxHashSet<_>>()
         });

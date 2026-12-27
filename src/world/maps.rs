@@ -864,6 +864,7 @@ pub fn block_color(b: Block) -> u8 {
     }
     const RULES: &[(Rule, &str)] = include!(concat!(env!("OUT_DIR"), "/map_colors.rs"));
     static COLORS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
+        crate::mods::content::seal();
         let mut by_id = rustc_hash::FxHashMap::default();
         for &(rule, names) in RULES {
             by_id.extend(names.split_whitespace().map(|name| (name, rule)));

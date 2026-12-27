@@ -4643,10 +4643,16 @@ impl Entities {
     fn guardian_spikes(&mut self, index: usize, owner: PlayerId) {
         let mob = &self.mobs[index];
         if matches!(mob.kind, MobKind::Guardian | MobKind::ElderGuardian) && !mob.move_ctl.moving {
+            // A jab can land before the new guardian's first tick. Its
+            // spikes answer even a refused hit, before damage assigns IDs.
+            if mob.uid == 0 {
+                self.ensure_mob_ids();
+            }
+            let guardian = trident::Owner::Mob(self.mobs[index].uid);
             self.pending_sounds.push(EntityEvent::PlayerSting {
                 player: owner,
                 damage: 2.0,
-                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES.by(Some(trident::Owner::Mob(mob.uid))),
+                cause: crate::simulation::damage::Cause::GUARDIAN_SPIKES.by(Some(guardian)),
                 poison: 0,
             });
         }
