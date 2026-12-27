@@ -102,6 +102,11 @@ doesn't happen: the player stays, and steps out of the portal to try
 again; a respawn whose anchor is gone, and whose fall back to the
 Overworld can't be saved, leaves the player where they are.
 
+A partial update to an existing chunk needs the previous record. If reading
+or decoding it fails, the writer keeps the record intact and queues the
+update for the next save. A missing slot can start empty. If the problem
+persists and the game exits, the pending change is lost.
+
 **The level file and the records.** The level file still holds the state
 of the chunks that were loaded when it was saved, in the keys it always
 used, and `region_chunks` lists those chunks. Their records keep only their
