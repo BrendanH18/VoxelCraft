@@ -1023,8 +1023,10 @@ fn random_values_and_rolls() {
     assert_eq!(g.err("random value 0..2147483647"), "The range of the random value must be at most 2147483647");
     assert_eq!(g.err("random value -5.."), "The range of the random value must be at most 2147483647");
     assert_eq!(g.ok("random roll 1..6"), "");
-    let Some(Output::Broadcast(line)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
-    assert!(line.starts_with("Ada rolled ") && line.ends_with(" (from 1 to 6)"), "{line}");
+    let Some(Output::BroadcastText(line)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(line.starts_with("Ada rolled ") && line.ends_with(" (from 1 to 6)"), "{line:?}");
+    assert_eq!(line.style_at(0).insertion.as_deref(), Some("Ada"));
+    assert!(line.style_at(4).insertion.is_none());
     // Everyone may draw; sequences and resets need gamemasters.
     assert!(g.run_as(PermissionLevel::All, "random value 1..6").errors.is_empty());
     let denied = g.run_as(PermissionLevel::All, "random value 1..6 voxelcraft_test:dice");

@@ -523,6 +523,28 @@ fn a_named_block_keeps_its_colour_in_rolls_and_operator_feedback() {
 }
 
 #[test]
+fn a_named_minecart_keeps_its_colour_in_rolls_and_operator_feedback() {
+    let mut g = Game::new();
+    let rail = P + IVec3::Z * 3;
+    g.world.set_block(rail - IVec3::Y, r::REDSTONE_BLOCK);
+    g.world.set_block(rail, rails::with_power(rails::ACTIVATOR_RAIL, true));
+    let id = g.entities.spawn_cart(CartKind::CommandBlock, rail.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+    g.ok("data merge entity @e[type=command_block_minecart,limit=1] {CustomName:{text:'Die',color:'red'}}");
+    g.entities.cart_mut(id).unwrap().command_block.set_command("random roll 1..6");
+    g.outputs.clear();
+    g.ticks(6);
+    let Some(Output::BroadcastText(roll)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(roll.starts_with("Die rolled "));
+    assert_eq!(roll.style_at(0).color, Some(voxelcraft::text::RED));
+    g.entities.cart_mut(id).unwrap().command_block.set_command("setblock ~ ~1 ~ stone");
+    g.outputs.clear();
+    g.ticks(4);
+    let Some(Output::ChatText(PlayerId::HOST, feedback)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(feedback.starts_with("[Die: Changed the block"));
+    assert_eq!(feedback.style_at(1).color, Some(voxelcraft::text::RED));
+}
+
+#[test]
 fn command_minecarts_share_the_component_name_codec() {
     let mut g = Game::new();
     g.ok("summon command_block_minecart 8 150 8 {CustomName:{text:'Car',color:'green',extra:[' A']}}");

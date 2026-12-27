@@ -83,10 +83,7 @@ impl Server<'_> {
                 };
                 let value = (i64::from(min) + i64::from(drawn)) as i32;
                 if *roll {
-                    let mut line = match source.entity {
-                        Some(t) => crate::text::Text::plain(self.name(t)),
-                        None => self.source_display(source),
-                    };
+                    let mut line = self.source_display(source);
                     line.push(&format!(" rolled {value} (from {min} to {max})"), &crate::text::EMPTY);
                     self.tell_all(line);
                 } else {

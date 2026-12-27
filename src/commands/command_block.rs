@@ -185,7 +185,7 @@ impl Server<'_> {
             level: PermissionLevel::Gamemasters,
         };
         let now = self.levels[l].world.command_game_time();
-        let name = Text::plain(self.name(target));
+        let name = self.display_text(target);
         let timed = !base.command.eq_ignore_ascii_case(SEARGE);
         let ran = self.perform(&mut base, &source, &name, now, clock);
         if let Some(cart) = self.levels[l].entities.minecarts.get_mut(i) {
