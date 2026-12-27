@@ -57,8 +57,9 @@ fn main() {
     }
 }
 
-/// Measure the terrain around rigid pieces, excluding the buildings
-/// themselves. Compare `sloped_villages_and_outposts_meet_blended_soil`.
+/// Compare the terrain around rigid pieces with each piece's origin.
+/// An uphill neighbour contributes just as much as a drop of the same
+/// height. The origin need not be the doorway or the support plane.
 fn probe_village(generation: Generation) {
     use voxelcraft::world::{
         block::Block,
@@ -152,10 +153,10 @@ fn probe_village(generation: Generation) {
             }
         }
         println!(
-            "{generation:?} seed {seed} village {at}: {} pieces, {checked} generated first-ring columns, max floor error {ring}",
+            "{generation:?} seed {seed} village {at}: {} pieces, {checked} first-ring samples, max absolute height difference from piece origin {ring}",
             village.placed.len()
         );
-        println!("worst ring (x,z,height,floor) {worst:?}");
+        println!("largest difference (x,z,terrain_y,origin_y) {worst:?}");
         assert!(checked > 0, "no rigid village pieces");
         // Only the older generators reject pieces outside a terrain envelope.
         // From generation 7, assemble_adapted allows overhangs on steep ground.
