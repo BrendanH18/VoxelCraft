@@ -9,6 +9,46 @@ fn alex(host: &mut Game) -> &mut Agent {
     &mut host.agents.players.get_mut("Alex").unwrap().agent
 }
 
+#[test]
+fn guest_book_signatures_come_from_the_joined_profile_and_survive_a_restart() {
+    use crate::inventory::Stack;
+    use voxelcraft::content::books;
+    use voxelcraft::session::books::OFFHAND_SLOT;
+
+    let (dir, mut host, mut guest) = pair("book-signatures");
+    let agent = &mut host.agents.players.get_mut("Alex").unwrap().agent;
+    let quill = Some(Stack::new(books::WRITABLE_BOOK, 1));
+    let selected = agent.selected;
+    agent.session.inventory.slots[selected] = quill;
+    agent.session.inventory.offhand = quill;
+    send(&mut host, &mut guest);
+    // A local change after login cannot choose the author on the server.
+    guest.lan.profile = "SomeoneElse".into();
+    guest.finish_book_edit(OFFHAND_SLOT, vec!["雪\n🦊".into()], Some("Hiver".into()));
+    settle(&mut host, &mut guest);
+    let check = |host: &super::Game, guest: &super::Game, slot, title: &str, page: &str| {
+        let stack = host.agents.players["Alex"].agent.session.inventory.get(slot).unwrap();
+        assert_eq!(guest.book_in_slot(slot), Some(stack));
+        let book = books::written(&stack).unwrap();
+        assert_eq!((book.author.as_str(), book.title.as_str()), ("Alex", title));
+        assert_eq!(book.pages, [page]);
+    };
+    check(&host, &guest, OFFHAND_SLOT, "Hiver", "雪\n🦊");
+    assert_eq!(guest.book_in_slot(selected), quill);
+    assert!(host.stop_server());
+    drop((guest, host));
+    let mut host = open(&dir);
+    let mut guest = join(&dir, &mut host, "Alex");
+    send(&mut host, &mut guest);
+    check(&host, &guest, OFFHAND_SLOT, "Hiver", "雪\n🦊");
+    // The older text command must use the restored profile too.
+    guest.lan_command(r#"book sign "Notes" ["from the hotbar"]"#);
+    settle(&mut host, &mut guest);
+    check(&host, &guest, selected, "Notes", "from the hotbar");
+    drop((guest, host));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `ClientboundUpdateAttributesPacket`: Java's client has its equipment's
 /// modifiers, so its hearts, its speed and its reach are the server's.
 #[test]

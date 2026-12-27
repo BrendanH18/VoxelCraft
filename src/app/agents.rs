@@ -74,7 +74,7 @@ impl Bot {
     /// Assigns the session's player ID and starts with simulation inactive.
     fn new(id: PlayerId, name: &str, mut agent: Agent) -> Self {
         agent.session.id = id;
-        agent.session.profile_uuid = voxelcraft::waypoints::player_uuid(name);
+        agent.bind_profile(name);
         let (seen_swings, drawn_feet) = (agent.swings, agent.session.player.pos);
         // A profile loaded dead died before it was saved.
         let announced = agent.session.vitals.is_dead();

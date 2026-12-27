@@ -139,6 +139,7 @@ fn accented_book_pages_and_titles_keep_their_characters() {
     let reloaded = stack_from_str(&stack_to_string(Some(signed))).unwrap().unwrap();
     assert_eq!(books::pages(&reloaded), pages);
     assert_eq!(books::written(&reloaded).unwrap().title, "Ölçü");
+    assert_eq!(books::written(&reloaded).unwrap().author, "Zoë");
     // The book screens wrap pages with the shared measurement.
     let lines = books::wrap(&pages[0], books::PAGE_WIDTH, |s| font::ink_width(s) as f32);
     assert!(lines.len() > 1 && lines.iter().all(|l| font::ink_width(l) as f32 <= books::PAGE_WIDTH));

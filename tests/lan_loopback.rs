@@ -354,6 +354,7 @@ fn long_books_from_a_guest_reach_the_host() {
         let book = host.players["Writer"].session.inventory.offhand.unwrap();
         if book.item == books::WRITTEN_BOOK {
             assert_eq!(books::pages(&book), pages);
+            assert_eq!(books::written(&book).unwrap().author, "Writer");
             break;
         }
         assert!(Instant::now() < deadline, "the signed book never arrived");

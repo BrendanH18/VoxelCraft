@@ -142,6 +142,37 @@ fn notice(id: &str) -> serde_json::Value {
 }
 
 #[test]
+fn controller_and_cli_players_sign_their_own_books() {
+    use crate::app::server::tests::cli_request;
+    use voxelcraft::content::books;
+    use voxelcraft::session::books::OFFHAND_SLOT;
+
+    let mut c = Couch::new("book-authors");
+    let quill = Stack::new(books::WRITABLE_BOOK, 1);
+    let full = format!("A {}", "é".repeat(19 * (books::PAGE_LINES - 1)));
+    c.session().inventory.offhand = books::edit(quill, std::slice::from_ref(&full));
+    c.pad_open_book(0, OFFHAND_SLOT);
+    for press in [Nav::A, Nav::Start, Nav::A, Nav::Start] {
+        c.press(press);
+    }
+    assert!(c.menu().is_none());
+    let pad_book = books::written(&c.session().inventory.offhand.unwrap()).unwrap();
+    assert_eq!(pad_book.author, c.name);
+    assert_eq!(pad_book.title, "1");
+    assert_eq!(pad_book.pages, [full], "a controller cannot type past the last line either");
+
+    c.find_agent("Agent").unwrap();
+    let agent = &mut c.agents.players.get_mut("Agent").unwrap().agent;
+    agent.session.inventory.slots[agent.selected] = Some(quill);
+    let reply = cli_request(&mut c, r#"book sign "Player2" ["雪"]"#);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let agent = &c.agents.players["Agent"].agent;
+    let cli_book = books::written(&agent.session.inventory.get(agent.selected).unwrap()).unwrap();
+    assert_eq!((cli_book.author.as_str(), cli_book.title.as_str()), ("Agent", "Player2"));
+    assert_eq!(cli_book.pages, ["雪"]);
+}
+
+#[test]
 fn a_seats_dialog_is_in_its_view_and_answered_as_that_player() {
     let mut c = Couch::new("dialog");
     c.show(c.id, form());

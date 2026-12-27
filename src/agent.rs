@@ -3,6 +3,7 @@
 
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 use crate::crafting;
 use crate::entity::Entities;
@@ -73,6 +74,9 @@ pub use command::{
 
 pub struct Agent {
     pub session: crate::session::PlayerSession,
+    /// Set by the host alongside the profile UUID. Only a standalone
+    /// agent without a profile uses the default name.
+    profile_name: Cow<'static, str>,
     /// The player's crafting inputs must be reachable even when a LAN
     /// connection is being polled or has already gone away.
     pub grid: crate::crafting::Grid,
@@ -128,6 +132,7 @@ impl Agent {
     pub fn new(pos: DVec3) -> Self {
         Self {
             session: crate::session::PlayerSession::new(crate::entity::PlayerId::default(), pos),
+            profile_name: Cow::Borrowed("Player"),
             grid: crate::crafting::Grid::new(2),
             previous_pos: pos,
             creative: false,
@@ -149,6 +154,13 @@ impl Agent {
             immunity: Default::default(),
             limited_crafting: false,
         }
+    }
+
+    /// Bind a new or restored agent to the profile accepted by the host.
+    /// A book edit packet never supplies its own author.
+    pub fn bind_profile(&mut self, name: &str) {
+        self.session.profile_uuid = crate::waypoints::player_uuid(name);
+        self.profile_name = Cow::Owned(name.to_owned());
     }
 
     pub fn target(&self, world: &World) -> Option<(IVec3, IVec3)> {
@@ -841,7 +853,7 @@ impl Agent {
             Command::Book { pages, title, offhand } => {
                 let slot = if offhand { crate::session::books::OFFHAND_SLOT } else { self.selected };
                 match title {
-                    Some(title) => self.session.sign_book(slot, &pages, &title, "Player")?,
+                    Some(title) => self.session.sign_book(slot, &pages, &title, &self.profile_name)?,
                     None => self.session.edit_book(slot, &pages)?,
                 }
             }
