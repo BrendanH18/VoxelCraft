@@ -625,7 +625,14 @@ impl Level {
         Ok(match kind(v)? {
             "constant" => Level::Constant(f("value")?),
             "linear" => Level::Linear(f("base")?, f("per_level_above_first")?),
-            "clamped" => Level::Clamped(b("value")?, f("min")?, f("max")?),
+            "clamped" => {
+                let (value, min, max) = (b("value")?, f("min")?, f("max")?);
+                // Also keeps `f32::clamp` from panicking.
+                if max <= min {
+                    return Err(format!("Max must be larger than min, min: {min}, max: {max}"));
+                }
+                Level::Clamped(value, min, max)
+            }
             "fraction" => Level::Fraction(b("numerator")?, b("denominator")?),
             "levels_squared" => Level::LevelsSquared(f("added")?),
             "exponent" => Level::Exponent(b("base")?, b("power")?),
@@ -777,5 +784,22 @@ impl Bounds {
     /// `matchesSqr`: a distance squared against the bounds squared.
     pub fn matches_sqr(&self, squared: f64) -> bool {
         !self.min.is_some_and(|m| m * m > squared) && !self.max.is_some_and(|m| m * m < squared)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `LevelBasedValue.Clamped.CODEC` refuses what `Math.clamp` would.
+    #[test]
+    fn a_clamp_needs_its_max_over_its_min() {
+        let clamped = |min: f32, max: f32| {
+            Level::parse(&serde_json::json!({"type": "clamped", "value": 0.5, "min": min, "max": max}))
+        };
+        assert_eq!(clamped(1.0, 2.0).unwrap().calculate(1), 1.0);
+        for (min, max) in [(1.0, 0.0), (1.0, 1.0)] {
+            assert!(clamped(min, max).unwrap_err().starts_with("Max must be larger than min"));
+        }
     }
 }
