@@ -1829,9 +1829,23 @@ impl Agent {
         hit: &crate::knockback::Hit,
         entities: &mut Entities,
     ) -> f32 {
+        self.hurt_knocked_from(amount, cause, hit, hit.away(), entities)
+    }
+
+    /// The direction away from the source determines whether a shield
+    /// blocks the hit. A spear has a source even though `#no_knockback`
+    /// skips both the default push and its directional hurt animation.
+    pub fn hurt_knocked_from(
+        &mut self,
+        amount: f32,
+        cause: impl Into<Cause>,
+        hit: &crate::knockback::Hit,
+        away: Option<DVec3>,
+        entities: &mut Entities,
+    ) -> f32 {
         let cause = cause.into();
         let mut amount = amount;
-        if let Some(away) = hit.away()
+        if let Some(away) = away
             && let Some(left) = self.shielded(amount, cause, -away, entities)
         {
             // A hoglin's or zoglin's `blockedByItem` tosses the agent all
@@ -2443,6 +2457,44 @@ mod tests {
         assert_eq!(bare.vitals.death.as_deref(), Some("was blown up by Creeper"));
         assert!(bare.inventory.get(0).is_none());
         assert_eq!(entities.items.iter().map(|i| i.stack.count).sum::<u8>(), 2);
+    }
+
+    #[test]
+    fn a_spear_has_a_shield_direction_even_without_a_hurt_push() {
+        use crate::knockback::Hit;
+        use crate::session::stats::Custom;
+        use crate::simulation::damage::DamageType;
+
+        let mut entities = Entities::new(1);
+        let mut a = Agent::new(DVec3::ZERO);
+        a.player.yaw = 0.;
+        a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+        assert!(a.start_blocking(0, &world()));
+        for _ in 0..crate::session::hands::SHIELD_DELAY {
+            a.tick_blocking(0, true);
+        }
+        let by = Some(crate::entity::trident::Owner::Mob(7));
+        let cause = Cause::new(DamageType::Spear, "was speared by a zombie").by(by);
+        let hit = Hit::default();
+        let motion = DVec3::new(1., 0., -3.);
+        a.player.vel = motion;
+        assert_eq!(a.hurt_knocked_from(6., cause, &hit, Some(DVec3::NEG_X), &mut entities), 0.);
+        assert_eq!(a.stats.get(Custom::DamageBlockedByShield), 60);
+        assert_eq!(a.player.vel, motion);
+        // A stronger hit from behind gets through the block's cooldown.
+        a.player.animation.hurt_direction = 1.5;
+        assert_eq!(a.hurt_knocked_from(6., cause, &hit, Some(DVec3::X), &mut entities), 6.);
+        assert!(!a.vitals.last_hit_fresh());
+        assert_eq!(a.vitals.kill_credit(), by);
+        assert_eq!(a.player.animation.hurt_direction, 1.5);
+        assert_eq!(a.player.vel, motion);
+
+        let mut fresh = Agent::new(DVec3::ZERO);
+        fresh.player.animation.hurt_direction = 1.5;
+        assert_eq!(fresh.hurt_knocked_from(6., cause, &hit, Some(DVec3::X), &mut entities), 6.);
+        assert!(fresh.vitals.last_hit_fresh());
+        assert_eq!(fresh.player.animation.hurt_direction, 0.);
+        assert_eq!(fresh.player.vel, DVec3::ZERO);
     }
 
     #[test]

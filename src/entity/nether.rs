@@ -826,25 +826,75 @@ impl Entities {
         removed
     }
 
+    /// A melee swing or projectile. Refused hits return None, accepted
+    /// hits report whether the victim died.
+    fn ordinary_mob_hit(
+        &mut self,
+        i: usize,
+        attacker: u32,
+        damage: f32,
+        knockback: DVec3,
+        melee: bool,
+    ) -> Option<bool> {
+        use super::loot_context::{Direct, Striker, mob_hit_damage};
+
+        let source = self.mobs.iter().find(|m| m.uid == attacker);
+        let hit = source.map_or("mob_attack", |a| mob_hit_damage(a.kind, melee));
+        let shot = self.mobs[i].striker.as_ref();
+        let striker = Striker {
+            direct: shot.and_then(|s| s.direct).or(Some(Direct::Attacker)),
+            ..Striker::mob(attacker, shot.map_or(hit, |s| s.damage))
+        };
+        // A tamed wolf's hit counts as its owner's.
+        let owner = source.filter(|a| a.kind == MobKind::Wolf).and_then(|a| a.animal.as_ref()).and_then(|a| a.owner);
+        let victim = &mut self.mobs[i];
+        victim.hurt_server_entry();
+        victim.expect_hit(striker.damage, striker.attacker);
+        if victim.refuses_hit(damage) {
+            return None;
+        }
+        victim.striker = Some(striker);
+        if let Some(owner) = owner {
+            victim.credit(owner);
+        }
+        // `Mob.doHurtTarget` applies the hurt push, then attack knockback.
+        // Hoglins, zoglins and iron golems supply their own impulses.
+        let pos = victim.pos;
+        let java = self
+            .mobs
+            .iter()
+            .find(|m| m.uid == attacker)
+            .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem));
+        Some(if let Some(a) = java {
+            let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
+            let extra = crate::knockback::attack_strength(a.attack_knockback(), level, false);
+            let dir = (pos - a.pos).with_y(0.0).normalize_or(DVec3::X);
+            let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
+            let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
+            let hurt = Some(crate::knockback::Push::hurt(a.pos, pos));
+            self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
+        } else {
+            self.mobs[i].damage(damage, Some(knockback), &mut self.rng)
+        })
+    }
+
     /// Mob melee and projectile hits share retaliation and kill attribution.
     pub fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
-        // v1.0 gap Track 2b: a mob's spear contact that deals damage is a
-        // melee hit (`hurtServer` with the weapon's damage source, pushed
-        // away from the attacker); its facing push and dismount follow.
-        let stab_push = |s: &super::weapon_hits::MobStab, pos: Option<DVec3>| {
-            let away = pos.map_or(DVec3::ZERO, |p| (p - s.origin).with_y(0.0).normalize_or_zero());
-            away * 6.0 + DVec3::Y * 5.0
-        };
+        // A stab shares the weapon enchantments and retaliation of a
+        // melee hit. Its own facing pushes follow even refused damage.
+        enum Impact {
+            Hit { knockback: DVec3, melee: bool },
+            Stab { origin: DVec3 },
+        }
         let hits: Vec<_> = events
             .iter()
             .filter_map(|e| match e {
                 &EntityEvent::MobHit { target, attacker, damage, knockback, melee } => {
-                    Some((target, attacker, damage, knockback, melee))
+                    Some((target, attacker, damage, Impact::Hit { knockback, melee }))
                 }
-                EntityEvent::MobStab(s) => s.damage.map(|damage| {
-                    let pos = self.mobs.iter().find(|m| m.uid == s.target).map(|m| m.pos);
-                    (s.target, s.attacker, damage, stab_push(s, pos), true)
-                }),
+                EntityEvent::MobStab(s) => {
+                    s.damage.map(|damage| (s.target, s.attacker, damage, Impact::Stab { origin: s.origin }))
+                }
                 _ => None,
             })
             .collect();
@@ -860,9 +910,10 @@ impl Entities {
         let mut landed: Vec<(u32, u32)> = Vec::new();
         if !hits.is_empty() || !stabs.is_empty() {
             events.retain(|e| !matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
-            for (target, attacker, damage, knockback, melee) in hits {
+            for (target, attacker, damage, impact) in hits {
                 let Some(i) = self.mobs.iter().position(|m| m.uid == target && m.alive()) else { continue };
                 let (kind, pos, burning) = (self.mobs[i].kind, self.mobs[i].pos, self.mobs[i].burning);
+                let melee = !matches!(impact, Impact::Hit { melee: false, .. });
                 if melee && kind == MobKind::Piglin {
                     self.hoglin_strike(attacker, target, pos);
                 }
@@ -877,75 +928,24 @@ impl Entities {
                 // `Mob.doHurtTarget`: `EnchantmentHelper.modifyDamage` adds the
                 // main-hand weapon's Smite or Bane of Arthropods when the target
                 // is sensitive to it (Sharpness is already in the attack).
-                let weapon = if melee {
-                    self.mobs
-                        .iter()
-                        .find(|m| m.uid == attacker)
-                        .and_then(|a| a.main_hand())
-                        .map(|s| s.active_enchants())
-                } else {
-                    None
-                };
+                let source = self.mobs.iter().find(|m| m.uid == attacker);
+                let held = source.filter(|_| melee).and_then(Mob::main_hand);
+                let weapon = held.map(|s| s.active_enchants());
                 let damage =
                     damage + weapon.map_or(0.0, |w| crate::enchant::creature_damage_bonus(w, kind.enchant_target()));
-                // v1.0 gap Track 8d: a hit the hurt cooldown (or anything
-                // else in `hurtServer`) refuses leaves no trace.
-                self.mobs[i].hurt_server_entry();
-                if self.mobs[i].gate.is_some() {
-                    let kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
-                    let shot = self.mobs[i].striker.as_ref().map(|s| s.damage);
-                    let hit = kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee));
-                    self.mobs[i].expect_hit(shot.unwrap_or(hit), Some(super::trident::Owner::Mob(attacker)));
-                }
-                if self.mobs[i].refuses_hit(damage) {
-                    continue;
-                }
-                landed.push((attacker, target));
-                // v1.8 Track 1: the hit's damage type and entities, for the
-                // death's loot context; a mob's projectile recorded its own.
-                let attacker_kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
-                let shot = self.mobs[i].striker.take();
-                self.mobs[i].striker = Some(super::loot_context::Striker {
-                    direct: shot.and_then(|s| s.direct).or(Some(super::loot_context::Direct::Attacker)),
-                    ..super::loot_context::Striker::mob(
-                        attacker,
-                        shot.map(|s| s.damage).unwrap_or_else(|| {
-                            attacker_kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee))
-                        }),
-                    )
-                });
-                // v1.4: a tamed wolf's hit counts as its owner's.
-                let owner = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Wolf);
-                if let Some(owner) = owner.and_then(|m| m.animal.as_ref()).and_then(|a| a.owner) {
-                    self.mobs[i].credit(owner);
-                }
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
-                // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
-                // a mob: `hurtServer`'s push away from the attacker, then
-                // `getKnockback` (`attack_knockback` plus its weapon's
-                // Knockback, over two) along its facing. Hoglins and zoglins
-                // toss (`throwTarget`) and iron golems lift instead, in their
-                // own impulses.
-                let java = self
-                    .mobs
-                    .iter()
-                    .find(|m| m.uid == attacker)
-                    .filter(|a| melee && !matches!(a.kind, MobKind::Hoglin | MobKind::Zoglin | MobKind::IronGolem))
-                    .map(|a| {
-                        let level = u32::from(crate::mining::weapon_extras(a.main_hand()).0);
-                        (a.pos, crate::knockback::attack_strength(a.attack_knockback(), level, false))
-                    });
-                let killed = match java {
-                    Some((from, extra)) => {
-                        let dir = (pos - from).with_y(0.0).normalize_or(DVec3::X);
-                        let yaw = (-dir.x).atan2(dir.z).to_degrees() as f32;
-                        let facing = (extra > 0.0).then(|| crate::knockback::Push::facing(f64::from(extra), yaw));
-                        let hurt = Some(crate::knockback::Push::hurt(from, pos));
-                        self.mobs[i].damage_knocked(damage, hurt, facing.as_slice(), &mut self.rng)
+                let killed = match impact {
+                    Impact::Stab { origin } => {
+                        // Zombified piglins keep their golden spear outside equipment.
+                        let stack = held.or_else(|| source.and_then(Mob::weapon_item).map(|i| Stack::new(i, 1)));
+                        let kind = source.map(|a| a.kind);
+                        self.mobs[i].hurt_by_spear(damage, origin, attacker, kind, stack, &mut self.rng)
                     }
-                    None => self.mobs[i].damage(damage, Some(knockback), &mut self.rng),
+                    Impact::Hit { knockback, melee } => self.ordinary_mob_hit(i, attacker, damage, knockback, melee),
                 };
+                let Some(killed) = killed else { continue };
+                landed.push((attacker, target));
                 // `doPostAttackEffects` on a hit that hurt: Bane's Slowness IV.
                 if let Some(w) = weapon
                     && self.mobs[i].health < before

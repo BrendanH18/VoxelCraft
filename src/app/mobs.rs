@@ -8,7 +8,7 @@ use glam::{DVec3, IVec3};
 use crate::audio::SoundSource;
 use crate::audio::sounds::{Call, Sound, Voice};
 use crate::entity::{self, BlastOrigin, Entities, EntityEvent, MobKind, MobSound, PlayerId, Target};
-use crate::simulation::damage::Cause;
+use crate::simulation::damage::{Cause, DamageType};
 use voxelcraft::commands::SOUND_SOURCES;
 use voxelcraft::commands::sound::NamedSound;
 
@@ -872,7 +872,14 @@ impl Game {
                         let damage = self.difficulty.mob_damage(damage);
                         let hits = bot.agent.session.vitals.hits_landed();
                         let accepted = match java {
-                            Some(hit) => bot.agent.hurt_knocked(damage, cause, &hit, &mut self.mobs.entities),
+                            Some(hit) => {
+                                // A spear has no hurt push. As for the host, use the
+                                // direction recorded at contact for the shield.
+                                let away = hit.away().or_else(|| {
+                                    (cause.kind == DamageType::Spear).then(|| knockback.as_dvec3())
+                                });
+                                bot.agent.hurt_knocked_from(damage, cause, &hit, away, &mut self.mobs.entities)
+                            }
                             None => bot.agent.hurt(damage, cause, knockback.as_dvec3(), &mut self.mobs.entities),
                         };
                         // A shield's block returns before the cooldown counts it.

@@ -17,10 +17,11 @@
 //!   2.25 blocks plus the mob's own forward motion, short of the first block,
 //!   skipping the mob's own vehicle and its passengers. Each target is
 //!   remembered for the 10-tick contact cooldown, checked before the
-//!   conditions. A contact that only knocks back pushes 0.4 along the mob's
-//!   facing (and the attack knockback), without damage; one that dismounts
-//!   takes the target off its vehicle. Mob stabs don't wear the spear:
-//!   `LivingEntity.stabAttack` calls only `ItemStack.hurtEnemy`, and the
+//!   conditions. In Java 26.4.1 the spear's damage type suppresses the
+//!   default hurt push. A contact that knocks back pushes 0.4 along the
+//!   mob's facing, then applies attack knockback, even when it deals no
+//!   damage. A dismount takes the target off its vehicle. Mob stabs don't
+//!   wear the spear. `LivingEntity.stabAttack` calls only `ItemStack.hurtEnemy`, and the
 //!   wear is in `postHurtEnemy`, which only `Player.attack` and
 //!   `Player.stabAttack` call.
 //! - **Piglins** fight with a golden spear through `SpearApproach(1, 10)`,
@@ -29,9 +30,15 @@
 use glam::DVec3;
 
 use super::{Mob, MobKind, MobWorld, Rng};
+use crate::enchant::{Enchantment, Enchants};
+use crate::entity::loot_context::Striker;
+use crate::entity::trident::Owner;
 use crate::entity::weapon_hits::MobStab;
 use crate::entity::{Ctx, Entities, EntityEvent, PlayerId};
+use crate::inventory::Stack;
 use crate::knockback::{Push, TICK_RATE};
+use crate::session::events::Blow;
+use crate::simulation::damage::{Cause, DamageTag, DamageType};
 use crate::weapons::spear;
 
 pub use super::head::{HEAD_ROT_SPEED, MAX_HEAD_X_ROT};
@@ -46,6 +53,26 @@ pub const PIGLIN_APPROACH: f64 = 10.0;
 pub const PIGLIN_IN_RANGE: f64 = 2.0;
 
 use super::head::{wrap_degrees, yaw_toward};
+
+/// Java 26.4.1 `LivingEntity.stabAttack` asks the stack for its damage
+/// source. Every spear tier sets DAMAGE_TYPE, ahead of the mob's fallback.
+fn spear_cause(uid: u32, kind: Option<MobKind>, enchants: Enchants) -> Cause {
+    let text = match kind {
+        Some(MobKind::Zombie) => "was speared by a zombie",
+        Some(MobKind::Husk) => "was speared by a husk",
+        Some(MobKind::ZombieVillager) => "was speared by a zombie villager",
+        Some(MobKind::ZombifiedPiglin) => "was speared by a zombified piglin",
+        Some(MobKind::Piglin) => "was speared by a piglin",
+        _ => "was speared",
+    };
+    Cause::new(DamageType::Spear, text).by(Some(Owner::Mob(uid))).with_breach(enchants.level(Enchantment::Breach))
+}
+
+/// `LivingEntity.hurtServer` tests the damage source before calling
+/// `dealDefaultKnockback`, which also controls the hurt direction.
+fn hurt_push(cause: Cause, origin: DVec3, target: DVec3) -> Option<Push> {
+    (!cause.is(DamageTag::NoKnockback)).then(|| Push::hurt(origin, target))
+}
 
 /// `Entity.calculateViewVector(xRot, yRot)`, degrees.
 pub fn view_vector(x_rot: f32, y_rot: f32) -> DVec3 {
@@ -108,6 +135,39 @@ const ATTACK: usize = 1;
 const RETREAT: usize = 2;
 
 impl Mob {
+    /// A stab's damage only. The facing pushes are independent of whether
+    /// hurtServer accepts it. None means refused, Some reports a kill.
+    pub(in crate::entity) fn hurt_by_spear(
+        &mut self,
+        damage: f32,
+        origin: DVec3,
+        attacker: u32,
+        kind: Option<MobKind>,
+        weapon: Option<Stack>,
+        rng: &mut Rng,
+    ) -> Option<bool> {
+        let cause = spear_cause(attacker, kind, weapon.map(|s| s.active_enchants()).unwrap_or_default());
+        let previous = self.hit_cause.replace(cause);
+        self.hurt_server_entry();
+        self.expect_hit(cause.kind.id(), cause.by);
+        let result = if self.refuses_hit(damage) {
+            None
+        } else {
+            // A projectile may already be queued on the same victim. The
+            // spear's direct entity and causing entity are both the mob.
+            let direct = kind.map_or("", MobKind::name);
+            let blow = self.blow.replace(Blow { weapon, ..Blow::new(cause.kind.id(), direct) });
+            let shot = self.striker.replace(Striker::mob(attacker, cause.kind.id()));
+            let killed = self.damage_knocked(damage, hurt_push(cause, origin, self.pos), &[], rng);
+            (self.blow, self.striker) = (blow, shot);
+            Some(killed)
+        };
+        // Immune targets can return before consuming the source.
+        self.end_hit();
+        self.hit_cause = previous;
+        result
+    }
+
     /// Whether the main hand holds a `KineticWeapon` (a spear): an equipped
     /// spear, or the golden spear of a piglin's or zombified piglin's
     /// [`crate::entity::nether::Weapon`].
@@ -218,7 +278,8 @@ impl Entities {
             let sharpness = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
             let extra = crate::knockback::attack_strength(m.attack_knockback(), 0, false);
             let fire = m.weapon_fire_seconds();
-            let (origin, yaw, uid, cause) = (m.pos, m.yrot(), m.uid, m.melee_attack().1);
+            let (origin, yaw, uid) = (m.pos, m.yrot(), m.uid);
+            let cause = spear_cause(uid, Some(m.kind), enchants);
             let mut affected = false;
             let mut knocked = 0;
             let mut others: Vec<(Other, f32)> = Vec::new();
@@ -237,7 +298,7 @@ impl Entities {
                 // Players (`canHitEntity`: alive and not spectating).
                 for t in ctx.players.iter().filter(|t| t.alive && !t.spectator) {
                     let half = DVec3::new(t.shape.half_width, 0.0, t.shape.half_width);
-                    if roots.of(crate::entity::trident::Owner::Player(t.id)) == Some(me.root)
+                    if roots.of(Owner::Player(t.id)) == Some(me.root)
                         || !crosses(t.pos - half, t.pos + half + DVec3::Y * t.shape.height)
                         || !fresh(&mut charge, Stabbed::Player(t.id))
                     {
@@ -249,16 +310,13 @@ impl Entities {
                         events.push(EntityEvent::PlayerDismount { player: t.id });
                     }
                     if contact.damage {
+                        let hurt = hurt_push(cause, origin, t.pos);
                         events.push(EntityEvent::PlayerHit {
-                            java: Some(crate::knockback::Hit {
-                                pushes: [Some(Push::hurt(origin, t.pos)), None],
-                                punch: None,
-                                throw: None,
-                            }),
+                            java: Some(crate::knockback::Hit { pushes: [hurt, None], ..Default::default() }),
                             player: t.id,
                             damage: contact.amount + sharpness,
-                            knockback: ((t.pos - origin).with_y(0.0).normalize_or_zero() * 6.0 + DVec3::Y * 5.0)
-                                .as_vec3(),
+                            // Shield direction only. PlayerShove carries the facing pushes.
+                            knockback: (t.pos - origin).with_y(0.0).as_vec3(),
                             cause,
                         });
                         events.push(EntityEvent::OwnerHurt { player: t.id, attacker: uid });
@@ -290,16 +348,33 @@ impl Entities {
                         continue;
                     };
                     affected = true;
+                    let damage = contact.amount + sharpness;
+                    let cube = self.mobs[j].sulfur_has_block();
                     if contact.knockback {
                         knocked += 1 + usize::from(extra > 0.0);
+                        // SulfurCube.knockback needs both look angles and the
+                        // positions at contact, before the mobs move. A mob's
+                        // stab passes postEnchantmentDamage even on a shove
+                        // alone. Only the second push comes from an effect.
+                        if cube {
+                            let direction = crate::knockback::facing_vector(yaw);
+                            let power = damage.sqrt();
+                            let pos = self.mobs[j].pos;
+                            self.mobs[j].sulfur_push(eye, body, origin, power, direction);
+                            self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, pos);
+                            if extra > 0.0 {
+                                self.mobs[j].sulfur_push(eye, body, origin, power * (extra * 0.25), direction);
+                                self.sulfur_sound(crate::entity::sulfur_cube::Cue::Hit, pos);
+                            }
+                        }
                     }
                     events.push(EntityEvent::MobStab(MobStab {
                         target: v.uid,
                         attacker: uid,
-                        damage: contact.damage.then_some(contact.amount + sharpness),
+                        damage: contact.damage.then_some(damage),
                         origin,
                         yaw,
-                        knockback: contact.knockback,
+                        knockback: contact.knockback && !cube,
                         extra,
                         dismount: contact.dismount && v.riding,
                     }));
@@ -398,7 +473,8 @@ impl Entities {
     /// any damage: the 0.4 push along the attacker's facing and the attack
     /// knockback, then the dismount.
     pub(crate) fn finish_mob_stab(&mut self, stab: MobStab) {
-        let Some(i) = self.mobs.iter().position(|m| m.uid == stab.target && m.alive()) else { return };
+        // LivingEntity.stabAttack also pushes a target the stab just killed.
+        let Some(i) = self.mobs.iter().position(|m| m.uid == stab.target) else { return };
         if stab.knockback {
             let pushes = [
                 Some(Push::facing(crate::knockback::DEFAULT_STRENGTH, stab.yaw)),
@@ -418,7 +494,7 @@ impl Entities {
     /// times the damage, breaking past 40), a decoration
     /// (`Entities::mob_hurt_decor`) and an End crystal (any blow but the
     /// dragon's sets it off).
-    fn stab_others(&mut self, attacker: u32, cause: crate::simulation::damage::Cause, hits: Vec<(Other, f32)>) {
+    fn stab_others(&mut self, attacker: u32, cause: Cause, hits: Vec<(Other, f32)>) {
         let source = crate::world::vibration::EventSource::mob(attacker);
         let mut decor = Vec::new();
         for (hit, damage) in hits {
@@ -427,8 +503,7 @@ impl Entities {
                     if let Some(at) = self.cart(id).map(|c| c.pos) {
                         self.sculk.post(at, crate::world::vibration::GameEvent::EntityDamage, source, None);
                     }
-                    let by = Some(crate::entity::trident::Owner::Mob(attacker));
-                    self.shoot_cart(id, damage, cause.by(by), None);
+                    self.shoot_cart(id, damage, cause, None);
                 }
                 Other::Decor(k) => decor.push((k, damage)),
                 Other::Crystal(id) => {
