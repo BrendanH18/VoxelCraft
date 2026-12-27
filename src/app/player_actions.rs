@@ -17,7 +17,7 @@ impl Game {
         let others = host.into_iter().chain(agents.map(|(_, b)| &b.agent.session)).map(|s| ((), s));
         let selected =
             me.and_then(|n| self.agents.players.get(n)).map_or(self.body.actions.selected, |bot| bot.agent.selected);
-        spectating::seen_with_light(&self.world, &self.mobs.entities, session, others, session.holds_light(selected))
+        spectating::seen_with_item(&self.world, &self.mobs.entities, session, others, selected)
     }
 
     /// Java 26.4.1's `GameRenderer.shouldRenderBlockOutline` and

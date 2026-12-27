@@ -213,7 +213,28 @@ pub fn seen_with_light<'a, P>(
     others: impl Iterator<Item = (P, &'a PlayerSession)>,
     holding_light: bool,
 ) -> Option<Seen<P>> {
-    pick(world, entities, me, others, holding_light.then_some(Block::LIGHT))
+    seen_with_outline(world, entities, me, others, holding_light.then_some(Block::LIGHT))
+}
+
+/// Use the same main-hand outline as the player's block and entity picks.
+pub fn seen_with_item<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    slot: usize,
+) -> Option<Seen<P>> {
+    seen_with_outline(world, entities, me, others, me.full_outline(slot))
+}
+
+fn seen_with_outline<'a, P>(
+    world: &World,
+    entities: &Entities,
+    me: &PlayerSession,
+    others: impl Iterator<Item = (P, &'a PlayerSession)>,
+    full_outline: Option<Block>,
+) -> Option<Seen<P>> {
+    pick(world, entities, me, others, full_outline)
         .map(|(at, what)| if at < me.entity_reach() { what } else { Seen::TooFar })
 }
 

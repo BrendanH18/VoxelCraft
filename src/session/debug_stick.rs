@@ -79,14 +79,7 @@ impl PlayerSession {
         {
             return true;
         }
-        crate::spectating::seen_with_light(
-            world,
-            entities,
-            self,
-            std::iter::empty::<((), &Self)>(),
-            self.holds_light(slot),
-        )
-        .is_some()
+        crate::spectating::seen_with_item(world, entities, self, std::iter::empty::<((), &Self)>(), slot).is_some()
     }
 
     pub(super) fn debug_stick(

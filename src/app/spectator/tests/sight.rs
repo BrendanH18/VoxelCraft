@@ -108,6 +108,27 @@ fn a_nearer_entity_hides_the_block_in_every_view() {
     }
 }
 
+#[test]
+fn holding_scaffolding_hides_a_mob_behind_the_frame_in_both_views() {
+    use voxelcraft::world::scaffolding::SCAFFOLDING;
+
+    let mut w = World::new("scaffolding-outline");
+    w.game.body.actions.selected = 1;
+    w.game.agents.players.get_mut(&w.seat).unwrap().agent.selected = 3;
+    for (seat, at, slot) in [(false, HOST, 1), (true, SEAT, 3)] {
+        let ahead = (at + DVec3::new(2.0, 1.0, 0.0)).floor().as_ivec3();
+        w.game.world.set_block(ahead - IVec3::Y, Block::STONE);
+        w.game.world.set_block(ahead, SCAFFOLDING);
+        w.game.mobs.entities.spawn(MobKind::Zombie, at + DVec3::X * 3.0);
+        let player = w.session(seat);
+        player.set_mode(GameMode::Survival);
+        player.inventory.slots[slot] = None;
+        assert!(!w.outlined(seat), "the eye sees through the frame");
+        w.session(seat).inventory.slots[slot] = Some(Stack::new(Item::SCAFFOLDING, 1));
+        assert!(w.outlined(seat), "the held item gives the frame a full outline");
+    }
+}
+
 /// `Camera.tickFov` asks the player the view is through
 /// (`AbstractClientPlayer.getFieldOfViewModifier`): its speed, its drawn bow
 /// and its spyglass, but not its flight, which nobody is told of.

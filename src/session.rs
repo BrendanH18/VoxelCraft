@@ -489,7 +489,9 @@ impl PlayerSession {
 
     /// The targeted block with the exact point the crosshair meets it.
     pub fn block_hit(&self, world: &crate::world::World) -> Option<crate::world::BlockHit> {
-        world.raycast_hit(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+        world
+            .raycast_outline(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach(), None)
+            .map(|(h, _)| h)
     }
 
     /// During an off-hand use the two stacks are temporarily swapped.
@@ -505,7 +507,7 @@ impl PlayerSession {
 
     /// LightBlock and ScaffoldingBlock both change the outline used by
     /// the crosshair when the matching item is in the main hand.
-    fn full_outline(&self, slot: usize) -> Option<Block> {
+    pub(crate) fn full_outline(&self, slot: usize) -> Option<Block> {
         match self.main_hand_item(slot)? {
             crate::item::Item::SCAFFOLDING => Some(crate::world::scaffolding::SCAFFOLDING),
             item if item == crate::item::Item::from_block(Block::LIGHT) => Some(Block::LIGHT),

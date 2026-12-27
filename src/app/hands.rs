@@ -586,7 +586,14 @@ impl Actor<'_> {
                 || self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some()
         } else {
             let nobody = std::iter::empty::<((), &PlayerSession)>();
-            voxelcraft::spectating::seen(self.world, self.entities, self.session, nobody).is_some()
+            voxelcraft::spectating::seen_with_item(
+                self.world,
+                self.entities,
+                self.session,
+                nobody,
+                self.body.actions.selected,
+            )
+            .is_some()
         };
         if !self.spawn_protected(tell && !mob) {
             return self.use_held(false);
