@@ -792,7 +792,7 @@ fn write_pretty(tag: &Tag, out: &mut impl PrettyOut, depth: usize) {
         out.put("]", Piece::Plain);
     }
     match tag {
-        Tag::ByteArray(a) => array(out, "B", a, |put, n| put(&n.to_string(), "B")),
+        Tag::ByteArray(a) => array(out, "B", a, |put, n| put(&n.to_string(), "b")),
         Tag::IntArray(a) => array(out, "I", a, |put, n| put(&n.to_string(), "")),
         Tag::LongArray(a) => array(out, "L", a, |put, n| put(&n.to_string(), "L")),
         Tag::List(l) if l.is_empty() => out.put("[]", Piece::Plain),

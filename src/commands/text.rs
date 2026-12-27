@@ -64,6 +64,7 @@ pub enum Content {
         path: NbtPath,
         source: NbtSource,
         interpret: bool,
+        plain: bool,
         separator: Option<Box<Component>>,
     },
     /// `object` (atlas sprites and player heads): drawn by Java as an
@@ -200,6 +201,12 @@ fn boolean(o: &serde_json::Map<String, Value>, key: &str) -> Result<Option<bool>
     }
 }
 
+/// `NbtContents.MAP_CODEC` uses lenient optional flags. NBT numbers
+/// are true when nonzero, and an unreadable flag takes its default.
+fn nbt_flag(value: &Value) -> bool {
+    value.as_bool().unwrap_or_else(|| value.as_f64().is_some_and(|n| n != 0.0))
+}
+
 fn separator(
     o: &serde_json::Map<String, Value>,
     players: &[String],
@@ -302,12 +309,12 @@ fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize)
                 }
                 _ => return Err("Need one of block, entity or storage".into()),
             };
-            Content::Nbt {
-                path,
-                source,
-                interpret: boolean(o, "interpret")?.unwrap_or(false),
-                separator: separator(o, players, depth)?,
+            let interpret = o.get("interpret").is_some_and(nbt_flag);
+            let plain = o.get("plain").is_some_and(nbt_flag);
+            if interpret && plain {
+                return Err("'interpret' and 'plain' flags can't be both on".into());
             }
+            Content::Nbt { path, source, interpret, plain, separator: separator(o, players, depth)? }
         }
         _ => Content::Object(o.get("fallback").map(|f| from_value(f, players, depth + 1).map(Box::new)).transpose()?),
     })
@@ -637,7 +644,7 @@ impl Server<'_> {
                 }
             }
             Content::Keybind(k) => out.append(&Text::keybind(k, &style)),
-            Content::Nbt { path, source: from, interpret, separator } => {
+            Content::Nbt { path, source: from, interpret, plain, separator } => {
                 if budget.nbt_values <= RESOLVED_LIMIT {
                     budget.nbt_values += 1;
                     let values = self.nbt_values(source, from, path, budget)?;
@@ -656,14 +663,12 @@ impl Server<'_> {
                             // A value that isn't a component is skipped.
                             let json = super::stack_nbt::tag_json(&tag);
                             let Ok(c) = from_value(&json, &[], 0) else { continue };
-                            self.resolve_at(&c, source, player, depth, budget)?
+                            self.resolve_at(&c, source, player, depth + 1, budget)?
                         } else {
-                            let value = match &tag {
-                                Tag::String(s) => s.clone(),
-                                other => other.to_snbt(),
-                            };
+                            // Both visitors keep the same quotes, spacing and folds.
+                            let value = if *plain { Text::plain(tag.pretty()) } else { tag.pretty_text() };
                             budget.made(&value)?;
-                            Text::plain(value)
+                            value
                         };
                         if !std::mem::take(&mut first) {
                             budget.made(&sep)?;

@@ -267,24 +267,27 @@ fn hover_stack(id: &str, count: i32, components: Option<&str>) -> Option<crate::
     Some(stack)
 }
 
-/// `EntityType.getDescription` in English for a type id: the language
-/// table's `entity.<namespace>.<path>`, else the path's words capitalised.
+/// `EntityType.getDescription` uses `Util.makeDescriptionId` for the
+/// language key. A pack can name either a built-in type or a mod's.
 fn entity_type_name(kind: &str) -> String {
+    use voxelcraft::entity::targets::{title_case, type_name};
     let (ns, path) = kind.split_once(':').unwrap_or(("minecraft", kind));
-    let english = path
-        .split('_')
-        .filter(|w| !w.is_empty())
-        .map(|w| w[..1].to_uppercase() + &w[1..])
-        .collect::<Vec<_>>()
-        .join(" ");
-    voxelcraft::resource_pack::lang::text(&format!("entity.{ns}.{path}"), &english).into_owned()
+    let key = format!("entity.{ns}.{}", path.replace('/', "."));
+    voxelcraft::resource_pack::lang::get(&key).unwrap_or_else(|| {
+        if ns == "minecraft" {
+            type_name(path)
+        } else {
+            voxelcraft::mods::mobs::find(kind).map_or_else(|| title_case(path), |mob| mob.name.clone())
+        }
+    })
 }
 
 /// `HoverEvent.EntityTooltipInfo.getTooltipLines`: the name, "Type: %s",
 /// then the UUID.
 pub(super) fn entity_lines(kind: &str, uuid: &str, name: Option<&Text>) -> Vec<Text> {
     let mut lines: Vec<Text> = name.cloned().into_iter().collect();
-    lines.push(Text::plain(format!("Type: {}", entity_type_name(kind))));
+    let kind = Text::from(entity_type_name(kind));
+    lines.push(Text::translate(&tr("gui.entity_tooltip.type"), &[kind], &Style::default()));
     lines.push(Text::plain(uuid));
     lines
 }
@@ -572,8 +575,50 @@ mod tests {
 
     #[test]
     fn entity_hovers_list_name_type_and_uuid() {
-        let lines = entity_lines("minecraft:wandering_trader", "1-2", Some(&Text::plain("Bob")));
-        let shown: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
-        assert_eq!(shown, ["Bob", "Type: Wandering Trader", "1-2"]);
+        let name = Text::colored("Bob", YELLOW);
+        let lines = entity_lines("minecraft:wandering_trader", "1-2", Some(&name));
+        assert_eq!(lines, [name, Text::plain("Type: Wandering Trader"), Text::plain("1-2")]);
+        for (kind, expected) in [
+            ("minecraft:tnt", "Primed TNT"),
+            ("minecraft:egg", "Thrown Egg"),
+            ("minecraft:ender_pearl", "Thrown Ender Pearl"),
+            ("minecraft:experience_bottle", "Thrown Bottle o' Enchanting"),
+            ("minecraft:breeze_wind_charge", "Wind Charge"),
+            ("minecraft:eye_of_ender", "Eye of Ender"),
+            ("minecraft:spawner_minecart", "Minecart with Monster Spawner"),
+            ("minecraft:tnt_minecart", "Minecart with TNT"),
+            ("minecraft:command_block_minecart", "Minecart with Command Block"),
+            ("minecraft:dark_oak_chest_boat", "Dark Oak Boat with Chest"),
+            ("minecraft:bamboo_chest_raft", "Bamboo Raft with Chest"),
+            ("demo:egg", "Egg"),
+        ] {
+            assert_eq!(
+                entity_lines(kind, "1-2", None),
+                [Text::plain(format!("Type: {expected}")), Text::plain("1-2")],
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn entity_hover_translates_the_label_and_the_type_separately() {
+        if !crate::app::isolated_pack_test() {
+            return;
+        }
+        voxelcraft::mods::mobs::register("demo", "wolf", r#"{"name":"Ember Wolf","base":"wolf"}"#).unwrap();
+        assert_eq!(entity_lines("demo:wolf", "1-2", None)[0], "Type: Ember Wolf");
+        voxelcraft::resource_pack::lang::set(
+            [
+                ("gui.entity_tooltip.type".into(), "%1$s (kind)".into()),
+                ("entity.minecraft.tnt".into(), "Explosive".into()),
+                ("entity.demo.rare.egg".into(), "Spotted Egg".into()),
+                ("entity.demo.wolf".into(), "Ash Wolf".into()),
+            ]
+            .into(),
+        );
+        assert_eq!(entity_lines("minecraft:tnt", "1-2", None)[0], "Explosive (kind)");
+        assert_eq!(entity_lines("demo:rare/egg", "1-2", None)[0], "Spotted Egg (kind)");
+        assert_eq!(entity_lines("demo:wolf", "1-2", None)[0], "Ash Wolf (kind)");
+        assert_eq!(entity_lines("ender_pearl", "1-2", None)[0], "Thrown Ender Pearl (kind)");
     }
 }

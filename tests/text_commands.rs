@@ -306,6 +306,65 @@ fn feedback_reaches_operators_in_java_styles() {
 }
 
 #[test]
+fn chat_nbt_preserves_pretty_syntax_with_or_without_highlighting() {
+    let mut g = Game::new();
+    g.ok(r#"data modify storage demo:story line set value {a:1b,s:"hi",arr:[B;7,-3]}"#);
+    g.storage = CommandStorage::deserialize(&g.storage.serialize());
+    let expected = r#"{arr: [B; 7b, -3b], a: 1b, s: "hi"}"#;
+    g.ok(r#"tellraw @a {nbt:"line",storage:"demo:story",bold:true,color:"dark_purple"}"#);
+    let line = &g.told(PlayerId::HOST)[0];
+    assert_eq!(line.as_str(), expected);
+    assert_eq!(g.told(BO), std::slice::from_ref(line));
+    assert_eq!(g.outputs[0].chat().unwrap().1, expected);
+    assert_eq!(voxelcraft::text::decode(&voxelcraft::text::encode(line)), *line);
+    for (token, color) in
+        [("{", DARK_PURPLE), ("arr", AQUA), ("B", RED), ("-3", GOLD), ("b", RED), ("\"", DARK_PURPLE), ("hi", GREEN)]
+    {
+        let style = line.style_at(line.find(token).unwrap());
+        assert_eq!((style.color, style.bold), (Some(color), Some(true)), "{token}");
+    }
+
+    g.ok(r#"tellraw @s {nbt:"line",storage:"demo:story",plain:1b}"#);
+    assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == expected));
+    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:true,color:"red"}"#);
+    assert_eq!(g.told(PlayerId::HOST), [Text::colored(r#""hi""#, RED)]);
+    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:0.25d}"#);
+    assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == r#""hi""#));
+    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",interpret:true}"#);
+    assert!(matches!(&g.outputs[..], [Output::Chat(PlayerId::HOST, line)] if line == "hi"));
+    g.ok(r#"tellraw @s {nbt:"line.s",storage:"demo:story",plain:"invalid"}"#);
+    assert_eq!(style_exact(&g.told(PlayerId::HOST)[0], "hi").color, Some(GREEN));
+    let conflict = r#"tellraw @s {nbt:"line.s",storage:"demo:story",interpret:1b,plain:true}"#;
+    assert!(g.err(conflict).contains("'interpret' and 'plain'"));
+}
+
+#[test]
+fn chat_nbt_interpretation_counts_toward_the_component_depth_limit() {
+    let mut g = Game::new();
+    let cycle = r#"{nbt:"cycle",storage:"demo:story",interpret:true}"#;
+    g.ok(&format!("data modify storage demo:story cycle set value {cycle}"));
+    g.ok(&format!(r#"tellraw @s ["before", {cycle}, " after"]"#));
+    assert_eq!(g.outputs[0].chat().unwrap().1, "before after");
+}
+
+#[test]
+fn chat_nbt_resolves_each_match_and_keeps_separator_and_hover_styles() {
+    use voxelcraft::text::HoverEvent;
+    let mut g = Game::new();
+    g.ok(r#"data modify storage demo:story words set value ["One","Two"]"#);
+    g.ok(r#"tellraw @s {nbt:"words[]",storage:"demo:story",separator:{text:" / ",color:"red"},
+          hover_event:{action:"show_text",value:{nbt:"XpLevel",entity:"@s"}}}"#);
+    let line = &g.told(PlayerId::HOST)[0];
+    assert_eq!(line.as_str(), r#""One" / "Two""#);
+    assert_eq!(line.style_at(0).color, None);
+    assert_eq!(style_exact(line, "One").color, Some(GREEN));
+    assert_eq!(style_exact(line, " / ").color, Some(RED));
+    assert_eq!(style_exact(line, "Two").color, Some(GREEN));
+    let hover = HoverEvent::ShowText(Text::colored("0", GOLD));
+    assert!(line.spans().all(|span| span.style.hover.as_deref() == Some(&hover)));
+}
+
+#[test]
 fn locate_keeps_plain_feedback_and_answers_only_the_caller() {
     let mut g = Game::new();
     g.players[1].1.operator = true;

@@ -441,6 +441,34 @@ fn an_item_has_words() {
     assert_eq!(own.components["minecraft:lore"][0]["color"], "#FF5555");
 }
 
+#[test]
+fn item_text_defaults_respect_the_first_piece_of_a_list() {
+    let label = json!([
+        [{"translate":"shop.key", "color":"aqua", "italic":true, "extra":["!"]}, " "],
+        {"text":"5", "color":"gold", "italic":false}
+    ]);
+    let item = Item::new("minecraft:stick").named(label.clone()).lore([
+        label,
+        json!([{"text":"Slanted", "italic":true}, " too"]),
+        json!([{"text":"Red", "color":"red"}]),
+        json!(["Gray", {"text":"Bold", "bold":true}]),
+    ]);
+    let styled = json!({
+        "translate":"shop.key", "color":"aqua", "italic":true,
+        "extra":["!", " ", {"text":"5", "color":"gold", "italic":false}]
+    });
+    assert_eq!(item.components["minecraft:custom_name"], styled);
+    assert_eq!(
+        item.components["minecraft:lore"],
+        json!([
+            styled,
+            {"text":"Slanted", "italic":true, "color":"#AAAAAA", "extra":[" too"]},
+            {"text":"Red", "italic":false, "color":"red"},
+            {"text":"Gray", "italic":false, "color":"#AAAAAA", "extra":[{"text":"Bold", "bold":true}]}
+        ])
+    );
+}
+
 /// The events as the game sends them (`src/app/mods.rs`), without being
 /// subscribed to.
 #[test]

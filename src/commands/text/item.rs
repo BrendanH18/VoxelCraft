@@ -121,13 +121,9 @@ fn normalize(value: &mut Value) -> Result<(), String> {
                             }
                         }
                         for key in ["interpret", "plain"] {
-                            if let Some(b) = super::boolean(o, key)? {
-                                o.insert(key.into(), Value::Bool(b));
+                            if let Some(flag) = o.get_mut(key) {
+                                *flag = Value::Bool(super::nbt_flag(flag));
                             }
-                        }
-                        if o.get("interpret") == Some(&Value::Bool(true)) && o.get("plain") == Some(&Value::Bool(true))
-                        {
-                            return Err("'interpret' and 'plain' flags can't be both on".into());
                         }
                     }
                 }
@@ -388,8 +384,7 @@ impl<L: Lookup> Resolver<L> {
                         self.expand(value.to_string().len())?;
                         value
                     }
-                    Content::Nbt { source, path, interpret, .. } => {
-                        let plain = o.get("plain").and_then(Value::as_bool).unwrap_or(false);
+                    Content::Nbt { source, path, interpret, plain, .. } => {
                         let parts = self.nbt(source, path, interpret, plain, depth + 1)?;
                         self.join(parts, separator.unwrap_or_else(|| json!(", ")), false)?
                     }
@@ -488,7 +483,9 @@ impl<L: Lookup> Resolver<L> {
                 } else if plain {
                     Value::String(tag.pretty())
                 } else {
-                    rendered(&tag.pretty_text())
+                    // The visitor appends even a single number to an empty
+                    // root. The component's own colour belongs on that root.
+                    crate::text::to_json(&tag.pretty_text())
                 };
                 resolver.expand(part.to_string().len())?;
                 parts.push(part);

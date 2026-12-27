@@ -436,23 +436,25 @@ impl Item {
     /// ```
     #[must_use]
     pub fn named(self, name: impl Into<Text>) -> Item {
-        self.with("minecraft:custom_name", own_look(name.into()))
+        self.with("minecraft:custom_name", own_look(name.into(), None))
     }
 
     /// The same item with these lines under its name, upright and gray
     /// unless they say otherwise.
     #[must_use]
     pub fn lore(self, lines: impl IntoIterator<Item = impl Into<Text>>) -> Item {
-        let line = |line: Text| {
-            let plain = line.0.get("color").is_none();
-            own_look(if plain { line.color(Color::GRAY) } else { line })
-        };
-        let lines: Vec<Text> = lines.into_iter().map(|l| line(l.into())).collect();
+        let lines: Vec<Text> = lines.into_iter().map(|line| own_look(line.into(), Some(Color::GRAY))).collect();
         self.with("minecraft:lore", json!(lines))
     }
 }
 
-/// Java writes an item's name and lore in italics, unless they say not to.
-fn own_look(text: Text) -> Text {
-    if text.0.get("italic").is_some() { text } else { text.set("italic", false.into()) }
+/// Apply defaults to the root. For a list that's the first piece, with
+/// the others appended to its existing `extra` (Java's `createFromList`).
+fn own_look(text: Text, color: Option<Color>) -> Text {
+    let mut piece = text.piece();
+    piece.entry("italic").or_insert(false.into());
+    if let Some(color) = color {
+        piece.entry("color").or_insert_with(|| json!(color));
+    }
+    Text(Value::Object(piece))
 }

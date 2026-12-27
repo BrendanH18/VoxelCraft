@@ -24,6 +24,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("gui.no", "No"),
     ("gui.cancel", "Cancel"),
     ("gui.proceed", "Proceed"),
+    ("gui.entity_tooltip.type", "Type: %s"),
     ("menu.disconnect", "Disconnect"),
     ("menu.returnToMenu", "Save and Quit to Title"),
     ("menu.server_links", "Server Links..."),
