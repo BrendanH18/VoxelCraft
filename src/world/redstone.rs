@@ -229,7 +229,7 @@ pub(super) struct RedstoneState {
     pending: FxHashMap<TickKey, PendingTick>,
     /// Only cells that would otherwise start a timer during chunk load.
     /// The state id prevents an older level backup silencing another block.
-    idle: FxHashMap<IVec3, u16>,
+    pub(super) idle: FxHashMap<IVec3, u16>,
     scheduled: BinaryHeap<ScheduledTick>,
     /// Due work in unloaded chunks. Woken only by a chunk load, never retried each tick.
     suspended: FxHashMap<IVec3, Vec<ScheduledTick>>,

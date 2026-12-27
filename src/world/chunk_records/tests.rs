@@ -5,7 +5,9 @@ use crate::entity::MobKind;
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::block::Block;
-use crate::world::terrain::Generator;
+use crate::world::region::FIRE_STATE;
+use crate::world::storage::{LevelInfo, Storage};
+use crate::world::terrain::{Dimension, Generation, Generator};
 use crate::world::{GeneratedChunk, InstallLight, chunk::local_of, fortress::Feature};
 use glam::IVec2;
 use std::sync::Arc;
@@ -30,45 +32,49 @@ fn count(w: &World, name: &str) -> usize {
     w.diagnostics().into_iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no {name}")).1
 }
 
+fn nether(dir: &std::path::Path, saved: Option<LevelInfo>) -> World {
+    let g = Generator::with_generation(12345, Dimension::Nether, Generation::V13);
+    let mut w = World::new_headless(Arc::new(g), Default::default(), 2);
+    let (store, damage) = RegionStore::open(dir, true).unwrap();
+    assert!(damage.is_empty());
+    if let Some(info) = saved {
+        let owned = info.props.get(REGION_KEY).map(|s| World::parse_region_chunks(s));
+        let generation = info.props.get(GENERATION_KEY).map_or(0, |s| s.parse().unwrap());
+        w.attach_regions(store, owned, generation, true);
+        if let Some(redstone) = info.props.get("redstone") {
+            w.load_redstone(redstone);
+        }
+    } else {
+        w.attach_regions(store, Some(FxHashSet::default()), 0, true);
+    }
+    w
+}
+
+fn save_nether(w: &mut World, level: &Storage) {
+    w.save_records(Vec::new());
+    w.flush_regions().unwrap();
+    let props = BTreeMap::from([
+        ("redstone".to_owned(), w.redstone_to_string()),
+        (REGION_KEY.to_owned(), w.region_chunks_to_string()),
+        (GENERATION_KEY.to_owned(), w.save_generation().to_string()),
+    ]);
+    level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
+}
+
 #[test]
 fn generated_nether_fire_stays_idle_beside_a_relit_fire_with_a_saved_delay() {
-    use crate::world::{
-        storage::{LevelInfo, Storage},
-        terrain::{Dimension, Generation},
-    };
     let dir = temp("nether-fire");
     let level = Storage::new(&dir);
-    let open = |saved: Option<LevelInfo>| {
-        let g = Generator::with_generation(12345, Dimension::Nether, Generation::V13);
-        let mut w = World::new_headless(Arc::new(g), Default::default(), 2);
-        let (store, damage) = RegionStore::open(&dir, true).unwrap();
-        assert!(damage.is_empty());
-        if let Some(info) = saved {
-            let owned = World::parse_region_chunks(&info.props[REGION_KEY]);
-            w.attach_regions(store, Some(owned), info.props[GENERATION_KEY].parse().unwrap(), true);
-            w.load_redstone(&info.props["redstone"]);
-        } else {
-            w.attach_regions(store, Some(FxHashSet::default()), 0, true);
-        }
-        w
-    };
     let reopen = |mut w: World| {
-        w.save_records(Vec::new());
-        w.flush_regions().unwrap();
-        let props = BTreeMap::from([
-            ("redstone".to_owned(), w.redstone_to_string()),
-            (REGION_KEY.to_owned(), w.region_chunks_to_string()),
-            (GENERATION_KEY.to_owned(), w.save_generation().to_string()),
-        ]);
-        level.save_level(&LevelInfo { seed: 12345, player: None, props }).unwrap();
+        save_nether(&mut w, &level);
         drop(w);
-        open(Some(level.load_level().unwrap()))
+        nether(&dir, Some(level.load_level().unwrap()))
     };
     let c = IVec3::new(-3, 1, -3);
     let column = IVec2::new(c.x, c.z);
     let fire = IVec3::new(-87, 58, -77);
     let relit = IVec3::new(-90, 59, -78);
-    let mut w = open(None);
+    let mut w = nether(&dir, None);
     assert!(w.load_chunk_now(c));
     for p in [fire, relit] {
         assert_eq!(w.get_block(p), Some(Block::FIRE));
@@ -84,7 +90,7 @@ fn generated_nether_fire_stays_idle_beside_a_relit_fire_with_a_saved_delay() {
     assert!(w.set_block(edit, Block::GLASS));
     assert!(w.tick_intentionally_idle(fire, Block::FIRE));
     assert!(w.tick_intentionally_idle(relit, Block::FIRE));
-    // Saving with the chunk loaded keeps its state in the level file.
+    // Saving with the chunk loaded also keeps the level's idle markers.
     let mut w = reopen(w);
     assert!(w.load_chunk_now(c));
     assert_eq!(w.get_block(edit), Some(Block::GLASS));
@@ -98,6 +104,7 @@ fn generated_nether_fire_stays_idle_beside_a_relit_fire_with_a_saved_delay() {
     let delay = w.fire.pending[&relit].due - w.fire.tick;
     assert!((20..=29).contains(&delay), "remaining delay {delay}");
     w.unload_test_column(column);
+    assert!(!w.tick_intentionally_idle(fire, Block::FIRE), "the record owns the unloaded marker");
     w.flush_regions().unwrap();
     let saved = w.regions().unwrap().read(c).unwrap();
     assert!(saved.blocks.is_some());
@@ -114,6 +121,259 @@ fn generated_nether_fire_stays_idle_beside_a_relit_fire_with_a_saved_delay() {
     assert_eq!(w.get_block(fire), Some(Block::FIRE));
     assert!(!w.fire.pending.contains_key(&fire));
     assert!(w.fire.pending.contains_key(&relit));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn newer_fire_record_without_a_level_file_keeps_generated_and_strict_fire_idle() {
+    interrupted_fire_save(false);
+}
+
+#[test]
+fn newer_fire_record_overrides_an_older_level_that_owns_the_chunk() {
+    interrupted_fire_save(true);
+}
+
+fn interrupted_fire_save(level_owns: bool) {
+    let dir = temp(if level_owns { "fire-owned" } else { "fire-no-level" });
+    let level = Storage::new(&dir);
+    let mut w = nether(&dir, None);
+    let fire = IVec3::new(-87, 58, -77);
+    let relit = IVec3::new(-90, 59, -78);
+    let c = chunk_of(fire);
+    let strict = c * 32 + IVec3::splat(4);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.get_block(fire), Some(Block::FIRE));
+    assert_eq!(w.get_block(relit), Some(Block::FIRE));
+    if level_owns {
+        save_nether(&mut w, &level);
+        assert!(w.level_owns(c));
+    }
+    assert!(w.place_by_command(strict, Block::fire(7), true));
+    assert!(w.set_block(relit, Block::AIR));
+    assert!(w.ignite(relit));
+    w.tick_fire(0.5, relit.as_dvec3());
+    let delay = w.fire.pending[&relit].due - w.fire.tick;
+    assert!((20..=29).contains(&delay));
+    w.unload_test_column(IVec2::new(c.x, c.z));
+    w.flush_regions().unwrap();
+    assert_eq!(w.regions().unwrap().read(c).unwrap().fires, [(relit, delay as u32)]);
+    // The process stops here, before a level save can include those edits.
+    drop(w);
+
+    let mut w = nether(
+        &dir,
+        level_owns.then(|| {
+            let mut info = level.load_level().unwrap();
+            info.props.remove("redstone");
+            info
+        }),
+    );
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.get_block(strict), Some(Block::fire(7)));
+    assert_eq!(w.fire.pending[&relit].due - w.fire.tick, delay);
+    assert!(!w.fire.pending.contains_key(&fire), "generated fire started ticking");
+    assert!(!w.fire.pending.contains_key(&strict), "strict placement started ticking");
+    assert!(w.tick_intentionally_idle(fire, Block::FIRE));
+    assert!(w.tick_intentionally_idle(strict, Block::fire(7)));
+    assert_eq!(w.fire.pending.len(), 1);
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_newer_fire_record_survives_a_save_before_the_chunk_is_revisited() {
+    use crate::world::composter;
+    let dir = temp("fire-recovery");
+    let level = Storage::new(&dir);
+    let p = IVec3::new(8, GROUND + 1, 5);
+    let q = p + IVec3::X;
+    let other = p + IVec3::Z;
+    let c = chunk_of(p);
+    let b = Block::fire(7);
+    for (evict, legacy) in [(true, false), (false, false), (false, true)] {
+        let mut w = nether(&dir, None);
+        w.insert_chunk(c, World::flat_test_chunk(c.y, GROUND), true);
+        w.insert_chunk(c + IVec3::Y, World::flat_test_chunk(c.y + 1, GROUND), false);
+        for cell in [p, q] {
+            assert!(w.place_by_command(cell, b, true));
+        }
+        assert!(w.place_by_command(other, composter::state(7), true));
+        w.schedule_fire_in(q, 3);
+        save_nether(&mut w, &level);
+        // Swap the live and idle fires without changing either final age.
+        // The level's idle marker is now stale even though its state matches.
+        assert!(w.place_by_command(q, Block::AIR, true));
+        assert!(w.place_by_command(q, b, true));
+        w.schedule_fire_in(p, 13);
+        if evict {
+            w.unload_test_column(IVec2::ZERO);
+        } else {
+            // Autosave also writes the blocks before replacing the level.
+            w.save_records(Vec::new());
+        }
+        w.flush_regions().unwrap();
+        drop(w);
+
+        let mut info = level.load_level().unwrap();
+        if legacy {
+            // An interrupted first save can leave the ownership list
+            // missing, so the old level still claims every chunk.
+            info.props.remove(REGION_KEY);
+            info.props.remove(GENERATION_KEY);
+        }
+        let mut w = nether(&dir, Some(info));
+        assert!(w.tick_intentionally_idle(p, b));
+        assert!(!w.tick_intentionally_idle(q, b));
+        if !evict {
+            // A save during a worker read leaves ownership with the level.
+            w.gen_in_flight.extend([c, c + IVec3::Y]);
+            save_nether(&mut w, &level);
+            assert!(w.level_owns(c));
+            assert_eq!(w.regions().unwrap().stats().1, 1, "no patch for the untouched row");
+            drop(w);
+            w = nether(&dir, Some(level.load_level().unwrap()));
+        }
+        save_nether(&mut w, &level);
+        assert!(!w.tick_intentionally_idle(p, b));
+        drop(w);
+
+        let mut w = nether(&dir, Some(level.load_level().unwrap()));
+        assert!(w.load_chunk_now(c));
+        assert_eq!(w.fire.pending.len(), 1);
+        assert_eq!(w.fire.pending[&p].due, 13);
+        assert!(!w.tick_intentionally_idle(p, b));
+        assert!(w.tick_intentionally_idle(q, b));
+        assert!(w.tick_intentionally_idle(other, composter::state(7)));
+        // Five ticks off the delay, with no block edit since the load.
+        w.tick_fire(0.25, p.as_dvec3());
+        assert!(!w.chunks[&c].unsaved);
+        save_nether(&mut w, &level);
+        drop(w);
+        let mut w = nether(&dir, Some(level.load_level().unwrap()));
+        assert!(w.load_chunk_now(c));
+        assert_eq!(w.fire.pending[&p].due, 8);
+        assert!(w.tick_intentionally_idle(q, b));
+        for cell in [p, q] {
+            assert!(w.place_by_command(cell, Block::AIR, true));
+        }
+        save_nether(&mut w, &level);
+        let record = w.regions().unwrap().read(c).unwrap();
+        assert!(!record.state.iter().any(|(key, _)| key == FIRE_STATE));
+        assert!(record.fires.is_empty());
+        drop(w);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn fire_records_ignore_wrong_cells_keep_one_delay_and_repair_missing_ticks() {
+    use crate::world::chunk::index;
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let p = IVec3::new(-31, GROUND + 1, -31);
+    let c = chunk_of(p);
+    let foreign = p + IVec3::X * 32;
+    let mut data = World::flat_test_chunk(c.y, GROUND);
+    for x in 1..=4 {
+        Arc::make_mut(&mut data).set(x, 1, 1, Block::fire(5));
+    }
+    w.insert_chunk(chunk_of(foreign), data.clone(), false);
+    let a = index(1, 1, 1);
+    let b = index(2, 1, 1);
+    let d = index(4, 1, 1);
+    let cells = format!("6|{a},5;{a},5;{b},5;{d},3;{d},16;{d},5,x;0,0;-1,0;32768,0;broken;");
+    let live = p + IVec3::X;
+    let stale = p + IVec3::X * 2;
+    let id = Block::fire(5).0;
+    w.load_redstone(&format!("v2,0,0|i,{},{},{},{id}", stale.x, stale.y, stale.z));
+    let record = ChunkRecord {
+        blocks: Some(data),
+        state: vec![(FIRE_STATE.into(), cells), (FIRE_STATE.into(), format!("5|{d},5;"))],
+        fires: vec![(live, 0), (live, 3), (foreign, 3), (p - IVec3::Y, 4)],
+        ..Default::default()
+    };
+    w.insert_record(c, record, InstallLight::Now);
+    assert!(w.tick_intentionally_idle(p, Block::fire(5)));
+    assert!(!w.tick_intentionally_idle(live, Block::fire(5)));
+    assert_eq!(w.fire.pending[&live].due, 0);
+    for repair in [stale, p + IVec3::X * 3] {
+        assert!((30..=39).contains(&w.fire.pending[&repair].due));
+    }
+    assert_eq!(w.fire.pending.len(), 3);
+    assert_eq!(count(&w, "redstone.idle"), 1);
+}
+
+#[test]
+fn a_legacy_idle_fire_migrates_without_silencing_an_unmarked_fire() {
+    let dir = temp("fire-migrate");
+    let p = IVec3::new(1, GROUND + 1, 1);
+    let c = chunk_of(p);
+    let mut data = World::flat_test_chunk(c.y, GROUND);
+    for x in [1, 2] {
+        Arc::make_mut(&mut data).set(x, 1, 1, Block::FIRE);
+    }
+    let mut w = world(&dir, None);
+    w.saved.insert(c, data);
+    w.load_redstone(&format!("v2,0,0|i,1,65,1,{}", Block::FIRE.0));
+    w.save_records(Vec::new());
+    w.flush_regions().unwrap();
+    assert!(!w.redstone_to_string().contains("|i,"));
+    drop(w);
+    let mut w = world(&dir, Some(Default::default()));
+    assert!(w.load_chunk_now(c));
+    assert!(w.tick_intentionally_idle(p, Block::FIRE));
+    assert_eq!(w.fire.pending.len(), 1);
+    assert!((30..=39).contains(&w.fire.pending[&(p + IVec3::X)].due));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_older_region_uses_level_markers_except_where_it_saved_a_real_tick() {
+    let p = IVec3::new(1, GROUND + 1, 1);
+    let c = chunk_of(p);
+    let mut data = World::flat_test_chunk(c.y, GROUND);
+    for x in [1, 2, 3] {
+        Arc::make_mut(&mut data).set(x, 1, 1, Block::FIRE);
+    }
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let id = Block::FIRE.0;
+    w.load_redstone(&format!("v2,0,0|i,1,65,1,{id}|i,2,65,1,{id}"));
+    let record = ChunkRecord { blocks: Some(data), fires: vec![(p, 11)], ..Default::default() };
+    w.insert_record(c, record, InstallLight::Now);
+    assert_eq!(w.fire.pending[&p].due, 11);
+    assert!(!w.tick_intentionally_idle(p, Block::FIRE));
+    assert!(w.tick_intentionally_idle(p + IVec3::X, Block::FIRE));
+    assert!((30..=39).contains(&w.fire.pending[&(p + IVec3::X * 2)].due));
+    assert_eq!(w.fire.pending.len(), 2);
+}
+
+#[test]
+fn a_newer_neighbour_does_not_revive_a_level_owned_chunks_old_fire_delay() {
+    let dir = temp("fire-neighbour");
+    let p = IVec3::new(1, GROUND + 1, 1);
+    let c = chunk_of(p);
+    let mut w = nether(&dir, None);
+    w.insert_chunk(c, World::flat_test_chunk(c.y, GROUND), true);
+    assert!(w.place_by_command(p, Block::FIRE, true));
+    w.schedule_fire_in(p, 4);
+    w.unload_test_column(IVec2::ZERO);
+    // Only the other chunk in this region has a generation past the level.
+    let neighbour = ChunkRecord { blocks: Some(World::flat_test_chunk(c.y, GROUND)), ..Default::default() };
+    w.regions().unwrap().queue([(c + IVec3::X, Patch { generation: 3, ..Patch::replace(neighbour) })]);
+    w.flush_regions().unwrap();
+    drop(w);
+    let props = BTreeMap::from([
+        ("redstone".into(), format!("v2,0,0|i,1,65,1,{}", Block::FIRE.0)),
+        (REGION_KEY.into(), "0,2,0".into()),
+        (GENERATION_KEY.into(), "2".into()),
+    ]);
+    let mut w = nether(&dir, Some(LevelInfo { seed: 12345, player: None, props }));
+    assert_eq!(w.save_generation(), 3);
+    assert!(w.load_chunk_now(c));
+    assert!(w.tick_intentionally_idle(p, Block::FIRE));
+    assert!(w.fire.pending.is_empty());
     drop(w);
     std::fs::remove_dir_all(dir).unwrap();
 }

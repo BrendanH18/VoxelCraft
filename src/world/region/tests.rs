@@ -187,6 +187,50 @@ fn patches_merge_in_order_and_partial_ones_keep_the_rest() {
 }
 
 #[test]
+fn queued_fire_saves_and_level_transfers_match_separate_writes() {
+    let pos = IVec3::ZERO;
+    let p = IVec3::new(10, 11, 12);
+    let saved =
+        Patch { fire: FirePatch::Save { markers: "4|2,0;".into(), ticks: vec![(p, 13)] }, ..Default::default() };
+    let mut record = full(pos);
+    saved.apply(&mut record);
+    let mut expected = full(pos);
+    expected.state.push((FIRE_STATE.into(), "4|2,0;".into()));
+    expected.fires = vec![(p, 13)];
+    same(&record, &expected);
+    for level in [3, 4, 5] {
+        for loading in [false, true] {
+            let transfer = Patch {
+                state: (!loading).then(|| StateParts { state: props(&[("chests", "changed")]), ..Default::default() }),
+                fire: FirePatch::FromLevel(level),
+                generation: 6,
+                ..Default::default()
+            };
+            let mut separate = record.clone();
+            transfer.apply(&mut separate);
+            if level <= 4 {
+                assert_eq!(separate.fires, [(p, 13)]);
+                assert_eq!(fire_state(&separate.state), Some((6, "2,0;")));
+            } else if loading {
+                same(&record, &separate);
+            } else {
+                assert!(separate.fires.is_empty() && fire_state(&separate.state).is_none());
+            }
+            for mut first in [saved.clone(), Patch::replace(record.clone())] {
+                first.then(transfer.clone());
+                let mut queued = full(pos);
+                first.apply(&mut queued);
+                same(&queued, &separate);
+            }
+        }
+    }
+    let mut queued = saved;
+    queued.then(Patch::replace(ChunkRecord::default()));
+    queued.apply(&mut record);
+    assert!(record.is_empty());
+}
+
+#[test]
 fn the_store_reads_what_it_queued_and_writes_it_in_the_background() {
     let dir = temp("store");
     let (store, damage) = RegionStore::open(&dir, true).unwrap();

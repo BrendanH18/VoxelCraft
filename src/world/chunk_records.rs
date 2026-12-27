@@ -17,15 +17,14 @@
 //!
 //! The level file still holds the loaded chunks' state when the game saves
 //! (`level.txt` keys, as before 1.0), and `region_chunks` names the chunks it
-//! holds it for. Such a chunk's record keeps only its blocks: the rest of it
-//! is older than the level file and is ignored when the chunk loads, until
-//! the chunk unloads and its whole record is written again. A world saved
-//! before region storage has no `region_chunks`, so its level file holds
+//! holds it for. Such a chunk's record keeps its blocks and their fire
+//! schedules. The level file supplies the rest until the chunk unloads
+//! and its whole record is written again. A world saved before region
+//! storage has no `region_chunks`, so its level file holds
 //! every chunk's state until the first save moves the unloaded ones into
-//! records ("owns all"). Autosaves write only the blocks that changed since
-//! their record was written, and the level file is written by the I/O
-//! thread after every record queued before it, so it never names a record
-//! that isn't on disk.
+//! records ("owns all"). Autosaves write changed blocks and refresh live
+//! fire delays. The I/O thread writes the level file after every record
+//! queued before it, so it never names a record that isn't on disk.
 //!
 //! Each level file save has a generation (`save_generation`), and every
 //! record the world writes, and the header of its region file, carries the
@@ -44,7 +43,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::World;
 use super::chunk::chunk_of;
-use super::region::{ChunkRecord, Patch, Props, RegionStore, StateParts};
+use super::region::{ChunkRecord, FirePatch, Patch, Props, RegionStore, StateParts};
 
 /// The level file key naming the chunks whose state the level file holds.
 pub const REGION_KEY: &str = "region_chunks";
@@ -375,6 +374,12 @@ pub(super) struct Records {
     read_only: bool,
     /// The generation of the last level file save queued (or loaded).
     generation: u64,
+    /// The level file that supplied the initial state. The next write
+    /// must also advance past any newer records from an interrupted save.
+    level_generation: u64,
+    /// Only these level-owned chunks can have a fire snapshot waiting for
+    /// the first load. Drop them at the first save unless still being read.
+    unread_records: FxHashSet<IVec3>,
     /// Entity batches written after the level file by a session that
     /// stopped before its next one: the level file's copies of their
     /// entities are older and go (see the module documentation).
@@ -455,6 +460,11 @@ impl World {
         for text in signs_later {
             self.load_signs_after(&text, generation);
         }
+        let unread_records = owned
+            .as_ref()
+            .filter(|_| writable)
+            .map(|held| held.intersection(stored).copied().collect())
+            .unwrap_or_default();
         let mut store = store;
         // Only a level file from before region storage needs the list, at
         // its first save.
@@ -468,6 +478,8 @@ impl World {
             // Past every generation on disk, so a later level file is newer
             // than all of it.
             generation: generation.max(newest),
+            level_generation: generation,
+            unread_records,
             superseding,
             ..Default::default()
         };
@@ -485,8 +497,8 @@ impl World {
         self.regions.is_some() && !self.region_records.read_only && !self.remote
     }
 
-    /// Whether the level file holds chunk `pos`'s state, so its record's
-    /// state (all but the blocks) is older and isn't used.
+    /// Whether the level file holds this chunk's block entities, fluid
+    /// ticks and entities. Fire checks its own generation alongside the blocks.
     pub(super) fn level_owns(&self, pos: IVec3) -> bool {
         (self.region_records.owns_all && !self.region_records.released.contains(&pos))
             || self.region_records.level_owned.contains(&pos)
@@ -544,7 +556,7 @@ impl World {
         self.region_records.generation
     }
 
-    /// Takes the block entity, falling block, fluid and fire state of the
+    /// Takes the block entity, falling block and fluid state of the
     /// chunks `at` accepts out of the world's tables, by chunk. Fluid cells
     /// are kept only for chunks the player changed (or `keep_fluids`
     /// accepts): generating a chunk again wakes its own.
@@ -564,9 +576,6 @@ impl World {
                 parts.lava = lava;
                 parts.bubbles = bubbles;
             }
-        }
-        for (c, fires) in self.fire_ticks(at) {
-            out.entry(c).or_default().fires = fires;
         }
         out
     }
@@ -590,11 +599,15 @@ impl World {
         let modified: FxHashSet<IVec3> =
             chunks.iter().copied().filter(|p| self.chunks.get(p).is_some_and(|s| s.modified)).collect();
         let mut state = self.take_chunk_state(&|c| set.contains(&c), &|c| modified.contains(&c));
+        let mut fires = self.saved_fires(&|c| set.contains(&c), true);
         let mut patches = Vec::new();
         let generation = self.region_records.generation.saturating_add(1);
         for &pos in chunks {
             let Some(slot) = self.chunks.get(&pos) else { continue };
-            let parts = state.remove(&pos).unwrap_or_default();
+            let mut parts = state.remove(&pos).unwrap_or_default();
+            if let Some(saved) = fires.remove(&pos) {
+                saved.store(&mut parts, generation);
+            }
             // The record written now is the chunk's whole state.
             self.region_records.level_owned.remove(&pos);
             if self.region_records.owns_all {
@@ -611,6 +624,7 @@ impl World {
                     blocks: Some(blocks),
                     unnamed,
                     state: Some(parts),
+                    fire: FirePatch::WithState,
                     entities: Some(Vec::new()),
                     append: Vec::new(),
                     generation,
@@ -627,10 +641,12 @@ impl World {
     /// `ChunkMap.readChunk`): its block entities, ticks and entities, unless
     /// the level file holds them.
     pub(super) fn restore_record(&mut self, pos: IVec3, record: ChunkRecord) {
-        if self.level_owns(pos) {
+        let owned = self.level_owns(pos);
+        self.restore_fires(pos, &record, owned.then_some(self.region_records.level_generation));
+        if owned {
             return;
         }
-        let ChunkRecord { state, water, lava, bubbles, fires, entities, .. } = record;
+        let ChunkRecord { state, water, lava, bubbles, entities, .. } = record;
         if !state.is_empty() {
             for system in systems() {
                 for (_, text) in state.iter().filter(|(k, _)| k == system.key) {
@@ -639,9 +655,6 @@ impl World {
             }
         }
         self.suspend_fluid_cells(pos, water, lava, bubbles);
-        for (p, delay) in fires {
-            self.schedule_fire_in(p, delay);
-        }
         if entities.iter().any(|b| !b.is_empty()) {
             self.region_records.entities.push((pos, entities));
         }
@@ -651,8 +664,8 @@ impl World {
     /// unloaded chunks (all of them but those of chunks still loading). What
     /// the level file held for chunks that aren't loaded goes into their
     /// records (the first save of a world from before region storage moves
-    /// it all), and loaded chunks whose blocks changed since their record
-    /// was written write them. Returns how many records were queued.
+    /// it all). Loaded chunks write changed blocks and the remaining
+    /// delays of live fires. Returns how many records were queued.
     /// Afterwards the level file holds exactly the loaded chunks' state,
     /// [`World::region_chunks_to_string`] names them and
     /// [`World::save_generation`] is this save's.
@@ -669,13 +682,16 @@ impl World {
         let owns_all = self.region_records.owns_all;
         let released = std::mem::take(&mut self.region_records.released);
         let owns = |c: IVec3| (owns_all && !released.contains(&c)) || level_owned.contains(&c);
+        let generation = self.region_records.generation.saturating_add(1);
         let mut patches: FxHashMap<IVec3, Patch> = FxHashMap::default();
         // Every chunk the level file held that isn't here: its record gets
         // the level file's state and entities for it (none, if the level
         // file had none), replacing older ones.
         let mut owned: FxHashSet<IVec3> = level_owned.iter().copied().filter(|&c| orphan(c)).collect();
+        let mut unread = std::mem::take(&mut self.region_records.unread_records);
         if owns_all {
             let at_open = self.regions.as_ref().map(|s| s.stored_at_open().clone()).unwrap_or_default();
+            unread.extend(loading.intersection(&at_open).copied());
             owned.extend(at_open.into_iter().filter(|&c| orphan(c) && !released.contains(&c)));
         }
         for (c, batch) in stored {
@@ -695,6 +711,14 @@ impl World {
             owned.insert(c);
             patches.entry(c).or_default().state = Some(parts);
         }
+        // Old saves kept idle fires in redstone, even after unloading.
+        // A record outside the level's ownership may have other state of
+        // its own. Leave those legacy markers alone until the chunk loads.
+        for (c, saved) in self.saved_fires(&|c| orphan(c) && owns(c), true) {
+            owned.insert(c);
+            let parts = patches.entry(c).or_default().state.get_or_insert_with(StateParts::default);
+            saved.store(parts, generation);
+        }
         let saved: Vec<IVec3> = self.saved.keys().copied().filter(|&c| orphan(c)).collect();
         for c in saved {
             if let Some(data) = self.saved.remove(&c) {
@@ -708,24 +732,45 @@ impl World {
             let patch = patches.entry(c).or_default();
             patch.state.get_or_insert_with(StateParts::default);
             patch.entities.get_or_insert_with(Vec::new);
+            if patch.blocks.is_none() {
+                patch.fire = FirePatch::FromLevel(self.region_records.level_generation);
+            }
         }
+        let mut fires = self.saved_fires(&|c| loaded.contains(&c), false);
         for (&pos, slot) in self.chunks.iter_mut() {
+            // A running fire's delay changes even when its age does not.
+            if let Some(mut saved) = fires.remove(&pos) {
+                patches.entry(pos).or_default().fire =
+                    FirePatch::Save { markers: saved.markers(generation), ticks: saved.ticks };
+            }
             if slot.modified && slot.unsaved {
                 slot.unsaved = false;
                 slot.has_record = true;
                 let patch = patches.entry(pos).or_default();
                 patch.blocks = Some(Some(slot.data.clone()));
                 patch.unnamed = self.unnamed.get(&pos).cloned();
+                if matches!(patch.fire, FirePatch::WithState) {
+                    // The last fire may have been removed since the record.
+                    patch.fire = FirePatch::Save { markers: String::new(), ticks: Vec::new() };
+                }
             }
         }
         // From now on the level file holds the loaded chunks' state, and
         // that of chunks still loading whose state it held.
         let mut now_owned = loaded.clone();
-        now_owned.extend(loading.iter().copied().filter(|&c| owns(c)));
+        for c in loading.iter().copied().filter(|&c| owns(c)) {
+            if now_owned.insert(c) && unread.contains(&c) {
+                // A worker may still be reading the record at save time.
+                // Carry any current fire snapshot into this generation so
+                // another restart won't mistake it for an older schedule.
+                self.region_records.unread_records.insert(c);
+                patches.entry(c).or_default().fire = FirePatch::FromLevel(self.region_records.level_generation);
+            }
+        }
         self.region_records.level_owned = now_owned;
         self.region_records.owns_all = false;
         // These records go with the level file this save writes.
-        self.region_records.generation = self.region_records.generation.saturating_add(1);
+        self.region_records.generation = generation;
         for patch in patches.values_mut() {
             patch.generation = self.region_records.generation;
         }

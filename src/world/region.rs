@@ -76,6 +76,23 @@ const OPEN_FILES: usize = 64;
 /// One `key=value` list: a block entity system's text or an entity batch.
 pub type Props = Vec<(String, String)>;
 
+/// The chunk's own save generation and its deliberately idle fires. The
+/// region header dates the newest write to *any* chunk in the file.
+pub(super) const FIRE_STATE: &str = "fire_state";
+
+fn fire_header(text: &str) -> Option<(u64, &str)> {
+    let (generation, cells) = text.split_once('|')?;
+    Some((generation.parse().ok()?, cells))
+}
+
+pub(super) fn fire_state(props: &Props) -> Option<(u64, &str)> {
+    props
+        .iter()
+        .filter(|(key, _)| key == FIRE_STATE)
+        .filter_map(|(_, text)| fire_header(text))
+        .max_by_key(|&(generation, _)| generation)
+}
+
 /// Everything a chunk keeps on disk.
 #[derive(Clone, Default)]
 pub struct ChunkRecord {
@@ -83,8 +100,8 @@ pub struct ChunkRecord {
     pub blocks: Option<Arc<ChunkData>>,
     /// v1.13 Track 1: the names of its cells without a placeholder.
     pub unnamed: Unnamed,
-    /// Its block entities, as the level file's keys hold them (one entry
-    /// per system with anything in this chunk).
+    /// Its block entities and optional chunk properties, including the
+    /// generation and idle cells for `fires`.
     pub state: Props,
     /// Scheduled fluid ticks: water, lava and bubble-column cells.
     pub water: Vec<IVec3>,
@@ -131,6 +148,28 @@ impl StateParts {
     }
 }
 
+/// A loaded chunk can save just its blocks and fires. Conversely, when
+/// moving the level file's state to an unloaded chunk, its own fire data
+/// may already be as recent as the level file, or newer.
+#[derive(Clone, Default)]
+pub enum FirePatch {
+    /// Replace fires with the other state on eviction.
+    #[default]
+    WithState,
+    /// Refresh only the fire property and timers on a loaded save.
+    Save { markers: String, ticks: Vec<(IVec3, u32)> },
+    /// Preserve any snapshot at least as recent as this level generation.
+    FromLevel(u64),
+}
+
+impl FirePatch {
+    fn carry(level: u64, save: u64, previous: Option<(u64, &str)>, ticks: &[(IVec3, u32)]) -> Option<Self> {
+        let (generation, cells) = previous?;
+        (generation >= level)
+            .then(|| Self::Save { markers: format!("{}|{cells}", generation.max(save)), ticks: ticks.to_vec() })
+    }
+}
+
 /// A change to one chunk's record. Fields left `None` keep what the record
 /// has; `append` adds entity batches after the (kept or replaced) ones.
 /// `generation` is the level file save the change belongs to (see
@@ -141,6 +180,7 @@ pub struct Patch {
     /// v1.13 Track 1: belongs to `blocks`, and is only read with it.
     pub unnamed: Unnamed,
     pub state: Option<StateParts>,
+    pub fire: FirePatch,
     pub entities: Option<Vec<Props>>,
     pub append: Vec<Props>,
     pub generation: u64,
@@ -154,6 +194,7 @@ impl Patch {
             blocks: Some(blocks),
             unnamed,
             state: Some(StateParts { state, water, lava, bubbles, fires }),
+            fire: FirePatch::WithState,
             entities: Some(entities),
             append: Vec::new(),
             generation: 0,
@@ -172,6 +213,24 @@ impl Patch {
             self.blocks = later.blocks;
             self.unnamed = later.unnamed;
         }
+        // A queued fire snapshot has the same precedence as one the
+        // writer already put on disk. Resolve it before replacing state.
+        if let FirePatch::FromLevel(level) = later.fire {
+            let carried = match (&self.fire, &self.state) {
+                (FirePatch::Save { markers, ticks }, _) => {
+                    FirePatch::carry(level, later.generation, fire_header(markers), ticks)
+                }
+                (_, Some(s)) => FirePatch::carry(level, later.generation, fire_state(&s.state), &s.fires),
+                _ => Some(later.fire),
+            };
+            if let Some(fire) = carried {
+                self.fire = fire;
+            } else if later.state.is_some() {
+                self.fire = FirePatch::WithState;
+            }
+        } else if later.state.is_some() || matches!(later.fire, FirePatch::Save { .. }) {
+            self.fire = later.fire;
+        }
         if later.state.is_some() {
             self.state = later.state;
         }
@@ -188,12 +247,25 @@ impl Patch {
             record.blocks = blocks.clone();
             record.unnamed = self.unnamed.clone();
         }
+        let carried = match self.fire {
+            FirePatch::FromLevel(level) => {
+                FirePatch::carry(level, self.generation, fire_state(&record.state), &record.fires)
+            }
+            _ => None,
+        };
         if let Some(s) = &self.state {
             record.state = s.state.clone();
             record.water = s.water.clone();
             record.lava = s.lava.clone();
             record.bubbles = s.bubbles.clone();
             record.fires = s.fires.clone();
+        }
+        if let FirePatch::Save { markers, ticks } = carried.as_ref().unwrap_or(&self.fire) {
+            record.state.retain(|(key, _)| key != FIRE_STATE);
+            if !markers.is_empty() {
+                record.state.push((FIRE_STATE.into(), markers.clone()));
+            }
+            record.fires = ticks.clone();
         }
         if let Some(e) = &self.entities {
             record.entities = e.clone();

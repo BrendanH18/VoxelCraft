@@ -23,9 +23,8 @@ use rustc_hash::FxHashMap;
 
 use super::World;
 use super::block::Block;
-#[cfg(test)]
-use super::chunk::chunk_of;
-use super::chunk::{CHUNK_SIZE_I, ChunkData};
+use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, chunk_of, index, local_of};
+use super::region::{ChunkRecord, FIRE_STATE, StateParts, fire_state};
 
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 const HORIZONTAL: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
@@ -39,6 +38,33 @@ const MAX_TICKS_PER_TICK: usize = 65_536;
 pub(super) struct Scheduled {
     pub(super) due: u64,
     pub(super) sequence: u64,
+}
+
+/// Only the idle cells need a new property. Active fires use the record's
+/// existing delay list, even when there are no idle fires beside them.
+#[derive(Default)]
+pub(super) struct SavedFires {
+    idle: Vec<(usize, u8)>,
+    pub(super) ticks: Vec<(IVec3, u32)>,
+}
+
+impl SavedFires {
+    /// `generation|index,age;...`, with indices in chunk block order.
+    /// A generation with no idle cells still dates the saved timers.
+    pub(super) fn markers(&mut self, generation: u64) -> String {
+        use std::fmt::Write;
+        self.idle.sort_unstable();
+        let mut text = format!("{generation}|");
+        for (i, age) in &self.idle {
+            write!(text, "{i},{age};").unwrap();
+        }
+        text
+    }
+
+    pub(super) fn store(mut self, parts: &mut StateParts, generation: u64) {
+        parts.state.push((FIRE_STATE.into(), self.markers(generation)));
+        parts.fires = self.ticks;
+    }
 }
 
 /// One container entry: trigger tick, sub-tick order and position.
@@ -104,19 +130,77 @@ impl World {
     /// The scheduled fires of the chunks `at` accepts, by chunk, with the
     /// game ticks until each is due, for their records. The schedules stay
     /// until the chunk unloads ([`World::unload_fires`]).
-    pub(super) fn fire_ticks(&self, at: &dyn Fn(IVec3) -> bool) -> FxHashMap<IVec3, Vec<(IVec3, u32)>> {
-        let mut out: FxHashMap<IVec3, Vec<(IVec3, u32)>> = FxHashMap::default();
+    pub(super) fn fire_ticks(&self, at: &dyn Fn(IVec3) -> bool) -> FxHashMap<IVec3, SavedFires> {
+        let mut out: FxHashMap<IVec3, SavedFires> = FxHashMap::default();
         for (&p, s) in &self.fire.pending {
-            let c = super::chunk::chunk_of(p);
+            let c = chunk_of(p);
             if at(c) {
                 let delay = u32::try_from(s.due.saturating_sub(self.fire.tick)).unwrap_or(u32::MAX);
-                out.entry(c).or_default().push((p, delay));
+                out.entry(c).or_default().ticks.push((p, delay));
             }
         }
-        for list in out.values_mut() {
-            list.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
+        for saved in out.values_mut() {
+            saved.ticks.sort_unstable_by_key(|(p, _)| (p.x, p.y, p.z));
         }
         out
+    }
+
+    /// Move the fire markers out with their chunk on eviction. A loaded
+    /// save copies them only for changed blocks or a refreshed delay.
+    pub(super) fn saved_fires(&mut self, at: &dyn Fn(IVec3) -> bool, take: bool) -> FxHashMap<IVec3, SavedFires> {
+        let mut out = self.fire_ticks(at);
+        self.redstone.idle.retain(|&p, state| {
+            let Some(age) = Block(*state).fire_age() else { return true };
+            let c = chunk_of(p);
+            if !at(c) {
+                return true;
+            }
+            let l = local_of(p).as_usizevec3();
+            if let Some(slot) = self.chunks.get(&c) {
+                // An old level file may still name a removed fire.
+                if slot.data.get(l.x, l.y, l.z) != Block(*state) || self.fire.pending.contains_key(&p) {
+                    return false;
+                }
+                if !take && !slot.unsaved && !out.contains_key(&c) {
+                    return true;
+                }
+            }
+            out.entry(c).or_default().idle.push((index(l.x, l.y, l.z), age));
+            !take
+        });
+        out
+    }
+
+    /// A newer record can belong to a chunk still listed by the old level
+    /// file. Restore only its fire state in that case. A tick always wins
+    /// over a marker and the first valid tick at a cell keeps its delay.
+    pub(super) fn restore_fires(&mut self, c: IVec3, record: &ChunkRecord, level: Option<u64>) {
+        let saved = fire_state(&record.state);
+        if level.is_some_and(|g| saved.is_none_or(|(written, _)| written < g)) {
+            return;
+        }
+        if let Some((_, cells)) = saved {
+            self.redstone.idle.retain(|&p, state| chunk_of(p) != c || Block(*state).fire_age().is_none());
+            for cell in cells.split(';') {
+                let Some((i, age)) = cell.split_once(',') else { continue };
+                let (Ok(i), Ok(age)) = (i.parse::<i32>(), age.parse::<u8>()) else { continue };
+                if !(0..CHUNK_VOLUME as i32).contains(&i) || age > 15 {
+                    continue;
+                }
+                let l =
+                    IVec3::new(i % CHUNK_SIZE_I, i / (CHUNK_SIZE_I * CHUNK_SIZE_I), i / CHUNK_SIZE_I % CHUNK_SIZE_I);
+                let p = c * CHUNK_SIZE_I + l;
+                let b = Block::fire(age);
+                if self.get_block(p) == Some(b) && !self.fire.pending.contains_key(&p) {
+                    self.remember_idle_tick(p, b);
+                }
+            }
+        }
+        for &(p, delay) in &record.fires {
+            if chunk_of(p) == c && self.get_block(p).and_then(Block::fire_age).is_some() {
+                self.schedule_fire_in(p, delay);
+            }
+        }
     }
 
     pub(super) fn track_fire(&mut self, p: IVec3, old: Block, new: Block, on_place: bool) {
