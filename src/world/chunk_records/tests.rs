@@ -396,6 +396,77 @@ fn reopen_before_streaming(name: &str, falling: bool, evict: bool) {
 }
 
 #[test]
+fn carried_sand_joins_distinct_sand_already_in_the_record() {
+    reopen_carried_sand("unread-sand-distinct", true);
+}
+
+#[test]
+fn carried_sand_is_not_replayed_after_eviction_and_an_interrupted_save() {
+    reopen_carried_sand("unread-sand-interrupted", false);
+}
+
+fn reopen_carried_sand(name: &str, record_has_sand: bool) {
+    let dir = temp(name);
+    let level = Storage::new(&dir);
+    let c = IVec3::ZERO;
+    let chest = IVec3::splat(4);
+    let gems = Some(Stack::new(Item::DIAMOND, 9));
+    let summon = |w: &mut World, offset: IVec3| {
+        let i = w.summon_falling((chest + offset).as_dvec3(), Block::SAND);
+        let sand = w.falling_mut(i).unwrap();
+        let motion = (offset - IVec3::Y).as_dvec3();
+        sand.set_motion(motion);
+        (Block::SAND, sand.pos, motion)
+    };
+    let mut w = nether(&dir, None);
+    assert!(w.load_chunk_now(c));
+    assert!(w.set_block(chest, Block::CHEST));
+    w.chest_mut(chest).unwrap().slots[3] = gems;
+    let recorded = record_has_sand.then(|| summon(&mut w, IVec3::Z));
+    w.unload_test_column(IVec2::ZERO);
+    save_nether(&mut w, &level);
+    drop(w);
+
+    let mut w = nether(&dir, Some(level.load_level().unwrap()));
+    assert!(!w.level_owns(c));
+    w.regions().unwrap().set_region_readable(c, false);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.chunks[&c].record, RecordStatus::Unread);
+    w.regions().unwrap().set_region_readable(c, true);
+    let carried = summon(&mut w, IVec3::X);
+    save_nether(&mut w, &level);
+    drop(w);
+
+    let reopen = || nether(&dir, Some(level.load_level().unwrap()));
+    let mut w = reopen();
+    assert!(!w.level_owns(c));
+    assert_eq!(w.stored_falling_blocks(), 1);
+    assert!(w.load_chunk_now(c));
+    assert_eq!(w.chest(chest).unwrap().slots[3], gems);
+    let sand = |w: &World| w.falling_blocks().iter().map(|f| (f.block, f.pos, f.motion())).collect::<Vec<_>>();
+    if let Some(recorded) = recorded {
+        let falls = sand(&w);
+        assert_eq!(falls.len(), 2);
+        assert!(falls.contains(&carried));
+        assert!(falls.contains(&recorded));
+    } else {
+        assert_eq!(sand(&w), [carried]);
+        w.unload_test_column(IVec2::ZERO);
+        w.flush_regions().unwrap();
+        let row = w.regions().unwrap().read(c).unwrap();
+        assert!(row.state.iter().any(|(key, _)| key == "falling"));
+        // The region reached disk, but the level still carries the same fall.
+        drop(w);
+        w = reopen();
+        assert!(w.load_chunk_now(c));
+        assert_eq!(w.chest(chest).unwrap().slots[3], gems);
+        assert_eq!(sand(&w), [carried]);
+    }
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_newer_fire_record_survives_a_save_before_the_chunk_is_revisited() {
     use crate::world::composter;
     let dir = temp("fire-recovery");
