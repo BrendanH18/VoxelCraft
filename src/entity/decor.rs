@@ -573,6 +573,19 @@ pub enum Effect {
     Refused,
 }
 
+impl Effect {
+    /// Direct and sweeping hits use the same vibration rules. A weaker
+    /// hit during a mannequin's cooldown produces no damage event.
+    pub(crate) fn damage_event(self) -> Option<GameEvent> {
+        match self {
+            Self::Broken(_) => Some(GameEvent::EntityDie),
+            Self::ItemRemoved { .. } => Some(GameEvent::BlockChange),
+            Self::Wobbled | Self::HurtMannequin => Some(GameEvent::EntityDamage),
+            _ => None,
+        }
+    }
+}
+
 impl Entities {
     /// The nearest decoration the ray hits within `reach`, with the distance.
     pub fn decor_ray(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<(usize, f64)> {
@@ -789,10 +802,19 @@ impl Entities {
         swept.into_iter().map(|i| self.hurt_decor_at(i, self.decor[i].pos, creative, 1.)).collect()
     }
 
+    /// Player sweeps around a mob, another player or a nonliving target.
+    pub fn sweep_stands_by(&mut self, target_box: (DVec3, DVec3), origin: DVec3, creative: bool, source: EventSource) {
+        for (at, effect) in self.sweep_stands(target_box, origin, creative) {
+            if let Some(event) = effect.damage_event() {
+                self.sculk.post(at, event, source, None);
+            }
+        }
+    }
+
     /// [`Entities::hurt_decor`] on decoration `i`, struck at `at`.
     fn hurt_decor_at(&mut self, i: usize, at: DVec3, creative: bool, damage: f32) -> (DVec3, Effect) {
         let effect = self.damage_decor(i, creative, damage, Cause::PLAYER_ATTACK);
-        if !self.decor[i].map_data.has(Flag::Silent) {
+        if effect != Effect::Refused && !self.decor[i].map_data.has(Flag::Silent) {
             self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Decor(effect), pos: at });
         }
         if matches!(effect, Effect::Broken(_)) {
@@ -882,13 +904,10 @@ impl Entities {
     fn hit_decor_from(&mut self, i: usize, damage: f32, cause: Cause, source: EventSource) -> Effect {
         let health = self.decor[i].health;
         let effect = self.damage_decor(i, cause.creative_player, damage, cause);
-        let event = match effect {
-            Effect::Broken(_) => GameEvent::EntityDie,
-            Effect::ItemRemoved { .. } => GameEvent::BlockChange,
-            Effect::Wobbled if cause.is(DamageTag::IsFire) && self.decor[i].health == health => return effect,
-            Effect::Wobbled | Effect::HurtMannequin => GameEvent::EntityDamage,
-            _ => return effect,
-        };
+        if effect == Effect::Wobbled && cause.is(DamageTag::IsFire) && self.decor[i].health == health {
+            return effect;
+        }
+        let Some(event) = effect.damage_event() else { return effect };
         if effect == Effect::Broken(Kind::Stand) && !self.decor[i].map_data.has(Flag::Silent) {
             let sound = super::MobSound::DecorBroken(Kind::Stand);
             self.pending_sounds.push(super::EntityEvent::Sound { sound, pos: self.decor[i].pos });

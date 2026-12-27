@@ -783,6 +783,24 @@ fn a_blast_that_spares_blocks_still_hurts_a_mannequin_with_armor_but_respects_in
 }
 
 #[test]
+fn a_sweep_posts_damage_only_when_the_mannequin_accepts_the_hit() {
+    let mut e = Entities::new(3);
+    e.decor.push(Decor::new(Kind::Mannequin, IVec3::ZERO, IVec3::Y));
+    let pos = e.decor[0].pos;
+    let target = (pos + DVec3::X * 0.5, pos + DVec3::ONE);
+    let source = EventSource::player(crate::entity::PlayerId(7), false);
+    e.sweep_stands_by(target, pos + DVec3::Z, false, source);
+    assert_eq!(e.decor[0].health, 19.);
+    assert_eq!(e.sculk.events, [(pos, GameEvent::EntityDamage, source, None)]);
+    e.sculk.events.clear();
+    e.pending_sounds.clear();
+    e.sweep_stands_by(target, pos + DVec3::Z, false, source);
+    assert_eq!(e.decor[0].health, 19.);
+    assert!(e.sculk.events.is_empty());
+    assert!(e.pending_sounds.is_empty());
+}
+
+#[test]
 fn a_stronger_hit_only_deals_the_excess_and_does_not_restart_the_mannequins_cooldown() {
     let w = Grid::flat(0);
     let mut e = Entities::new(3);

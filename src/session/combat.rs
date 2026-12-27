@@ -717,18 +717,10 @@ impl PlayerSession {
                 // v1.0 Track 9: a framed item knocked out posts `block_change`
                 // (`ItemFrame.hurtServer`), an armor stand's first hit
                 // `entity_damage`, and a break `entity_die` (`kill`), from the player.
-                if let (Some((_, effect)), Some(at)) = (hit, decor) {
-                    use crate::entity::decor::Effect;
-                    use crate::world::vibration::GameEvent as E;
-                    let event = match effect {
-                        Effect::ItemRemoved { .. } => Some(E::BlockChange),
-                        Effect::Wobbled | Effect::HurtMannequin => Some(E::EntityDamage),
-                        Effect::Broken(_) => Some(E::EntityDie),
-                        _ => None,
-                    };
-                    if let Some(event) = event {
-                        entities.sculk.post(at, event, self.event_source(), None);
-                    }
+                if let (Some((_, effect)), Some(at)) = (hit, decor)
+                    && let Some(event) = effect.damage_event()
+                {
+                    entities.sculk.post(at, event, self.event_source(), None);
                 }
                 decor_effect = hit.map(|(_, effect)| effect);
                 // An armor stand is a `LivingEntity`: the hit wears the
@@ -814,13 +806,7 @@ impl PlayerSession {
         }
         // Swept armor stands (`ArmorStand.hurtServer`), round any target.
         if swept && let Some(target_box) = target_box {
-            use crate::entity::decor::Effect;
-            use crate::world::vibration::GameEvent as E;
-            let creative = self.mode.is_creative();
-            for (at, effect) in entities.sweep_stands(target_box, origin, creative) {
-                let event = if let Effect::Broken(_) = effect { E::EntityDie } else { E::EntityDamage };
-                entities.sculk.post(at, event, self.event_source(), None);
-            }
+            entities.sweep_stands_by(target_box, origin, self.mode.is_creative(), self.event_source());
         }
         if swept {
             // `doSweepAttack`'s particle, one block ahead of the attacker:

@@ -5208,7 +5208,7 @@ impl Game {
             }
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
-            if let Some(target_box) = target_box {
+            if let (Some(target_box), Some(me)) = (target_box, self.player(attacker)) {
                 let sweep = crate::entity::PlayerSweep {
                     held,
                     base,
@@ -5218,9 +5218,10 @@ impl Game {
                     owner: attacker_id,
                     ratio,
                 };
-                let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
+                let creative = me.mode.is_creative();
+                let source = me.event_source();
                 self.mobs.entities.player_sweep_as(target_box, None, sweep, creative);
-                self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
+                self.mobs.entities.sweep_stands_by(target_box, attacker_pos, creative, source);
             }
             // `doSweepAttack`'s `sweep_attack` particle one block ahead of
             // the attacker, half its height up.
