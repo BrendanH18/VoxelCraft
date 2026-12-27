@@ -100,8 +100,16 @@ brings a loading chunk's batches back. Saves (`World::save_records`) queue
 changed blocks, live fire delays and the state the level file held for
 chunks that are no longer loaded. A fire snapshot carries its save
 generation so it can survive an interrupted write of the level file.
-The I/O thread then writes the level file with the loaded chunks' state
-and their coordinates in `region_chunks`.
+Before the I/O thread writes the level file, `World::save_region_state`
+matches its block entities and ticks to the ownership list in
+`region_chunks`. A read error can leave an unmodified, regenerated
+row in memory while the record still owns it. Such a row contributes
+neither coordinates nor generated state to the snapshot. A falling
+block passing through can still belong to the level file. Its motion
+stays paired with it until the destination row can take both.
+If an interruption leaves the same fall in both places, region
+recovery uses the entity UUID to prefer the newer record. See
+[interrupted saves](verification/2026-12-27-v1.15-audit.md#interrupted-reads-and-repeated-saves).
 Worlds without a region store (tests, benchmarks, LAN
 replicas) keep unloaded chunks in memory, as before.
 

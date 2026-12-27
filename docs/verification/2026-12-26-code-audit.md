@@ -64,8 +64,12 @@ On Boat (x86_64 Linux) with the `ci` profile:
 - `python3 -m unittest discover -s tools -p 'test_*.py'`, Ruff, the
   documentation links and `scripts/build-mods.sh --test`: all pass.
 
-macOS, Windows and the headless tests are left to CI. Rendering wasn't
-compared by screenshot, and nobody has played this build.
+The original pass left macOS, Windows and headless testing to CI.
+The second round records [client and headless checks](2026-12-27-v1.15-audit.md#combined-checks),
+[save and upgrade runs](2026-12-27-v1.15-audit.md#save-and-upgrade-checks),
+an [output comparison](2026-12-27-v1.15-audit.md#output-digests)
+and [software rendering checks](2026-12-27-v1.15-audit.md#screenshots).
+Owner play remains open.
 
 ## Findings at the time of the audit
 

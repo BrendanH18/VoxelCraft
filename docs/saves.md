@@ -111,9 +111,14 @@ After a read error the game can display regenerated terrain while
 the original record is unreadable. Until the blocks change, autosave
 and eviction preserve the original record's edits. If the record
 held the chunk's state, it also keeps its block entities, mobs and
-fire delays. If the level file held the state, eviction transfers
-that state when the writer can read the record again. Editing the
-regenerated blocks can still replace the unread blocks.
+fire delays. The level file omits regenerated containers and time
+spent in the chunk, so saving again before revisiting it cannot
+overwrite the record with those temporary values. A falling block
+passing through the chunk stays in the level file with its motion.
+If the level file held the state, eviction transfers that state
+when the writer can read the record again. Editing the regenerated
+blocks can still replace the unread blocks. Items placed in a
+temporary container can disappear when the original record returns.
 
 **The level file and the records.** The level file still holds the state
 of the chunks loaded successfully when it was saved, in the keys it
@@ -187,6 +192,14 @@ next mob uid, cart id and villager merchant id move past every one of them
 before the level file's entities load, so nothing loaded or spawned
 afterwards takes one.
 The session's own saves then number past every region file's.
+
+When the level file carries a falling block for a chunk whose record
+it could not read, the block keeps its entity UUID or gets one in the
+existing `falling` entry. If the chunk loads and unloads before the
+next save finishes, the record can contain a newer copy. The game
+then restores that copy once, including its motion. This check
+requires two saved identities to match. It cannot match a block that
+has already landed to a falling entity in an older save.
 
 **Entities between dimensions** (v1.0 final Track F2,
 [record](verification/2026-11-28-v1.0-final-f2-portals.md); since v1.0
@@ -638,7 +651,7 @@ as a fresh world.
 | A region record is damaged (its checksum, length or contents don't read) | Found when the chunk loads: that chunk regenerates, the file is copied aside once, and chat says so |
 | A region file can't be opened, or is from a newer version | It is moved aside to `r.<x>.<z>.vxr.damaged-<secs>`, its chunks regenerate, chat says so, and the dimension's other region files load. If the region folder itself can't be read, or can't even be checked for, saving that dimension is refused ("Could not save the world") rather than writing a `chunks.bin` the next launch would mistake for an unfinished migration |
 | The game stopped while records were being written | Each record is written into free sectors before its table entry points at it, so a chunk reads as its last record or its one before; the level file is only written after the records queued before it, all of them written |
-| The game stopped after records were written but before the next level file | Mobs and carts the level file holds that were also stored in a newer record come back once, from the record ([save generations](#region-files)). Dropped items and orbs have no id and can come back twice |
+| The game stopped after records were written but before the next level file | Mobs, carts and carried falling blocks with matching identities in both places return once, from the [newer record](#region-files). Dropped items, orbs and falls without matching identities can come back twice. |
 | A Nether, End or pack level's `level.txt` is damaged | The game keeps the damaged file as `level.txt.damaged-<secs>` and tries `level.txt_old`. If neither file works, chat reports the loss. Intact region records still supply the containers and entities they hold. Anything stored only in the level files is lost, including container and entity data in a legacy `chunks.bin` world. |
 
 **The recovery screen** is Java's `RecoverWorldDataScreen`: "Failed to load

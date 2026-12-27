@@ -118,10 +118,22 @@ reach an allay, and how an open LAN world counts its host in `/list`.
 New worlds use [generation 13](verification/2026-12-27-v1.15-audit.md#generation-and-heightmaps)
 for mansion stairs and heightmap placement. A pack reload leaves the
 terrain generator's height and support rules intact. Existing worlds
-retain their generation. The [save runs](verification/2026-12-27-v1.15-audit.md#save-and-upgrade-checks)
-reopened all 81 records in a new world and checked both example levels
-and inventories. The 1.14 upgrade kept the Overworld build, player
-inventory and generation 12 across two opens. Owner play remains open.
+retain their generation. The [fresh save checks](verification/2026-12-27-v1.15-audit.md#save-and-upgrade-checks)
+reopened all 81 records in the first run and all 86 in each repeat.
+Workshop and High Meadow restored both players' inventories even
+when they rejoined in reverse order. The 1.14 upgrade kept the
+Overworld build, player inventory and generation 12 across two opens.
+
+After a read error, [saving again before a chunk loads](verification/2026-12-27-v1.15-audit.md#interrupted-reads-and-repeated-saves)
+kept its saved chest and inhabitants. Recovery restored a falling
+block once, with its newer motion, after a second interruption.
+Editing regenerated blocks can still replace unread terrain, and
+items put in a temporary container can disappear on reload.
+All 182 [sampled outputs](verification/2026-12-27-v1.15-audit.md#output-digests)
+matched the updated expectations. The [targeted Linux runs](verification/2026-12-27-v1.15-audit.md#combined-checks)
+passed 6,751 client tests and 5,401 headless tests, with Clippy
+clean in both configurations. The [screenshots](verification/2026-12-27-v1.15-audit.md#screenshots)
+use software rendering. Full CI and owner play remain open.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
