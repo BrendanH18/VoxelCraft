@@ -602,7 +602,7 @@ pub fn parse_click(o: &Map<String, Json>, ty: &str, depth: usize) -> Result<Clic
         }
         "minecraft:run_command" => ClickEvent::RunCommand(chat_string(o, "command")?),
         "minecraft:suggest_command" => ClickEvent::SuggestCommand(chat_string(o, "command")?),
-        "minecraft:change_page" => ClickEvent::ChangePage(positive(o, "page", 0)? as i32),
+        "minecraft:change_page" => ClickEvent::ChangePage(crate::text::click_page(o)?),
         "minecraft:copy_to_clipboard" => ClickEvent::CopyToClipboard(string(o, "value")?),
         "minecraft:show_dialog" => {
             ClickEvent::ShowDialog(parse_ref(o.get("dialog").ok_or("No key dialog in MapLike")?, depth + 1)?)
@@ -687,14 +687,25 @@ fn parse_item(v: &Json) -> Result<crate::inventory::Stack> {
         Json::Object(o) => (string(o, "id")?, int_in(o, "count", 1, 1, 99)?, o.get("components")),
         other => return Err(format!("Not a string or a map: {other}")),
     };
-    let plain = crate::agent::item_argument::parse(&id).map_err(|e| format!("Unknown item {id}: {e}"))?;
-    let mut stack = match components.and_then(Json::as_object).filter(|c| !c.is_empty()) {
-        Some(c) => {
-            let list: Vec<String> = c.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            crate::agent::item_argument::parse(&format!("{id}[{}]", list.join(","))).unwrap_or(plain)
+    let mut argument = id.clone();
+    if let Some(components) = components {
+        let components = object(components, "item components")?;
+        let mut list = Vec::with_capacity(components.len());
+        for (key, value) in components {
+            if let Some(removed) = key.strip_prefix('!') {
+                if !value.as_object().is_some_and(Map::is_empty) {
+                    return Err(format!("Expected an empty object for {key}"));
+                }
+                list.push(format!("!{}", identifier(removed)?));
+            } else {
+                list.push(format!("{}={value}", identifier(key)?));
+            }
         }
-        None => plain,
-    };
+        if !list.is_empty() {
+            argument = format!("{id}[{}]", list.join(","));
+        }
+    }
+    let mut stack = crate::agent::item_argument::parse(&argument).map_err(|e| format!("Dialog item {id}: {e}"))?;
     stack.count = count.min(u32::from(stack.max().max(1))) as u8;
     Ok(stack)
 }

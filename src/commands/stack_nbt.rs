@@ -99,10 +99,16 @@ pub(crate) fn tag_json(t: &Tag) -> Value {
 /// defaults, by full id, as JSON (a resource pack's item definitions
 /// read them: `has_component`, `component`).
 pub fn components_json(stack: &Stack) -> serde_json::Map<String, Value> {
-    match stack_tag(stack).get("components") {
-        Some(Tag::Compound(c)) => c.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect(),
-        _ => serde_json::Map::new(),
+    let tag = stack_tag(stack);
+    let Some(c) = tag.compound("components") else { return serde_json::Map::new() };
+    let mut out: serde_json::Map<_, _> = c.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect();
+    // JSON has no byte tag to carry the unsigned duration through a mod.
+    if let Some(rockets) = out.get_mut("minecraft:fireworks")
+        && let Some(Payload::Fireworks(f)) = stack.payload.map(|p| p.get())
+    {
+        rockets["flight_duration"] = f.flight.into();
     }
+    out
 }
 
 /// `Filterable`'s full form.
@@ -357,7 +363,11 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
     }
     if let Some(Tag::Compound(f)) = get("fireworks") {
         let explosions = f.list("explosions").unwrap_or_default().iter().map(explosion_from).collect::<Option<_>>()?;
-        let flight = f.get("flight_duration").and_then(Tag::as_i64).unwrap_or(0).clamp(0, 255) as u8;
+        // ExtraCodecs.UNSIGNED_BYTE stores 128..=255 as negative NBT bytes.
+        let flight = match f.get("flight_duration") {
+            Some(Tag::Byte(b)) => *b as u8,
+            other => other.and_then(Tag::as_i64).unwrap_or(0).clamp(0, 255) as u8,
+        };
         return Some(Payload::Fireworks(crate::content::fireworks::Fireworks { flight, explosions }));
     }
     if let Some(e) = get("firework_explosion") {

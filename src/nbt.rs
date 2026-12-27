@@ -1590,7 +1590,7 @@ impl Parser<'_> {
 }
 
 /// `UUID.fromString` and `UUIDUtil.uuidToIntArray`.
-fn uuid_ints(text: &str) -> Option<[i32; 4]> {
+pub(crate) fn uuid_ints(text: &str) -> Option<[i32; 4]> {
     let parts: Vec<&str> = text.split('-').collect();
     if parts.len() != 5 || parts.iter().any(|p| p.is_empty() || p.len() > 16) {
         return None;

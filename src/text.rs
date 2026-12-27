@@ -109,6 +109,15 @@ pub enum ClickEvent {
     OpenFile(std::path::PathBuf),
 }
 
+/// Both chat clicks and dialog actions require a positive Java int.
+pub(crate) fn click_page(event: &Map<String, Value>) -> Result<i32, String> {
+    match event.get("page").and_then(Value::as_i64) {
+        Some(p) if (1..=i64::from(i32::MAX)).contains(&p) => Ok(p as i32),
+        Some(p) => Err(format!("Value must be positive: {p}")),
+        None => Err("No key page in click_event".into()),
+    }
+}
+
 impl ClickEvent {
     pub fn action(&self) -> &'static str {
         match self {
@@ -181,11 +190,7 @@ impl ClickEvent {
             "open_file" => return Err("Click event type not allowed: OPEN_FILE".into()),
             "run_command" => Self::RunCommand(chat_string("command")?),
             "suggest_command" => Self::SuggestCommand(chat_string("command")?),
-            "change_page" => match e.get("page").and_then(Value::as_i64) {
-                Some(p) if p > 0 && p <= i64::from(i32::MAX) => Self::ChangePage(p as u32),
-                Some(p) => return Err(format!("Value must be positive: {p}")),
-                None => return Err("No key page in click_event".into()),
-            },
+            "change_page" => Self::ChangePage(click_page(e)? as u32),
             "copy_to_clipboard" => Self::CopyToClipboard(text("value")?),
             "show_dialog" => match e.get("dialog") {
                 Some(Value::String(id)) => Self::ShowDialog(id.clone()),
@@ -259,43 +264,31 @@ impl HoverEvent {
 /// `UUIDUtil.LENIENT_CODEC` as `UUID.toString` prints it: a string in that
 /// form, or four ints.
 pub fn uuid_text(v: &Value) -> Result<String, String> {
-    match v {
+    let words = match v {
         Value::String(s) => {
-            let hex: String = s.chars().filter(|c| *c != '-').collect();
-            let parts: Vec<&str> = s.split('-').collect();
-            let shaped = parts.len() == 5 && parts.iter().all(|p| !p.is_empty());
-            if !shaped || hex.len() > 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if s.len() > 36 || !s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit()) {
                 return Err(format!("Invalid UUID {s}"));
             }
-            let widths = [8, 4, 4, 4, 12];
-            let padded: Vec<String> = parts
-                .iter()
-                .zip(widths)
-                .map(|(p, w)| {
-                    let n = u64::from_str_radix(p, 16).unwrap_or(0);
-                    let full = format!("{n:016x}");
-                    full[16 - w..].to_string()
-                })
-                .collect();
-            Ok(padded.join("-"))
+            crate::nbt::uuid_ints(s).ok_or_else(|| format!("Invalid UUID {s}"))?.map(|n| n as u32)
         }
         Value::Array(ints) if ints.len() == 4 => {
             let mut words = [0u32; 4];
             for (w, i) in words.iter_mut().zip(ints) {
                 *w = i.as_i64().ok_or("Not an int array")? as i32 as u32;
             }
-            Ok(format!(
-                "{:08x}-{:04x}-{:04x}-{:04x}-{:04x}{:08x}",
-                words[0],
-                words[1] >> 16,
-                words[1] & 0xFFFF,
-                words[2] >> 16,
-                words[2] & 0xFFFF,
-                words[3]
-            ))
+            words
         }
-        other => Err(format!("Invalid UUID {other}")),
-    }
+        other => return Err(format!("Invalid UUID {other}")),
+    };
+    Ok(format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:04x}{:08x}",
+        words[0],
+        words[1] >> 16,
+        words[1] & 0xFFFF,
+        words[2] >> 16,
+        words[2] & 0xFFFF,
+        words[3]
+    ))
 }
 
 /// Java's `Style`: every part is unset (`None`) until a component or a
@@ -1477,5 +1470,8 @@ mod tests {
         );
         assert_eq!(uuid_text(&json!([1, -1, 0x7FFF_0000, 5])).as_deref(), Ok("00000001-ffff-ffff-7fff-000000000005"));
         assert!(uuid_text(&json!("nope")).is_err());
+        assert!(uuid_text(&json!("10000000000000000-2-3-4-5")).is_err());
+        assert!(uuid_text(&json!("1-2-3-4-10000000000000000")).is_err());
+        assert_eq!(uuid_text(&json!("ffffffff-ffff-ffff-ffff-ffffffffffff")), uuid_text(&json!([-1, -1, -1, -1])));
     }
 }

@@ -109,6 +109,26 @@ fn bodies_and_inputs_parse_with_their_defaults() {
 }
 
 #[test]
+fn dialog_items_report_bad_components_instead_of_silently_losing_the_others() {
+    let notice = |components| {
+        json!({
+            "type": "notice", "title": "Prize",
+            "body": {"type": "item", "item": {"id": "diamond", "components": components}}
+        })
+    };
+    let d = parse(&notice(json!({"minecraft:custom_name": "Prize", "repair_cost": 2}))).unwrap();
+    let Body::Item { item, .. } = &d.common.body[0] else { panic!() };
+    assert_eq!(item.name.as_str(), Some("Prize"));
+    assert_eq!(item.repair_cost, 2);
+    let mixed = notice(json!({"custom_name": "Prize", "unknown": 2}));
+    assert!(parse(&mixed).unwrap_err().contains("unknown"));
+    assert!(parse(&notice(json!([]))).is_err());
+    assert!(parse(&notice(json!({"damage=3,repair_cost": 2}))).is_err());
+    assert!(parse(&notice(json!({"!damage": 2}))).is_err());
+    assert!(parse(&notice(json!({"!damage": {}}))).is_ok());
+}
+
+#[test]
 fn snbt_dialogs_parse_as_json_ones_do() {
     let v = snbt(r#"{type:"minecraft:notice",title:"Hi",pause:0b,after_action:"none",can_close_with_escape:false}"#);
     let d = parse(&v).unwrap();
@@ -155,6 +175,10 @@ fn java_validation_errors() {
             .contains("positive")
     );
     let action = |a: Json| e(json!({"type": "notice", "title": "x", "action": {"label": "a", "action": a}}));
+    assert!(action(json!({"type": "change_page"})).contains("No key page"));
+    for page in [0, -1, i64::from(i32::MAX) + 1] {
+        assert!(action(json!({"type": "change_page", "page": page})).contains("positive"));
+    }
     assert_eq!(action(json!({"type": "open_file", "path": "/etc"})), "Click event type not allowed: OPEN_FILE");
     assert!(action(json!({"type": "open_url", "url": "file:///x"})).contains("Unsupported protocol"));
     assert_eq!(
