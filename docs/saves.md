@@ -204,9 +204,12 @@ stores the bottom centre of the actual exit in `pos`, the entry in
 `gateway_entry` and the island origin in `gateway_island` if needed.
 Already linked trips still use `linked_gateway`. A host on foot can
 have a separate `host_gateway` entry with `exit`, `vel` and the same
-link information. It disappears on arrival. In an older save, recovery
-requires a unique gateway on cooldown that matches the destination.
-Old on-foot saves cannot restore the original velocity. See the
+link information. It disappears on arrival. Throwing a pearl through
+the gateway leaves a mounted host's vehicle at the entry side once
+the trip starts. In an older save, recovery requires a unique gateway
+on cooldown and the exact loading position. The player's own cooldown
+can be zero after a pearl throw. Old on-foot saves cannot restore
+the original velocity. See the
 [interrupted first trips](../src/app/dimension/custom_tests/gateways/first_trip.rs).
 
 **Boats looking for their lead holder (1.15).** After a crossing,
