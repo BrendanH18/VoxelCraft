@@ -266,7 +266,7 @@ impl PlayerSession {
                 owner: self.id,
             };
             let extra = self.melee_knockback(held, false);
-            let Some(out) = entities.stab_mob_with_knockback(i, stab, extra) else { continue };
+            let Some(out) = self.stab_mob(entities, i, stab, extra) else { continue };
             self.weapons.remember_stabbed(target);
             if out.affected {
                 affected = affected.saturating_add(1);
@@ -291,6 +291,7 @@ impl PlayerSession {
                 continue;
             }
             let Some((key, dragon)) = entities.dragon_parent(hit) else { continue };
+            let health = dragon.health;
             let speed = look.dot(dragon.pos - dragon.previous_pos) * TICK_RATE;
             let Some(contact) = self.weapons.contact(target, kinetic, used, along, speed) else { continue };
             if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
@@ -298,10 +299,14 @@ impl PlayerSession {
             }
             let held = self.inventory.get(slot);
             let hurt = if contact.damage {
-                let damage = contact.amount + spear_bonus(held);
-                let Some(hurt) = entities.try_strike_as(body, damage, self.id, self.mode.is_creative()) else {
+                let blow = crate::entity::dragon::Blow::stab(contact.amount + spear_bonus(held), held);
+                let Some(hurt) = entities.try_strike_as(body, blow, self.id, self.mode.is_creative()) else {
                     continue;
                 };
+                // Unlike a jab at a part, a charge targets the living parent.
+                if let Some((_, dragon)) = entities.dragon_parent(body) {
+                    self.record_damage_dealt(health - dragon.health, 0.0, 0.0);
+                }
                 hurt
             } else {
                 false
@@ -1194,6 +1199,37 @@ mod tests {
     }
 
     #[test]
+    fn a_charge_counts_only_health_absorption_and_resistance_spent_per_target() {
+        use crate::session::stats::Custom;
+        use crate::simulation::effects::Effect;
+
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::spear(Tier::Iron), 1));
+        for distance in [3., 4.] {
+            e.spawn(MobKind::Villager, s.player.pos + DVec3::X * distance);
+        }
+        e.ensure_mob_ids();
+        e.mobs[0].effects.add(Effect::Resistance, 0, 200);
+        e.mobs[0].effects.add(Effect::Absorption, 0, 200);
+        e.mobs[1].health = 1.;
+        s.start_draw(0, &w, &mut e).unwrap();
+        s.player.vel = DVec3::X * 6.;
+        for _ in 0..=weapons::spear::kinetic(Tier::Iron).delay_ticks {
+            s.tick_draw(0, true, &w, &mut e);
+        }
+        // Six damage each. The first resists 1.2, absorbs 4 and loses
+        // 0.8 health. The second can lose only the one point it had.
+        assert_eq!(s.stats.get(Custom::DamageDealtResisted), 12);
+        assert_eq!(s.stats.get(Custom::DamageDealtAbsorbed), 40);
+        assert_eq!(s.stats.get(Custom::DamageDealt), 18);
+        let previous = s.stats.clone();
+        s.player.vel = DVec3::X * 6.;
+        s.tick_draw(0, true, &w, &mut e);
+        assert_eq!(s.stats, previous);
+    }
+
+    #[test]
     fn a_charge_uses_the_dragons_motion_and_stabs_its_body_once() {
         use crate::entity::dragon::{Fight, MAX_HEALTH};
         use crate::session::events::{PlayerEvent, Trigger};
@@ -1221,6 +1257,7 @@ mod tests {
             };
             // Five damage on the parent goes through the body reduction.
             assert_eq!(dragon.health, MAX_HEALTH - (5. / 4. + 1.));
+            assert_eq!(s.stats.get(crate::session::stats::Custom::DamageDealt), 23);
             assert_eq!(s.inventory.get(0).unwrap().damage, 1);
             assert!(
                 s.events

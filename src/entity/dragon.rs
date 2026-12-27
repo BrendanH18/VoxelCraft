@@ -1751,6 +1751,16 @@ impl Blow {
         Self::new(damage, true, "player_attack")
     }
 
+    /// `Player.createAttackSource` reads the current stack on each stab.
+    /// An earlier contact may already have broken the spear.
+    pub(crate) fn stab(damage: f32, held: Option<crate::inventory::Stack>) -> Self {
+        if held.is_some_and(|stack| crate::weapons::is_spear(stack.item)) {
+            Self::melee(damage).of("spear")
+        } else {
+            Self::melee(damage)
+        }
+    }
+
     /// v1.0 gap Track 2d: a mob's hit (a spear stab): it lands, but only a
     /// player's or an explosion takes health.
     pub const fn mob(damage: f32) -> Self {

@@ -1201,6 +1201,7 @@ fn a_dragon_hurt_veto_prevents_spear_wear_and_allows_a_charge_retry() {
             let heard = p.heard();
             assert_eq!(names(&heard), ["before.entity.hurt"], "fight={in_fight}, charge={charge}");
             assert_eq!(heard[0]["type"], "minecraft:ender_dragon");
+            assert_eq!(heard[0]["cause"], "minecraft:spear");
             assert_eq!(health(&p), MAX_HEALTH);
             let s = &p.host.session;
             assert_eq!(s.inventory.get(0).unwrap().damage, 0);

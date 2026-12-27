@@ -1040,11 +1040,34 @@ impl PlayerSession {
 
     /// v1.3 Track 4 (PLY-03a): records `DAMAGE_DEALT`,
     /// `DAMAGE_DEALT_ABSORBED` and `DAMAGE_DEALT_RESISTED` in tenths.
-    fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resisted: f32) {
+    pub(super) fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resisted: f32) {
         let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
         self.stats.add(super::stats::Custom::DamageDealt, tenths(dealt));
         self.stats.add(super::stats::Custom::DamageDealtAbsorbed, tenths(absorbed));
         self.stats.add(super::stats::Custom::DamageDealtResisted, tenths(resisted));
+    }
+
+    /// Both a jab and a charge award the health actually lost on each
+    /// contact. LivingEntity records resistance and absorption even if
+    /// those two effects together prevent all health loss.
+    pub(super) fn stab_mob(
+        &mut self,
+        entities: &mut Entities,
+        index: usize,
+        stab: crate::entity::weapon_hits::Stab,
+        extra: f32,
+    ) -> Option<crate::entity::weapon_hits::Stabbed> {
+        let mob = &mut entities.mobs[index];
+        let before = (mob.health, mob.effects.absorption());
+        mob.last_resisted = 0.0;
+        let result = entities.stab_mob_with_knockback(index, stab, extra)?;
+        let mob = &mut entities.mobs[index];
+        self.record_damage_dealt(
+            before.0 - mob.health.max(0.0),
+            before.1 - mob.effects.absorption(),
+            std::mem::take(&mut mob.last_resisted),
+        );
+        Some(result)
     }
 
     /// Java 26.4.1 `PiercingWeapon.attack` collects all targets and the
@@ -1082,19 +1105,8 @@ impl PlayerSession {
                 strength,
                 owner: self.id,
             };
-            let before = entities.mobs[i].health;
-            let before_abs = entities.mobs[i].effects.absorption();
-            entities.mobs[i].last_resisted = 0.0;
-            let Some(out) = entities.stab_mob_with_knockback(i, stab, extra) else { continue };
+            let Some(out) = self.stab_mob(entities, i, stab, extra) else { continue };
             if out.affected {
-                let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
-                let after_abs = if out.killed.is_some() {
-                    0.0
-                } else {
-                    entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption())
-                };
-                let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
-                self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 hits = hits.saturating_add(1);
                 killed = killed.or(out.killed);
                 tool_broken = self.after_stab(slot, out.knocked, extra).or(tool_broken);
@@ -1114,7 +1126,8 @@ impl PlayerSession {
             }
             let held = self.inventory.get(slot);
             let damage = base + super::weapons::spear_bonus(held) * strength;
-            if entities.try_strike_as(hit, damage, self.id, self.mode.is_creative()).is_none() {
+            let blow = crate::entity::dragon::Blow::stab(damage, held);
+            if entities.try_strike_as(hit, blow, self.id, self.mode.is_creative()).is_none() {
                 continue;
             }
             hits = hits.saturating_add(1);
