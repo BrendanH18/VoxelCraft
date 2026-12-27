@@ -27,6 +27,7 @@ use voxelcraft::entity::{MobKind, motion};
 use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
+use voxelcraft::simulation::damage::{Cause, DamageTag, DamageType};
 
 #[cfg(test)]
 mod appearance_tests;
@@ -4849,29 +4850,6 @@ impl Game {
         })
     }
 
-    /// Whether the stab hurt the player. A mod refusing either the attack
-    /// or its damage cancels the whole contact, including its pushes.
-    fn spear_hit(
-        &mut self,
-        by: crate::entity::PlayerId,
-        target: &PlayerRef,
-        slot: usize,
-        damage: Option<f32>,
-        (origin, yaw): (DVec3, f32),
-        fire: f32,
-    ) -> Option<bool> {
-        if self.mods_refuse_attack(by, target, slot) {
-            return None;
-        }
-        let Some(amount) = damage else { return Some(false) };
-        let check = self.player(target)?.vitals.begin_hurt_check();
-        let (_, _, hurt) = self.hurt_player_ref(target, amount, (origin, yaw, 0.0), fire, by)?;
-        if !hurt && self.player(target)?.vitals.mod_refused_player_hit(check) {
-            return None;
-        }
-        Some(hurt)
-    }
-
     /// Java 26.4.1 `Player.stabAttack` calls `causeExtraKnockback` even
     /// when damage was blocked or on cooldown. Each facing push acts on
     /// the motion left by the last one, with the target's own resistance.
@@ -4926,10 +4904,9 @@ impl Game {
         Some(super::hands::broken_tool(session, broken, &mut self.world, &mut self.audio))
     }
 
-    /// The two kinds of stab share Player.stabAttack. A shield can start
-    /// a zero-damage hurt window: hurtServer credits the attacker but
-    /// returns false. Damage on cooldown does neither. A mod veto skips
-    /// even the facing pushes and dismount.
+    /// Resolve a Java 26.4.1 `Player.stabAttack` contact unless a mod
+    /// vetoes it. Return whether it affected the target and the Thorns
+    /// to apply after the facing pushes slow the attacker.
     fn apply_player_stab(
         &mut self,
         attacker: &PlayerRef,
@@ -4938,22 +4915,58 @@ impl Game {
         slot: usize,
         from: (DVec3, f32),
         stab: voxelcraft::session::combat::PlayerStab,
-    ) -> Option<bool> {
-        let victim = self.player(target)?;
-        let (id, hits) = (victim.id, victim.vitals.hits_landed());
-        let fresh = victim.vitals.cooling_down().is_none();
-        let hurt = self.spear_hit(by, target, slot, stab.damage, from, stab.fire)?;
-        let vitals = &self.player(target)?.vitals;
-        let landed = hurt || vitals.hits_landed() != hits;
-        if landed || (fresh && vitals.cooling_down() == Some(0.)) {
-            self.mobs.entities.note_player_hurt_by_player(id, by);
+    ) -> Option<(bool, [u8; 4])> {
+        if self.mods_refuse_attack(by, target, slot) {
+            return None;
         }
+        let victim = self.player(target)?;
+        let (id, health) = (victim.id, victim.vitals.health);
+        let hurt = if let Some(amount) = stab.damage {
+            let hits = victim.vitals.hits_landed();
+            let fresh = victim.vitals.cooling_down().is_none();
+            let check = victim.vitals.begin_hurt_check();
+            // ItemStack.getDamageSource reads the live hand. If an earlier
+            // target broke this spear, the empty hand uses player_attack.
+            let cause =
+                if self.player(attacker)?.inventory.get(slot).is_some_and(|s| voxelcraft::weapons::is_spear(s.item)) {
+                    Cause::new(DamageType::Spear, "was speared by a player")
+                } else {
+                    Cause::PLAYER_ATTACK
+                };
+            let (_, thorns, taken) = self.hurt_player_ref(target, amount, (from.0, from.1, 0.), cause, by)?;
+            let vitals = &self.player(target)?.vitals;
+            if !taken && vitals.mod_refused_player_hit(check) {
+                return None;
+            }
+            // A shield's zero-damage window credits the attacker but
+            // hurtServer returns false. Full Resistance still returns true.
+            let landed = taken || vitals.hits_landed() != hits;
+            if landed || (fresh && vitals.cooling_down() == Some(0.)) {
+                self.mobs.entities.note_player_hurt_by_player(id, by);
+            }
+            landed.then_some(thorns)
+        } else {
+            None
+        };
         let knocked = stab.pushes[0] > 0.0;
         if knocked {
             self.spear_pushes(attacker, target, from.1, stab.pushes);
         }
-        let dismounted = stab.dismount && self.dismount_player_ref(target);
-        Some(landed || knocked || dismounted)
+        let dismounted = stab.dismount
+            && voxelcraft::datapack::game_tags::spear_dismounts_player()
+            && self.dismount_player_ref(target);
+        let Some(thorns) = hurt else { return Some((knocked || dismounted, [0; 4])) };
+        let victim = self.player_mut(target)?;
+        if stab.fire > 0. {
+            victim.vitals.ignite(stab.fire);
+        }
+        // Player.damageStatsAndHearts uses health lost, after absorption,
+        // at the victim's position after stopRiding.
+        let dealt = health - victim.vitals.health;
+        let middle = victim.player.pos + DVec3::Y * (victim.player.collision_shape().height * 0.5);
+        self.player_mut(attacker)?.stats.add(Custom::DamageDealt, (dealt * 10.).round() as u32);
+        self.mobs.entities.particles.extend(crate::particles::damage_hearts(middle, dealt));
+        Some((true, thorns))
     }
 
     /// A jab reaches every eligible player along its segment. Even a
@@ -4971,13 +4984,15 @@ impl Game {
             let Some(me) = self.player(attacker) else { break };
             let stab = me.jab_contact(reach);
             let from = (reach.origin, reach.yaw);
-            if self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) != Some(true) {
+            let Some((true, thorns)) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab)
+            else {
                 continue;
-            }
+            };
             hit = true;
             if let Some(me) = self.player_mut(attacker) {
                 broken = me.jab_landed(reach, stab.pushes).or(broken);
             }
+            self.player_thorns(attacker, &who, thorns);
         }
         (hit, broken)
     }
@@ -5010,7 +5025,8 @@ impl Game {
                 continue;
             };
             let from = (reach.origin, reach.yaw);
-            let Some(landed) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) else {
+            let Some((landed, thorns)) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab)
+            else {
                 continue;
             };
             let Some(me) = self.player_mut(attacker) else { break };
@@ -5022,6 +5038,7 @@ impl Game {
                 if let Some(cue) = cue {
                     super::items::weapon_sound(&mut self.audio, cue, reach.origin);
                 }
+                self.player_thorns(attacker, &who, thorns);
             }
         }
         if let Some(me) = self.player_mut(attacker) {
@@ -5033,21 +5050,18 @@ impl Game {
     /// v1.1 Track 3: `stopRiding` for a player a charge's contact
     /// dismounted, as a mob's spear contact does (`PlayerDismount`).
     fn dismount_player_ref(&mut self, who: &PlayerRef) -> bool {
-        let id = match who {
-            PlayerRef::Host => crate::entity::PlayerId::HOST,
-            PlayerRef::Agent(name) => match self.agents.players.get(name) {
-                Some(b) => b.id,
-                None => return false,
-            },
-        };
         let Some(s) = self.player_mut(who) else { return false };
         if s.player.vehicle.take().is_none() {
             return false;
         }
+        let id = s.id;
         if let Some(pos) = self.mobs.entities.dismount(&self.world, id)
             && let Some(s) = self.player_mut(who)
         {
+            // ServerPlayer.teleportTo uses Relative.DELTA on dismount.
+            let motion = s.player.vel;
             s.set_down(pos);
+            s.player.vel = motion;
         }
         true
     }
@@ -5140,32 +5154,16 @@ impl Game {
             .map(|(_, who)| who)
     }
 
-    /// Armored PvP damage with Java's knockback (`hurtServer`'s push away from
-    /// `source` (the attacker's feet), then `extra` along Java yaw `yaw`) and fire;
-    /// returns where the target stands, its armor's Thorns levels and whether
-    /// the hit landed (Creative targets and hurt immunity refuse it) if it was found.
+    /// Apply armored PvP damage with the source's hurt push followed by
+    /// `extra` along the attacker's yaw. Return the target's position,
+    /// surviving Thorns levels and whether any damage reached absorption.
     fn hurt_player_ref(
         &mut self,
         target: &PlayerRef,
         amount: f32,
         (source, yaw, extra): (DVec3, f32, f32),
-        fire: f32,
+        cause: Cause,
         by: crate::entity::PlayerId,
-    ) -> Option<(DVec3, [u8; 4], bool)> {
-        self.hurt_player_breached(target, amount, (source, yaw, extra), fire, by, 0)
-    }
-
-    /// [`Game::hurt_player_ref`] by a weapon with Breach `breach` (a mace's,
-    /// v1.1 Track 3): `CombatRules.getDamageAfterAbsorb` lowers the target's
-    /// armor by the weapon's `armor_effectiveness`, as on mobs.
-    fn hurt_player_breached(
-        &mut self,
-        target: &PlayerRef,
-        amount: f32,
-        (source, yaw, extra): (DVec3, f32, f32),
-        fire: f32,
-        by: crate::entity::PlayerId,
-        breach: u8,
     ) -> Option<(DVec3, [u8; 4], bool)> {
         // v1.5 Track 2: `canHarmPlayer`: a teammate's hit is refused unless
         // the team allows friendly fire (no push, no Thorns, no sweep).
@@ -5174,9 +5172,15 @@ impl Game {
             return Some((s.player.pos, [0; 4], false));
         }
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
-        let owner = Some(crate::entity::trident::Owner::Player(by));
-        let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner).with_breach(breach);
-        let hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
+        let cause = cause.by(Some(crate::entity::trident::Owner::Player(by)));
+        let mut hit = knockback::Hit::melee(source, self.player(target)?.player.pos, yaw, extra);
+        // A spear is in #no_knockback. Keep the source direction for
+        // Agent::hurt_knocked's shield check without a default shove.
+        if cause.is(DamageTag::NoKnockback)
+            && let Some(push) = &mut hit.pushes[0]
+        {
+            push.strength = 0.;
+        }
         let landed = match target {
             PlayerRef::Host => {
                 let toward = source - self.session.player.pos;
@@ -5192,12 +5196,37 @@ impl Game {
                 bot.agent.hurt_knocked(amount, cause, &hit, &mut self.mobs.entities) > 0.0
             }
         };
-        let s = self.player_mut(target)?;
-        // Fire Aspect is a post-attack effect, so only a hit that lands sets fire.
-        if landed && fire > 0.0 {
-            s.vitals.ignite(fire);
-        }
+        let s = self.player(target)?;
         Some((s.player.pos, crate::entity::Target::thorns_of(&s.inventory.armor), landed))
+    }
+
+    /// `doPostAttackEffectsWithItemSource` rolls each surviving Thorns piece
+    /// once. The reflected hit is damage only, so it cannot trigger Thorns
+    /// again. The triggering piece also takes two uses (thorns.json).
+    fn player_thorns(&mut self, attacker: &PlayerRef, target: &PlayerRef, levels: [u8; 4]) {
+        for (slot, level) in levels.into_iter().enumerate() {
+            if level == 0 || !self.mobs.entities.roll_chance(0.15 * f32::from(level)) {
+                continue;
+            }
+            let Some(wearer) = self.player(target) else { return };
+            let (by, at) = (wearer.id, wearer.player.pos);
+            let back = self.mobs.entities.roll_range(1., 5.);
+            self.hurt_player_ref(attacker, back, (at, 0., 0.), Cause::THORNS, by);
+            let Some(wearer) = self.player_mut(target) else { return };
+            if wearer.mode.is_creative() {
+                continue;
+            }
+            let Some(piece) = &mut wearer.inventory.armor[slot] else { continue };
+            let Some(max) = piece.durability() else { continue };
+            let wear = (0..2).filter(|_| crate::enchant::wears(piece.enchants, true, crate::enchant::roll())).count();
+            piece.damage = piece.damage.saturating_add(wear as u16);
+            if piece.damage >= max {
+                let item = piece.item;
+                wearer.inventory.armor[slot] = None;
+                wearer.record(voxelcraft::session::events::PlayerEvent::Broke(item));
+                self.audio.play_event(voxelcraft::event_cues::Cue::ItemBreak, Some(at), None);
+            }
+        }
     }
 
     /// v1.0 second gap round R3: the players a sweep round a mob or vehicle
@@ -5241,7 +5270,7 @@ impl Game {
             .collect();
         for other in near {
             let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
-            self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
+            self.hurt_player_ref(&other, swept, push, Cause::PLAYER_ATTACK, attacker_id);
         }
     }
 
@@ -5301,13 +5330,16 @@ impl Game {
             t.axe_incoming(disables);
         }
         let attacker_id = self.player(attacker).map_or(crate::entity::PlayerId::HOST, |s| s.id);
-        let target_id = self.player(&target).map_or(crate::entity::PlayerId::HOST, |s| s.id);
         // v1.1 Track 3: the mace's Breach lowers the target's armor.
         let breach = if mace { enchants.level(crate::enchant::Enchantment::Breach) } else { 0 };
         let health = self.player(&target).map_or(0.0, |s| s.vitals.health);
-        let hurt = self.hurt_player_breached(&target, damage, (attacker_pos, yaw, extra), fire, attacker_id, breach);
+        let cause = Cause::PLAYER_ATTACK.with_breach(breach);
+        let hurt = self.hurt_player_ref(&target, damage, (attacker_pos, yaw, extra), cause, attacker_id);
         if let Some(t) = self.player_mut(&target) {
             t.axe_incoming(0.0);
+            if fire > 0.0 && hurt.is_some_and(|(_, _, landed)| landed) {
+                t.vitals.ignite(fire);
+            }
         }
         let Some((at, thorns, landed)) = hurt else {
             return true;
@@ -5364,7 +5396,7 @@ impl Game {
                 .collect();
             for other in near {
                 let push = (attacker_pos, yaw, knockback::SWEEP_STRENGTH as f32);
-                self.hurt_player_ref(&other, swept, push, 0.0, attacker_id);
+                self.hurt_player_ref(&other, swept, push, Cause::PLAYER_ATTACK, attacker_id);
             }
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
@@ -5406,25 +5438,7 @@ impl Game {
         for sound in knockback::attack_sounds(strong, sprint_knockback, critical, sweep, landed) {
             self.mobs.entities.combat_sound(voxelcraft::combat_cues::Cue::attack(sound), attacker_pos);
         }
-        // Thorns: each piece 15% per level to hit back for 1-5.
-        for level in thorns.into_iter().filter(|&l| l > 0) {
-            if self.mobs.entities.roll_chance(0.15 * level as f32) {
-                let back = self.mobs.entities.roll_range(1.0, 5.0);
-                // v1.0 gap Track 8f: "while trying to hurt" the wearer, by name.
-                let owner = Some(crate::entity::trident::Owner::Player(target_id));
-                let thorns = voxelcraft::simulation::damage::Cause::THORNS.by(owner);
-                match attacker {
-                    PlayerRef::Host => {
-                        self.damage_player_armored(back, thorns);
-                    }
-                    PlayerRef::Agent(name) => {
-                        if let Some(bot) = self.agents.players.get_mut(name) {
-                            bot.agent.hurt(back, thorns, DVec3::ZERO, &mut self.mobs.entities);
-                        }
-                    }
-                }
-            }
-        }
+        self.player_thorns(attacker, &target, thorns);
         if let Some(me) = self.player_mut(attacker) {
             me.count_hit(held);
         }

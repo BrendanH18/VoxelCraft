@@ -789,6 +789,24 @@ impl Play {
         }
     }
 
+    fn seat_thorns(&mut self) {
+        let mut helmet = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Leather), 1);
+        helmet.enchants = helmet.enchants.with(voxelcraft::enchant::Enchantment::Thorns, 7);
+        self.session(Who::Seat).inventory.armor[0] = Some(helmet);
+    }
+
+    fn ready_rider_charge(&mut self) -> (crate::entity::PlayerId, u32) {
+        use voxelcraft::entity::minecart::CartKind;
+        self.ready_spear();
+        let seat = self.session(Who::Seat);
+        let (rider, at) = (seat.id, seat.player.pos);
+        let cart = self.host.mobs.entities.spawn_cart(CartKind::Rideable, at);
+        self.host.mobs.entities.cart_mut(cart).unwrap().rider = Some(rider);
+        self.session(Who::Seat).player.vehicle = Some(cart);
+        self.host.session.player.vel = DVec3::X * 12.;
+        (rider, cart)
+    }
+
     #[track_caller]
     fn check_spared(&mut self) {
         assert_eq!(self.session(Who::Seat).player.vel, DVec3::ZERO);
@@ -797,6 +815,7 @@ impl Play {
         assert_eq!(s.player.vel, DVec3::X * 6.0);
         assert_eq!(s.inventory.get(0).unwrap().damage, 0);
         assert_eq!(s.vitals.hunger.exhaustion, 0.0);
+        assert_eq!(s.stats.get(Custom::DamageDealt), 0);
     }
 }
 
@@ -828,6 +847,67 @@ fn resisted_spear_hits_wear_armor_only_by_the_amount_that_landed() {
             assert_eq!(s.inventory.armor[1].unwrap().damage, damage, "{who:?}");
         }
     }
+}
+
+#[test]
+fn a_vetoed_spear_charge_leaves_the_rider_in_place_until_one_accepted_contact() {
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    for veto in ["before.player.attack", "before.entity.hurt"] {
+        let mut p = Play::new("spear-rider", events.clone(), &[veto]);
+        let (rider, cart) = p.ready_rider_charge();
+        // Both players have Thorns. Reflected damage must not reflect again.
+        p.seat_thorns();
+        p.host.session.inventory.armor[0] = p.session(Who::Seat).inventory.armor[0];
+        p.start_charge();
+        let asked = ["before.player.attack", "before.entity.hurt"];
+        assert_eq!(names(&p.heard()), &asked[..if veto == asked[0] { 1 } else { 2 }]);
+        assert_eq!(p.host.mobs.entities.claim_rider(rider), Some(cart));
+        assert_eq!(p.session(Who::Seat).player.vehicle, Some(cart));
+        assert_eq!(p.session(Who::Seat).player.vel, DVec3::ZERO);
+        assert_eq!(p.session(Who::Seat).inventory.armor[0].unwrap().damage, 0);
+        assert_eq!(p.host.session.stats.get(Custom::DamageDealt), 0);
+        assert_eq!(p.host.session.vitals.health, 20.);
+        assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 0);
+
+        p.allow(veto);
+        p.charge_tick();
+        let heard = p.heard();
+        assert_eq!(
+            names(&heard),
+            ["before.player.attack", "before.entity.hurt", "before.entity.hurt", "entity.hurt", "entity.hurt"]
+        );
+        assert_eq!((&heard[1]["cause"], &heard[1]["attacker"]), (&json!("minecraft:spear"), &Who::Host.uuid()));
+        assert_eq!((&heard[2]["cause"], &heard[2]["attacker"]), (&json!("minecraft:thorns"), &Who::Seat.uuid()));
+        assert_eq!(p.host.mobs.entities.claim_rider(rider), None);
+        assert_eq!(p.session(Who::Seat).player.vehicle, None);
+        assert!((p.session(Who::Seat).player.vel.x - 8.).abs() < 1e-6);
+        assert_eq!(p.host.session.vitals.hits_landed(), 1);
+        assert_eq!(p.host.session.inventory.armor[0].unwrap().damage, 1);
+        let dealt = 20. - p.session(Who::Seat).vitals.health;
+        assert_eq!(p.host.session.stats.get(Custom::DamageDealt), (dealt * 10.).round() as u32);
+        assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
+    }
+}
+
+#[test]
+fn a_shield_blocks_spear_damage_and_thorns_but_the_charge_can_still_dismount() {
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    let mut p = Play::new("spear-blocked-rider", events, &[]);
+    let (rider, _) = p.ready_rider_charge();
+    p.block_spear(Stack::new(Item::SHIELD, 1));
+    p.seat_thorns();
+    p.start_charge();
+    assert_eq!(names(&p.heard()), ["before.player.attack", "before.entity.hurt"]);
+    assert_eq!(p.host.mobs.entities.claim_rider(rider), None);
+    let seat = p.session(Who::Seat);
+    assert!(seat.stats.get(Custom::DamageBlockedByShield) > 0);
+    assert_eq!(seat.vitals.health, 20.);
+    assert_eq!(seat.inventory.armor[0].unwrap().damage, 0);
+    assert_eq!(seat.player.vehicle, None);
+    assert!((seat.player.vel.x - 8.).abs() < 1e-6);
+    assert_eq!(p.host.session.vitals.health, 20.);
+    assert_eq!(p.host.session.stats.get(Custom::DamageDealt), 0);
+    assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
 }
 
 #[test]
@@ -934,6 +1014,7 @@ fn a_spear_veto_on_the_damage_left_after_a_partial_block_cancels_the_push() {
     assert_eq!(names(&heard), ["before.player.attack", "before.entity.hurt", "before.entity.hurt", "entity.hurt"]);
     assert_eq!(heard[3]["dealt"], 1.0);
     assert_eq!(p.session(Who::Seat).vitals.health, 19.0);
+    assert_eq!(p.host.session.stats.get(Custom::DamageDealt), 10);
     assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
 }
 
@@ -949,6 +1030,7 @@ fn a_spear_push_on_hurt_cooldown_ignores_an_earlier_veto_of_the_same_amount() {
     p.host.mods.server.set_applying(false);
     p.heard();
     p.block_spear(Stack::new(Item::SHIELD, 1));
+    p.seat_thorns();
     p.jab();
     assert_eq!(names(&p.heard()), ["before.player.attack", "before.entity.hurt"]);
     p.check_spared();
@@ -959,6 +1041,9 @@ fn a_spear_push_on_hurt_cooldown_ignores_an_earlier_veto_of_the_same_amount() {
     let target = p.session(Who::Seat);
     assert_eq!(target.vitals.health, 17.0);
     assert!((target.player.vel.x - 8.0).abs() < 1e-6, "the facing push still lands");
+    assert_eq!(target.inventory.armor[0].unwrap().damage, 0);
+    assert_eq!(p.host.session.vitals.health, 20.);
+    assert_eq!(p.host.session.stats.get(Custom::DamageDealt), 0);
     assert!(!p.host.session.player.sprinting);
     assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
 }
@@ -1078,6 +1163,7 @@ fn a_push_only_spear_charge_and_an_interaction_retry_after_an_attack_veto() {
     let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
     let mut p = Play::new("spear-push", events, &["before.player.attack", "before.entity.hurt"]);
     p.ready_spear();
+    p.seat_thorns();
     // At matching speed the charge pushes without attempting damage.
     p.session(Who::Seat).player.vel = DVec3::X * 6.0;
     let at = p.feet(Who::Host) + DVec3::new(3., 1., 0.);
@@ -1095,6 +1181,8 @@ fn a_push_only_spear_charge_and_an_interaction_retry_after_an_attack_veto() {
     assert!(p.host.mobs.entities.displays[0].interaction().unwrap().attack.is_some());
     assert!((p.session(Who::Seat).player.vel.x - 11.0).abs() < 1e-6);
     assert_eq!(p.session(Who::Seat).vitals.health, 20.0);
+    assert_eq!(p.session(Who::Seat).inventory.armor[0].unwrap().damage, 0);
+    assert_eq!(p.host.session.stats.get(Custom::DamageDealt), 0);
     assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
 }
 

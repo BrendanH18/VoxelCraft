@@ -498,6 +498,7 @@ fn alex(host: &mut Game) -> &mut voxelcraft::session::PlayerSession {
 #[test]
 fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     use crate::app::keys::Action;
+    use crate::item::{ArmorMaterial, ArmorPiece};
     use voxelcraft::enchant::Enchantment;
     use voxelcraft::session::hands::SHIELD_DELAY;
     use voxelcraft::weapons::Cue;
@@ -511,6 +512,9 @@ fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     host.session.player.yaw = std::f32::consts::PI;
     host.body.actions.selected = 0;
     host.session.inventory.slots[0] = Some(Stack::new(Item::SHIELD, 1));
+    let mut helmet = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Leather), 1);
+    helmet.enchants = helmet.enchants.with(Enchantment::Thorns, 7);
+    host.session.inventory.armor[0] = Some(helmet);
     assert!(host.session.start_blocking(0, &host.world));
     for _ in 0..SHIELD_DELAY {
         host.session.tick_blocking(0, true);
@@ -545,8 +549,11 @@ fn a_guests_spear_still_pushes_a_blocking_host_and_stops_the_guest_sprinting() {
     assert_eq!(host.session.vitals.health, 20.0);
     assert!(!host.session.vitals.burning());
     assert_eq!(host.session.stats.get(Custom::DamageBlockedByShield), 30);
+    assert_eq!(host.session.inventory.armor[0], Some(helmet));
     assert!((host.session.player.vel.x - 8.0).abs() < 1e-6, "only the fixed facing push");
     let a = &host.agents.players[GUEST].agent;
+    assert_eq!(a.vitals.health, 20., "a fully blocked stab cannot trigger Thorns");
+    assert_eq!(a.stats.get(Custom::DamageDealt), 0);
     assert!(a.inventory.get(0).is_none(), "even a blocked stab spends the last use");
     assert_eq!(a.player.vel, DVec3::X * 3.0);
     assert!(!a.player.sprinting && !a.movement_input().sprint);
@@ -608,6 +615,7 @@ fn a_guests_attack_click_during_spear_use_cannot_add_a_jab_to_the_charge_tick() 
     assert_eq!(a.session.attack_strength(0, 0.), 1.);
     assert!((a.player.vel.x - 3.6).abs() < 1e-6);
     assert_eq!(host.session.vitals.health, 15., "only 1 + floor(6 × 0.7)");
+    assert_eq!(a.stats.get(Custom::DamageDealt), 50);
     send(&mut host, &mut guest);
     let sounds: Vec<_> = ear
         .heard()

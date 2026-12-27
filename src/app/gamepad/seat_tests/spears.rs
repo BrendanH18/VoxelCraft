@@ -1,10 +1,11 @@
 //! Spear contacts through the host's mouse and a controller's triggers.
 use super::*;
 use crate::audio::Sound;
-use crate::item::Tier;
+use crate::item::{ArmorMaterial, ArmorPiece, Tier};
 use voxelcraft::{
     enchant::Enchantment,
     entity::attributes,
+    session::stats::Custom,
     weapons::{self, Cue},
 };
 
@@ -49,6 +50,13 @@ fn worn_spear(uses: u16) -> Stack {
 
 fn heard(c: &Couch, sound: Sound) -> usize {
     c.audio.tap.as_ref().unwrap().iter().filter(|event| event.0 == sound).count()
+}
+
+fn thorns() -> Stack {
+    let mut helmet = Stack::new(Item::armor(ArmorPiece::Helmet, ArmorMaterial::Leather), 1);
+    // A command-level enchantment makes the 15% per level roll certain.
+    helmet.enchants = helmet.enchants.with(Enchantment::Thorns, 7);
+    helmet
 }
 
 #[test]
@@ -103,6 +111,7 @@ fn only_the_first_player_stab_gets_the_spears_last_use() {
     let mut hits = victims.map(|a| (a.vitals.health, a.vitals.burning()));
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
     assert_eq!(hits, [(15., true), (17., false)]);
+    assert_eq!(c.session.stats.get(Custom::DamageDealt), 80);
     assert!((c.session.player.vel.x - RUN.x * 0.6_f64.powi(3)).abs() < 1e-6);
     assert_eq!(c.session.inventory.take_broken(), [spear.item]);
     assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
@@ -128,13 +137,13 @@ fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     c.attack_button(true);
     let target = c.session();
     assert_eq!(target.vitals.health, 17.0);
-    // Java 26.4.1 Player.stabAttack. Half resistance leaves 4, 4 and 7.5
-    // blocks/s. Each push halves the previous motion and Y caps at 8.
-    assert!(target.player.vel.abs_diff_eq(DVec3::new(11.0, 8.0, -1.0), 1e-6), "{:?}", target.player.vel);
+    // Java 26.4.1: #no_knockback excludes the default hurt push for a spear.
+    // Half resistance leaves the two facing pushes at 4 and 7.5 blocks/s.
+    assert!(target.player.vel.abs_diff_eq(DVec3::new(10.5, 8.0, -2.0), 1e-6), "{:?}", target.player.vel);
     // The same jab pierces a second player outside ordinary melee reach.
     let far = &c.agents.players[&second].agent;
     assert_eq!(far.vitals.health, 17.0);
-    assert!((far.player.vel.x - 21.0).abs() < 1e-6, "{:?}", far.player.vel);
+    assert!((far.player.vel.x - 19.0).abs() < 1e-6, "{:?}", far.player.vel);
     let slowed = DVec3::new(6.0 * 0.36 * 0.36, -1.0, 2.0 * 0.36 * 0.36);
     let lunge = DVec3::X * (f64::from(0.458_f32) * 20.0);
     assert!(c.session.player.vel.abs_diff_eq(slowed + lunge, 1e-6), "{:?}", c.session.player.vel);
@@ -142,6 +151,61 @@ fn a_spear_jab_inside_melee_reach_pushes_in_order_then_lunges() {
     assert_eq!(c.session.inventory.get(0).unwrap().damage, 3, "two stabs and one Lunge");
     assert_eq!(heard(&c, Sound::Weapon(Cue::SpearHit)), 1);
     assert_eq!(heard(&c, Sound::Weapon(Cue::Lunge1)), 1);
+}
+
+#[test]
+fn a_spear_jab_counts_only_health_lost_but_an_absorbed_or_resisted_hit_still_triggers_thorns() {
+    use voxelcraft::simulation::effects::Effect;
+    for effect in [Effect::Absorption, Effect::Resistance] {
+        let mut c = arena("jab-thorns");
+        let mut spear = Stack::new(weapons::spear(Tier::Iron), 1);
+        spear.enchants = spear.enchants.with(Enchantment::FireAspect, 1);
+        ready(&mut c.session, spear);
+        let target = c.session();
+        target.inventory.armor[0] = Some(thorns());
+        target.vitals.apply_effect(effect, 4, 200);
+        c.attack_button(true);
+        let target = c.session();
+        assert_eq!(target.vitals.health, 20.);
+        assert_eq!(target.vitals.hits_landed(), 1);
+        assert!(target.vitals.burning());
+        assert_eq!(c.session.vitals.hits_landed(), 1);
+        assert!((15.0..=19.0).contains(&c.session.vitals.health));
+        for stat in [Custom::DamageDealt, Custom::DamageDealtAbsorbed, Custom::DamageDealtResisted] {
+            assert_eq!(c.session.stats.get(stat), 0, "{stat:?}");
+        }
+        assert_eq!(c.session.inventory.get(0).unwrap().damage, 1);
+    }
+
+    let mut c = arena("jab-partial-absorption");
+    ready(&mut c.session, Stack::new(weapons::spear(Tier::Iron), 1));
+    c.session().vitals.apply_effect(Effect::Absorption, 0, 200);
+    c.session().vitals.effects.set_absorption(1.25);
+    c.attack_button(true);
+    assert_eq!(c.session().vitals.health, 18.25);
+    assert_eq!(c.session.stats.get(Custom::DamageDealt), 18, "round the 1.75 health lost to tenths");
+    assert_eq!(c.session.stats.get(Custom::DamageDealtAbsorbed), 0);
+    assert_eq!(c.session().stats.get(Custom::DamageAbsorbed), 13);
+}
+
+#[test]
+fn only_armor_that_survives_the_spear_hit_can_hit_back_and_break_from_thorns() {
+    use voxelcraft::session::stats::{Type, registry};
+    for remaining in [1, 3] {
+        let mut c = arena("jab-thorns-break");
+        ready(&mut c.session, Stack::new(weapons::spear(Tier::Iron), 1));
+        let mut helmet = thorns();
+        helmet.damage = helmet.durability().unwrap() - remaining;
+        c.session().inventory.armor[0] = Some(helmet);
+        c.attack_button(true);
+        assert_eq!(c.session.vitals.hits_landed(), u32::from(remaining == 3));
+        let name = c.name.clone();
+        let game = &mut *c;
+        let target = &mut game.agents.players.get_mut(&name).unwrap().agent.session;
+        assert_eq!(target.inventory.armor[0], None);
+        target.settle_deeds(&mut game.mobs.entities);
+        assert_eq!(target.stats.counted(Type::Broken, registry().item(helmet.item).unwrap()), 1);
+    }
 }
 
 fn running_seat(c: &mut Couch) {
@@ -312,7 +376,7 @@ fn a_controller_spear_charge_distinguishes_a_push_from_damage() {
         check_sprint(&c, !pushes);
         // At matching speed the spear only pushes. At 5 it only hurts.
         assert_eq!(c.session.vitals.health < 20.0, !pushes);
-        let x = if pushes { (6.0 / 2.0 + 8.0) / 2.0 + 15.0 } else { 8.0 };
+        let x = if pushes { (6.0 / 2.0 + 8.0) / 2.0 + 15.0 } else { 0.0 };
         assert!((c.session.player.vel.x - x).abs() < 1e-6, "{:?}", c.session.player.vel);
         let expected = if pushes { DVec3::new(6.0 * 0.36, -1.0, 2.0 * 0.36) } else { RUN.with_x(speed) };
         assert!(c.session().player.vel.abs_diff_eq(expected, 1e-9));
@@ -321,6 +385,60 @@ fn a_controller_spear_charge_distinguishes_a_push_from_damage() {
         c.drive_pads(0.05);
         assert_eq!(c.session.player.vel, before, "contact cooldown");
         assert!(c.session().player.vel.abs_diff_eq(expected, 1e-9));
+    }
+}
+
+#[test]
+fn a_controller_spear_charge_keeps_the_riders_motion_and_respects_the_dismount_tag() {
+    use voxelcraft::{datapack::active, entity::minecart::CartKind, particles};
+    if !crate::app::isolated_pack_test() {
+        return;
+    }
+    for protected in [false, true] {
+        let mut c = arena("charge-dismount");
+        running_seat(&mut c);
+        if protected {
+            let mut pack = active::Remote::default();
+            pack.set_tags(&json!({"entity_type": {"cannot_be_dismounted_by_item_usage": ["interaction", "player"]}}));
+            pack.install();
+        }
+        let at = c.session.player.pos;
+        let cart = c.mobs.entities.spawn_cart(CartKind::Rideable, at);
+        c.mobs.entities.cart_mut(cart).unwrap().rider = Some(PlayerId::HOST);
+        c.session.player.vehicle = Some(cart);
+        c.session.player.on_ground = false;
+        c.session.player.vel = DVec3::new(4., -2., -6.);
+        c.session.inventory.armor[0] = Some(thorns());
+        c.session().player.vel.x = 15.;
+        c.press_pad(false, true);
+        for _ in 0..=weapons::spear::kinetic(Tier::Wood).delay_ticks {
+            c.drive_pads(0.05);
+        }
+        let expected = protected.then_some(cart);
+        assert_eq!(c.session.player.vehicle, expected);
+        assert_eq!(c.mobs.entities.claim_rider(PlayerId::HOST), expected);
+        assert_eq!(c.session.player.pos == at, protected);
+        assert!(c.session.player.vel.abs_diff_eq(DVec3::new(10., -2., -3.), 1e-6), "{:?}", c.session.player.vel);
+        let dealt = 20. - c.session.vitals.health;
+        assert!(dealt > 10.);
+        assert_eq!(c.session().stats.get(Custom::DamageDealt), (dealt * 10.).round() as u32);
+        let bursts: Vec<_> = c
+            .mobs
+            .entities
+            .particles
+            .drain()
+            .filter_map(|p| match p {
+                particles::Request::Burst(b) if b.kind == particles::Kind::DamageIndicator => Some((b.pos, b.count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bursts, [(c.session.player.pos + DVec3::Y * f64::from(0.9_f32), 5)]);
+        assert_eq!(c.session().vitals.hits_landed(), 1, "Thorns on the attacking seat");
+        assert_eq!(c.session.inventory.armor[0].unwrap().damage, 4, "two for the hit and two for Thorns");
+        c.drive_pads(0.05);
+        assert_eq!(c.session().inventory.get(0).unwrap().damage, 1);
+        assert_eq!(c.session().stats.get(Custom::DamageDealt), (dealt * 10.).round() as u32);
+        assert_eq!(c.session.inventory.armor[0].unwrap().damage, 4);
     }
 }
 
