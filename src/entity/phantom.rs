@@ -1,4 +1,4 @@
-//! PhantomSpawner and phantom flight, based on the pinned 26.3 classes.
+//! PhantomSpawner and phantom flight, originally based on Java 26.3.
 use super::mob::selector::{self, Host, MOVE, Selector, Spec, reduced, spec};
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng, Target};
 use crate::{physics, world::terrain::Dimension};
@@ -173,9 +173,9 @@ impl Entities {
             }
             for t in c.players.iter().filter(|t| !t.spectator) {
                 let cell = t.pos.floor().as_ivec3();
-                // `Level.canSeeSky`: above the WORLD_SURFACE heightmap, so glass
-                // roofs block phantoms although they pass full skylight.
-                if cell.y < w.sea_level() || !w.world_surface(cell.x, cell.z).is_some_and(|top| cell.y > top) {
+                // Java 26.4.1 `PhantomSpawner.tick` calls `BlockAndLightGetter.canSeeSky`
+                // at the player's feet. Ordinary glass lets full skylight through.
+                if cell.y < w.sea_level() || w.sky_light_level(cell) != Some(15) {
                     continue;
                 }
                 let local = self.local_difficulty_at(t.pos);
@@ -591,15 +591,6 @@ mod tests {
             e.mobs.clear();
         }
         assert_eq!(max, 4);
-        // `canSeeSky` uses WORLD_SURFACE: a glass roof passes skylight but
-        // still keeps phantoms away.
-        let mut roofed = Grid::flat(64);
-        roofed.set(glam::IVec3::new(0, 90, 0), crate::world::block::Block::GLASS);
-        for _ in 0..100 {
-            e.phantom_next = 0;
-            e.spawn_phantoms(0.05, &roofed, &context(i32::MAX as u32));
-        }
-        assert!(e.mobs.is_empty(), "no phantoms under a glass roof");
         e.phantom_spawning = false;
         e.phantom_next = 300;
         for _ in 0..40 {
@@ -608,6 +599,38 @@ mod tests {
         assert_eq!(e.phantom_next, 300);
         assert!(e.mobs.is_empty());
     }
+
+    #[test]
+    fn phantom_spawner_requires_full_skylight_at_the_player() {
+        use crate::world::{World, block::Block, lighting::flat_test_world, stone_blocks::TINTED_GLASS};
+        use glam::IVec2;
+
+        // Grid ignores roof edits for skylight. Load the full neighbourhood
+        // for World::sky_light and replay the same spawn roll under each roof.
+        let mut w = flat_test_world((-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec2::new(x, z))), 63);
+        let c = context(i32::MAX as u32);
+        let cell = c.players[0].pos.floor().as_ivec3();
+        let roof = cell + glam::IVec3::Y * 10;
+        let spawns = |world: &World| {
+            let mut e = Entities::new(17);
+            e.difficulty = Difficulty::Hard;
+            e.clock_time = 2_000_000;
+            e.spawn_phantoms(0.05, world, &c);
+            !e.mobs.is_empty()
+        };
+        for (block, sky, expected) in [(Block::STONE, 14, false), (TINTED_GLASS, 14, false), (Block::GLASS, 15, true)] {
+            assert!(w.set_block(roof, block));
+            assert_eq!(w.world_surface(cell.x, cell.z), Some(roof.y));
+            assert_eq!(w.sky_light(cell), Some(sky), "{block:?}");
+            assert_eq!(spawns(&w), expected, "{block:?}");
+        }
+
+        // The entire spawn range remains loaded, but the skylight is unknown.
+        w.unload_test_column(IVec2::ONE);
+        assert_eq!(w.sky_light(cell), None);
+        assert!(!spawns(&w));
+    }
+
     #[test]
     fn rest_clock_advances_per_tick_and_sleep_resets_it() {
         let mut s = PlayerSession::new(PlayerId(8), DVec3::ZERO);
