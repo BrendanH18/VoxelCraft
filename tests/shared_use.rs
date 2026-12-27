@@ -452,10 +452,25 @@ fn pick_block_reports_the_hotbar_slot_without_changing_anything() {
     let (w, mut s, _) = scene(None);
     s.inventory.slots[4] = Some(Stack::new(Item::from_block(Block::STONE), 7));
     let before = s.inventory.clone();
-    assert_eq!(s.pick_hotbar_slot(&w), Some(4), "the wall is stone");
+    assert_eq!(s.pick_hotbar_slot(0, &w), Some(4), "the wall is stone");
+    assert_eq!(s.pick_hotbar_slot(9, &w), None, "invalid selected slot");
     assert_eq!(s.inventory.slots, before.slots, "read-only");
-    s.inventory.slots[4] = None;
-    assert_eq!(s.pick_hotbar_slot(&w), None, "not in the hotbar");
+    s.inventory.slots.swap(4, 9);
+    assert_eq!(s.pick_hotbar_slot(0, &w), None, "not in the hotbar");
+}
+
+#[test]
+fn pick_block_cannot_swap_inventory_stacks_while_asleep_or_dead() {
+    let (w, mut s, _) = scene(Some(Item::STICK));
+    s.inventory.slots[12] = Some(Stack::new(Block::STONE, 7));
+    let before = s.inventory.clone();
+    s.sleeping = Some(0.);
+    assert_eq!(s.pick_block(0, &w), None);
+    s.sleeping = None;
+    s.vitals.damage(100., "test", false);
+    assert!(s.vitals.is_dead());
+    assert_eq!(s.pick_block(0, &w), None);
+    assert_eq!(s.inventory, before);
 }
 
 /// v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: shears set a weeping or

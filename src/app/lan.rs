@@ -296,6 +296,19 @@ impl Peer {
         self.show(json!(["look", yaw, pitch]));
     }
 
+    fn apply_aim(&mut self, agent: &mut Agent, input: Input) {
+        let player = &mut agent.session.player;
+        // Keep the respawn angle until the client has seen it, including
+        // when a pick arrives before the first tick after an instant respawn.
+        let respawns = agent.session.respawns;
+        if self.respawns.is_some_and(|seen| seen != respawns) {
+            self.look_override = Some((player.yaw, player.pitch, Instant::now()));
+        }
+        self.respawns = Some(respawns);
+        (player.yaw, player.pitch) = peer_look(&mut self.look_override, &input);
+        agent.selected = usize::from(input.selected);
+    }
+
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
         let slot = if offhand { voxelcraft::session::books::OFFHAND_SLOT } else { agent.selected };
         self.inventory.held_matches(slot, &agent.session.inventory)
@@ -2168,12 +2181,20 @@ impl Game {
                 });
             }
             "pick" => {
-                let name = peer.profile.clone().unwrap_or_default();
-                if let Some(bot) = self.agents.players.get_mut(&name) {
+                if !peer.open
+                    && let Some(bot) = peer.profile.as_ref().and_then(|name| self.agents.players.get_mut(name))
+                {
                     use voxelcraft::session::interact::Pick;
+                    // A turn or hotbar key just before the click may not have
+                    // reached drive_lan yet. Movement still waits for the tick.
+                    if peer.input.sequence > peer.applied {
+                        peer.apply_aim(&mut bot.agent, peer.input);
+                    }
                     match bot.agent.session.pick_block(bot.agent.selected, &self.world) {
                         Some(Pick::Select(i)) => {
                             bot.agent.selected = i;
+                            // Don't let that pre-click input undo the pick.
+                            peer.input.selected = i as u8;
                             if peer.body.actions.select(i) {
                                 bot.agent.session.cancel_consumption();
                             }
@@ -2594,18 +2615,7 @@ impl Game {
             } else {
                 Input { sequence: peer.input.sequence, ..Default::default() }
             };
-            // Every respawn path (the respawn command, `doImmediateRespawn`)
-            // counts on the session; hold the angle it chose.
-            let respawns = bot.agent.session.respawns;
-            if peer.respawns.is_some_and(|seen| seen != respawns) {
-                let player = &bot.agent.session.player;
-                peer.look_override = Some((player.yaw, player.pitch, Instant::now()));
-            }
-            peer.respawns = Some(respawns);
-            let (yaw, pitch) = peer_look(&mut peer.look_override, &input);
-            bot.agent.session.player.yaw = yaw;
-            bot.agent.session.player.pitch = pitch;
-            bot.agent.selected = input.selected as usize;
+            peer.apply_aim(&mut bot.agent, input);
             bot.agent.session.player.flying = bot.agent.session.player.can_fly && input.buttons & 32 != 0;
             if bot.agent.session.sleeping.is_some() && input.buttons & 1 != 0 {
                 bot.agent.session.sleeping = None;
@@ -3653,6 +3663,19 @@ impl Game {
             selected: self.body.actions.selected as u8,
         }
     }
+
+    /// Send the hand and aim at the click, before predicting the hotbar
+    /// selection that subsequent inputs will carry. Only the host swaps
+    /// stacks or creates a new one.
+    pub(super) fn lan_pick_block(&mut self) {
+        let input = self.sample_lan_input();
+        self.lan_send(Packet::Input(input));
+        self.lan_command("pick");
+        if let Some(i) = self.session.pick_hotbar_slot(usize::from(input.selected), &self.world) {
+            self.select(i);
+        }
+    }
+
     pub(super) fn lan_button_edge(&mut self, attack: bool, pressed: bool) {
         if !attack && pressed {
             // The host sees every press; remember one between client ticks.

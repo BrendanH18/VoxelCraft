@@ -9,7 +9,7 @@
 use super::PlayerSession;
 use crate::{
     entity::{Entities, PlayerId},
-    inventory::HOTBAR_SLOTS,
+    inventory::{HOTBAR_SLOTS, Stack},
     item::{Item, ToolKind},
     physics, survival_items,
     survival_items::bucket,
@@ -2570,29 +2570,18 @@ pub enum Pick {
     Replaced,
 }
 
-impl PlayerSession {
-    /// The hotbar slot already holding the targeted block's item, if any: the
-    /// part of pick-block that only changes the selection. Read-only, so a LAN
-    /// client can select locally while the host performs any swap.
-    pub fn pick_hotbar_slot(&self, world: &World) -> Option<usize> {
-        let (pos, _) = self.block_target(world)?;
-        let b = world.get_block(pos)?;
-        if b.is_fire() {
-            return None;
-        }
-        let found = if let Some(stack) = world.copper_golem_statue_item(pos) {
-            self.inventory.slots.iter().position(|s| s.is_some_and(|s| s.stacks_with(&stack)))
-        } else {
-            self.inventory.find(picked_item(b))
-        };
-        found.filter(|&i| i < HOTBAR_SLOTS)
-    }
+/// Where a pick would get its stack, before changing the inventory.
+enum PickSource {
+    Hotbar(usize),
+    Main(usize),
+    Creative(Stack),
+}
 
-    /// Middle click on the targeted block: find its item in the inventory,
-    /// or conjure a stack in Creative.
-    pub fn pick_block(&mut self, selected: usize, world: &World) -> Option<Pick> {
-        use crate::inventory::Stack;
-        if selected >= HOTBAR_SLOTS {
+impl PlayerSession {
+    /// Both ends of a LAN pick must use the same main-hand ray and match
+    /// the same components. The guest sends its selection on every input.
+    fn pick_source(&self, selected: usize, world: &World) -> Option<PickSource> {
+        if selected >= HOTBAR_SLOTS || !self.mode.can_interact() || self.vitals.is_dead() || self.sleeping.is_some() {
             return None;
         }
         let (pos, _) = self.block_target_with(world, selected)?;
@@ -2612,19 +2601,34 @@ impl PlayerSession {
             self.inventory.find(item)
         };
         match found {
-            Some(i) if i < HOTBAR_SLOTS => Some(Pick::Select(i)),
-            Some(i) => {
-                self.cancel_consumption();
-                self.inventory.slots.swap(i, selected);
-                Some(Pick::Replaced)
-            }
-            None if self.mode == crate::rules::GameMode::Creative => {
-                self.cancel_consumption();
-                self.inventory.slots[selected] = Some(special.unwrap_or_else(|| Stack::new(item, item.max_stack())));
-                Some(Pick::Replaced)
+            Some(i) if i < HOTBAR_SLOTS => Some(PickSource::Hotbar(i)),
+            Some(i) => Some(PickSource::Main(i)),
+            None if self.mode.is_creative() => {
+                Some(PickSource::Creative(special.unwrap_or_else(|| Stack::new(item, item.max_stack()))))
             }
             None => None,
         }
+    }
+
+    /// The part a LAN guest can predict. Swaps and Creative stacks wait for
+    /// the host's inventory update.
+    pub fn pick_hotbar_slot(&self, selected: usize, world: &World) -> Option<usize> {
+        match self.pick_source(selected, world)? {
+            PickSource::Hotbar(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// Middle click on the targeted block: find its item in the inventory,
+    /// or conjure a stack in Creative.
+    pub fn pick_block(&mut self, selected: usize, world: &World) -> Option<Pick> {
+        match self.pick_source(selected, world)? {
+            PickSource::Hotbar(i) => return Some(Pick::Select(i)),
+            PickSource::Main(i) => self.inventory.slots.swap(i, selected),
+            PickSource::Creative(stack) => self.inventory.slots[selected] = Some(stack),
+        }
+        self.cancel_consumption();
+        Some(Pick::Replaced)
     }
 }
 
