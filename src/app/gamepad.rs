@@ -1458,11 +1458,12 @@ impl Game {
             .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))
             .collect();
-        body.actions.select(bot.agent.selected);
         // v1.11 Track 2: a dedicated server's spawn protection.
         let protected_spawn = self.spawn_protection_for_connection(name, !bot.lan_guest && !self.pads.seated(name));
         let cover = self.interaction_cover(session, bot.agent.selected);
         let bot = self.agents.players.get_mut(name)?;
+        // End a displaced main-hand bite before this tick chooses a hand.
+        Self::select_hotbar(&mut body.actions, &mut bot.agent.session, bot.agent.selected);
         bot.agent.session.operator = operator;
         bot.agent.session.protected_spawn = protected_spawn;
         let (result, mut requests, spear) = self.mobs.entities.with_interaction_cover(cover, |entities| {

@@ -422,10 +422,11 @@ fn replay_keeps_an_offhand_bite_and_its_slowdown_across_hotbar_changes() {
     s.set_mode(GameMode::Survival);
     s.player.pos = DVec3::new(8.5, 200., 8.5);
     s.vitals.hunger.food = 10.;
-    for (slot, item) in [Item::STICK, Item::SHIELD, Item::SPYGLASS, Item::SNOWBALL].into_iter().enumerate() {
+    let items = [Item::BREAD, Item::STICK, Item::SHIELD, Item::SPYGLASS, Item::SNOWBALL];
+    for (slot, item) in items.into_iter().enumerate() {
         s.inventory.slots[slot] = Some(Stack::new(item, 1));
     }
-    s.inventory.slots[4] = Some(Stack::new(Block::STONE, 1));
+    s.inventory.slots[5] = Some(Stack::new(Block::STONE, 1));
     s.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
     settle(&mut host, &mut guest);
     guest.mouse_grabbed = true;
@@ -435,12 +436,15 @@ fn replay_keeps_an_offhand_bite_and_its_slowdown_across_hotbar_changes() {
         guest.keys.insert(guest.settings.keys.get(key));
     }
     guest.use_button(true);
-    for slot in 0..=3 {
+    // The stick frees the off-hand on the very tick that ends the
+    // main-hand bite. Every later selection keeps that off-hand clock.
+    let expected = [(Hand::Main, 1), (Hand::Off, 1), (Hand::Off, 2), (Hand::Off, 3), (Hand::Off, 4)];
+    for (slot, (hand, ticks)) in expected.into_iter().enumerate() {
         guest.select(slot);
         guest.tick_lan_client();
         let check = |guest: &Game| {
             let (input, sampled) = guest.lan.predictions.back().unwrap();
-            assert_eq!(guest.lan.predicted_eating, Some((slot, Hand::Off)));
+            assert_eq!(guest.lan.predicted_eating, Some((slot, hand)));
             assert!(sampled.eating && sampled.hold.is_none());
             assert!(guest.lan_movement(input, *sampled).using_item);
             assert!(!guest.session.player.sprinting);
@@ -453,21 +457,21 @@ fn replay_keeps_an_offhand_bite_and_its_slowdown_across_hotbar_changes() {
         host.drive_lan(0.05);
         host.tick_agents();
         let s = session(&mut host);
-        assert_eq!(s.using(slot).map(|u| (u.off, u.ticks)), Some((true, slot as u32 + 1)));
+        assert_eq!(s.using(slot).map(|u| (u.off, u.ticks)), Some((hand == Hand::Off, ticks)));
         assert!(s.using_item() && !s.player.sprinting);
     }
     // A pick packet can select another hotbar slot before the next tick.
     guest.lan_command("pick");
     settle(&mut host, &mut guest);
-    assert_eq!(host.agents.players[GUEST].agent.selected, 4);
+    assert_eq!(host.agents.players[GUEST].agent.selected, 5);
     assert_eq!(session(&mut host).consumption_elapsed(), 0.2);
     host.drive_lan(0.05);
     assert_eq!(session(&mut host).consumption_elapsed(), 0.25);
-    assert_eq!(session(&mut host).inventory.get(3), Some(Stack::new(Item::SNOWBALL, 1)));
+    assert_eq!(session(&mut host).inventory.get(4), Some(Stack::new(Item::SNOWBALL, 1)));
 
     // A new press can use the spyglass despite the stale eating pose.
     guest.use_button(false);
-    guest.select(2);
+    guest.select(3);
     guest.use_button(true);
     guest.tick_lan_client();
     send(&mut host, &mut guest);

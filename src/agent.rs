@@ -484,11 +484,11 @@ impl Agent {
                 self.session.player.pitch = pitch.to_radians();
             }
             Command::Select(slot) => {
-                self.selected = slot;
-                if !self.session.consuming_offhand() {
+                if self.selected != slot && !self.session.consuming_offhand() {
                     self.bite = 0;
                     self.session.cancel_consumption();
                 }
+                self.selected = slot;
                 self.drawing = false;
                 self.session.cancel_draw();
             }

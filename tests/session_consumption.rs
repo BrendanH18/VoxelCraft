@@ -102,6 +102,27 @@ fn interrupted_or_replaced_food_requires_a_whole_new_bite() {
 }
 
 #[test]
+fn cli_reselecting_the_same_slot_finishes_the_original_bite() {
+    let mut w = world();
+    let mut e = Entities::new(7);
+    let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));
+    cli.session = session(Item::BREAD);
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    cli.execute(Command::Select(0), &mut w, &mut e, &[]).unwrap();
+    assert_eq!(cli.eating(), 0.5);
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    assert_eq!(cli.remaining, 0);
+    assert_eq!(cli.inventory.get(0), None);
+    assert_eq!(cli.vitals.hunger.food, 13.);
+    assert!(!cli.session.consuming());
+}
+
+#[test]
 fn cli_hotbar_changes_preserve_offhand_progress_and_cancel_main_hand_meals() {
     let mut w = world();
     let mut e = Entities::new(7);

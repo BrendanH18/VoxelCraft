@@ -428,6 +428,31 @@ fn the_host_and_seat_keep_using_the_offhand_when_a_meal_cooldown_ends() {
 }
 
 #[test]
+fn a_seat_switches_to_offhand_food_immediately_and_keeps_that_bite() {
+    let mut c = Couch::new("meal-hotbar");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    let s = c.session();
+    s.vitals.hunger.food = 10.;
+    s.inventory.slots[0] = Some(Stack::new(Item::BREAD, 1));
+    s.inventory.slots[1] = Some(Stack::new(Item::STICK, 1));
+    s.inventory.slots[2] = Some(Stack::new(Item::SHIELD, 1));
+    s.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
+    c.press_pad(false, true);
+    for (slot, off, ticks) in [(0, false, 1), (1, true, 1), (2, true, 2)] {
+        if slot != 0 {
+            c.press_pad_hotbar(true);
+        }
+        c.drive_pads(0.05);
+        c.tick_agents();
+        let agent = &c.agents.players[&c.name].agent;
+        assert_eq!(agent.selected, slot);
+        assert_eq!(agent.session.using(slot).map(|u| (u.off, u.ticks)), Some((off, ticks)));
+        assert!(agent.session.using_item());
+        assert_eq!(c.pad_view(&c.name).unwrap().eating, ticks as f32 / 32.);
+    }
+}
+
+#[test]
 fn a_controller_throws_a_wind_charge_from_its_players_eye() {
     use voxelcraft::entity::thrown::{Kind, SHOOT_NOISE};
     use voxelcraft::world::trial::WIND_CHARGE;
