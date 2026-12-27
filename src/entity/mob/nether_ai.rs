@@ -505,16 +505,17 @@ impl Mob {
         self.with_attribute_changes("attack_knockback", base) + f64::from(self.weapon_knockback_level())
     }
 
-    /// Java's `knockback_resistance` attribute (`combat.json`): 1 for iron golems,
-    /// 0.6 (`0.6f`) for hoglins and zoglins.
+    /// Java's `knockback_resistance` attribute, including the base shared
+    /// by both nautiluses in `AbstractNautilus.createAttributes`.
     pub(crate) fn knockback_resistance(&self) -> f64 {
         let base = match self.kind {
             MobKind::IronGolem | MobKind::Warden => 1.0,
             MobKind::Hoglin | MobKind::Zoglin => 0.6000000238418579,
             MobKind::Ravager => crate::entity::illager::RAVAGER_KNOCKBACK_RESISTANCE,
+            MobKind::Nautilus | MobKind::ZombieNautilus => f64::from(crate::entity::nautilus::KNOCKBACK_RESISTANCE),
             _ => 0.0,
         };
-        // Netherite horse armor's BODY modifier adds 0.1, and so does each
+        // Netherite mount armor's BODY modifier adds 0.1, and so does each
         // worn netherite piece (v0.15 Track A).
         let body = self.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.stat_item());
         let worn: f64 = self

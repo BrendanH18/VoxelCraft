@@ -6,13 +6,17 @@
 //! The reference cases are computed by the extractor, not by VoxelCraft. The scenarios
 //! below build an independent evaluator from the fixture's constants, check it against
 //! those cases first, and then compare whole-game outcomes with it.
+//! The nautilus, spear, Riptide, sulfur cube and Wind Burst cases also use
+//! the Java 26.4.1 server's attributes, enchantments and attack methods.
 use glam::{DVec3, IVec3};
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 use voxelcraft::{
     agent::{Agent, Command},
     enchant::{Enchantment, Enchants},
-    entity::{Ctx, Entities, EntityEvent, MobKind, PlayerId, PlayerMelee, Target as MobTarget},
+    entity::{
+        Ctx, Entities, EntityEvent, MobKind, PlayerId, PlayerMelee, Target as MobTarget, attributes, equipment::Slot,
+    },
     inventory::Stack,
     item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind},
     knockback::{self, AttackSound, Hit, Push, Throw},
@@ -21,6 +25,7 @@ use voxelcraft::{
         combat::{Outcome, Target},
     },
     simulation::{effects::Effect, lighting::SpawnLight},
+    weapons,
     world::{World, block::Block, chunk::ChunkData, terrain::Dimension, terrain::Generator},
 };
 
@@ -443,11 +448,20 @@ fn a_hit_pushes_from_the_attacker_position_not_along_the_view() {
 }
 
 #[test]
-fn sprint_and_the_knockback_enchantment_add_a_second_push_along_the_facing() {
+fn attack_knockback_enchantment_and_sprint_add_a_second_push_along_the_facing() {
     let r = Reference::new();
     let (fx, fz) = facing_east();
-    for (sprint, level) in [(false, 1u8), (false, 2), (true, 0), (true, 1), (true, 2)] {
+    for case in fixture()["cases"]["attack_knockback"].as_array().unwrap() {
+        let strength = num(&case["strength"]);
+        if strength == 0.0 {
+            continue;
+        }
+        let sprint = case["sprint_bonus"].as_bool().unwrap();
+        let level = num(&case["knockback_level"]) as u8;
         let (w, mut s, mut e) = scene();
+        s.vitals
+            .attributes
+            .set_base(attributes::by_id("attack_knockback").unwrap(), num(&case["attack_knockback_attribute"]));
         s.inventory.slots[0] =
             Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Knockback, level)]));
         let i = spawn(&mut e, MobKind::Zombie, 6.5, 4.75);
@@ -455,10 +469,9 @@ fn sprint_and_the_knockback_enchantment_add_a_second_push_along_the_facing() {
         charge(&mut s, 20);
         s.player.vel = DVec3::new(4.0, 0.0, 2.0);
         let out = s.attack(0, &w, &mut e, sprint).unwrap();
-        let strength = attack_strength_case(u32::from(level), sprint);
         let mut expected = r.knock(DVec3::ZERO, knockback::DEFAULT_STRENGTH, 0.0, 4.5 - 6.5, 4.5 - 4.75, true);
         expected = r.knock(expected, strength, 0.0, fx, fz, true);
-        near(mob_motion(&e, i), expected, 1e-9, &format!("sprint {sprint} knockback {level}"));
+        near(mob_motion(&e, i), expected, 1e-9, &case.to_string());
         let Outcome::Hit { sprint_knockback, sprint_cancelled, .. } = out else { panic!("{out:?}") };
         assert_eq!(sprint_knockback, sprint, "only a sprinting strong attack gets the sprint bonus");
         assert!(sprint_cancelled, "causeExtraKnockback stops the sprint");
@@ -534,7 +547,14 @@ fn knockback_resistant_mobs_take_the_reference_share() {
     let golem = num(&attributes["iron_golem"]["knockback_resistance"]);
     let hoglin = num(&attributes["hoglin"]["knockback_resistance"]);
     assert_eq!(golem, 1.0);
-    for (kind, resistance) in [(MobKind::IronGolem, golem), (MobKind::Hoglin, hoglin), (MobKind::Zoglin, hoglin)] {
+    // Java 26.4.1 AbstractNautilus.createAttributes gives both species 0.3F.
+    for (kind, resistance) in [
+        (MobKind::IronGolem, golem),
+        (MobKind::Hoglin, hoglin),
+        (MobKind::Zoglin, hoglin),
+        (MobKind::Nautilus, f64::from(0.3_f32)),
+        (MobKind::ZombieNautilus, f64::from(0.3_f32)),
+    ] {
         let (w, mut s, mut e) = scene();
         let i = spawn(&mut e, kind, 6.5, 4.5);
         aim(&mut s, &e, i);
@@ -547,6 +567,135 @@ fn knockback_resistant_mobs_take_the_reference_share() {
             assert_eq!(e.mobs[i].vel, DVec3::ZERO, "a resistance of 1 cancels every push");
         }
     }
+}
+
+#[test]
+fn impaling_hits_both_nautiluses_in_melee() {
+    for kind in [MobKind::Nautilus, MobKind::ZombieNautilus] {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Impaling, 2)]));
+        let i = spawn(&mut e, kind, 6.5, 4.5);
+        aim(&mut s, &e, i);
+        charge(&mut s, 24);
+        let out = s.attack(0, &w, &mut e, false).unwrap();
+        assert!(matches!(out, Outcome::Hit { hurt: true, strength: 1., .. }), "{kind:?}: {out:?}");
+        assert_eq!(lost_kind(&e, i), 9.0 + 2.5 * 2.0, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_sulfur_cube_with_a_block_adds_the_effect_push_at_quarter_power() {
+    let motion = |attribute| {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = None;
+        s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), attribute);
+        let i = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+        assert!(e.sulfur_swallow(i, Stack::new(Block::IRON_BLOCK, 1)));
+        aim(&mut s, &e, i);
+        charge(&mut s, 20);
+        assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Hit { hurt: true, .. })));
+        mob_motion(&e, i)
+    };
+    let ordinary = motion(0.0);
+    assert!(ordinary.x > 0.0);
+    near(motion(2.0), ordinary * 1.25, 1e-6, "SulfurCube.knockback");
+}
+
+#[test]
+fn spear_jab_and_charge_apply_attack_knockback_after_the_fixed_push() {
+    for charging in [false, true] {
+        let (w, mut s, mut e) = scene();
+        s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.5);
+        let i = spawn(&mut e, MobKind::Zombie, 7.5, 4.5);
+        charge(&mut s, 20);
+        s.player.vel = DVec3::X * 6.0;
+        if charging {
+            s.start_draw(0, &w, &mut e).unwrap();
+            for _ in 0..17 {
+                s.tick_draw(0, true, &w, &mut e);
+            }
+        } else {
+            assert!(matches!(s.attack(0, &w, &mut e, false), Ok(Outcome::Jab { hits: 1, .. })));
+        }
+        // Player.stabAttack adds a 0.4 push, then getKnockback. Each halves
+        // the mob's previous motion and slows the attacker once.
+        let expected = (knockback::DEFAULT_STRENGTH / 2.0 + knockback::DEFAULT_STRENGTH) / 2.0 + 0.75;
+        near(mob_motion(&e, i), DVec3::new(expected, 0.4, 0.0), 1e-9, "stab");
+        near(s.player.vel, DVec3::X * (6.0 * 0.6 * 0.6), 1e-9, "two extra pushes");
+    }
+}
+
+#[test]
+fn riptide_uses_the_players_attack_knockback_before_bouncing_back() {
+    let (w, mut s, mut e) = scene();
+    s.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Riptide, 1)]));
+    s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.0);
+    s.player.in_water = true;
+    s.player.on_ground = false;
+    s.start_draw(0, &w, &mut e).unwrap();
+    for _ in 0..10 {
+        s.tick_draw(0, true, &w, &mut e);
+    }
+    s.release_draw(0, &w, &mut e).unwrap();
+    let velocity = s.player.vel;
+    let i = spawn(&mut e, MobKind::Zombie, 5.0, 4.5);
+    assert!(s.tick_weapons(&mut e).is_some());
+    let expected = knockback::DEFAULT_STRENGTH / 2.0 + 0.5;
+    near(mob_motion(&e, i), DVec3::new(expected, 0.4, 0.0), 1e-9, "spin attack");
+    near(s.player.vel, velocity * 0.6 * -0.2, 1e-6, "slowed before rebound");
+}
+
+#[test]
+fn wind_burst_uses_explosion_resistance_independently_of_the_mace_smash() {
+    let mut e = Entities::new(7);
+    let center = DVec3::new(3.0, 145.0, 4.5);
+    let golem = spawn(&mut e, MobKind::IronGolem, 6.5, 4.5);
+    let cow = spawn(&mut e, MobKind::Cow, 6.5, 4.5);
+    let resistance = attributes::by_id("explosion_knockback_resistance").unwrap();
+    e.mobs[cow].attributes.get_or_insert_with(Default::default).set_base(resistance, 1.0);
+    let armored = spawn(&mut e, MobKind::Nautilus, 6.5, 4.5);
+    let armor = enchanted(voxelcraft::equipment::NETHERITE_NAUTILUS_ARMOR, &[(Enchantment::BlastProtection, 2)]);
+    e.mobs[armored].set_worn(Slot::Body, Some(armor));
+    e.mobs[armored].attributes.get_or_insert_with(Default::default).set_base(resistance, 0.25);
+
+    e.smash_knockback_at(center + DVec3::X, None, PlayerId::HOST, false);
+    assert_eq!(e.mobs[golem].vel, DVec3::ZERO);
+    assert!(e.mobs[cow].vel.x > 0.0);
+    let before = [golem, cow, armored].map(|i| mob_motion(&e, i));
+
+    // ServerExplosion.hurtEntities at half of Wind Burst II's diameter.
+    e.wind_burst_mobs(center, 1.75, |_, _| 1.0);
+    let full = 0.5 * 1.75;
+    let blast = 0.25 + f64::from(0.3_f32);
+    for ((i, old), expected) in [golem, cow, armored].into_iter().zip(before).zip([full, 0.0, full * (1.0 - blast)]) {
+        let change = (mob_motion(&e, i) - old).length();
+        assert!((change - expected).abs() < 1e-9, "{:?}: {change} vs {expected}", e.mobs[i].kind);
+    }
+    let ordinary = f64::from(0.3_f32) + f64::from(0.1_f32);
+    assert!((before[2].x / before[1].x - (1.0 - ordinary)).abs() < 1e-9);
+}
+
+#[test]
+fn wind_burst_respects_cube_modifiers_and_explosion_exemptions() {
+    let mut e = Entities::new(5);
+    let center = DVec3::new(3.0, 145.0, 4.5);
+    let cube = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+    assert!(e.sulfur_swallow(cube, Stack::new(Block::IRON_BLOCK, 1)));
+    let dirt = spawn(&mut e, MobKind::SulfurCube, 6.5, 4.5);
+    assert!(e.sulfur_swallow(dirt, Stack::new(Block::DIRT, 1)));
+    let resistance = attributes::by_id("explosion_knockback_resistance").unwrap();
+    e.mobs[dirt].attributes.get_or_insert_with(Default::default).set_base(resistance, 0.5);
+    let rider = spawn(&mut e, MobKind::Cow, 6.5, 4.5);
+    e.mobs[rider].riding = Some(1);
+    e.spawn_emerging_warden(center + DVec3::X);
+    e.wind_burst_mobs(center, 1.75, |_, _| 1.0);
+    // Iron gives a slow_flat cube 0.5 explosion resistance.
+    assert!((mob_motion(&e, cube).length() - 0.5 * 1.75 * 0.5).abs() < 1e-9);
+    // Dirt's -1 offsets the command's 0.5 before the lower bound is applied.
+    assert!((mob_motion(&e, dirt).length() - 0.5 * 1.75).abs() < 1e-9);
+    assert_eq!(e.mobs[rider].vel, DVec3::ZERO);
+    assert_eq!(e.mobs.last().unwrap().vel, DVec3::ZERO);
 }
 
 // --- Sweeping ---------------------------------------------------------------------------
@@ -888,14 +1037,17 @@ fn the_cli_agent_attacks_through_the_same_knockback_path() {
     let mut a = Agent::new(DVec3::new(4.5, 145., 4.5));
     a.player.on_ground = true;
     a.player.yaw = 0.0;
-    a.session.inventory.slots[0] =
-        Some(enchanted(Item::tool(ToolKind::Sword, Tier::Diamond), &[(Enchantment::Knockback, 1)]));
+    let sword = voxelcraft::agent::item_argument::parse(
+        r#"diamond_sword[enchantments={knockback:1},attribute_modifiers=[{type:"attack_knockback",amount:1.5,operation:"add_value",id:"test:push",slot:"mainhand"}]]"#,
+    )
+    .unwrap();
+    a.session.inventory.slots[0] = Some(sword);
     let i = spawn(&mut e, MobKind::Zombie, 6.5, 4.5);
     aim(&mut a.session, &e, i);
     charge(&mut a.session, 20);
     a.execute(Command::Attack, &mut w, &mut e, &[]).unwrap();
     let hurt = r.knock(DVec3::ZERO, knockback::DEFAULT_STRENGTH, 0.0, -2.0, 0.0, true);
-    let expected = r.knock(hurt, attack_strength_case(1, false), 0.0, fx, fz, true);
+    let expected = r.knock(hurt, (1.5 + 1.0) / 2.0, 0.0, fx, fz, true);
     near(mob_motion(&e, i), expected, 1e-9, "agent attack");
 }
 

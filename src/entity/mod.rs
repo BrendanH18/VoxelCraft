@@ -4542,10 +4542,10 @@ impl Entities {
         self.player_melee(index, hit)
     }
 
-    /// A player's melee hit following Java 26.3 `Player.attack`: the base
+    /// A player's melee hit following Java `Player.attack`: the base
     /// damage is scaled by `0.2 + 0.8 * strength^2` and the enchantment bonus
-    /// by `strength`; the attack knockback is the Knockback level over two,
-    /// plus half a level for a sprint hit ([`crate::knockback::attack_strength`]).
+    /// by `strength`. Without a session, use the default attack knockback
+    /// attribute with the weapon and sprint bonuses.
     pub fn player_melee(&mut self, index: usize, hit: PlayerMelee) -> Option<MobKind> {
         self.player_melee_landed(index, hit).0
     }
@@ -4556,14 +4556,18 @@ impl Entities {
     /// cooldown, a charging Wither, an allay hit by its own player), which
     /// plays `entity.player.attack.nodamage` instead of the attack sounds.
     pub fn player_melee_landed(&mut self, index: usize, hit: PlayerMelee) -> (Option<MobKind>, bool) {
-        self.player_melee_as(index, hit, false)
+        let level = crate::mining::weapon_extras(hit.held).0;
+        let extra = crate::knockback::attack_strength(0.0, u32::from(level), hit.sprint_knockback);
+        self.player_melee_as(index, hit, false, extra)
     }
 
+    /// The session supplies the same extra push it uses for attacker slowdown.
     pub(crate) fn player_melee_as(
         &mut self,
         index: usize,
         hit: PlayerMelee,
         creative: bool,
+        extra: f32,
     ) -> (Option<MobKind>, bool) {
         let Some(m) = self.mobs.get_mut(index) else { return (None, false) };
         if m.flags.has(flags::Flag::Invulnerable) && !creative {
@@ -4572,21 +4576,21 @@ impl Entities {
         if creative {
             m.hit_cause = Some(flags::creative_attack(hit.owner));
         }
-        let result = self.melee_hit(index, hit, creative);
+        let result = self.melee_hit(index, hit, creative, extra);
         if creative {
             self.mobs[index].hit_cause = None;
         }
         result
     }
 
-    fn melee_hit(&mut self, index: usize, hit: PlayerMelee, creative: bool) -> (Option<MobKind>, bool) {
+    fn melee_hit(&mut self, index: usize, hit: PlayerMelee, creative: bool, extra: f32) -> (Option<MobKind>, bool) {
         use crate::enchant::Enchantment;
         let PlayerMelee {
             held,
             bonus,
             strength,
             critical,
-            sprint_knockback,
+            sprint_knockback: _,
             origin,
             yaw,
             sweep,
@@ -4613,8 +4617,7 @@ impl Entities {
         let magic = crate::enchant::damage_bonus(enchants, kind.enchant_target())
             + crate::weapons::impaling_bonus(enchants, kind);
         let damage = base + magic * strength;
-        let (knockback, fire) = crate::mining::weapon_extras(held);
-        let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
+        let fire = crate::mining::weapon_extras(held).1;
         // Fire Aspect is a post-attack effect: a hit `hurtServer` refuses
         // (the hurt cooldown, v1.0 gap Track 8d) sets nothing alight.
         // v1.13 Track 5: nor does a hit a mod refuses do anything else.
@@ -4649,6 +4652,10 @@ impl Entities {
             let m = &mut self.mobs[index];
             m.player_hit_by(owner);
             m.sulfur_knockback(eye, look, origin, damage, origin.x - pos.x, origin.z - pos.z);
+            if landed && extra > 0.0 {
+                // `SulfurCube.knockback` scales an effect's push by a quarter of its power.
+                m.sulfur_push(eye, look, origin, damage.sqrt() * (extra * 0.25), crate::knockback::facing_vector(yaw));
+            }
             self.sulfur_sound(sulfur_cube::Cue::Hit, pos);
             return (None, landed);
         }

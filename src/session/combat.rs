@@ -296,10 +296,21 @@ impl PlayerSession {
         mining::attack_strength_delay_with(held, &self.vitals.effects)
     }
 
-    /// v1.8 Track 6: the player's `attack_knockback` (0 unless `/attribute`
-    /// changed it), which `getKnockback` adds to the Knockback level.
+    /// The player's `attack_knockback`, including command and equipment modifiers.
     pub fn attack_knockback(&self) -> f64 {
         self.vitals.attribute("attack_knockback", &[])
+    }
+
+    /// `LivingEntity.getKnockback` plus `Player.attack`'s sprint bonus.
+    pub(super) fn melee_knockback(&self, held: Option<crate::inventory::Stack>, sprint: bool) -> f32 {
+        let level = mining::weapon_extras(held).0;
+        knockback::attack_strength(self.attack_knockback(), u32::from(level), sprint)
+    }
+
+    /// Each positive `Player.causeExtraKnockback` slows the attacker once.
+    pub(super) fn slow_after_knockback(&mut self) {
+        self.player.vel = knockback::slow_attacker(self.player.vel);
+        self.player.sprinting = false;
     }
 
     /// v1.8 Track 6: the `sweeping_damage_ratio` where `/attribute` changed
@@ -635,12 +646,7 @@ impl PlayerSession {
         let base = attack * (0.2 + strength * strength * 0.8) * if critical { 1.5 } else { 1.0 };
         let enchants = stack.map_or(Default::default(), |s| s.active_enchants());
         let other = enchant::damage_bonus(enchants, Creature::Other) * strength;
-        // `getKnockback`: Knockback level over two, plus half a level for a sprint hit.
-        let extra = knockback::attack_strength(
-            self.attack_knockback(),
-            u32::from(mining::weapon_extras(stack).0),
-            sprint_knockback,
-        );
+        let extra = self.melee_knockback(stack, sprint_knockback);
         let (origin, yaw) = (p.pos, knockback::java_yaw_degrees(p.yaw));
         // `MaceItem`: the smash bonus from the fall so far, and Breach.
         let mace = held == Some(crate::weapons::MACE);
@@ -775,7 +781,7 @@ impl PlayerSession {
                 };
                 // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
                 // (the hurt cooldown and other refusals say no).
-                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative());
+                (killed, landed) = entities.player_melee_as(i, hit, self.mode.is_creative(), extra);
                 living_hit = true;
                 swept = landed && sweep;
                 let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
@@ -864,8 +870,7 @@ impl PlayerSession {
         // A deflected fireball, a leash knot, an item frame and a painting return before any hurt.
         let sprint_cancelled = landed && extra > 0.0 && attacking;
         if sprint_cancelled {
-            self.player.vel = knockback::slow_attacker(self.player.vel);
-            self.player.sprinting = false;
+            self.slow_after_knockback();
         }
         let mut tool_broken = None;
         if landed && living_hit {
@@ -1011,6 +1016,7 @@ impl PlayerSession {
         // with the hand not in use.
         let base = self.attack_damage(Some(stack)) * (0.2 + strength * strength * 0.8);
         let yaw = knockback::java_yaw_degrees(self.player.yaw);
+        let extra = self.melee_knockback(Some(stack), false);
         let (mut hits, mut killed, mut tool_broken) = (0u8, None, None);
         for i in targets {
             if self.inventory.get(slot).is_none() {
@@ -1034,7 +1040,7 @@ impl PlayerSession {
             let before = entities.mobs[i].health;
             let before_abs = entities.mobs[i].effects.absorption();
             entities.mobs[i].last_resisted = 0.0;
-            let out = entities.stab_mob(i, stab);
+            let out = entities.stab_mob_with_knockback(i, stab, extra);
             if out.affected {
                 let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
                 let after_abs = if out.killed.is_some() {
@@ -1048,8 +1054,10 @@ impl PlayerSession {
                 self.count_hit(Some(stack));
                 killed = killed.or(out.killed);
                 if out.knocked {
-                    self.player.vel = knockback::slow_attacker(self.player.vel);
-                    self.player.sprinting = false;
+                    self.slow_after_knockback();
+                    if extra > 0.0 {
+                        self.slow_after_knockback();
+                    }
                 }
                 if self.mode.is_survival() {
                     self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
@@ -1092,7 +1100,7 @@ impl PlayerSession {
             tool_broken = Some(stack.item);
         }
         self.reset_attack_strength();
-        let (knockback_level, fire) = mining::weapon_extras(Some(stack));
+        let fire = mining::weapon_extras(Some(stack)).1;
         let reach = segment.map(|(from, span)| JabReach {
             from,
             span,
@@ -1100,8 +1108,7 @@ impl PlayerSession {
             damage: base + sharpness,
             origin: self.player.pos,
             yaw,
-            extra: crate::knockback::DEFAULT_STRENGTH as f32
-                + knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
+            extra: knockback::DEFAULT_STRENGTH as f32 + extra,
             fire,
             slot,
         });

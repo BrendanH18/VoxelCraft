@@ -129,6 +129,19 @@ impl Mob {
         })
     }
 
+    /// `ServerExplosion.hurtEntities` reads a separate attribute. Blast
+    /// Protection adds 0.15F per level in every armor slot, including BODY.
+    pub(super) fn explosion_knockback_resistance(&self) -> f64 {
+        let armor: f64 = Slot::ALL
+            .into_iter()
+            .filter(|slot| slot.is_armor())
+            .filter_map(|slot| self.worn(slot))
+            .map(|s| f64::from(0.15 * f32::from(s.active_enchants().level(Enchantment::BlastProtection))))
+            .sum();
+        let base = armor + self.sulfur_resistance_modifier();
+        self.with_attribute_changes("explosion_knockback_resistance", base).clamp(0.0, 1.0)
+    }
+
     /// The `ARMOR` and `ARMOR_TOUGHNESS` the worn humanoid armor adds.
     pub fn worn_armor(&self) -> (u32, f32) {
         let (points, toughness) = self

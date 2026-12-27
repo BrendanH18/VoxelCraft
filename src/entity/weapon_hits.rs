@@ -127,6 +127,13 @@ impl Entities {
     /// the 0.4 extra knockback and the Knockback enchantment's, then a
     /// dismount; fire aspect, loot with Looting and the usual reactions.
     pub fn stab_mob(&mut self, index: usize, stab: Stab) -> Stabbed {
+        let level = crate::mining::weapon_extras(Some(stab.held)).0;
+        self.stab_mob_with_knockback(index, stab, crate::knockback::attack_strength(0.0, u32::from(level), false))
+    }
+
+    /// The session's `getKnockback`, applied separately from the fixed
+    /// facing push because each knockback halves the existing motion.
+    pub(crate) fn stab_mob_with_knockback(&mut self, index: usize, stab: Stab, extra: f32) -> Stabbed {
         use crate::enchant::Enchantment;
         let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return Stabbed::default() };
         if target.allay.as_ref().is_some_and(|s| s.player == Some(stab.owner)) {
@@ -137,7 +144,7 @@ impl Entities {
         let magic = (crate::enchant::damage_bonus(enchants, kind.enchant_target())
             + crate::weapons::impaling_bonus(enchants, kind))
             * stab.strength;
-        let (knockback_level, fire) = crate::mining::weapon_extras(Some(stab.held));
+        let fire = crate::mining::weapon_extras(Some(stab.held)).1;
         let mut out = Stabbed::default();
         let old_health = self.mobs[index].health;
         // v1.13 Track 5: a stab a mod refuses leaves no trace.
@@ -162,7 +169,6 @@ impl Entities {
         }
         if stab.knockback {
             out.knocked = true;
-            let extra = crate::knockback::attack_strength(0.0, u32::from(knockback_level), false);
             if extra > 0.0 && self.mobs[index].alive() {
                 self.mobs[index].knock_back(Push::facing(f64::from(extra), stab.yaw), &mut self.rng);
             }
@@ -226,12 +232,20 @@ impl Entities {
     /// pushed by its session): `ServerExplosion.hurtEntities` knockback with
     /// no damage. `exposure` gives each mob's share of the blast in view.
     pub fn wind_burst_mobs(&mut self, center: DVec3, multiplier: f32, exposure: impl Fn(DVec3, DVec3) -> f32) {
-        for m in self.mobs.iter_mut().filter(|m| m.alive()) {
+        use crate::weapons::mace;
+        let reach = f64::from(mace::WIND_BURST_RADIUS) * 2.0;
+        for m in &mut self.mobs {
+            if !m.alive()
+                || m.pos.distance_squared(center) > reach * reach
+                || m.riding.is_some()
+                || m.warden.as_ref().is_some_and(|w| w.digging_or_emerging())
+            {
+                continue;
+            }
+            let resistance = m.explosion_knockback_resistance();
             let (min, max) = m.aabb();
-            let eye = m.look_eye();
-            let seen = exposure(min, max);
             if let Some(push) =
-                crate::weapons::mace::wind_burst_push(center, m.pos, eye, seen, multiplier, m.knockback_resistance())
+                mace::wind_burst_push(center, m.pos, m.look_eye(), exposure(min, max), multiplier, resistance)
             {
                 m.vel += push * TICK_RATE;
             }

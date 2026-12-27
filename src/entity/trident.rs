@@ -1290,13 +1290,15 @@ mod tests {
     #[test]
     fn impaling_adds_to_aquatic_targets() {
         let world = Grid::flat(10);
-        let mut e = Entities::new(3);
-        e.spawn(MobKind::Turtle, DVec3::new(4.5, 10.0, 0.5));
         let mut stack = Stack::new(crate::weapons::TRIDENT, 1);
         stack.enchants = stack.enchants.with(crate::enchant::Enchantment::Impaling, 1);
-        e.tridents.push(flying(stack, DVec3::new(0.5, 10.5, 0.5), DVec3::X * 1.2));
-        run(&mut e, &world, 4);
-        assert_eq!(e.mobs[0].health, MobKind::Turtle.max_health() - 10.5);
+        for kind in [MobKind::Turtle, MobKind::Nautilus, MobKind::ZombieNautilus] {
+            let mut e = Entities::new(3);
+            e.spawn(kind, DVec3::new(4.5, 10.0, 0.5));
+            e.tridents.push(flying(stack, DVec3::new(0.5, 10.5, 0.5), DVec3::X * 1.2));
+            run(&mut e, &world, 4);
+            assert_eq!(e.mobs[0].health, kind.max_health() - 10.5, "{kind:?}");
+        }
     }
 
     #[test]

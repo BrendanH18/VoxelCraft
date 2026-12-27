@@ -221,10 +221,14 @@ impl PlayerSession {
                 strength: 1.0,
                 owner: self.id,
             };
-            let out = entities.stab_mob(i, stab);
+            let extra = self.melee_knockback(Some(stack), false);
+            let out = entities.stab_mob_with_knockback(i, stab, extra);
             if out.affected {
                 affected = affected.saturating_add(1);
                 self.after_stab(slot, out.knocked);
+                if out.knocked && extra > 0.0 {
+                    self.slow_after_knockback();
+                }
             }
         }
         // v1.0 gap Track 2d: the dragon's parts, remembered for the contact
@@ -327,15 +331,13 @@ impl PlayerSession {
             if !self.touch_interaction(world, entities, i, stack, true) || !pushes {
                 continue;
             }
-            let (level, _) = crate::mining::weapon_extras(stack);
-            let extra = crate::knockback::attack_strength(self.attack_knockback(), u32::from(level), false);
+            let extra = self.melee_knockback(stack, false);
             let (sin, cos) = self.player.yaw.sin_cos();
             let mut motion = entities.target_velocity(key).unwrap_or_default();
             for force in [crate::knockback::DEFAULT_STRENGTH, f64::from(extra)] {
                 if force > 0. {
                     motion += DVec3::new(f64::from(cos) * force, 0.1, f64::from(sin) * force);
-                    self.player.vel = crate::knockback::slow_attacker(self.player.vel);
-                    self.player.sprinting = false;
+                    self.slow_after_knockback();
                 }
             }
             entities.set_target_velocity(key, motion);
@@ -410,8 +412,7 @@ impl PlayerSession {
         let stack = self.inventory.get(slot);
         self.count_hit(stack);
         if knocked {
-            self.player.vel = crate::knockback::slow_attacker(self.player.vel);
-            self.player.sprinting = false;
+            self.slow_after_knockback();
         }
         if self.mode.is_survival() {
             self.vitals.hunger.exhaust(crate::simulation::survival::EXHAUST_ATTACK);
@@ -578,7 +579,11 @@ impl PlayerSession {
                 sweep_ratio: None,
             };
             let at = entities.mobs[i].pos + DVec3::Y * 0.5;
-            entities.player_melee_as(i, hit, self.mode.is_creative());
+            let extra = self.melee_knockback(held, false);
+            let (_, landed) = entities.player_melee_as(i, hit, self.mode.is_creative(), extra);
+            if landed && extra > 0.0 {
+                self.slow_after_knockback();
+            }
             self.reset_attack_strength();
             spin.ticks = 0;
             self.player.vel *= -0.2;

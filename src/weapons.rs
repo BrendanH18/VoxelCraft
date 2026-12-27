@@ -213,10 +213,8 @@ pub fn wear(item: Item, hitting_mob: bool) -> Option<u16> {
     })
 }
 
-/// Impaling's `minecraft:damage` bonus, 2.5 per level, against
-/// `#sensitive_to_impaling` (= `#aquatic`): turtle, axolotl, guardian, elder
-/// guardian, cod, pufferfish, salmon, tropical fish, dolphin, squid, glow
-/// squid, tadpole (the nautiluses aren't in this game).
+/// Impaling's `minecraft:damage` bonus, 2.5 per level against
+/// `#sensitive_to_impaling` (Java 26.4.1's `#aquatic` by default).
 pub fn impaling_bonus(enchants: crate::enchant::Enchants, kind: crate::entity::MobKind) -> f32 {
     use crate::entity::MobKind as K;
     let level = enchants.level(crate::enchant::Enchantment::Impaling);
@@ -237,6 +235,8 @@ pub fn impaling_bonus(enchants: crate::enchant::Enchants, kind: crate::entity::M
                 | K::Squid
                 | K::GlowSquid
                 | K::Tadpole
+                | K::Nautilus
+                | K::ZombieNautilus
         )
     });
     if aquatic { 2.5 * f32::from(level) } else { 0.0 }

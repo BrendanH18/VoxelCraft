@@ -182,7 +182,7 @@ fn invulnerability_blocks_damage_and_knockback_without_immunity_to_creative() {
     assert_eq!(e.mobs[0].vel, DVec3::ZERO);
     e.explode(&Grid::flat(0), AT + DVec3::Y, 4.);
     assert_eq!(e.mobs[0].health, 10.);
-    assert!(e.player_melee_as(0, hit, true).1);
+    assert!(e.player_melee_as(0, hit, true, crate::knockback::SPRINT_BONUS).1);
     assert!(e.mobs[0].health < 10.);
     assert!(e.mobs[0].refuses_hit(100.));
     assert!(e.mobs[0].flags.has(Flag::Invulnerable));

@@ -177,6 +177,19 @@ impl Mob {
     /// the attacker's, `feet` its position, and `(xd, zd)` points from the
     /// cube to the damage source (`dealDefaultKnockback`).
     pub fn sulfur_knockback(&mut self, eye: DVec3, look: DVec3, feet: DVec3, damage: f32, xd: f64, zd: f64) {
+        self.sulfur_push(eye, look, feet, damage.sqrt(), (xd, zd));
+    }
+
+    /// Both the damage push and the weaker `comesFromEffect` push use
+    /// the cube's angled, additive response to a hit.
+    pub(in crate::entity) fn sulfur_push(
+        &mut self,
+        eye: DVec3,
+        look: DVec3,
+        feet: DVec3,
+        multiplier: f32,
+        (xd, zd): (f64, f64),
+    ) {
         let Some(p) = self.sulfur_physics() else { return };
         let (h0, v0) = p.knockback;
         let height = self.shape().height;
@@ -206,7 +219,6 @@ impl Mob {
         if most > 1.0 {
             power = (power.0 / most, power.1 / most);
         }
-        let multiplier = damage.sqrt();
         let resist = (1.0 - p.knockback_resistance) as f32;
         let horizontal = (power.0 * multiplier * resist * 0.4).clamp(-128.0, 128.0);
         let vertical = (power.1 * multiplier * resist).clamp(-128.0, 128.0);

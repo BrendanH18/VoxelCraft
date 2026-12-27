@@ -434,8 +434,7 @@ impl State {
 
 /// `SulfurCube.collectEquipmentChanges`: all matching entries apply, in
 /// registry order (resource ids sorted by `ResourceManagerRegistryLoadTask`).
-/// An independently tagged swallowable item can have no archetype at all.
-pub fn physics_of(body: Option<&Stack>) -> Option<Physics> {
+fn archetypes(item: Item) -> impl Iterator<Item = Archetype> {
     use Archetype::*;
     use ItemTag::*;
     const ORDER: [(Archetype, ItemTag); 13] = [
@@ -453,15 +452,20 @@ pub fn physics_of(body: Option<&Stack>) -> Option<Physics> {
         (SlowSliding, SulfurSlowSliding),
         (Sticky, SulfurSticky),
     ];
-    let item = body?.item;
     let builtin = Archetype::of(item);
-    let mut matches = ORDER
+    ORDER
         .into_iter()
-        .filter_map(|(archetype, tag)| item_or(tag, item, || builtin == Some(archetype)).then_some(archetype));
+        .filter_map(move |(archetype, tag)| item_or(tag, item, || builtin == Some(archetype)).then_some(archetype))
+}
+
+/// An independently tagged swallowable item can have no archetype at all.
+pub fn physics_of(body: Option<&Stack>) -> Option<Physics> {
+    let item = body?.item;
+    let mut matches = archetypes(item);
     let Some(first) = matches.next() else {
         // A pack can give a body no modifiers at all. Preserve the old
         // lookup failure for an unrelated stack in the body slot.
-        return (builtin.is_some() || swallowable(item)).then_some(Physics {
+        return (Archetype::of(item).is_some() || swallowable(item)).then_some(Physics {
             knockback_resistance: 0.0,
             explosion_knockback_resistance: 0.0,
             bounciness: 0.0,
@@ -510,6 +514,13 @@ impl Mob {
     /// The ball archetype in effect, if it holds a block.
     pub fn sulfur_physics(&self) -> Option<Physics> {
         physics_of(self.sulfur_body())
+    }
+
+    /// `SulfurCubeArchetypes` adds the same signed amount to both resistances.
+    /// Combine it with equipment and command modifiers before clamping.
+    pub(super) fn sulfur_resistance_modifier(&self) -> f64 {
+        let Some(body) = self.sulfur_body() else { return 0.0 };
+        archetypes(body.item).map(|a| a.physics().knockback_resistance).sum()
     }
 
     /// `AbstractCubeMob.setSize` with `SulfurCube.setSize`: health 4 × size,
