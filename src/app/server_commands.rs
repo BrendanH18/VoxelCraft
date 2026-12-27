@@ -864,6 +864,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn desktop_chat_hears_only_the_lines_enabled_when_they_were_sent() {
+        use crate::app::server::tests::open_test_server;
+        use voxelcraft::commands::function::FunctionLibrary;
+
+        let (mut game, dir) = open_test_server("desktop-rule-feedback");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.console.echo = false;
+        game.set_allow_commands(true);
+        let body = "gamerule send_command_feedback true\nreturn run gamerule random_tick_speed";
+        game.functions.replace_library(FunctionLibrary::from_sources([("test:enable".into(), body.into())], []));
+        game.console.clear_lines();
+        game.execute_line("/gamerule random_tick_speed 11");
+        game.execute_line("/gamerule send_command_feedback false");
+        assert!(!game.gamerules.bool("send_command_feedback"));
+        game.execute_line("/execute store result storage test value int 1 run function test:enable");
+        assert!(game.gamerules.bool("send_command_feedback"));
+        assert_eq!(game.command_storage.get("minecraft:test").int("value"), Some(11));
+        let lines = game.console.lines.iter().map(|line| line.as_str()).collect::<Vec<_>>();
+        assert_eq!(lines, ["Set random_tick_speed to 11", "Function test:enable returned 11"]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_functions_gamerule_change_and_return_survive_a_restart() {
+        use crate::app::server::tests::{open_test_server, start_test_server};
+        use voxelcraft::commands::function::FunctionLibrary;
+
+        let (mut game, dir) = open_test_server("function-rule-result");
+        // The deferred time change must also apply without a second
+        // source of feedback on the console.
+        let body = "gamerule random_tick_speed 17\ntime set 6000\nreturn run gamerule random_tick_speed";
+        game.functions.replace_library(FunctionLibrary::from_sources([("test:rule".into(), body.into())], []));
+        game.console.clear_lines();
+        assert!(game.server_console_line("execute store result storage test value int 1 run function test:rule"));
+        let lines = game.console.lines.iter().map(|line| line.as_str()).collect::<Vec<_>>();
+        assert_eq!(lines, ["Running function test:rule", "Function test:rule returned 17"]);
+        assert_eq!(game.gamerules.int("random_tick_speed"), 17);
+        assert!((game.day_time - 0.25).abs() < 1e-9);
+        assert!(game.stop_server());
+        drop(game);
+
+        let mut game = start_test_server(&dir);
+        assert_eq!(
+            game.run_console_command("data get storage test value"),
+            ["Storage minecraft:test has the following contents: 17"]
+        );
+        game.run_console_command("execute store result storage test again int 1 run gamerule random_tick_speed");
+        assert_eq!(game.command_storage.get("minecraft:test").int("again"), Some(17));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn what_a_guest_is_shown_survives_the_snapshot() {
         let changes = [
             TitleChange::Clear,

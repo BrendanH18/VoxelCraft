@@ -974,7 +974,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             }
             // v1.6 Track 2: a fork, never the chain's last word.
             word if r.rest().split(' ').next() == Some("function") => {
-                r.token();
+                r.literal(&["function"])?;
                 r.space()?;
                 let f = super::function::function_ref(r)?;
                 if r.done() {
@@ -1041,6 +1041,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         "data",
         "dimension",
         "entity",
+        "function",
         "items",
         "loaded",
         "predicate",

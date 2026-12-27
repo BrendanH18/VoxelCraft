@@ -59,6 +59,9 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("test:rr", "say before\nreturn run function test:five\nsay never"),
     ("test:rr_data", "return run data get storage test v"),
     ("test:rr_fail", "return run kill @e[type=minecraft:ghast]"),
+    ("test:rule", "gamerule random_tick_speed 17\nreturn run gamerule random_tick_speed"),
+    ("test:mute", "gamerule send_command_feedback false\nreturn 0"),
+    ("test:unmute", "gamerule log_admin_commands false\ngamerule send_command_feedback true\nreturn 1"),
     ("test:loop", "scoreboard players add #n c 1\nfunction test:loop"),
     ("test:greet", "$say hello $(name)\n$scoreboard players set #m c $(n)"),
     ("test:load", "say load"),
@@ -119,6 +122,14 @@ impl Game {
             peaceful: false,
             outputs: Vec::new(),
         }
+    }
+
+    fn with_other_operator() -> Self {
+        let mut g = Self::new();
+        let mut bo = PlayerSession::new(PlayerId(1), FEET);
+        bo.operator = true;
+        g.players.push(("Bo", bo));
+        g
     }
 
     fn server<R>(&mut self, f: impl FnOnce(&mut Server) -> R) -> R {
@@ -186,6 +197,148 @@ fn function_runs_with_java_feedback() {
     g.ok("scoreboard objectives add c dummy");
     assert_eq!(g.ok("function test:count"), "Running function test:count");
     assert_eq!(g.score("#k"), "#k has 1 [c]");
+}
+
+/// Java 26.4.1 FunctionCommand reports each return to the original
+/// caller and broadcasts it, even though the function body is silent.
+#[test]
+fn function_returns_reach_other_operators_and_the_log() {
+    let mut g = Game::with_other_operator();
+    g.players.push(("Cy", PlayerSession::new(PlayerId(2), FEET)));
+    g.server(|server| {
+        let reply = server.run(0, PermissionLevel::Owners, "/function #test:sums");
+        assert!(reply.errors.is_empty());
+        assert_eq!(
+            reply.feedback,
+            ["Running functions test:five, test:yes", "Function test:five returned 5", "Function test:yes returned 1"]
+        );
+        let expected = reply.feedback.iter().map(|line| format!("[Ada: {line}]")).collect::<Vec<_>>();
+        let messages = server.outputs.iter().filter_map(Output::chat).map(|(id, line)| {
+            assert_eq!(id, PlayerId(1), "only the other operator hears it");
+            line.into_owned()
+        });
+        assert_eq!(messages.collect::<Vec<_>>(), expected);
+        assert_eq!(server.logged.iter().map(ToString::to_string).collect::<Vec<_>>(), expected);
+    });
+    g.rules.set("send_command_feedback", "false").unwrap();
+    g.server(|server| {
+        let reply = server.run(0, PermissionLevel::Owners, "function test:rr");
+        assert!(reply.feedback.is_empty());
+        assert!(server.outputs.iter().all(|o| o.chat().is_none()));
+        assert_eq!(server.logged, ["[Ada: Running function test:rr]", "[Ada: Function test:rr returned 5]"]);
+    });
+    g.server(|server| {
+        let reply = server.run_as_server(PermissionLevel::Owners, SPAWN, "function test:five");
+        assert_eq!(reply.feedback, ["Running function test:five", "Function test:five returned 5"]);
+        assert!(server.outputs.is_empty() && server.logged.is_empty());
+    });
+}
+
+#[test]
+fn a_function_can_change_who_hears_its_return_after_the_start_message() {
+    let mut g = Game::with_other_operator();
+    g.server(|server| {
+        let muted = server.run(0, PermissionLevel::Owners, "function test:mute");
+        assert_eq!(muted.feedback, ["Running function test:mute"]);
+        let unmuted = server.run(0, PermissionLevel::Owners, "function test:unmute");
+        assert_eq!(unmuted.feedback, ["Function test:unmute returned 1"]);
+        let told = server.outputs.iter().filter_map(Output::chat).map(|(_, line)| line).collect::<Vec<_>>();
+        assert_eq!(told, ["[Ada: Running function test:mute]", "[Ada: Function test:unmute returned 1]"]);
+        assert_eq!(
+            server.logged,
+            [
+                "[Ada: Running function test:mute]",
+                "[Ada: Function test:mute returned 0]",
+                "[Ada: Running function test:unmute]",
+            ]
+        );
+    });
+}
+
+#[test]
+fn gamerule_queries_are_private_and_writes_broadcast_once() {
+    let mut g = Game::with_other_operator();
+    g.server(|server| {
+        let write = server.run(0, PermissionLevel::Owners, "/gamerule random_tick_speed 23");
+        assert_eq!(write.feedback, ["Set random_tick_speed to 23"]);
+        let read = server.run(0, PermissionLevel::Owners, "/gamerule random_tick_speed");
+        assert_eq!(read.feedback, ["random_tick_speed = 23"]);
+        assert_eq!(server.logged, ["[Ada: Set random_tick_speed to 23]"]);
+        let told = server.outputs.iter().filter_map(Output::chat).collect::<Vec<_>>();
+        assert_eq!(told, [(PlayerId(1), "[Ada: Set random_tick_speed to 23]".into())]);
+        // Only the write needs applying on the game, without further chat.
+        assert!(matches!(server.outputs.as_slice(), [Output::SilentWorld(..), Output::ChatText(..)]));
+    });
+}
+
+/// GameRuleCommand returns each rule's numeric value independently of
+/// success. A function can change a rule and read it in the same run.
+#[test]
+fn gamerule_values_reach_execute_store_and_return_run() {
+    let mut g = Game::new();
+    g.ok("scoreboard objectives add c dummy");
+    g.server(|server| {
+        let store = "/execute store result score #r c store success score #ok c run gamerule";
+        for (args, result) in [
+            ("keep_inventory", 0),
+            ("minecraft:advance_time", 1),
+            ("random_tick_speed", 3),
+            ("keep_inventory true", 1),
+            ("advance_time false", 0),
+            ("disableRaids true", 1),
+            ("raids", 0),
+            ("random_tick_speed 0", 0),
+            ("fire_spread_radius_around_player -1", -1),
+            ("minecraft:random_tick_speed 42", 42),
+        ] {
+            let reply = server.run(0, PermissionLevel::Owners, &format!("{store} {args}"));
+            assert!(reply.errors.is_empty(), "{args}: {reply:?}");
+            assert_eq!(server.board().score("#r", "c").map(|s| s.value), Some(result), "{args}");
+            assert_eq!(server.board().score("#ok", "c").map(|s| s.value), Some(1), "{args}");
+        }
+        for (args, error) in [
+            ("minecraft:random_tick_speed 42", "Game rule random_tick_speed is already set to 42"),
+            ("random_tick_speed -1", "random_tick_speed must be 0..2147483647"),
+        ] {
+            let reply = server.run(0, PermissionLevel::Owners, &format!("{store} {args}"));
+            assert_eq!(reply.errors, [error]);
+            assert_eq!(server.board().score("#r", "c").unwrap().value, 0);
+            assert_eq!(server.board().score("#ok", "c").unwrap().value, 0);
+        }
+        let source = server.mod_source(None, SPAWN);
+        let ran = server.run_for_mod(&source, "/gamerule random_tick_speed", u64::MAX);
+        assert!(ran.errors.is_empty());
+        assert_eq!(ran.result, 42);
+    });
+    g.outputs.clear();
+    assert_eq!(
+        g.ok("execute store result storage test rule int 1 run function test:rule"),
+        "Running function test:rule\nFunction test:rule returned 17"
+    );
+    assert!(!g.outputs.iter().any(|o| matches!(o, Output::World(..))), "the function body is silent");
+    assert_eq!(g.ok("data get storage test rule"), "Storage minecraft:test has the following contents: 17");
+}
+
+#[test]
+fn execute_suggests_function_conditions_and_their_loaded_names() {
+    use voxelcraft::commands::{Known, complete_with, suggestions_with};
+
+    let known =
+        Known { functions: vec!["test:yes".into()], function_tags: vec!["test:sums".into()], ..Known::default() };
+    for prefix in ["/execute if ", "/execute unless "] {
+        let (at, words) = suggestions_with(prefix, &[], &known, PermissionLevel::Gamemasters, false).unwrap();
+        assert_eq!(at, prefix.len());
+        assert!(words.iter().any(|word| word == "function"), "{prefix}{words:?}");
+        assert!(suggestions_with(prefix, &[], &known, PermissionLevel::All, false).is_none());
+        for (typed, full) in [
+            ("fu", "function"),
+            ("function", "function "),
+            ("function test:y", "function test:yes"),
+            ("function #t", "function #test:sums"),
+        ] {
+            assert_eq!(complete_with(&format!("{prefix}{typed}"), &[], &known), Some(format!("{prefix}{full}")));
+        }
+    }
 }
 
 #[test]
@@ -439,7 +592,28 @@ fn command_blocks_call_functions() {
     // A function that doesn't return never calls back: no success.
     assert_eq!(g.world.command_block(p).unwrap().base.success_count, 0);
     place(&mut g, "function test:five");
-    assert_eq!(g.world.command_block(p).unwrap().base.success_count, 1);
+    let base = &g.world.command_block(p).unwrap().base;
+    assert_eq!(base.success_count, 1);
+    assert_eq!(base.last_output.as_deref(), Some("[00:00:00] Function test:five returned 5"));
+    let told = g.outputs.iter().filter_map(Output::chat).map(|(_, line)| line).collect::<Vec<_>>();
+    assert_eq!(told, ["[@: Running function test:five]", "[@: Function test:five returned 5]"]);
+    g.outputs.clear();
+    place(&mut g, "function test:mute");
+    let base = &g.world.command_block(p).unwrap().base;
+    assert_eq!(base.success_count, 1);
+    assert_eq!(base.last_output.as_deref(), Some("[00:00:00] Running function test:mute"));
+    let told = g.outputs.iter().filter_map(Output::chat).map(|(_, line)| line).collect::<Vec<_>>();
+    assert_eq!(told, ["[@: Running function test:mute]"]);
+    // Disabling the block's broadcasts still lets it track its own output.
+    g.outputs.clear();
+    g.rules.set("send_command_feedback", "true").unwrap();
+    g.rules.set("command_block_output", "false").unwrap();
+    place(&mut g, "function test:five");
+    assert_eq!(
+        g.world.command_block(p).unwrap().base.last_output.as_deref(),
+        Some("[00:00:00] Function test:five returned 5")
+    );
+    assert!(!g.outputs.iter().any(|o| o.chat().is_some()));
     // Its own `/execute` branches count, not the function's.
     place(&mut g, "execute as @a run function test:hello");
     assert_eq!(g.said(), ["[Ada] hi"]);

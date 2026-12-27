@@ -427,7 +427,7 @@ pub enum Output {
     Hurt(PlayerId, bool),
     /// A command about the whole world (`time`, `weather`, …) and who ran it.
     World(PlayerId, WorldCommand),
-    /// A sign's world command. Its source accepts no feedback.
+    /// A world command to apply without sending any further feedback.
     SilentWorld(PlayerId, WorldCommand),
     /// A server-side custom click from an enabled sign.
     SignCustom(String, String, Option<serde_json::Value>),
@@ -512,6 +512,18 @@ pub struct PlayedSound {
 /// `SoundSource`'s names, in the order the audio side keeps them.
 pub const SOUND_SOURCES: [&str; 10] =
     ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "ui"];
+
+/// One `sendSuccess` call. A function can change the feedback rules
+/// between announcing its start and returning a value, so keep the
+/// destinations and the styled form together with the line they describe.
+struct Feedback {
+    line: String,
+    styled: Option<crate::text::Text>,
+    tell: bool,
+    broadcast: bool,
+    log: bool,
+    block_output: bool,
+}
 
 /// What the player who ran a command reads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -599,7 +611,9 @@ pub struct Server<'a> {
     pub changed_spawn: Option<(IVec3, [f32; 2])>,
     pub levels: Vec<LevelRef<'a>>,
     pub open_level: Option<&'a mut OpenLevel<'a>>,
-    pub rules: &'a GameRules,
+    /// Writes are applied to the game after this batch. A later command
+    /// in the same function or chain sees the new value immediately.
+    pub rules: std::borrow::Cow<'a, GameRules>,
     pub peaceful: bool,
     /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
     /// `/difficulty` before the game runs it; `None` takes any change.
@@ -617,11 +631,7 @@ pub struct Server<'a> {
     /// caller has them.
     pub storage: Option<&'a mut data::CommandStorage>,
     pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
-    feedback: Vec<String>,
-    /// v1.12 Track 6: for each [`Self::feedback`] line, whether Java
-    /// broadcasts it to the other operators (`sendSuccess`'s `broadcast`)
-    /// and its styled form when it has one.
-    said: Vec<(bool, Option<crate::text::Text>)>,
+    feedback: Vec<Feedback>,
     /// v1.8 Track 6: `sendFailure` lines of a command that still returns
     /// (so `execute store success` stores 1).
     failures: Vec<String>,
@@ -711,7 +721,7 @@ impl<'a> Server<'a> {
             changed_spawn: None,
             levels,
             open_level: None,
-            rules,
+            rules: std::borrow::Cow::Borrowed(rules),
             peaceful: false,
             difficulty: None,
             hardcore: false,
@@ -721,7 +731,6 @@ impl<'a> Server<'a> {
             storage: None,
             bossbars: None,
             feedback: Vec::new(),
-            said: Vec::new(),
             failures: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),
@@ -848,18 +857,18 @@ impl<'a> Server<'a> {
         caller: Option<usize>,
         shown: &crate::text::Text,
     ) -> (Vec<String>, Vec<(usize, crate::text::Text)>) {
-        let feedback = std::mem::take(&mut self.feedback);
-        let said = std::mem::take(&mut self.said);
+        let mut feedback = Vec::with_capacity(self.feedback.len());
         let mut styled = Vec::new();
-        for (i, (broadcast, text)) in said.into_iter().enumerate() {
-            let Some(line) = feedback.get(i) else { break };
-            if broadcast {
-                let message = text.clone().unwrap_or_else(|| crate::text::Text::from(line.as_str()));
-                self.inform_admins(caller, shown, &message, caller.is_some());
+        for entry in std::mem::take(&mut self.feedback) {
+            self.inform_admins(caller, shown, &entry, false);
+            // MinecraftServer.acceptsSuccess always accepts its own lines.
+            if caller.is_some() && !entry.tell {
+                continue;
             }
-            if let Some(text) = text {
-                styled.push((i, text));
+            if let Some(text) = entry.styled {
+                styled.push((feedback.len(), text));
             }
+            feedback.push(entry.line);
         }
         (feedback, styled)
     }
@@ -868,25 +877,24 @@ impl<'a> Server<'a> {
     /// `chat.type.admin` (`[%s: %s]`, grey and italic) with the source's
     /// display name, to every operator but the caller while
     /// `send_command_feedback` is on, and to the server's log while
-    /// `log_admin_commands` is when `logged` (anyone but the server ran it).
-    pub(crate) fn inform_admins(
-        &mut self,
-        caller: Option<usize>,
-        shown: &crate::text::Text,
-        message: &crate::text::Text,
-        logged: bool,
-    ) {
+    /// `log_admin_commands` is (except for the server's own commands).
+    fn inform_admins(&mut self, caller: Option<usize>, shown: &crate::text::Text, entry: &Feedback, block: bool) {
         use crate::text::{GRAY, Style, Text};
+        let logged = entry.log && (caller.is_some() || block);
+        if !entry.broadcast || (block && !entry.block_output) || (!entry.tell && !logged) {
+            return;
+        }
+        let message = entry.styled.clone().unwrap_or_else(|| Text::from(entry.line.as_str()));
         let style = Style::color(GRAY).with_italic(true);
-        let told = Text::translate("[%s: %s]", &[shown.clone(), message.clone()], &style);
-        if self.tells() {
+        let told = Text::translate("[%s: %s]", &[shown.clone(), message], &style);
+        if entry.tell {
             for i in 0..self.players.len() {
                 if Some(i) != caller && self.players[i].session.operator {
                     self.outputs.push(Output::ChatText(self.players[i].session.id, told.clone()));
                 }
             }
         }
-        if logged && self.rules.bool("log_admin_commands") {
+        if logged {
             self.logged.push(told);
         }
     }
@@ -943,9 +951,23 @@ impl<'a> Server<'a> {
 
     fn said_line(&mut self, line: String, broadcast: bool, styled: Option<crate::text::Text>) {
         // v1.6 Track 2: a function's commands are silent.
-        if self.feedback.len() < MOST_LINES && !self.exec.silent {
-            self.feedback.push(line);
-            self.said.push((broadcast, styled));
+        if !self.exec.silent {
+            self.record_feedback(line, broadcast, styled);
+        }
+    }
+
+    /// Keep the caller's line and the matching operator routing together.
+    /// A function return has already checked its caller's silence at queue time.
+    fn record_feedback(&mut self, line: String, broadcast: bool, styled: Option<crate::text::Text>) {
+        if self.feedback.len() < MOST_LINES {
+            self.feedback.push(Feedback {
+                line,
+                styled,
+                tell: self.tells(),
+                broadcast,
+                log: broadcast && self.rules.bool("log_admin_commands"),
+                block_output: broadcast && self.rules.bool("command_block_output"),
+            });
         }
     }
 

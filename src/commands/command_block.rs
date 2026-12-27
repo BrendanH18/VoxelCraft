@@ -26,10 +26,8 @@ const SEARGE_OUTPUT: &str = "#itzlipofutzli";
 /// lines and the errors.
 struct Ran {
     successes: i32,
-    feedback: Vec<String>,
+    feedback: Vec<super::Feedback>,
     errors: Vec<String>,
-    /// v1.12 Track 6: the lines Java broadcasts to the operators.
-    told: Vec<crate::text::Text>,
 }
 
 /// `[HH:mm:ss] `, the stamp `LastOutput` starts with. `clock` is the local
@@ -217,8 +215,7 @@ impl Server<'_> {
             base.success_count = ran.successes;
             // `CloseableCommandBlockSource` exists only with Track Output.
             if base.track_output {
-                let tells = self.tells();
-                let last = ran.errors.last().or(ran.feedback.last().filter(|_| tells));
+                let last = ran.errors.last().or_else(|| ran.feedback.iter().rev().find(|e| e.tell).map(|e| &e.line));
                 if let Some(line) = last {
                     base.last_output = Some(format!("{}{line}", stamp(clock)));
                 }
@@ -226,10 +223,9 @@ impl Server<'_> {
                 // only the lines Java broadcasts, to every operator while
                 // `send_command_feedback` is on and to the log while
                 // `log_admin_commands` is.
-                if self.rules.bool("command_block_output") {
-                    for line in &ran.told {
-                        self.inform_admins(None, &crate::text::Text::plain(name), line, true);
-                    }
+                let shown = crate::text::Text::plain(name);
+                for entry in &ran.feedback {
+                    self.inform_admins(None, &shown, entry, true);
                 }
             }
         }
@@ -253,12 +249,7 @@ impl Server<'_> {
     /// `Commands.performPrefixedCommand` for a command block's line.
     fn command(&mut self, source: &Source, name: &str, input: &str) -> Ran {
         let line = input.strip_prefix('/').unwrap_or(input);
-        let refused = || Ran {
-            successes: 0,
-            feedback: Vec::new(),
-            errors: crate::agent::unknown_command(line).into(),
-            told: Vec::new(),
-        };
+        let refused = || Ran { successes: 0, feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
         if !source.level.allows(line) {
             return refused();
         }
@@ -267,7 +258,7 @@ impl Server<'_> {
             Ok(c) if c.allowed(source.level) => c,
             Ok(_) => return refused(),
             Err(e) => {
-                return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e), told: Vec::new() };
+                return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e) };
             }
         };
         self.spent = 0;
@@ -286,13 +277,7 @@ impl Server<'_> {
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
         let feedback = std::mem::take(&mut self.feedback);
-        let told = std::mem::take(&mut self.said)
-            .into_iter()
-            .zip(&feedback)
-            .filter(|((broadcast, _), _)| *broadcast)
-            .map(|((_, styled), line)| styled.unwrap_or_else(|| crate::text::Text::from(line.as_str())))
-            .collect();
-        Ran { successes, feedback, errors, told }
+        Ran { successes, feedback, errors }
     }
 }
 

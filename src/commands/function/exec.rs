@@ -218,11 +218,9 @@ impl Server<'_> {
                     }
                 }
                 Callback::Report(id, then) => {
-                    // The source that ran `/function` isn't silent, whatever runs now.
-                    let line = format!("Function {id} returned {value}");
-                    if self.feedback.len() < super::super::MOST_LINES {
-                        self.feedback.push(line);
-                    }
+                    // FunctionCommand signals the original caller, even
+                    // while its function is running with suppressed output.
+                    self.record_feedback(format!("Function {id} returned {value}"), true, None);
                     pending.push(then);
                 }
                 Callback::Frame(f) => pending.push(&f.callback),

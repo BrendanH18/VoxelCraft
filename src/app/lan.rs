@@ -2338,11 +2338,10 @@ impl Game {
                     || voxelcraft::commands::turns(command, &players)
                 {
                     let reply = self.run_server_command(Some(&name), level, command);
-                    let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.
                     let errors = reply.error_texts();
                     // v1.12 Track 6: with Java's styles.
-                    let feedback = reply.feedback_texts().into_iter().filter(|_| told);
+                    let feedback = reply.feedback_texts().into_iter();
                     for line in feedback.chain(errors) {
                         peer.command_feedback(&line);
                     }

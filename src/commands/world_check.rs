@@ -1,18 +1,19 @@
 //! v1.6 Track 5: the verdict on a world command before it goes to the game.
 //!
 //! The older world commands (`difficulty`, `gamerule`, `time` and the rest)
-//! run on the game after the command server is done ([`super::Output::World`]),
+//! can defer effects to the game until after the command server is done,
 //! so a command the game would turn down used to count as a success: a
 //! command block's success count, `/execute store success` and `if`
 //! chains saw 1. Java's commands fail inside the dispatcher, so the ones
 //! the game can refuse are judged here first, the same way the game will:
 //! `/difficulty` (`DifficultyCommand.setDifficulty`: the difficulty already
 //! set fails, any other succeeds with result 0, and Hardcore stays on Hard)
-//! and `/gamerule` (an unknown rule or a value the rule can't take fails).
+//! and `/gamerule` (an unknown rule, invalid value or unchanged setting fails).
 
 use super::{Output, Server, WorldCommand};
 use crate::agent::Command;
 use crate::entity::PlayerId;
+use crate::rules::{GameRules, RuleValue};
 use crate::simulation::difficulty::set_by_command;
 
 /// Check `line`, queue what the game still has to do, and return Java's result.
@@ -34,19 +35,34 @@ pub(super) fn run(server: &mut Server, caller: PlayerId, line: String) -> Result
             }
             0
         }
-        Command::GameRule { name, value: None } => {
-            server.rules.get(&name).ok_or_else(|| crate::rules::GameRules::unknown(&name))?;
-            1
-        }
-        Command::GameRule { name, value: Some(text) } => {
-            server.rules.clone().set(&name, &text)?;
-            1
+        Command::GameRule { name, value } => {
+            let value = match value {
+                Some(text) => {
+                    let value = server.rules.to_mut().set_by_command(&name, &text)?;
+                    // Only the write needs replaying on the game. Report
+                    // now to the right source, including command blocks.
+                    server.outputs.push(Output::SilentWorld(caller, WorldCommand(line)));
+                    server.say(format!("Set {name} to {value}"));
+                    value
+                }
+                None => {
+                    let value = server.rules.get(&name).ok_or_else(|| GameRules::unknown(&name))?;
+                    server.answer(format!("{name} = {value}"));
+                    value
+                }
+            };
+            // Java 26.4.1 GameRuleCommand.setRule and queryRule both
+            // return GameRule.getCommandResult. A zero is still a success.
+            return Ok(match value {
+                RuleValue::Bool(on) => i32::from(on),
+                RuleValue::Int(n) => n,
+            });
         }
         _ => 1,
     };
     let line = WorldCommand(line);
-    // v1.13 Track 7: a mod's own reports to nobody.
-    let quiet = server.allowance.is_some();
+    // A mod's commands and a function's body give no world-command feedback.
+    let quiet = server.allowance.is_some() || server.exec.silent;
     server.outputs.push(if quiet { Output::SilentWorld(caller, line) } else { Output::World(caller, line) });
     Ok(result)
 }

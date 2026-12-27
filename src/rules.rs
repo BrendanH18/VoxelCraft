@@ -330,6 +330,20 @@ impl GameRules {
         }
     }
 
+    /// Java 26.4.1 GameRuleCommand.setRule fails when the value is already
+    /// set. Compare in the requested spelling so inverted legacy names
+    /// return the same value as a query using that spelling.
+    pub fn set_by_command(&mut self, name: &str, text: &str) -> Result<RuleValue, String> {
+        let before = self.get(name).ok_or_else(|| Self::unknown(name))?;
+        self.set(name, text)?;
+        let value = self.get(name).expect("a writable rule is readable");
+        if before == value {
+            let id = name.strip_prefix("minecraft:").unwrap_or(name);
+            return Err(format!("Game rule {id} is already set to {value}"));
+        }
+        Ok(value)
+    }
+
     /// Parses and sets one rule, rejecting the wrong type and out-of-range
     /// integers. Returns its typed value for command feedback.
     pub fn set(&mut self, name: &str, text: &str) -> Result<RuleValue, String> {
