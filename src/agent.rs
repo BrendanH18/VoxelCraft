@@ -419,10 +419,10 @@ impl Agent {
                 self.session.cancel_brushing();
             }
             Command::Block(duration) => {
-                if self.session.shield_cooldown() > 0 {
-                    return Err("the shield is disabled".into());
-                }
-                if !self.session.start_blocking(self.selected) {
+                if !self.session.start_blocking(self.selected, world) {
+                    if self.session.shield_cooldown() > 0 {
+                        return Err("the shield is disabled".into());
+                    }
                     return Err("hold a shield in either hand".into());
                 }
                 self.input = MoveInput::default();
@@ -438,7 +438,7 @@ impl Agent {
                     // v1.0 gap track 6: holding use empties a bundle.
                     crate::session::bundles::USE_TICKS
                 } else {
-                    self.session.consumption_duration_either(self.selected)?
+                    self.session.consumption_duration_either(self.selected, world)?
                 };
                 self.input = MoveInput::default();
                 self.remaining = duration;
@@ -1569,12 +1569,12 @@ impl Agent {
             self.bite = 0;
             return;
         }
-        let result = self.session.tick_consumption_either(self.selected, true, entities);
+        let result = self.session.tick_consumption_either(self.selected, true, world, entities);
         let Ok(step) = result else {
             self.bite = 0;
             self.session.cancel_consumption();
             // Held use with nothing to eat raises a shield, as a right-click does.
-            self.session.start_blocking(self.selected);
+            self.session.start_blocking(self.selected, world);
             return;
         };
         self.bite = (f64::from(step.progress) * EAT_TICKS as f64) as u32;
@@ -2445,7 +2445,7 @@ mod tests {
         let mut a = Agent::new(DVec3::ZERO);
         let shield = r#"shield[blocks_attacks={damage_reductions:[{type:"explosion",base:0,factor:0.5}]}]"#;
         a.inventory.offhand = Some(item_argument::parse(shield).unwrap());
-        assert!(a.start_blocking(0));
+        assert!(a.start_blocking(0, &world()));
         a.vitals.apply_effect(Effect::Resistance, 0, 200);
         let push = DVec3::new(-6.0, 5.0, 0.0);
         assert_eq!(a.hurt_blast(10.0, Cause::TNT, "tnt", DVec3::X, push, &mut entities), 4.0);
@@ -2464,7 +2464,7 @@ mod tests {
         let mut entities = Entities::new(1);
         let mut a = Agent::new(DVec3::new(0.5, 150.0, 0.5));
         a.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-        assert!(a.session.start_blocking(0));
+        assert!(a.session.start_blocking(0, &world));
         for _ in 0..crate::session::hands::SHIELD_DELAY + 1 {
             // A controller or LAN adapter: held input, then its shared hands tick the shield.
             a.hold(MoveInput::default(), false, false);
@@ -2477,7 +2477,7 @@ mod tests {
         // agent's own tick raises the shield while use is held and lowers it on release.
         let mut b = Agent::new(DVec3::new(0.5, 150.0, 0.5));
         b.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-        assert!(b.session.start_blocking(0));
+        assert!(b.session.start_blocking(0, &world));
         for _ in 0..crate::session::hands::SHIELD_DELAY + 1 {
             b.hold(MoveInput::default(), false, true);
             b.tick(&mut world, &mut entities);

@@ -49,7 +49,7 @@ fn a_main_hand_charge_or_spyglass_takes_priority_over_an_offhand_brush() {
         let s = &mut agent.session;
         assert!(!s.brushing());
         if main == Item::SPYGLASS {
-            assert!(s.start_scoping(0));
+            assert!(s.start_scoping(0, &w));
         } else {
             assert!(s.start_draw(0, &w, &mut e).is_some());
         }
@@ -77,6 +77,53 @@ fn a_trident_that_cannot_charge_leaves_the_offhand_brush_available() {
         agent.session = s;
         agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
         assert!(agent.session.brushing());
+    }
+}
+
+#[test]
+fn agent_block_and_eat_only_pass_a_trident_that_cannot_charge() {
+    use voxelcraft::{enchant::Enchantment, weapons::TRIDENT};
+
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let riptide = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for (main, wet, cooling, passes) in [
+        (trident, false, false, false),
+        (worn, false, false, true),
+        (riptide, true, false, false),
+        (riptide, false, false, true),
+        (trident, false, true, true),
+    ] {
+        for (off, command) in [(Item::SHIELD, Command::Block(6)), (Item::BREAD, Command::Eat)] {
+            let (mut w, mut s, mut e) = scene(None);
+            s.inventory.slots[0] = Some(main);
+            s.inventory.offhand = Some(Stack::new(off, 1));
+            s.vitals.hunger.food = 5.;
+            s.player.in_water = wet;
+            if cooling {
+                s.vitals.cooldowns.start(&main, 4);
+            }
+            let mut agent = Agent::new(s.player.pos);
+            agent.session = s;
+            let result = agent.execute(command, &mut w, &mut e, &[]);
+            assert_eq!(result.is_ok(), passes, "{main:?}, {off:?}, wet={wet}, cooling={cooling}: {result:?}");
+            if passes {
+                for _ in 0..if off == Item::SHIELD { 6 } else { 32 } {
+                    agent.tick(&mut w, &mut e);
+                }
+                if off == Item::SHIELD {
+                    assert!(agent.blocking());
+                    assert!(agent.using(0).unwrap().off);
+                } else {
+                    assert_eq!(agent.inventory.offhand, None);
+                    assert!(agent.vitals.hunger.food > 5.);
+                }
+            } else {
+                assert_eq!(agent.inventory.offhand, Some(Stack::new(off, 1)));
+                assert!(!agent.shield_raised() && !agent.consuming());
+            }
+            assert_eq!(agent.inventory.get(0), Some(main));
+        }
     }
 }
 

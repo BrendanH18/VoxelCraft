@@ -328,7 +328,7 @@ mod tests {
         s.inventory.slots[0] = Some(Stack::new(Item::BRUSH, 1));
         s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
         assert!(!s.start_brushing(0, &w));
-        assert!(s.start_blocking(0));
-        assert_eq!(s.shield_hand(0), Some(crate::session::hands::Hand::Off));
+        assert!(s.start_blocking(0, &w));
+        assert_eq!(s.shield_hand(0, &w), Some(crate::session::hands::Hand::Off));
     }
 }

@@ -426,7 +426,7 @@ fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
         s.set_mode(GameMode::Survival);
         (s.player.pos, s.player.vel, s.player.yaw) = (pos, DVec3::ZERO, 0.0);
         s.inventory.slots[slot] = Some(shield);
-        assert!(s.start_blocking(slot));
+        assert!(s.start_blocking(slot, &host.world));
         for _ in 0..SHIELD_DELAY {
             s.tick_blocking(slot, true);
         }
@@ -500,10 +500,10 @@ fn a_stacks_own_components_choose_how_it_is_held_up() {
         for _ in 0..3 {
             host.session.vitals.hunger.food = 10.0;
             if own.blocks_attacks().is_some() {
-                host.session.start_blocking(0);
+                host.session.start_blocking(0, &host.world);
                 host.session.tick_blocking(0, true);
             } else {
-                host.session.tick_consumption_either(0, true, &mut host.mobs.entities).unwrap();
+                host.session.tick_consumption_either(0, true, &host.world, &mut host.mobs.entities).unwrap();
             }
         }
         let used = host.session.using(0).unwrap_or_else(|| panic!("{stack} is in use"));
@@ -519,7 +519,7 @@ fn a_stacks_own_components_choose_how_it_is_held_up() {
         guest.use_button(true);
         assert!(guest.hand.swing_time().is_none(), "{stack} doesn't swing");
         guest.use_button(false);
-        host.session.tick_consumption_either(0, false, &mut host.mobs.entities).unwrap();
+        host.session.tick_consumption_either(0, false, &host.world, &mut host.mobs.entities).unwrap();
         host.session.stop_blocking();
     }
     drop((host, guest));

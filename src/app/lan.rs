@@ -575,8 +575,7 @@ impl Lan {
         pressed: bool,
     ) -> LanUse {
         let slot = usize::from(input.selected).min(8);
-        let meal = session.inventory.get(slot).and_then(|s| voxelcraft::content::consumption::meal(&s));
-        let drink = meal.is_some_and(|m| m.drink);
+        let meal = session.meal_in_hands(slot, world);
         let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
         let composting =
             input.buttons & 2 == 0 && targeted.is_some_and(|b| voxelcraft::world::composter::level(b).is_some());
@@ -585,10 +584,7 @@ impl Lan {
             && session.player.vehicle.is_none()
             && input.buttons & 2 == 0
             && targeted.and_then(voxelcraft::world::copper_golem_statue::decode).is_some();
-        let eating = input.buttons & 16 != 0
-            && session.consumption_duration(slot).is_ok()
-            && !statue_use
-            && (drink || !composting);
+        let eating = input.buttons & 16 != 0 && !statue_use && meal.is_some_and(|m| m.drink || !composting);
         self.predicted_eating = eating.then_some(slot);
         // v1.0 gap track 6: `BundleItem.use` in the main hand, or in the
         // off hand behind an empty one; it runs while use stays held.
@@ -5643,6 +5639,30 @@ mod tests {
         assert_eq!(sent[0][0], json!(Sound::Horn(2).key()));
         let hurt = [(Sound::Hurt, Some(host), 1.0, (1.0, 1.0), SoundSource::Players, None)];
         assert!(peer_sounds(&hurt, &[], voxelcraft::entity::PlayerId(2), me, host).is_empty());
+    }
+
+    #[test]
+    fn guest_predicts_offhand_food_only_when_the_trident_passes() {
+        use voxelcraft::{
+            enchant::Enchantment, entity::PlayerId, inventory::Stack, item::Item, session::PlayerSession,
+            weapons::TRIDENT,
+        };
+        let world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+        let mut trident = Stack::new(TRIDENT, 1);
+        trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+        session.inventory.slots[0] = Some(trident);
+        session.inventory.offhand = Some(Stack::new(Item::BREAD, 1));
+        session.vitals.hunger.food = 5.;
+        let input = Input { buttons: 16, ..Input::default() };
+        let mut lan = Lan::default();
+        assert!(lan.sample_use(&session, &world, &input, true).eating);
+        session.player.in_water = true;
+        assert!(!lan.sample_use(&session, &world, &input, true).eating);
+        session.vitals.cooldowns.start(&trident, 20);
+        assert!(lan.sample_use(&session, &world, &input, true).eating);
+        session.vitals.cooldowns.start(&session.inventory.offhand.unwrap(), 20);
+        assert!(!lan.sample_use(&session, &world, &input, true).eating);
     }
 
     #[test]

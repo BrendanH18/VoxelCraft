@@ -1,11 +1,12 @@
 //! Fixed-tick, actor-owned food/drink validation and consumption transactions.
 use super::PlayerSession;
 use super::events::Trigger;
+use super::hands::Hand;
 use crate::{
     content::consumption::{Meal, meal},
     entity::{Entities, PlayerId, PlayerSound},
     event_cues::Cue,
-    inventory::{HOTBAR_SLOTS, Stack},
+    inventory::{HOTBAR_SLOTS, OFFHAND, Stack},
     item::Item,
 };
 
@@ -140,28 +141,34 @@ impl PlayerSession {
 
     /// Validate starting or continuing use without changing player or world state.
     pub fn consumption_duration(&self, slot: usize) -> Result<u32, &'static str> {
+        self.held_meal(slot, Hand::Main).map(|meal| meal.ticks)
+    }
+
+    /// Validate either hand without swapping stacks just to inspect a meal.
+    pub(super) fn held_meal(&self, slot: usize, hand: Hand) -> Result<Meal, &'static str> {
         if self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact() {
             return Err("player cannot consume now");
         }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
         }
+        let slot = if hand == Hand::Off { OFFHAND } else { slot };
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
         if held.count == 0 || held.count > held.max() {
             return Err("invalid held stack");
         }
-        let duration = meal(&held).ok_or("selected item is not food or a drink")?.ticks;
+        let meal = meal(&held).ok_or("selected item is not food or a drink")?;
         // `UseCooldown`: chorus fruit can't be eaten again for a second.
         if held.item == crate::content::chorus::CHORUS_FRUIT && self.vitals.chorus_cooldown > 0.0 {
             return Err("chorus fruit is cooling down");
         }
-        if self.vitals.cooldowns.on(&held) || duration == 0 && self.consumption.rest > 0 {
+        if self.item_cooling_down(slot) || meal.ticks == 0 && self.consumption.rest > 0 {
             return Err("the item is cooling down");
         }
         if !self.consumes(&held) {
             return Err("not hungry");
         }
-        Ok(duration)
+        Ok(meal)
     }
 
     /// Advance one authoritative gameplay tick, never a caller-supplied duration.
@@ -181,9 +188,9 @@ impl PlayerSession {
             self.cancel_consumption();
             return Ok(Step::default());
         }
-        let duration = self.consumption_duration(slot)?;
+        let meal = self.held_meal(slot, Hand::Main)?;
+        let duration = meal.ticks;
         let held = self.inventory.get(slot).expect("validated held stack");
-        let meal = meal(&held).expect("validated meal");
         let key = Some((slot, held.item));
         if self.consumption.key != key {
             // v1.13 Track 5: a mod can refuse it before the first bite.

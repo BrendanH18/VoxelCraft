@@ -872,7 +872,7 @@ fn mounts_beds_and_spyglasses_earn_theirs() {
 
     p.face(MobKind::Parrot);
     p.s.inventory.slots[0] = Some(item("spyglass"));
-    assert!(p.s.start_scoping(0));
+    assert!(p.s.start_scoping(0, &p.w));
     p.s.tick_scoping(0, true);
     p.tick();
     p.earned("adventure/spyglass_at_parrot", "spyglass_at_parrot");

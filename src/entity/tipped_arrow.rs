@@ -499,12 +499,13 @@ mod tests {
     }
     #[test]
     fn a_shield_blocks_the_tipped_effect_with_the_arrow() {
+        let world = crate::world::World::new_remote(std::sync::Arc::new(crate::world::terrain::Generator::new(7)), 2);
         for shield in [false, true] {
             let mut victim = crate::agent::Agent::new(DVec3::ZERO);
             victim.session.id = PlayerId(7);
             if shield {
                 victim.session.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-                assert!(victim.session.start_blocking(0));
+                assert!(victim.session.start_blocking(0, &world));
                 for _ in 0..5 {
                     victim.session.tick_blocking(0, true);
                 }

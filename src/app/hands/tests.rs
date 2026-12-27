@@ -9,6 +9,60 @@ use voxelcraft::{
 };
 
 #[test]
+fn use_button_tries_the_offhand_when_a_trident_cannot_charge() {
+    use voxelcraft::{content::item_use::UseAnimation, enchant::Enchantment, weapons::TRIDENT};
+
+    let mut audio = Audio::new(true, 0., "");
+    let trident = Stack::new(TRIDENT, 1);
+    let worn = Stack { damage: trident.durability().unwrap() - 1, ..trident };
+    let riptide = Stack { enchants: trident.enchants.with(Enchantment::Riptide, 1), ..trident };
+    for (main, wet, cooling, passes) in [
+        (worn, false, false, true),
+        (riptide, false, false, true),
+        (riptide, true, false, false),
+        (trident, false, true, true),
+    ] {
+        for off in [Item::SHIELD, Item::SPYGLASS, Item::BREAD] {
+            let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+            world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+            let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(8.5, 144., 8.5));
+            session.player.in_water = wet;
+            session.vitals.hunger.food = 5.;
+            session.inventory.slots[0] = Some(main);
+            session.inventory.offhand = Some(Stack::new(off, 1));
+            if cooling {
+                session.vitals.cooldowns.start(&main, 20);
+            }
+            let mut actor = Actor {
+                session: &mut session,
+                body: &mut Body::default(),
+                hand: &mut HandAnim::default(),
+                world: &mut world,
+                entities: &mut Entities::new(7),
+                audio: &mut audio,
+                gamerules: &GameRules::default(),
+                sneaking: false,
+                sprinting: false,
+                others: &[],
+                requests: Vec::new(),
+            };
+            actor.use_button(true);
+            actor.act(true, 0.05, false);
+            let using = actor.session.using(0).unwrap_or_else(|| panic!("{main:?}, {off:?}, cooling={cooling}"));
+            let expected = if passes { UseAnimation::of(off) } else { UseAnimation::Trident };
+            assert_eq!((using.off, using.animation), (passes, expected));
+            // Becoming wet or dry does not transfer an ongoing use.
+            actor.session.player.in_water = !wet;
+            actor.act(true, 0.05, false);
+            assert_eq!(actor.session.consuming_offhand(), passes && off == Item::BREAD);
+            actor.use_button(false);
+            assert_eq!(actor.session.using(0), None);
+            assert_eq!(actor.session.inventory.get(0), Some(main));
+        }
+    }
+}
+
+#[test]
 fn display_entities_the_interaction_answers_before_the_held_item_and_the_chest() {
     use voxelcraft::entity::display::{Body as DisplayBody, Kind};
     let mut audio = Audio::new(true, 0., "");
@@ -163,7 +217,7 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                 if !bypass {
                     // A bite started away from the statue continues after the
                     // player looks at it; only starting use is intercepted.
-                    actor.session.tick_consumption_either(0, true, actor.entities).unwrap();
+                    actor.session.tick_consumption_either(0, true, actor.world, actor.entities).unwrap();
                     actor.body.right_held = true;
                     actor.act(true, 0.05, false);
                     assert!(actor.session.consuming());

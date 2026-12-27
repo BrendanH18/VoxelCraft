@@ -269,21 +269,18 @@ impl Actor<'_> {
             // or a shield held in either hand.
             // v1.2 Track 7 (UX-03c): raising a spyglass or shield is
             // `useItem` succeeding too: that hand dips (`itemUsed`).
-            let held = self.session.inventory.get(self.body.actions.selected).map(|s| s.item);
-            if !did && self.session.start_scoping(self.body.actions.selected) {
-                let main = held == Some(Item::SPYGLASS);
-                self.hand.item_used(!main);
+            let slot = self.body.actions.selected;
+            if !did && self.session.start_scoping(slot, self.world) {
+                self.hand.item_used(self.session.using(slot).is_some_and(|u| u.off));
                 // `SpyglassItem.use`: `player.playSound(SPYGLASS_USE, 1, 1)`.
                 let at = self.session.player.pos;
                 self.audio.play_event(voxelcraft::event_cues::Cue::SpyglassUse, Some(at), None);
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             } else if !did
-                && self.session.consumable_in_hands(self.body.actions.selected).is_none()
-                && self.session.start_blocking(self.body.actions.selected)
+                && self.session.consumable_in_hands(slot, self.world).is_none()
+                && self.session.start_blocking(slot, self.world)
             {
-                let main = self.session.shield_hand(self.body.actions.selected)
-                    == Some(voxelcraft::session::hands::Hand::Main);
-                self.hand.item_used(!main);
+                self.hand.item_used(self.session.using(slot).is_some_and(|u| u.off));
                 // v1.0 Track 9: raising a shield is `startUsingItem`.
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractStart);
             }
@@ -466,7 +463,7 @@ impl Actor<'_> {
         let off_allowed =
             !self.body.main_used || self.session.consuming() || self.session.consumption_duration(slot).is_ok();
         // v1.14 Track 6: as the stack's own `consumable` has it, or the item.
-        let meal = if off_allowed { self.session.meal_in_hands(slot) } else { None };
+        let meal = if off_allowed { self.session.meal_in_hands(slot, self.world) } else { None };
         let targeted = self
             .session
             .block_target_with(self.world, self.body.actions.selected)
@@ -498,7 +495,7 @@ impl Actor<'_> {
             return;
         }
         let before = self.session.consumption_elapsed();
-        let result = self.session.tick_consumption_either(self.body.actions.selected, using, self.entities);
+        let result = self.session.tick_consumption_either(slot, using, self.world, self.entities);
         let Ok(step) = result else {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;

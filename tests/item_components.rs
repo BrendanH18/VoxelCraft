@@ -204,11 +204,11 @@ fn infinite_stew_is_distinct_from_an_eight_second_stew() {
     assert_eq!(infinite.stew_effects(), [(Effect::JumpBoost, INFINITE)]);
     assert!(!infinite.stacks_with(&finite));
 
-    let (_, mut s, mut e) = scene();
+    let (w, mut s, mut e) = scene();
     s.inventory.offhand = Some(infinite);
     s.vitals.hunger.food = 10.;
-    for _ in 0..s.consumption_duration_either(0).unwrap() {
-        s.tick_consumption_either(0, true, &mut e).unwrap();
+    for _ in 0..s.consumption_duration_either(0, &w).unwrap() {
+        s.tick_consumption_either(0, true, &w, &mut e).unwrap();
     }
     assert_eq!(s.vitals.effects.get(Effect::JumpBoost).unwrap().java_duration(), -1);
     let restored = Effects::deserialize(&s.vitals.effects.serialize());
@@ -222,10 +222,10 @@ fn infinite_stew_is_distinct_from_an_eight_second_stew() {
 fn consumable_dragon_breath_only_leaves_an_explicit_use_remainder() {
     assert_eq!(Item::DRAGON_BREATH.crafting_remainder(), Some(Item::GLASS_BOTTLE));
     for (patch, left) in [("", None), (r#",use_remainder={id:"bowl"}"#, Some(Stack::new(Item::BOWL, 1)))] {
-        let (_, mut s, mut e) = scene();
+        let (w, mut s, mut e) = scene();
         let stack = give(&format!("dragon_breath[consumable={{consume_seconds:0.05}}{patch}]"));
         s.inventory.slots[3] = Some(stack);
-        assert!(s.tick_consumption_either(3, true, &mut e).unwrap().completed.is_some());
+        assert!(s.tick_consumption_either(3, true, &w, &mut e).unwrap().completed.is_some());
         assert_eq!(s.inventory.get(3), left);
         assert_eq!(s.inventory.find(Item::GLASS_BOTTLE), None);
     }
@@ -266,12 +266,12 @@ fn a_stack_can_block_part_of_a_hit() {
     let board = "stick[blocks_attacks={block_delay_seconds:0.1,\
                  damage_reductions:[{base:1,factor:0.5,horizontal_blocking_angle:90}]}]";
     let took = |raised: Option<u32>, toward: DVec3| {
-        let (_, s, mut e) = scene();
+        let (w, s, mut e) = scene();
         let mut agent = Agent::new(s.player.pos);
         agent.session = s;
         agent.session.inventory.slots[0] = Some(give(board));
         if let Some(ticks) = raised {
-            assert!(agent.session.start_blocking(0));
+            assert!(agent.session.start_blocking(0, &w));
             (0..ticks).for_each(|_| agent.session.tick_blocking(0, true));
         }
         agent.hurt(10.0, Cause::mob("was slain by a zombie"), toward, &mut e);
@@ -282,9 +282,9 @@ fn a_stack_can_block_part_of_a_hit() {
     assert_eq!(took(Some(1), front), 10.0, "not up yet");
     assert_eq!(took(Some(2), front), 4.0, "1 + half of 10 blocked");
     assert_eq!(took(Some(2), behind), 10.0, "from behind");
-    let (_, mut s, _) = scene();
+    let (w, mut s, _) = scene();
     s.inventory.slots[0] = Some(give("shield[!blocks_attacks]"));
-    assert!(!s.start_blocking(0));
+    assert!(!s.start_blocking(0, &w));
 }
 
 /// `LivingEntity.canGlideUsing`: `glider` with an `equippable` in its slot,
@@ -846,7 +846,7 @@ fn the_hand_does_what_the_stacks_own_components_say() {
         s.inventory.slots[0] = Some(give(text));
         for _ in 0..5 {
             if s.tick_consumption(0, true, &mut e).is_err() {
-                s.start_blocking(0);
+                s.start_blocking(0, &w);
                 s.tick_blocking(0, true);
             }
         }

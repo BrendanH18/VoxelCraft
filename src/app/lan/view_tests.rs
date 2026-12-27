@@ -371,9 +371,9 @@ fn a_guests_own_components_hold_their_stack_up() {
         assert!(guest.hand.swing_time().is_none(), "{text}");
         guest.use_button(false);
         let mut entities = crate::entity::Entities::new(1);
-        let s = session(&mut host);
+        let s = &mut host.agents.players.get_mut(GUEST).unwrap().agent.session;
         if animation == UseAnimation::Block {
-            assert!(s.start_blocking(0));
+            assert!(s.start_blocking(0, &host.world));
         } else {
             s.tick_consumption(0, true, &mut entities).unwrap();
         }
