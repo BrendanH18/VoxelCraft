@@ -140,6 +140,16 @@ fn replay_held_item(item: Item) {
     } else {
         assert_eq!(guest.lan.predicted_bundle, Some((0, 0)));
     }
+    guest.tick_lan_client();
+    let (input, sampled) = guest.lan.predictions.back().unwrap();
+    let slowed = guest.lan_movement(input, *sampled).using_item;
+    assert_eq!(slowed, item == BUNDLE);
+    settle(&mut host, &mut guest);
+    assert!(session(&mut host).using_item(), "the first press reached the host");
+    host.drive_lan(0.05);
+    let player = session(&mut host);
+    assert_eq!(player.using_item(), slowed);
+    assert_eq!(player.using(0).map(|u| u.ticks), (item == BUNDLE).then_some(1));
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -304,6 +304,11 @@ impl Actor<'_> {
                 self.session.use_vibration(self.entities, ItemUse::ItemInteractFinish);
             }
             self.session.stop_blocking();
+            // Two use edges can arrive before the next movement tick.
+            // End the old use now so a fresh press can choose its hand.
+            self.session.tick_tooting(self.body.actions.selected, false);
+            self.session.stop_bundle_use(self.entities);
+            self.session.cancel_brushing();
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;
             if let Some(shot) = self.session.release_draw(self.body.actions.selected, self.world, self.entities) {

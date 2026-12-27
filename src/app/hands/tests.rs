@@ -129,6 +129,8 @@ fn a_passenger_and_a_player_on_foot_swing_only_the_hand_that_acts() {
                 main == stone && !riding,
                 "{what}"
             );
+            actor.use_button(false);
+            assert_eq!(actor.session.using(0), None, "released before the next tick: {what}");
         }
     }
 }
