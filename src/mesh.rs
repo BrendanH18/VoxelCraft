@@ -3018,8 +3018,53 @@ mod tests {
     /// `0x7707_5408_c13a_0f18` over 127,360 quads). v1.15 honours
     /// UPDATE_KNOWN_SHAPE. The v1.14 writer changed 4,740 of the 12,600
     /// states (hash `0x5b9b_bea5_495c_31e8` over 127,296 quads). Given
-    /// the requested states directly, the v1.14 mesher gives this result.
-    const NO_PACK_MESH: (u64, usize) = (0xe24a_8fb0_a3e3_eabe, 133_013);
+    /// the requested states directly, the v1.14 mesher gave
+    /// `0xe24a_8fb0_a3e3_eabe` over 133,013 quads. The same 12,600 cells
+    /// end at state 23,302, before the icicles. The v1.15 light audit
+    /// changed 278 quads. Both brown mushroom planes, 26 faces on each
+    /// of eight brewing stands and seven adjacent repeater faces now
+    /// read level 1. Another 61 neighbouring faces gain quarter levels,
+    /// changing the diagonal on three anvil faces and one cherry slab face.
+    const NO_PACK_MESH: (u64, usize) = (0x81c4_6ff1_8ec9_dcd6, 133_013);
+
+    /// A brown mushroom and every bottle combination emit one level. Glass
+    /// keeps the stand's four bottom faces visible. They read the unlit
+    /// cell below, while the other faces and mushroom planes read their own.
+    #[test]
+    fn mushrooms_and_brewing_stands_light_their_models_and_support() {
+        use crate::world::model_states::brewing_stand;
+        let quarters = |[_, _, light, extra]: [u32; 4]| {
+            [0u32, 1, 2, 3].map(|c| (light >> (8 * c + 4) & 15) * 4 + (extra >> (4 * c + 2) & 3))
+        };
+        for b in [Block::BROWN_MUSHROOM, Block::RED_MUSHROOM].into_iter().chain((0..8).map(brewing_stand)) {
+            let (mesh, placed) = mesh_placed(&[([5, 4, 5], Block::GLASS), ([6, 4, 4], Block::GLASS), ([5, 5, 5], b)]);
+            assert_eq!(placed[2], b);
+            let level = u32::from(b != Block::RED_MUSHROOM);
+            let mut counts = [0; 2];
+            for &q in mesh.quads.iter().filter(|&&q| quad_layer(q) != tex::GLASS) {
+                let bottom = q[0] >> 18 & 7 == 3;
+                counts[usize::from(bottom)] += 1;
+                assert_eq!(quarters(q), [if bottom { 0 } else { 4 * level }; 4], "{b:?} {q:x?}");
+                assert_eq!(q[1] >> 8 & 255, 0xFF, "flat shading on {b:?}");
+            }
+            assert_eq!(counts, if b.is_brewing_stand() { [26, 4] } else { [2, 0] }, "{b:?}");
+
+            // Each corner blends four cells. All four corners of the support
+            // see the source. Only corner 1 of the other glass top sees it,
+            // so the light also changes that quad's diagonal.
+            let top = |x| {
+                *mesh
+                    .quads
+                    .iter()
+                    .find(|&&q| quad_layer(q) == tex::GLASS && q[0] >> 18 & 7 == 2 && q[0] & 63 == x)
+                    .unwrap()
+            };
+            assert_eq!(quarters(top(5)), [level; 4], "glass under {b:?}");
+            let adjacent = top(6);
+            assert_eq!(quarters(adjacent), [0, level, 0, 0], "beside {b:?}");
+            assert_eq!(quad_flip(adjacent), level, "beside {b:?}");
+        }
+    }
 
     /// The sea is drawn in patches of four by four cells, but cell by cell
     /// under ice and against glass, which are sorted by the cell. The top of
