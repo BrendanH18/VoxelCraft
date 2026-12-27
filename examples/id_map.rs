@@ -94,6 +94,15 @@ fn orderings_describe_the_last_enchantment_and_saved_projectiles() {
     assert!(thrown["stored_by"].as_str().unwrap().starts_with("saves: number"));
 }
 
+#[test]
+fn sound_ranges_distinguish_the_original_notes_from_later_copper_voices() {
+    let rows = orderings();
+    let parts = &rows.iter().find(|row| row["name"] == "sound enums").unwrap()["parts"];
+    assert_eq!(parts["world::gadgets::Instrument::ALL"], 16);
+    assert_eq!(parts["world::gadgets::Instrument::TRUMPETS"], 4);
+    assert_eq!(parts["world::gadgets::Instrument (source text)"], 26);
+}
+
 /// The append-only orderings: where position is identity. `stored_by` says
 /// whether saves and the LAN protocol carry the name or the number.
 fn orderings() -> Vec<Value> {
@@ -166,9 +175,9 @@ fn orderings() -> Vec<Value> {
             "from": scanned,
             "stored_by": "saves: not saved (volume options use SoundSource::option_key names). LAN: number (Sound::key \
                           and SoundSource::index)",
-            "note": "count is the variants of audio::sounds::Sound. Its key is a dense index over the parts below, so a \
-                     new Material, Voice or Instrument shifts later keys; harmless while keys are never saved and LAN \
-                     needs the same build at both ends. Append cue variants at the end of their enum.",
+            "note": "count measures Sound variants. Keys index individual sounds. Growing an earlier range shifts \
+                     later keys. Append new keys after the existing ranges. Instrument::ALL holds the original \
+                     tunable voices. Head instruments play mob sounds and copper notes have their own key range.",
             "parts": {
                 "audio::sounds::Material::ALL (source text)": declared(sounds, "const ALL: [Material; "),
                 "audio::voices::Voice::ALL (source text)": declared(voices, "const ALL: [Voice; "),
@@ -176,6 +185,8 @@ fn orderings() -> Vec<Value> {
                 "audio::source::SoundSource::COUNT (source text)":
                     declared(include_str!("../src/audio/source.rs"), "const COUNT: usize = "),
                 "world::gadgets::Instrument::ALL": world::gadgets::Instrument::ALL.len(),
+                "world::gadgets::Instrument::TRUMPETS": world::gadgets::Instrument::TRUMPETS.len(),
+                "world::gadgets::Instrument (source text)": variants(include_str!("../src/world/gadgets.rs"), "Instrument"),
                 "entity::copper_golem::Sound (source text)":
                     variants(include_str!("../src/entity/copper_golem.rs"), "Sound"),
                 "entity::allay::Sound (source text)": variants(include_str!("../src/entity/allay.rs"), "Sound"),

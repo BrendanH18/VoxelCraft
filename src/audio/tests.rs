@@ -574,6 +574,7 @@ fn mixer_is_cheap() {
 fn copper_notes_have_their_own_keys_events_and_timbres() {
     let bank = bank();
     let last = Sound::Environment(*voxelcraft::env_cues::Cue::ALL.last().unwrap()).key();
+    assert_eq!(last, 2037, "the pre-copper keys are stable");
     let mut previous = f32::INFINITY;
     let events = ["trumpet", "trumpet_exposed", "trumpet_weathered", "trumpet_oxidized"];
     for (index, (voice, event)) in Instrument::TRUMPETS.into_iter().zip(events).enumerate() {
