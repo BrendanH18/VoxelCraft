@@ -71,8 +71,8 @@ compared by screenshot, and nobody has played this build.
 
 The audit found these 182 by reading the code against the Java
 source. The [1.15 follow-up](2026-12-26-v1.15-reliability.md) addresses
-13 medium and 28 low findings. Each **Addressed** link leads to the
-behavior and limits of that fix. The remaining 141 items need confirmation.
+13 medium and 28 low findings. The [next round](2026-12-27-v1.15-audit.md)
+tracks the other 141. Each link gives the outcome and its limits.
 
 ### Medium
 
@@ -93,39 +93,39 @@ behavior and limits of that fix. The remaining 141 items need confirmation.
 - Burning in sunlight deals 2 damage a second instead of Java's 1.
 - Wandering traders never flee vexes, pillagers, illusioners or zoglins.
 - A pig or strider can't be steered with the stick in the off hand.
-- Nautiluses' 0.3 knockback resistance is declared and tested but never applied.
+- Nautiluses' 0.3 knockback resistance is declared and tested but never applied. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - An arrow stuck for more than 10 seconds vanishes when its block is broken.
 - Golems of one kind standing within 0.1 block of each other are reduced to one on load. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - The entity `movement` predicate multiplies a blocks-per-second velocity by 20 again. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Attached icicles' frost shell draws the wrong texture: layer bit 12 is dropped for plane code 29.
 - Lava hurts a player anywhere in the block, not only below the lava's surface.
-- The player's attack_knockback attribute has no effect on mobs hit in melee.
+- The player's attack_knockback attribute has no effect on mobs hit in melee. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Reach to a mob is limited by the block's centre instead of where the look ray meets the block.
-- Impaling does no extra damage to nautiluses and zombie nautiluses.
+- Impaling does no extra damage to nautiluses and zombie nautiluses. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - Hoppers and droppers ignore decorated pots.
 - Blocks whose VoxelCraft name differs from the Java id get stone's map colour.
 - Kelp can't be placed on top of a kelp tip.
 - Glow berries can't be placed under an aged cave vine.
 - Saved ticks of sculk sensors, shriekers and catalysts are dropped on load, leaving them stuck. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Redstone conductor test says yes for glowstone, sea lantern, TNT, redstone block, observer and pistons.
-- Sculk does not spread onto podzol, mycelium, sulfur or cinnabar.
-- Wool stairs and wool slabs do not dampen vibrations.
+- Sculk does not spread onto podzol, mycelium, sulfur or cinnabar. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
+- Wool stairs and wool slabs do not dampen vibrations. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 
 ### Low
 
-- id_map example underflows when reporting free enchantment slots.
-- id_map reports thrown projectile kinds as not saved, but saves store their number.
-- --probe-village looks up village pieces in the wrong template library.
-- --help prints a line of code in two scripts.
+- id_map example underflows when reporting free enchantment slots. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
+- id_map reports thrown projectile kinds as not saved, but saves store their number. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
+- --probe-village looks up village pieces in the wrong template library. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
+- --help prints a line of code in two scripts. [Addressed](2026-12-27-v1.15-audit.md#diagnostics)
 - `Item::lore` and `Item::named` overwrite the look of a text given as a JSON list.
-- One agent error reply lacks the protocol's version field.
+- One agent error reply lacks the protocol's version field. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Clicking a filled beacon payment slot with the same item takes the payment out.
 - Entity hover names some types wrongly.
 - The host's vehicle can't use a Nether portal in the End.
 - Enchanting table rune text is not Java's word list or length.
 - Shearing a hive with off-hand shears plays the bottle sound.
 - Off-hand slot shows no cooldown for pearls, wind charges, chorus fruit or goat horns.
-- Two tests share one server folder and can delete each other's world.
+- Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Weapon sounds get a random pitch although their doc says Java plays them at pitch 1.
 - Replaying queued inputs runs the guest's horn and bundle prediction timers extra times.
 - Locator bar uses a 4-block third-person camera although the drawn camera may be farther back.
@@ -150,18 +150,18 @@ behavior and limits of that fix. The remaining 141 items need confirmation.
 - A pack record's own volume is applied wrongly.
 - Parrots imitating a warden or the ender dragon play their own call.
 - A command block's CustomName given as a text component is dropped, and an existing name is lost with it. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- /list on a full LAN world reports more players than its maximum.
+- /list on a full LAN world reports more players than its maximum. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - 'Function x returned n' is added to feedback without a matching entry in `said`, so operators are sent the wrong line. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - The advancement reward pickup sound is sent to players in other dimensions. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - `/execute if ` and `unless ` never suggest `function`. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- jf prints large and tiny floats differently from Java's Float.toString.
-- /teleport refuses the negative edge that isInSpawnableBounds includes.
+- jf prints large and tiny floats differently from Java's Float.toString. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
+- /teleport refuses the negative edge that isInSpawnableBounds includes. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Firework flight durations above 127 become 0 when a stack passes through NBT. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Chat nbt components ignore `plain` and lose the coloured NBT that books and lore show.
 - Loot and predicate fluid checks report flowing water and lava as sources, without state. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - change_page without a page parses as page 0. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - One unsupported component drops all of a dialog item's components silently. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
-- Allays ignore a data pack's occludes_vibration_signals tag.
+- Allays ignore a data pack's occludes_vibration_signals tag. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - A bobber that landed on a block stays 'on the ground' after the block is removed.
 - Arrows hurt an invulnerable mannequin.
 - Mannequins burn and land as armor stands.
@@ -207,7 +207,7 @@ behavior and limits of that fix. The remaining 141 items need confirmation.
 - Hiding villagers can pick a different first bed than Java where a chunk section holds more than 12 beds.
 - A newborn villager can take a bed still held by a villager in another dimension.
 - When a warden digs away, the mob moved into its place skips an update.
-- The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs.
+- The mace's Wind Burst uses knockback resistance instead of explosion knockback resistance on mobs. [Addressed](2026-12-27-v1.15-audit.md#knockback-and-impaling)
 - The burp after eating and the respawn-anchor deplete sound are never played.
 - A plain custom name starting with U+0001 makes the saved inventory unreadable. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - A suspicious stew with an infinite Jump Boost becomes an 8-second one.
@@ -243,8 +243,8 @@ behavior and limits of that fix. The remaining 141 items need confirmation.
 - Generated bubble columns are missing when the magma or soul sand is in the top layer of a 32-block chunk.
 - Replacing a command block with another kind keeps the old block's command and settings. [Addressed](2026-12-26-v1.15-reliability.md#map-data-and-levels)
 - Safe stand-up spots ignore the level's real world border.
-- A dispenser filling a glass bottle posts no fluid_pickup game event.
-- Failed entity-pass dispenses play the fail click without the smoke puff.
+- A dispenser filling a glass bottle posts no fluid_pickup game event. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
+- Failed entity-pass dispenses play the fail click without the smoke puff. [Addressed](2026-12-27-v1.15-audit.md#sculk-and-dispensers)
 - Generated Nether fire starts ticking once its chunk is saved and reloaded.
 - Note block instrument is chosen by whether the block's name contains "stone", so common blocks give the wrong sound.
 - Any enchantment tag in loot options is treated as #on_random_loot.
@@ -254,10 +254,10 @@ behavior and limits of that fix. The remaining 141 items need confirmation.
 - Several MOTION_BLOCKING height scans use collision or skip waterlogged blocks instead of the heightmap tag.
 - A partial patch overwrites a chunk's good record when reading it fails. [Addressed](2026-12-26-v1.15-reliability.md#persistent-state)
 - Creative banner washing gives nothing when a matching clean banner is already carried.
-- Armor-type completeness check uses proper subset, so a missing slot passes.
-- NBT reader skips byte arrays four bytes short.
-- Fixture states a client SHA-1 and version that the tool never checks.
-- The trace server lacks pause-when-empty-seconds, so runs longer than a minute stop ticking.
-- The trace sends the old gamerule name, so the day clock is not stopped.
-- A relative server jar path passes the hash check, then hangs for ten minutes.
+- Armor-type completeness check uses proper subset, so a missing slot passes. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
+- NBT reader skips byte arrays four bytes short. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
+- Fixture states a client SHA-1 and version that the tool never checks. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
+- The trace server lacks pause-when-empty-seconds, so runs longer than a minute stop ticking. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
+- The trace sends the old gamerule name, so the day clock is not stopped. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
+- A relative server jar path passes the hash check, then hangs for ten minutes. [Addressed](2026-12-27-v1.15-audit.md#reference-tools)
 - run-tag.sh installs apt packages without sfw, unlike the shared boat-packages.sh. [Addressed](2026-12-26-v1.15-reliability.md#integration-checks)

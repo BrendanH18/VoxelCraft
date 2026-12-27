@@ -107,7 +107,10 @@ partial writes from replacing an unreadable chunk. A map can give items
 with typed data and direct rewards and sounds to the player's current
 level. [Live save checks](verification/2026-12-26-v1.15-reliability.md#live-saves-and-the-book-editor)
 reopened all 85 saved chunks and restored two players in separate
-levels. The remaining 141 audit items need individual investigation.
+levels. The [next round](verification/2026-12-27-v1.15-audit.md) tracks
+the other 141 findings. It covers the difference between a mace smash
+and Wind Burst, how a data pack changes which sounds reach an allay,
+and how an open LAN world counts the host in `/list`.
 
 **1.14 was tagged on 2026-12-24.** The owner asked for a new release.
 The [tag](https://github.com/BrendanH18/VoxelCraft/tree/1.14) at `9ae5c4f8`
