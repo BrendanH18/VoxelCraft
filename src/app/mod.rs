@@ -1774,9 +1774,19 @@ impl Game {
     }
 
     fn select(&mut self, slot: usize) {
+        Self::select_hotbar(&mut self.body.actions, &mut self.session, slot);
+    }
+
+    fn select_hotbar(actions: &mut actions::Actions, session: &mut voxelcraft::session::PlayerSession, slot: usize) {
         // Mining progress follows the held item (Java `sameDestroyTarget`), not the slot.
-        if self.body.actions.select(slot) {
-            self.session.cancel_consumption();
+        if !actions.select(slot) {
+            return;
+        }
+        // Java 26.4.1 handleSetCarriedItem stops only a main-hand use.
+        if session.consuming_offhand() {
+            actions.eat_timer = f64::from(session.consumption_progress()) * EAT_TIME;
+        } else {
+            session.cancel_consumption();
         }
     }
 

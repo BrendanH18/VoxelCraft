@@ -190,7 +190,9 @@ impl PlayerSession {
         let meal = self.held_meal(slot, Hand::Main)?;
         let duration = meal.ticks;
         let held = self.inventory.get(slot).expect("validated held stack");
-        let key = Some((slot, held.item));
+        // Java 26.4.1 LivingEntity.updatingUsingItem follows the used hand.
+        // An off-hand stack only borrows the selected slot for this tick.
+        let key = Some((if self.clicks.off { OFFHAND } else { slot }, held.item));
         if self.consumption.key != key {
             // v1.13 Track 5: a mod can refuse it before the first bite.
             if self.refuses_item(Some(held), self.clicks.off, None) {

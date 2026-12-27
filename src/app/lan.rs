@@ -624,7 +624,10 @@ impl Lan {
             return false;
         }
         let sneaking = input.buttons & 2 != 0;
-        let continuing = self.predicted_eating.filter(|&(s, _)| !pressed && s == slot).map(|(_, hand)| hand);
+        let continuing = self
+            .predicted_eating
+            .filter(|&(s, hand)| !pressed && (hand == Hand::Off || s == slot))
+            .map(|(_, hand)| hand);
         self.predicted_eating = match session.predict_use(slot, world, sneaking, continuing) {
             PredictedUse::Hold { hand, animation } if pressed => {
                 let off = hand == Hand::Off;
@@ -2299,9 +2302,7 @@ impl Game {
                             bot.agent.selected = i;
                             // Don't let that pre-click input undo the pick.
                             peer.input.selected = i as u8;
-                            if peer.body.actions.select(i) {
-                                bot.agent.session.cancel_consumption();
-                            }
+                            Self::select_hotbar(&mut peer.body.actions, &mut bot.agent.session, i);
                         }
                         Some(Pick::Replaced) => peer.body.actions.reset(),
                         None => {}

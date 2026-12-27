@@ -484,10 +484,11 @@ impl Agent {
                 self.session.player.pitch = pitch.to_radians();
             }
             Command::Select(slot) => {
-                // Java keeps progress while the held stack is the same item and components.
                 self.selected = slot;
-                self.bite = 0;
-                self.session.cancel_consumption();
+                if !self.session.consuming_offhand() {
+                    self.bite = 0;
+                    self.session.cancel_consumption();
+                }
                 self.drawing = false;
                 self.session.cancel_draw();
             }
@@ -1573,7 +1574,7 @@ impl Agent {
         }
     }
 
-    /// Advance the shared consumption clock. Switching slots restarts the bite.
+    /// Advance the shared consumption clock for the hand that started the bite.
     fn chew(&mut self, world: &World, entities: &mut Entities) {
         let result = self.session.tick_consumption_either(self.selected, true, world, entities);
         let Ok(step) = result else {

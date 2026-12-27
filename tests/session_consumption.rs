@@ -100,6 +100,43 @@ fn interrupted_or_replaced_food_requires_a_whole_new_bite() {
     assert_eq!(s.vitals.hunger.food, 13.);
     assert!(s.inventory.get(0).is_none());
 }
+
+#[test]
+fn cli_hotbar_changes_preserve_offhand_progress_and_cancel_main_hand_meals() {
+    let mut w = world();
+    let mut e = Entities::new(7);
+    let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));
+    cli.session = session(Item::STICK);
+    let bread = Some(Stack::new(Item::BREAD, 1));
+    cli.inventory.offhand = bread;
+    cli.inventory.slots[1] = bread;
+    cli.inventory.slots[2] = bread;
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    for _ in 0..16 {
+        cli.tick(&mut w, &mut e);
+    }
+    cli.execute(Command::Select(1), &mut w, &mut e, &[]).unwrap();
+    assert_eq!(cli.eating(), 0.5);
+    assert_eq!(cli.session.consumption_elapsed(), 0.8);
+    for _ in 0..15 {
+        cli.tick(&mut w, &mut e);
+    }
+    assert_eq!(cli.inventory.offhand, bread);
+    cli.tick(&mut w, &mut e);
+    assert_eq!(cli.remaining, 0);
+    assert_eq!(cli.inventory.offhand, None);
+    assert_eq!(cli.inventory.get(1), bread);
+    assert_eq!(cli.vitals.hunger.food, 13.);
+
+    // Even identical food in a different main-hand slot starts over.
+    cli.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    cli.tick(&mut w, &mut e);
+    assert!(cli.session.consuming() && !cli.session.consuming_offhand());
+    cli.execute(Command::Select(2), &mut w, &mut e, &[]).unwrap();
+    assert!(!cli.session.consuming());
+    assert_eq!(cli.eating(), 0.);
+}
+
 #[test]
 fn cli_wait_cancels_a_bite_but_idle_controller_rules_do_not_cancel_or_double_tick_it() {
     let mut cli = Agent::new(DVec3::new(4.5, 145., 4.5));
