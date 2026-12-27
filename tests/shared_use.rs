@@ -908,6 +908,37 @@ fn shears_stop_a_cave_vine_tip_growing() {
     }
 }
 
+#[test]
+fn offhand_bottles_at_a_cauldron_or_hive_can_use_the_last_empty_slot() {
+    use voxelcraft::{
+        potion::Potion,
+        world::{
+            bees,
+            block::Facing,
+            utilities::{Contents, cauldron},
+        },
+    };
+
+    let water = Item::potion(Potion::WATER);
+    for (block, result) in
+        [(cauldron(Contents::Water(2)), water), (bees::block(false, Facing::South, 5), Item::HONEY_BOTTLE)]
+    {
+        for mode in [GameMode::Survival, GameMode::Creative] {
+            let (mut w, mut s, mut e) = scene(None);
+            w.set_block(WALL, block);
+            s.set_mode(mode);
+            s.inventory.slots[1..].fill(Some(Stack::new(Item::STICK, 64)));
+            s.inventory.offhand = Some(Stack::new(Item::GLASS_BOTTLE, 2));
+            let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+            assert!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().off_hand);
+            assert_eq!(s.inventory.get(0), Some(Stack::new(result, 1)));
+            let left = if mode.is_creative() && result == water { 2 } else { 1 };
+            assert_eq!(s.inventory.offhand, Some(Stack::new(Item::GLASS_BOTTLE, left)));
+            assert!(e.items.is_empty());
+        }
+    }
+}
+
 /// v1.9 Track 6: Java 26.4's `PotionItem.useOn`. Water (drinkable, splash or
 /// lingering) used on dirt makes mud; only the drinkable potion's
 /// `use_remainder` leaves a glass bottle, in the slot when it was the last

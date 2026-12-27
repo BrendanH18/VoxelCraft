@@ -641,6 +641,111 @@ mod tests {
         assert_eq!(agent.inventory.serialize(), before);
         assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 1.);
     }
+
+    #[test]
+    fn stacked_offhand_bottles_use_the_real_inventory_for_breath_and_water() {
+        use crate::{agent::Command, rules::GameMode};
+
+        let bottles = Stack::new(Item::GLASS_BOTTLE, 2);
+        let full = Some(Stack::new(Item::STICK, 64));
+        for result in [Item::DRAGON_BREATH, Item::potion(Potion::WATER)] {
+            for mode in [GameMode::Survival, GameMode::Creative] {
+                let (mut world, mut e, mut agent) = bottle_scene(result == Item::DRAGON_BREATH);
+                agent.set_mode(mode);
+                agent.inventory.slots.fill(full);
+                agent.inventory.slots[4] = None;
+                agent.inventory.offhand = Some(bottles);
+                agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+                let filled = Stack::new(result, 1);
+                let left = if mode.is_creative() { bottles } else { Stack::new(Item::GLASS_BOTTLE, 1) };
+                assert_eq!(agent.inventory.get(4), Some(filled));
+                assert_eq!(agent.inventory.offhand, Some(left));
+                assert!(e.items.is_empty());
+
+                // Move the result away so a selected water bottle won't start a drink.
+                // The last bottle replaces itself, even in a full inventory.
+                agent.inventory.slots[0] = Some(filled);
+                agent.inventory.slots[4] = full;
+                agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+                assert_eq!(agent.inventory.get(0), Some(filled));
+                assert_eq!(agent.inventory.get(4), full);
+                assert_eq!(agent.inventory.offhand, Some(if mode.is_creative() { bottles } else { filled }));
+                assert!(e.items.is_empty());
+
+                // With two new bottles and no space, only Survival drops one result.
+                agent.inventory.slots[0] = full;
+                agent.inventory.offhand = Some(bottles);
+                agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+                assert!(agent.inventory.slots.iter().all(|slot| *slot == full));
+                assert_eq!(agent.inventory.offhand, Some(left));
+                assert!(e.items.iter().map(|d| d.stack).eq(mode.is_survival().then_some(filled)));
+                if result == Item::DRAGON_BREATH {
+                    assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 1.5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn breath_in_either_other_hand_merges_first_and_prevents_creative_duplicates() {
+        use crate::{agent::Command, rules::GameMode};
+
+        let bottles = Stack::new(Item::GLASS_BOTTLE, 2);
+        let breath = Stack::new(Item::DRAGON_BREATH, 1);
+        for off in [false, true] {
+            for mode in [GameMode::Survival, GameMode::Creative] {
+                let (mut world, mut e, mut agent) = bottle_scene(true);
+                agent.set_mode(mode);
+                agent.inventory.slots[4] = Some(bottles);
+                agent.inventory.offhand = Some(breath);
+                if off {
+                    agent.inventory.swap_offhand(4);
+                }
+                // Survival must merge into the opposite hand before the grid.
+                // In Creative only that hand holds a match and the grid has room.
+                agent.inventory.slots[0] = mode.is_survival().then_some(breath);
+                let before = agent.inventory.serialize();
+                for use_number in 1..=2 {
+                    agent.execute(Command::Place, &mut world, &mut e, &[]).unwrap();
+                    if mode.is_creative() {
+                        assert_eq!(agent.inventory.serialize(), before);
+                    } else {
+                        let used = if use_number == 1 { Stack::new(Item::GLASS_BOTTLE, 1) } else { breath };
+                        let other = Stack::new(Item::DRAGON_BREATH, 2);
+                        assert_eq!(agent.inventory.get(4), Some(if off { other } else { used }));
+                        assert_eq!(agent.inventory.offhand, Some(if off { used } else { other }));
+                        assert_eq!(agent.inventory.get(0), Some(breath));
+                        assert_eq!(agent.inventory.slots.iter().flatten().count(), 2);
+                    }
+                    assert!(e.items.is_empty());
+                }
+                assert_eq!(e.fight.as_ref().unwrap().clouds[0].radius, 2.);
+            }
+        }
+    }
+
+    fn bottle_scene(breath: bool) -> (crate::world::World, Entities, crate::agent::Agent) {
+        use crate::{
+            entity::dragon::{BreathCloud, Fight},
+            world::{World, block::Block, chunk::ChunkData, end::EndGen, terrain::Generator},
+        };
+        use std::sync::Arc;
+
+        let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        world.receive_chunk(glam::IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        world.set_block(glam::IVec3::new(6, 146, 4), Block::WATER);
+        let pos = DVec3::new(4.5, 145., 4.5);
+        let mut e = Entities::new(7);
+        if breath {
+            let mut fight = Fight::new(&EndGen::new(7));
+            fight.clouds.push(BreathCloud::new(pos, 3., 0., 200, 3.));
+            e.fight = Some(fight);
+        }
+        let mut agent = crate::agent::Agent::new(pos);
+        agent.selected = 4;
+        (world, e, agent)
+    }
+
     #[test]
     fn immune_mobs_do_not_use_up_a_poison_cloud() {
         let mut c = Cloud::new(DVec3::ZERO, Potion::from_id("poison").unwrap(), None);

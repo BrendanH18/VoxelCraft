@@ -176,34 +176,14 @@ pub(crate) fn use_block_in_hand(
             // `ItemUtils.createFilledResult(held, player, cleaned, false)`.
             world.set_block(pos, cauldron(next));
             take(inventory);
-            if inventory.get(slot).is_none() {
-                *inventory.slot_mut(slot) = Some(cleaned);
-            } else if let Some(other) = &mut inventory.offhand
-                && other.stacks_with(&cleaned)
-                && other.count < other.max()
-            {
-                // The other hand precedes the grid in `getSlotWithRemainingSpace`.
-                other.count += 1;
-            } else {
-                // The selected hotbar slot can be the first (or only) free
-                // slot. Creative adds a copy every time and discards overflow.
-                if hands_swapped {
-                    inventory.swap_offhand(slot);
-                }
-                let left = inventory.add_stack(cleaned);
-                if hands_swapped {
-                    inventory.swap_offhand(slot);
-                }
-                if left != 0 && !creative {
-                    entities.throw(cleaned, player.eye(), player.forward().as_dvec3());
-                }
-            }
+            crate::survival_items::HeldSlot { inventory, slot, hands_swapped }
+                .place_result(cleaned, creative, entities, player);
             return Some(Effect::Washed);
         }
         let item = held?;
         let (next, result) = super::cauldron::exchange(contents, item)?;
         world.set_block(pos, cauldron(next));
-        crate::survival_items::exchange(inventory, slot, result, creative, entities, player);
+        crate::survival_items::HeldSlot { inventory, slot, hands_swapped }.exchange(result, creative, entities, player);
         let fill = matches!(item, Item::WATER_BUCKET | Item::LAVA_BUCKET | Item::POWDER_SNOW_BUCKET)
             || item.as_potion().is_some();
         let kind = if fill { next } else { contents };

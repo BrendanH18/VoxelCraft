@@ -1443,8 +1443,14 @@ impl PlayerSession {
         let survival = self.mode.is_survival();
         let reach = self.block_reach();
         if self.inventory.get(slot).is_some_and(|s| bucket::handles(s.item))
-            && let Some(effect) =
-                bucket::use_item(&self.player, &mut self.inventory, slot, self.mode, world, entities, reach)
+            && let Some(effect) = bucket::use_item(
+                &self.player,
+                survival_items::HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off },
+                self.mode,
+                world,
+                entities,
+                reach,
+            )
         {
             return Ok(Some(Used::Bucket(effect)));
         }
@@ -1902,7 +1908,9 @@ impl PlayerSession {
                 }
             } else {
                 // BeehiveBlock shrinks bottles even for creative players.
-                survival_items::exchange(&mut self.inventory, slot, Item::HONEY_BOTTLE, false, entities, &self.player);
+                self.inventory.take_one(slot);
+                survival_items::HeldSlot { inventory: &mut self.inventory, slot, hands_swapped: self.clicks.off }
+                    .place_result(Stack::new(Item::HONEY_BOTTLE, 1), creative, entities, &self.player);
             }
             return Ok(Some(Used::Harvested { cell: pos }));
         }

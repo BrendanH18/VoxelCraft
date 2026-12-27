@@ -3,6 +3,7 @@
 //! `ServerPlayerGameMode.useItemOn`; see tests/fixtures/java/26.3/README.md.
 use glam::{DVec3, IVec3};
 
+use super::HeldSlot;
 use crate::{
     content::interaction::{block_use_precedes_hit, skips_block_use},
     entity::Entities,
@@ -105,21 +106,20 @@ pub fn use_bucket(
     if entities.capture_water_creature(world, inventory, slot, mode.is_creative(), eye, dir, reach) {
         return Some(Effect::Creature);
     }
-    use_item(player, inventory, slot, mode, world, entities, reach)
+    use_item(player, HeldSlot { inventory, slot, hands_swapped: false }, mode, world, entities, reach)
 }
 
 /// The session has already tried the picked entity. The usually longer
 /// block ray for filling and pouring must never pick a creature again.
 pub(crate) fn use_item(
     player: &Player,
-    inventory: &mut Inventory,
-    slot: usize,
+    hand: HeldSlot<'_>,
     mode: GameMode,
     world: &mut World,
     entities: &mut Entities,
     reach: f64,
 ) -> Option<Effect> {
-    let stack = inventory.get(slot)?;
+    let stack = hand.inventory.get(hand.slot)?;
     let held = stack.item;
     let creative = mode.is_creative();
     let eye = player.eye();
@@ -140,7 +140,7 @@ pub(crate) fn use_item(
             // BottleItem.use checks nearby breath before tracing for water.
             // Both use ItemUtils.createFilledResult, including the last bottle.
             if entities.collect_dragon_breath(player.pos, player.collision_shape()) {
-                super::exchange(inventory, slot, Item::DRAGON_BREATH, creative, entities, player);
+                hand.exchange(Item::DRAGON_BREATH, creative, entities, player);
                 return Some(Effect::BottleFilled { at: player.pos.floor().as_ivec3() });
             }
             // Any water source fills it, including a waterlogged block.
@@ -148,7 +148,7 @@ pub(crate) fn use_item(
             if !may_interact(world, at) || !waterlog::holds_source(world.get_block(at)?) {
                 return None;
             }
-            super::exchange(inventory, slot, Item::potion(Potion::WATER), creative, entities, player);
+            hand.exchange(Item::potion(Potion::WATER), creative, entities, player);
             Some(Effect::BottleFilled { at })
         }
         Item::BUCKET => {
@@ -157,7 +157,7 @@ pub(crate) fn use_item(
                 return None;
             }
             let (result, fluid) = pick_up_by(world, at, creative)?;
-            super::exchange(inventory, slot, result, creative, entities, player);
+            hand.exchange(result, creative, entities, player);
             Some(Effect::Filled { at, fluid })
         }
         Item::POWDER_SNOW_BUCKET => {
@@ -174,7 +174,7 @@ pub(crate) fn use_item(
             }
             world.set_block(at, crate::world::scaffolding::POWDER_SNOW);
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(Effect::Poured { at, fluid: crate::world::scaffolding::POWDER_SNOW })
         }
@@ -183,7 +183,7 @@ pub(crate) fn use_item(
             let effect = pour(world, player, reach, fluid, creative, &may_use)?;
             // Creative keeps its filled bucket and does not receive an empty one.
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(effect)
         }
@@ -200,7 +200,7 @@ pub(crate) fn use_item(
             }
             entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             Some(Effect::Released { at, bucket: held })
         }
@@ -214,7 +214,7 @@ pub(crate) fn use_item(
             // `MobBucketItem.checkExtraContent` spawns even where the water evaporated.
             entities.release_mob_bucket(world, stack, at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
             if !creative {
-                super::exchange(inventory, slot, Item::BUCKET, false, entities, player);
+                hand.exchange(Item::BUCKET, false, entities, player);
             }
             // `BucketItem.emptyContents` plays the empty sound only when the water stays.
             Some(if evaporated { effect } else { Effect::Released { at, bucket: held } })

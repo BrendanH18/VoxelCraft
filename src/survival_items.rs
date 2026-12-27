@@ -421,17 +421,67 @@ pub fn exchange_stack(
     entities: &mut Entities,
     player: &Player,
 ) {
-    if creative {
-        if !inventory.slots.iter().flatten().any(|stack| stack.stacks_with(&result)) {
-            let _ = inventory.add_stack(result);
-        }
-        return;
+    HeldSlot { inventory, slot, hands_swapped: false }.exchange_stack(result, creative, entities, player);
+}
+
+/// The session puts the item being used in `slot` even for an off-hand
+/// click. Only separate results need the original hotbar layout.
+pub(crate) struct HeldSlot<'a> {
+    pub inventory: &'a mut Inventory,
+    pub slot: usize,
+    pub hands_swapped: bool,
+}
+
+impl HeldSlot<'_> {
+    pub(crate) fn exchange(self, item: Item, creative: bool, entities: &mut Entities, player: &Player) {
+        self.exchange_stack(Stack::new(item, 1), creative, entities, player);
     }
-    inventory.take_one(slot);
-    if inventory.get(slot).is_none() {
-        inventory.slots[slot] = Some(result);
-    } else if inventory.add_stack(result) != 0 {
-        entities.throw(result, player.eye(), player.forward().as_dvec3());
+
+    fn exchange_stack(self, result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        // Inventory.contains checks equipment too. Both hands are present
+        // even while swapped, but the cursor isn't a carried slot.
+        let inv = &self.inventory;
+        if creative
+            && inv.slots.iter().chain(&inv.armor).chain([&inv.offhand]).flatten().any(|s| s.stacks_with(&result))
+        {
+            return;
+        }
+        if !creative {
+            self.inventory.take_one(self.slot);
+        }
+        self.place_result(result, creative, entities, player);
+    }
+
+    /// After the caller consumes the input, replace an emptied hand first.
+    /// Creative inventory overflow is discarded by `Inventory.add`.
+    pub(crate) fn place_result(self, mut result: Stack, creative: bool, entities: &mut Entities, player: &Player) {
+        let Self { inventory, slot, hands_swapped } = self;
+        if inventory.get(slot).is_none() {
+            *inventory.slot_mut(slot) = Some(result);
+            return;
+        }
+        // Inventory.getSlotWithRemainingSpace tries the other hand before
+        // the grid. It cannot put a new stack into an empty off-hand.
+        if let Some(other) = &mut inventory.offhand
+            && other.stacks_with(&result)
+        {
+            let moved = result.count.min(other.max().saturating_sub(other.count));
+            other.count += moved;
+            result.count -= moved;
+            if result.count == 0 {
+                return;
+            }
+        }
+        if hands_swapped {
+            inventory.swap_offhand(slot);
+        }
+        let left = inventory.add_stack(result);
+        if hands_swapped {
+            inventory.swap_offhand(slot);
+        }
+        if left != 0 && !creative {
+            entities.throw(Stack { count: left, ..result }, player.eye(), player.forward().as_dvec3());
+        }
     }
 }
 
