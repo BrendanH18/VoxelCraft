@@ -1468,21 +1468,7 @@ impl Agent {
             _ => {}
         }
         sprint_cancelled |= self.draw(world, entities);
-        self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
-        self.session.tick_tooting(self.selected, self.eating && self.remaining > 0);
-        if self.session.bundle_in_use() {
-            let using = self.eating && self.remaining > 0;
-            if let Some(out) = self.session.tick_bundle_use(self.selected, using, entities) {
-                self.swings += 1;
-                self.emit(Event::BundleThrown(out));
-            }
-        } else if self.session.brushing() && self.eating && self.remaining > 0 {
-            if let Some(stroke) = self.session.tick_brushing(self.selected, true, world) {
-                self.emit(Event::Brushed(stroke));
-            }
-        } else {
-            self.chew(world, entities);
-        }
+        self.tick_held_use(world, entities);
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.session.cancel_consumption();
@@ -1562,18 +1548,35 @@ impl Agent {
         self.emit(Event::Xp(chime));
     }
 
-    /// Advance the shared consumption clock; item-specific duration comes from
-    /// the reference content definition. Switching slots restarts the bite.
-    fn chew(&mut self, world: &World, entities: &mut Entities) {
-        // Controller/LAN hands drive their session's consumption through the desktop
-        // adapter; an idle CLI input must not cancel that other adapter's current tick.
-        if !self.eating || self.remaining == 0 {
-            self.bite = 0;
+    /// Advance held use once. Idle CLI input must not lower a controller
+    /// player's horn or stop their bundle after the device hands tick.
+    fn tick_held_use(&mut self, world: &mut World, entities: &mut Entities) {
+        self.bite = 0;
+        let held = self.eating && self.remaining > 0;
+        if !self.session.tick_blocking_unless_ticked(self.selected, held) {
             return;
         }
+        self.session.tick_tooting(self.selected, held);
+        if self.session.bundle_in_use() {
+            if let Some(out) = self.session.tick_bundle_use(self.selected, held, entities) {
+                self.swings += 1;
+                self.emit(Event::BundleThrown(out));
+            }
+        } else if held && self.session.brushing() {
+            if let Some(stroke) = self.session.tick_brushing(self.selected, true, world) {
+                self.emit(Event::Brushed(stroke));
+            }
+        } else if held && (self.session.consuming() || !self.session.has_active_use()) {
+            // `Block` also holds use. Its shield keeps the click even if
+            // the other hand's food becomes available during the command.
+            self.chew(world, entities);
+        }
+    }
+
+    /// Advance the shared consumption clock. Switching slots restarts the bite.
+    fn chew(&mut self, world: &World, entities: &mut Entities) {
         let result = self.session.tick_consumption_either(self.selected, true, world, entities);
         let Ok(step) = result else {
-            self.bite = 0;
             self.session.cancel_consumption();
             // Held use with nothing to eat raises a shield, as a right-click does.
             self.session.start_blocking(self.selected, world);

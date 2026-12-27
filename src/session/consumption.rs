@@ -116,17 +116,10 @@ impl PlayerSession {
     pub(super) fn consumption_use(&self) -> Option<(usize, u32, u32)> {
         self.consumption.key.map(|(slot, _)| (slot, self.consumption.ticks, self.consumption.duration))
     }
-    /// Java's `isUsingItem` for the movement slow-down: eating, drinking,
-    /// drawing a bow or crossbow, brushing, emptying a bundle, or holding up
-    /// a blown goat horn.
+    /// Whether the active use slows movement.
     pub fn using_item(&self) -> bool {
         // A spear's charge keeps full speed and the sprint (`UseEffects(true, false, 1.0)`).
-        self.consuming()
-            || (self.drawing() && !self.charging_spear())
-            || self.shield_raised()
-            || self.brushing()
-            || self.bundle_in_use()
-            || self.tooting()
+        self.has_active_use() && !self.scoping() && !self.charging_spear()
     }
     pub fn consumption_progress(&self) -> f32 {
         if self.consumption.duration == 0 {
@@ -151,6 +144,12 @@ impl PlayerSession {
         }
         if slot >= HOTBAR_SLOTS {
             return Err("selected slot out of range");
+        }
+        // `LivingEntity.startUsingItem` cannot take over an existing use.
+        // The off-hand stack is temporarily in the hotbar during its tick.
+        let off = hand == Hand::Off || self.clicks.off;
+        if self.has_active_use() && (!self.consuming() || self.hands.eating_off != off) {
+            return Err("already using another item");
         }
         let slot = if hand == Hand::Off { OFFHAND } else { slot };
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;

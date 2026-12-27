@@ -346,12 +346,7 @@ impl Actor<'_> {
         } else if acting
             && self.body.action_cooldown <= 0.0
             && self.body.right_held
-            && !self.session.drawing()
-            && !self.session.shield_raised()
-            && !self.session.scoping()
-            && !self.session.consuming()
-            && !self.session.brushing()
-            && !self.session.bundle_in_use()
+            && !self.session.has_active_use()
             // Buckets, snowballs, eggs and rods act once per click, in either hand.
             && !self.held().is_some_and(once_per_click)
             && !self.body.used_once
@@ -463,40 +458,33 @@ impl Actor<'_> {
         }
     }
 
-    /// Held use advances the shared fixed-tick consumption clock.
-    fn eat(&mut self, acting: bool) {
-        let slot = self.body.actions.selected;
+    /// A held click can start a meal or continue the one already in use.
+    fn can_eat(&self, slot: usize) -> bool {
         // Java uses the off-hand only when the main hand's use passes: a
         // click that placed a block doesn't also eat off-hand food.
-        let off_allowed =
-            !self.body.main_used || self.session.consuming() || self.session.consumption_duration(slot).is_ok();
-        // v1.14 Track 6: as the stack's own `consumable` has it, or the item.
-        let meal = if off_allowed { self.session.meal_in_hands(slot, self.world) } else { None };
-        let targeted = self
-            .session
-            .block_target_with(self.world, self.body.actions.selected)
-            .and_then(|(pos, _)| self.world.get_block(pos));
+        let continuing = self.session.consuming();
+        if self.body.main_used && !continuing && self.session.consumption_duration(slot).is_err() {
+            return false;
+        }
+        let Some(meal) = self.session.meal_in_hands(slot, self.world) else { return false };
+        let targeted = self.session.block_target_with(self.world, slot).and_then(|(pos, _)| self.world.get_block(pos));
         // Right-clicking a composter fills it instead, as in Java. A statue
         // consumes block use before food or drink, except when sneaking.
         // Looking at a statue during an existing bite does not interrupt it.
         let composting = !self.sneaking && targeted.is_some_and(|b| crate::world::composter::level(b).is_some());
-        // v1.9 Track 6: a water potion aimed at dirt makes mud instead.
-        let mudding = !self.session.consuming() && self.session.water_potion_makes_mud(slot, self.world);
-        // v1.0 R15b (ENV-01b): riders use the statue too.
-        let statue_use = !self.session.consuming()
-            && !self.sneaking
-            && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
-        let interaction = acting
-            && self.body.right_held
-            && meal.is_some()
-            && !self.session.consuming()
-            && self.session.interaction_target_with(self.world, self.entities, self.body.actions.selected).is_some();
-        let using = acting
-            && self.body.right_held
-            && !interaction
-            && !statue_use
-            && !mudding
-            && meal.is_some_and(|m| m.drink || !composting);
+        if !meal.drink && composting {
+            return false;
+        }
+        continuing
+            || ((self.sneaking || targeted.and_then(crate::world::copper_golem_statue::decode).is_none())
+                && !self.session.water_potion_makes_mud(slot, self.world)
+                && self.session.interaction_target_with(self.world, self.entities, slot).is_none())
+    }
+
+    /// Held use advances the shared fixed-tick consumption clock.
+    fn eat(&mut self, acting: bool) {
+        let slot = self.body.actions.selected;
+        let using = acting && self.body.right_held && self.can_eat(slot);
         if !using {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;

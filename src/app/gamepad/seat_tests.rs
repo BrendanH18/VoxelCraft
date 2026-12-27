@@ -380,6 +380,54 @@ fn use_block(c: &mut Couch) {
 }
 
 #[test]
+fn the_host_and_seat_keep_using_the_offhand_when_a_meal_cooldown_ends() {
+    use voxelcraft::content::{bundle::BUNDLE, chorus::CHORUS_FRUIT};
+
+    let mut c = Couch::new("meal-cooldown");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    // Both brushes need a target, each clear of the other player.
+    let offset = IVec3::X * 5;
+    c.world.set_block(CELL + offset, Block::STONE);
+    c.session.set_mode(GameMode::Survival);
+    c.session.player.pos = c.session().player.pos + offset.as_dvec3();
+    c.session.player.yaw = c.session().player.yaw;
+    c.session.player.pitch = c.session().player.pitch;
+    let step = |c: &mut Couch, edge: Option<bool>| {
+        if let Some(pressed) = edge {
+            c.use_button(pressed);
+            c.press_pad(false, pressed);
+        }
+        c.act(true, 0.05);
+        c.session.vitals.tick(0.05, &Default::default(), false);
+        c.drive_pads(0.05);
+        c.tick_agents();
+    };
+    for off in [Item::SHIELD, Item::SPYGLASS, Item::BRUSH, BUNDLE, Item::GOAT_HORN, Item::BOW] {
+        let equip = |s: &mut PlayerSession| {
+            s.inventory.slots[0] = Some(Stack::new(CHORUS_FRUIT, 1));
+            s.inventory.slots[1] = Some(Stack::new(Item::ARROW, 1));
+            s.inventory.offhand = Some(Stack::new(off, 1));
+            s.vitals.chorus_cooldown = 0.05;
+        };
+        equip(&mut c.session);
+        equip(c.session());
+        for tick in 1..=40 {
+            step(&mut c, (tick == 1).then_some(true));
+            for s in [&c.session, &c.agents.players[&c.name].agent.session] {
+                assert!(!s.consuming(), "{:?} started eating during {off:?} on tick {tick}", s.id);
+                assert_eq!(s.using(0).map(|u| (u.off, u.ticks)), Some((true, tick)), "{:?}, {off:?}", s.id);
+                assert_eq!(s.inventory.get(0), Some(Stack::new(CHORUS_FRUIT, 1)));
+            }
+        }
+        step(&mut c, Some(false));
+        assert!(!c.session.has_active_use() && !c.session().has_active_use());
+        step(&mut c, Some(true));
+        assert!(c.session.consuming() && c.session().consuming(), "{off:?}");
+        step(&mut c, Some(false));
+    }
+}
+
+#[test]
 fn a_controller_throws_a_wind_charge_from_its_players_eye() {
     use voxelcraft::entity::thrown::{Kind, SHOOT_NOISE};
     use voxelcraft::world::trial::WIND_CHARGE;

@@ -225,6 +225,73 @@ fn agent_block_and_eat_only_pass_a_main_hand_that_cannot_start_use() {
 }
 
 #[test]
+fn a_cli_block_keeps_the_shield_up_when_the_meal_cooldown_ends() {
+    use voxelcraft::content::chorus::CHORUS_FRUIT;
+
+    let (mut w, mut s, mut e) = scene(Some(CHORUS_FRUIT));
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    s.vitals.chorus_cooldown = 0.1;
+    let mut agent = Agent::new(s.player.pos);
+    agent.session = s;
+    agent.execute(Command::Block(40), &mut w, &mut e, &[]).unwrap();
+    for tick in 1..=40 {
+        agent.tick(&mut w, &mut e);
+        assert!(!agent.consuming(), "chewing while blocking on tick {tick}");
+        assert_eq!(agent.using(0).map(|u| (u.off, u.ticks)), Some((true, tick)));
+    }
+    assert!(!agent.item_cooling_down(0));
+    assert!(agent.blocking());
+    assert_eq!(agent.meal_in_hands(0, &w), None);
+    assert!(agent.consumption_duration(0).is_err());
+    assert!(agent.consumption_duration_either(0, &w).is_err());
+    assert!(agent.tick_consumption(0, true, &mut e).is_err());
+    assert!(agent.tick_consumption_either(0, true, &w, &mut e).is_err());
+    assert_eq!(agent.inventory.get(0), Some(Stack::new(CHORUS_FRUIT, 1)));
+    agent.tick(&mut w, &mut e);
+    assert!(!agent.shield_raised());
+    agent.execute(Command::Eat, &mut w, &mut e, &[]).unwrap();
+    agent.tick(&mut w, &mut e);
+    assert!(agent.consuming() && !agent.consuming_offhand());
+}
+
+#[test]
+fn a_horns_own_cooldown_does_not_free_the_offhand_to_drink() {
+    let (mut w, mut s, mut e) = scene(Some(Item::GOAT_HORN));
+    s.inventory.offhand = Some(Stack::new(Item::MILK_BUCKET, 1));
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::HornPlayed { .. })));
+    assert!(s.tooting() && s.item_cooling_down(0));
+    assert!(s.tick_consumption_either(0, true, &w, &mut e).is_err());
+    assert!(s.tooting() && !s.consuming());
+    s.tick_tooting(0, false);
+    s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+    assert!(s.consuming_offhand());
+}
+
+#[test]
+fn an_offhand_meal_finishes_before_the_ready_main_hand_can_eat() {
+    let (w, mut s, mut e) = scene(Some(Item::BREAD));
+    let main = s.inventory.get(0).unwrap();
+    s.vitals.cooldowns.start(&main, 2);
+    s.vitals.hunger.food = 5.;
+    s.inventory.offhand = Some(Stack::new(Item::DRIED_KELP, 1));
+    for tick in 1..=16 {
+        if tick == 3 {
+            assert!(!s.item_cooling_down(0));
+            assert!(s.tick_consumption(0, true, &mut e).is_err(), "the main hand cannot take over this bite");
+        }
+        let step = s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+        assert_eq!(step.meal.unwrap().item, Item::DRIED_KELP);
+        assert_eq!(step.completed.is_some(), tick == 16);
+        s.vitals.cooldowns.tick(0.05);
+    }
+    assert_eq!(s.inventory.get(0), Some(main));
+    assert!(s.inventory.offhand.is_none());
+    let step = s.tick_consumption_either(0, true, &w, &mut e).unwrap();
+    assert_eq!(step.meal.unwrap().item, Item::BREAD);
+    assert_eq!(s.using(0).map(|u| (u.off, u.ticks)), Some((false, 1)));
+}
+
+#[test]
 fn containers_report_screens_and_sneaking_builds_against_them() {
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
     w.set_block(WALL, Block::CRAFTING_TABLE);

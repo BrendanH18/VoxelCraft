@@ -67,7 +67,7 @@ pub(super) struct State {
     pub(super) eating_off: bool,
     /// Seconds the attack being resolved disables a shield for: an axe's 5.
     disables: f32,
-    /// Shared device hands ticked the shield this step (see
+    /// Shared device hands advanced held use this step (see
     /// [`PlayerSession::tick_blocking_unless_ticked`]).
     ticked: bool,
     /// v0.15 Track B: the hand holding a spyglass up and the ticks it has
@@ -235,14 +235,15 @@ impl PlayerSession {
         }
     }
 
-    /// An agent's own shield tick, skipped when shared device hands (a
-    /// controller seat or LAN peer) already ticked it this step, so the
-    /// shield advances once per tick whoever drives it.
-    pub fn tick_blocking_unless_ticked(&mut self, slot: usize, held: bool) {
-        if !std::mem::take(&mut self.hands.ticked) {
-            self.tick_blocking(slot, held);
-            self.hands.ticked = false;
+    /// Tick the shield unless a controller seat or LAN peer already did.
+    /// Returns true when the agent should advance the other held uses too.
+    pub fn tick_blocking_unless_ticked(&mut self, slot: usize, held: bool) -> bool {
+        if std::mem::take(&mut self.hands.ticked) {
+            return false;
         }
+        self.tick_blocking(slot, held);
+        self.hands.ticked = false;
+        true
     }
 
     /// `SpyglassItem.use`: a right-click with a spyglass in the main hand
@@ -633,15 +634,26 @@ impl PlayerSession {
         self.hands.saved_by = stack;
     }
 
+    /// Java 26.4.1 `LivingEntity.isUsingItem` for the player's own actions.
+    /// A spyglass and a spear occupy a hand even without slowing movement.
+    pub fn has_active_use(&self) -> bool {
+        self.consuming()
+            || self.drawing()
+            || self.shield_raised()
+            || self.scoping()
+            || self.brushing()
+            || self.bundle_in_use()
+            || self.tooting()
+    }
+
     /// Keep the chosen hand while eating, even if a cooldown ends or it
-    /// starts raining. A trident already charging keeps its use too.
+    /// starts raining. `held_meal` excludes competing uses in either hand.
     fn meal_for_use(&self, slot: usize, world: &World) -> Result<(Hand, Meal), &'static str> {
         if self.hands.eating_off {
             return self.held_meal(slot, Hand::Off).map(|meal| (Hand::Off, meal));
         }
         let main = self.held_meal(slot, Hand::Main);
         if main.is_err()
-            && !self.drawing()
             && let Ok(meal) = self.held_meal(slot, Hand::Off)
             && !self.main_holds_use(slot, world)
         {
