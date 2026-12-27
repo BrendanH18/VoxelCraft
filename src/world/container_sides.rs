@@ -10,7 +10,7 @@
 //! `DOWN`; a hopper beside pushes through that side.
 //!
 //! Plain containers (chests, barrels, dispensers, droppers, hoppers,
-//! shelves) offer every slot through every face in slot order. Worldly
+//! shelves, decorated pots) offer every slot through every face in slot order. Worldly
 //! containers (furnaces, brewing stands, shulker boxes, the composter)
 //! name their slots per face, in the order hoppers try them: a hopper under
 //! a furnace takes the output (slot 2) before an empty bucket in the fuel
@@ -45,6 +45,8 @@ pub enum Kind {
     ComposterOutput,
     /// `JukeboxBlockEntity`: one playable disc into an empty slot.
     Jukebox,
+    /// `DecoratedPotBlockEntity`: one ordinary stack, accessible from every face.
+    DecoratedPot,
     /// `ChiseledBookShelfBlockEntity`: six one-book slots.
     ChiseledBookshelf,
     /// `ShelfBlockEntity`: three slots taking anything.
@@ -72,7 +74,7 @@ pub const fn size(kind: Kind) -> usize {
         Kind::ShulkerBox => 27,
         Kind::Furnace | Kind::Shelf => 3,
         Kind::BrewingStand => 5,
-        Kind::ComposterInput | Kind::ComposterOutput | Kind::Jukebox => 1,
+        Kind::ComposterInput | Kind::ComposterOutput | Kind::Jukebox | Kind::DecoratedPot => 1,
         Kind::ComposterFull => 0,
         Kind::ChiseledBookshelf => 6,
         Kind::Crafter => 9,
@@ -119,7 +121,7 @@ pub fn slots_for_face(kind: Kind, face: IVec3) -> &'static [u8] {
 /// passes a null direction; no worldly container collects items).
 pub fn can_place(kind: Kind, slot: usize, item: Item, current: Option<&Stack>, face: Option<IVec3>) -> bool {
     match kind {
-        Kind::Plain { .. } | Kind::Shelf => true,
+        Kind::Plain { .. } | Kind::Shelf | Kind::DecoratedPot => true,
         Kind::ShulkerBox => !crate::content::shulker_box::is_shulker_box(item),
         // `AbstractFurnaceBlockEntity.canPlaceItem`: nothing into the
         // output; any item as input; fuel (`COOKING_FUEL`), or a bucket
@@ -198,6 +200,9 @@ impl World {
         if super::jukebox::is_jukebox(b) {
             return Some(Kind::Jukebox);
         }
+        if super::utilities::decorated_pot_of(b).is_some() {
+            return Some(Kind::DecoratedPot);
+        }
         // v0.17 Track C1: the crafter keeps its nine slots in the chest table.
         if super::crafter::owns(b.0) && self.crafter(p).is_some() {
             return Some(Kind::Crafter);
@@ -272,6 +277,7 @@ impl World {
             Kind::ComposterOutput => Some(Stack::new(Item::BONE_MEAL, 1)),
             Kind::ComposterInput | Kind::ComposterFull => None,
             Kind::Jukebox => self.jukebox(p).and_then(|j| j.record),
+            Kind::DecoratedPot => self.decorated_pot_item(p),
             Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => self.block_chest_slot(p, slot),
             Kind::Furnace => {
                 let f = self.furnace(p)?;
@@ -300,6 +306,10 @@ impl World {
             Kind::ComposterInput | Kind::ComposterFull => {}
             Kind::Jukebox => {
                 self.set_jukebox_record(p, stack);
+            }
+            Kind::DecoratedPot => {
+                self.utilities.decorated.insert(p, stack);
+                self.container_changed(p);
             }
             Kind::Plain { .. } | Kind::ShulkerBox | Kind::Crafter => {
                 let (cell, i) = self.chest_cell(p, slot);

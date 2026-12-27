@@ -31,7 +31,7 @@ impl World {
                 self.utilities.removed_pots.remove(&p);
             }
             // `Containers.dropContents`, which no rule gates (v1.0 R2).
-            if let Some(stack) = self.utilities.decorated.remove(&p)
+            if let Some(Some(stack)) = self.utilities.decorated.remove(&p)
                 && side_effects
             {
                 self.drops.push((p, stack));
@@ -86,7 +86,7 @@ impl World {
             parts.push(campfires);
         }
         for (p, s) in &self.utilities.decorated {
-            parts.push(format!("p{},{},{}={}", p.x, p.y, p.z, stack_to_string(Some(*s))));
+            parts.push(format!("p{},{},{}={}", p.x, p.y, p.z, stack_to_string(*s)));
         }
         // v1.0 second gap round R5: what a pot is made of, where that isn't
         // four bricks (older builds skip the unknown kind).
@@ -112,7 +112,7 @@ impl World {
             match kind {
                 "c" => self.load_campfire(p, body),
                 "p" => {
-                    if let Some(Some(stack)) = stack_from_str(body) {
+                    if let Some(stack) = stack_from_str(body) {
                         self.utilities.decorated.insert(p, stack);
                     }
                 }

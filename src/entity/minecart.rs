@@ -2423,28 +2423,28 @@ fn riders_of(riders: &[(u32, usize)], id: u32) -> &[(u32, usize)] {
     &riders[start..end]
 }
 
-/// Insert `stack` into a cart inventory. Returns what did not fit.
+/// `HopperBlockEntity.addItem` into a cart. Each slot takes what it can
+/// in order, including an empty slot before a later matching stack.
 pub fn insert_slots(slots: &mut [Option<Stack>], mut stack: Stack) -> Option<Stack> {
-    for cell in slots.iter_mut() {
-        if let Some(have) = cell
-            && have.stacks_with(&stack)
-        {
-            let room = have.max().saturating_sub(have.count);
-            let n = room.min(stack.count);
-            have.count += n;
-            stack.count -= n;
-            if stack.count == 0 {
-                return None;
-            }
-        }
-    }
-    for cell in slots.iter_mut() {
-        if cell.is_none() {
-            *cell = Some(stack);
+    for cell in slots {
+        if stack.count == 0 {
             return None;
         }
+        match cell {
+            None => {
+                let n = stack.count.min(stack.max());
+                *cell = Some(Stack { count: n, ..stack });
+                stack.count -= n;
+            }
+            Some(have) if have.stacks_with(&stack) => {
+                let n = have.max().saturating_sub(have.count).min(stack.count);
+                have.count += n;
+                stack.count -= n;
+            }
+            Some(_) => {}
+        }
     }
-    Some(stack)
+    (stack.count > 0).then_some(stack)
 }
 
 #[cfg(test)]

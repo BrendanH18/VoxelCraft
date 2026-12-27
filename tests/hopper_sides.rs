@@ -8,7 +8,7 @@ use glam::{DVec3, IVec3};
 use serde_json::Value;
 use std::sync::Arc;
 use voxelcraft::{
-    entity::{Entities, item::ItemEntity},
+    entity::{Entities, item::ItemEntity, minecart::CartKind},
     inventory::Stack,
     item::Item,
     java_registry,
@@ -19,6 +19,7 @@ use voxelcraft::{
         container_sides::{self as sides, Kind},
         redstone_blocks as r,
         terrain::Generator,
+        utilities::DECORATED_POT,
     },
 };
 
@@ -55,7 +56,7 @@ fn kind_of(class: &str, size: u64) -> Result<Kind, &'static str> {
         "ChiseledBookShelfBlockEntity" => Kind::ChiseledBookshelf,
         "ShelfBlockEntity" => Kind::Shelf,
         "CrafterBlockEntity" => return Err("Track C1 owns the crafter's faces"),
-        "DecoratedPotBlockEntity" => return Err("decorated pots hold no item yet"),
+        "DecoratedPotBlockEntity" => Kind::DecoratedPot,
         _ => panic!("unknown container {class}"),
     })
 }
@@ -125,7 +126,7 @@ fn container_faces_match_java_both_ways() {
         checked += 1;
     }
     println!("{checked} container rule sets match; skipped: {skipped:?}");
-    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
 }
 
 fn fx_probes() -> Vec<String> {
@@ -202,6 +203,118 @@ fn run(w: &mut World, ticks: usize) {
         w.tick_redstone();
         w.tick_automation_entities(&mut e);
     }
+}
+
+#[test]
+fn hoppers_fill_and_drain_the_same_decorated_pot_slot_across_a_save() {
+    use voxelcraft::world::block::Facing;
+    let mut w = world();
+    let pot = HOPPER + IVec3::X;
+    let reader = pot - IVec3::Z;
+    w.set_block(reader - IVec3::Y, Block::STONE);
+    w.set_block(reader, r::comparator(Facing::North, false, false));
+    w.set_block(pot, DECORATED_POT);
+    w.set_block(HOPPER, r::hopper(2, false));
+    let gem = Stack::new(Item::DIAMOND, 1).with_name("Treasure").unwrap();
+    let pair = Stack { count: 2, ..gem };
+    w.chest_mut(HOPPER).unwrap().slots[0] = Some(pair);
+    run(&mut w, 4);
+    assert_eq!(w.decorated_pot_item(pot), Some(gem));
+    assert_eq!(w.chest(HOPPER).unwrap().slots[0], Some(gem));
+    assert_eq!(w.redstone_power(reader - IVec3::Z), 1);
+    run(&mut w, 8);
+    assert_eq!(w.container_stack(pot, 0), Some(pair));
+    assert_eq!(w.container_stack(pot, 1), None);
+    assert_eq!(w.chest(HOPPER).unwrap().slots[0], None);
+
+    let saved = w.utilities_to_string();
+    let mut w = world();
+    w.set_block(pot, DECORATED_POT);
+    w.load_utilities(&saved);
+    assert_eq!(w.decorated_pot_item(pot), Some(pair));
+    w.set_block(reader - IVec3::Y, Block::STONE);
+    w.set_block(reader, r::comparator(Facing::North, false, false));
+    let below = pot - IVec3::Y;
+    w.set_block(below, r::hopper(4, false));
+    run(&mut w, 4);
+    assert_eq!(w.decorated_pot_item(pot), Some(gem));
+    assert_eq!(w.chest(below).unwrap().slots[0], Some(gem));
+    assert_eq!(w.redstone_power(reader - IVec3::Z), 1);
+    run(&mut w, 8);
+    assert_eq!(w.decorated_pot_item(pot), None);
+    assert_eq!(w.chest(below).unwrap().slots[0], Some(pair));
+    assert_eq!(w.redstone_power(reader - IVec3::Z), 0);
+}
+
+#[test]
+fn droppers_keep_items_that_do_not_fit_the_decorated_pot() {
+    let pot = HOPPER + IVec3::Y;
+    let bucket = Stack::new(Item::BUCKET, 1);
+    let named = bucket.with_name("Pail").unwrap();
+    for (held, count, accepted) in
+        [(bucket, 0, true), (bucket, 1, true), (bucket, bucket.max(), false), (named, 1, false)]
+    {
+        let mut w = world();
+        let mut e = Entities::new(1);
+        w.set_block(pot, DECORATED_POT);
+        for _ in 0..count {
+            assert!(w.decorated_pot_insert(pot, bucket));
+        }
+        w.set_block(HOPPER, r::dispenser(4, true));
+        w.chest_mut(HOPPER).unwrap().slots[0] = Some(Stack { count: 2, ..held });
+        w.set_block(HOPPER - IVec3::Z, r::REDSTONE_BLOCK);
+        for _ in 0..6 {
+            w.tick_redstone();
+            w.tick_automation_entities(&mut e);
+        }
+        assert!(e.items.is_empty(), "even a rejecting pot is a container");
+        let moved = u8::from(accepted);
+        assert_eq!(w.decorated_pot_item(pot), Some(Stack { count: count + moved, ..bucket }));
+        assert_eq!(w.chest(HOPPER).unwrap().slots[0], Some(Stack { count: 2 - moved, ..held }));
+    }
+}
+
+#[test]
+fn hopper_cart_pulls_into_an_earlier_gap_before_a_matching_stack() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let id = e.spawn_cart(CartKind::Hopper, HOPPER.as_dvec3() + DVec3::new(0.5, 0.0625, 0.5));
+    let above = HOPPER + IVec3::Y;
+    w.set_block(above, Block::CHEST);
+    let gem = Stack::new(Item::DIAMOND, 1).with_name("Gem").unwrap();
+    w.chest_mut(above).unwrap().slots[0] = Some(Stack { count: 2, ..gem });
+    let other = Some(Stack::new(Item::DIAMOND, 1));
+    e.cart_mut(id).unwrap().slots[..3].copy_from_slice(&[other, None, Some(gem)]);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(&e.cart(id).unwrap().slots[..5], &[other, Some(gem), Some(gem), None, None]);
+    assert_eq!(w.chest(above).unwrap().slots[0], Some(gem));
+    e.cart_mut(id).unwrap().slots[..5].fill(other);
+    w.tick_automation_entities(&mut e);
+    assert_eq!(&e.cart(id).unwrap().slots[..5], &[other; 5]);
+    assert_eq!(w.chest(above).unwrap().slots[0], Some(gem));
+}
+
+#[test]
+fn hopper_cart_collects_loose_items_in_slot_order_and_leaves_only_overflow() {
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let pos = HOPPER.as_dvec3() + DVec3::new(0.5, 0.0625, 0.5);
+    let id = e.spawn_cart(CartKind::Hopper, pos);
+    let stack = |count| Stack::new(Item::GOLD_INGOT, count);
+    let mut rng = voxelcraft::entity::Rng::new(3);
+    let mut toss = || ItemEntity::new(stack(4), pos + DVec3::Y * 0.5, DVec3::ZERO, 0.0, &mut rng);
+    e.cart_mut(id).unwrap().slots[..3].copy_from_slice(&[Some(stack(63)), None, Some(stack(2))]);
+    e.items.push(toss());
+    w.tick_automation_entities(&mut e);
+    assert!(e.items.is_empty());
+    assert_eq!(&e.cart(id).unwrap().slots[..5], &[Some(stack(64)), Some(stack(3)), Some(stack(2)), None, None]);
+    e.cart_mut(id).unwrap().slots[..5].fill(Some(stack(64)));
+    e.cart_mut(id).unwrap().slots[4] = Some(stack(63));
+    e.items.push(toss());
+    w.tick_automation_entities(&mut e);
+    assert_eq!(&e.cart(id).unwrap().slots[..5], &[Some(stack(64)); 5]);
+    assert_eq!(e.items.len(), 1);
+    assert_eq!(e.items[0].stack, stack(3));
 }
 
 /// A hopper under a furnace takes the output before an empty bucket in the
@@ -282,10 +395,11 @@ fn hoppers_fill_shelves_and_chiseled_bookshelves() {
     assert_eq!(w.chest(HOPPER).unwrap().slots[1].map(|s| s.item), Some(Item::STICK), "no stick goes in");
 }
 
-/// A full block above stops item collection, unless it is a beehive.
+/// A hopper only checks loose items when there is no source container
+/// above it and the block allows collection.
 #[test]
-fn a_full_block_above_stops_collection() {
-    for (above, taken) in [(Block::STONE, false), (Block::AIR, true)] {
+fn a_full_block_or_an_empty_pot_above_stops_collection() {
+    for (above, taken) in [(Block::STONE, false), (DECORATED_POT, false), (Block::AIR, true)] {
         let mut w = world();
         let mut e = Entities::new(1);
         w.set_block(HOPPER, r::hopper(4, false));

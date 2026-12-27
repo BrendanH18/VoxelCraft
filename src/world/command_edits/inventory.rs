@@ -122,11 +122,7 @@ impl Inventory {
             }
             (Self::Pot(sides, item), InventoryKind::Pot) => {
                 world.set_pot_decorations(p, *sides);
-                if let Some(stack) = item {
-                    world.utilities.decorated.insert(p, *stack);
-                } else {
-                    world.utilities.decorated.remove(&p);
-                }
+                world.utilities.decorated.insert(p, *item);
             }
             (Self::Hopper(0), InventoryKind::Hopper) => {
                 world.automation.cooldown.remove(&p);

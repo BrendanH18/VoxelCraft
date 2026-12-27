@@ -285,6 +285,79 @@ fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bo
     s.use_held(0, w, e, &UseContext { sneaking, others: &[], spare_block: false }).ok().flatten().map(|u| u.used)
 }
 
+fn banners() -> (Stack, Stack) {
+    use voxelcraft::content::banner_patterns as bp;
+    let clean = Stack::new(bp::banner_item(DyeColor::White), 1).with_name("Sail").unwrap();
+    let dye = Stack::new(DyeColor::Blue.dye(), 1);
+    let patterned = bp::loom_result(clean, dye, c::BannerPattern::from_name("border").unwrap()).unwrap();
+    (patterned, clean)
+}
+
+#[test]
+fn creative_washes_add_one_copy_each_time_even_when_already_carried() {
+    use voxelcraft::content::shulker_box as boxes;
+    let (patterned, clean) = banners();
+    let dyed =
+        boxes::with_contents(Stack::new(boxes::item(Some(DyeColor::Red)), 1), &[Some(Stack::new(Item::DIAMOND, 5))]);
+    for (held, washed) in [(patterned, clean), (dyed, Stack { item: boxes::item(None), ..dyed })] {
+        let (mut w, mut s, mut e) = scene(Contents::Water(2), held);
+        s.set_mode(GameMode::Creative);
+        s.inventory.slots[1] = Some(washed);
+        for (total, water) in [(2, Contents::Water(1)), (3, Contents::Empty)] {
+            assert_eq!(
+                use_held(&mut s, &mut w, &mut e, false),
+                Some(Used::Utility { cell: AT, effect: Effect::Washed })
+            );
+            assert_eq!(s.inventory.get(0), Some(held));
+            let copies = s.inventory.slots.iter().flatten().filter(|v| v.stacks_with(&washed));
+            assert_eq!(copies.map(|v| v.count).sum::<u8>(), total);
+            assert_eq!(w.get_block(AT).and_then(cauldron_of), Some(water));
+            assert!(e.items.is_empty());
+        }
+    }
+}
+
+#[test]
+fn washing_banners_uses_available_space_and_only_survival_drops_overflow() {
+    let (patterned, clean) = banners();
+    let pair = Stack { count: 2, ..patterned };
+    let washed_pair = Stack { count: 2, ..clean };
+    for (mode, held, other, hand_after, other_after, dropped) in [
+        (GameMode::Creative, pair, None, pair, None, None),
+        (GameMode::Survival, pair, None, patterned, None, Some(clean)),
+        (GameMode::Survival, patterned, Some(clean), clean, Some(clean), None),
+        (GameMode::Creative, pair, Some(clean), pair, Some(washed_pair), None),
+        (GameMode::Survival, pair, Some(clean), patterned, Some(washed_pair), None),
+    ] {
+        let (mut w, mut s, mut e) = scene(Contents::Water(2), held);
+        s.set_mode(mode);
+        s.inventory.slots[1..].fill(Some(Stack::new(Block::STONE, 64)));
+        s.inventory.offhand = other;
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Utility { cell: AT, effect: Effect::Washed }));
+        assert_eq!(s.inventory.get(0), Some(hand_after));
+        assert_eq!(s.inventory.offhand, other_after);
+        assert_eq!(w.get_block(AT), Some(cauldron(Contents::Water(1))));
+        assert!(e.items.iter().map(|item| item.stack).eq(dropped));
+    }
+}
+
+#[test]
+fn an_offhand_wash_can_use_the_last_empty_hotbar_slot() {
+    let (patterned, clean) = banners();
+    let pair = Stack { count: 2, ..patterned };
+    for (mode, left) in [(GameMode::Creative, pair), (GameMode::Survival, patterned)] {
+        let (mut w, mut s, mut e) = scene(Contents::Water(1), pair);
+        s.set_mode(mode);
+        s.inventory.swap_offhand(0);
+        s.inventory.slots[1..].fill(Some(Stack::new(Block::STONE, 64)));
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Utility { cell: AT, effect: Effect::Washed }));
+        assert_eq!(s.inventory.get(0), Some(clean));
+        assert_eq!(s.inventory.offhand, Some(left));
+        assert!(e.items.is_empty());
+        assert_eq!(w.get_block(AT), Some(cauldron(Contents::Empty)));
+    }
+}
+
 /// `CauldronInteractions.dyedItemIteration` for every dyeable item at every
 /// water level, in Survival and Creative: the colour comes off, the rest of
 /// the stack stays, the water drops a level (level 1 leaves an empty

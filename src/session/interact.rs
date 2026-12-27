@@ -1925,12 +1925,13 @@ impl PlayerSession {
             return Ok(Some(Used::Utility { cell: pos, effect }));
         }
         if !skipped
-            && let Some(effect) = crate::world::utilities::interact::use_block(
+            && let Some(effect) = crate::world::utilities::interact::use_block_in_hand(
                 world,
                 entities,
                 &self.player,
                 &mut self.inventory,
                 slot,
+                self.clicks.off,
                 self.mode,
                 pos,
                 normal,

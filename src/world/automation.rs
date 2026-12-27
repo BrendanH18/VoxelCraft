@@ -1,5 +1,6 @@
 //! Observer pulses, hoppers, dispensers and droppers. Pistons live in
 //! `world::piston`; this module routes their neighbour updates and saves.
+use crate::entity::minecart::insert_slots;
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -578,11 +579,12 @@ impl World {
             false
         } else if self.container_kind(front).is_some() {
             self.transfer_one(p, front, d, -d)
+        } else if let Some(i) = pick_container_cart(entities, front, || self.roll()) {
+            let cart = &mut entities.minecarts[i];
+            let n = cart.slot_count();
+            self.transfer_into_cart(p, &mut cart.slots[..n], d)
         } else {
-            match pick_container_cart(entities, front, || self.roll()) {
-                Some(i) => self.eject_into_cart(p, entities, i),
-                None => false,
-            }
+            false
         };
         let pulled = !self.hopper_full(p) && self.suck_in(p, entities);
         if pushed || pulled {
@@ -1227,34 +1229,6 @@ impl World {
         self.flush_redstone_changes();
     }
 
-    /// `ejectItems` into minecart `i`: the first hopper slot whose one item
-    /// fits goes in, at the cart's first empty or matching slot
-    /// (`addItem`, `tryMoveInItem`).
-    fn eject_into_cart(&mut self, hopper: IVec3, entities: &mut crate::entity::Entities, i: usize) -> bool {
-        let count = self.container_count(hopper);
-        let cart = &mut entities.minecarts[i];
-        let n = cart.slot_count();
-        for slot in 0..count {
-            let Some(stack) = self.container_stack(hopper, slot) else { continue };
-            let target = cart.slots[..n].iter().position(|s| match s {
-                None => true,
-                Some(have) => have.stacks_with(&stack) && have.count < have.max(),
-            });
-            let Some(target) = target else { continue };
-            match &mut cart.slots[target] {
-                Some(have) => have.count += 1,
-                empty => *empty = Some(Stack { count: 1, ..stack }),
-            }
-            self.set_container_stack(
-                hopper,
-                slot,
-                (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack }),
-            );
-            return true;
-        }
-        false
-    }
-
     /// `suckInItems` from minecart `i` above `hopper`: the cart's slots in
     /// order, the first item the hopper takes (`tryTakeInItemFromSlot`).
     fn suck_from_cart(&mut self, hopper: IVec3, entities: &mut crate::entity::Entities, i: usize) -> bool {
@@ -1271,7 +1245,7 @@ impl World {
     }
 
     fn exchange_minecarts(&mut self, entities: &mut crate::entity::Entities) {
-        use crate::entity::minecart::{CartKind, insert_slots};
+        use crate::entity::minecart::CartKind;
         // Hoppers above, below and beside container carts move items in
         // their own block-entity ticks (`try_move_items`); this
         // pass records where the carts are for them, and runs the hopper
@@ -1298,8 +1272,7 @@ impl World {
             let slots = entities.minecarts[i].slot_count();
             if kind == CartKind::Hopper && !entities.minecarts[i].disabled {
                 let above = cell + IVec3::Y;
-                let pulled = self.container_kind(above).is_some()
-                    && self.pull_into_cart(above, &mut entities.minecarts[i].slots[..slots]);
+                let pulled = self.transfer_into_cart(above, &mut entities.minecarts[i].slots[..slots], IVec3::NEG_Y);
                 if !pulled && let Some(item) = item_above_cart(cell, entities) {
                     let stack = entities.items[item].stack;
                     let left = insert_slots(&mut entities.minecarts[i].slots[..slots], stack);
@@ -1310,12 +1283,13 @@ impl World {
         entities.items.retain(|e| e.stack.count > 0);
     }
 
-    fn transfer_into_cart(&mut self, hopper: IVec3, slots: &mut [Option<Stack>], side: IVec3) -> bool {
-        use crate::entity::minecart::insert_slots;
-        let Some(kind) = self.container_kind(hopper) else { return false };
+    /// A hopper pushing into a cart or a hopper cart pulling from above
+    /// takes one from the first accessible source slot whose item fits.
+    fn transfer_into_cart(&mut self, from: IVec3, slots: &mut [Option<Stack>], side: IVec3) -> bool {
+        let Some(kind) = self.container_kind(from) else { return false };
         for &slot in sides::slots_for_face(kind, side) {
             let slot = slot as usize;
-            let Some(stack) = self.container_stack(hopper, slot) else { continue };
+            let Some(stack) = self.container_stack(from, slot) else { continue };
             if !sides::can_take(kind, slot, stack.item, side) {
                 continue;
             }
@@ -1323,47 +1297,12 @@ impl World {
             if insert_slots(slots, one).is_some() {
                 continue;
             }
-            self.set_container_stack(
-                hopper,
-                slot,
-                (stack.count > 1).then_some(Stack { count: stack.count - 1, ..stack }),
-            );
+            self.set_container_stack(from, slot, stack.with_count(stack.count - 1));
             return true;
         }
         false
     }
 
-    fn pull_into_cart(&mut self, from: IVec3, slots: &mut [Option<Stack>]) -> bool {
-        self.transfer_into_cart(from, slots, IVec3::NEG_Y)
-    }
-}
-
-/// `HopperBlockEntity.addItem` into a container entity's `slots`, in slot
-/// order (`tryMoveInItem`: an empty slot takes the stack, a matching one
-/// what fits). Returns what's left.
-fn add_to_cart(slots: &mut [Option<Stack>], mut stack: Stack) -> Option<Stack> {
-    for cell in slots.iter_mut() {
-        match cell {
-            None => {
-                let n = stack.count.min(stack.max());
-                *cell = Some(Stack { count: n, ..stack });
-                stack.count -= n;
-            }
-            Some(have) if have.stacks_with(&stack) => {
-                let n = have.max().saturating_sub(have.count).min(stack.count);
-                have.count += n;
-                stack.count -= n;
-            }
-            Some(_) => {}
-        }
-        if stack.count == 0 {
-            return None;
-        }
-    }
-    Some(stack)
-}
-
-impl World {
     /// v1.0 R15b (AUT-03): `DropperBlock.dispenseFrom` and
     /// `CrafterBlock.dispenseItem` when `getContainerAt` in front finds a
     /// container entity (one picked at random among several): a dropper
@@ -1385,7 +1324,7 @@ impl World {
             match pick_container_cart(entities, front, || self.roll()) {
                 Some(i) => {
                     let n = entities.minecarts[i].slot_count();
-                    if add_to_cart(&mut entities.minecarts[i].slots[..n], one).is_none() {
+                    if insert_slots(&mut entities.minecarts[i].slots[..n], one).is_none() {
                         self.set_container_stack(p, slot, rest);
                     }
                 }
@@ -1399,7 +1338,7 @@ impl World {
             let mut rest = Some(stack);
             if let Some(i) = pick_container_cart(entities, p + front, || self.roll()) {
                 let n = entities.minecarts[i].slot_count();
-                rest = add_to_cart(&mut entities.minecarts[i].slots[..n], stack);
+                rest = insert_slots(&mut entities.minecarts[i].slots[..n], stack);
             }
             if let Some(rest) = rest {
                 self.crafter_spit(p, front, rest);

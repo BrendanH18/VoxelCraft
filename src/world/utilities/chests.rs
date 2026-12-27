@@ -12,14 +12,14 @@ use crate::world::{World, block::Block};
 impl World {
     /// What the decorated pot at `p` holds.
     pub fn decorated_pot_item(&self, p: IVec3) -> Option<Stack> {
-        self.utilities.decorated.get(&p).copied()
+        self.utilities.decorated.get(&p).copied().flatten()
     }
 
     /// v0.15 Track G: what a generated decorated pot holds (Java's pot
     /// `LootTable`, rolled when its chunk's structure features register; a
-    /// pot already holding something keeps it).
+    /// saved slot takes precedence, even when empty).
     pub(in crate::world) fn generate_pot_loot(&mut self, p: IVec3, stack: Stack) {
-        self.utilities.decorated.entry(p).or_insert(stack);
+        self.utilities.decorated.entry(p).or_insert(Some(stack));
     }
 
     /// v1.4 Track 4: the sides of a pot a structure placed at `p`; a saved
@@ -52,26 +52,10 @@ impl World {
     }
 
     /// Adds one item to the decorated pot at `p` (`DecoratedPotBlock.useItemOn`).
-    pub fn decorated_pot_insert(&mut self, p: IVec3, one: Stack) -> bool {
-        if !self.get_block(p).is_some_and(|b| super::decorated_pot_of(b).is_some()) {
-            return false;
-        }
-        let added = match self.utilities.decorated.get_mut(&p) {
-            None => {
-                self.utilities.decorated.insert(p, one);
-                true
-            }
-            Some(s) if s.stacks_with(&one) && s.count < s.max() => {
-                s.count += 1;
-                true
-            }
-            Some(_) => false,
-        };
-        // `BlockEntity.setChanged` wakes comparators reading the pot.
-        if added {
-            self.container_changed(p);
-        }
-        added
+    pub fn decorated_pot_insert(&mut self, p: IVec3, stack: Stack) -> bool {
+        stack.count > 0
+            && self.get_block(p).and_then(super::decorated_pot_of).is_some()
+            && self.insert_container(p, Stack { count: 1, ..stack }, IVec3::Y).is_none()
     }
 
     /// Show this player's inventory through the chest menu at `p`.

@@ -454,8 +454,10 @@ pub(super) fn payment_click(
         (Some(h), None) => (None, Some(h)),
         // Swap for another lone payment item.
         (Some(h), Some(c)) if c.count == 1 && beacon::is_payment(c.item) && !h.stacks_with(&c) => (Some(c), Some(h)),
-        // Add it back onto a matching cursor stack.
-        (Some(h), Some(mut c)) if h.stacks_with(&c) && c.count < c.max() => {
+        // A matching payment tries to insert into the already full slot.
+        // `AbstractContainerMenu.doClick` takes it onto the cursor only
+        // when the slot no longer accepts the item (e.g. a tag reload).
+        (Some(h), Some(mut c)) if h.stacks_with(&c) && c.count < c.max() && !beacon::is_payment(c.item) => {
             c.count += 1;
             (None, Some(c))
         }

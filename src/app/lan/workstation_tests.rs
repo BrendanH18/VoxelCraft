@@ -63,6 +63,106 @@ fn brewed(s: &mut Screen) -> bool {
 }
 
 #[test]
+fn beacon_payment_clicks_leave_a_matching_cursor_and_the_full_slot_alone() {
+    let mut guest = PlayerSession::new(PlayerId(7), FEET);
+    let tab = Tab::Beacon(POS);
+    let slot = decode_slot(560, tab.container(), GameMode::Survival, 2).unwrap();
+    let mut menu = Menu::Items { tab, row: 0, col: 0 };
+    assert_eq!(menu.press(Nav::A, Default::default()), Action::Click(Slot::Ref(slot), false));
+    screen(&mut guest, tab.container(), voxelcraft::world::beacon::BEACON, |s| {
+        let gem = Stack::new(Item::DIAMOND, 1);
+        s.session.inventory.cursor = Some(Stack { count: 4, ..gem });
+        s.click_slot(slot, false);
+        assert_eq!(s.stack_at(slot), Some(gem));
+        assert_eq!(s.session.inventory.cursor, Some(Stack { count: 3, ..gem }));
+        for right in [true, false] {
+            for count in [1, 3, gem.max()] {
+                let carried = Some(Stack { count, ..gem });
+                s.session.inventory.cursor = carried;
+                s.click_slot(slot, right);
+                assert_eq!((s.stack_at(slot), s.session.inventory.cursor), (Some(gem), carried));
+            }
+        }
+        let named = gem.with_name("Gift").unwrap();
+        for rejected in [Stack { count: 2, ..named }, Stack::new(Item::STICK, 1)] {
+            s.session.inventory.cursor = Some(rejected);
+            s.click_slot(slot, false);
+            assert_eq!((s.stack_at(slot), s.session.inventory.cursor), (Some(gem), Some(rejected)));
+        }
+        s.session.inventory.cursor = Some(named);
+        s.click_slot(slot, true);
+        assert_eq!((s.stack_at(slot), s.session.inventory.cursor), (Some(named), Some(gem)));
+        s.click_slot(SlotRef::Inventory(0), false);
+        s.click_slot(slot, false);
+        assert_eq!((s.stack_at(slot), s.session.inventory.cursor), (None, Some(named)));
+        s.click_slot(slot, true);
+        s.quick_move(slot);
+        assert_eq!((s.stack_at(slot), s.session.inventory.cursor), (None, None));
+        assert_eq!(s.session.inventory.get(0), Some(gem));
+        assert_eq!(s.session.inventory.get(8), Some(named), "beacon payments still return backwards");
+        assert_eq!(s.session.inventory.slots.iter().flatten().count(), 2);
+    });
+}
+
+#[test]
+fn workstation_inputs_return_to_the_main_grid_first() {
+    use voxelcraft::{color::DyeColor, content::banner_patterns as bp};
+    let map = Stack { map_id: Some(19), ..Stack::new(Item::FILLED_MAP, 1) };
+    for (tab, block, col, code, input) in [
+        (Tab::Stonecutter(POS), Block::STONECUTTER, 0, 550, Stack::new(Block::STONE, 3)),
+        (Tab::Loom(POS), Block::LOOM, 0, 552, Stack::new(bp::banner_item(DyeColor::Red), 2)),
+        (Tab::Loom(POS), Block::LOOM, 1, 553, Stack::new(DyeColor::Blue.dye(), 4)),
+        (Tab::Loom(POS), Block::LOOM, 2, 554, Stack::new(bp::item(0), 1)),
+        (Tab::Cartography(POS), Block::CARTOGRAPHY_TABLE, 0, 556, map),
+        (Tab::Cartography(POS), Block::CARTOGRAPHY_TABLE, 1, 557, Stack::new(Item::PAPER, 6)),
+    ] {
+        let mut seat = PlayerSession::new(PlayerId(3), FEET);
+        let slot = decode_slot(code, tab.container(), GameMode::Survival, 2).unwrap();
+        let mut menu = Menu::Items { tab, row: 0, col };
+        assert_eq!(menu.press(Nav::Y, Default::default()), Action::QuickMove(Slot::Ref(slot)));
+        screen(&mut seat, tab.container(), block, |s| {
+            s.session.inventory.cursor = Some(input);
+            s.click_slot(slot, false);
+            assert_eq!(s.stack_at(slot), Some(input));
+            s.quick_move(slot);
+            assert_eq!(s.session.inventory.get(9), Some(input), "{slot:?}");
+            assert_eq!(s.session.inventory.slots.iter().flatten().count(), 1);
+            assert_eq!((s.session.work, s.session.inventory.cursor), ([None; 3], None));
+            assert!(s.entities.items.is_empty());
+        });
+    }
+}
+
+#[test]
+fn workstation_inputs_merge_forwards_keep_overflow_and_results_return_backwards() {
+    let mut host = PlayerSession::new(PlayerId::HOST, FEET);
+    screen(&mut host, Container::Stonecutter(POS), Block::STONECUTTER, |s| {
+        let stone = |n| Some(Stack::new(Block::STONE, n));
+        s.session.inventory.slots.fill(Some(Stack::new(Block::DIRT, 64)));
+        s.session.inventory.slots[9] = stone(63);
+        s.session.inventory.slots[8] = stone(61);
+        s.session.inventory.cursor = stone(3);
+        s.click_slot(SlotRef::CutInput, false);
+        s.quick_move(SlotRef::CutInput);
+        assert_eq!((s.session.inventory.get(9), s.session.inventory.get(8)), (stone(64), stone(63)));
+        s.session.inventory.cursor = stone(2);
+        s.click_slot(SlotRef::CutInput, false);
+        s.quick_move(SlotRef::CutInput);
+        s.quick_move(SlotRef::CutInput);
+        assert_eq!(s.session.inventory.get(8), stone(64));
+        assert_eq!(s.session.work[0], stone(1), "one item must stay in the input");
+        s.session.inventory.slots[8] = None;
+        s.session.inventory.slots[9] = None;
+        s.click_slot(SlotRef::CutRecipe(0), false);
+        let result = crate::app::workstations::cut_result(s.session).unwrap();
+        s.quick_move(SlotRef::CutResult);
+        assert_eq!((s.session.inventory.get(8), s.session.inventory.get(9)), (Some(result), None));
+        assert_eq!((s.session.work, s.session.inventory.cursor), ([None; 3], None));
+        assert!(s.entities.items.is_empty());
+    });
+}
+
+#[test]
 fn brewing_number_key_takes_the_potion_and_saves_progress() {
     brewing_screen(|s, bottle, water| {
         s.swap_slot(bottle, Some(4));

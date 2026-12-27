@@ -303,6 +303,34 @@ fn a_pack_changes_the_dropper() {
     assert!(cues.is_empty(), "inserting plays nothing: {cues:?}");
 }
 
+/// A pack can give ordinary dispensers the dropper's insertion step.
+/// Finding a pot stops the list even if the item doesn't fit.
+#[test]
+fn a_pack_can_insert_into_a_decorated_pot() {
+    let _g = lock();
+    let dir = world_dir("pot");
+    pack(
+        &dir,
+        "pots",
+        &[(
+            "data/minecraft/dispense_behavior/default.json",
+            r#"[{"type":"minecraft:insert_into_container"},{"type":"minecraft:drop_item"}]"#,
+        )],
+    );
+    let _m = install(&dir);
+    let mut w = world();
+    let mut e = Entities::new(1);
+    w.set_block(FRONT, voxelcraft::world::utilities::DECORATED_POT);
+    let stick = Stack::new(Item::STICK, 1);
+    let gem = Stack::new(Item::DIAMOND, 1);
+    for (input, left) in [(stick, None), (gem, Some(gem))] {
+        assert!(fire(&mut w, &mut e, false, input).is_empty());
+        assert_eq!(held(&w), left);
+        assert_eq!(w.decorated_pot_item(FRONT), Some(stick));
+        assert!(e.items.is_empty());
+    }
+}
+
 /// A dispense waiting for the entity pass with a pack's list is saved with
 /// the world and finishes after a reload.
 #[test]

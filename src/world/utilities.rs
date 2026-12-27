@@ -38,8 +38,9 @@ use crate::item::{Item, ToolKind};
 pub struct State {
     /// Campfire cooking slots.
     pub(in crate::world) campfires: FxHashMap<IVec3, campfire::Slots>,
-    /// The stack a decorated pot holds.
-    pub(in crate::world) decorated: FxHashMap<IVec3, Stack>,
+    /// A saved empty slot keeps an emptied structure pot from refilling
+    /// when its unedited chunk regenerates.
+    pub(in crate::world) decorated: FxHashMap<IVec3, Option<Stack>>,
     /// v1.0 second gap round R5: what each decorated pot is made of, where
     /// that isn't four bricks ([`pots`]).
     pub(in crate::world) sherds: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,

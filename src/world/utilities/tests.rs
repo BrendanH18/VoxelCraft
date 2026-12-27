@@ -356,12 +356,12 @@ fn block_entities_and_states_survive_save_and_reload() {
     w.set_block(p, CAMPFIRE);
     assert!(w.campfire_place_food(p, Item::SALMON));
     w.tick_utilities();
-    w.utilities.decorated.insert(IVec3::new(2, 3, 4), Stack::new(Item::DIAMOND, 5));
+    w.generate_pot_loot(IVec3::new(2, 3, 4), Stack::new(Item::DIAMOND, 5));
     let saved = w.utilities_to_string();
     let mut other = world();
     other.load_utilities(&saved);
     assert_eq!(other.campfire_slots(p), w.campfire_slots(p));
-    assert_eq!(other.utilities.decorated.get(&IVec3::new(2, 3, 4)).map(|s| s.count), Some(5));
+    assert_eq!(other.decorated_pot_item(IVec3::new(2, 3, 4)).map(|s| s.count), Some(5));
     other.load_utilities("c1,2=junk|pq=|x1,2,3=4");
 
     let dir = std::env::temp_dir().join(format!("voxelcraft-utilities-{}", std::process::id()));

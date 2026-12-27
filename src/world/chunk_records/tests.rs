@@ -6,6 +6,7 @@ use crate::inventory::Stack;
 use crate::item::Item;
 use crate::world::block::Block;
 use crate::world::terrain::Generator;
+use crate::world::{GeneratedChunk, InstallLight, chunk::local_of, fortress::Feature};
 use glam::IVec2;
 use std::sync::Arc;
 
@@ -236,6 +237,20 @@ fn the_first_save_moves_the_level_files_unloaded_state_into_records() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn generated_container(at: IVec3, block: Block, feature: Feature) -> GeneratedChunk {
+    let mut data = World::flat_test_chunk(chunk_of(at).y, GROUND);
+    let l = local_of(at);
+    Arc::make_mut(&mut data).set(l.x as usize, l.y as usize, l.z as usize, block);
+    GeneratedChunk {
+        data,
+        features: vec![(at, feature)],
+        fluid_ticks: Vec::new(),
+        bubble_seeds: Vec::new(),
+        rolled: Vec::new(),
+        block_ticks: Vec::new(),
+    }
+}
+
 /// Neon review N1: a generated chunk loading from its record gets its
 /// structure chest from the record, and its loot isn't rolled again
 /// (rolling would advance the loot sequence, number new explorer maps and
@@ -246,22 +261,9 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
     let mut w = world(&dir, Some(FxHashSet::default()));
     let chest = IVec3::new(40, GROUND + 1, 5);
     let pos = chunk_of(chest);
-    let generated = || {
-        let mut data = Arc::unwrap_or_clone(World::flat_test_chunk(pos.y, GROUND));
-        let l = chest.rem_euclid(IVec3::splat(32));
-        data.set(l.x as usize, l.y as usize, l.z as usize, Block::CHEST);
-        // Seed 0: the table's world loot sequence rolls it.
-        let features = vec![(chest, crate::world::fortress::Feature::DungeonChest(0))];
-        crate::world::GeneratedChunk {
-            data: Arc::new(data),
-            features,
-            fluid_ticks: Vec::new(),
-            bubble_seeds: Vec::new(),
-            rolled: Vec::new(),
-            block_ticks: Vec::new(),
-        }
-    };
-    w.insert_generated(pos, generated(), None, crate::world::InstallLight::Now);
+    // Seed 0: the table's world loot sequence rolls it.
+    let generated = || generated_container(chest, Block::CHEST, Feature::DungeonChest(0));
+    w.insert_generated(pos, generated(), None, InstallLight::Now);
     assert!(w.chest(chest).unwrap().slots.iter().any(Option::is_some), "the dungeon's loot");
     // The player empties it, and the chunk unloads with it in its record.
     w.chest_mut(chest).unwrap().slots.fill(None);
@@ -270,10 +272,51 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
     assert!(w.chest(chest).is_none());
     let record = w.regions().unwrap().read(pos);
     assert!(record.as_ref().is_some_and(|r| r.blocks.is_none()), "the blocks regenerate");
-    w.insert_generated(pos, generated(), record, crate::world::InstallLight::Now);
+    w.insert_generated(pos, generated(), record, InstallLight::Now);
     assert!(w.chest(chest).unwrap().slots.iter().all(Option::is_none), "still empty");
     assert_eq!(w.loot_sequences.serialize(), sequences, "nothing rolled again");
     assert_eq!(w.next_chest_identity, identities + 1, "one identity, the restored chest's");
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_generated_pot_drained_by_a_hopper_cart_stays_empty_after_reload() {
+    use crate::entity::{Entities, minecart::CartKind};
+    use crate::world::{trial_chambers::SherdPot, utilities::DECORATED_POT};
+    let dir = temp("drained-pot");
+    let pot = IVec3::new(8, GROUND + 2, 5);
+    let pos = chunk_of(pot);
+    let generated = || generated_container(pot, DECORATED_POT, Feature::SherdPot(SherdPot::Intersection));
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.insert_generated(pos, generated(), None, InstallLight::Now);
+    let loot = SherdPot::Intersection.holds().unwrap();
+    assert_eq!(w.decorated_pot_item(pot), Some(loot));
+    let mut e = Entities::new(3);
+    let id = e.spawn_cart(CartKind::Hopper, pot.as_dvec3() + glam::DVec3::new(0.5, -0.9375, 0.5));
+    for _ in 0..loot.count {
+        w.tick_automation_entities(&mut e);
+    }
+    assert_eq!(w.decorated_pot_item(pot), None);
+    assert_eq!(e.cart(id).unwrap().slots[0], Some(loot));
+    w.unload_test_column(IVec2::ZERO);
+    w.flush_regions().unwrap();
+    drop(w);
+
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    let record = w.regions().unwrap().read(pos).unwrap();
+    assert!(record.blocks.is_none(), "the unedited blocks regenerate");
+    w.insert_generated(pos, generated(), Some(record), InstallLight::Now);
+    assert_eq!(w.pot_decorations(pot), Some(SherdPot::Intersection.decorations()));
+    assert_eq!(w.decorated_pot_item(pot), None, "the loot must not regenerate");
+    let mut carts = Entities::new(4);
+    carts.load_minecarts(&e.minecarts_to_string());
+    w.tick_automation_entities(&mut carts);
+    assert_eq!(carts.cart(id).unwrap().slots, e.cart(id).unwrap().slots);
+    let gem = Stack::new(Item::DIAMOND, 1);
+    assert!(w.decorated_pot_insert(pot, gem));
+    w.set_block(pot, Block::AIR);
+    assert_eq!(w.drops, [(pot, gem)]);
     drop(w);
     std::fs::remove_dir_all(dir).unwrap();
 }
