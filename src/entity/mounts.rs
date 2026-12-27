@@ -1,5 +1,5 @@
 //! Saddleable animals and Java horse attributes, temper, equipment and rider controls.
-use super::{Entities, Mob, MobKind, PlayerId, Rng};
+use super::{Entities, Mob, MobKind, PlayerId, Rng, targets::Key};
 use crate::inventory::{Inventory, Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource};
@@ -2578,24 +2578,53 @@ impl Entities {
         }
         "Storage"
     }
-    pub fn vehicle_container(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<u32> {
-        let cart = self.cart_container(eye, dir, reach).map(|(id, _)| id);
-        let animal = self.raycast(eye, dir, reach).and_then(|(i, _)| {
+    /// Java 26.4.1 `LocalPlayer.pick`: compare the first faces hit before
+    /// asking whether the target has storage. Reuse the session's mob pick.
+    pub(crate) fn mob_or_cart(&self, eye: DVec3, dir: DVec3, reach: f64, mob: Option<usize>) -> Option<Key> {
+        let Some((cart, distance)) = self.cart_hit(eye, dir, reach) else { return mob.map(Key::Mob) };
+        if let Some(i) = mob {
             let m = &self.mobs[i];
-            // `AbstractHorse.mobInteract` and `AbstractNautilus.openCustomInventoryScreen`:
-            // not while someone rides it. `Camel.mobInteract` opens it anyway.
-            let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some());
-            (has_mount_screen(m) && (!ridden || camel_like(m.kind))).then_some(MOB_VEHICLE | m.uid)
-        });
-        match (cart, animal) {
-            (Some(c), Some(m)) => {
-                if self.cart(c)?.pos.distance_squared(eye) < self.mount(m)?.pos.distance_squared(eye) {
-                    Some(c)
-                } else {
-                    Some(m)
-                }
+            let (min, max) = m.selection_shape().aabb(m.pos);
+            if physics::ray_aabb(eye, dir.normalize_or_zero(), min, max).is_some_and(|t| t <= distance) {
+                return Some(Key::Mob(i));
             }
-            (c, m) => c.or(m),
+        }
+        Some(Key::Cart(cart))
+    }
+
+    /// Read-only menu lookup. An unassigned mount has no usable vehicle id
+    /// until a tick or an interaction assigns it one.
+    pub fn vehicle_container(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<u32> {
+        let mob = self.raycast(eye, dir, reach).map(|(i, _)| i);
+        self.container_at(self.mob_or_cart(eye, dir, reach, mob)?, true)
+    }
+
+    pub(crate) fn vehicle_to_open(&mut self, target: Key, sneaking: bool) -> Option<u32> {
+        // Before the first tick, several mobs can share the unassigned uid.
+        if let Key::Mob(i) = target
+            && sneaking
+            && self.mobs[i].uid == 0
+            && has_mount_screen(&self.mobs[i])
+        {
+            self.ensure_mob_ids();
+        }
+        self.container_at(target, sneaking)
+    }
+
+    fn container_at(&self, target: Key, sneaking: bool) -> Option<u32> {
+        match target {
+            Key::Cart(i) => {
+                let c = &self.minecarts[i];
+                (c.slot_count() > 0 && (sneaking || c.kind.boat().is_none())).then_some(c.id)
+            }
+            Key::Mob(i) if sneaking => {
+                let m = &self.mobs[i];
+                // `AbstractHorse.mobInteract` and `AbstractNautilus.openCustomInventoryScreen`:
+                // not while someone rides it. `Camel.mobInteract` opens it anyway.
+                let ridden = m.mount.as_ref().is_some_and(|s| s.rider.is_some() || s.passenger.is_some());
+                (m.uid != 0 && has_mount_screen(m) && (!ridden || camel_like(m.kind))).then_some(MOB_VEHICLE | m.uid)
+            }
+            _ => None,
         }
     }
     /// Java `ContainerEntity.isChestVehicleStillValid`/horse inventories: the

@@ -1,5 +1,5 @@
 //! Java 1.21 player leads and fence knots. Anchors use stable profile ids.
-use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng};
+use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng, targets::Key};
 use crate::world::vibration::{EventSource, GameEvent};
 use crate::{
     inventory::{Stack, StackName},
@@ -526,7 +526,9 @@ impl Entities {
         if !target.alive() || target.baby || !self.can_leash_mob(index) {
             return false;
         }
-        self.ensure_mob_ids();
+        if target.uid == 0 {
+            self.ensure_mob_ids();
+        }
         let target = &self.mobs[index];
         let (pos, silent) = (target.pos, target.silent());
         if !self.bind_player_leads(player, Leash::Mob(target.uid), target.box_center()) {
@@ -555,21 +557,21 @@ impl Entities {
         (held.is_some_and(|s| s.item == Item::SHEARS) && self.shear_leashes(index, Some(player))).then_some(true)
     }
 
-    /// The selected vehicle gets its secondary leash interaction before
-    /// opening storage. As with `use_boat_leash`, true uses the held item.
+    /// Use the picked entity directly. Several new mobs may still share
+    /// uid zero. As with `use_boat_leash`, true uses the held item.
     pub(crate) fn use_vehicle_leash(
         &mut self,
-        vehicle: u32,
+        target: Key,
         player: PlayerId,
         held: Option<Stack>,
         infinite: bool,
+        sneaking: bool,
     ) -> Option<bool> {
-        use super::targets::Key;
-        match self.vehicle_key(vehicle)? {
+        match target {
             Key::Mob(i) => self
-                .transfer_or_cut_leads(i, player, held, true)
+                .transfer_or_cut_leads(i, player, held, sneaking)
                 .or_else(|| self.use_lead_or_name(i, held, player, infinite)),
-            Key::Cart(i) => self.use_boat_leash_at(i, player, held.map(|s| s.item), infinite, true),
+            Key::Cart(i) => self.use_boat_leash_at(i, player, held.map(|s| s.item), infinite, sneaking),
             _ => None,
         }
     }
@@ -1399,17 +1401,27 @@ mod tests {
         assert!(matches!(&e.pending_sounds[..],
             [EntityEvent::Sound { sound: MobSound::Lead(Cue::Tied), pos }] if *pos == ghast));
 
+        let (flat, far) = (Flat(Grid::flat(0)), ctx(DVec3::X * 40.));
+        e.tick_boat_leashes(0.05, &flat, &far);
+        e.hold_leads(&[], |_| true, |_| (1., 0.), 1.);
+        assert!(e.minecarts[0].rope.quad.is_some());
         // Only the ghast's column unloads. Save while the boat is still
         // in the level, then reload with the holder still absent.
         w.unload_test_column(IVec2::Y);
         e.sync_chunk_entities(&mut w);
         assert!(e.mobs.is_empty() && e.minecarts.len() == 1);
+        e.minecarts[0].pos.x += 1.;
+        e.tick_boat_leashes(0.05, &flat, &far);
+        e.hold_leads(&[], |_| true, |_| (1., 0.), 1.);
+        assert_eq!(e.minecarts[0].leash, Some(holder));
+        assert_eq!(e.minecarts[0].leash_pos, None);
+        assert!(e.minecarts[0].rope.quad.is_none());
+        assert_eq!(leads(&e), 0);
         let mut props = Default::default();
         e.save_props(&mut props);
         let mut back = Entities::new(1);
         back.load_props(&props);
         back.sync_chunk_entities(&mut w);
-        let (flat, far) = (Flat(Grid::flat(0)), ctx(DVec3::X * 40.));
         back.tick_boat_leashes(0.05, &flat, &far);
         assert_eq!(back.minecarts[0].leash_wait, 1);
         w.load_test_column(IVec2::Y, 0);
@@ -1423,7 +1435,109 @@ mod tests {
         assert_eq!(p.use_held(0, &mut w, &mut back, &action).unwrap().unwrap().used, Used::Animal);
         assert_eq!(p.inventory.get(0).unwrap().damage, 1);
         assert_eq!(back.minecarts[0].leash, None);
+        assert!(back.minecarts[0].rope.quad.is_none());
         assert_eq!(leads(&back), 1);
+    }
+
+    // Aim low enough to hit a boat and keep the floor beyond block reach
+    // so a passed entity interaction has no block to act on.
+    fn looking_at_vehicles() -> PlayerSession {
+        let mut p = PlayerSession::new(PlayerId(3), DVec3::new(5.5, 2., 5.5));
+        p.player.pitch = -0.46;
+        p
+    }
+
+    #[test]
+    fn sneak_use_picks_the_new_horse_before_its_first_tick() {
+        use crate::entity::mounts::MOB_VEHICLE;
+        let mut w = player_world();
+        let mut p = looking_at_vehicles();
+        let action = UseContext { sneaking: true, others: &[], spare_block: false };
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Cow, p.player.pos - DVec3::Z * 2.);
+        e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.);
+        e.mobs[1].mount.as_mut().unwrap().tame = true;
+        e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, p.player.pos + DVec3::Z * 3.);
+        e.minecarts[0].leash = Some(Leash::Player(p.id));
+        e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+        let lead = Some(Stack::new(Item::LEAD, 1));
+        p.inventory.slots[0] = lead;
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        let horse = e.mobs[1].uid;
+        assert_ne!(horse, 0);
+        assert_eq!(e.minecarts[0].leash, Some(Leash::Mob(horse)));
+        assert_eq!(p.inventory.get(0), lead);
+        let id = MOB_VEHICLE | horse;
+        assert_eq!(p.use_held(1, &mut w, &mut e, &action).unwrap().unwrap().used, Used::OpenVehicle(id));
+        assert_eq!(e.vehicle_container(p.player.eye(), p.player.forward().as_dvec3(), p.entity_reach()), Some(id));
+        p.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        assert_eq!(e.minecarts[0].leash, None);
+        assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+        assert_eq!(leads(&e), 1);
+    }
+
+    #[test]
+    fn sneak_use_cannot_reach_storage_or_leads_through_a_cow() {
+        let mut w = player_world();
+        let action = UseContext { sneaking: true, others: &[], spare_block: false };
+        for chest_boat in [true, false] {
+            let mut p = looking_at_vehicles();
+            let mut e = Entities::new(1);
+            let behind = p.player.pos + DVec3::X * 2.65;
+            e.spawn(MobKind::Cow, p.player.pos + DVec3::X * 1.15);
+            if chest_boat {
+                e.minecarts.push(Minecart::new(5, CartKind::Boat { wood: 0, chest: true }, behind));
+            } else {
+                e.spawn(MobKind::Horse, behind);
+                e.mobs[1].mount.as_mut().unwrap().tame = true;
+            }
+            let (eye, dir, reach) = (p.player.eye(), p.player.forward().as_dvec3(), p.entity_reach());
+            assert_eq!(e.vehicle_container(eye, dir, reach), None);
+            assert_eq!(e.use_boat_leash(eye, dir, reach, p.id, Some(Item::LEAD), false, true), None);
+            assert!(p.use_held(0, &mut w, &mut e, &action).unwrap().is_none());
+            let lead = Some(Stack::new(Item::LEAD, 1));
+            p.inventory.slots[0] = lead;
+            e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+            assert!(p.use_held(0, &mut w, &mut e, &action).unwrap().is_none());
+            assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+            assert_eq!(p.inventory.get(0), lead);
+            e.mobs[0].leash = None;
+            assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+            assert_eq!(e.mobs[0].leash, Some(Leash::Player(p.id)));
+            assert!(p.inventory.get(0).is_none());
+            assert!(e.minecarts.iter().all(|c| c.leash.is_none()));
+            assert!(e.mobs[1..].iter().all(|m| m.leash.is_none()));
+            assert_eq!(leads(&e), 0);
+        }
+    }
+
+    #[test]
+    fn a_boat_blocks_naming_and_shearing_the_horse_behind_it() {
+        let mut w = player_world();
+        let tag = Stack { name: StackName::new("Fern").unwrap(), ..Stack::new(Item::NAME_TAG, 1) };
+        for (chest, sneaking) in [(false, true), (true, true), (false, false), (true, false)] {
+            let action = UseContext { sneaking, others: &[], spare_block: false };
+            for held in [tag, Stack::new(Item::SHEARS, 1)] {
+                let mut p = looking_at_vehicles();
+                let mut e = Entities::new(1);
+                e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.8);
+                e.mobs[0].mount.as_mut().unwrap().tame = true;
+                e.mobs[0].leash = Some(Leash::Player(PlayerId(4)));
+                assert_eq!(p.mob_target_with(&w, &e, 0), Some(0));
+                let at = p.player.pos + DVec3::new(1.35, 0.7, 0.);
+                let id = e.spawn_cart(CartKind::Boat { wood: 0, chest }, at);
+                p.inventory.slots[0] = Some(held);
+                let used = p.use_held(0, &mut w, &mut e, &action).unwrap().map(|u| u.used);
+                let expected = if sneaking { chest.then_some(Used::OpenVehicle(id)) } else { Some(Used::Mounted(id)) };
+                assert_eq!(used, expected);
+                assert_eq!(p.inventory.get(0), Some(held));
+                assert_eq!(e.mobs[0].name.as_str(), None);
+                assert_eq!(e.mobs[0].leash, Some(Leash::Player(PlayerId(4))));
+                assert!(e.pending_sounds.is_empty());
+                assert_eq!(leads(&e), 0);
+            }
+        }
     }
 
     #[test]
@@ -1443,16 +1557,17 @@ mod tests {
                 e.minecarts.push(Minecart::new(6, CartKind::Boat { wood: 0, chest: true }, at));
                 (Leash::Boat(6), 6)
             } else {
+                e.spawn(MobKind::Cow, p.player.pos - DVec3::Z * 2.);
                 e.spawn(MobKind::Horse, at);
-                e.ensure_mob_ids();
-                e.mobs[0].mount.as_mut().unwrap().tame = true;
+                e.mobs[1].mount.as_mut().unwrap().tame = true;
                 // Naming still wins over a transfer on a mob.
                 let tag = Stack { name: StackName::new("Fern").unwrap(), ..Stack::new(Item::NAME_TAG, 1) };
                 p.inventory.slots[0] = Some(tag);
                 assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
-                assert_eq!(e.mobs[0].name.as_str(), Some("Fern"));
+                assert_eq!(e.mobs[0].name.as_str(), None);
+                assert_eq!(e.mobs[1].name.as_str(), Some("Fern"));
                 assert_eq!(e.minecarts[0].leash, Some(Leash::Player(p.id)));
-                (Leash::Mob(e.mobs[0].uid), MOB_VEHICLE | e.mobs[0].uid)
+                (Leash::Mob(e.mobs[1].uid), MOB_VEHICLE | e.mobs[1].uid)
             };
             assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
             assert_eq!(e.minecarts[0].leash, Some(holder));

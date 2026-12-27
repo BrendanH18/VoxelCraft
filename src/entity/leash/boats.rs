@@ -3,7 +3,7 @@
 //! happy ghast tows it by four corners. Its lead runs the same tick as a
 //! mob's (`Leashable.tickLeash`), with no walking toward the holder.
 use super::{Body, Cue, Holder, Leash, elastic_pull};
-use crate::entity::{Ctx, Entities, MobWorld, PlayerId, flags::Flag};
+use crate::entity::{Ctx, Entities, MobWorld, PlayerId, flags::Flag, targets::Key};
 use crate::inventory::Stack;
 use crate::item::Item;
 use glam::{DVec3, IVec3};
@@ -25,7 +25,8 @@ impl Entities {
         infinite: bool,
         sneaking: bool,
     ) -> Option<bool> {
-        let i = self.cart_ray(eye, dir, reach)?;
+        let mob = self.raycast(eye, dir, reach).map(|(i, _)| i);
+        let Key::Cart(i) = self.mob_or_cart(eye, dir, reach, mob)? else { return None };
         self.use_boat_leash_at(i, player, held, infinite, sneaking)
     }
 
@@ -105,7 +106,7 @@ impl Entities {
         }
         cart.leash_wait = 0;
         cart.leash_spin = 0.0;
-        cart.leash_pos = None;
+        (cart.leash_pos, cart.rope) = Default::default();
         let pos = cart.pos;
         if drop && self.entity_drops {
             self.scatter(Stack::new(Item::LEAD, 1), pos);
@@ -146,6 +147,9 @@ impl Entities {
                 Ok(h) => h,
                 Err(gone) => {
                     let c = &mut self.minecarts[i];
+                    // Keep the holder id while it can return, but draw neither
+                    // the old endpoint nor a happy ghast's four cached ropes.
+                    (c.leash_pos, c.rope) = Default::default();
                     c.leash_wait = c.leash_wait.saturating_add(1);
                     if gone || c.leash_wait > super::MISSING_HOLDER_TICKS {
                         self.drop_boat_leash(i, true);

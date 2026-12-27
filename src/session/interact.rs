@@ -1149,31 +1149,34 @@ impl PlayerSession {
         }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = targets.ray.entity_reach;
+        use crate::entity::targets::Key;
+        let picked = entities.mob_or_cart(eye, dir, reach, targets.mob);
         // v1.5 Track 4: `MinecartCommandBlock.interact`.
-        if let Some(i) = entities.cart_ray(eye, dir, reach)
+        if let Some(Key::Cart(i)) = picked
             && entities.minecarts[i].kind == crate::entity::minecart::CartKind::CommandBlock
             && self.can_use_game_master_blocks()
         {
             return Ok(Some(Used::EditCommandCart(entities.minecarts[i].id)));
         }
-        if let Some(id) = entities.vehicle_container(eye, dir, reach)
-            && (ctx.sneaking || entities.cart(id).is_some_and(|c| c.kind.boat().is_none()))
+        // A boat or a mount with a screen handles its leads before
+        // storage or boarding. Other mobs go through `use_animal_at`.
+        let storage = picked.and_then(|target| entities.vehicle_to_open(target, ctx.sneaking));
+        if let Some(target) = picked
+            && (storage.is_some() || matches!(target, Key::Cart(_)))
+            && let Some(used) =
+                entities.use_vehicle_leash(target, self.id, self.inventory.get(slot), creative, ctx.sneaking)
         {
-            // `Entity.interact` handles leads before a tame mount or a
-            // chest boat opens its inventory on secondary use.
-            if ctx.sneaking
-                && let Some(used) = entities.use_vehicle_leash(id, self.id, self.inventory.get(slot), creative)
-            {
-                if used {
-                    self.use_leash_item(slot, tool_broken);
-                }
-                return Ok(Some(Used::Animal));
+            if used {
+                self.use_leash_item(slot, tool_broken);
             }
+            return Ok(Some(Used::Animal));
+        }
+        if let Some(id) = storage {
             return Ok(Some(Used::OpenVehicle(id)));
         }
         // `MinecartFurnace.interact` always succeeds: coal or charcoal fuels
         // it and pushes it away from the player's feet.
-        if let Some(i) = entities.cart_ray(eye, dir, reach)
+        if let Some(Key::Cart(i)) = picked
             && entities.minecarts[i].kind == crate::entity::minecart::CartKind::Furnace
         {
             let held = self.inventory.get(slot).map(|s| s.item);
@@ -1182,6 +1185,19 @@ impl PlayerSession {
                 self.inventory.take_one(slot);
             }
             return Ok(Some(Used::FurnaceCart { fuelled, at: entities.minecarts[i].pos }));
+        }
+        // A pass on a cart can't name or shear the mob behind it.
+        let old = self.player.vehicle.filter(|_| riding);
+        if let Some(Key::Cart(i)) = picked {
+            // `AbstractBoat.interact` and `Cushion.interact` pass while sneaking.
+            let kind = entities.minecarts[i].kind;
+            if ctx.sneaking && (kind.boat().is_some() || kind.cushion().is_some()) {
+                return Ok(None);
+            }
+            let Some(id) = entities.mount_cart_at(i, self.id) else { return Ok(None) };
+            self.leave_old_vehicle(world, entities, old);
+            self.player.vehicle = Some(id);
+            return Ok(Some(Used::Mounted(id)));
         }
         // v0.18 Track 4: `Mob.checkAndHandleImportantInteractions` (after
         // name tags, before every other mob use): a spawn egg on a mob of its
@@ -1231,7 +1247,6 @@ impl PlayerSession {
         }
         // R15d (ENV-01b): a rider boards another vehicle from its seat,
         // leaving the old one first (`Entity.startRiding`'s `stopRiding`).
-        let old = self.player.vehicle.filter(|_| riding);
         if entities.use_mount(eye, dir, reach, self.id, &mut self.inventory, slot, creative) {
             if let Some(id) = entities.mount_for_player_except(self.id, old) {
                 self.leave_old_vehicle(world, entities, old);
@@ -1245,22 +1260,6 @@ impl PlayerSession {
         }
         if let Some(used) = self.use_copper_golem(slot, world, entities, tool_broken) {
             return Ok(Some(used));
-        }
-        // v1.0 Track 6: a boat's lead (`Entity.interact`) before boarding it.
-        let held = self.inventory.get(slot).map(|s| s.item);
-        if let Some(used) = entities.use_boat_leash(eye, dir, reach, self.id, held, creative, ctx.sneaking) {
-            if used {
-                self.use_leash_item(slot, tool_broken);
-            }
-            return Ok(Some(Used::Animal));
-        }
-        // `Cushion.interact` passes while sneaking.
-        let sneaking_at_cushion = ctx.sneaking
-            && entities.cart_ray(eye, dir, reach).is_some_and(|i| entities.minecarts[i].kind.cushion().is_some());
-        if !sneaking_at_cushion && let Some(id) = entities.mount_cart(eye, dir, reach, self.id) {
-            self.leave_old_vehicle(world, entities, old);
-            self.player.vehicle = Some(id);
-            return Ok(Some(Used::Mounted(id)));
         }
         // Item frames take and turn items; armor stands swap armor.
         if let Some((at, effect)) = entities.use_decor(eye, dir, reach, &mut self.inventory, slot, creative) {

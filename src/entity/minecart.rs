@@ -1380,6 +1380,10 @@ impl super::Entities {
     /// Mount `player` on the cart under the crosshair. `None` if nothing rideable was hit.
     pub fn mount_cart(&mut self, eye: DVec3, dir: DVec3, reach: f64, player: super::PlayerId) -> Option<u32> {
         let i = self.cart_ray(eye, dir, reach)?;
+        self.mount_cart_at(i, player)
+    }
+
+    pub(crate) fn mount_cart_at(&mut self, i: usize, player: super::PlayerId) -> Option<u32> {
         let cart = &mut self.minecarts[i];
         let mobs = self.mobs.iter().filter(|m| m.alive() && m.riding == Some(cart.id)).count();
         let players = usize::from(cart.rider.is_some()) + usize::from(cart.second_rider.is_some());
@@ -1402,6 +1406,10 @@ impl super::Entities {
     }
 
     pub fn cart_ray(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<usize> {
+        self.cart_hit(eye, dir, reach).map(|(i, _)| i)
+    }
+
+    pub(super) fn cart_hit(&self, eye: DVec3, dir: DVec3, reach: f64) -> Option<(usize, f64)> {
         let dir = dir.normalize_or_zero();
         if dir == DVec3::ZERO {
             return None;
@@ -1416,7 +1424,6 @@ impl super::Entities {
                 physics::ray_aabb(eye, dir, min, max).filter(|t| *t <= reach).map(|t| (i, t))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
     }
 
     /// Punch the cart under the crosshair. A broken cart becomes its item.
