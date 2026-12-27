@@ -4859,8 +4859,9 @@ impl Game {
             return None;
         }
         let Some(amount) = damage else { return Some(false) };
+        let check = self.player(target)?.vitals.begin_hurt_check();
         let (_, _, hurt) = self.hurt_player_ref(target, amount, (origin, yaw, 0.0), fire, by)?;
-        if !hurt && self.player(target)?.vitals.mod_refused_player_hit(amount, by) {
+        if !hurt && self.player(target)?.vitals.mod_refused_player_hit(check) {
             return None;
         }
         Some(hurt)
@@ -4994,21 +4995,32 @@ impl Game {
                 (who, s.id, motion, s.player.pos.distance_squared(reach.from))
             })
             .collect();
+        if struck.is_empty() {
+            return None;
+        }
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
+        let mut affected = false;
         for (who, id, motion, _) in struck {
             let Some(stab) = self.player_mut(attacker).and_then(|s| s.charge_contact(reach, id, motion)) else {
                 continue;
             };
             let from = (reach.origin, reach.yaw);
-            if self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) == Some(true)
-                && let Some(me) = self.player_mut(attacker)
-            {
+            let Some(landed) = self.apply_player_stab(attacker, attacker_id, &who, reach.slot, from, stab) else {
+                continue;
+            };
+            let Some(me) = self.player_mut(attacker) else { break };
+            me.accept_charge_contact(id);
+            if landed {
+                affected = true;
                 let (cue, broke) = me.charge_landed(reach, stab.pushes);
                 broken = broke.or(broken);
                 if let Some(cue) = cue {
                     super::items::weapon_sound(&mut self.audio, cue, reach.origin);
                 }
             }
+        }
+        if let Some(me) = self.player_mut(attacker) {
+            me.finish_charge_contacts(affected);
         }
         broken
     }

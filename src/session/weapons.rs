@@ -37,10 +37,12 @@ pub(super) struct State {
     last_pos: Option<DVec3>,
     /// `lastKineticHitFeedbackTime`.
     last_feedback: Option<u64>,
+    /// The single advancement fact for this tick, shared by mobs and players.
+    spear_event: Option<usize>,
 }
 
 /// Stable within a charge, even when the entity lists change order.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum KineticTarget {
     Mob(u32),
     Player(PlayerId),
@@ -49,17 +51,33 @@ enum KineticTarget {
 }
 
 impl State {
-    /// KineticWeapon remembers contact before checking speed or attacking.
-    fn remember_contact(&mut self, target: KineticTarget, cooldown: u32) -> bool {
-        if let Some((_, tick)) = self.stabbed.iter_mut().find(|(seen, _)| *seen == target) {
-            if self.clock - *tick < u64::from(cooldown) {
-                return false;
-            }
-            *tick = self.clock;
-        } else {
-            self.stabbed.push((target, self.clock));
+    /// Java's `KineticWeapon.damageEntities` remembers even a target too
+    /// slow for any effect. When there is an attack, defer remembering
+    /// it until both the attack and the damage have passed the mod hooks.
+    fn contact(
+        &mut self,
+        key: KineticTarget,
+        kinetic: spear::Kinetic,
+        used: u32,
+        along: f64,
+        target_along: f64,
+    ) -> Option<spear::Contact> {
+        if self.stabbed.iter().any(|&(u, at)| u == key && self.clock - at < u64::from(kinetic.contact_cooldown)) {
+            return None;
         }
-        true
+        let contact = kinetic.contact(used, along, target_along, 1.0, true);
+        if contact.is_none() {
+            self.remember_stabbed(key);
+        }
+        contact
+    }
+
+    fn remember_stabbed(&mut self, key: KineticTarget) {
+        if let Some((_, at)) = self.stabbed.iter_mut().find(|(u, _)| *u == key) {
+            *at = self.clock;
+        } else {
+            self.stabbed.push((key, self.clock));
+        }
     }
 }
 
@@ -198,6 +216,7 @@ impl PlayerSession {
         if used < kinetic.delay_ticks {
             return (None, None);
         }
+        self.weapons.spear_event = None;
         let look = self.player.forward().as_dvec3();
         let own_motion = self.motion(entities);
         let along = look.dot(own_motion);
@@ -228,11 +247,9 @@ impl PlayerSession {
             });
         for i in targets {
             let Some(m) = entities.mobs.get(i) else { continue };
-            if !self.weapons.remember_contact(KineticTarget::Mob(m.uid), kinetic.contact_cooldown) {
-                continue;
-            }
+            let target = KineticTarget::Mob(m.uid);
             let target_along = look.dot(mounts.mob_motion(m));
-            let Some(contact) = kinetic.contact(used, along, target_along, 1.0, true) else { continue };
+            let Some(contact) = self.weapons.contact(target, kinetic, used, along, target_along) else { continue };
             // v1.13 Track 5: a mod can spare it from this contact.
             if self.attack_refused(entities, super::mod_events::Struck::Entity(Key::Mob(i)), slot) {
                 continue;
@@ -249,7 +266,8 @@ impl PlayerSession {
                 owner: self.id,
             };
             let extra = self.melee_knockback(held, false);
-            let out = entities.stab_mob_with_knockback(i, stab, extra);
+            let Some(out) = entities.stab_mob_with_knockback(i, stab, extra) else { continue };
+            self.weapons.remember_stabbed(target);
             if out.affected {
                 affected = affected.saturating_add(1);
                 sprint_cancelled |= out.knocked;
@@ -260,21 +278,25 @@ impl PlayerSession {
         // parent before checking contact, speed or calling stabAttack.
         // EnderDragon.hurtServer treats a hit on the parent as a body hit.
         use crate::entity::dragon::{Hit, Part};
+        // A veto allows a retry next tick, never a second attempt on an
+        // overlapping part of the same dragon in this tick.
+        let mut checked = rustc_hash::FxHashSet::default();
         for hit in entities.spear_dragon_parts(world, eye, look, range, along / TICK_RATE, block) {
             let (target, body) = match hit {
                 Hit::Dragon(_) => (KineticTarget::Dragon, Hit::Dragon(Part::Body)),
                 Hit::Wild(id, _) => (KineticTarget::WildDragon(id), Hit::Wild(id, Part::Body)),
                 Hit::Crystal(_) => continue,
             };
-            if !self.weapons.remember_contact(target, kinetic.contact_cooldown) {
+            if !checked.insert(target) {
                 continue;
             }
             let Some((key, dragon)) = entities.dragon_parent(hit) else { continue };
             let speed = look.dot(dragon.pos - dragon.previous_pos) * TICK_RATE;
-            let Some(contact) = kinetic.contact(used, along, speed, 1.0, true) else { continue };
+            let Some(contact) = self.weapons.contact(target, kinetic, used, along, speed) else { continue };
             if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
                 continue;
             }
+            self.weapons.remember_stabbed(target);
             let held = self.inventory.get(slot);
             let hurt = contact.damage
                 && entities.strike_as(body, contact.amount + spear_bonus(held), self.id, self.mode.is_creative());
@@ -300,10 +322,7 @@ impl PlayerSession {
         if affected == 0 {
             return (None, reach);
         }
-        // Only living parents are in this list. Interaction boxes have
-        // their own cooldown map.
-        let count = self.weapons.stabbed.len() as u32;
-        self.record(super::events::Fact { count, ..Trigger::SpearMobs.fact() });
+        self.finish_charge_contacts(true);
         if let Some(reach) = &mut reach {
             reach.broken = broken.is_some();
         }
@@ -354,13 +373,15 @@ impl PlayerSession {
             if !spear::stab_hits(world, from, span, min, max, margin) {
                 continue;
             }
+            let uuid = entity.uuid;
             let pushes = if let Some((kinetic, used, along)) = charge {
-                let std::collections::hash_map::Entry::Vacant(recent) = self.weapons.stabbed_boxes.entry(entity.uuid)
-                else {
+                if self.weapons.stabbed_boxes.contains_key(&uuid) {
+                    continue;
+                }
+                let Some(contact) = kinetic.contact(used, along, 0., 1., true) else {
+                    self.weapons.stabbed_boxes.insert(uuid, clock);
                     continue;
                 };
-                recent.insert(clock);
-                let Some(contact) = kinetic.contact(used, along, 0., 1., true) else { continue };
                 contact.knockback
             } else {
                 true
@@ -368,6 +389,9 @@ impl PlayerSession {
             let key = Key::Display(i);
             if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
                 continue;
+            }
+            if charge.is_some() {
+                self.weapons.stabbed_boxes.insert(uuid, clock);
             }
             let stack = self.inventory.get(slot);
             if !self.touch_interaction(world, entities, i, stack, true) || !pushes {
@@ -394,9 +418,9 @@ impl PlayerSession {
     /// v1.1 Track 3: `KineticWeapon.damageEntities` on another player,
     /// `target`, in `reach` and moving at `motion` blocks a second: `None`
     /// when this charge stabbed it within the contact cooldown
-    /// (`wasRecentlyStabbed`; otherwise `rememberStabbedEntity`) or when
-    /// no condition holds for its speed along the look; else what
-    /// `Player.stabAttack` does to it.
+    /// (`wasRecentlyStabbed`) or when no condition holds for its speed
+    /// along the look. For a stab, call [`Self::accept_charge_contact`]
+    /// unless a mod vetoes it.
     pub fn charge_contact(
         &mut self,
         reach: &super::combat::ChargeReach,
@@ -404,10 +428,13 @@ impl PlayerSession {
         motion: DVec3,
     ) -> Option<super::combat::PlayerStab> {
         let kinetic = spear::kinetic(weapons::spear_tier(reach.item)?);
-        if !self.weapons.remember_contact(KineticTarget::Player(target), kinetic.contact_cooldown) {
-            return None;
-        }
-        let contact = kinetic.contact(reach.used, reach.along, reach.look.dot(motion), 1.0, true)?;
+        let contact = self.weapons.contact(
+            KineticTarget::Player(target),
+            kinetic,
+            reach.used,
+            reach.along,
+            reach.look.dot(motion),
+        )?;
         Some(self.player_stab(
             reach.slot,
             contact.damage.then_some(contact.amount),
@@ -442,6 +469,33 @@ impl PlayerSession {
             pushes,
             dismount,
             fire: crate::mining::weapon_extras(held).1,
+        }
+    }
+
+    /// `rememberStabbedEntity` for an allowed player contact, even if a
+    /// shield or the hurt cooldown stopped its damage.
+    pub fn accept_charge_contact(&mut self, target: PlayerId) {
+        self.weapons.remember_stabbed(KineticTarget::Player(target));
+    }
+
+    /// `KineticWeapon.damageEntities` fires one advancement trigger if any
+    /// target was affected. The session handles mobs before LAN knows which
+    /// players were spared, so finish that same fact with the final count.
+    pub fn finish_charge_contacts(&mut self, affected: bool) {
+        use super::events::{Fact, PlayerEvent};
+        if !affected && self.weapons.spear_event.is_none() {
+            return;
+        }
+        // Dragon parts resolve to living parents. Display boxes have a
+        // separate cooldown and never contribute to the count.
+        let count = self.weapons.stabbed.len() as u32;
+        if let Some(PlayerEvent::Trigger(fact)) = self.weapons.spear_event.and_then(|i| self.events.get_mut(i))
+            && fact.trigger == Trigger::SpearMobs
+        {
+            fact.count = count;
+        } else if affected {
+            self.weapons.spear_event = Some(self.events.len());
+            self.record(Fact { count, ..Trigger::SpearMobs.fact() });
         }
     }
 
@@ -1059,10 +1113,16 @@ mod tests {
         // A standing player: 1 + floor(6 × 0.7) = 5, as on the zombie.
         let stab = s.charge_contact(&reach, PlayerId(3), DVec3::ZERO).expect("a contact");
         assert_eq!(stab.damage, Some(5.0));
+        s.accept_charge_contact(PlayerId(3));
         assert!(s.charge_contact(&reach, PlayerId(3), DVec3::ZERO).is_none(), "once per contact cooldown");
         // A player running ahead as fast: no relative speed, no damage.
         let ahead = s.charge_contact(&reach, PlayerId(4), DVec3::X * 6.0);
         assert!(ahead.is_none_or(|c| c.damage.is_none()), "{ahead:?}");
+        // Java still remembers a target when no speed condition holds.
+        let mut slow = reach;
+        slow.along = 0.0;
+        assert!(s.charge_contact(&slow, PlayerId(5), DVec3::ZERO).is_none());
+        assert!(s.charge_contact(&reach, PlayerId(5), DVec3::ZERO).is_none());
         // A landed contact wears the spear once and sounds the hit (the
         // session clock runs in `tick_weapons`).
         for _ in 0..11 {
@@ -1075,6 +1135,36 @@ mod tests {
     }
 
     /// v1.4: "Mob Kabob" takes five mobs in one charge.
+    #[test]
+    fn a_charge_counts_a_mob_and_a_player_in_one_advancement_trigger() {
+        use crate::session::events::{PlayerEvent, Trigger};
+        let w = world();
+        let mut e = Entities::new(5);
+        let mut s = session(Stack::new(weapons::spear(Tier::Wood), 1));
+        e.spawn(MobKind::Zombie, s.player.pos + DVec3::X * 3.0);
+        e.ensure_mob_ids();
+        s.start_draw(0, &w, &mut e).unwrap();
+        s.player.vel = DVec3::X * 6.0;
+        for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+            s.tick_draw(0, true, &w, &mut e);
+        }
+        let (_, reach) = s.tick_draw_with_reach(0, true, &w, &mut e);
+        let reach = reach.unwrap();
+        let stab = s.charge_contact(&reach, PlayerId(3), DVec3::ZERO).unwrap();
+        s.accept_charge_contact(PlayerId(3));
+        s.charge_landed(&reach, stab.pushes);
+        s.finish_charge_contacts(true);
+        let counts: Vec<_> = s
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                PlayerEvent::Trigger(f) if f.trigger == Trigger::SpearMobs => Some(f.count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, [2]);
+    }
+
     #[test]
     fn a_charge_through_five_mobs_earns_its_advancement() {
         let w = world();

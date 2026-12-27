@@ -67,6 +67,10 @@ impl Play {
         if !refuse.is_empty() {
             folder.add("refuser", &recorder(json!({"events": refuse}), r#"{"cancel":true}"#));
         }
+        Self::from_folder(folder, players)
+    }
+
+    fn from_folder(folder: Folder, players: &[Who]) -> Play {
         let mut host = open(&folder.0);
         let guest = join(&folder.0, &mut host, GUEST);
         if players.contains(&Who::Host) {
@@ -752,35 +756,67 @@ fn items_that_are_held_and_let_go() {
     }
 }
 
+impl Play {
+    fn ready_spear(&mut self) {
+        self.host.lan.pvp = true;
+        let at = self.feet(Who::Host) + DVec3::X * 3.5;
+        self.session(Who::Seat).player.pos = at;
+        self.session(Who::Seat).player.vel = DVec3::ZERO;
+        self.give(Who::Host, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
+        let s = self.session(Who::Host);
+        s.player.yaw = 0.0;
+        s.player.pitch = 0.0;
+        s.player.vel = DVec3::X * 6.0;
+        s.player.sprinting = true;
+        s.vitals.hunger.exhaustion = 0.0;
+    }
+
+    fn jab(&mut self) {
+        for _ in 0..25 {
+            self.host.session.tick_attack_strength(0);
+        }
+        self.button(Who::Host, true, true);
+        self.button(Who::Host, true, false);
+    }
+
+    fn block_spear(&mut self, shield: Stack) {
+        self.give(Who::Seat, shield);
+        let s = &mut self.host.agents.players.get_mut(SEAT).unwrap().agent.session;
+        s.player.yaw = std::f32::consts::PI;
+        assert!(s.start_blocking(0, &self.host.world));
+        for _ in 0..voxelcraft::session::hands::SHIELD_DELAY {
+            s.tick_blocking(0, true);
+        }
+    }
+
+    #[track_caller]
+    fn check_spared(&mut self) {
+        assert_eq!(self.session(Who::Seat).player.vel, DVec3::ZERO);
+        let s = &self.host.session;
+        assert!(s.player.sprinting);
+        assert_eq!(s.player.vel, DVec3::X * 6.0);
+        assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+        assert_eq!(s.vitals.hunger.exhaustion, 0.0);
+    }
+}
+
 #[test]
 fn a_refused_spear_hit_on_a_player_neither_pushes_nor_stops_the_attacker() {
     let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
     for veto in ["before.player.attack", "before.entity.hurt"] {
         let mut p = Play::new("spear-pvp", events.clone(), &[veto]);
-        p.host.lan.pvp = true;
-        let at = p.feet(Who::Host) + DVec3::X * 3.5;
-        p.session(Who::Seat).player.pos = at;
-        p.session(Who::Seat).player.vel = DVec3::ZERO;
-        p.give(Who::Host, Stack::new(voxelcraft::weapons::spear(Tier::Iron), 1));
-        let s = p.session(Who::Host);
-        s.player.yaw = 0.0;
-        s.player.pitch = 0.0;
-        s.player.vel = DVec3::X * 6.0;
-        s.player.sprinting = true;
-        for _ in 0..25 {
-            s.tick_attack_strength(0);
-        }
-        p.button(Who::Host, true, true);
+        p.ready_spear();
+        p.jab();
         let heard = p.heard();
         let asked = ["before.player.attack", "before.entity.hurt"];
         assert_eq!(names(&heard), &asked[..if veto == asked[0] { 1 } else { 2 }]);
         assert_eq!(heard[0]["entity"], Who::Seat.uuid());
         assert_eq!(p.session(Who::Seat).vitals.health, 20.0);
-        assert_eq!(p.session(Who::Seat).player.vel, DVec3::ZERO);
-        let s = p.session(Who::Host);
-        assert!(s.player.sprinting);
-        assert_eq!(s.player.vel, DVec3::X * 6.0);
-        assert_eq!(s.inventory.get(0).unwrap().damage, 0);
+        p.check_spared();
+        // A second, identical damage check in this tick reuses the veto.
+        p.jab();
+        assert_eq!(names(&p.heard()), ["before.player.attack"]);
+        p.check_spared();
     }
 }
 
@@ -820,6 +856,216 @@ fn a_guests_spear_charge_consumes_a_new_sprint_press_only_on_a_push() {
         assert_eq!(names(&heard), &attacks[..if refused { 1 } else { 2 }]);
         assert_eq!(p.session(who).player.sprinting, keeps_sprint);
     }
+}
+
+#[test]
+fn a_spear_veto_on_the_damage_left_after_a_partial_block_cancels_the_push() {
+    let folder = Folder::new("spear-partial");
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    folder.add("recorder", &recorder(events, ""));
+    // Accept the shield check, then veto only the one point left over.
+    let subscribe = r#"{"op":"events.subscribe","events":["before.entity.hurt"]}"#;
+    let cancel = r#"{"cancel":true}"#;
+    let wasm = wat::parse_str(format!(
+        r#"(module
+            (import "voxelcraft" "call" (func $call (param i32 i32) (result i32)))
+            (import "voxelcraft" "answer" (func $answer (param i32 i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) {subscribe:?})
+            (data (i32.const 128) {cancel:?})
+            (global $seen (mut i32) (i32.const 0))
+            (func (export "vc_api") (result i32) (i32.const 1))
+            (func (export "vc_init") (drop (call $call (i32.const 0) (i32.const {}))))
+            (func (export "vc_event") (param i32)
+                (global.set $seen (i32.add (global.get $seen) (i32.const 1)))
+                (if (i32.eq (global.get $seen) (i32.const 2))
+                    (then (call $answer (i32.const 128) (i32.const {}))))))"#,
+        subscribe.len(),
+        cancel.len()
+    ))
+    .unwrap();
+    folder.add("refuser", &wasm);
+    let mut p = Play::from_folder(folder, &EVERYONE);
+    p.ready_spear();
+    let shield = "shield[blocks_attacks={damage_reductions:[{base:2,factor:0}]}]";
+    p.block_spear(voxelcraft::agent::item_argument::parse(shield).unwrap());
+    p.jab();
+    let heard = p.heard();
+    assert_eq!(names(&heard), ["before.player.attack", "before.entity.hurt", "before.entity.hurt"]);
+    assert_eq!((&heard[1]["amount"], &heard[2]["amount"]), (&json!(3.0), &json!(1.0)));
+    let target = p.session(Who::Seat);
+    assert_eq!(target.stats.get(Custom::DamageBlockedByShield), 20);
+    assert_eq!(target.vitals.health, 20.0);
+    p.check_spared();
+
+    p.host.mods.server.begin_tick();
+    p.jab();
+    let heard = p.heard();
+    assert_eq!(names(&heard), ["before.player.attack", "before.entity.hurt", "before.entity.hurt", "entity.hurt"]);
+    assert_eq!(heard[3]["dealt"], 1.0);
+    assert_eq!(p.session(Who::Seat).vitals.health, 19.0);
+    assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
+}
+
+#[test]
+fn a_spear_push_on_hurt_cooldown_ignores_an_earlier_veto_of_the_same_amount() {
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    let mut p = Play::new("spear-cooldown", events, &["before.entity.hurt"]);
+    p.ready_spear();
+    // A mod's own damage starts the hurt cooldown without asking other mods.
+    p.host.mods.server.set_applying(true);
+    let target = p.session(Who::Seat);
+    assert_eq!(target.vitals.damage(3.0, voxelcraft::simulation::damage::Cause::MAGIC, false), 3.0);
+    p.host.mods.server.set_applying(false);
+    p.heard();
+    p.block_spear(Stack::new(Item::SHIELD, 1));
+    p.jab();
+    assert_eq!(names(&p.heard()), ["before.player.attack", "before.entity.hurt"]);
+    p.check_spared();
+    // Without the shield the game turns away the damage before asking.
+    p.session(Who::Seat).stop_blocking();
+    p.jab();
+    assert_eq!(names(&p.heard()), ["before.player.attack"]);
+    let target = p.session(Who::Seat);
+    assert_eq!(target.vitals.health, 17.0);
+    assert!((target.player.vel.x - 8.0).abs() < 1e-6, "the facing push still lands");
+    assert!(!p.host.session.player.sprinting);
+    assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
+}
+
+impl Play {
+    fn start_charge(&mut self) {
+        self.host.session.start_draw(0, &self.host.world, &mut self.host.mobs.entities).unwrap();
+        for _ in 0..=voxelcraft::weapons::spear::kinetic(Tier::Iron).delay_ticks {
+            self.charge_tick();
+        }
+    }
+
+    fn charge_tick(&mut self) {
+        let g = &mut self.host;
+        g.mods.server.begin_tick();
+        g.session.tick_weapons(&mut g.mobs.entities);
+        let (_, reach) = g.session.tick_draw_with_reach(0, true, &g.world, &mut g.mobs.entities);
+        if let Some(reach) = reach {
+            g.charge_players(&PlayerRef::Host, &reach);
+        }
+        g.session.tick_progress(&g.world, &g.mobs.entities);
+    }
+
+    fn spear_targets(&mut self, n: usize) {
+        let at = self.feet(Who::Host) + DVec3::X * 3.0;
+        let entities = &mut self.host.mobs.entities;
+        for _ in 0..n {
+            entities.spawn(MobKind::IronGolem, at);
+        }
+        entities.ensure_mob_ids();
+        entities.tell_mods(false);
+    }
+
+    /// Charge through a mob and another player, then let the next contact through.
+    fn refused_charge(veto: &str) -> Play {
+        let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+        let mut p = Play::new("spear-charge", events, &[veto]);
+        p.ready_spear();
+        p.spear_targets(1);
+        p.start_charge();
+        let heard = p.heard();
+        let asked = ["before.player.attack", "before.entity.hurt"];
+        let one = &asked[..if veto == asked[0] { 1 } else { 2 }];
+        assert_eq!(names(&heard), one.repeat(2));
+        assert_eq!(heard[0]["type"], "minecraft:iron_golem");
+        assert_eq!(heard[one.len()]["entity"], Who::Seat.uuid());
+        let mob = &p.host.mobs.entities.mobs[0];
+        assert_eq!((mob.health, mob.vel), (MobKind::IronGolem.max_health(), DVec3::ZERO));
+        assert_eq!(p.session(Who::Seat).vitals.health, 20.0);
+        assert_eq!(p.host.session.ticks_since_kinetic_hit(), None);
+        p.check_spared();
+        p.allow(veto);
+        p
+    }
+
+    fn allow(&self, veto: &str) {
+        let (event, before) = voxelcraft::mods::Event::parse(veto).unwrap();
+        self.host.mods.server.with_me("refuser", |me| me.subscriptions.set(event, before, false)).unwrap();
+    }
+}
+
+#[test]
+fn vetoed_spear_charge_retries_the_player_and_mob_next_tick_then_observes_cooldown() {
+    for veto in ["before.player.attack", "before.entity.hurt"] {
+        let mut p = Play::refused_charge(veto);
+        p.charge_tick();
+        let heard = p.heard();
+        assert_eq!(
+            names(&heard),
+            [
+                "before.player.attack",
+                "before.entity.hurt",
+                "before.player.attack",
+                "before.entity.hurt",
+                "entity.hurt",
+                "entity.hurt",
+            ],
+            "{veto}"
+        );
+        assert!(p.host.mobs.entities.mobs[0].health < MobKind::IronGolem.max_health());
+        assert_eq!(p.session(Who::Seat).vitals.health, 14.0);
+        assert_eq!(p.host.session.ticks_since_kinetic_hit(), Some(0));
+        assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 2);
+        p.host.session.player.vel = DVec3::X * 6.0;
+        p.charge_tick();
+        assert!(p.heard().is_empty(), "both accepted contacts are on cooldown");
+        assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 2);
+    }
+}
+
+#[test]
+fn vetoed_spear_charge_cannot_supply_the_fifth_target_for_mob_kabob() {
+    let id = voxelcraft::advancement::by_key("adventure/spear_many_mobs").unwrap();
+    for player_fifth in [false, true] {
+        let mut p = Play::refused_charge("before.entity.hurt");
+        p.session(Who::Seat).player.pos += DVec3::Z * 3.0;
+        p.host.mobs.entities.mobs[0].pos += DVec3::Z * 3.0;
+        p.spear_targets(4);
+        p.charge_tick();
+        assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 4);
+        assert!(!p.host.session.advancements.is_done(id), "only four contacts were allowed");
+        p.host.session.player.vel = DVec3::X * 6.0;
+        if player_fifth {
+            p.session(Who::Seat).player.pos -= DVec3::Z * 3.0;
+        } else {
+            p.host.mobs.entities.mobs[0].pos -= DVec3::Z * 3.0;
+        }
+        p.charge_tick();
+        assert!(p.host.session.advancements.is_done(id), "the fifth valid contact counts, player={player_fifth}");
+    }
+}
+
+#[test]
+fn a_push_only_spear_charge_and_an_interaction_retry_after_an_attack_veto() {
+    use voxelcraft::entity::display::Kind;
+
+    let events = json!({"events": ["before.player.attack", "before.entity.hurt", "entity.hurt"]});
+    let mut p = Play::new("spear-push", events, &["before.player.attack", "before.entity.hurt"]);
+    p.ready_spear();
+    // At matching speed the charge pushes without attempting damage.
+    p.session(Who::Seat).player.vel = DVec3::X * 6.0;
+    let at = p.feet(Who::Host) + DVec3::new(3., 1., 0.);
+    p.host.mobs.entities.spawn_display(Kind::Interaction, at);
+    p.start_charge();
+    assert_eq!(names(&p.heard()), ["before.player.attack"; 2]);
+    assert!(p.host.mobs.entities.displays[0].interaction().unwrap().attack.is_none());
+    assert_eq!(p.session(Who::Seat).player.vel, DVec3::X * 6.0);
+    assert!(p.host.session.player.sprinting);
+    assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 0);
+
+    p.allow("before.player.attack");
+    p.charge_tick();
+    assert_eq!(names(&p.heard()), ["before.player.attack"; 2]);
+    assert!(p.host.mobs.entities.displays[0].interaction().unwrap().attack.is_some());
+    assert!((p.session(Who::Seat).player.vel.x - 11.0).abs() < 1e-6);
+    assert_eq!(p.session(Who::Seat).vitals.health, 20.0);
+    assert_eq!(p.host.session.inventory.get(0).unwrap().damage, 1);
 }
 
 #[test]

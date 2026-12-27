@@ -169,15 +169,18 @@ impl Entities {
     pub fn stab_mob(&mut self, index: usize, stab: Stab) -> Stabbed {
         let level = crate::mining::weapon_extras(stab.held).0;
         self.stab_mob_with_knockback(index, stab, crate::knockback::attack_strength(0.0, u32::from(level), false))
+            .unwrap_or_default()
     }
 
     /// The session's `getKnockback`, applied separately from the fixed
     /// facing push because each knockback halves the existing motion.
-    pub(crate) fn stab_mob_with_knockback(&mut self, index: usize, stab: Stab, extra: f32) -> Stabbed {
+    /// Only a mod veto returns `None`. An ordinary miss still counts for
+    /// the spear's contact cooldown.
+    pub(crate) fn stab_mob_with_knockback(&mut self, index: usize, stab: Stab, extra: f32) -> Option<Stabbed> {
         use crate::enchant::Enchantment;
-        let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return Stabbed::default() };
+        let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return Some(Stabbed::default()) };
         if target.allay.as_ref().is_some_and(|s| s.player == Some(stab.owner)) {
-            return Stabbed::default();
+            return Some(Stabbed::default());
         }
         let (kind, pos) = (target.kind, target.pos);
         let enchants = stab.held.map_or(Default::default(), |s| s.active_enchants());
@@ -188,7 +191,7 @@ impl Entities {
         // v1.13 Track 5: a stab a mod refuses leaves no trace.
         let by = Some(super::trident::Owner::Player(stab.owner));
         if stab.damage.is_some_and(|d| self.mobs[index].refused_by_mods(d + magic, "player_attack", by)) {
-            return Stabbed::default();
+            return None;
         }
         if let Some(damage) = stab.damage {
             self.animals_owner_attack(index, stab.owner);
@@ -244,7 +247,7 @@ impl Entities {
             let burning = self.mobs[index].burning || fire > 0.0;
             self.drop_loot_with_fire(kind, pos, enchants.level(Enchantment::Looting), burning, true);
         }
-        out
+        Some(out)
     }
 
     /// `MaceItem.knockback` around `centre`: every other living mob within

@@ -1085,7 +1085,7 @@ impl PlayerSession {
             let before = entities.mobs[i].health;
             let before_abs = entities.mobs[i].effects.absorption();
             entities.mobs[i].last_resisted = 0.0;
-            let out = entities.stab_mob_with_knockback(i, stab, extra);
+            let Some(out) = entities.stab_mob_with_knockback(i, stab, extra) else { continue };
             if out.affected {
                 let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
                 let after_abs = if out.killed.is_some() {
