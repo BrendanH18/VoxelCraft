@@ -738,8 +738,12 @@ impl PlayerSession {
         // The mob a use reaches, for `entity_interact` and `shear` at its position.
         let ray = self.crosshair_with(world, slot);
         let hit = ray.block;
-        let target_mob = if self.clicks.missed { None } else { self.mob_before(entities, ray) };
-        let targets = survival_items::Targets { ray, mob: target_mob };
+        let targets = if self.clicks.missed {
+            survival_items::Targets { ray, picked: None }
+        } else {
+            survival_items::Targets::pick(&self.player, entities, ray)
+        };
+        let target_mob = targets.mob();
         let target = target_mob.map(|i| entities.mobs[i].pos);
         // v1.0 Track 9: shears a mob's `mobInteract` took (`MushroomCow`,
         // `SnowGolem`, `CopperGolem`, `SulfurCube`, and `Mob.shearItem` for
@@ -1150,7 +1154,7 @@ impl PlayerSession {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = targets.ray.entity_reach;
         use crate::entity::targets::Key;
-        let picked = entities.mob_or_cart(eye, dir, reach, targets.mob);
+        let picked = targets.picked;
         // v1.5 Track 4: `MinecartCommandBlock.interact`.
         if let Some(Key::Cart(i)) = picked
             && entities.minecarts[i].kind == crate::entity::minecart::CartKind::CommandBlock
@@ -1203,7 +1207,7 @@ impl PlayerSession {
         // name tags, before every other mob use): a spawn egg on a mob of its
         // own type makes a baby (`spawnOffspringFromSpawnEgg`).
         if let Some(stack) = self.inventory.get(slot).filter(|s| crate::content::spawn_egg::is_spawn_egg(s.item))
-            && let Some(index) = targets.mob
+            && let Some(index) = targets.mob()
             && entities
                 .spawn_baby_from_egg_in(
                     index,
@@ -1240,7 +1244,7 @@ impl PlayerSession {
         }
         // AbstractFish.mobInteract picks the creature at entity reach,
         // before a block can take the click or BucketItem.use can pour.
-        if let Some(i) = targets.mob
+        if let Some(i) = targets.mob()
             && entities.capture_water_creature_at(i, &mut self.inventory, slot, creative, eye, dir)
         {
             return Ok(Some(Used::Bucket(bucket::Effect::Creature)));
@@ -1292,7 +1296,7 @@ impl PlayerSession {
             return Ok(Some(Used::CartPlaced));
         }
         if !ctx.sneaking
-            && let Some(id) = targets.mob.and_then(|i| entities.merchant_at(i))
+            && let Some(id) = targets.mob().and_then(|i| entities.merchant_at(i))
             && self.can_trade_with(entities, id)
         {
             entities.prepare_merchant_maps(world, id);
@@ -1308,10 +1312,10 @@ impl PlayerSession {
             return Ok(Some(Used::OpenMerchant(id)));
         }
         // v1.0 gap Track 7f: a villager child shakes its head at any use.
-        if !ctx.sneaking && targets.mob.is_some_and(|i| entities.pester_child_at(i)) {
+        if !ctx.sneaking && targets.mob().is_some_and(|i| entities.pester_child_at(i)) {
             return Ok(Some(Used::MerchantRefused));
         }
-        if let Some(index) = targets.mob
+        if let Some(index) = targets.mob()
             && let Some(held) = self.inventory.get(slot)
             && let item = held.item
             && let Some(sheared) = entities.with_sequences(world, |entities| {
@@ -1343,7 +1347,7 @@ impl PlayerSession {
                 spare_block: ctx.spare_block,
             },
             entities,
-            targets.mob,
+            targets.mob(),
         );
         entities.return_sequences(world);
         if used {

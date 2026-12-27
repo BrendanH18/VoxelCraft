@@ -1,7 +1,7 @@
 //! Shared everyday item actions for desktop, controller and device-free players.
 pub mod bucket;
 use crate::{
-    entity::{Entities, PlayerId},
+    entity::{Entities, PlayerId, targets::Key},
     inventory::{Inventory, Stack},
     item::Item,
     player::Player,
@@ -58,7 +58,7 @@ impl Reach {
     fn targets(self, player: &Player, world: &World, entities: &Entities) -> Targets {
         let (eye, dir) = (player.eye(), player.forward().as_dvec3());
         let ray = world.crosshair(eye, dir, self.block, self.entity, None);
-        Targets { ray, mob: entities.raycast(eye, dir, ray.entity_reach).map(|(i, _)| i) }
+        Targets::pick(player, entities, ray)
     }
 }
 
@@ -66,7 +66,22 @@ impl Reach {
 #[derive(Clone, Copy)]
 pub(crate) struct Targets {
     pub ray: Crosshair,
-    pub mob: Option<usize>,
+    pub picked: Option<Key>,
+}
+
+impl Targets {
+    pub fn pick(player: &Player, entities: &Entities, ray: Crosshair) -> Self {
+        let (eye, dir) = (player.eye(), player.forward().as_dvec3());
+        let mob = entities.raycast(eye, dir, ray.entity_reach).map(|(i, _)| i);
+        Self { ray, picked: entities.mob_or_cart(eye, dir, ray.entity_reach, mob) }
+    }
+
+    pub fn mob(self) -> Option<usize> {
+        match self.picked {
+            Some(Key::Mob(i)) => Some(i),
+            _ => None,
+        }
+    }
 }
 
 /// Who uses which held stack: the player, their inventory slot, whether
@@ -104,7 +119,7 @@ pub(crate) fn use_animal_at(
     let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
     if !spare_block
-        && targets.mob.is_none()
+        && targets.picked.is_none()
         && let Some(p) = targets.ray.block.map(|h| h.cell)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
         // `FenceBlock.useWithoutItem` is the block's own use; a lead's is the
@@ -116,7 +131,7 @@ pub(crate) fn use_animal_at(
     {
         return true;
     }
-    let Some(index) = targets.mob else { return false };
+    let Some(index) = targets.mob() else { return false };
     // v1.0 Track 6: `Entity.interact`'s leash rules come before the mob's
     // own use: a sneaking player ties their mobs and boats to it, and
     // shears cut every lead on it.
@@ -277,7 +292,7 @@ pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, re
     ) {
         return true;
     }
-    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob)
+    use_mob_at(ItemUse { player, inventory, slot, creative, owner, spare_block }, entities, targets.mob())
 }
 
 /// The remaining mob uses after animal interaction has passed.

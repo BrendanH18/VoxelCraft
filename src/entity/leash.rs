@@ -1513,6 +1513,24 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_boat_lead_does_not_post_another_interaction_on_the_hidden_mob() {
+        let mut w = player_world();
+        w.set_entity_listeners(true);
+        let mut p = looking_at_vehicles();
+        let mut e = Entities::new(1);
+        e.spawn(MobKind::Horse, p.player.pos + DVec3::X * 2.8);
+        let at = p.player.pos + DVec3::new(1.35, 0.7, 0.);
+        e.spawn_cart(CartKind::Boat { wood: 0, chest: false }, at);
+        e.minecarts[0].leash = Some(Leash::Player(p.id));
+        let action = UseContext { sneaking: false, others: &[], spare_block: false };
+        assert_eq!(p.use_held(0, &mut w, &mut e, &action).unwrap().unwrap().used, Used::Animal);
+        assert!(e.minecarts[0].leash.is_none());
+        assert_eq!(e.sculk.events.len(), 1);
+        assert_eq!(e.sculk.events[0].1, GameEvent::EntityInteract);
+        assert!(w.take_entity_game_events().iter().all(|event| event.event != GameEvent::EntityInteract));
+    }
+
+    #[test]
     fn a_boat_blocks_naming_and_shearing_the_horse_behind_it() {
         let mut w = player_world();
         let tag = Stack { name: StackName::new("Fern").unwrap(), ..Stack::new(Item::NAME_TAG, 1) };
