@@ -90,6 +90,19 @@ fn brewing_number_key_displaces_a_potion_when_only_one_bottle_fits() {
 }
 
 #[test]
+fn brewing_an_occupied_cursor_exchange_is_not_a_slot_take() {
+    brewing_screen(|s, bottle, water| {
+        let empty = Stack::new(Item::GLASS_BOTTLE, 1);
+        s.session.inventory.cursor = Some(empty);
+        s.click_slot(bottle, false);
+        assert_eq!(s.stack_at(bottle), Some(empty));
+        assert_eq!(s.session.inventory.cursor, Some(water));
+        // AbstractContainerMenu uses setByPlayer here, without Slot.onTake.
+        assert!(!brewed(s));
+    });
+}
+
+#[test]
 fn brewing_offhand_swaps_take_even_an_identical_potion() {
     for replacement in [None, Some(Item::GLASS_BOTTLE), Some(Item::potion(Potion::WATER))] {
         brewing_screen(|s, bottle, water| {
