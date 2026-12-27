@@ -128,7 +128,7 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Two tests share one server folder and can delete each other's world. [Addressed](2026-12-27-v1.15-audit.md#server-commands-and-test-worlds)
 - Weapon sounds get a random pitch although their doc says Java plays them at pitch 1. [Addressed](2026-12-27-v1.15-audit.md#sound-range-and-event-timing)
 - Replaying queued inputs runs the guest's horn and bundle prediction timers extra times.
-- Locator bar uses a 4-block third-person camera although the drawn camera may be farther back.
+- Locator bar uses a 4-block third-person camera although the drawn camera may be farther back. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
 - Some shield blocks are not reported for advancements.
 - Guests get the elder guardian's Mining Fatigue without its curse sound or image.
 - The elder guardian's curse image and sound are shown only to the desktop player.
@@ -139,8 +139,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - A console line that isn't valid UTF-8 stops the dedicated server. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - Custom dimensions are missing from the "Saving chunks for level" log lines. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
 - One unreadable byte in options.txt resets every option, and the next save makes it permanent. [Addressed](2026-12-26-v1.15-reliability.md#opening-an-existing-world)
-- Cinematic camera eases when Java wouldn't if the remaining turn is exactly zero.
-- Split-screen views draw the block outline where the host view hides it.
+- Cinematic camera eases when Java wouldn't if the remaining turn is exactly zero. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
+- Split-screen views draw the block outline where the host view hides it. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
 - The host never hears the lava burn sound.
 - Select Data Packs doesn't notice an edited pack.mcmeta in a folder pack. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
 - Date splashes on the title screen use the UTC day, not the player's day. [Addressed](2026-12-27-v1.15-audit.md#menus-and-enchanting)
@@ -191,8 +191,8 @@ tracks the other 141. Each link gives the outcome and its limits.
 - Parched is missing from the skeleton weapon preference and pickup rules. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - Swimming striders play the hostile swim sound. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Primed TNT hops at half Java's upward speed. [Addressed](2026-12-27-v1.15-audit.md#minecarts-and-primed-tnt)
-- An active conduit's cage, bob and eye move in tick steps because the partial tick is dropped.
-- Items held by villagers, wandering traders and witches don't tell item models who holds them.
+- An active conduit's cage, bob and eye move in tick steps because the partial tick is dropped. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
+- Items held by villagers, wandering traders and witches don't tell item models who holds them. [Addressed](2026-12-27-v1.15-audit.md#cameras-and-player-views)
 - Feeding cactus to an age-locked baby camel still makes it grow. [Addressed](2026-12-27-v1.15-audit.md#mounts-and-golem-construction)
 - Piglin weapon preference ignores a data pack's #piglin_preferred_weapons. [Addressed](2026-12-27-v1.15-audit.md#targeting-and-weapons)
 - A stacked passenger is left behind when its mount rides a cart or boat through a portal.
