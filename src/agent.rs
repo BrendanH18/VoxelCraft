@@ -37,7 +37,7 @@ pub enum Event {
     /// v1.0 gap Track 2h: `LivingEntity.spawnItemParticles` while eating
     /// `Item` (5 a chew, 16 on finishing; drinks have none).
     EatParticles(Item, u32),
-    /// Drew, loaded, fired or shot a bow or crossbow.
+    /// A bow, crossbow, spear or trident action.
     Shot(crate::session::ranged::Shot),
     /// Absorbed an experience orb; with the level-up chime volume when it
     /// reached a multiple of five levels.
@@ -101,7 +101,7 @@ pub struct Agent {
     /// Holding "use" eats held food; `bite` counts the ticks chewed.
     eating: bool,
     bite: u32,
-    /// Holding "use" with a bow or crossbow until `remaining` ticks run out.
+    /// Holding "use" to draw or charge a weapon until `remaining` ticks run out.
     drawing: bool,
     cooldown: f64,
     /// The world's `keepInventory` rule, refreshed every tick so deaths
@@ -1227,14 +1227,15 @@ impl Agent {
         self.tick_rules(world, entities, difficulty, &crate::rules::GameRules::default());
     }
 
-    /// [`Agent::tick_difficulty`] with natural regeneration toggled.
+    /// [`Agent::tick_difficulty`] with natural regeneration toggled. Returns
+    /// whether a weapon push also needs to clear a controller's sprint latch.
     pub fn tick_rules(
         &mut self,
         world: &mut World,
         entities: &mut Entities,
         difficulty: crate::simulation::difficulty::Difficulty,
         rules: &crate::rules::GameRules,
-    ) {
+    ) -> bool {
         self.session.settle_wake(world);
         self.session.tick_lodestones(world);
         self.session.tick_recipe_book(world);
@@ -1253,7 +1254,7 @@ impl Agent {
         // pickups and timed commands must also wait for local terrain.
         let feet = self.session.player.pos.floor().as_ivec3();
         if !world.is_loaded(feet) || !world.is_loaded(feet - IVec3::Y) {
-            return;
+            return false;
         }
         // Every agent (CLI, controller and LAN hands) charges here once per tick.
         self.session.tick_attack_strength(self.selected);
@@ -1263,9 +1264,9 @@ impl Agent {
         if let Some(from) = self.session.finish_teleport(world, entities) {
             self.emit(Event::ChorusTeleport(from));
         }
-        if let Some(shot) = self.session.tick_weapons(entities) {
-            self.emit(Event::Shot(shot));
-        }
+        // Riptide can stop a sprint requested for the movement just below.
+        let spin = self.session.tick_weapons(entities);
+        let mut sprint_cancelled = self.weapon_tick(spin);
         // Java keeps the hook while a rod is in either hand.
         let holding_rod = [self.session.inventory.get(self.selected), self.session.inventory.offhand]
             .iter()
@@ -1284,7 +1285,7 @@ impl Agent {
             }
             self.remaining = 0;
             self.session.sleeping = None;
-            return;
+            return sprint_cancelled;
         }
         // v1.14 Track 9: nothing held moves who sees through another.
         let mut input = if self.session.camera.is_some() { MoveInput::default() } else { self.movement_input() };
@@ -1436,7 +1437,7 @@ impl Agent {
         if self.session.vitals.is_dead() {
             self.drop_everything(entities);
             self.remaining = 0;
-            return;
+            return sprint_cancelled;
         }
         if self.remaining == 0 && self.mining {
             self.session.cancel_mining();
@@ -1466,7 +1467,7 @@ impl Agent {
             }
             _ => {}
         }
-        self.draw(world, entities);
+        sprint_cancelled |= self.draw(world, entities);
         self.session.tick_blocking_unless_ticked(self.selected, self.eating && self.remaining > 0);
         self.session.tick_tooting(self.selected, self.eating && self.remaining > 0);
         if self.session.bundle_in_use() {
@@ -1486,7 +1487,7 @@ impl Agent {
             self.drop_everything(entities);
             self.session.cancel_consumption();
             self.remaining = 0;
-            return;
+            return sprint_cancelled;
         }
         self.remaining = self.remaining.saturating_sub(1);
         if self.eating && self.remaining == 0 {
@@ -1514,6 +1515,7 @@ impl Agent {
         ) {
             self.emit(Event::Xp(chime));
         }
+        sprint_cancelled
     }
 
     /// Arrives where this agent's ender pearl landed, taking the landing's
@@ -1605,20 +1607,29 @@ impl Agent {
         }
     }
 
-    /// One tick of holding use with a bow or crossbow: a crossbow loads when
-    /// its charge completes; a bow shoots when the requested ticks have passed.
-    fn draw(&mut self, world: &World, entities: &mut Entities) {
+    /// Apply a spin or charge contact even if the sound queue is full.
+    fn weapon_tick(&mut self, shot: Option<crate::session::ranged::Shot>) -> bool {
+        let Some(shot) = shot else { return false };
+        if shot.sprint_cancelled {
+            self.stop_sprint();
+        }
+        self.emit(Event::Shot(shot));
+        shot.sprint_cancelled
+    }
+
+    /// One tick of holding use, including a spear's contacts. A bow or
+    /// trident releases when the requested ticks have passed.
+    fn draw(&mut self, world: &World, entities: &mut Entities) -> bool {
         if !self.drawing {
-            return;
+            return false;
         }
         if self.remaining == 0 || self.session.vitals.is_dead() {
             self.drawing = false;
             self.session.cancel_draw();
-            return;
+            return false;
         }
-        if let Some(shot) = self.session.tick_draw(self.selected, true, world, entities) {
-            self.emit(Event::Shot(shot));
-        }
+        let shot = self.session.tick_draw(self.selected, true, world, entities);
+        let sprint_cancelled = self.weapon_tick(shot);
         if !self.session.drawing() {
             // Loaded, or the draw ended (the slot changed, the arrows ran out).
             self.drawing = false;
@@ -1629,6 +1640,7 @@ impl Agent {
                 self.swings += 1;
             }
         }
+        sprint_cancelled
     }
 
     fn emit(&mut self, event: Event) {

@@ -382,15 +382,14 @@ impl Actor<'_> {
         self.session.tick_scoping(self.body.actions.selected, acting && self.body.right_held);
         self.session.tick_tooting(self.body.actions.selected, acting && self.body.right_held);
         self.eat(acting);
-        let sprinting = self.session.player.sprinting;
         let (shot, reach) =
             self.session.tick_draw_with_reach(self.body.actions.selected, acting, self.world, self.entities);
         if let Some(shot) = shot {
             self.present_shot(shot);
-        }
-        // A charge can hurt without pushing. Only a knockback stops sprint.
-        if sprinting && !self.session.player.sprinting {
-            self.requests.push(Request::StopSprint);
+            // Controller and LAN sprint presses reach movement after the hands.
+            if shot.sprint_cancelled {
+                self.requests.push(Request::StopSprint);
+            }
         }
         if let Some(reach) = reach {
             self.spear = Some(Spear::Charge(reach));

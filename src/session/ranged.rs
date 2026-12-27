@@ -120,8 +120,11 @@ pub enum Ranged {
 pub struct Shot {
     pub player: PlayerId,
     pub ranged: Ranged,
-    /// The bow or crossbow broke.
+    /// The bow, crossbow or spear broke.
     pub tool_broken: Option<Item>,
+    /// A spear or Riptide push cancelled sprint, including input pending
+    /// for this tick's movement. Damage alone does not cancel it.
+    pub sprint_cancelled: bool,
 }
 
 /// v0.16 Track B: the charged-crossbow `entity_data` of a loaded firework
@@ -481,8 +484,8 @@ impl PlayerSession {
         self.shot(Ranged::CrossbowFired { from: eye }, broken)
     }
 
-    fn shot(&self, ranged: Ranged, tool_broken: Option<Item>) -> Shot {
-        Shot { player: self.id, ranged, tool_broken }
+    pub(super) fn shot(&self, ranged: Ranged, tool_broken: Option<Item>) -> Shot {
+        Shot { player: self.id, ranged, tool_broken, sprint_cancelled: false }
     }
 }
 

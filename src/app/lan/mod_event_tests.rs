@@ -785,6 +785,44 @@ fn a_refused_spear_hit_on_a_player_neither_pushes_nor_stops_the_attacker() {
 }
 
 #[test]
+fn a_guests_spear_charge_consumes_a_new_sprint_press_only_on_a_push() {
+    use crate::app::keys::Action;
+    use voxelcraft::weapons;
+
+    let events = json!({"events": ["before.player.attack", "player.attack"]});
+    // At five blocks per second the spear hurts without a facing push.
+    for (speed, refused, keeps_sprint) in [(6.0, true, true), (5.0, false, true), (6.0, false, false)] {
+        let veto: &[_] = if refused { &["before.player.attack"] } else { &[] };
+        let mut p = Play::dedicated("charge-sprint", events.clone(), veto);
+        let who = Who::Guest;
+        p.give(who, Stack::new(weapons::spear(Tier::Wood), 1));
+        (p.guest.session.player.yaw, p.guest.session.player.pitch) = (-std::f32::consts::FRAC_PI_2, 0.0);
+        p.button(who, false, true);
+        let delay = weapons::spear::kinetic(Tier::Wood).delay_ticks;
+        p.tick((delay - 1) as usize);
+        assert_eq!(p.session(who).weapon_charge_ticks(), Some(delay));
+
+        let target = p.feet(who) - DVec3::Z * 3.0;
+        p.host.mobs.entities.spawn(MobKind::IronGolem, target);
+        p.session(who).player.vel = -DVec3::Z * speed;
+        assert!(!p.session(who).player.sprinting);
+        p.guest.settings.toggle_sprint = false;
+        for key in [Action::Forward, Action::Sprint] {
+            p.guest.keys.insert(p.guest.settings.keys.get(key));
+        }
+        let held = p.guest.sample_lan_input();
+        assert!(held.movement().sprint);
+        p.guest.lan_send(Packet::Input(held));
+        p.settle();
+        p.tick_host();
+        let heard = p.heard();
+        let attacks = ["before.player.attack", "player.attack"];
+        assert_eq!(names(&heard), &attacks[..if refused { 1 } else { 2 }]);
+        assert_eq!(p.session(who).player.sprinting, keeps_sprint);
+    }
+}
+
+#[test]
 fn a_spear_is_an_attack_on_each_mob_it_reaches() {
     let events = json!({"events": ["before.player.attack", "player.attack", "entity.hurt"]});
     for refused in [false, true] {

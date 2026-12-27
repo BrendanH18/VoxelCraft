@@ -1028,6 +1028,70 @@ fn a_cli_spear_jab_clears_held_sprint_only_when_it_pushes() {
 }
 
 #[test]
+fn a_cli_spear_charge_releases_held_sprint_only_on_a_push() {
+    use voxelcraft::player::MoveInput;
+    for (distance, speed, hurt, pushed) in [(8.0, 8.0, false, false), (3.5, 0.0, true, false), (3.5, 8.0, true, true)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.player.on_ground = true;
+        a.player.yaw = 0.0;
+        a.player.pitch = 0.0;
+        a.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+        let delay = weapons::spear::kinetic(Tier::Wood).delay_ticks;
+        a.execute(Command::Draw(delay + 3), &mut w, &mut e, &[]).unwrap();
+        for _ in 0..delay {
+            a.tick(&mut w, &mut e);
+        }
+        // A mob running toward a slow attacker takes damage without a facing push.
+        let i = spawn(&mut e, MobKind::IronGolem, a.player.pos.x + distance, a.player.pos.z);
+        e.mobs[i].vel = -DVec3::X * 6.0;
+        a.player.vel = DVec3::X * speed;
+        a.player.on_ground = false;
+        let input = MoveInput { forward: 1.0, sprint: true, ..Default::default() };
+        a.execute(Command::Run(input, 3, false), &mut w, &mut e, &[]).unwrap();
+        a.tick(&mut w, &mut e);
+        assert_eq!(lost_kind(&e, i) > 0.0, hurt);
+        assert_eq!(a.movement_input().forward, 1.0);
+        assert_eq!(a.movement_input().sprint, !pushed);
+        assert_eq!(a.player.sprinting, !pushed);
+        a.tick(&mut w, &mut e);
+        assert_eq!(a.player.sprinting, !pushed);
+    }
+}
+
+#[test]
+fn a_cli_riptide_push_releases_held_sprint_before_movement() {
+    use voxelcraft::entity::flags::Flag;
+    use voxelcraft::player::MoveInput;
+    for (distance, extra, immune) in [(3.0, 1.0, false), (0.5, 1.0, true), (0.5, 0.0, false), (0.5, 1.0, false)] {
+        let (mut w, s, mut e) = scene();
+        let mut a = Agent::new(s.player.pos);
+        a.inventory.slots[0] = Some(enchanted(weapons::TRIDENT, &[(Enchantment::Riptide, 1)]));
+        a.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), extra);
+        a.player.in_water = true;
+        a.player.on_ground = false;
+        a.start_draw(0, &w, &mut e).unwrap();
+        for _ in 0..weapons::trident::THROW_THRESHOLD {
+            a.tick_draw(0, true, &w, &mut e);
+        }
+        a.release_draw(0, &w, &mut e).unwrap();
+        assert!(a.spinning());
+        let i = spawn(&mut e, MobKind::Zombie, a.player.pos.x + distance, a.player.pos.z);
+        e.mobs[i].flags.set(Flag::Invulnerable, immune);
+        let input = MoveInput { forward: 1.0, sprint: true, ..Default::default() };
+        a.execute(Command::Run(input, 3, false), &mut w, &mut e, &[]).unwrap();
+        assert!(!a.player.sprinting);
+        a.tick(&mut w, &mut e);
+        let hurt = distance == 0.5 && !immune;
+        let pushed = hurt && extra > 0.0;
+        assert_eq!(lost_kind(&e, i) > 0.0, hurt);
+        assert_eq!(a.movement_input().forward, 1.0);
+        assert_eq!(a.movement_input().sprint, !pushed);
+        assert_eq!(a.player.sprinting, !pushed);
+    }
+}
+
+#[test]
 fn a_critical_hit_never_sweeps() {
     let (w, mut s, mut e) = scene();
     let c = crowd(&mut e);

@@ -343,3 +343,72 @@ fn a_controller_spear_contact_with_a_mob_releases_sprint_only_on_knockback() {
         assert_eq!(c.session.vitals.health, 20.0);
     }
 }
+
+#[test]
+fn a_spear_push_releases_a_controller_sprint_pressed_on_the_contact_tick() {
+    let mut c = arena("charge-sprint");
+    c.lan.pvp = false;
+    let s = c.session();
+    s.inventory.slots[0] = Some(Stack::new(weapons::spear(Tier::Wood), 1));
+    (s.player.yaw, s.player.pitch) = (0.0, 0.0);
+    c.press_pad(false, true);
+    for _ in 0..weapons::spear::kinetic(Tier::Wood).delay_ticks {
+        c.drive_pads(0.05);
+        c.tick_agents();
+    }
+
+    // Already moving fast enough to push, with no sprint until this click.
+    let s = c.session();
+    assert!(!s.player.sprinting);
+    s.player.vel = DVec3::X * 6.0;
+    let target = s.player.pos + DVec3::X * 3.0;
+    let kind = crate::entity::MobKind::IronGolem;
+    c.mobs.entities.spawn(kind, target);
+    c.pads.seats[0].held.walk = Vec2::Y;
+    c.pads.seats[0].presses.push(Press::Sprint);
+    c.drive_pads(0.05);
+    assert!(c.mobs.entities.mobs.last().unwrap().health < kind.max_health());
+    check_sprint(&c, false);
+    c.tick_agents();
+    assert!(!c.session().player.sprinting);
+
+    // The same target is on cooldown. A fresh click works again.
+    c.pads.seats[0].presses.push(Press::Sprint);
+    c.drive_pads(0.05);
+    c.tick_agents();
+    assert!(c.session().player.sprinting);
+}
+
+#[test]
+fn a_controller_riptide_push_clears_the_seats_sprint_latch_before_the_next_input() {
+    for extra in [false, true] {
+        let mut c = arena("riptide-sprint");
+        let s = c.session();
+        let mut trident = Stack::new(weapons::TRIDENT, 1);
+        trident.enchants = trident.enchants.with(Enchantment::Riptide, 1);
+        s.inventory.slots[0] = Some(trident);
+        if extra {
+            s.vitals.attributes.set_base(attributes::by_id("attack_knockback").unwrap(), 1.0);
+        }
+        s.player.in_water = true;
+        s.player.on_ground = false;
+        let target = s.player.pos;
+        c.press_pad(false, true);
+        for _ in 0..weapons::trident::THROW_THRESHOLD {
+            c.drive_pads(0.05);
+        }
+        c.press_pad(false, false);
+        c.pads.seats[0].held.walk = Vec2::Y;
+        c.pads.seats[0].presses.push(Press::Sprint);
+        c.drive_pads(0.05);
+        assert!(c.session().spinning());
+        let kind = crate::entity::MobKind::IronGolem;
+        c.mobs.entities.spawn(kind, target);
+        c.tick_agents();
+        assert!(!c.session().spinning());
+        assert!(c.mobs.entities.mobs.last().unwrap().health < kind.max_health());
+        assert_eq!(c.session().player.sprinting, !extra);
+        c.drive_pads(0.05);
+        check_sprint(&c, !extra);
+    }
+}

@@ -121,7 +121,7 @@ impl PlayerSession {
         self.weapons.stabbed.clear();
         self.weapons.stabbed_boxes.clear();
         let cue = weapons::is_spear(item).then(|| Cue::spear(item, true, false));
-        Shot { player: self.id, ranged: Ranged::Charging { from: self.player.pos, cue }, tool_broken: None }
+        self.shot(Ranged::Charging { from: self.player.pos, cue }, None)
     }
 
     /// Whether a trident or spear is being charged.
@@ -208,6 +208,7 @@ impl PlayerSession {
         let mounts = entities.spear_mounts(&mut targets, self.player.vehicle);
         let mut affected = 0u8;
         let mut broken = None;
+        let mut sprint_cancelled = false;
         let yaw = crate::knockback::java_yaw_degrees(self.player.yaw);
         // v1.1 Track 3: the same segment `spear_targets` tests, via
         // `spear::segment`, for the players along it.
@@ -251,6 +252,7 @@ impl PlayerSession {
             let out = entities.stab_mob_with_knockback(i, stab, extra);
             if out.affected {
                 affected = affected.saturating_add(1);
+                sprint_cancelled |= out.knocked;
                 broken = self.after_stab(slot, out.knocked, extra).or(broken);
             }
         }
@@ -278,6 +280,7 @@ impl PlayerSession {
                 && entities.strike_as(body, contact.amount + spear_bonus(held), self.id, self.mode.is_creative());
             if hurt || contact.knockback {
                 affected = affected.saturating_add(1);
+                sprint_cancelled |= contact.knockback;
                 let extra = self.melee_knockback(held, false);
                 broken = self.after_stab(slot, contact.knockback, extra).or(broken);
             }
@@ -292,6 +295,7 @@ impl PlayerSession {
                 Some((kinetic, used, along)),
             );
             affected = affected.saturating_add(boxes);
+            sprint_cancelled |= boxes > 0;
         }
         if affected == 0 {
             return (None, reach);
@@ -307,6 +311,7 @@ impl PlayerSession {
             player: self.id,
             ranged: Ranged::WeaponCue { from: self.player.pos, cue: self.kinetic_feedback(stack.item) },
             tool_broken: broken,
+            sprint_cancelled,
         };
         (Some(shot), reach)
     }
@@ -546,11 +551,7 @@ impl PlayerSession {
                 creative,
             };
             entities.throw_trident(Stack { count: 1, ..stack }, throw);
-            return Some(Shot {
-                player: self.id,
-                ranged: Ranged::WeaponCue { from: eye, cue: Some(Cue::TridentThrow) },
-                tool_broken: None,
-            });
+            return Some(self.shot(Ranged::WeaponCue { from: eye, cue: Some(Cue::TridentThrow) }, None));
         }
         // Riptide: a push along the view, a 20-tick spin attack, and a lift off the ground.
         let level = enchants.level(crate::enchant::Enchantment::Riptide);
@@ -568,11 +569,7 @@ impl PlayerSession {
                 self.player.on_ground = false;
             }
         }
-        Some(Shot {
-            player: self.id,
-            ranged: Ranged::WeaponCue { from: eye, cue: Some(Cue::riptide(level)) },
-            tool_broken: None,
-        })
+        Some(self.shot(Ranged::WeaponCue { from: eye, cue: Some(Cue::riptide(level)) }, None))
     }
 
     /// Java's `(yRot, xRot)` in degrees for this player's view.
@@ -640,7 +637,8 @@ impl PlayerSession {
             let at = entities.mobs[i].pos + DVec3::Y * 0.5;
             let extra = self.melee_knockback(held, false);
             let (_, landed) = entities.player_melee_as(i, hit, self.mode.is_creative(), extra);
-            if landed && extra > 0.0 {
+            let sprint_cancelled = landed && extra > 0.0;
+            if sprint_cancelled {
                 self.slow_after_knockback();
             }
             self.reset_attack_strength();
@@ -650,6 +648,7 @@ impl PlayerSession {
                 player: self.id,
                 ranged: Ranged::WeaponCue { from: at, cue: Some(Cue::TridentHit) },
                 tool_broken: None,
+                sprint_cancelled,
             });
         } else if self.player.horizontal_collision() {
             spin.ticks = 0;
@@ -862,11 +861,12 @@ mod tests {
 
         let k = weapons::spear::kinetic(Tier::Wood);
         s.start_weapon_charge(0);
-        for (clock, last) in [(20, 20), (29, 20), (30, 30)] {
+        for (clock, last, pushed) in [(20, 20, true), (29, 20, false), (30, 30, true)] {
             w.maps.game_ticks = clock;
             s.weapons.clock = clock;
             s.player.vel = DVec3::X * 8.;
-            s.kinetic_tick(0, spear, Tier::Wood, k.delay_ticks, &w, &mut e);
+            let (shot, _) = s.kinetic_tick(0, spear, Tier::Wood, k.delay_ticks, &w, &mut e);
+            assert_eq!(shot.map(|shot| shot.sprint_cancelled), pushed.then_some(true));
             assert_eq!((time(&e, 0), time(&e, 1)), (Some(last), Some(last)));
             assert!((2..6).all(|i| time(&e, i).is_none()));
             assert_eq!(s.inventory.get(0), Some(spear));

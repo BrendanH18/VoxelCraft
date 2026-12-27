@@ -962,9 +962,12 @@ impl Game {
             let level = if cli { self.cli_level(name) } else { self.profile_level(name, bot.lan_guest) };
             bot.agent.session.operator = level >= PermissionLevel::Gamemasters;
             let cover = covers.iter().find_map(|&(id, cover)| (id == bot.id).then_some(cover));
-            self.mobs.entities.with_interaction_cover(cover, |entities| {
-                bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules);
+            let sprint_cancelled = self.mobs.entities.with_interaction_cover(cover, |entities| {
+                bot.agent.tick_rules(&mut self.world, entities, self.difficulty, &self.gamerules)
             });
+            if sprint_cancelled {
+                self.pads.stop_sprint(name);
+            }
             // A delayed destroy can finish after a tool switch, outside
             // the hand button callback. Send its feedback to the owner.
             if !cli && let Some(text) = bot.agent.debug_stick_message.take() {

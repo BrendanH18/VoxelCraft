@@ -446,6 +446,12 @@ pub(super) struct Pads {
 }
 
 impl Pads {
+    pub(super) fn stop_sprint(&mut self, name: &str) {
+        if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
+            seat.sprinting = false;
+        }
+    }
+
     /// v1.13 Track 4: opens `menu` in seat `name`'s view.
     pub(super) fn show(&mut self, name: &str, menu: Menu) {
         if let Some(seat) = self.seats.iter_mut().find(|s| s.name == name) {
@@ -1422,9 +1428,7 @@ impl Game {
     /// Java's `setSprinting(false)` for the controller or agent `name`: clears a
     /// controller's sprint latch and the agent's held sprint input.
     pub(super) fn stop_sprint(&mut self, name: &str) {
-        if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) {
-            seat.sprinting = false;
-        }
+        self.pads.stop_sprint(name);
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.agent.stop_sprint();
         }
