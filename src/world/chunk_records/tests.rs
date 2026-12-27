@@ -184,7 +184,16 @@ fn interrupted_fire_save(level_owns: bool) {
 
 #[test]
 fn evicting_regenerated_fire_after_a_read_error_keeps_saved_edits_and_timers() {
-    let dir = temp("fire-read-error");
+    recover_after_read_error(true);
+}
+
+#[test]
+fn saving_regenerated_fire_twice_after_a_read_error_keeps_the_original_delay() {
+    recover_after_read_error(false);
+}
+
+fn recover_after_read_error(evict: bool) {
+    let dir = temp(if evict { "fire-read-evict" } else { "fire-read-save" });
     let level = Storage::new(&dir);
     let c = IVec3::new(-3, 1, -3);
     let fire = IVec3::new(-87, 58, -77);
@@ -208,7 +217,11 @@ fn evicting_regenerated_fire_after_a_read_error_keeps_saved_edits_and_timers() {
     assert_eq!(w.get_block(fire), Some(Block::FIRE));
     assert!(w.tick_intentionally_idle(fire, Block::FIRE));
     w.regions().unwrap().set_region_readable(c, true);
-    w.unload_test_column(IVec2::new(c.x, c.z));
+    if evict {
+        w.unload_test_column(IVec2::new(c.x, c.z));
+    } else {
+        save_nether(&mut w, &level);
+    }
     save_nether(&mut w, &level);
     drop(w);
 

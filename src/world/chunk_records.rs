@@ -378,7 +378,7 @@ pub(super) struct Records {
     /// must also advance past any newer records from an interrupted save.
     level_generation: u64,
     /// Only these level-owned chunks can have a fire snapshot waiting for
-    /// the first load. Drop them at the first save unless still being read.
+    /// the first successful load. Keep pending and failed reads across saves.
     unread_records: FxHashSet<IVec3>,
     /// Entity batches written after the level file by a session that
     /// stopped before its next one: the level file's copies of their
@@ -702,6 +702,7 @@ impl World {
         if owns_all {
             let at_open = self.regions.as_ref().map(|s| s.stored_at_open().clone()).unwrap_or_default();
             unread.extend(loading.intersection(&at_open).copied());
+            unread.extend(loaded.intersection(&at_open).copied());
             owned.extend(at_open.into_iter().filter(|&c| orphan(c) && !released.contains(&c)));
         }
         for (c, batch) in stored {
@@ -767,15 +768,17 @@ impl World {
         }
         // From now on the level file holds the loaded chunks' state, and
         // that of chunks still loading whose state it held.
-        let mut now_owned = loaded.clone();
-        for c in loading.iter().copied().filter(|&c| owns(c)) {
-            if now_owned.insert(c) && unread.contains(&c) {
-                // A worker may still be reading the record at save time.
-                // Carry any current fire snapshot into this generation so
-                // another restart won't mistake it for an older schedule.
-                self.region_records.unread_records.insert(c);
-                patches.entry(c).or_default().fire = FirePatch::FromLevel(self.region_records.level_generation);
+        let mut now_owned = loaded;
+        now_owned.extend(loading.iter().copied().filter(|&c| owns(c)));
+        // A worker may still be reading the record, or a failed read may
+        // have left an untouched generated row in memory. In either case
+        // a restart must not mistake the disk schedule for an older one.
+        for &c in unread.intersection(&now_owned) {
+            if self.chunks.get(&c).is_some_and(|s| s.modified || s.has_record) {
+                continue;
             }
+            self.region_records.unread_records.insert(c);
+            patches.entry(c).or_default().fire = FirePatch::FromLevel(self.region_records.level_generation);
         }
         self.region_records.level_owned = now_owned;
         self.region_records.owns_all = false;
