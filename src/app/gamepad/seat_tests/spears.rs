@@ -101,6 +101,31 @@ fn a_spear_ignores_players_inside_minimum_reach_and_fellow_passengers() {
 }
 
 #[test]
+fn a_spear_excludes_a_mount_and_the_other_riders_on_its_boat() {
+    use voxelcraft::entity::{MobKind, minecart::CartKind, mounts::MOB_VEHICLE};
+    for share_boat in [true, false] {
+        let mut c = arena("jab-boat");
+        ready(&mut c.session, Stack::new(weapons::spear(Tier::Iron), 1));
+        let e = &mut c.mobs.entities;
+        let kind = CartKind::Boat { wood: 0, chest: false };
+        let boat = e.spawn_cart(kind, FEET);
+        let other = if share_boat { boat } else { e.spawn_cart(kind, FEET + DVec3::X * 2.5) };
+        // The mount and a fellow rider are both in the path of the jab.
+        let horse = e.mobs.len();
+        e.spawn(MobKind::Horse, FEET + DVec3::X * 2.5);
+        e.ensure_mob_ids();
+        e.mobs[horse].riding = Some(boat);
+        let health = e.mobs[horse].health;
+        c.session.player.vehicle = Some(MOB_VEHICLE | e.mobs[horse].uid);
+        c.session().player.vehicle = Some(other);
+        c.attack_button(true);
+        assert_eq!(c.mobs.entities.mobs[horse].health, health);
+        assert_eq!(c.session().vitals.health, if share_boat { 20.0 } else { 17.0 });
+        assert_eq!(c.session.inventory.get(0).unwrap().damage, if share_boat { 0 } else { 1 });
+    }
+}
+
+#[test]
 fn a_controller_spear_jab_clears_the_latch_only_for_eligible_targets() {
     let mut c = arena("jab-seat");
     running_seat(&mut c);

@@ -1,11 +1,11 @@
 //! Arrows: ballistic projectiles that stick in blocks. Skeleton arrows hurt
 //! the player; the player's own arrows hurt mobs and can be picked back up.
 
+use super::passengers::VehicleRoots;
 use glam::{DVec3, Vec3};
-use rustc_hash::FxHashMap;
 
 use super::projectile_tick::ProjectileTick;
-use super::{EntityEvent, Mob, PlayerId, Rng, Target, minecart::Minecart, mounts::MOB_VEHICLE, trident::Owner};
+use super::{EntityEvent, Mob, PlayerId, Rng, Target, minecart::Minecart, trident::Owner};
 use crate::physics::BlockSource;
 
 const SPEED: f64 = 22.0;
@@ -1367,61 +1367,25 @@ pub(super) fn owner_of(player: Option<PlayerId>, mob: Option<u32>) -> Option<Own
     mob.map(Owner::Mob).or(player.map(Owner::Player))
 }
 
-/// Java 26.4.1 Entity.getRootVehicle and getSelfAndPassengers. Index
-/// only occupied vehicles, once per projectile pass while a shot still
-/// needs its owner. A dismount takes effect on the next pass.
+/// Only index the passengers while at least one shot still needs its
+/// owner. A dismount takes effect on the next pass.
 #[derive(Default)]
 pub(super) struct ProjectileVehicles {
     carts: Vec<(u32, DVec3, DVec3)>,
-    roots: FxHashMap<Owner, u32>,
+    roots: VehicleRoots,
 }
 
 impl ProjectileVehicles {
     pub(super) fn new(mobs: &[Mob], carts: &[Minecart], check_owners: bool) -> Self {
-        let mut vehicles = Self { carts: Vec::with_capacity(carts.len()), roots: FxHashMap::default() };
-        let mut riders = FxHashMap::<u32, Vec<Owner>>::default();
-        for cart in carts {
-            let (min, max) = cart.aabb();
-            vehicles.carts.push((cart.id, min, max));
-            if check_owners {
-                for player in [cart.rider, cart.second_rider].into_iter().flatten() {
-                    riders.entry(cart.id).or_default().push(Owner::Player(player));
-                }
-            }
-        }
-        if !check_owners {
-            return vehicles;
-        }
-        for m in mobs.iter().filter(|m| m.uid != 0) {
-            if let Some(parent) = m.riding {
-                riders.entry(parent).or_default().push(Owner::Mob(m.uid));
-            }
-            for player in m.player_riders() {
-                riders.entry(MOB_VEHICLE | m.uid).or_default().push(Owner::Player(player));
-            }
-        }
-        if riders.is_empty() {
-            return vehicles;
-        }
-        // Walk down from loaded roots. Each passenger list is removed
-        // once. A broken link or cycle in a save cannot join two groups
-        // through an absent vehicle or keep the walk running.
-        let roots = mobs.iter().filter(|m| m.riding.is_none()).map(|m| MOB_VEHICLE | m.uid);
-        for root in roots.chain(carts.iter().map(|c| c.id)) {
-            let Some(mut pending) = riders.remove(&root) else { continue };
-            if root & MOB_VEHICLE != 0 {
-                vehicles.roots.insert(Owner::Mob(root & !MOB_VEHICLE), root);
-            }
-            while let Some(rider) = pending.pop() {
-                vehicles.roots.insert(rider, root);
-                if let Owner::Mob(uid) = rider
-                    && let Some(children) = riders.remove(&(MOB_VEHICLE | uid))
-                {
-                    pending.extend(children);
-                }
-            }
-        }
-        vehicles
+        let roots = if check_owners { VehicleRoots::new(mobs, carts) } else { VehicleRoots::default() };
+        let carts = carts
+            .iter()
+            .map(|cart| {
+                let (min, max) = cart.aabb();
+                (cart.id, min, max)
+            })
+            .collect();
+        Self { carts, roots }
     }
 
     pub(super) fn group(&self, owner: Option<Owner>, players: &[Target]) -> OwnerGroup<'_> {
@@ -1430,7 +1394,7 @@ impl ProjectileVehicles {
             Owner::Player(id) => players.iter().any(|p| p.id == id),
             Owner::Mob(uid) => uid != 0,
         });
-        let root = owner.and_then(|o| self.roots.get(&o).copied());
+        let root = owner.and_then(|o| self.roots.of(o));
         OwnerGroup { owner, root, vehicles: self }
     }
 }
@@ -1445,7 +1409,7 @@ impl OwnerGroup<'_> {
     /// Projectile.canHitEntity excludes the entire entity graph until
     /// LeftOwner, even when the shot is already clear of the shooter.
     pub(super) fn contains(&self, target: Owner) -> bool {
-        self.owner == Some(target) || self.root.is_some_and(|root| self.vehicles.roots.get(&target) == Some(&root))
+        self.owner == Some(target) || self.root.is_some_and(|root| self.vehicles.roots.of(target) == Some(root))
     }
 
     pub(super) fn hittable_carts(&self) -> impl Iterator<Item = (u32, DVec3, DVec3)> + '_ {
@@ -1543,7 +1507,7 @@ fn first_solid<W: BlockSource + ?Sized>(world: &W, from: DVec3, step: DVec3) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Ctx, MobKind, PlayerId, Target};
+    use crate::entity::{Ctx, MobKind, PlayerId, Target, mounts::MOB_VEHICLE};
     use crate::physics::test_util::Grid;
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;

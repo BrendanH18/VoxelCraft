@@ -91,6 +91,18 @@ impl Entities {
         hits.into_iter().map(|(i, _)| i).collect()
     }
 
+    /// PiercingWeapon.canHitEntity excludes the player's entire vehicle
+    /// tree, including the mount itself and riders on other passengers.
+    pub(crate) fn exclude_fellow_passengers(&self, targets: &mut Vec<usize>, vehicle: Option<u32>) {
+        let Some(vehicle) = vehicle.filter(|_| !targets.is_empty()) else { return };
+        let roots = self.vehicle_roots();
+        let root = roots.root(vehicle);
+        targets.retain(|&i| {
+            let uid = self.mobs[i].uid;
+            uid == 0 || roots.root(super::mounts::MOB_VEHICLE | uid) != root
+        });
+    }
+
     /// v1.0 gap Track 2d: the dragon parts a spear reaches, as
     /// [`Entities::spear_targets`] does for mobs: each `EnderDragonPart` is
     /// pickable (the dragon itself isn't), nearest the eye first.

@@ -4831,12 +4831,16 @@ impl Game {
         span: DVec3,
         margin: f64,
     ) -> impl Iterator<Item = (PlayerRef, &voxelcraft::session::PlayerSession)> {
-        let (id, vehicle) = (attacker.id, attacker.player.vehicle);
+        let id = attacker.id;
+        let vehicle = attacker.player.vehicle.map(|v| {
+            let roots = self.mobs.entities.vehicle_roots();
+            (roots.root(v), roots)
+        });
         self.combat_players().filter(move |(who, s)| {
             let (min, max) = s.player.collision_shape().aabb(s.player.pos);
             s.id != id
                 && s.mode != GameMode::Spectator
-                && (vehicle.is_none() || vehicle != s.player.vehicle)
+                && vehicle.as_ref().is_none_or(|(root, roots)| s.player.vehicle.is_none_or(|v| roots.root(v) != *root))
                 && voxelcraft::weapons::spear::stab_hits(&self.world, from, span, min, max, margin)
                 && self.teams_allow_hit(who, id)
         })

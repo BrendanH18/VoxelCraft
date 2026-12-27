@@ -17,9 +17,75 @@
 //! seats elsewhere (camels, horses, striders, nautili, hoglins and baby
 //! piglins); the cube mobs' override (`AbstractCubeMob`) is here.
 
-use super::{Mob, MobKind, mounts::MOB_VEHICLE};
+use super::{Mob, MobKind, minecart::Minecart, mounts::MOB_VEHICLE, trident::Owner};
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+
+/// Java 26.4.1 Entity.getRootVehicle. The same group check applies to
+/// piercing weapons and to shots which haven't cleared their owner.
+#[derive(Default)]
+pub struct VehicleRoots(FxHashMap<Owner, u32>);
+
+impl VehicleRoots {
+    pub(super) fn new(mobs: &[Mob], carts: &[Minecart]) -> Self {
+        let mut vehicles = Self::default();
+        let mut riders = FxHashMap::<u32, Vec<Owner>>::default();
+        for cart in carts {
+            for player in [cart.rider, cart.second_rider].into_iter().flatten() {
+                riders.entry(cart.id).or_default().push(Owner::Player(player));
+            }
+        }
+        for m in mobs.iter().filter(|m| m.uid != 0) {
+            if let Some(parent) = m.riding {
+                riders.entry(parent).or_default().push(Owner::Mob(m.uid));
+            }
+            for player in m.player_riders() {
+                riders.entry(MOB_VEHICLE | m.uid).or_default().push(Owner::Player(player));
+            }
+        }
+        if riders.is_empty() {
+            return vehicles;
+        }
+        // Walk down from loaded roots. Each passenger list is removed
+        // once. A broken link or cycle in a save cannot join two groups
+        // through an absent vehicle or keep the walk running.
+        let roots = mobs.iter().filter(|m| m.uid != 0 && m.riding.is_none()).map(|m| MOB_VEHICLE | m.uid);
+        for root in roots.chain(carts.iter().map(|c| c.id)) {
+            let Some(mut pending) = riders.remove(&root) else { continue };
+            if root & MOB_VEHICLE != 0 {
+                vehicles.0.insert(Owner::Mob(root & !MOB_VEHICLE), root);
+            }
+            while let Some(rider) = pending.pop() {
+                vehicles.0.insert(rider, root);
+                if let Owner::Mob(uid) = rider
+                    && let Some(children) = riders.remove(&(MOB_VEHICLE | uid))
+                {
+                    pending.extend(children);
+                }
+            }
+        }
+        vehicles
+    }
+
+    pub(super) fn of(&self, rider: Owner) -> Option<u32> {
+        self.0.get(&rider).copied()
+    }
+
+    /// A cart, unmounted mob or unresolved link has no parent.
+    pub fn root(&self, vehicle: u32) -> u32 {
+        if vehicle & MOB_VEHICLE == 0 {
+            return vehicle;
+        }
+        self.of(Owner::Mob(vehicle & !MOB_VEHICLE)).unwrap_or(vehicle)
+    }
+}
+
+impl super::Entities {
+    /// Snapshot the occupied seats once for this action.
+    pub fn vehicle_roots(&self) -> VehicleRoots {
+        VehicleRoots::new(&self.mobs, &self.minecarts)
+    }
+}
 
 /// Mob indices in seat order, keyed by the parent vehicle's level-local ID.
 #[derive(Default)]
