@@ -114,6 +114,7 @@ fn a_passenger_and_a_player_on_foot_swing_only_the_hand_that_acts() {
                 sneaking: false,
                 sprinting: false,
                 others: &[],
+                spear: None,
                 requests: Vec::new(),
             };
             let what = format!("{main:?}, {off:?}, food={food}, cooling={cooling}, riding={riding}");
