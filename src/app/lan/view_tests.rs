@@ -69,6 +69,26 @@ fn faded_rain_reaches_a_guests_riptide_check_before_the_next_input() {
     assert!(guest.world.raining);
     assert!(guest.session.can_draw(0, &guest.world));
     assert!(!guest.lan.sample_use(&guest.session, &guest.world, &input, true).eating);
+    // The host starts the charge while wet. Once it clears, a new
+    // charge would fail, but the acknowledged draw still owns this hold.
+    guest.mouse_grabbed = true;
+    guest.use_button(true);
+    guest.tick_lan_client();
+    settle(&mut host, &mut guest);
+    session(&mut host).player.in_water = true;
+    host.drive_lan(0.05);
+    assert!(session(&mut host).charging_weapon());
+    guest.tick_lan_client();
+    session(&mut host).player.in_water = false;
+    host.weather.strength = 0.;
+    send(&mut host, &mut guest);
+    assert!(!guest.session.can_draw(0, &guest.world));
+    assert_eq!(guest.lan.predicted_draw, Some(0));
+    assert_eq!(guest.lan.predictions.len(), 1);
+    assert!(!guest.lan.predictions[0].1.eating);
+    guest.tick_lan_client();
+    let held = guest.lan.predictions.back().unwrap().1;
+    assert!(held.drawing && !held.eating);
     drop((host, guest));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -124,6 +144,150 @@ fn replaying_a_hold_does_not_tick_the_bundle_again() {
 }
 
 #[test]
+fn replay_does_not_start_an_offhand_meal_after_the_last_snowball() {
+    let (dir, mut host, mut guest) = pair("view-snowball-replay");
+    let s = session(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.inventory.slots[0] = Some(Stack::new(Item::SNOWBALL, 1));
+    s.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.use_button(true);
+    guest.tick_lan_client();
+    assert!(!guest.lan.predictions.back().unwrap().1.eating);
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    assert_eq!(session(&mut host).inventory.get(0), None);
+    assert!(!session(&mut host).consuming());
+    guest.tick_lan_client();
+    for _ in 0..2 {
+        send(&mut host, &mut guest);
+        assert_eq!(guest.session.inventory.get(0), None);
+        assert_eq!(guest.lan.predictions.len(), 1);
+        let (input, sampled) = &guest.lan.predictions[0];
+        assert!(!sampled.eating && !guest.lan_movement(input, *sampled).using_item);
+    }
+    guest.tick_lan_client();
+    assert!(!guest.lan.predictions.back().unwrap().1.eating);
+    guest.use_button(false);
+    guest.use_button(true);
+    guest.tick_lan_client();
+    assert!(guest.lan.predictions.back().unwrap().1.eating);
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    assert!(session(&mut host).consuming_offhand());
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replay_keeps_an_offhand_bite_when_the_main_hand_cooldown_ends() {
+    let (dir, mut host, mut guest) = pair("view-eating-hand");
+    let main = Stack::new(Item::SNOWBALL, 1);
+    let s = session(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.inventory.slots[0] = Some(main);
+    s.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    s.vitals.cooldowns.start(&main, 20);
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.use_button(true);
+    guest.tick_lan_client();
+    assert_eq!(guest.lan.predicted_eating, Some((0, Hand::Off)));
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    assert!(session(&mut host).consuming_offhand());
+    guest.tick_lan_client();
+    session(&mut host).vitals.cooldowns.tick(1.);
+    for _ in 0..2 {
+        send(&mut host, &mut guest);
+        assert!(!guest.session.item_cooling_down(0));
+        assert_eq!(guest.lan.predictions.len(), 1);
+        assert!(guest.lan.predictions[0].1.eating);
+        assert_eq!(guest.lan.predicted_eating, Some((0, Hand::Off)));
+    }
+    guest.use_button(false);
+    guest.use_button(true);
+    guest.tick_lan_client();
+    assert!(!guest.lan.predictions.back().unwrap().1.eating);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_guest_uses_both_hands_builtin_cooldowns_from_the_host() {
+    use voxelcraft::{content::chorus::CHORUS_FRUIT, world::trial::WIND_CHARGE};
+    let (dir, mut host, mut guest) = pair("view-hand-cooldowns");
+    let s = session(&mut host);
+    let items = [Item::ENDER_PEARL, WIND_CHARGE, CHORUS_FRUIT, Item::GOAT_HORN, Item::SHIELD];
+    for (slot, item) in items.into_iter().enumerate() {
+        s.inventory.slots[slot] = Some(Stack::new(item, 1));
+    }
+    s.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    s.vitals.pearl_cooldown = 0.75;
+    s.vitals.wind_charge_cooldown = 0.5;
+    s.vitals.chorus_cooldown = 1.;
+    s.vitals.horn_cooldown = 2.;
+    s.show_shield_cooldown(40);
+    settle(&mut host, &mut guest);
+    for (slot, item) in items.into_iter().enumerate() {
+        let input = Input { selected: slot as u8, buttons: 16, ..Input::default() };
+        assert!(guest.session.item_cooling_down(slot), "{item:?}");
+        let sampled = guest.lan.sample_use(&guest.session, &guest.world, &input, true);
+        assert!(sampled.eating && !sampled.horn, "{item:?}");
+        assert_eq!(guest.lan.predicted_eating, Some((slot, Hand::Off)), "{item:?}");
+    }
+    let s = session(&mut host);
+    s.inventory.offhand = Some(Stack::new(CHORUS_FRUIT, 1));
+    settle(&mut host, &mut guest);
+    let input = Input { selected: 0, buttons: 16, ..Input::default() };
+    assert!(!guest.lan.sample_use(&guest.session, &guest.world, &input, true).eating);
+    let s = session(&mut host);
+    s.vitals.pearl_cooldown = 0.;
+    s.vitals.wind_charge_cooldown = 0.;
+    s.vitals.chorus_cooldown = 0.;
+    s.vitals.horn_cooldown = 0.;
+    s.show_shield_cooldown(0);
+    send(&mut host, &mut guest);
+    for slot in 0..items.len() {
+        assert!(!guest.session.item_cooling_down(slot));
+    }
+    assert_eq!(guest.session.use_swing_hand(0, &guest.world, false), Some(Hand::Main));
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replay_rechecks_the_statue_in_each_queued_view_until_a_bite_starts() {
+    use voxelcraft::{
+        player::EYE_HEIGHT,
+        world::{copper::Stage, copper_golem_statue as statue},
+    };
+    let (dir, mut host, mut guest) = pair("view-replay-statue");
+    let p = IVec3::new(10, 140, 10);
+    let eye = DVec3::new(10.5, 141., 13.);
+    let direction = (p.as_dvec3() + DVec3::splat(0.5) - eye).normalize();
+    let s = session(&mut host);
+    s.player.pos = eye - DVec3::Y * EYE_HEIGHT;
+    s.inventory.slots[0] = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+    settle(&mut host, &mut guest);
+    guest.world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    guest.world.set_block(p, statue::item_block(Stage::Unaffected, false));
+    let aim = direction.z.atan2(direction.x) as f32;
+    for (sequence, yaw) in [(1, aim), (2, 0.), (3, aim)] {
+        let input = Input { sequence, yaw, pitch: direction.y.asin() as f32, buttons: 16, ..Input::default() };
+        guest.lan.predictions.push_back((input, LanUse::default()));
+    }
+    for _ in 0..2 {
+        send(&mut host, &mut guest);
+        let bites: Vec<_> = guest.lan.predictions.iter().map(|(_, u)| u.eating).collect();
+        assert_eq!(bites, [false, true, true]);
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn replay_still_rechecks_eating_against_the_hosts_hunger() {
     let (dir, mut host, mut guest) = pair("view-eating-replay");
     let s = session(&mut host);
@@ -137,12 +301,12 @@ fn replay_still_rechecks_eating_against_the_hosts_hunger() {
     settle(&mut host, &mut guest);
     host.drive_lan(0.05);
     guest.tick_lan_client();
-    assert_eq!(guest.lan.predicted_eating, Some(0));
+    assert_eq!(guest.lan.predicted_eating, Some((0, Hand::Main)));
     for (food, eating) in [(20., false), (8., true)] {
         session(&mut host).vitals.hunger.food = food;
         send(&mut host, &mut guest);
         assert_eq!(guest.lan.predictions.len(), 1);
-        assert_eq!(guest.lan.predicted_eating, eating.then_some(0));
+        assert_eq!(guest.lan.predicted_eating, eating.then_some((0, Hand::Main)));
         assert_eq!(guest.lan.predictions[0].1.eating, eating);
     }
     drop((host, guest));
@@ -347,6 +511,11 @@ fn a_guest_sees_world_and_entity_object_flags_set_and_cleared() {
 fn a_guests_arm_stays_still_as_it_raises_a_shield() {
     let (dir, mut host, mut guest) = pair("view-shield");
     settle(&mut host, &mut guest);
+    guest.world = World::new_remote(Arc::new(Generator::new(7)), 2);
+    guest.world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    guest.session.player.pos = DVec3::new(4.5, 145., 4.5);
+    (guest.session.player.yaw, guest.session.player.pitch) = (0., 0.);
+    guest.world.set_block(IVec3::new(7, 146, 4), Block::DIRT);
     let sword = Some(Stack::new(Item::tool(ToolKind::Sword, Tier::Iron), 1));
     let shield = Some(Stack::new(Item::SHIELD, 1));
     let own = |text: &str| Some(voxelcraft::agent::item_argument::parse(text).unwrap());
@@ -356,6 +525,8 @@ fn a_guests_arm_stays_still_as_it_raises_a_shield() {
         (None, shield, false),
         (sword, None, true),
         (Some(Stack::new(Block::STONE, 1)), shield, true),
+        (own("iron_hoe"), shield, true),
+        (own("iron_axe"), shield, false),
         (own("stick[blocks_attacks={}]"), None, false),
         (own("stick[consumable={animation:\"none\"}]"), None, false),
         (own("shield[!blocks_attacks]"), None, true),

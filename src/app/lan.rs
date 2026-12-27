@@ -20,12 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
-use voxelcraft::content::item_use::Using;
+use voxelcraft::content::item_use::{UseAnimation, Using};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::entity::{MobKind, motion};
 use voxelcraft::interned;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
+use voxelcraft::session::hands::{Hand, PredictedUse};
 use voxelcraft::session::stats::Custom;
 use voxelcraft::simulation::damage::{Cause, DamageTag};
 
@@ -57,6 +58,8 @@ use voxelcraft::lan::maps;
 struct LanUse {
     eating: bool,
     drawing: bool,
+    /// A raised shield, brush or off-hand item slowing movement.
+    other_slow: bool,
     /// v1.0 gap track 6: a bundle being emptied by holding use.
     bundle: bool,
     /// v1.0 final Track F4: a blown goat horn held up.
@@ -487,13 +490,16 @@ pub(super) struct Lan {
     /// was doing when sampled (a replay must not re-predict item use from a
     /// draw that has since ended).
     predictions: VecDeque<(Input, LanUse)>,
-    /// The hotbar slot whose bow or crossbow this client predicts is being
-    /// drawn: started when use could start a draw, kept while use stays held
-    /// on it (the host's `tick_draw` doesn't recheck what is targeted).
+    /// The slot whose bow, crossbow or trident the client predicts is
+    /// being drawn. The host keeps it until release or a slot change.
     predicted_draw: Option<usize>,
-    /// Ongoing consumption predicted for the selected slot, reconciled with
-    /// host snapshots even after every queued input has been acknowledged.
-    predicted_eating: Option<usize>,
+    /// The selected slot and the hand taking the current bite.
+    predicted_eating: Option<(usize, Hand)>,
+    /// Other active uses without a client clock, as (slot, slows movement).
+    /// A spyglass or a spear occupies a hand even at full movement speed.
+    predicted_hold: Option<(usize, bool)>,
+    /// Mirrors `Body::main_used` for this press, even if the item was spent.
+    predicted_main_used: bool,
     /// v1.0 gap track 6: a bundle in use predicted for the selected slot,
     /// and the use ticks it has run (`BundleItem.getUseDuration` ends it).
     predicted_bundle: Option<(usize, u32)>,
@@ -570,28 +576,72 @@ impl Lan {
         }
     }
 
-    /// Statue use blocks a new bite, while a bite in progress continues
-    /// until the host ends it. Replay rechecks only this decision.
+    /// The guest has a displayed use, not the host's running hand state.
+    /// Keep these uses until release, a slot change or a host correction.
+    /// The other draws, bundles and horns have their own prediction below.
+    fn other_hold(slot: usize, off: bool, animation: UseAnimation) -> Option<(usize, bool)> {
+        use UseAnimation::*;
+        let slower = match animation {
+            Block | Brush => true,
+            Spyglass | Spear => false,
+            Bow | Crossbow | TootHorn if off => true,
+            _ => return Option::None,
+        };
+        Some((slot, slower))
+    }
+
+    /// Resolve a new bite against this input's view, or check the hand
+    /// already eating. This part of use prediction runs during replay too.
     fn sample_eating(
         &mut self,
         session: &voxelcraft::session::PlayerSession,
         world: &World,
         input: &Input,
         pressed: bool,
+        other_use: bool,
     ) -> bool {
+        let held = input.buttons & 16 != 0;
+        if pressed || !held {
+            self.predicted_main_used = false;
+        }
         let slot = usize::from(input.selected).min(8);
-        let meal = session.meal_in_hands(slot, world);
-        let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
-        let composting =
-            input.buttons & 2 == 0 && targeted.is_some_and(|b| voxelcraft::world::composter::level(b).is_some());
-        let continuing = !pressed && self.predicted_eating == Some(slot);
-        let statue_use = !continuing
-            && session.player.vehicle.is_none()
-            && input.buttons & 2 == 0
-            && targeted.and_then(voxelcraft::world::copper_golem_statue::decode).is_some();
-        let eating = input.buttons & 16 != 0 && !statue_use && meal.is_some_and(|m| m.drink || !composting);
-        self.predicted_eating = eating.then_some(slot);
-        eating
+        self.predicted_hold = self.predicted_hold.filter(|&(s, _)| held && !pressed && s == slot);
+        // An active draw lasts even when it could no longer start (a
+        // Riptide trident leaving rain). Replay supplies the sampled timers.
+        if !held || other_use || self.predicted_hold.is_some() {
+            self.predicted_eating = None;
+            return false;
+        }
+        let sneaking = input.buttons & 2 != 0;
+        let continuing = self.predicted_eating.filter(|&(s, _)| !pressed && s == slot).map(|(_, hand)| hand);
+        self.predicted_eating = match session.predict_use(slot, world, sneaking, continuing) {
+            PredictedUse::Hold { hand, animation } if pressed => {
+                let off = hand == Hand::Off;
+                if !matches!(animation, UseAnimation::Bow | UseAnimation::Crossbow)
+                    || off && session.can_draw(voxelcraft::inventory::OFFHAND, world)
+                {
+                    self.predicted_hold = Self::other_hold(slot, off, animation);
+                }
+                None
+            }
+            PredictedUse::Swing(Hand::Main) => {
+                self.predicted_main_used = true;
+                None
+            }
+            PredictedUse::Eat { hand: Hand::Off, .. } if self.predicted_main_used && continuing.is_none() => None,
+            PredictedUse::Eat { hand, drink } => {
+                let composting = !drink
+                    && !sneaking
+                    && session
+                        .block_target_with(world, slot)
+                        .and_then(|(pos, _)| world.get_block(pos))
+                        .and_then(voxelcraft::world::composter::level)
+                        .is_some();
+                (!composting).then_some((slot, hand))
+            }
+            _ => None,
+        };
+        self.predicted_eating.is_some()
     }
 
     /// Advance item use once per client tick. Replaying a sampled input
@@ -603,11 +653,10 @@ impl Lan {
         input: &Input,
         pressed: bool,
     ) -> LanUse {
-        let eating = self.sample_eating(session, world, input, pressed);
         let slot = usize::from(input.selected).min(8);
         // Only a new press chooses a hand. A main-hand cooldown ending
         // doesn't interrupt the off-hand bundle already being emptied.
-        use voxelcraft::{content::bundle::is_bundle, session::hands::Hand};
+        use voxelcraft::content::bundle::is_bundle;
         let main = session.inventory.get(slot);
         let sneaking = input.buttons & 2 != 0;
         let holds_bundle = if pressed {
@@ -636,14 +685,21 @@ impl Lan {
             Some((s, ticks)) if !pressed && s == slot => {
                 (ticks + 1 < goat_horn::USE_TICKS).then_some((slot, ticks + 1))
             }
-            _ if pressed && self.horn_cooldown == 0 && !session.block_takes_use(slot, world, sneaking) => {
+            _ if pressed
+                && self.horn_cooldown == 0
+                && !session.item_cooling_down(slot)
+                && !session.block_takes_use(slot, world, sneaking) =>
+            {
                 self.horn_cooldown = goat_horn::USE_TICKS;
                 Some((slot, 0))
             }
             _ => None,
         };
         let horn = self.predicted_horn.is_some();
-        LanUse { eating, drawing: self.predicted_draw == Some(slot), bundle, horn }
+        let drawing = self.predicted_draw == Some(slot);
+        let eating = self.sample_eating(session, world, input, pressed, drawing || bundle || horn);
+        let other_slow = self.predicted_hold == Some((slot, true));
+        LanUse { eating, drawing, other_slow, bundle, horn }
     }
 
     /// The world's remembered session rules, `cheats,pvp` as `0` or `1`.
@@ -970,13 +1026,19 @@ fn peer_look(look_override: &mut Option<(f32, f32, Instant)>, input: &Input) -> 
 }
 
 fn state(agent: &Agent, name: &str) -> Value {
+    // A charged trident slows movement even if rain stops. Spear charges
+    // keep full speed (PlayerSession::using_item).
+    let drawing = agent
+        .session
+        .drawing_slot()
+        .or_else(|| (agent.session.charging_weapon() && !agent.session.charging_spear()).then_some(agent.selected));
     json!({"id":agent.session.id.0,"name":name,"pos":agent.session.player.pos.to_array(),"vel":agent.session.player.vel.to_array(),
         "yaw":agent.session.player.yaw,"pitch":agent.session.player.pitch,"ground":agent.session.player.on_ground,"flying":agent.session.player.flying,
         "sprint":agent.session.player.sprinting,"motion":agent.session.player.carried_motion(),"stuck":agent.session.player.carried_stuck().to_array(),"mode":agent.session.mode.name(),"selected":agent.selected,
         "time_since_rest":agent.session.vitals.time_since_rest,"ticks_frozen":agent.session.vitals.ticks_frozen,"health":agent.session.vitals.health,"air":agent.session.vitals.air,
         "food":agent.session.vitals.hunger.food,"saturation":agent.session.vitals.hunger.saturation,"exhaustion":agent.session.vitals.hunger.exhaustion,
         "death":agent.session.vitals.death,"xp":agent.session.vitals.xp.serialize(),"effects":agent.session.vitals.effects.serialize(),"sleep":agent.session.sleeping,"vehicle":agent.session.player.vehicle,
-        "respawns":agent.session.respawns,"drawing":agent.session.drawing_slot(),"consuming":agent.session.consuming(),
+        "respawns":agent.session.respawns,"drawing":drawing,"consuming":agent.session.consuming(),
         // v1.14 Track 7: what the guest's own hands hold up, and how many
         // totems have saved them (one more spins up over their view).
         "use":agent.session.using(agent.selected).map(Using::to_json),"totems":agent.session.vitals.totems_used,
@@ -3403,6 +3465,26 @@ impl Game {
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
             let mut snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":bot.agent.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             super::spectator::point_out(&mut snapshot, &bot.agent.session, &self.world, &self.mobs.entities);
+            // The last snowball can already be gone when its use is
+            // acknowledged. The off-hand still waits for a fresh press.
+            if peer.body.main_used {
+                snapshot["self"]["main_used"] = true.into();
+            }
+            // Built-in cooldowns are separate from stacks' use_cooldown
+            // groups. A guest needs both to know which hand gets the use.
+            let v = &bot.agent.session.vitals;
+            let shield = bot.agent.session.shield_cooldown();
+            if v.pearl_cooldown > 0.
+                || v.wind_charge_cooldown > 0.
+                || v.chorus_cooldown > 0.
+                || v.horn_cooldown > 0.
+                || shield > 0
+            {
+                snapshot["self"]["use_cooldowns"] = json!({
+                    "pearl": v.pearl_cooldown, "wind": v.wind_charge_cooldown, "chorus": v.chorus_cooldown,
+                    "horn": v.horn_cooldown, "shield": shield
+                });
+            }
             snapshot["day_count"] = json!(self.day_count);
             snapshot["thunder_strength"] = json!(self.weather.thunder);
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
@@ -3644,6 +3726,8 @@ impl Game {
         self.elytra_sound.interrupt();
         self.lan.predictions.clear();
         self.lan.predicted_eating = None;
+        self.lan.predicted_hold = None;
+        self.lan.predicted_main_used = false;
         self.lan.predicted_bundle = None;
         self.lan.predicted_horn = None;
         self.lan.predicted_draw = None;
@@ -3718,14 +3802,14 @@ impl Game {
         });
     }
     /// The movement a LAN client predicts for one of its inputs: the host
-    /// blocks sprinting by hunger and blindness, and slows the player while
-    /// the use button holds food it may eat, a drink, or a bow or crossbow it
-    /// can draw (Java's `isUsingItem`; the client runs no consumption clock).
+    /// blocks sprinting by hunger and blindness. The guest predicts the
+    /// slow-down for a meal, draw, bundle or horn without running the
+    /// host's consumption clock (Java's `isUsingItem`).
     fn lan_movement(&self, input: &Input, use_state: LanUse) -> voxelcraft::player::MoveInput {
         voxelcraft::player::MoveInput {
             sprint_blocked: !self.session.vitals.may_sprint(self.session.mode.invulnerable()),
             using_item: input.buttons & 16 != 0
-                && (use_state.eating || use_state.drawing || use_state.bundle || use_state.horn),
+                && (use_state.eating || use_state.drawing || use_state.other_slow || use_state.bundle || use_state.horn),
             ..input.movement()
         }
     }
@@ -3762,13 +3846,13 @@ impl Game {
         let slot = usize::from(input.selected).min(8);
         self.session.sync_gear(slot);
         let use_held = input.buttons & 16 != 0;
-        let bow = self
+        let drawable = self
             .session
             .inventory
             .get(slot)
-            .is_some_and(|s| matches!(s.item, voxelcraft::item::Item::BOW | voxelcraft::item::Item::CROSSBOW));
+            .is_some_and(|s| matches!(s.item, Item::BOW | Item::CROSSBOW | voxelcraft::weapons::TRIDENT));
         // The host starts a draw on the press of use (`Hands::use_button`),
-        // then keeps it while use stays held on the same bow.
+        // then keeps it while use stays held on the same weapon.
         // A press since the last tick means use was released first, which
         // ends any draw; the press then starts a new one only if it can.
         let repressed = self.lan.use_pressed;
@@ -3780,8 +3864,8 @@ impl Game {
         self.lan.use_pressed = false;
         let use_state = if self.lan.ready {
             self.lan.predicted_draw = match self.lan.predicted_draw {
-                Some(drawn) if use_held && !repressed && drawn == slot && bow => Some(drawn),
-                _ if pressed && self.session.can_draw(slot, &self.world) => Some(slot),
+                Some(drawn) if use_held && !repressed && drawn == slot && drawable => Some(drawn),
+                _ if pressed && drawable && self.session.can_draw(slot, &self.world) => Some(slot),
                 _ => None,
             };
             self.lan.sample_use(&self.session, &self.world, &input, pressed)
@@ -3916,9 +4000,15 @@ impl Game {
         // queued input belongs to the hold it reports, so its draw state
         // (a crossbow finishing loading, say) also overrides theirs.
         let settled = sequence >= self.lan.use_edge_sequence;
+        let shown = own.session.using(own.selected);
         if settled {
             self.lan.predicted_draw = snapshot["self"]["drawing"].as_u64().map(|slot| slot as usize);
-            self.lan.predicted_eating = (snapshot["self"]["consuming"] == true).then_some(own.selected);
+            self.lan.predicted_main_used = snapshot["self"]["main_used"] == true;
+            let hand = if shown.is_some_and(|u| u.off) { Hand::Off } else { Hand::Main };
+            self.lan.predicted_eating = (snapshot["self"]["consuming"] == true).then_some((own.selected, hand));
+            self.lan.predicted_hold = shown
+                .filter(|_| self.lan.predicted_eating.is_none())
+                .and_then(|u| Lan::other_hold(own.selected, u.off, u.animation));
         }
         // The client owns its look, except that a respawn faces the host's
         // respawn angle (Java's respawn transition sets the rotation).
@@ -3947,6 +4037,16 @@ impl Game {
         self.lan.inventory_revision = self.lan.inventory.revision;
         let previous = std::mem::take(&mut self.session.vitals.effects);
         self.session.vitals = own.session.vitals;
+        // Sample the host's remaining time once. Replaying movement never
+        // ticks it. Expired cooldowns and older hosts send no field.
+        let cooldowns = &snapshot["self"]["use_cooldowns"];
+        let seconds = |key: &str| cooldowns[key].as_f64().unwrap_or_default().clamp(0., f64::from(f32::MAX)) as f32;
+        self.session.vitals.pearl_cooldown = seconds("pearl");
+        self.session.vitals.wind_charge_cooldown = seconds("wind");
+        self.session.vitals.chorus_cooldown = seconds("chorus");
+        self.session.vitals.horn_cooldown = seconds("horn");
+        self.session
+            .show_shield_cooldown(cooldowns["shield"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or_default());
         // v1.0 gap Track 1: the client's own Darkness blend and tick count.
         self.session.vitals.effects.keep_client_view(&previous, !self.lan.ready);
         // The host sends `/attribute`'s changes; what the held and worn
@@ -3954,7 +4054,6 @@ impl Game {
         self.session.sync_gear(own.selected);
         self.session.vitals.restore_boosted_health(snapshot["self"]["health"].as_f64().unwrap_or(20.0) as f32);
         self.session.sleeping = own.session.sleeping;
-        let shown = snapshot["self"].get("use").and_then(Using::from_json);
         self.session.show_using(shown);
         self.session.set_saved_by(snapshot["self"]["totem"].as_str().and_then(stack_from_str).flatten());
         // R11f: the parrots the host keeps on this player's shoulders.
@@ -3999,7 +4098,14 @@ impl Game {
                 // away from a statue. Recheck each replayed view from the
                 // host's consumption state, rather than copying one snapshot
                 // over newer inputs or retaining a completed bite forever.
-                sampled.eating = self.lan.sample_eating(&self.session, &self.world, &input, false);
+                sampled.eating = self.lan.sample_eating(
+                    &self.session,
+                    &self.world,
+                    &input,
+                    false,
+                    drawing || sampled.bundle || sampled.horn,
+                );
+                sampled.other_slow = self.lan.predicted_hold == Some((slot, true));
             }
             let movement = self.lan_movement(&input, LanUse { drawing, ..*sampled });
             self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
@@ -5778,6 +5884,57 @@ mod tests {
     }
 
     #[test]
+    fn guest_predicts_offhand_food_only_when_the_main_action_passes() {
+        use voxelcraft::{
+            entity::PlayerId,
+            item::{Tier, ToolKind},
+            session::PlayerSession,
+        };
+        let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
+        world.receive_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+        let target = IVec3::new(7, 146, 4);
+        world.set_block(target, Block::DIRT);
+        let input = Input { buttons: 16, ..Input::default() };
+        let stone = Item::from_block(Block::STONE);
+        let hoe = Item::tool(ToolKind::Hoe, Tier::Iron);
+        for (item, riding, cooling, eats) in [
+            (stone, false, false, false),
+            (stone, true, false, true),
+            (Item::SNOWBALL, false, false, false),
+            (Item::SNOWBALL, true, false, false),
+            (Item::SNOWBALL, false, true, true),
+            (Item::GOAT_HORN, false, true, true),
+            (hoe, false, false, false),
+            (hoe, false, true, true),
+            (Item::STICK, false, false, true),
+        ] {
+            let mut lan = Lan::default();
+            let mut session = PlayerSession::new(PlayerId::HOST, DVec3::new(4.5, 145., 4.5));
+            session.player.vehicle = riding.then_some(1);
+            let main = Stack::new(item, 1);
+            session.inventory.slots[0] = Some(main);
+            session.inventory.offhand = Some(Stack::new(Item::GOLDEN_APPLE, 1));
+            if cooling {
+                session.vitals.cooldowns.start(&main, 20);
+            }
+            let what = format!("{item:?}, riding={riding}, cooling={cooling}");
+            let sample = lan.sample_use(&session, &world, &input, true);
+            assert_eq!(sample.eating, eats, "press: {what}");
+            assert!(!sample.horn && !sample.bundle && !sample.drawing, "{what}");
+            session.vitals.cooldowns.tick(1.);
+            assert_eq!(lan.sample_use(&session, &world, &input, false).eating, eats, "hold: {what}");
+            if cooling {
+                assert!(!lan.sample_use(&session, &world, &input, true).eating, "new press: {what}");
+            }
+            if item == stone && !riding {
+                session.player.pitch = 1.;
+                assert!(!lan.sample_use(&session, &world, &input, false).eating, "placement still owns the hold");
+                assert!(lan.sample_use(&session, &world, &input, true).eating, "a fresh press in air passes");
+            }
+        }
+    }
+
+    #[test]
     fn guest_predicts_offhand_food_only_when_the_trident_passes() {
         use voxelcraft::{
             enchant::Enchantment, entity::PlayerId, inventory::Stack, item::Item, session::PlayerSession,
@@ -5794,7 +5951,14 @@ mod tests {
         let mut lan = Lan::default();
         assert!(lan.sample_use(&session, &world, &input, true).eating);
         session.player.in_water = true;
+        assert!(lan.sample_use(&session, &world, &input, false).eating, "a bite keeps its hand in water");
         assert!(!lan.sample_use(&session, &world, &input, true).eating);
+        lan.predicted_draw = Some(0);
+        session.player.in_water = false;
+        let held = lan.sample_use(&session, &world, &input, false);
+        assert!(held.drawing && !held.eating, "the draw still owns use on land");
+        lan.predicted_draw = None;
+        session.player.in_water = true;
         session.vitals.cooldowns.start(&trident, 20);
         assert!(lan.sample_use(&session, &world, &input, true).eating);
         session.vitals.cooldowns.start(&session.inventory.offhand.unwrap(), 20);
@@ -5867,24 +6031,24 @@ mod tests {
             );
             assert!(lan.sample_use(&session, &world, &Input { buttons: 18, ..input }, true).eating);
             session.player.vehicle = Some(1);
-            assert!(lan.sample_use(&session, &world, &input, true).eating, "riders skip statue block use");
+            assert!(!lan.sample_use(&session, &world, &input, true).eating, "riders also use the statue");
             session.player.vehicle = None;
             world.set_block(p, Block::AIR);
             assert!(lan.sample_use(&session, &world, &input, true).eating);
             world.set_block(p, statue::item_block(Stage::Unaffected, false));
             assert!(lan.sample_use(&session, &world, &input, false).eating, "an existing bite continues");
-            lan.predictions.push_back((input, LanUse { eating: true, drawing: false, bundle: false, horn: false }));
+            lan.predictions.push_back((input, LanUse { eating: true, ..LanUse::default() }));
             lan.predictions.clear();
             assert!(lan.sample_use(&session, &world, &input, false).eating, "acknowledging inputs preserves a bite");
             assert!(!lan.sample_use(&session, &world, &Input { buttons: 0, ..input }, false).eating);
             assert!(!lan.sample_use(&session, &world, &input, true).eating, "a new press uses the statue");
-            lan.predicted_eating = Some(0);
+            lan.predicted_eating = Some((0, Hand::Main));
             assert!(lan.sample_use(&session, &world, &input, false).eating);
             assert!(
                 !lan.sample_use(&session, &world, &input, true).eating,
                 "a release/repress between ticks starts anew"
             );
-            lan.predicted_eating = Some(0);
+            lan.predicted_eating = Some((0, Hand::Main));
             session.inventory.slots[1] = Some(Stack::new(item, 2));
             assert!(!lan.sample_use(&session, &world, &Input { selected: 1, ..input }, false).eating);
             lan.predicted_eating = None;

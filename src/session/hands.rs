@@ -14,7 +14,7 @@
 //! for [`DISABLE_TICKS`]. Fall, drowning, fire, lava, starvation and magic
 //! have no source position and bypass it.
 use super::events::{Blow, Fact, Trigger};
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 
 use super::PlayerSession;
 use crate::{
@@ -29,7 +29,7 @@ use crate::{
     knockback,
     simulation::damage::{Cause, DamageTag, DamageType},
     simulation::effects::Effect,
-    world::World,
+    world::{World, block::Block},
 };
 
 /// Ticks a shield must be raised before it blocks (`BlocksAttacks.blockDelaySeconds` 0.25).
@@ -47,10 +47,19 @@ pub enum Hand {
 
 /// `Minecraft.startUseItem` only swings on a successful use that requests
 /// one. Failing to start a held use leaves the next hand free to act.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PredictedUse {
-    Hold,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredictedUse {
+    Hold {
+        hand: Hand,
+        animation: UseAnimation,
+    },
+    Eat {
+        hand: Hand,
+        drink: bool,
+    },
     Swing(Hand),
+    /// The empty-click animation does not mean the main hand acted.
+    Pass,
     Unavailable,
 }
 
@@ -122,37 +131,6 @@ pub(super) fn claims_use(stack: &Stack, consumes: bool) -> bool {
         || matches!(item, Item::BOW | Item::CROSSBOW | Item::CHARGED_CROSSBOW | Item::SPYGLASS)
         || item == crate::weapons::TRIDENT
         || crate::weapons::is_spear(item)
-}
-
-/// A guest has no result from the host yet. Preserve the swing for an
-/// immediate item use or placement before trying the other hand.
-fn swings_on_use(stack: &Stack, passenger: bool) -> bool {
-    let item = stack.item;
-    stack.equip_piece().is_some()
-        // `place_held` skips ordinary placement while riding. A passenger
-        // can still open a chest or use a projectile or bucket.
-        || !passenger && (item.places().is_some() || item.bed_color().is_some())
-        || crate::entity::decor::Kind::from_item(item).is_some()
-        || crate::entity::minecart::CartKind::from_item(item).is_some()
-        || crate::entity::thrown::Kind::from_item(item).is_some()
-        || crate::survival_items::bucket::handles(item)
-        || crate::content::spawn_egg::spawns(item).is_some()
-        || item.as_splash_potion().is_some()
-        || matches!(
-            item,
-            Item::ENDER_PEARL
-                | Item::EYE_OF_ENDER
-                | Item::FISHING_ROD
-                | Item::LINGERING_POTION
-                | Item::WRITABLE_BOOK
-                | Item::WRITTEN_BOOK
-                | Item::MAP
-                | Item::FLINT_AND_STEEL
-                | Item::FIRE_CHARGE
-                | Item::BONE_MEAL
-                | crate::content::fireworks::FIREWORK_ROCKET
-                | crate::entity::crystal::END_CRYSTAL
-        )
 }
 
 impl PlayerSession {
@@ -753,28 +731,41 @@ impl PlayerSession {
 
     /// Whether either hand would start holding up an item (`CONSUME`).
     pub fn held_up_by_use(&self, selected: usize, world: &World, sneaking: bool) -> bool {
-        self.predict_use(selected, world, sneaking) == PredictedUse::Hold
+        matches!(self.predict_use(selected, world, sneaking, None), PredictedUse::Hold { .. } | PredictedUse::Eat { .. })
     }
 
     /// The guest predicts the swing before the host answers. Locally, use
     /// the actual click result first, and consult this only if it passed.
     pub fn use_swing_hand(&self, selected: usize, world: &World, sneaking: bool) -> Option<Hand> {
-        match self.predict_use(selected, world, sneaking) {
+        match self.predict_use(selected, world, sneaking, None) {
             PredictedUse::Swing(hand) => Some(hand),
-            PredictedUse::Hold | PredictedUse::Unavailable => None,
+            PredictedUse::Pass => Some(Hand::Main),
+            PredictedUse::Hold { .. } | PredictedUse::Eat { .. } | PredictedUse::Unavailable => None,
         }
     }
 
-    fn predict_use(&self, selected: usize, world: &World, sneaking: bool) -> PredictedUse {
-        if self.player.hands_busy {
+    /// The host's shield disable timer for the guest's next use prediction.
+    /// Unlike other built-in cooldowns it lives in the hands, outside vitals.
+    pub fn show_shield_cooldown(&mut self, ticks: u32) {
+        self.hands.cooldown = ticks;
+    }
+
+    /// The same choice for a guest's arm and movement. A bite already in
+    /// progress keeps its own hand even if the other hand becomes ready.
+    pub fn predict_use(&self, selected: usize, world: &World, sneaking: bool, eating: Option<Hand>) -> PredictedUse {
+        if self.player.hands_busy || self.vitals.is_dead() || self.sleeping.is_some() || !self.mode.can_interact() {
             return PredictedUse::Unavailable;
+        }
+        let bite = |hand| self.held_meal(selected, hand).ok().map(|meal| PredictedUse::Eat { hand, drink: meal.drink });
+        if let Some(hand) = eating {
+            return bite(hand).unwrap_or(PredictedUse::Unavailable);
         }
         if self.block_takes_use(selected, world, sneaking) {
             return PredictedUse::Swing(Hand::Main);
         }
         // Keep the existing empty-click animation unless an item refused
         // use. A later success always chooses its own hand.
-        let mut fallback = PredictedUse::Swing(Hand::Main);
+        let mut fallback = PredictedUse::Pass;
         for (slot, hand) in [(selected, Hand::Main), (OFFHAND, Hand::Off)] {
             let Some(stack) = self.inventory.get(slot) else { continue };
             if self.item_cooling_down(slot) {
@@ -786,18 +777,180 @@ impl PlayerSession {
             if crate::content::bundle::is_bundle(stack.item) || self.water_potion_makes_mud(slot, world) {
                 return PredictedUse::Swing(hand);
             }
-            if self.stack_holds_use(slot, &stack, world, sneaking) {
-                return PredictedUse::Hold;
-            }
-            // `Consumable.startConsuming` at full hunger and a trident
-            // that cannot charge both fail without a swing of their own.
-            if stack.item == crate::weapons::TRIDENT || crate::content::consumption::meal(&stack).is_some() {
+            if let Some(acts) = self.tool_swing(selected, &stack, world, sneaking) {
+                if acts {
+                    return PredictedUse::Swing(hand);
+                }
                 fallback = PredictedUse::Unavailable;
-            } else if swings_on_use(&stack, self.player.vehicle.is_some()) {
-                return PredictedUse::Swing(hand);
+            }
+            if self.stack_holds_use(slot, &stack, world, sneaking) {
+                return bite(hand).unwrap_or_else(|| PredictedUse::Hold { hand, animation: UseAnimation::of_stack(&stack) });
+            }
+            // Full hunger, a trident that cannot charge, or a brush
+            // without a target all pass without a swing of their own.
+            if matches!(stack.item, crate::weapons::TRIDENT | Item::BRUSH)
+                || crate::content::consumption::meal(&stack).is_some()
+            {
+                fallback = PredictedUse::Unavailable;
+            } else if let Some(acts) = self.swings_on_use(selected, &stack, world) {
+                if acts {
+                    return PredictedUse::Swing(hand);
+                }
+                fallback = PredictedUse::Unavailable;
             }
         }
         fallback
+    }
+
+    /// Immediate uses. A missed block use passes to the next hand. A
+    /// passive item (`None`) still allows the ordinary empty-click gesture.
+    fn swings_on_use(&self, selected: usize, stack: &Stack, world: &World) -> Option<bool> {
+        use crate::{content::fireworks::FIREWORK_ROCKET, entity::crystal::END_CRYSTAL};
+        let item = stack.item;
+        if stack.equip_piece().is_some()
+            || crate::entity::thrown::Kind::from_item(item).is_some()
+            || item.as_splash_potion().is_some()
+            || item == FIREWORK_ROCKET && self.player.fall_flying
+            || matches!(
+                item,
+                Item::ENDER_PEARL
+                    | Item::EYE_OF_ENDER
+                    | Item::FISHING_ROD
+                    | Item::LINGERING_POTION
+                    | Item::WRITABLE_BOOK
+                    | Item::WRITTEN_BOOK
+                    | Item::MAP
+            )
+        {
+            return Some(true);
+        }
+        if matches!(item, Item::BUCKET | Item::GLASS_BOTTLE) {
+            use crate::world::{bubble, scaffolding::POWDER_SNOW, waterlog};
+            // BucketItem and BottleItem trace sources, including water
+            // above the block the ordinary crosshair points at.
+            let hit = world.raycast_sources(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach());
+            return Some(hit.is_some_and(|(pos, _)| {
+                if !world.border.contains_block(pos) {
+                    return false;
+                }
+                let Some(b) = world.get_block(pos) else { return false };
+                if item == Item::GLASS_BOTTLE {
+                    return waterlog::holds_source(b);
+                }
+                self.may_use_item_on_at(Some(*stack), world, pos)
+                    && (matches!(b, Block::WATER | Block::LAVA | POWDER_SNOW)
+                        || bubble::is_column(b)
+                        || waterlog::wet(b.0))
+            }));
+        }
+        if crate::entity::decor::Kind::from_item(item).is_some()
+            || crate::entity::minecart::CartKind::from_item(item).is_some()
+            || crate::survival_items::bucket::handles(item)
+            || matches!(
+                item,
+                Item::FLINT_AND_STEEL | Item::FIRE_CHARGE | Item::BONE_MEAL | FIREWORK_ROCKET | END_CRYSTAL
+            )
+        {
+            return Some(self.use_target(selected, stack, world).is_some());
+        }
+        if crate::content::spawn_egg::spawns(item).is_some() {
+            return Some(
+                self.use_target(selected, stack, world).is_some()
+                    || world
+                        .raycast_sources(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
+                        .is_some_and(|(pos, _)| {
+                            matches!(world.get_block(pos), Some(Block::WATER | Block::LAVA))
+                                && self.may_use_item_on_at(Some(*stack), world, pos)
+                        }),
+            );
+        }
+        (item.places().is_some() || item.bed_color().is_some()).then(|| self.placement_swing(selected, stack, world))
+    }
+
+    /// Both hands use the main hand's pick, but Adventure checks the
+    /// `can_place_on` of the stack actually used.
+    fn use_target(&self, selected: usize, stack: &Stack, world: &World) -> Option<(IVec3, IVec3, Block)> {
+        let (pos, face) = self.block_target_with(world, selected)?;
+        if !world.border.contains_block(pos)
+            || self.spawn_protects(pos)
+            || !self.may_use_item_on_at(Some(*stack), world, pos)
+        {
+            return None;
+        }
+        Some((pos, face, world.get_block(pos)?))
+    }
+
+    /// `place_held` passes while riding or on a miss. For a full cube we
+    /// can also reject an occupied cell without constructing a placed state.
+    fn placement_swing(&self, selected: usize, stack: &Stack, world: &World) -> bool {
+        if self.player.vehicle.is_some() {
+            return false;
+        }
+        let Some((pos, face, clicked)) = self.use_target(selected, stack, world) else { return false };
+        let Some(block) = stack.item.places() else { return true };
+        if block.is_game_master_block() && !self.can_use_game_master_blocks() {
+            return false;
+        }
+        if !block.is_opaque() {
+            return true;
+        }
+        let at = if clicked.is_replaceable() { pos } else { pos + face };
+        world.contains_y(at.y)
+            && world.get_block(at).is_some_and(Block::is_replaceable)
+            && !self.player.intersects_block(at)
+    }
+
+    /// Read-only counterpart of the tool cases in `use_item_on`. A tool
+    /// that passes leaves the other hand free, including on a miss.
+    fn tool_swing(&self, selected: usize, stack: &Stack, world: &World, sneaking: bool) -> Option<bool> {
+        use crate::{
+            datapack::game_tags::{BlockTag, block_or},
+            item::ToolKind::{Axe, Hoe, Shovel},
+            world::{
+                copper, copper_golem_statue, nether_biome_blocks as nether, overworld_blocks as ob, plant_ages, snowy,
+                wood,
+            },
+        };
+        let tool = stack.item.as_tool().map(|(kind, _)| kind);
+        if !matches!(tool, Some(Axe | Hoe | Shovel)) && !matches!(stack.item, Item::SHEARS | Item::HONEYCOMB) {
+            return None;
+        }
+        let Some((pos, face, block)) = self.use_target(selected, stack, world) else { return Some(false) };
+        let open = || face != IVec3::NEG_Y && world.get_block(pos + IVec3::Y).is_some_and(Block::in_air_tag);
+        Some(match tool {
+            Some(Hoe) => {
+                block == ob::ROOTED_DIRT
+                    || open()
+                        && (block == ob::COARSE_DIRT
+                            || block_or(BlockTag::TurnsIntoFarmland, block, || {
+                                matches!(block, Block::GRASS | Block::SNOWY_GRASS | Block::DIRT_PATH | Block::DIRT)
+                            }))
+            }
+            Some(Shovel) => {
+                open()
+                    && block_or(BlockTag::TurnsIntoDirtPath, block, || {
+                        matches!(
+                            snowy::with_snowy(block, false),
+                            Block::GRASS | Block::DIRT | ob::PODZOL | ob::COARSE_DIRT | ob::MYCELIUM | ob::ROOTED_DIRT
+                        )
+                    })
+            }
+            Some(Axe) => {
+                nether::stripped(block).or_else(|| wood::stripped(block)).is_some()
+                    || copper::state(block)
+                        .is_some_and(|c| c.family.weathers() && (c.waxed || c.stage.previous().is_some()))
+                    || copper_golem_statue::decode(block).is_some_and(|s| s.scrape().is_some())
+            }
+            _ if stack.item == Item::HONEYCOMB => {
+                copper::state(block).is_some_and(|c| c.family.weathers() && !c.waxed)
+                    || copper_golem_statue::decode(block).is_some_and(|s| s.wax().is_some())
+            }
+            _ => {
+                block == Block::PUMPKIN && !sneaking
+                    || plant_ages::head(block.canonical()).is_some_and(|(_, age)| age < plant_ages::MAX_AGE)
+                    || nether::Vine::of(block).is_some_and(|(_, age)| age.is_some_and(|a| a < nether::VINE_MAX_AGE))
+            }
+        })
     }
 
     /// v1.14 Track 7: looking through a spyglass, on a LAN guest too (Java's

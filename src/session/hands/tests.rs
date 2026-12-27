@@ -577,6 +577,128 @@ fn a_chest_in_front_takes_the_click_from_the_shield() {
     assert!(!s.held_up_by_use(0, &w, true));
 }
 
+/// Match the host's `use_item_on`. Java 26.4.1's
+/// `BlockTransformer.playerHasBlockingItemUseIntent` would let the
+/// off-hand shield win while standing. This host transforms either way.
+#[test]
+fn a_guest_predicts_a_tool_swing_only_where_the_host_can_use_it() {
+    use crate::world::{copper, overworld_blocks as ob};
+    let mut w = world();
+    let mut entities = Entities::new(7);
+    let target = P + IVec3::new(2, 1, 0);
+    let exposed = copper::block(copper::Family::Block, copper::Stage::Exposed, 0);
+    for (tool, block, covered, sneaking, acts) in [
+        ("iron_hoe", Block::DIRT, false, false, true),
+        ("iron_hoe", Block::DIRT, false, true, true),
+        ("iron_hoe", Block::DIRT, true, false, false),
+        ("iron_hoe", Block::STONE, false, false, false),
+        ("iron_hoe", ob::COARSE_DIRT, false, false, true),
+        ("iron_hoe", ob::ROOTED_DIRT, true, false, true),
+        ("iron_shovel", ob::PODZOL, false, false, true),
+        ("iron_shovel", Block::DIRT, true, false, false),
+        ("iron_axe", Block::LOG, false, false, true),
+        ("iron_axe", exposed, false, false, true),
+        ("iron_axe", Block::STONE, false, false, false),
+        ("honeycomb", exposed, false, false, true),
+        ("shears", Block::PUMPKIN, false, false, true),
+        ("shears", Block::PUMPKIN, false, true, false),
+    ] {
+        w.set_block(target, block);
+        w.set_block(target + IVec3::Y, if covered { Block::STONE } else { Block::AIR });
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(tool));
+        s.inventory.offhand = Some(give("shield"));
+        let what = format!("{tool} on {block:?}, covered={covered}, sneaking={sneaking}");
+        let swing = s.use_swing_hand(0, &w, sneaking);
+        assert_eq!(w.get_block(target), Some(block), "prediction must not edit the world");
+        let ctx = UseContext { sneaking, others: &[], spare_block: false };
+        let used = s.use_held(0, &mut w, &mut entities, &ctx).ok().flatten();
+        assert_eq!(used.is_some_and(|u| !u.off_hand), acts, "host: {what}");
+        assert_eq!(swing, acts.then_some(Hand::Main), "guest: {what}");
+    }
+}
+
+#[test]
+fn a_missed_item_use_does_not_hide_an_offhand_meal() {
+    let mut w = world();
+    let mut entities = Entities::new(7);
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+    for item in [
+        "iron_hoe",
+        "brush",
+        "flint_and_steel",
+        "fire_charge",
+        "bone_meal",
+        "bucket",
+        "glass_bottle",
+        "water_bucket",
+        "firework_rocket",
+        "pig_spawn_egg",
+        "item_frame",
+        "minecart",
+        "end_crystal",
+    ] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(item));
+        assert_eq!(s.use_swing_hand(0, &w, false), None, "{item} in air");
+        assert!(s.use_held(0, &mut w, &mut entities, &ctx).ok().flatten().is_none(), "host used {item}");
+        s.inventory.offhand = Some(give("golden_apple"));
+        assert_eq!(s.predict_use(0, &w, false, None), PredictedUse::Eat { hand: Hand::Off, drink: false }, "{item}");
+    }
+    let target = P + IVec3::new(2, 1, 0);
+    for item in ["bucket", "glass_bottle"] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(give(item));
+        s.inventory.offhand = Some(give("golden_apple"));
+        w.set_block(target, Block::STONE);
+        assert!(s.held_up_by_use(0, &w, false));
+        w.set_block(target, Block::WATER);
+        assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Main), "{item} at a source");
+        assert!(s.use_held(0, &mut w, &mut entities, &ctx).unwrap().is_some_and(|u| !u.off_hand));
+    }
+}
+
+#[test]
+fn a_failed_stone_placement_leaves_the_other_hand_free() {
+    let mut w = world();
+    let mut s = session();
+    s.inventory.slots[0] = Some(give("stone"));
+    s.inventory.offhand = Some(give("golden_apple"));
+    for (distance, acts) in [(1, false), (2, true)] {
+        let target = P + IVec3::new(distance, 1, 0);
+        w.set_block(target, Block::DIRT);
+        assert_eq!(s.use_swing_hand(0, &w, false), acts.then_some(Hand::Main));
+        assert_eq!(s.held_up_by_use(0, &w, false), !acts);
+        assert_eq!(s.place_held(0, &mut w, &[]).is_ok(), acts);
+        w.set_block(target, Block::AIR);
+    }
+}
+
+#[test]
+fn a_guest_checks_the_tool_hand_face_permissions_and_cooldown() {
+    let mut w = world();
+    let mut s = session();
+    let hoe = give("iron_hoe");
+    s.inventory.slots[0] = Some(hoe);
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "no target");
+    let target = P + IVec3::new(2, 1, 0);
+    w.set_block(target, Block::DIRT);
+    s.inventory.offhand = Some(give("shield"));
+    s.vitals.cooldowns.start(&hoe, 20);
+    assert!(s.held_up_by_use(0, &w, false));
+    s.vitals.cooldowns.tick(1.);
+    s.set_mode(GameMode::Adventure);
+    assert!(s.held_up_by_use(0, &w, false));
+    s.set_mode(GameMode::Survival);
+    s.inventory.offhand = Some(hoe);
+    s.inventory.slots[0] = Some(give("stick"));
+    assert_eq!(s.use_swing_hand(0, &w, false), Some(Hand::Off));
+    w.set_block(P + IVec3::Y * 3, Block::DIRT);
+    s.player.pitch = std::f32::consts::FRAC_PI_2 - 0.01;
+    assert_eq!(s.block_target_with(&w, 0).unwrap().1, IVec3::NEG_Y);
+    assert_eq!(s.use_swing_hand(0, &w, false), None, "the bottom face cannot be tilled");
+}
+
 fn give(text: &str) -> Stack {
     crate::agent::item_argument::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
 }
