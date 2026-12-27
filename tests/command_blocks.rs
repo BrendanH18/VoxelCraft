@@ -445,10 +445,216 @@ impl Game {
         self.outputs.append(&mut server.outputs);
         reply
     }
+
+    #[track_caller]
+    fn ok(&mut self, line: &str) -> String {
+        let reply = self.command(line);
+        assert!(reply.errors.is_empty(), "{line}: {:?}", reply.errors);
+        reply.feedback.join("\n")
+    }
 }
 
 fn at(p: IVec3) -> String {
     format!("{} {} {}", p.x, p.y, p.z)
+}
+
+/// Java 26.4.1 BaseCommandBlock.save/load and CommandBlockEntity's
+/// command source carry the component through to the announcement.
+#[test]
+fn a_component_name_survives_data_edits_reload_and_speaking() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 8 command_block{Command:'say open',CustomName:'Old'}");
+    g.ok("data merge block 8 150 8 {CustomName:{text:'Gate',color:'gold',bold:1b,extra:[{text:' key',italic:1b}]}}");
+    assert_eq!(g.world.command_block(P).unwrap().base.name(), "Gate key");
+    g.ok("data modify block 8 150 8 CustomName.text set value 'Vault'");
+    g.ok("data merge block 8 150 8 {SuccessCount:5}");
+
+    let saved = g.world.command_blocks_to_string();
+    let mut g = Game::new();
+    g.world.set_block(P, cb::IMPULSE);
+    g.world.load_command_blocks(&saved);
+    assert_eq!(g.success(P), 5);
+    for (path, value) in [("text", "\"Vault\""), ("color", "\"gold\""), ("bold", "1b"), ("extra[0].italic", "1b")] {
+        let line = g.ok(&format!("data get block 8 150 8 CustomName.{path}"));
+        assert!(line.ends_with(value), "{line}");
+    }
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    g.tick();
+    let Some(Output::BroadcastText(line)) = g.outputs.iter().find(|o| o.broadcast().is_some()) else {
+        panic!("expected a styled announcement: {:?}", g.outputs);
+    };
+    assert_eq!(line.as_str(), "[Vault key] open");
+    assert_eq!(line.style_at(1).color, Some(voxelcraft::text::GOLD));
+    assert!(line.style_at(1).is_bold());
+    assert!(line.style_at(7).is_italic());
+    g.ok("data remove block 8 150 8 CustomName");
+    assert_eq!(g.world.command_block(P).unwrap().base.name(), "@");
+    // Component.tryCollapseToString writes a plain literal as a string.
+    g.ok("data merge block 8 150 8 {CustomName:{text:'Plain'}}");
+    assert!(g.ok("data get block 8 150 8 CustomName").ends_with("\"Plain\""));
+}
+
+#[test]
+fn a_list_name_keeps_its_root_and_unresolved_children_through_clone() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 8 command_block{CustomName:[{text:'Door',color:'red'},{keybind:'key.jump'}]}");
+    g.ok("clone 8 150 8 8 150 8 10 150 8");
+    g.ok("data merge block 10 150 8 {CustomName:{color:'blue'}}");
+    assert!(g.ok("data get block 10 150 8 CustomName.text").ends_with("\"Door\""));
+    assert!(g.ok("data get block 10 150 8 CustomName.extra[0].keybind").ends_with("\"key.jump\""));
+    assert!(g.ok("data get block 10 150 8 CustomName.color").ends_with("\"blue\""));
+    assert!(g.ok("data get block 8 150 8 CustomName.color").ends_with("\"red\""));
+}
+
+#[test]
+fn a_named_block_keeps_its_colour_in_rolls_and_operator_feedback() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 8 command_block{CustomName:{text:'Die',color:'red'},Command:'random roll 1..6',auto:1b}");
+    g.tick();
+    let Some(Output::BroadcastText(roll)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(roll.starts_with("Die rolled "));
+    assert_eq!(roll.style_at(0).color, Some(voxelcraft::text::RED));
+    g.ok("data merge block 8 150 8 {auto:0b,Command:'setblock ~ ~1 ~ stone'}");
+    g.ok("data merge block 8 150 8 {auto:1b}");
+    g.tick();
+    let Some(Output::ChatText(PlayerId::HOST, feedback)) = g.outputs.last() else { panic!("{:?}", g.outputs) };
+    assert!(feedback.starts_with("[Die: Changed the block"));
+    assert_eq!(feedback.style_at(1).color, Some(voxelcraft::text::RED));
+}
+
+#[test]
+fn command_minecarts_share_the_component_name_codec() {
+    let mut g = Game::new();
+    g.ok("summon command_block_minecart 8 150 8 {CustomName:{text:'Car',color:'green',extra:[' A']}}");
+    g.ok("data modify entity @e[type=command_block_minecart,limit=1] CustomName.text set value 'Coach'");
+    let saved = g.entities.minecarts_to_string();
+    let mut g = Game::new();
+    g.entities.load_minecarts(&saved);
+    assert_eq!(g.entities.minecarts[0].command_block.name(), "Coach A");
+    assert!(g.ok("data get entity @e[type=command_block_minecart,limit=1] CustomName.color").ends_with("\"green\""));
+}
+
+#[test]
+fn a_deep_name_cannot_make_all_command_blocks_unreadable() {
+    let mut g = Game::new();
+    // 124 nested objects and arrays plus four more in the level property
+    // would exceed the JSON reader's limit for the entire collection.
+    let deep = format!("{}'name'{}", "{text:'',extra:[".repeat(62), "]}".repeat(62));
+    g.ok(&format!("setblock 8 150 8 command_block{{Command:'say safe',CustomName:{deep}}}"));
+    // A name using the last available level still fits and must be kept.
+    let fits = format!("{}{{text:'Neighbor',bold:1b}}{}", "{text:'',extra:[".repeat(61), "]}".repeat(61));
+    g.ok(&format!("setblock 9 150 8 command_block{{CustomName:{fits}}}"));
+    let saved = g.world.command_blocks_to_string();
+    let mut g = Game::new();
+    g.world.set_block(P, cb::IMPULSE);
+    g.world.set_block(P + IVec3::X, cb::IMPULSE);
+    g.world.load_command_blocks(&saved);
+    assert_eq!(g.world.command_block(P).unwrap().base.command, "say safe");
+    assert_eq!(g.world.command_block(P).unwrap().base.name(), "@");
+    assert_eq!(g.world.command_block(P + IVec3::X).unwrap().base.name(), "Neighbor");
+}
+
+#[test]
+fn replacing_a_kind_resets_the_entity_but_changing_properties_keeps_it() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 8 repeating_command_block{Command:'say stale',CustomName:'Old',SuccessCount:7,TrackOutput:0b,auto:1b}");
+    let old = g.world.command_block(P).unwrap().clone();
+    g.ok("setblock 8 150 8 repeating_command_block[facing=east,conditional=true]");
+    let turned = g.world.command_block(P).unwrap();
+    assert!(turned.serial.is(old.serial));
+    assert_eq!(turned, &old);
+
+    g.ok("fill 8 150 8 8 150 8 chain_command_block");
+    let chain = g.world.command_block(P).unwrap();
+    assert!(!chain.serial.is(old.serial));
+    assert_eq!(chain, &cb::Entity::new(Kind::Chain));
+    let serial = chain.serial;
+    assert_eq!(g.world.container_signal(P), Some(0));
+    g.ok("setblock 8 150 8 command_block strict");
+    let impulse = g.world.command_block(P).unwrap();
+    assert!(!impulse.serial.is(serial));
+    assert_eq!(impulse, &cb::Entity::new(Kind::Impulse));
+    g.ticks(2);
+    assert!(g.said().is_empty());
+}
+
+#[test]
+fn replacing_the_running_block_leaves_its_store_and_run_on_the_old_entity() {
+    let mut g = Game::new();
+    g.block(
+        P,
+        Kind::Impulse,
+        EAST,
+        false,
+        "execute store result block ~ ~ ~ auto byte 1 run setblock ~ ~ ~ repeating_command_block{Command:'say new'}",
+    );
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    g.tick();
+    let replacement = g.world.command_block(P).unwrap();
+    assert_eq!(replacement.base.command, "say new");
+    assert!(!replacement.auto);
+    assert_eq!(replacement.base.success_count, 0);
+    assert_eq!(replacement.base.last_execution, -1);
+    assert!(replacement.base.last_output.is_none());
+}
+
+#[test]
+fn a_replacement_does_not_inherit_a_tick_already_collected_for_another_kind() {
+    let mut g = Game::new();
+    let q = P + IVec3::X * 2;
+    g.block(P, Kind::Impulse, EAST, false, "setblock 10 150 8 repeating_command_block{Command:'say new',auto:1b}");
+    g.world.set_command_block_auto(P, true);
+    g.block(q, Kind::Impulse, EAST, false, "say old");
+    g.world.set_command_block_auto(q, true);
+    // Both impulses are due together. The first replaces the second
+    // before its turn, and the new repeating block schedules its own tick.
+    g.tick();
+    assert_eq!(g.world.get_block(q), Some(cb::REPEATING));
+    assert!(g.said().is_empty());
+    g.tick();
+    assert_eq!(g.said(), ["[@] new"]);
+}
+
+#[test]
+fn a_repeating_block_cannot_reschedule_its_impulse_replacement() {
+    let mut g = Game::new();
+    g.block(
+        P,
+        Kind::Repeating,
+        EAST,
+        false,
+        "setblock ~ ~ ~ command_block{Command:'say impulse',powered:1b,conditionMet:1b} strict",
+    );
+    g.world.set_command_block_auto(P, true);
+    g.tick();
+    assert_eq!(g.world.get_block(P), Some(cb::IMPULSE));
+    assert!(g.world.command_block(P).unwrap().powered);
+    g.tick();
+    assert!(g.said().is_empty(), "the impulse has had no rising edge");
+}
+
+#[test]
+fn switching_modes_in_the_editor_keeps_the_powered_entity() {
+    let mut g = Game::new();
+    g.ok("setblock 8 150 8 command_block[facing=east]{CustomName:{text:'Keeper',bold:1b},LastOutput:'previous',LastExecution:42L}");
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    let serial = g.world.command_block(P).unwrap().serial;
+    let edit = Edit {
+        command: "say edited".into(),
+        mode: Kind::Repeating,
+        track_output: true,
+        conditional: false,
+        auto: false,
+    };
+    assert!(g.world.apply_command_block_edit(P, &edit));
+    let e = g.world.command_block(P).unwrap();
+    assert!(e.serial.is(serial));
+    assert!(e.powered);
+    assert_eq!(e.base.last_output.as_deref(), Some("previous"));
+    assert_eq!(e.base.last_execution, 42);
+    assert!(g.ok("data get block 8 150 8 CustomName.bold").ends_with("1b"));
+    g.ticks(2);
+    assert_eq!(g.said(), ["[Keeper] edited"; 2]);
 }
 
 /// A command block that clones another over itself: Java's clone puts a

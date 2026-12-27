@@ -334,7 +334,7 @@ fn inhabited_time_goes_to_the_record_and_comes_back() {
 /// from the level file.
 #[test]
 fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
-    use crate::world::command_block::IMPULSE;
+    use crate::world::command_block::{CHAIN, IMPULSE};
     let command = |w: &World, p: IVec3| w.command_block(p).map(|e| e.base.command.clone());
     let dir = temp("command-blocks");
     let mut w = world(&dir, Some(FxHashSet::default()));
@@ -343,6 +343,9 @@ fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
     let p = IVec3::new(40, GROUND + 1, 5);
     assert!(w.set_block(p, IMPULSE));
     w.command_block_mut(p).unwrap().base.set_command("say old");
+    let q = p + IVec3::Z;
+    assert!(w.set_block(q, IMPULSE));
+    w.command_block_mut(q).unwrap().base.set_command("say replaced");
     // The level file is saved with the old block.
     w.save_records(Vec::new());
     let (level, generation) = (w.command_blocks_to_string(), w.save_generation());
@@ -354,6 +357,8 @@ fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
     assert!(w.set_block(p, IMPULSE));
     assert_eq!(command(&w, p).as_deref(), Some(""), "a placed block starts fresh");
     w.command_block_mut(p).unwrap().base.set_command("say new");
+    // A direct change of kind is also a later placement, with no air in between.
+    assert!(w.set_block(q, CHAIN));
     w.unload_test_column(IVec2::new(1, 0));
     w.flush_regions().unwrap();
     drop(w);
@@ -366,6 +371,9 @@ fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
     w.load_test_column(IVec2::new(1, 0), GROUND);
     assert_eq!(w.get_block(p), Some(IMPULSE), "the blocks come from the record");
     assert_eq!(command(&w, p).as_deref(), Some("say new"), "the record's later placement wins");
+    assert_eq!(w.get_block(q), Some(CHAIN));
+    assert_eq!(command(&w, q).as_deref(), Some(""));
+    assert!(w.command_block(q).unwrap().auto);
     // Saved again, the level file keeps it.
     w.save_records(Vec::new());
     let text = w.command_blocks_to_string();

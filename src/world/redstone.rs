@@ -1013,8 +1013,8 @@ impl World {
             return self.crafter_tick(p, b);
         }
         // v1.5 Track 4: `CommandBlock.tick`, run by the command pass.
-        if super::command_block::owns(b.0) {
-            return self.command_block_scheduled_tick(p);
+        if let Some(state) = super::command_block::decode(b) {
+            return self.command_block_scheduled_tick(p, state.kind);
         }
         if self.end_lectern_pulse(p) {
             return;

@@ -1,6 +1,6 @@
 //! v1.5 Track 4 (DEF-03): command blocks (Java 26.3 `CommandBlock`,
-//! `CommandBlockEntity` and `BaseCommandBlock`). Sources and every
-//! difference from Java are in
+//! `CommandBlockEntity` and `BaseCommandBlock`). Original sources and
+//! differences are in
 //! `docs/verification/2026-12-04-v1.5-track-4-command-blocks.md`.
 //!
 //! States 31936–31971 (of Track 4's 31936–31999): `FIRST + kind * 12 +
@@ -20,11 +20,12 @@
 //!
 //! This module is the world's half: states, art, placement, redstone
 //! (`neighborChanged`, `setPlacedBy`) and the scheduled tick. A scheduled
-//! tick only records the block ([`World::take_command_block_ticks`]); the
+//! tick records the position and kind for the command pass. The
 //! command itself runs in `crate::commands::command_block`, which has the
 //! players and levels a command needs, right after the world's tick.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use glam::IVec3;
 use serde_json::{Map, Value, json};
@@ -32,6 +33,7 @@ use serde_json::{Map, Value, json};
 use super::World;
 use super::block::{Block, RenderKind};
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
+use crate::text::Text;
 
 pub const FIRST: u16 = 31936;
 /// Three kinds, six facings, `conditional`.
@@ -351,6 +353,52 @@ fn cart_icon(x: usize, y: usize) -> [u8; 4] {
     c.map_or([0, 0, 0, 0], |c| [c[0], c[1], c[2], 255])
 }
 
+/// Java 26.4.1 `BaseCommandBlock` saves `CustomName` through
+/// `ComponentSerialization.CODEC`. Keep the component for NBT path edits
+/// alongside the styled runs used when a command speaks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomName {
+    component: Arc<Value>,
+    display: Arc<Text>,
+}
+
+impl CustomName {
+    fn load(value: &Value) -> Option<Self> {
+        if let Value::String(s) = value {
+            return Some(s.as_str().into());
+        }
+        // command_blocks_to_string wraps each name in the root, the
+        // blocks list, its entry and the block's tag object.
+        let component = crate::commands::text::item::component_at_depth(value.clone(), 4).ok()?;
+        let display = crate::text::from_json(&component)?;
+        Some(Self { component: Arc::new(component), display: Arc::new(display) })
+    }
+
+    pub(super) fn saved_bytes(&self) -> usize {
+        self.component.as_str().map_or_else(|| self.component.to_string().len(), str::len)
+    }
+}
+
+impl From<String> for CustomName {
+    fn from(name: String) -> Self {
+        Self { display: Arc::new(Text::from(&name)), component: Arc::new(Value::String(name)) }
+    }
+}
+
+impl From<&str> for CustomName {
+    fn from(name: &str) -> Self {
+        name.to_owned().into()
+    }
+}
+
+impl std::ops::Deref for CustomName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.display
+    }
+}
+
 /// Java's `BaseCommandBlock`, which command blocks and command block
 /// minecarts share. Field names follow Java's tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -360,7 +408,7 @@ pub struct Base {
     /// `SuccessCount`: what a comparator reads.
     pub success_count: i32,
     /// `CustomName`: the name commands see (`@` without one).
-    pub custom_name: Option<String>,
+    pub custom_name: Option<CustomName>,
     /// `TrackOutput`.
     pub track_output: bool,
     /// `LastOutput`, as plain text with its `[HH:mm:ss] ` stamp.
@@ -397,12 +445,16 @@ impl Base {
         self.custom_name.as_deref().unwrap_or("@")
     }
 
+    pub(crate) fn display_name(&self) -> Text {
+        self.custom_name.as_ref().map_or_else(|| Text::plain("@"), |name| (*name.display).clone())
+    }
+
     /// `BaseCommandBlock.save`.
     pub fn save(&self, out: &mut Map<String, Value>) {
         out.insert("Command".into(), json!(self.command));
         out.insert("SuccessCount".into(), json!(self.success_count));
         if let Some(name) = &self.custom_name {
-            out.insert("CustomName".into(), json!(name));
+            out.insert("CustomName".into(), (*name.component).clone());
         }
         out.insert("TrackOutput".into(), json!(self.track_output));
         if self.track_output
@@ -425,7 +477,7 @@ impl Base {
         Base {
             command: text("Command").unwrap_or_default().chars().take(MAX_COMMAND).collect(),
             success_count: v["SuccessCount"].as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0),
-            custom_name: text("CustomName"),
+            custom_name: v.get("CustomName").and_then(CustomName::load),
             track_output,
             last_output: if track_output { text("LastOutput") } else { None },
             update_last_execution,
@@ -529,23 +581,25 @@ pub struct CommandBlocks {
     /// the level file still has a removed block's settings: the later
     /// placement's state wins ([`World::load_command_blocks`]).
     pub(in crate::world) placed: BTreeMap<[i32; 3], u64>,
-    fired: Vec<IVec3>,
+    fired: Vec<(IVec3, Kind)>,
 }
 
 impl World {
     pub(super) fn track_command_block(&mut self, p: IVec3, old: Block, new: Block) {
-        let (was, is) = (owns(old.0), owns(new.0));
-        if was && !is {
-            self.command_blocks.map.remove(&p.to_array());
-            self.command_blocks.placed.remove(&p.to_array());
-        } else if is && !was {
-            // v1.6 Track 6 (DEF-03): a placed block gets a new block entity
-            // (`CommandBlock.newBlockEntity`), never settings left at its
-            // position by one removed without its entry (a level file older
-            // than the chunk's blocks, after a crash).
-            let kind = decode(new).map_or(Kind::Impulse, |s| s.kind);
+        // LevelChunk.setBlockState keeps the entity for property changes.
+        // Each command block kind is a distinct block in Java 26.4.1.
+        let kind = decode(new).map(|s| s.kind);
+        if decode(old).map(|s| s.kind) == kind {
+            return;
+        }
+        if let Some(kind) = kind {
+            // A later placement also takes precedence over stale settings
+            // in a level file older than the chunk record after a crash.
             self.command_blocks.map.insert(p.to_array(), Entity::new(kind));
             self.command_blocks.placed.insert(p.to_array(), self.save_generation().saturating_add(1));
+        } else {
+            self.command_blocks.map.remove(&p.to_array());
+            self.command_blocks.placed.remove(&p.to_array());
         }
     }
 
@@ -677,17 +731,22 @@ impl World {
     /// Always Active. `false` when there is no command block at `p`.
     pub fn apply_command_block_edit(&mut self, p: IVec3, edit: &Edit) -> bool {
         let Some(s) = self.get_block(p).and_then(decode) else { return false };
-        self.command_blocks.map.entry(p.to_array()).or_insert_with(|| Entity::new(s.kind));
+        let key = p.to_array();
         let state = encode(State { kind: edit.mode, facing: s.facing, conditional: edit.conditional });
         if state != encode(s) {
+            // handleSetCommandBlock puts the original block entity back
+            // after changing modes, before applying the packet's fields.
+            let original = if s.kind != edit.mode { self.command_blocks.map.remove(&key) } else { None };
             self.set_block_flags(p, state, super::redstone_order::flags::UPDATE_CLIENTS);
-        }
-        if let Some(e) = self.command_blocks.map.get_mut(&p.to_array()) {
-            e.base.set_command(&edit.command);
-            e.base.track_output = edit.track_output;
-            if !edit.track_output {
-                e.base.last_output = None;
+            if let Some(e) = original {
+                self.command_blocks.map.insert(key, e);
             }
+        }
+        let e = self.command_blocks.map.entry(key).or_insert_with(|| Entity::new(edit.mode));
+        e.base.set_command(&edit.command);
+        e.base.track_output = edit.track_output;
+        if !edit.track_output {
+            e.base.last_output = None;
         }
         self.set_command_block_auto(p, edit.auto);
         if s.kind != edit.mode {
@@ -697,16 +756,22 @@ impl World {
     }
 
     /// `CommandBlock.tick`, scheduled: noted for the command pass.
-    pub(super) fn command_block_scheduled_tick(&mut self, p: IVec3) {
+    pub(super) fn command_block_scheduled_tick(&mut self, p: IVec3, kind: Kind) {
         if self.remote || self.command_blocks.fired.len() >= 65_536 {
             return;
         }
-        self.command_blocks.fired.push(p);
+        self.command_blocks.fired.push((p, kind));
     }
 
     /// The command blocks whose scheduled tick fired since the last call,
     /// in tick order.
     pub fn take_command_block_ticks(&mut self) -> Vec<IVec3> {
+        self.take_command_block_ticks_with_kind().into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// The command pass needs the scheduled kind as well as the position.
+    /// A command earlier in that pass can replace another due block.
+    pub(crate) fn take_command_block_ticks_with_kind(&mut self) -> Vec<(IVec3, Kind)> {
         std::mem::take(&mut self.command_blocks.fired)
     }
 
@@ -714,11 +779,11 @@ impl World {
         !self.command_blocks.fired.is_empty()
     }
 
-    /// The rest of `CommandBlock.tick` after its command: a repeating block
-    /// that is powered or Always Active runs again next tick.
+    /// `CommandBlock.tick` reschedules the repeating block after its command.
+    /// A different kind now standing here must not receive that tick.
     pub fn command_block_reschedule(&mut self, p: IVec3) {
-        if let Some(e) = self.command_block(p)
-            && (e.powered || e.auto)
+        if self.get_block(p).and_then(base) == Some(REPEATING)
+            && self.command_blocks.map.get(&p.to_array()).is_some_and(|e| e.powered || e.auto)
         {
             self.schedule_command_block(p);
         }

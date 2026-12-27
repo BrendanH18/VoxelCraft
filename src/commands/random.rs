@@ -2,9 +2,8 @@
 //! range, drawn from the level random or a named random sequence, and the
 //! sequences' resets.
 
-use super::Server;
 use super::reader::{Parse, Range, Reader};
-use super::{Output, Source};
+use super::{Server, Source};
 use crate::loot_data::full_id;
 
 /// A reset's `<seed> [<includeWorldSeed>] [<includeSequenceId>]`.
@@ -84,11 +83,12 @@ impl Server<'_> {
                 };
                 let value = (i64::from(min) + i64::from(drawn)) as i32;
                 if *roll {
-                    let name = match source.entity {
-                        Some(t) => self.name(t),
-                        None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
+                    let mut line = match source.entity {
+                        Some(t) => crate::text::Text::plain(self.name(t)),
+                        None => self.source_display(source),
                     };
-                    self.outputs.push(Output::Broadcast(format!("{name} rolled {value} (from {min} to {max})")));
+                    line.push(&format!(" rolled {value} (from {min} to {max})"), &crate::text::EMPTY);
+                    self.tell_all(line);
                 } else {
                     self.answer(format!("Randomized value: {value}"));
                 }

@@ -515,7 +515,7 @@ struct Outer {
     spent: u64,
     exec: super::function::Exec,
     successes: i32,
-    source_name: Option<String>,
+    source_name: Option<crate::text::Text>,
 }
 
 impl LevelRef<'_> {

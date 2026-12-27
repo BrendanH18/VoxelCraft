@@ -190,7 +190,7 @@ impl Server<'_> {
     pub(super) fn source_display(&self, source: &Source) -> Text {
         match source.entity.filter(|&t| self.exists(t)) {
             Some(t) => self.display_text(t),
-            None => Text::plain(self.source_name.clone().unwrap_or_else(|| "Server".into())),
+            None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
         }
     }
 

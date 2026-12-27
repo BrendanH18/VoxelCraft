@@ -646,7 +646,7 @@ pub struct Server<'a> {
     own_board: crate::scoreboard::Scoreboard,
     /// v1.5 Track 4: the name a command block runs as (`@` or its custom
     /// name), for a source with no entity.
-    source_name: Option<String>,
+    source_name: Option<crate::text::Text>,
     /// `/execute` branches that ended well, for a command block's success
     /// count.
     successes: i32,
