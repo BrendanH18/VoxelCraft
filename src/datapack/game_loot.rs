@@ -84,18 +84,70 @@ fn pack_tables(packs: &super::DataPacks) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+/// The enchantment holder sets used by 26.4.1's built-in loot functions
+/// and equipment predicates.
+const LOOT_ENCHANTMENT_TAGS: [&str; 2] = ["minecraft:on_random_loot", "minecraft:smelts_loot"];
+
+/// On world open Java's TagLoader uses a writable enchantment registry.
+/// A required element creates a holder that must bind at freeze, even
+/// when every table using the tag was replaced. A missing nested tag
+/// creates no such holder. Reload uses the already frozen registry.
+pub(super) fn check_enchantment_holders(packs: &super::DataPacks, problems: &mut Vec<String>) {
+    if packs.is_vanilla() || packs.vanilla_index().is_none() {
+        return;
+    }
+    let tags = packs.tags("tags/enchantment");
+    let mut pending = Vec::from(LOOT_ENCHANTMENT_TAGS);
+    let mut seen = BTreeSet::new();
+    while let Some(tag) = pending.pop() {
+        if !seen.insert(tag) {
+            continue;
+        }
+        let Some(entries) = tags.get(tag) else { continue };
+        for entry in entries {
+            if let Some(child) = entry.id.strip_prefix('#') {
+                pending.push(child);
+            } else if entry.required
+                && loot_data::enchantments::by_id(&entry.id).is_none()
+                && packs.file("enchantment", &entry.id).is_none()
+            {
+                problems.push(format!("Unbound enchantment {} in #{tag}", entry.id));
+                break;
+            }
+        }
+    }
+}
+
 /// v1.10 Track 7: Java 26.4's loot data validation of the packs' tables,
 /// predicates and item modifiers (`loot_data::validate`): each table in
 /// the context its `type` names.
 pub fn validation(packs: &super::DataPacks, registries: &Registries) -> Vec<loot_data::validate::Problem> {
-    let types: std::collections::BTreeMap<String, String> = pack_tables(packs)
-        .into_iter()
+    let tables = pack_tables(packs);
+    let types: std::collections::BTreeMap<String, String> = tables
+        .iter()
         .filter_map(|(id, bytes)| {
-            let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-            Some((loot_data::full_id(&id), v.get("type")?.as_str()?.to_string()))
+            let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+            Some((loot_data::full_id(id), v.get("type")?.as_str()?.to_string()))
         })
         .collect();
-    loot_data::validate::loot_data(registries, &types)
+    let mut issues = loot_data::validate::loot_data(registries, &types);
+    // Java 26.4.1 also decodes the vanilla tables on reload. Their enchantment
+    // options and equipment predicates must bind even in a tag-only pack.
+    if packs.vanilla_index().is_some() {
+        let replaced = |id: &str| tables.iter().any(|(key, _)| key == id);
+        for name in LOOT_ENCHANTMENT_TAGS {
+            if loot_data::enchantments::tag(Some(registries), name).is_none()
+                && let Some(id) = loot_data::builtin::enchantment_tag_user(name, replaced)
+            {
+                issues.push(loot_data::validate::Problem {
+                    path: loot_data::validate::Validator::root("loot_table", &id),
+                    error: true,
+                    text: format!("Unknown enchantment tag: #{name}"),
+                });
+            }
+        }
+    }
+    issues
 }
 
 impl PackLoot {

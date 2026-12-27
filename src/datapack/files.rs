@@ -529,6 +529,7 @@ impl DataPacks {
             .filter(|f| !matches!(*f, "dialog" | "dispense_behavior" | "block_sound_set"))
             .collect();
         self.check_registries(&static_folders, out);
+        super::game_loot::check_enchantment_holders(self, out);
         crate::world::custom_dimension::Catalog::read(self).unwrap_or_else(|e| {
             out.push(e);
             Default::default()
