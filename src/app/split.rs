@@ -878,6 +878,9 @@ impl Game {
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
+        if let Some(age) = bot.view.elder_curse_age(self.client_ticks) {
+            crate::entity::model::build_elder_curse(age as f32 + alpha, forward, verts);
+        }
         if !bot.camera.first_person() && a.session.camera.is_none() {
             let look = crate::entity::model::PlayerAppearance {
                 view: forward,

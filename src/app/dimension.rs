@@ -870,7 +870,7 @@ impl Game {
             self.sky_memory = Default::default();
             self.end_flash = Default::default();
         }
-        self.view.lightmap = Default::default();
+        self.view.reset_level_effects();
         // v1.10 Track 1: the guests left behind are in a background level
         // now; their IDs stay reserved.
         self.refresh_away_ids();

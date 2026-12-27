@@ -452,11 +452,11 @@ impl PlayerSession {
             return ZeroHit::Refused;
         }
         self.sleeping = None;
-        // A push points from the player to its source (`Push::projectile`:
-        // against the projectile's motion), as an arrow's block reads it.
-        if pushes[0].is_some_and(|p| self.shield_faces(DVec3::new(p.x, 0.0, p.z))) {
+        // applyItemBlocking tests one point against the blocker's
+        // reductions for a zero-damage hit, then reports zero.
+        if pushes[0].is_some_and(|p| self.blocked_damage(1., DVec3::new(p.x, 0.0, p.z)) > 0.) {
             self.vitals.blocked_zero_hit(cause);
-            self.report_blocked(cause);
+            self.report_blocked(cause.kind, 0.);
             return ZeroHit::Blocked;
         }
         self.vitals.zero_hit(cause, creative);
@@ -1086,6 +1086,13 @@ impl PlayerSession {
         for hit in entities.spear_dragon_parts(world, eye, look, range, along, block) {
             if self.inventory.get(slot).is_none() {
                 break;
+            }
+            // PiercingWeapon calls stabAttack on each part it reaches.
+            if self.mods.is_on() {
+                let struck = super::mod_events::struck_in_fight(entities, hit, eye);
+                if self.attack_refused(entities, struck, slot) {
+                    continue;
+                }
             }
             entities.strike_as(hit, base + sharpness, self.id, self.mode.is_creative());
             hits = hits.saturating_add(1);

@@ -370,9 +370,6 @@ struct Game {
     /// owner or the pearl is out of this level, saved with each owner's
     /// player data.
     owned_pearls: voxelcraft::entity::saved_projectiles::OwnedPearls,
-    /// v1.0 second gap round R8b: ticks into the elder guardian's curse
-    /// before the host's eyes (`ElderGuardianParticle`), while it shows.
-    elder_curse: Option<u32>,
     /// Shared spawn changed by `/setworldspawn`. A missing level falls back
     /// to the Overworld without overwriting the saved pack key.
     world_spawn: glam::IVec3,
@@ -1895,7 +1892,6 @@ impl Game {
             self.session.expect_hit(cause);
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
-                self.session.report_blocked(cause);
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
@@ -3581,7 +3577,7 @@ impl Game {
         crate::entity::model::build_lectern_books(&self.world, camera, draw, verts);
         self.mobs.table_books.build(&self.world, camera, draw, frozen, verts);
         crate::entity::model::build_spawner_displays(&self.world, camera, frozen, draw, verts);
-        if let Some(age) = self.elder_curse {
+        if let Some(age) = self.view.elder_curse_age(self.client_ticks) {
             crate::entity::model::build_elder_curse(age as f32 + alpha as f32, forward, verts);
         }
         // `extractVisibleEntities`: not while the view is another entity's.

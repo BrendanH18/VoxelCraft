@@ -603,7 +603,6 @@ impl Game {
             credits_seen: root_props.get("credits_seen").is_some_and(|v| v == "1"),
             credits: None,
             owned_pearls: Default::default(),
-            elder_curse: None,
             world_spawn_dimension,
             missing_world_spawn_dimension,
             world_spawn_angle: voxelcraft::session::parse_spawn_angle(

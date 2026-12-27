@@ -27,6 +27,82 @@ fn popping(guest: &Game) -> Vec<usize> {
     (0..10).filter(|&i| guest.view.pops.ticks[i] > 0).collect()
 }
 
+/// Acknowledging the press still leaves two locally sampled ticks to
+/// replay. Receiving the same acknowledgement again costs no use time.
+fn replay_held_item(item: Item) {
+    use voxelcraft::content::{bundle::BUNDLE, goat_horn};
+    let (dir, mut host, mut guest) = pair(&format!("view-hold-{}", item.name()));
+    session(&mut host).inventory.slots[0] = Some(Stack::new(item, 1));
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.right_held = true;
+    guest.tick_lan_client();
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    guest.tick_lan_client();
+    guest.tick_lan_client();
+    let check = |guest: &Game, ticks| {
+        if item == Item::GOAT_HORN {
+            assert_eq!(guest.lan.horn_cooldown, goat_horn::USE_TICKS - ticks);
+            assert_eq!(guest.lan.predicted_horn, Some((0, ticks)));
+        } else {
+            assert_eq!(guest.lan.predicted_bundle, Some((0, ticks)));
+        }
+        for (_, sampled) in &guest.lan.predictions {
+            assert_eq!(
+                (sampled.horn, sampled.bundle, sampled.eating),
+                (item == Item::GOAT_HORN, item == BUNDLE, false)
+            );
+        }
+    };
+    check(&guest, 2);
+    for _ in 0..3 {
+        send(&mut host, &mut guest);
+        assert_eq!(guest.lan.predictions.len(), 2);
+        check(&guest, 2);
+    }
+    guest.tick_lan_client();
+    check(&guest, 3);
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn replaying_a_hold_does_not_tick_the_horn_or_its_cooldown_again() {
+    replay_held_item(Item::GOAT_HORN);
+}
+
+#[test]
+fn replaying_a_hold_does_not_tick_the_bundle_again() {
+    replay_held_item(voxelcraft::content::bundle::BUNDLE);
+}
+
+#[test]
+fn replay_still_rechecks_eating_against_the_hosts_hunger() {
+    let (dir, mut host, mut guest) = pair("view-eating-replay");
+    let s = session(&mut host);
+    s.set_mode(GameMode::Survival);
+    s.inventory.slots[0] = Some(Stack::new(Item::BREAD, 1));
+    s.vitals.hunger.food = 8.;
+    settle(&mut host, &mut guest);
+    guest.mouse_grabbed = true;
+    guest.body.right_held = true;
+    guest.tick_lan_client();
+    settle(&mut host, &mut guest);
+    host.drive_lan(0.05);
+    guest.tick_lan_client();
+    assert_eq!(guest.lan.predicted_eating, Some(0));
+    for (food, eating) in [(20., false), (8., true)] {
+        session(&mut host).vitals.hunger.food = food;
+        send(&mut host, &mut guest);
+        assert_eq!(guest.lan.predictions.len(), 1);
+        assert_eq!(guest.lan.predicted_eating, eating.then_some(0));
+        assert_eq!(guest.lan.predictions[0].1.eating, eating);
+    }
+    drop((host, guest));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Java's client is sent the whole inventory and no entity event when it
 /// joins or arrives in a level (`initializeContents`): nothing pops, and a
 /// totem used before doesn't spin up. What comes after does both.

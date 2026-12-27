@@ -1799,9 +1799,6 @@ impl Agent {
         self.session.expect_hit(cause);
         let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
         self.session.shield_sounds(hit, entities);
-        if hit.blocked {
-            self.session.report_blocked(cause);
-        }
         hit.blocked.then_some(hit.left)
     }
 
@@ -1858,9 +1855,9 @@ impl Agent {
         }
     }
 
-    /// A warden's sonic boom (`SonicBoom.tick`): armor and enchantments don't
-    /// reduce it, a shield raised toward the warden at `from` stops it, and it
-    /// pushes by `push` (blocks per tick, before knockback resistance).
+    /// A warden's sonic boom (`SonicBoom.tick`) bypasses armor, enchantments
+    /// and ordinary shields. A custom blocker facing the warden at `from`
+    /// can still stop it. `push` is in blocks per tick before resistance.
     pub fn hurt_sonic_boom(&mut self, damage: f32, push: DVec3, from: DVec3, entities: &mut Entities) -> f32 {
         let left = self.shielded(damage, Cause::SONIC_BOOM, from - self.session.player.pos, entities);
         if left.is_some_and(|left| left <= 0.0) {

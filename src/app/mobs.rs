@@ -562,6 +562,40 @@ impl Game {
         }
     }
 
+    /// MobEffectUtil.addEffectToPlayersAround selects who receives both
+    /// Mining Fatigue and the elder's private game event. A potion with
+    /// the same effect and duration doesn't carry that event.
+    fn elder_guardian_curse(&mut self, player: PlayerId, silent: bool) {
+        use voxelcraft::simulation::effects::Effect::MiningFatigue;
+        let apply = |s: &mut voxelcraft::session::PlayerSession| {
+            let held = s.vitals.effects.get(MiningFatigue);
+            if !s.mode.is_survival() || held.is_some_and(|a| a.amplifier >= 2 && !a.ends_within(1199)) {
+                return false;
+            }
+            s.vitals.apply_effect(MiningFatigue, 2, 6000);
+            true
+        };
+        if player == PlayerId::HOST {
+            if apply(&mut self.session) {
+                self.view.show_elder_curse(self.client_ticks, &mut self.audio, self.session.player.pos, !silent);
+            }
+            return;
+        }
+        let local = self.followed_here().any(|(_, b)| b.id == player);
+        let Some((name, bot)) = self.agents.players.iter_mut().find(|(_, b)| b.id == player) else { return };
+        if !apply(&mut bot.agent.session) {
+            return;
+        }
+        if local {
+            bot.view.show_elder_curse(self.client_ticks, &mut self.audio, bot.agent.session.player.pos, !silent);
+        }
+        if bot.lan_guest
+            && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str()))
+        {
+            peer.elder_curse = Some((self.dimension, !silent));
+        }
+    }
+
     pub(super) fn update_mobs(&mut self, dt: f64) {
         // Entities leave the level with their chunk and return when it loads.
         self.mobs.entities.sync_chunk_entities(&mut self.world);
@@ -913,8 +947,8 @@ impl Game {
                     }
                 }
                 EntityEvent::PlayerSonicBoom { player: PlayerId::HOST, damage, push, from } => {
-                    // `SonicBoom.tick`: unarmoured, unenchanted damage that a
-                    // raised shield facing the warden still stops, then the push.
+                    // Sonic booms bypass ordinary shields. Custom blockers
+                    // still check the direction and their own damage types.
                     let damage = self.difficulty.mob_damage(damage);
                     let toward = from - self.session.player.pos;
                     let slot = self.body.actions.selected;
@@ -1099,22 +1133,12 @@ impl Game {
                         }
                     }
                 }
+                EntityEvent::ElderGuardianCurse { player, silent } => self.elder_guardian_curse(player, silent),
                 EntityEvent::PlayerEffect { player: PlayerId::HOST, effect, amplifier, ticks } => {
-                    if arrow_effects.allows()
-                        && self.session.mode.is_survival()
-                        && !elder_curse_held(&self.session.vitals.effects, effect, amplifier, ticks)
-                    {
+                    if arrow_effects.allows() && self.session.mode.is_survival() {
                         let damage = self.session.vitals.apply_effect(effect, amplifier, ticks);
                         if damage > 0.0 {
                             self.damage_player(damage, Cause::MAGIC);
-                        }
-                        // R8b: the elder's pulse shows its curse
-                        // (`GUARDIAN_ELDER_EFFECT` to each player it fatigued).
-                        if is_elder_curse(effect, amplifier, ticks) {
-                            self.elder_curse = Some(0);
-                            // R8c: with its sound at the player.
-                            let at = self.session.player.pos;
-                            self.audio.play_event(voxelcraft::event_cues::Cue::ElderGuardianCurse, Some(at), None);
                         }
                     }
                 }
@@ -1122,7 +1146,6 @@ impl Game {
                     if arrow_effects.allows()
                         && let Some(bot) = self.agents.by_id_mut(player)
                         && bot.agent.session.mode.is_survival()
-                        && !elder_curse_held(&bot.agent.session.vitals.effects, effect, amplifier, ticks)
                     {
                         let damage = bot.agent.session.vitals.apply_effect(effect, amplifier, ticks);
                         if damage > 0.0 {
@@ -2386,26 +2409,4 @@ impl Game {
         let beam = Some(crate::entity::dragon::RESPAWN_BEAM);
         self.mobs.entities.crystals.spawn(p.crystal(), beam, true, true);
     }
-}
-
-/// R8b: the elder guardian's pulse (Mining Fatigue III for 6000 ticks), the
-/// only source of that exact effect.
-fn is_elder_curse(effect: voxelcraft::simulation::effects::Effect, amplifier: u8, ticks: u32) -> bool {
-    effect == voxelcraft::simulation::effects::Effect::MiningFatigue && amplifier == 2 && ticks == 6000
-}
-
-/// v0.16 Track F: `MobEffectUtil.addEffectToPlayersAround` as the elder
-/// guardian calls it (Mining Fatigue III for 6000 ticks, display limit
-/// 1200) skips a player whose Mining Fatigue is already at least III with
-/// more than 1199 ticks left. The elder's pulse is the only source of that
-/// exact effect.
-fn elder_curse_held(
-    effects: &voxelcraft::simulation::effects::Effects,
-    effect: voxelcraft::simulation::effects::Effect,
-    amplifier: u8,
-    ticks: u32,
-) -> bool {
-    use voxelcraft::simulation::effects::Effect;
-    is_elder_curse(effect, amplifier, ticks)
-        && effects.get(Effect::MiningFatigue).is_some_and(|a| a.amplifier >= 2 && a.ticks > 1199)
 }

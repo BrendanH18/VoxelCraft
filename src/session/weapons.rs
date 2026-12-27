@@ -26,8 +26,8 @@ pub(super) struct State {
     using: Option<(usize, u32)>,
     /// Riptide's auto spin attack.
     spin: Option<Spin>,
-    /// `recentKineticEnemies`: mob uid and the tick it was last stabbed.
-    stabbed: Vec<(u32, u64)>,
+    /// `recentKineticEnemies`: living entity and tick of last contact.
+    stabbed: Vec<(KineticTarget, u64)>,
     /// Interactions are not living targets. Use their UUID so removing a
     /// box and reusing its index never transfers this charge's cooldown.
     stabbed_boxes: rustc_hash::FxHashMap<crate::entity::holder::Uuid, u64>,
@@ -39,6 +39,30 @@ pub(super) struct State {
     last_feedback: u64,
     /// v1.1 Track 3: this tick's charge reach, for the other players.
     charge_reach: Option<super::combat::ChargeReach>,
+}
+
+/// Stable within a charge, even when the entity lists change order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KineticTarget {
+    Mob(u32),
+    Player(PlayerId),
+    Dragon,
+    WildDragon(u32),
+}
+
+impl State {
+    /// KineticWeapon remembers contact before checking speed or attacking.
+    fn remember_contact(&mut self, target: KineticTarget, cooldown: u32) -> bool {
+        if let Some((_, tick)) = self.stabbed.iter_mut().find(|(seen, _)| *seen == target) {
+            if self.clock - *tick < u64::from(cooldown) {
+                return false;
+            }
+            *tick = self.clock;
+        } else {
+            self.stabbed.push((target, self.clock));
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -198,13 +222,9 @@ impl PlayerSession {
             });
         for i in targets {
             let Some(m) = entities.mobs.get(i) else { continue };
-            let uid = m.uid;
-            if self.weapons.stabbed.iter().any(|&(u, at)| u == uid && clock - at < u64::from(kinetic.contact_cooldown))
-            {
+            if !self.weapons.remember_contact(KineticTarget::Mob(m.uid), kinetic.contact_cooldown) {
                 continue;
             }
-            self.weapons.stabbed.retain(|&(u, _)| u != uid);
-            self.weapons.stabbed.push((uid, clock));
             let target_along = look.dot(m.vel);
             let Some(contact) = kinetic.contact(used, along, target_along, 1.0, true) else { continue };
             // v1.13 Track 5: a mod can spare it from this contact.
@@ -231,22 +251,29 @@ impl PlayerSession {
                 }
             }
         }
-        // v1.0 gap Track 2d: the dragon's parts, remembered for the contact
-        // cooldown as the mobs are; a contact that hurts or knocks back lands.
+        // KineticWeapon.damageEntities resolves a part to the living
+        // parent before checking contact, speed or calling stabAttack.
+        // EnderDragon.hurtServer treats a hit on the parent as a body hit.
+        use crate::entity::dragon::{Hit, Part};
         let sharpness = crate::enchant::damage_bonus(stack.active_enchants(), crate::enchant::Creature::Other);
         for hit in entities.spear_dragon_parts(world, eye, look, range, along / TICK_RATE, block) {
-            let key = dragon_key(hit);
-            if self.weapons.stabbed.iter().any(|&(u, at)| u == key && clock - at < u64::from(kinetic.contact_cooldown))
-            {
+            let (target, body) = match hit {
+                Hit::Dragon(_) => (KineticTarget::Dragon, Hit::Dragon(Part::Body)),
+                Hit::Wild(id, _) => (KineticTarget::WildDragon(id), Hit::Wild(id, Part::Body)),
+                Hit::Crystal(_) => continue,
+            };
+            if !self.weapons.remember_contact(target, kinetic.contact_cooldown) {
                 continue;
             }
-            self.weapons.stabbed.retain(|&(u, _)| u != key);
-            self.weapons.stabbed.push((key, clock));
-            let Some(contact) = kinetic.contact(used, along, 0.0, 1.0, true) else { continue };
-            if contact.damage {
-                entities.strike_as(hit, contact.amount + sharpness, self.id, self.mode.is_creative());
+            let Some((key, dragon)) = entities.dragon_parent(hit) else { continue };
+            let speed = look.dot(dragon.pos - dragon.previous_pos) * TICK_RATE;
+            let Some(contact) = kinetic.contact(used, along, speed, 1.0, true) else { continue };
+            if self.attack_refused(entities, super::mod_events::Struck::Entity(key), slot) {
+                continue;
             }
-            if contact.damage || contact.knockback {
+            let hurt = contact.damage
+                && entities.strike_as(body, contact.amount + sharpness, self.id, self.mode.is_creative());
+            if hurt || contact.knockback {
                 affected = affected.saturating_add(1);
                 self.after_stab(slot, contact.knockback);
             }
@@ -265,11 +292,9 @@ impl PlayerSession {
         if affected == 0 {
             return None;
         }
-        // `KineticWeapon.damageEntities`: the living entities stabbed in this
-        // charge (mobs count up from 1, players sit at `0x9000_0000`; the
-        // dragon's parts and crystals aren't living).
-        let living = |&&(key, _): &&(u32, u64)| key < 0x7000_0000 || key >> 28 == 9;
-        let count = self.weapons.stabbed.iter().filter(living).count() as u32;
+        // Only living parents are in this list. Interaction boxes have
+        // their own cooldown map.
+        let count = self.weapons.stabbed.len() as u32;
         self.record(super::events::Fact { count, ..Trigger::SpearMobs.fact() });
         // `onKineticHit`: the hit sound at most every 10 ticks.
         let feedback = clock.saturating_sub(self.weapons.last_feedback) > 10;
@@ -368,13 +393,9 @@ impl PlayerSession {
         motion: DVec3,
     ) -> Option<super::combat::ChargeStab> {
         let kinetic = spear::kinetic(weapons::spear_tier(reach.held.item)?);
-        let key = player_key(target);
-        let clock = self.weapons.clock;
-        if self.weapons.stabbed.iter().any(|&(u, at)| u == key && clock - at < u64::from(kinetic.contact_cooldown)) {
+        if !self.weapons.remember_contact(KineticTarget::Player(target), kinetic.contact_cooldown) {
             return None;
         }
-        self.weapons.stabbed.retain(|&(u, _)| u != key);
-        self.weapons.stabbed.push((key, clock));
         let contact = kinetic.contact(reach.used, reach.along, reach.look.dot(motion), 1.0, true)?;
         let magic = crate::enchant::damage_bonus(reach.held.active_enchants(), crate::enchant::Creature::Other);
         let fire = crate::mining::weapon_extras(Some(reach.held)).1;
@@ -638,31 +659,6 @@ impl PlayerSession {
             self.vitals.hunger.exhaust(spear::lunge_exhaustion(level));
         }
         Some(level)
-    }
-}
-
-/// v1.1 Track 3: another player's key in the charge's stabbed list, between
-/// the mobs' uids (from 1 up) and the crystals' and dragon parts' (from
-/// half the range up).
-fn player_key(player: PlayerId) -> u32 {
-    0x9000_0000 | (player.0 & 0x0FFF_FFFF)
-}
-
-/// v1.0 gap Track 2d: a dragon part's key in the charge's stabbed list
-/// (mob uids count up from 1; parts take the top of the range).
-fn dragon_key(hit: crate::entity::dragon::Hit) -> u32 {
-    use crate::entity::dragon::{Hit, Part};
-    let index = |part: Part| match part {
-        Part::Head => 0,
-        Part::Neck => 1,
-        Part::Body => 2,
-        Part::Tail(n) => 3 + u32::from(n),
-        Part::Wing(n) => 6 + u32::from(n),
-    };
-    match hit {
-        Hit::Dragon(part) => u32::MAX - index(part),
-        Hit::Wild(id, part) => u32::MAX - 16 - (id.wrapping_mul(16) + index(part)),
-        Hit::Crystal(id) => u32::MAX / 2 - id,
     }
 }
 
@@ -950,6 +946,43 @@ mod tests {
             s.tick_progress(&w, &e);
             let id = crate::advancement::by_key("adventure/spear_many_mobs").unwrap();
             assert_eq!(s.advancements.is_done(id), n == 5);
+        }
+    }
+
+    #[test]
+    fn a_charge_uses_the_dragons_motion_and_stabs_its_body_once() {
+        use crate::entity::dragon::{Fight, MAX_HEALTH};
+        use crate::session::events::{PlayerEvent, Trigger};
+
+        let w = world();
+        for wild in [false, true] {
+            let mut e = Entities::new(5);
+            let mut s = session(Stack::new(weapons::spear(Tier::Wood), 1));
+            // Both head and neck intersect the ray. The player stands
+            // still while the dragon flies towards the point at 6 m/s.
+            let pos = s.player.pos + DVec3::new(10., 2., 0.);
+            e.wild_dragons.spawn(pos, -90.);
+            e.wild_dragons.dragons[0].dragon.previous_pos = pos + DVec3::X * 0.3;
+            if !wild {
+                let mut fight = Fight::new(&crate::world::end::EndGen::new(5));
+                fight.dragon = Some(e.wild_dragons.dragons.pop().unwrap().dragon);
+                e.fight = Some(fight);
+            }
+            s.start_draw(0, &w, &mut e).unwrap();
+            let hits = (0..18).filter(|_| s.tick_draw(0, true, &w, &mut e).is_some()).count();
+            assert_eq!(hits, 1);
+            let dragon = match &e.fight {
+                Some(fight) => fight.dragon.as_ref().unwrap(),
+                None => &e.wild_dragons.dragons[0].dragon,
+            };
+            // Five damage on the parent goes through the body reduction.
+            assert_eq!(dragon.health, MAX_HEALTH - (5. / 4. + 1.));
+            assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+            assert!(
+                s.events
+                    .iter()
+                    .any(|e| matches!(e, PlayerEvent::Trigger(f) if f.trigger == Trigger::SpearMobs && f.count == 1))
+            );
         }
     }
 

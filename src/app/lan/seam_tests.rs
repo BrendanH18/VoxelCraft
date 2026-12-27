@@ -65,6 +65,151 @@ fn a_guest_resolves_a_distant_horn_with_its_own_pack() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The kill screen has its own message. This checks only the system chat
+/// sent by ServerPlayer.die and PlayerList.broadcastSystemToTeam.
+#[test]
+fn a_team_death_message_goes_to_the_other_teammates() {
+    let (dir, mut host, mut alex) = desktop("team-death");
+    let mut bo = join(&dir, &mut host, "Bo");
+    for command in ["team add red", "team join red Host", "team join red Alex"] {
+        host.run_console_command(command);
+    }
+    for (rule, victim, recipients) in [
+        ("hideForOtherTeams", GUEST, [true, false, false]),
+        ("hideForOtherTeams", "Host", [false, true, false]),
+        ("hideForOwnTeam", GUEST, [false, false, true]),
+        ("never", GUEST, [false; 3]),
+        ("always", GUEST, [true; 3]),
+    ] {
+        host.run_console_command(&format!("team modify red deathMessageVisibility {rule}"));
+        let marker = format!("fell-{victim}-{rule}");
+        host.announce_death(victim, &format!("{victim} {marker}"));
+        settle(&mut host, &mut alex);
+        pump(&mut host, &mut bo, |g| g.lan.ready && g.day_time == alex.day_time);
+        let received = [&host, &alex, &bo].map(|g| g.console.lines.iter().any(|line| line.as_str().contains(&marker)));
+        assert_eq!(received, recipients, "{marker}");
+    }
+    drop((host, alex, bo));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_elder_guardian_curses_each_affected_view_once() {
+    use crate::app::dimension::Arrival;
+    use crate::entity::{flags::Flag, model::CURSE_TICKS};
+    use voxelcraft::event_cues::Cue;
+    use voxelcraft::simulation::difficulty::Difficulty;
+    use voxelcraft::simulation::effects::Effect::MiningFatigue;
+
+    let (dir, mut host, mut guest) = desktop("elder-guardian");
+    let mut bo = join(&dir, &mut host, "Bo");
+    host.world.load_test_column(glam::IVec2::ZERO, 63);
+    let at = DVec3::new(8.5, 64., 8.5);
+    host.world.set_simulation_players([at]);
+    host.difficulty = Difficulty::Normal;
+    host.session.player.pos = at;
+    host.virtual_pad("play");
+    for (name, offset) in [(GUEST, 2.), ("Player2", 4.), ("Bo", 6.)] {
+        let agent = &mut host.agents.players.get_mut(name).unwrap().agent;
+        agent.set_mode(GameMode::Survival);
+        agent.session.player.pos = at + DVec3::X * offset;
+    }
+    host.session.set_mode(GameMode::Survival);
+    host.session.vitals.apply_effect(MiningFatigue, 2, 1200);
+    let other = &mut host.agents.players.get_mut("Bo").unwrap().agent.session;
+    other.vitals.apply_effect(MiningFatigue, 3, voxelcraft::simulation::effects::INFINITE);
+    host.sync_listeners();
+    send(&mut host, &mut guest);
+    pump(&mut host, &mut bo, |g| g.lan.ready && g.day_time == guest.day_time);
+    let local = Ear::new(&mut host.audio, None);
+    let remote = Ear::new(&mut guest.audio, None);
+    let bystander = Ear::new(&mut bo.audio, None);
+    let curses = |ear: &Ear| {
+        ear.heard()
+            .into_iter()
+            .filter(|s| s.sound == Some(Sound::Event(Cue::ElderGuardianCurse)))
+            .map(|s| s.pos)
+            .collect::<Vec<_>>()
+    };
+    host.mobs.entities.spawn(MobKind::ElderGuardian, at + DVec3::Z * 4.);
+    host.mobs.entities.ensure_mob_ids();
+    let pulse = |host: &mut Game| {
+        let m = host.mobs.entities.mobs.iter_mut().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+        // Guardian goals run before the walk animation advances tick_count.
+        m.tick_count = 1200 - m.uid % 1200;
+        m.persistent = true;
+        host.update_mobs(0.05);
+        let m = host.mobs.entities.mobs.iter().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+        assert_eq!((m.tick_count + m.uid) % 1200, 1);
+    };
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    pump(&mut host, &mut bo, |g| g.day_time == guest.day_time);
+    let seat = &host.agents.players["Player2"].agent.session;
+    for s in [seat, &host.agents.players[GUEST].agent.session, &guest.session] {
+        let active = s.vitals.effects.get(MiningFatigue).unwrap_or_else(|| panic!("missing fatigue on {:?}", s.id));
+        assert_eq!((active.amplifier, active.ticks), (2, 6000));
+    }
+    assert_eq!(
+        (curses(&local), curses(&remote), curses(&bystander)),
+        (
+            vec![Some(seat.player.pos.as_vec3().to_array())],
+            vec![Some(guest.session.player.pos.as_vec3().to_array())],
+            vec![]
+        ),
+    );
+    let seat_age = |g: &Game| g.agents.players["Player2"].view.elder_curse_age(g.client_ticks);
+    let age = |g: &Game| g.view.elder_curse_age(g.client_ticks);
+    assert_eq!((age(&host), seat_age(&host), age(&guest), age(&bo)), (None, Some(0), Some(0), None));
+    // Another pulse and snapshot must not restart the image or sound.
+    host.client_ticks += u64::from(CURSE_TICKS - 1);
+    guest.client_ticks += u64::from(CURSE_TICKS - 1);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert!(curses(&remote).is_empty() && curses(&local).is_empty());
+    assert_eq!(seat_age(&host), Some(CURSE_TICKS - 1));
+    assert_eq!(age(&guest), Some(CURSE_TICKS - 1));
+    host.client_ticks += 1;
+    guest.client_ticks += 1;
+    assert_eq!((seat_age(&host), age(&guest)), (None, None));
+
+    // At 1199 ticks the host becomes eligible. Alex is close enough
+    // to hear a world sound, but this event is for the host alone.
+    host.session.vitals.effects.remove(MiningFatigue);
+    host.session.vitals.apply_effect(MiningFatigue, 2, 1199);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert_eq!((age(&host), seat_age(&host), age(&guest)), (Some(0), None, None));
+    assert_eq!(curses(&local), [Some(at.as_vec3().to_array())]);
+    assert!(curses(&remote).is_empty());
+
+    // An elder marked Silent still sends the particle to its target.
+    let m = host.mobs.entities.mobs.iter_mut().find(|m| m.kind == MobKind::ElderGuardian).unwrap();
+    m.flags.set(Flag::Silent, true);
+    alex(&mut host).vitals.effects.remove(MiningFatigue);
+    pulse(&mut host);
+    send(&mut host, &mut guest);
+    assert_eq!(age(&guest), Some(0));
+    assert!(curses(&remote).is_empty() && curses(&local).is_empty());
+
+    // A change of level clears the old image and drops an event still
+    // waiting for its first snapshot in the level the guest left.
+    alex(&mut host).vitals.effects.remove(MiningFatigue);
+    pulse(&mut host);
+    let i = host.open_level(Dimension::End);
+    host.levels[i].world.load_test_column(glam::IVec2::ZERO, 63);
+    host.depart_player(GUEST, Dimension::End, TripRoute::At { pos: at });
+    host.resolve_player_trips();
+    send(&mut host, &mut guest);
+    assert_eq!(guest.dimension, Dimension::End);
+    assert_eq!(age(&guest), None);
+    assert_eq!(age(&host), Some(0));
+    assert!(host.switch_dimension(Dimension::End, Arrival::Command { pos: at }));
+    assert_eq!(age(&host), None);
+    drop((host, guest, bo));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Each guest hears the other from the moving replica, even in a level
 /// where the host has no view. Joining them adds the host's own footsteps.
 #[test]
@@ -439,7 +584,8 @@ fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
     // 11.5 before difficulty, 6.75 on Easy.
     let s = &host.agents.players[GUEST].agent.session;
     assert_eq!(s.vitals.health, 20.0);
-    assert_eq!(s.vitals.kill_credit(), None);
+    // resolveMobResponsibleForDamage credits even a fully blocked hit.
+    assert_eq!(s.vitals.kill_credit(), attacker);
     assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 68);
     assert_eq!(s.inventory.get(3).unwrap().damage, 7);
     assert_eq!(s.player.vel, push, "blocking still takes the blast push, once");
@@ -454,7 +600,15 @@ fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
     assert_eq!(guest.session.vitals.health, 20.0);
     assert_eq!(guest.session.inventory.get(3).unwrap().damage, 7);
 
+    // The same tick's second full block cannot advance the statistic.
+    host.explode(center, 1.0, Cause::TNT, false);
+    assert_eq!(session(&host, GUEST).stats.get(Custom::DamageBlockedByShield), 68);
+    let finish_cooldowns = |host: &mut Game| {
+        host.session.vitals.tick(0.5, &Default::default(), false);
+        alex(host).vitals.tick(0.5, &Default::default(), false);
+    };
     // At the edge there's one point of damage and no impulse to infer a direction from.
+    finish_cooldowns(&mut host);
     host.explode(center, 1.0, Cause::TNT, false);
     let s = session(&host, GUEST);
     assert_eq!(s.vitals.health, 20.0);
@@ -462,6 +616,7 @@ fn a_blast_checks_the_host_and_guest_shields_from_each_players_side() {
     assert_eq!(s.player.vel, push);
 
     // Now both face west. Alex takes the full hit from behind, the host blocks.
+    finish_cooldowns(&mut host);
     host.session.player.yaw = std::f32::consts::PI;
     alex(&mut host).player.yaw = std::f32::consts::PI;
     host.explode(center, 2.0, Cause::TNT.by(attacker), false);

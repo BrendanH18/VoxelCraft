@@ -41,6 +41,85 @@ fn raise(s: &mut PlayerSession, ticks: u32) {
     }
 }
 
+fn reported_blocks(s: &PlayerSession) -> Vec<Blow> {
+    use crate::session::events::PlayerEvent;
+    s.events
+        .iter()
+        .filter_map(|event| match event {
+            PlayerEvent::Trigger(f) if f.trigger == Trigger::EntityHurtPlayer => f.blow,
+            _ => None,
+        })
+        .collect()
+}
+
+/// LivingEntity.hurtServer reports a block to ENTITY_HURT_PLAYER with
+/// the original hit. A sonic boom bypasses the default shield's damage
+/// tag, but a custom blocks_attacks item can intercept it.
+#[test]
+fn an_intercepted_sting_or_boom_reports_the_actual_block_once() {
+    let shield = Stack::new(Item::SHIELD, 1);
+    let custom = crate::agent::item_argument::parse("stick[blocks_attacks={}]").unwrap();
+    let partial =
+        crate::agent::item_argument::parse("stick[blocks_attacks={damage_reductions:[{base:0,factor:0.5}]}]").unwrap();
+    for (cause, raised, toward, left) in [
+        (Cause::BEE_STING, shield, DVec3::X, Some(0.)),
+        (Cause::BEE_STING, shield, DVec3::NEG_X, None),
+        (Cause::SONIC_BOOM, shield, DVec3::X, None),
+        (Cause::SONIC_BOOM, custom, DVec3::X, Some(0.)),
+        (Cause::SONIC_BOOM, partial, DVec3::X, Some(2.5)),
+    ] {
+        let mut s = session();
+        s.inventory.slots[0] = Some(raised);
+        raise(&mut s, SHIELD_DELAY);
+        s.expect_hit(cause);
+        let hit = s.shield_intercept(0, 5., toward);
+        assert_eq!(hit.blocked.then_some(hit.left), left, "{cause}");
+        assert_eq!(s.vitals.cooling_down(), hit.stopped().then_some(0.), "{cause}");
+        assert_eq!(s.vitals.hits_landed(), 0);
+        let reports = reported_blocks(&s);
+        assert_eq!(reports.len(), usize::from(hit.blocked), "{cause}");
+        if hit.blocked {
+            assert!(reports[0].blocked);
+            assert_eq!(reports[0].damage, cause.kind.id());
+            assert_eq!(reports[0].dealt, 5.);
+        }
+    }
+}
+
+#[test]
+fn only_a_block_whose_remainder_passes_the_hurt_cooldown_is_reported() {
+    let mut s = session();
+    s.inventory.slots[0] = Some(
+        crate::agent::item_argument::parse("stick[blocks_attacks={damage_reductions:[{base:0,factor:0.5}]}]").unwrap(),
+    );
+    raise(&mut s, SHIELD_DELAY);
+    s.vitals.damage(2., Cause::BEE_STING, false);
+    for amount in [4., 6.] {
+        s.expect_hit(Cause::ARROW);
+        assert!(s.shield_intercept(0, amount, DVec3::X).blocked);
+    }
+    let reports = reported_blocks(&s);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].dealt, 6.);
+    assert_eq!(s.stats.get(crate::session::stats::Custom::DamageBlockedByShield), 30);
+}
+
+#[test]
+fn a_zero_damage_projectile_must_still_match_the_blockers_damage_types() {
+    use crate::session::combat::ZeroHit;
+    for (kind, expected) in [("arrow", ZeroHit::Landed), ("thrown", ZeroHit::Blocked)] {
+        let mut s = session();
+        let item = format!(r#"stick[blocks_attacks={{damage_reductions:[{{type:"{kind}",base:0,factor:1}}]}}]"#);
+        s.inventory.slots[0] = Some(crate::agent::item_argument::parse(&item).unwrap());
+        raise(&mut s, SHIELD_DELAY);
+        let pushes = [Some(knockback::Push::projectile(DVec3::NEG_X)), None];
+        assert_eq!(s.zero_hit(Cause::PLAYER_THROWN, pushes, &mut || 0.5), expected);
+        let reports = reported_blocks(&s);
+        assert_eq!(reports.len(), usize::from(expected == ZeroHit::Blocked));
+        assert!(reports.iter().all(|r| r.blocked && r.dealt == 0.));
+    }
+}
+
 #[test]
 fn the_shield_is_a_craftable_336_use_wooden_item_repaired_with_planks() {
     assert_eq!(Item::SHIELD.name(), "shield");

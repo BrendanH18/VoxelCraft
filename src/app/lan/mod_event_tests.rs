@@ -814,6 +814,73 @@ fn a_spear_is_an_attack_on_each_mob_it_reaches() {
     }
 }
 
+/// PiercingWeapon jabs at the two pickable parts in the ray. A
+/// KineticWeapon charge first resolves both to their one living parent.
+#[test]
+fn a_spear_asks_mods_before_attacking_a_dragon() {
+    use voxelcraft::entity::{
+        dragon::{Fight, MAX_HEALTH},
+        holder::Uuid,
+    };
+    let events = json!({"events": ["before.player.attack", "player.attack"]});
+    for refused in [false, true] {
+        let mut p = Play::new("spear-dragon", events.clone(), if refused { &["before.player.attack"] } else { &[] });
+        for (who, charge) in EVERYONE.into_iter().flat_map(|who| [(who, false), (who, true)]) {
+            for in_fight in [true, false] {
+                p.stand(who);
+                p.give(who, Stack::new(voxelcraft::weapons::spear(Tier::Wood), 1));
+                let at = p.feet(who) + DVec3::new(0., 2., -10.);
+                p.look(who, p.feet(who) + DVec3::new(0., 1.62, -3.));
+                p.tick(25);
+                p.settle();
+                if charge {
+                    p.button(who, false, true);
+                    p.tick(17);
+                    p.session(who).player.vel = DVec3::NEG_Z * 10.;
+                }
+                let uuid = Uuid(1234);
+                let wild = &mut p.host.mobs.entities.wild_dragons;
+                wild.spawn(at, 180.);
+                wild.dragons[0].dragon.uuid = uuid;
+                if in_fight {
+                    let mut fight = Fight::new(&crate::world::end::EndGen::new(5));
+                    fight.dragon = Some(wild.dragons.pop().unwrap().dragon);
+                    p.host.mobs.entities.fight = Some(fight);
+                }
+                p.heard();
+                if charge {
+                    p.tick(2);
+                    p.button(who, false, false);
+                } else {
+                    p.click(who, true);
+                }
+                let heard = p.heard();
+                let hits = if charge { 1 } else { 2 };
+                let case = format!("{who:?}, charge={charge}, refused={refused}, fight={in_fight}");
+                assert_eq!(heard.len(), hits * if refused { 1 } else { 2 }, "{case} {heard:?}");
+                for (i, event) in heard.iter().enumerate() {
+                    assert_eq!(
+                        event["event"],
+                        if i < hits { "before.player.attack" } else { "player.attack" },
+                        "{case}"
+                    );
+                    assert_eq!(event["player"], who.uuid(), "{case}");
+                    assert_eq!(event["type"], "minecraft:ender_dragon", "{case}");
+                    assert_eq!(event["entity"], uuid.to_string(), "{case}");
+                    assert_eq!(event["pos"], json!(at.to_array()), "{case}");
+                    assert_eq!(event["item"]["id"], "minecraft:wooden_spear", "{case}");
+                }
+                let dragon = match p.host.mobs.entities.fight.take() {
+                    Some(fight) => fight.dragon.unwrap(),
+                    None => p.host.mobs.entities.wild_dragons.dragons.pop().unwrap().dragon,
+                };
+                assert_eq!(dragon.health == MAX_HEALTH, refused, "{case}");
+                assert_eq!(p.session(who).inventory.get(0).unwrap().damage == 0, refused, "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn dropping_and_picking_up_items() {
     let events = json!({"events": [
@@ -1024,6 +1091,95 @@ fn a_raised_shield_works_as_before_and_a_refused_hit_never_reaches_it() {
             let wear = p.session(who).inventory.slots[0].unwrap().damage;
             assert_eq!(names(&heard), ["before.entity.hurt"], "{who:?}: a blocked hit hurts nobody");
             assert_eq!(wear, if refused { 0 } else { 10 }, "{who:?}");
+
+            // The full melee block starts the hurt cooldown. An arrow a
+            // tick later still wears the shield but earns no advancement.
+            // At ten ticks the next arrow counts, including on the guest.
+            let id = voxelcraft::advancement::by_key("story/deflect_arrow").unwrap();
+            p.tick(1);
+            assert!(!p.session(who).advancements.is_done(id));
+            let arrow = voxelcraft::simulation::damage::Cause::ARROW;
+            for (delay, wear, earned) in [(0, 15, false), (8, 20, true)] {
+                p.tick(delay);
+                if who == Who::Host {
+                    p.host.damage_player_from(4., arrow, Some(DVec3::NEG_Z));
+                } else {
+                    let bot = p.host.agents.players.get_mut(who.name()).unwrap();
+                    bot.agent.hurt(4., arrow, DVec3::Z, &mut p.host.mobs.entities);
+                }
+                p.tick(1);
+                let s = p.session(who);
+                assert_eq!(s.inventory.slots[0].unwrap().damage, if refused { 0 } else { wear });
+                assert_eq!(s.advancements.is_done(id), !refused && earned, "{who:?} {delay}");
+            }
+            let progress = &p.session(who).advancements;
+            if who == Who::Guest {
+                // The advancement tree arrives in parts before progress
+                // can be sent. Wait for this revision to cross the socket.
+                let revision = progress.revision;
+                let until = Instant::now() + Duration::from_secs(20);
+                while p.host.lan.peers[0].advancements_sent != Some(revision) {
+                    assert!(Instant::now() < until, "waiting for the guest's advancement progress");
+                    super::appearance_tests::send(&mut p.host, &mut p.guest);
+                }
+                assert_eq!(p.guest.session.advancements.is_done(id), !refused);
+            }
+            p.button(who, false, false);
+        }
+    }
+}
+
+#[test]
+fn stings_and_sonic_booms_reach_the_same_blocker_on_every_input() {
+    use voxelcraft::entity::warden::SONIC_SOUND_AT;
+    use voxelcraft::session::stats::Custom::DamageBlockedByShield;
+    use voxelcraft::world::vibration::EntityRef;
+
+    let mut p = Play::new("special-shields", json!({"events": ["before.entity.hurt"]}), &[]);
+    p.command("difficulty normal");
+    for who in EVERYONE {
+        let shield = Stack::new(Item::SHIELD, 1);
+        let custom = voxelcraft::agent::item_argument::parse("stick[blocks_attacks={}]").unwrap();
+        for (kind, held, blocked) in
+            [(MobKind::Bee, shield, 20), (MobKind::Warden, custom, 100), (MobKind::Warden, shield, 0)]
+        {
+            p.stand(who);
+            p.give(who, held);
+            let eye = p.session(who).player.eye();
+            p.look(who, eye - DVec3::Z);
+            p.tick(1);
+            p.button(who, false, true);
+            p.tick(8);
+            p.heard();
+            let before = p.session(who).stats.get(DamageBlockedByShield);
+            let id = p.session(who).id;
+            if kind == MobKind::Bee {
+                let at = p.feet(who) + DVec3::new(0., 1.2, -0.5);
+                p.host.mobs.entities.spawn(kind, at);
+                let bee = p.host.mobs.entities.mobs.last_mut().unwrap().bee.as_mut().unwrap();
+                bee.anger = 600;
+                bee.target = Some(id.0);
+            } else {
+                let at = p.feet(who) - DVec3::Z * 6.;
+                p.host.mobs.entities.spawn(kind, at);
+                let warden = p.host.mobs.entities.mobs.last_mut().unwrap().warden.as_mut().unwrap();
+                warden.attack_target = Some(EntityRef::Player(id));
+                warden.anger.increase(EntityRef::Player(id), 100);
+                warden.sonic = Some(SONIC_SOUND_AT - 1);
+            }
+            p.tick(4);
+            let heard = p.heard();
+            let case = format!("{who:?} {kind:?} {}", held.item.name());
+            assert_eq!(names(&heard), ["before.entity.hurt"], "{case}: {heard:?}");
+            assert_eq!(heard[0]["entity"], who.uuid(), "{case}");
+            let cause = if kind == MobKind::Bee { "minecraft:sting" } else { "minecraft:sonic_boom" };
+            assert_eq!(heard[0]["cause"], cause, "{case}");
+            let s = p.session(who);
+            assert_eq!(s.stats.get(DamageBlockedByShield) - before, blocked, "{case}");
+            assert_eq!(s.vitals.health, if blocked > 0 { 20. } else { 10. }, "{case}");
+            p.host.mobs.entities.mobs.clear();
+            // The unblocked boom pushes this player off the raised floor.
+            p.stand(who);
             p.button(who, false, false);
         }
     }

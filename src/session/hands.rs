@@ -27,7 +27,7 @@ use crate::{
     },
     item::Item,
     knockback,
-    simulation::damage::DamageType,
+    simulation::damage::{Cause, DamageTag, DamageType},
     simulation::effects::Effect,
     world::World,
 };
@@ -51,7 +51,7 @@ pub(super) struct State {
     /// What the raised stack blocks and how (`blocks_attacks`).
     blocks: Option<Blocks>,
     /// What the hit being resolved is ([`PlayerSession::expect_hit`]).
-    pub(super) hit_kind: Option<DamageType>,
+    pub(super) hit_cause: Option<Cause>,
     ticks: u32,
     cooldown: u32,
     /// Eating from the off-hand (see [`PlayerSession::tick_consumption_either`]).
@@ -323,14 +323,17 @@ impl PlayerSession {
 
     /// How much of `amount` what is raised blocks of a hit from `toward`
     /// (`BlocksAttacks.resolveBlockedDamage`).
-    fn blocked_damage(&self, amount: f32, toward: DVec3) -> f32 {
+    pub(super) fn blocked_damage(&self, amount: f32, toward: DVec3) -> f32 {
         if !self.blocking() {
             return 0.0;
         }
         let Some(Blocks::Own(own)) = self.hands.blocks else {
-            return if self.shield_faces(toward) { amount } else { 0.0 };
+            // Items.SHIELD supplies #bypasses_shield. A custom blocker
+            // below has its own (possibly absent) bypass tag.
+            let bypasses = self.hands.hit_cause.is_some_and(|cause| cause.is(DamageTag::BypassesShield));
+            return if !bypasses && self.shield_faces(toward) { amount } else { 0.0 };
         };
-        let kind = self.hands.hit_kind.unwrap_or(DamageType::Generic);
+        let kind = self.hands.hit_cause.map_or(DamageType::Generic, |c| c.kind);
         if own.bypassed_by.as_ref().is_some_and(|types| types.holds_damage(kind)) {
             return 0.0;
         }
@@ -360,9 +363,22 @@ impl PlayerSession {
             _ => None,
         };
         let mut hit = ShieldHit { blocked: true, left: amount - blocked, own, ..Default::default() };
-        // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
-        let tenths = if blocked < f32::MAX { (blocked * 10.0).round() as u32 } else { 0 };
-        self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        // LivingEntity.hurtServer compares the remainder to lastHurt.
+        // Only an accepted block earns the criterion and statistic. A
+        // full block starts a zero-damage window here, since it never
+        // reaches Vitals::hurt. Wear applies even inside that window.
+        let cause = self.hands.hit_cause;
+        let accepted = cause.is_none_or(|c| !self.vitals.refuses_blocked_hit(c, self.mode.invulnerable(), hit.left));
+        if accepted {
+            if let Some(cause) = cause {
+                if hit.stopped() {
+                    self.vitals.blocked_zero_hit(cause);
+                }
+                self.report_blocked(cause.kind, amount);
+            }
+            let tenths = if blocked < f32::MAX { (blocked * 10.0).round() as u32 } else { 0 };
+            self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        }
         // `BlocksAttacks.hurtBlockingItem`.
         let hand = self.hands.raised.expect("blocking implies raised");
         let raised = if hand == Hand::Off { self.inventory.offhand } else { self.inventory.get(slot) };
@@ -404,7 +420,7 @@ impl PlayerSession {
     /// below has no horizontal source: not blocked. `DamageReduction.resolve`
     /// blocks up to 90 degrees off the view, the boundary included (v1.0
     /// second gap round R3).
-    pub(super) fn shield_faces(&self, toward: DVec3) -> bool {
+    fn shield_faces(&self, toward: DVec3) -> bool {
         let flat = DVec3::new(toward.x, 0.0, toward.z);
         let view = self.player.forward().as_dvec3();
         let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
@@ -468,9 +484,9 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
-    /// v1.4: `ENTITY_HURT_PLAYER` for a hit of `cause` the shield stopped.
-    pub fn report_blocked(&mut self, cause: crate::simulation::damage::Cause) {
-        let blow = Some(Blow { blocked: true, ..Blow::new(cause.kind.id(), "") });
+    /// `ENTITY_HURT_PLAYER` for a blocked hit, including zero-damage projectiles.
+    pub(super) fn report_blocked(&mut self, kind: DamageType, dealt: f32) {
+        let blow = Some(Blow { blocked: true, dealt, ..Blow::new(kind.id(), "") });
         self.record(Fact { blow, ..Trigger::EntityHurtPlayer.fact() });
     }
 
@@ -500,7 +516,6 @@ impl PlayerSession {
     /// `#bypasses_invulnerability` damage (the void, `/kill`) bypasses it.
     /// Returns whether it saved the player.
     pub fn totem_saves(&mut self, slot: usize) -> bool {
-        use crate::simulation::damage::DamageTag;
         if !self.vitals.is_dead() || self.vitals.killed_by().is_some_and(|t| t.is(DamageTag::BypassesInvulnerability)) {
             return false;
         }

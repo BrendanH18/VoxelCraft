@@ -163,7 +163,7 @@ pub struct Blow {
     pub direct: &'static str,
     /// What the direct entity holds in its main hand.
     pub weapon: Option<Stack>,
-    /// The damage after blocking, before armor.
+    /// The original damage for ENTITY_HURT_PLAYER, before blocking and armor.
     pub dealt: f32,
     pub blocked: bool,
 }

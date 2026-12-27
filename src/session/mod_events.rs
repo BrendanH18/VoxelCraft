@@ -97,7 +97,7 @@ impl PlayerSession {
     /// before `Vitals::hurt` hears of it. Costs one check without mods.
     #[inline]
     pub fn expect_hit(&mut self, cause: Cause) {
-        self.hands.hit_kind = Some(cause.kind);
+        self.hands.hit_cause = Some(cause);
         if self.mods.wants_hurt() {
             self.expect_hit_now(cause);
         } else if self.vitals.gate.is_some() {
@@ -424,11 +424,12 @@ impl PlayerSession {
 /// What a player's attack on something of the End fight hits.
 pub(super) fn struck_in_fight(entities: &Entities, hit: Hit, at: DVec3) -> Struck {
     match hit {
-        Hit::Dragon(_) => Struck::Entity(Key::Dragon),
+        Hit::Dragon(_) | Hit::Wild(..) => {
+            entities.dragon_parent(hit).map_or(Struck::Nameless("ender_dragon", at), |(key, _)| Struck::Entity(key))
+        }
         Hit::Crystal(id) => match entities.crystals.list.iter().position(|c| c.id == id) {
             Some(i) => Struck::Entity(Key::Crystal(i)),
             None => Struck::Nameless("end_crystal", at),
         },
-        Hit::Wild(..) => Struck::Nameless("ender_dragon", at),
     }
 }

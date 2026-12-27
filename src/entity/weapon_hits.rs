@@ -122,6 +122,23 @@ impl Entities {
         hits.into_iter().map(|(h, _)| h).collect()
     }
 
+    /// The living parent of a pickable dragon part, for kinetic attacks
+    /// and for identifying the entity to a player's attack listeners.
+    pub(crate) fn dragon_parent(
+        &self,
+        hit: super::dragon::Hit,
+    ) -> Option<(super::targets::Key, &super::dragon::Dragon)> {
+        use super::{dragon::Hit, passing::Passing, targets::Key};
+        match hit {
+            Hit::Dragon(_) => Some((Key::Dragon, self.fight.as_ref()?.dragon.as_ref()?)),
+            Hit::Wild(id, _) => {
+                let (i, w) = self.wild_dragons.dragons.iter().enumerate().find(|(_, w)| w.id == id)?;
+                Some((Key::Passing(Passing::Dragon(i)), &w.dragon))
+            }
+            Hit::Crystal(_) => None,
+        }
+    }
+
     /// `Player.stabAttack` on mob `index`: the damage (with the weapon's
     /// enchantment bonus scaled by `strength`) and `hurtServer`'s push, then
     /// the 0.4 extra knockback and the Knockback enchantment's, then a

@@ -142,6 +142,9 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05a): an overlay message for the next snapshot
     /// (Java's `sendOverlayMessage`, the "… is locked!" of a lock).
     overlay: Option<String>,
+    /// One GUARDIAN_ELDER_EFFECT, with the level and whether to play
+    /// its sound. Kept until a snapshot fits.
+    pub(super) elder_curse: Option<(Dimension, bool)>,
     /// v1.4 Track 5: titles, sounds and turns from commands for this player
     /// alone, for the next snapshot.
     shown: Vec<Value>,
@@ -376,6 +379,7 @@ impl Peer {
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
+            elder_curse: None,
             shown: Vec::new(),
             pots_sent: None,
             fires_sent: None,
@@ -564,16 +568,15 @@ impl Lan {
         }
     }
 
-    /// What the use button was doing when `input` was sampled: eating or
-    /// drinking (as `Hands::eat`), or drawing. Statue use blocks a new bite,
-    /// while a bite already in progress continues until the host ends it.
-    fn sample_use(
+    /// Statue use blocks a new bite, while a bite in progress continues
+    /// until the host ends it. Replay rechecks only this decision.
+    fn sample_eating(
         &mut self,
         session: &voxelcraft::session::PlayerSession,
         world: &World,
         input: &Input,
         pressed: bool,
-    ) -> LanUse {
+    ) -> bool {
         let slot = usize::from(input.selected).min(8);
         let meal = session.meal_in_hands(slot, world);
         let targeted = session.block_target(world).and_then(|(pos, _)| world.get_block(pos));
@@ -586,6 +589,20 @@ impl Lan {
             && targeted.and_then(voxelcraft::world::copper_golem_statue::decode).is_some();
         let eating = input.buttons & 16 != 0 && !statue_use && meal.is_some_and(|m| m.drink || !composting);
         self.predicted_eating = eating.then_some(slot);
+        eating
+    }
+
+    /// Advance item use once per client tick. Replaying a sampled input
+    /// must not run the bundle, horn or cooldown clocks a second time.
+    fn sample_use(
+        &mut self,
+        session: &voxelcraft::session::PlayerSession,
+        world: &World,
+        input: &Input,
+        pressed: bool,
+    ) -> LanUse {
+        let eating = self.sample_eating(session, world, input, pressed);
+        let slot = usize::from(input.selected).min(8);
         // v1.0 gap track 6: `BundleItem.use` in the main hand, or in the
         // off hand behind an empty one; it runs while use stays held.
         use voxelcraft::content::bundle::is_bundle;
@@ -3503,6 +3520,9 @@ impl Game {
             if let Some(text) = peer.overlay.take() {
                 snapshot["overlay"] = json!(text);
             }
+            if let Some((_, sound)) = peer.elder_curse {
+                snapshot["elder_curse"] = json!(sound);
+            }
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
@@ -3569,7 +3589,10 @@ impl Game {
                 peer.looked.clear();
             }
             let result = match snapshot {
-                Some(v) => peer.connection.send(Packet::State(v)),
+                Some(v) => {
+                    peer.elder_curse = None;
+                    peer.connection.send(Packet::State(v))
+                }
                 None => Ok(()),
             };
             if let Err(e) = result.and_then(|()| peer.connection.flush()) {
@@ -3959,7 +3982,7 @@ impl Game {
                 // away from a statue. Recheck each replayed view from the
                 // host's consumption state, rather than copying one snapshot
                 // over newer inputs or retaining a completed bite forever.
-                sampled.eating = self.lan.sample_use(&self.session, &self.world, &input, false).eating;
+                sampled.eating = self.lan.sample_eating(&self.session, &self.world, &input, false);
             }
             let movement = self.lan_movement(&input, LanUse { drawing, ..*sampled });
             self.session.player.solid_entities = self.mobs.entities.solid_boxes_for(&self.session.player);
@@ -4045,6 +4068,9 @@ impl Game {
             self.sync_listeners();
         }
         self.apply_shown(&snapshot["shown"]);
+        if let Some(sound) = snapshot["elder_curse"].as_bool() {
+            self.view.show_elder_curse(self.client_ticks, &mut self.audio, self.session.player.pos, sound);
+        }
         let edit = &snapshot["sign_edit"];
         if let Some(serial) = edit["serial"].as_u64().and_then(|n| u32::try_from(n).ok()) {
             if self.lan.sign_serial != Some(serial)
@@ -5410,6 +5436,7 @@ fn peer_sounds(
 fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, generator: &Generator, dimension: Dimension) {
     peer.forget_menu();
     peer.dimension = dimension;
+    peer.elder_curse = peer.elder_curse.filter(|(level, _)| *level == dimension);
     peer.sent.clear();
     peer.looked.clear();
     peer.wood_sent = None;

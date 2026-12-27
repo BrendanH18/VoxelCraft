@@ -534,6 +534,12 @@ pub enum EntityEvent {
         player: PlayerId,
     },
     ArrowEffectsEnd,
+    /// ElderGuardian.customServerAiStep. The player checks their existing
+    /// fatigue before applying the effect and receiving the private cue.
+    ElderGuardianCurse {
+        player: PlayerId,
+        silent: bool,
+    },
     /// A mob or splash potion applied a status effect to this player.
     PlayerEffect {
         player: PlayerId,

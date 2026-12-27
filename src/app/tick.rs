@@ -67,8 +67,6 @@ impl Game {
         // the players left behind or tick the destination twice.
         let arriving = self.has_host() && self.tick_host_travel();
         self.tick_levels(true);
-        // v1.0 second gap round R8b: the curse's particle ages and goes.
-        self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended(arriving);
         self.play_player_sounds();
         self.mod_level_tick();

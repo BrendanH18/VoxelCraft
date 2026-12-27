@@ -825,11 +825,23 @@ fn crossbows_shields_and_rods_earn_theirs() {
     p.not("adventure/two_birds_one_arrow", "two_birds");
 
     // Only a blocked projectile counts.
-    for (cause, done) in [(Cause::mob("was slain by a zombie"), false), (Cause::ARROW, true)] {
-        p.s.report_blocked(cause);
+    p.s.inventory.slots[0] = Some(item("shield"));
+    assert!(p.s.start_blocking(0));
+    for _ in 0..crate::session::hands::SHIELD_DELAY {
+        p.s.tick_blocking(0, true);
+    }
+    for (cause, done) in [(Cause::mob("was slain by a zombie"), false), (Cause::ARROW, false), (Cause::ARROW, true)] {
+        if done {
+            // The first arrow came inside the melee block's cooldown.
+            p.s.vitals.tick(0.5, &Default::default(), false);
+        }
+        p.s.expect_hit(cause);
+        let toward = p.s.player.forward().as_dvec3();
+        assert!(p.s.shield_intercept(0, 2., toward).stopped());
         p.tick();
         assert_eq!(p.has("story/deflect_arrow", "deflected_projectile"), done, "{cause}");
     }
+    p.s.stop_blocking();
 
     let cod = ["cod", "salmon", "pufferfish", "tropical_fish"];
     let pond = p.ahead(4.0);
