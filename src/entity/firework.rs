@@ -488,6 +488,11 @@ impl Entities {
         let mut rockets = std::mem::take(&mut self.fireworks);
         let check_owners = rockets.iter().any(|r| !r.left_owner && (r.owner.is_some() || r.shooter.is_some()));
         let vehicles = ProjectileVehicles::new(&self.mobs, &self.minecarts, check_owners);
+        // Java applies each boost to the glider immediately. Our events run
+        // later, so remember the motion each subsequent rocket will see.
+        // Only simultaneous boosts for different players need a heap entry.
+        let mut first_glider = None;
+        let mut other_gliders = rustc_hash::FxHashMap::default();
         rockets.retain_mut(|r| {
             r.previous_pos = r.pos;
             // FireworkRocketEntity.tick calls Projectile.tick before it
@@ -506,7 +511,14 @@ impl Entities {
                     movement = t.vel / 20.0;
                     r.pos = t.pos;
                     if t.fall_flying {
-                        movement = crate::content::elytra::rocket_boost(movement, t.look);
+                        let (first, velocity) = first_glider.get_or_insert((holder, movement));
+                        let velocity = if *first == holder {
+                            velocity
+                        } else {
+                            other_gliders.entry(holder).or_insert(movement)
+                        };
+                        movement = crate::content::elytra::rocket_boost(*velocity, t.look);
+                        *velocity = movement;
                         r.pos += hand_offset(t);
                         events.push(EntityEvent::RocketBoost { player: holder });
                     }
@@ -1102,6 +1114,37 @@ mod tests {
                 assert_eq!((e.fireworks[0].pos, e.fireworks[0].vel), (hand, boost));
             }
         }
+    }
+
+    #[test]
+    fn only_the_second_rocket_reaches_a_target_after_two_boosts_for_the_same_glider() {
+        let world = Grid::flat(0);
+        let mut e = Entities::new(1);
+        let feet = DVec3::new(0.5, 10.25, 0.5);
+        let holder = Target { fall_flying: true, look: DVec3::X, ..Target::new(PlayerId::HOST, feet, true) };
+        let guest = Target { id: PlayerId(1), pos: feet + DVec3::Z * 5., look: DVec3::Y, ..holder };
+        // From rest the traces reach 0.85 then 1.275 blocks. The near face
+        // of this target is a block away from the host's hand.
+        let hand = feet + hand_offset(&holder);
+        let target = Target::new(PlayerId(2), hand + DVec3::X * 1.3, true);
+        let ctx = Ctx::overworld(vec![holder, guest, target], 1.);
+        let stack = Stack::new(fw::FIREWORK_ROCKET, 1);
+        for t in [holder, guest, holder, guest] {
+            e.boost_firework(&stack, t.id, t.pos);
+        }
+        let mut events = vec![];
+        e.update_fireworks(&world, &ctx, &Default::default(), &mut events);
+        let boosts = events.iter().filter_map(|ev| match ev {
+            EntityEvent::RocketBoost { player } => Some(*player),
+            _ => None,
+        });
+        assert!(boosts.eq([holder.id, guest.id, holder.id, guest.id]));
+        let [first, up, faster] = &e.fireworks[..] else { panic!("only the second host rocket should burst") };
+        assert_eq!((first.vel, up.vel), (DVec3::X * 0.85, DVec3::Y * 0.85));
+        assert_eq!(faster.vel, DVec3::Y * 1.275);
+        assert!((landing(&e).0.x - target.aabb().0.x).abs() < 1e-9);
+        let burst = EntityEvent::FireworkBurst { pos: hand, vel: DVec3::X * 1.275, fireworks: None };
+        assert!(events.contains(&burst));
     }
 
     #[test]
