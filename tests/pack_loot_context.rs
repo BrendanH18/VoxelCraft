@@ -67,6 +67,7 @@ fn one(item: Item) -> &'static str {
         Item::DIAMOND => "minecraft:diamond",
         Item::EMERALD => "minecraft:emerald",
         Item::GOLD_INGOT => "minecraft:gold_ingot",
+        Item::IRON_INGOT => "minecraft:iron_ingot",
         _ => unreachable!(),
     }
 }
@@ -267,6 +268,94 @@ fn pack_mob_tables_see_the_killer_its_weapon_and_effects() {
     let mut want = vec![Item::DIAMOND, Item::EMERALD];
     want.sort_by_key(|i| i.0);
     assert_eq!(kill(&mut e, blade), want);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Java 26.4.1 ThrownTrident.onHitEntity uses the trident as the direct
+/// attacker, including when it has no owner. It does not ignite the victim.
+#[test]
+fn pack_loot_sees_the_tridents_fire_at_impact_after_a_reload() {
+    use voxelcraft::entity::{Ctx, Target, trident::Throw};
+    let _held = lock();
+    let dir = world_dir("pack-context", "trident");
+    let lit = r#"{"type":"minecraft:entity_properties","entity":"direct_attacker",
+        "predicate":{"minecraft:entity_type":"minecraft:trident","minecraft:flags":{"is_on_fire":true}}}"#;
+    let cold = lit.replace("true", "false");
+    let victim = r#"{"type":"minecraft:entity_properties","entity":"this",
+        "predicate":{"minecraft:flags":{"is_on_fire":true}}}"#;
+    let ownerless = r#"{"type":"minecraft:damage_source_properties","predicate":{"is_direct":true,
+        "source_entity":{"minecraft:entity_type":"minecraft:trident"}}}"#;
+    pack(
+        &dir,
+        "trident",
+        &[(
+            "data/minecraft/loot_table/entities/cow.json",
+            &table(&[
+                pool(Item::DIAMOND, lit),
+                pool(Item::EMERALD, &cold),
+                pool(Item::GOLD_INGOT, victim),
+                pool(Item::IRON_INGOT, ownerless),
+            ]),
+        )],
+    );
+    install(&dir);
+    let mut w = world();
+    let eye = AT.as_dvec3() + DVec3::splat(0.5);
+    let ctx = Ctx {
+        players: vec![Target::new(PlayerId::HOST, eye - DVec3::Y, true)],
+        daylight: 1.0,
+        spawn_light: voxelcraft::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: Dimension::Overworld,
+    };
+    for (before_save, at_hit, owned, want) in [
+        (Block::LAVA, Block::AIR, true, Item::DIAMOND),
+        (Block::LAVA, Block::AIR, false, Item::DIAMOND),
+        (Block::AIR, Block::AIR, true, Item::EMERALD),
+        (Block::LAVA, Block::WATER, true, Item::EMERALD),
+        (Block::AIR, Block::LAVA, true, Item::DIAMOND),
+    ] {
+        let mut e = Entities::new(3);
+        let shot = Throw {
+            owner: PlayerId::HOST,
+            eye,
+            y_rot: -90.0,
+            x_rot: 0.0,
+            carry: DVec3::ZERO,
+            on_ground: true,
+            creative: false,
+        };
+        e.throw_trident(Stack::new(voxelcraft::weapons::TRIDENT, 1), shot);
+        w.set_block(AT + IVec3::X, before_save);
+        e.update(0.05, &w, &ctx);
+        // Drop the owner only once the shot is clear of its thrower.
+        if !owned {
+            e.tridents[0].owner = None;
+        }
+        let mut props = Default::default();
+        e.save_props(&mut props);
+        let mut loaded = Entities::new(4);
+        loaded.load_props(&props);
+        assert_eq!(loaded.tridents[0].burning(), before_save == Block::LAVA);
+        assert_eq!(loaded.tridents[0].owner.is_some(), owned);
+        let mut guest = Entities::new(5);
+        guest.apply_replica_extras(&loaded.replica_extras(eye, 32.0));
+        assert_eq!(guest.tridents[0].burning(), loaded.tridents[0].burning());
+        w.set_block(AT + IVec3::X * 4, at_hit);
+        loaded.spawn(MobKind::Cow, eye + DVec3::X * 5.0 - DVec3::Y * 0.6);
+        loaded.mobs[0].health = 1.0;
+        let events = loaded.update(0.05, &w, &ctx);
+        assert!(events.iter().any(|e| matches!(e,
+            EntityEvent::MobShot { killed: true, burning: false, player_kill, .. } if *player_kill == owned
+        )));
+        let mut expected = vec![want];
+        if !owned {
+            expected.push(Item::IRON_INGOT);
+            expected.sort_by_key(|i| i.0);
+        }
+        assert_eq!(kinds(&loaded), expected, "{before_save:?} then {at_hit:?} owned={owned}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

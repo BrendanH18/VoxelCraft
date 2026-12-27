@@ -378,6 +378,25 @@ fn use_block(c: &mut Couch) {
     c.drive_pads(0.05);
 }
 
+#[test]
+fn a_controller_throws_a_wind_charge_from_its_players_eye() {
+    use voxelcraft::entity::thrown::{Kind, SHOOT_NOISE};
+    use voxelcraft::world::trial::WIND_CHARGE;
+
+    let mut c = Couch::new("wind-charge");
+    stand_before(&mut c, Dimension::Overworld, Block::STONE);
+    let s = c.session();
+    s.inventory.slots[0] = Some(Stack::new(WIND_CHARGE, 2));
+    s.player.on_ground = false;
+    s.player.vel = glam::DVec3::new(1.0, 2.0, -3.0);
+    let (eye, aim, carry) = (s.player.eye(), s.player.forward().as_dvec3().normalize(), s.player.vel);
+    use_block(&mut c);
+    let shot = &c.mobs.entities.thrown[0];
+    assert_eq!((shot.kind, shot.owner, shot.pos), (Kind::WindCharge, Some(c.id), eye));
+    assert!(((shot.velocity() - carry) / 30.0 - aim).abs().max_element() <= SHOOT_NOISE);
+    assert_eq!(c.session().inventory.get(0), Some(Stack::new(WIND_CHARGE, 1)));
+}
+
 /// The host's action bar, then the seat's, forgetting both.
 fn bars(c: &mut Couch) -> (String, String) {
     let name = c.name.clone();

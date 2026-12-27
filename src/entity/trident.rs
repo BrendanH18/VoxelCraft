@@ -554,22 +554,16 @@ impl Trident {
                         mob.player_hit_by(owner);
                     }
                     mob.blow = Some(crate::session::events::Blow::new("trident", "trident"));
-                    // v1.10 Track 7: the trident as the hit's direct entity.
-                    if let Some(owner) = self.owner {
-                        mob.striker = Some(crate::entity::loot_context::Striker {
-                            attacker: Some(owner),
-                            direct: Some(crate::entity::loot_context::Direct::Projectile(
-                                "trident",
-                                Some(crate::entity::loot_context::Shot {
-                                    pos: self.pos,
-                                    velocity: self.vel,
-                                    on_fire: false,
-                                }),
-                            )),
-                            damage: "trident",
-                            weapon: None,
-                        });
-                    }
+                    // Snapshot the direct entity after block effects, before
+                    // the bounce and baseTick's fire countdown.
+                    use super::loot_context::{Direct, Shot, Striker};
+                    let shot = Shot { pos: self.pos, velocity: self.vel, on_fire: self.burning() };
+                    mob.striker = Some(Striker {
+                        attacker: self.owner,
+                        direct: Some(Direct::Projectile("trident", Some(shot))),
+                        damage: "trident",
+                        weapon: None,
+                    });
                     let killed =
                         mob.damage_projectile_from(damage, &[crate::knockback::Push::projectile(motion)], rng, cause);
                     let hurt = killed || mob.health < before;
@@ -940,7 +934,7 @@ fn should_fall<W: MobWorld + ?Sized>(world: &W, pos: DVec3) -> bool {
 
 /// The first block collision box the move from `from` by `step` enters:
 /// how far along (0..=1), its cell and face normal.
-fn clip<W: MobWorld + ?Sized>(world: &W, from: DVec3, step: DVec3) -> Option<(f64, IVec3, IVec3)> {
+pub(super) fn clip<W: MobWorld + ?Sized>(world: &W, from: DVec3, step: DVec3) -> Option<(f64, IVec3, IVec3)> {
     let to = from + step;
     let (lo, hi) = (from.min(to) - DVec3::splat(1e-3), from.max(to) + DVec3::splat(1e-3));
     let mut boxes = Vec::new();

@@ -305,8 +305,13 @@ impl Entities {
                 }
             }
         });
-        // The game's older paths: a player kill with no hit recorded.
         let (attacker, direct) = match (attacker, &attacking_player) {
+            // ThrownTrident.onHitEntity supplies itself as both entities
+            // when there is no owner.
+            (None, _) if striker.is_some_and(|s| s.attacker.is_none() && s.damage == "trident") => {
+                (direct.clone(), direct)
+            }
+            // The game's older paths: a player kill with no hit recorded.
             (None, Some(p)) if striker.is_none() => (Some(p.clone()), Some(p.clone())),
             (a, _) => (a, direct),
         };

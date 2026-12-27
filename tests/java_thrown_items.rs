@@ -5,12 +5,14 @@
 //! and the chest tables that name it. Flight, burst and dispenser cases are
 //! unit tests in `entity/thrown.rs` and `world/automation.rs`; the cleric
 //! offer is in `entity/villager.rs`.
+//! Java 26.4.1 checks below also cover player launch, flight after a reload
+//! and reeling a fishing hook after its support disappears.
 use glam::{DVec3, IVec3};
 use serde_json::Value;
 use std::sync::Arc;
 use voxelcraft::{
     agent::{Agent, Command},
-    entity::{Entities, PlayerId, Rng, XpOrb, thrown},
+    entity::{Ctx, Entities, PlayerId, Rng, Target, XpOrb, thrown},
     inventory::Stack,
     item::Item,
     session::{
@@ -105,6 +107,98 @@ fn scene(count: u8) -> (World, PlayerSession, Entities) {
     session.player.on_ground = true;
     session.inventory.slots[0] = Some(Stack::new(Item::EXPERIENCE_BOTTLE, count));
     (world, session, Entities::new(7))
+}
+
+fn tick_context(s: &PlayerSession) -> Ctx {
+    Ctx {
+        players: vec![Target::new(s.id, s.player.pos, true)],
+        daylight: 1.0,
+        spawn_light: voxelcraft::simulation::lighting::SpawnLight::DAY,
+        spawning: false,
+        raining: false,
+        dimension: voxelcraft::world::terrain::Dimension::Overworld,
+    }
+}
+
+#[test]
+fn player_and_cli_throws_keep_owner_carry_and_flight_through_reload() {
+    use voxelcraft::content::{farm_variant, ice_ball};
+    use voxelcraft::world::trial::WIND_CHARGE;
+    let use_ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+    for item in
+        [Item::SNOWBALL, Item::EGG, farm_variant::BLUE_EGG, farm_variant::BROWN_EGG, ice_ball::ICE_BALL, WIND_CHARGE]
+    {
+        let (mut w, mut s, mut e) = scene(1);
+        s.inventory.slots[0] = Some(Stack::new(item, 2));
+        s.player.vel = DVec3::new(2.0, 3.0, -1.0);
+        let mut cli = Agent::new(s.player.pos);
+        cli.session.inventory = s.inventory.clone();
+        cli.session.player.vel = s.player.vel;
+        cli.session.player.on_ground = false;
+        let mut other = Entities::new(7);
+        cli.execute(Command::Place, &mut w, &mut other, &[]).unwrap();
+        s.use_held(0, &mut w, &mut e, &use_ctx).unwrap().unwrap();
+        for player in [&s, &cli.session] {
+            assert_eq!(player.inventory.get(0), Some(Stack::new(item, 1)));
+        }
+        // Same aim and random stream. Only the airborne agent carries vertical speed.
+        assert_eq!(other.thrown[0].owner, Some(cli.session.id));
+        let t = &e.thrown[0];
+        assert!(other.thrown[0].velocity().abs_diff_eq(t.velocity() + DVec3::Y * 3.0, 1e-12));
+        assert_eq!(t.owner, Some(s.id));
+        assert_eq!(Some(t.kind), thrown::Kind::from_item(item));
+        let start = t.pos;
+        let mut props = Default::default();
+        e.save_props(&mut props);
+        let mut loaded = Entities::new(8);
+        loaded.load_props(&props);
+        let ctx = tick_context(&s);
+        for entities in [&mut e, &mut loaded] {
+            entities.update(0.05, &w, &ctx);
+        }
+        let (before, after) = (&e.thrown[0], &loaded.thrown[0]);
+        assert_eq!((before.kind, before.owner), (after.kind, after.owner));
+        assert!(before.pos.distance(start) > 1.0, "the shot must actually advance");
+        assert!(before.pos.abs_diff_eq(after.pos, 1e-12));
+        assert!(before.velocity().abs_diff_eq(after.velocity(), 1e-12));
+        let mut guest = Entities::new(9);
+        guest.apply_replica_extras(&loaded.replica_extras(s.player.pos, 32.0));
+        let copy = &guest.thrown[0];
+        assert_eq!((copy.kind, copy.pos, copy.previous_pos), (after.kind, after.pos, after.previous_pos));
+    }
+}
+
+#[test]
+fn reeling_a_falling_hook_spares_the_rod_and_saves_leave_out_the_hook() {
+    let (mut w, mut s, mut e) = scene(1);
+    s.inventory.slots[0] = Some(Stack::new(Item::FISHING_ROD, 1));
+    s.player.pitch = -1.56;
+    let use_ctx = UseContext { sneaking: false, others: &[], spare_block: false };
+    let ctx = tick_context(&s);
+    s.use_held(0, &mut w, &mut e, &use_ctx).unwrap().unwrap();
+    for _ in 0..10 {
+        e.update(0.05, &w, &ctx);
+        if e.bobbers[0].pos.y == 145.0 {
+            break;
+        }
+    }
+    assert_eq!(e.bobbers[0].pos.y, 145.0);
+    w.set_block(IVec3::new(4, 144, 4), Block::AIR);
+    for _ in 0..2 {
+        e.update(0.05, &w, &ctx);
+    }
+    assert!(e.bobbers[0].pos.y < 145.0);
+    let mut props = Default::default();
+    e.save_props(&mut props);
+    let mut loaded = Entities::new(8);
+    loaded.load_props(&props);
+    assert!(loaded.bobbers.is_empty(), "EntityTypes.FISHING_BOBBER.noSave");
+    let mut guest = Entities::new(9);
+    guest.apply_replica_extras(&e.replica_extras(s.player.pos, 32.0));
+    assert_eq!((guest.bobbers[0].owner, guest.bobbers[0].pos), (s.id, e.bobbers[0].pos));
+    s.use_held(0, &mut w, &mut e, &use_ctx).unwrap().unwrap();
+    assert!(!e.has_bobber(s.id));
+    assert_eq!(s.inventory.get(0).unwrap().damage, 0);
 }
 
 /// The survival use: one bottle spent, one bottle thrown, through the
